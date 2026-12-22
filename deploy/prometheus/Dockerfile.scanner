@@ -1,0 +1,15 @@
+# The image of the scheduled scan: gpuwarden plus kubectl, which
+# `gpuwarden scan --live` runs to read the cluster. Build the gpuwarden image
+# first, then this one, from the repository root:
+#
+#   docker build -t gpuwarden .
+#   docker build -t <registry>/gpuwarden-scanner -f deploy/prometheus/Dockerfile.scanner .
+#
+# Pick a kubectl within one minor version of your API server.
+ARG GPUWARDEN_IMAGE=gpuwarden
+ARG KUBECTL_IMAGE=registry.k8s.io/kubectl:v1.35.12@sha256:6c5c828dd5bfeb75788e968820ce2048b625729e1f806ef8c6c24f711f562734
+
+FROM ${KUBECTL_IMAGE} AS kubectl
+
+FROM ${GPUWARDEN_IMAGE}
+COPY --from=kubectl /bin/kubectl /usr/local/bin/kubectl

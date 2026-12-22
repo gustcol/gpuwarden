@@ -122,6 +122,20 @@ the findings filter box, and without it the box stays hidden. It is a view of th
 is the stable contract; the HTML layout can change between releases, so do not
 parse it.
 
+### Prometheus metrics and alerts
+
+```
+bin/gpuwarden scan --dir test/fixtures/bad --metrics gpuwarden_scan.prom
+bin/gpuwarden exporter --file gpuwarden_scan.prom --listen 127.0.0.1:9403
+```
+
+`anomaly` and `correlate` take `--metrics` too. The file holds rule ids,
+severities and counts, and says when a run was incomplete or failed. Namespace
+names are added only with `--metrics-namespaces`, which shows them to anyone who
+can read the metrics. Manifests, alert rules and limits are in
+[INTEGRATIONS.md](INTEGRATIONS.md#prometheus-output). This has not run on a live
+cluster yet.
+
 ### Choosing the cluster
 
 `scan --live` and `verify` use whatever your kubeconfig points at, which is
@@ -612,7 +626,8 @@ To update the list:
 3. Telemetry agent and anomaly model. A first version exists (`gpuwarden agent`,
    `gpuwarden anomaly`, `deploy/agent/`, see [docs/TELEMETRY.md](TELEMETRY.md)).
    It has run on one GPU host (40 GPU processes matched) and on synthetic data.
-   Still open: streaming detection, DCGM checks on real clusters, alert routing.
+   Still open: streaming detection, DCGM checks on real clusters, and trying the
+   Prometheus alerts on a cluster.
 
 ## Safety
 

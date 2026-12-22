@@ -1,0 +1,83 @@
+# Serves the latest result on /metrics. It has no service account token, so a
+# caller who breaks into it cannot read the cluster. It mounts the result read
+# only.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gpuwarden-exporter
+  namespace: gpuwarden-system
+  labels:
+    app.kubernetes.io/name: gpuwarden-exporter
+spec:
+  replicas: 1
+  # The volume is ReadWriteOnce: do not start the new pod next to the old one.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gpuwarden-exporter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gpuwarden-exporter
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        # OpenShift: delete fsGroup, restricted-v2 assigns one.
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: exporter
+          # The image of the repository Dockerfile. Pin it by digest.
+          image: registry.example.com/gpuwarden:CHANGE-ME
+          args:
+            - exporter
+            - --file=/metrics/scan.prom
+            - --listen=:9403
+          ports:
+            - name: metrics
+              containerPort: 9403
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 5m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          # Not an HTTP probe: /metrics answers 503 until the first scan.
+          readinessProbe:
+            tcpSocket:
+              port: metrics
+            periodSeconds: 30
+          volumeMounts:
+            - name: metrics
+              mountPath: /metrics
+              readOnly: true
+      volumes:
+        - name: metrics
+          persistentVolumeClaim:
+            claimName: gpuwarden-metrics
+            readOnly: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gpuwarden-exporter
+  namespace: gpuwarden-system
+  labels:
+    app.kubernetes.io/name: gpuwarden-exporter
+spec:
+  selector:
+    app.kubernetes.io/name: gpuwarden-exporter
+  ports:
+    - name: metrics
+      port: 9403
+      targetPort: metrics

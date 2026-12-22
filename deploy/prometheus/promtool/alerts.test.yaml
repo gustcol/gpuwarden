@@ -1,0 +1,139 @@
+# promtool test rules alerts.test.yaml
+rule_files:
+  - rules.yaml
+evaluation_interval: 1m
+tests:
+  - name: a finding fires and clears after the fix
+    interval: 1m
+    input_series:
+      - series: 'gpuwarden_findings{command="scan",rule="GPW-001",severity="critical",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '1x30 0x30'
+      - series: 'gpuwarden_run_complete{command="scan",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '1x61'
+      - series: 'gpuwarden_last_run_timestamp_seconds{command="scan",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '0+60x400'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 5m
+        exp_samples:
+          - labels: '{alertname="GPUWardenCriticalFinding"}'
+            value: 1
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 30m
+        exp_samples:
+          - labels: '{alertname="GPUWardenCriticalFinding"}'
+            value: 1
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 45m
+        exp_samples: []
+  - name: a clean complete run fires nothing
+    interval: 1m
+    input_series:
+      - series: 'gpuwarden_findings{command="scan",rule="GPW-001",severity="critical",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '0x60'
+      - series: 'gpuwarden_run_complete{command="scan",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '1x60'
+      - series: 'gpuwarden_last_run_timestamp_seconds{command="scan",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '0+60x400'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 45m
+        exp_samples: []
+  - name: a finding stays when a later run is incomplete
+    interval: 1m
+    input_series:
+      - series: 'gpuwarden_findings{command="scan",rule="GPW-001",severity="critical",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '1x10 stale'
+      - series: 'gpuwarden_run_complete{command="scan",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '1x10 0x50'
+      - series: 'gpuwarden_last_run_timestamp_seconds{command="scan",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '0+60x400'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 45m
+        exp_samples:
+          - labels: '{alertname="GPUWardenCriticalFinding"}'
+            value: 1
+          - labels: '{alertname="GPUWardenRunIncomplete"}'
+            value: 1
+  - name: a finding does not stay when a complete run no longer lists it
+    interval: 1m
+    input_series:
+      - series: 'gpuwarden_findings{command="scan",rule="GPW-001",severity="critical",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '1x10 stale'
+      - series: 'gpuwarden_run_complete{command="scan",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '1x60'
+      - series: 'gpuwarden_last_run_timestamp_seconds{command="scan",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '0+60x400'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 45m
+        exp_samples: []
+  - name: the hold ends after one day
+    interval: 1m
+    input_series:
+      - series: 'gpuwarden_findings{command="scan",rule="GPW-001",severity="critical",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '1x10 stale'
+      - series: 'gpuwarden_run_complete{command="scan",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '1x10 0x1600'
+      - series: 'gpuwarden_last_run_timestamp_seconds{command="scan",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '0+60x1600'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 23h
+        exp_samples:
+          - labels: '{alertname="GPUWardenCriticalFinding"}'
+            value: 1
+          - labels: '{alertname="GPUWardenRunIncomplete"}'
+            value: 1
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 25h
+        exp_samples:
+          - labels: '{alertname="GPUWardenRunIncomplete"}'
+            value: 1
+  - name: the finding stays and the loss is reported when the exporter goes away
+    interval: 1m
+    input_series:
+      - series: 'gpuwarden_findings{command="scan",rule="GPW-001",severity="critical",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '1x10 stale'
+      - series: 'gpuwarden_run_complete{command="scan",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '1x10 stale'
+      - series: 'gpuwarden_last_run_timestamp_seconds{command="scan",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '0+60x10 stale'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 45m
+        exp_samples:
+          - labels: '{alertname="GPUWardenCriticalFinding"}'
+            value: 1
+          - labels: '{alertname="GPUWardenScanMissing"}'
+            value: 1
+  - name: a scan that stops running becomes stale
+    interval: 1m
+    input_series:
+      - series: 'gpuwarden_findings{command="scan",rule="GPW-001",severity="critical",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '0x300'
+      - series: 'gpuwarden_run_complete{command="scan",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '1x300'
+      - series: 'gpuwarden_last_run_timestamp_seconds{command="scan",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '0x300'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 2h
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 3h10m
+        exp_samples:
+          - labels: '{alertname="GPUWardenRunStale"}'
+            value: 1
+  - name: no metrics at all
+    interval: 1m
+    input_series:
+      - series: 'up{job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '0x60'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 45m
+        exp_samples:
+          - labels: '{alertname="GPUWardenScanMissing"}'
+            value: 1

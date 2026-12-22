@@ -1,0 +1,69 @@
+# The alerts for the Prometheus Operator. Your Prometheus object decides which
+# rules it loads (ruleSelector): add the labels it asks for. The same groups
+# are in promtool/rules.yaml, where `promtool test rules` checks them.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: gpuwarden
+  namespace: gpuwarden-system
+  labels:
+    app.kubernetes.io/name: gpuwarden
+spec:
+  groups:
+    - name: gpuwarden
+      rules:
+        # The second half holds the alert when the finding is gone but nothing
+        # says it was fixed: the latest run is incomplete or failed, or there
+        # are no metrics at all. It holds for one day.
+        - alert: GPUWardenCriticalFinding
+          expr: |
+            gpuwarden_findings{severity="critical"} > 0
+            or
+            (
+              last_over_time(gpuwarden_findings{severity="critical"}[1d]) > 0
+              unless on (job, instance, command) (gpuwarden_run_complete == 1)
+            )
+          labels:
+            severity: critical
+          annotations:
+            summary: "GPUWarden {{ $labels.command }}: critical finding {{ $labels.rule }} is open"
+            description: "Open count {{ $value }}. The metrics carry no names: run the command again to see which objects."
+        # anomaly and correlate findings are never rated above high.
+        - alert: GPUWardenHighFinding
+          expr: |
+            gpuwarden_findings{severity="high"} > 0
+            or
+            (
+              last_over_time(gpuwarden_findings{severity="high"}[1d]) > 0
+              unless on (job, instance, command) (gpuwarden_run_complete == 1)
+            )
+          labels:
+            severity: warning
+          annotations:
+            summary: "GPUWarden {{ $labels.command }}: high finding {{ $labels.rule }} is open"
+            description: "Open count {{ $value }}. The metrics carry no names: run the command again to see which objects."
+        - alert: GPUWardenRunIncomplete
+          expr: gpuwarden_run_complete == 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: "GPUWarden {{ $labels.command }}: the last run failed or was incomplete"
+            description: "Not everything was checked, so no open finding does not mean clean. See the log of the run and gpuwarden_rule_not_evaluated."
+        # Three missed hourly runs. Change it with the schedule.
+        - alert: GPUWardenRunStale
+          expr: time() - gpuwarden_last_run_timestamp_seconds > 10800
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "GPUWarden {{ $labels.command }}: no new result for three hours"
+            description: "The scheduled run has stopped or cannot write its result. The numbers shown are old."
+        - alert: GPUWardenScanMissing
+          expr: absent(gpuwarden_last_run_timestamp_seconds{command="scan"})
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "GPUWarden: there are no scan metrics"
+            description: "Nothing has run, the exporter is down, or Prometheus does not scrape it."
