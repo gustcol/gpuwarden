@@ -121,6 +121,15 @@
           "done_when": "The rule passes its fixtures and the probe gives a clear result against a stub exporter on a CPU-only lab."
         },
         {
+          "id": "rule-slurm-metrics",
+          "title": "Slurm metrics open without a login",
+          "summary": "Slurm 25.11 and newer can serve job, user and node metrics over HTTP. When this is on, the default asks for no login, and everyone can read them unless private data is configured. A rule should flag it.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The rule finds the open setting in saved Slurm configuration and stays quiet when only listed users have access."
+        },
+        {
           "id": "rule-inference",
           "title": "Inference servers open across namespaces",
           "summary": "A rule that flags model servers such as vLLM and Triton that any tenant can call without authentication.",
@@ -154,6 +163,17 @@
             "Owner approval"
           ],
           "done_when": "Evidence is collected from a confidential GPU host and its age is reported."
+        },
+        {
+          "id": "ib-pkeys",
+          "title": "InfiniBand partition keys",
+          "summary": "Check whether each tenant has its own InfiniBand partition. Outside testers found wrong or missing keys at GPU cloud providers in 2026.",
+          "status": "blocked",
+          "scenarios": [],
+          "needs": [
+            "RDMA hardware"
+          ],
+          "done_when": "The check finds a shared partition and passes a separated one on real hardware."
         }
       ]
     },
@@ -578,6 +598,108 @@
             "Correlate command"
           ],
           "done_when": "A gap, a restart and a changed setting each show in the records, and old recordings still load."
+        }
+      ]
+    },
+    {
+      "id": "integrations",
+      "title": "Works with your monitoring",
+      "goal": "Read from and report to the tools a cluster already runs, so nobody has to install a second monitoring stack.",
+      "items": [
+        {
+          "id": "int-prometheus",
+          "title": "Prometheus metrics and alerts",
+          "summary": "Export scan results and anomaly findings as metrics, with example alerts and a dashboard. On OpenShift this uses monitoring for user projects.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "A finding on a CPU-only lab cluster raises a Prometheus alert and clears after the fix."
+        },
+        {
+          "id": "int-netobserv",
+          "title": "Network flows from NetObserv",
+          "summary": "Read flow records from the Network Observability operator, which runs on Kubernetes and OpenShift. They carry bytes per pod, which the data theft and tenant contact rules need.",
+          "status": "next",
+          "scenarios": [
+            "S2",
+            "S4",
+            "S5",
+            "S7"
+          ],
+          "needs": [],
+          "done_when": "Exported flows load without manual changes, and both rules run on them in a lab."
+        },
+        {
+          "id": "int-hubble",
+          "title": "Contacts from Cilium Hubble",
+          "summary": "Read the Hubble flow export to see which pods talk to each other. It has no byte counts, so it helps with tenant contact and not with data theft.",
+          "status": "later",
+          "scenarios": [
+            "S5"
+          ],
+          "needs": [],
+          "done_when": "A saved Hubble export loads, and rules that need byte counts are reported as not evaluated."
+        },
+        {
+          "id": "int-tetragon",
+          "title": "Process events from Tetragon",
+          "summary": "Read process starts and exits from Tetragon where it is already installed, so the agent needs fewer rights on the node.",
+          "status": "later",
+          "scenarios": [
+            "S2",
+            "S3"
+          ],
+          "needs": [],
+          "done_when": "Saved Tetragon events load as host records, and command lines are dropped."
+        },
+        {
+          "id": "int-slurm-metrics",
+          "title": "Slurm metrics and accounting",
+          "summary": "Read job records from Slurm accounting and queue metrics from its own metrics endpoint in version 25.11 and newer.",
+          "status": "next",
+          "scenarios": [
+            "S1",
+            "S3",
+            "S7"
+          ],
+          "needs": [],
+          "done_when": "Saved output from both sources loads, and older versions still work with accounting alone."
+        },
+        {
+          "id": "int-otlp",
+          "title": "OpenTelemetry output",
+          "summary": "Send findings as OpenTelemetry logs, so they reach whatever the operator already uses for search and alerts.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "A collector receives each finding once, with its rule, severity and evidence."
+        },
+        {
+          "id": "int-openreports",
+          "title": "Findings inside the cluster",
+          "summary": "Write findings as OpenReports objects that other policy tools can show. Off by default, because it needs write access.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Findings appear as reports in the cluster, and the default install still has no write permission."
+        },
+        {
+          "id": "int-sarif",
+          "title": "Findings in pull requests",
+          "summary": "Write SARIF, so a manifest that breaks isolation is flagged in code review before it reaches the cluster.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "GitHub code scanning shows a finding on the right line of a bad manifest."
+        },
+        {
+          "id": "int-helm",
+          "title": "Helm chart",
+          "summary": "One install for the agent and scheduled scans on Kubernetes and OpenShift, read only by default.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The chart installs and uninstalls cleanly on both lab platforms, and a test proves it grants no write access."
         }
       ]
     },

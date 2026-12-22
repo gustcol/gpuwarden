@@ -16,9 +16,11 @@
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
-GPUWarden checks whether the tenants of a shared GPU cluster are really kept
-apart. It finds risky settings, then tries to cross the boundary itself in a
-lab, so you don't have to take the configuration's word for it.
+GPUWarden is an open source security scanner for multi-tenant GPU clusters on
+Kubernetes, OpenShift and Slurm. It checks whether the tenants of a shared
+cluster are really kept apart. It finds risky settings, then tries to cross the
+boundary itself in a lab, so you don't have to take the configuration's word
+for it.
 
 It is for people who run GPU clouds, research clusters and internal AI platforms.
 
@@ -94,6 +96,7 @@ names first.
 - [Isolation probes](docs/VERIFY.md) and the [lab walkthrough](docs/LAB.md)
 - [Node agent and telemetry](docs/TELEMETRY.md)
 - [Cross-layer rules](docs/CORRELATE.md), with their evaluation and limits
+- [Integrations](docs/INTEGRATIONS.md): the plan for Prometheus, OpenShift, Slurm and others
 - [JSON report format](docs/report-schema.md)
 
 ## Use it safely
