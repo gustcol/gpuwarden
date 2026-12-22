@@ -13,6 +13,8 @@ permissions:
 jobs:
   binaries:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: release
     permissions:
       contents: write   # create the release and upload assets
       id-token: write   # keyless cosign signing
@@ -21,9 +23,14 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          # A supported Go release, so the binaries get current security fixes.
+          go-version: "1.27.5"
+          # No shared cache: nothing from another run may end up in a release.
+          cache: false
       - name: Test
         run: make check
       - name: Build static binaries
@@ -55,6 +62,8 @@ jobs:
 
   image:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: release
     needs: binaries
     permissions:
       contents: read
@@ -65,6 +74,8 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Image name
         id: name
         run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
