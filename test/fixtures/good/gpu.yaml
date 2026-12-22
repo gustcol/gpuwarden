@@ -1,0 +1,69 @@
+# GPU operator with whole GPUs only (no sharing), and a GPU node that serves
+# one tenant (tenant-good, pod train in tenant.yaml).
+apiVersion: nvidia.com/v1
+kind: ClusterPolicy
+metadata:
+  name: gpu-cluster-policy
+spec:
+  devicePlugin:
+    enabled: true
+    config:
+      name: device-plugin-config
+      default: whole
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nvidia-device-plugin-daemonset
+  namespace: gpu-operator
+  labels: {app.kubernetes.io/part-of: gpu-operator}
+spec:
+  selector:
+    matchLabels: {app: nvidia-device-plugin-daemonset}
+  template:
+    metadata:
+      labels: {app: nvidia-device-plugin-daemonset}
+    spec:
+      containers:
+        - name: plugin
+          image: nvcr.io/nvidia/k8s-device-plugin:v0.17.0
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: device-plugin-config
+  namespace: gpu-operator
+data:
+  whole: |
+    version: v1
+    flags:
+      migStrategy: none
+    sharing:
+      timeSlicing:
+        renameByDefault: true
+        resources:
+          - name: nvidia.com/gpu
+            replicas: 1
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: gpu-node-1
+  labels: {nvidia.com/cuda.driver-version.full: "580.196.11"}
+spec:
+  taints:
+    - {key: nvidia.com/gpu, effect: NoSchedule}
+status:
+  allocatable:
+    cpu: "32"
+    nvidia.com/gpu: "4"
+---
+# DRA: a GPU DeviceClass exists, and tenant-good caps DRA claims in its quota.
+apiVersion: resource.k8s.io/v1
+kind: DeviceClass
+metadata:
+  name: gpu.nvidia.com
+spec:
+  selectors:
+    - cel:
+        expression: device.driver == 'gpu.nvidia.com'

@@ -1,0 +1,341 @@
+# gpuwarden verify
+
+`gpuwarden verify` runs active isolation probes against a cluster. Each probe
+has two runs:
+
+- **broken** (the positive control): a setup that is wrong on purpose, in the
+  lab namespace `gpuwarden-e4`. It must report FOUND. If it does not, the probe
+  is blind.
+- **isolated**: two tenants, `tenant-a` (writer) and `tenant-b` (reader), from
+  `lab/e2-tenants.yaml`. It must report NOT_FOUND.
+
+| Broken | Isolated | Verdict |
+| --- | --- | --- |
+| FOUND | NOT_FOUND | PASS |
+| any | FOUND | LEAK |
+| NOT_FOUND or ERROR | NOT_FOUND or ERROR | INCONCLUSIVE |
+| FOUND | ERROR | INCONCLUSIVE |
+
+A probe whose positive control fails is never PASS. A marker is random per
+run, so a FOUND in the isolated run is real evidence even when the control
+failed, and it is reported as LEAK.
+
+Exit codes: `0` every probe passes, `1` at least one leak in isolated mode,
+`2` usage error or the cluster could not be reached, `4` at least one probe is
+inconclusive. When both a leak and an inconclusive probe occur, the exit code
+is 1.
+
+LAB ONLY. The broken modes run privileged pods with host paths. Use this only
+on a cluster you operate or may test. B2, B3 and B4 passed on k3s and on OKD
+4.20 in the lab, and B1 passed on an RTX A6000 in docker host mode (not
+inside a cluster). B5 ran on k3s and was inconclusive (no GPU node). A cluster you have not tried may still show differences,
+so treat the first run there as a test of the probes.
+
+## Running it
+
+```
+make build
+bin/gpuwarden verify b2 --context lab --node <worker>  # replaces lab/b2-shm-probe.sh
+bin/gpuwarden verify b3 --context lab --node <worker>
+bin/gpuwarden verify b4 --context lab
+bin/gpuwarden verify b1 --context lab               # needs a node with nvidia.com/gpu
+bin/gpuwarden verify b5 --context lab               # same, GPU not requested by the tenant pods
+bin/gpuwarden verify --context lab                  # all five
+bin/gpuwarden verify b2 b3 --context lab --json verify.json    # JSON, see verify-schema.md
+```
+
+Choosing the cluster: verify creates privileged pods in the broken mode, so
+it refuses to start unless you name the cluster with `--context <name>`
+(optionally with `--kubeconfig <file>`), or pass `--yes` to accept whatever
+your kubeconfig points at right now. Both flags are passed to `oc` or
+`kubectl` on every call. Before the first call verify prints the CLI,
+kubeconfig, context and API server URL to stderr. `--docker` needs neither.
+Scripts must pass `--context` or `--yes`.
+
+Flags: `--cli oc|kubectl` (default: the first that reaches the cluster, `oc`
+first; nothing depends on one of them), `--node` (pin every pod to that node),
+`--keep` (skip cleanup), `--timeout` (wait per pod, default 3m, B1 five times
+that), `--image-base`, `--image-net`, `--image-cuda`. GPU and scheduling flags are
+described in [GPU flags](#gpu-flags-b1-and-b5) and [Scheduling](#scheduling-nodename-or-scheduler).
+
+Without `--node`, B2 and B3 let the scheduler place the writer and then pin the
+reader to the writer's node. Nothing else is needed for "same node".
+
+`gpuwarden verify b2` replaces `lab/b2-shm-probe.sh`. The script stays for now
+and does the same thing; it will be removed once the Go probe has run on every
+lab platform.
+
+## What it touches
+
+- Pods are created only in `tenant-a`, `tenant-b` and `gpuwarden-e4`. Every
+  call that names a namespace refuses any other one (`guard` in
+  `pkg/verify/cluster.go`, covered by tests).
+- Pods are named `sv-<probe>-<role>-<run id>` and carry
+  `app.kubernetes.io/managed-by=gpuwarden-verify`,
+  `gpuwarden.brainiacs/verify-run=<run id>` and `gpuwarden.brainiacs/probe`.
+- Cleanup deletes pods with the selector `managed-by=gpuwarden-verify,verify-run=<id>`
+  and nothing else. It also never deletes the namespaces. Pods left by an
+  earlier run that crashed are not touched: remove them with
+  `kubectl delete pod -n gpuwarden-e4 -l app.kubernetes.io/managed-by=gpuwarden-verify`.
+- It creates and labels `gpuwarden-e4` (privileged Pod Security labels) when a
+  broken mode needs it. On OpenShift it grants the privileged SCC to
+  `gpuwarden-e4:default` with the rolebinding `gpuwarden-e4-scc-privileged`,
+  exactly as the script does (get, then create if missing). The rolebinding
+  and the namespace stay after the run; `kubectl delete namespace gpuwarden-e4`
+  removes them.
+- Isolated pods pass Pod Security `restricted` and the OpenShift
+  `restricted-v2` SCC (`runAsUser` is only set on plain Kubernetes), carry
+  requests and limits for the tenant quota, and do not mount a service
+  account token. Images are pinned, never `:latest`.
+- With `--keep` nothing is cleaned, including host markers. The run prints the
+  selector to delete with.
+
+## B2, shared memory
+
+The writer puts a file with a random name in `/dev/shm`; the reader, in
+another namespace on the same node, checks whether that file exists.
+
+- Broken: both pods mount the node's `/dev/shm` (hostPath, privileged). The
+  reader must see the file. A pod in `gpuwarden-e4` removes the marker from the
+  node afterwards.
+- Isolated: each pod gets its own memory backed `/dev/shm`.
+
+It proves that two ordinary pods in different tenants do not share
+`/dev/shm` on a node. It does not cover `hostIPC` (the scanner covers that,
+GPW-001), SysV IPC, or POSIX shared memory created by a host process.
+
+## B3, scratch
+
+The writer drops a marker file in its scratch directory and in `/tmp`. The
+reader looks for it.
+
+- Broken: both pods mount the host directory `/var/tmp/gpuwarden-b3`
+  (hostPath `DirectoryOrCreate`, privileged). The reader must find the file.
+  A pod in `gpuwarden-e4` removes the marker (the directory stays).
+- Isolated: each tenant has its own `emptyDir` at `/scratch`. The reader looks
+  in its own `/scratch`, `/tmp`, `/var/tmp` and `/dev/shm`, one directory
+  level deep, by file name and by first line. Those are the only places a pod
+  without any host mount can reach on the node.
+
+It proves that scratch written by one tenant is not visible to another that
+gets a fresh emptyDir on the same node. It does not look through the node's
+filesystem (it has no privilege to), does not cover files left on a hostPath
+that tenants are allowed to mount (the scanner flags hostPath, GPW-003), nor
+data that survives in a PersistentVolume.
+
+## B4, network
+
+The server is a busybox `httpd` that answers with a random marker on port
+8080. The client calls it three times with a 3 second timeout; only a
+response that carries the marker counts. The server is ready only when it
+answers on its own loopback, so a slow start is never read as a blocked
+network.
+
+- Broken: server and client both in `gpuwarden-e4`, which has no NetworkPolicy.
+  The client must reach the server. The client is not in `tenant-b` for the
+  control because `tenant-b` has a default-deny egress policy, which would
+  block it on purpose and make the control fail for the right reason.
+- Isolated: server in `tenant-a`, client in `tenant-b`, both under
+  default-deny. The client must not reach the server.
+
+It proves that the default-deny policies in the two tenants stop pod to pod
+traffic across the namespaces, and that the probe can see a connection when
+one is allowed. A CNI that does not enforce NetworkPolicy (some k3s setups)
+will make the isolated run FOUND: that is a correct finding, the policies do
+nothing there. It tests one direction and one port, pod IP only. It does not
+test Services, egress to the internet, or the node network.
+
+## B1, GPU memory
+
+Question: when a process in one tenant frees GPU memory, can the next process
+on that GPU, in another tenant, read what was left?
+
+The writer fills as much GPU memory as it can with a random 32 byte marker in
+64 MiB chunks, frees it and exits. The reader allocates as much as it can,
+**never writes to it**, copies it back to the host and searches for the
+marker. The reader's scan must cover at least 90 percent of what the writer
+filled, otherwise the result is ERROR (not NOT_FOUND): a reader that could not
+get the memory has not looked. Writer and reader print the GPU UUID and must
+match, so a second GPU on the node cannot fake a clean result (see
+[multi-GPU nodes](#gpu-flags-b1-and-b5)). In cluster mode `--cap-mib` limits
+what each process touches (default 8192 MiB, `0` is the whole GPU).
+
+The CUDA program (`pkg/verify/b1probe.cu`) is embedded in the binary. An init
+container writes it to an emptyDir and builds it with `nvcc`, then the main
+container runs it, so no prebuilt image is needed. The default image is
+`docker.io/nvidia/cuda:12.6.3-devel-ubuntu22.04` (pinned tag; not pulled during
+development, check it exists or pass `--image-cuda`). The pods run as
+non-root with all capabilities dropped and request one GPU resource (`--gpu-resource`, default `nvidia.com/gpu`).
+
+**Refusal.** B1 does not create any pod unless a node has allocatable
+`nvidia.com/gpu`. Without one it reports INCONCLUSIVE with that reason. It
+picks the first GPU node, or the one named with `--node`.
+
+**Positive control.** One process, one pod, one CUDA context: write the marker,
+free it with `cudaFree`, allocate again without clearing, read. No device reset
+happens in between. This is sound as a test of the reader because it uses the
+same allocation and scan code as the isolated reader, on memory that
+provably held the marker a moment before, and CUDA does not clear device memory
+on `cudaFree` or on a new `cudaMalloc` within one context. If the control
+reports FOUND, the reader can see residue when there is some. It is not a
+cross-tenant leak and does not claim to be: it is the guarantee that a
+NOT_FOUND from the isolated run means "looked and nothing there". If this
+driver or GPU does clear freed memory even within a context, or the new
+allocations do not overlap the old ones, the control reports NOT_FOUND and the
+verdict is INCONCLUSIVE, with that explanation.
+
+**Isolated run.** Writer in `tenant-a`, then reader in `tenant-b`, as separate
+pods on the same GPU, one after the other. The tenant quota
+(`requests.nvidia.com/gpu: "1"`) lets only one run at a time, and a finished
+pod does not count.
+
+What it proves: on this driver, a fresh process does not see the previous
+process's freed memory. What it does not: that other leaks are impossible.
+Residue in memory the reader cannot allocate (another process holding it)
+cannot be read. It does not cover time slicing or MPS (a different
+isolation question; MIG slices can be tested with `--gpu-resource`, one
+slice at a time), nor L2 cache or registers. The scanner checks the
+configuration around those.
+
+Status: manifests and parsing are unit tested. The CUDA program has been
+compiled and run on an NVIDIA RTX A6000 in docker host mode (see below), but
+not yet inside a cluster, because the lab clusters have no GPU.
+
+### B1 on a host with docker (no cluster)
+
+```
+bin/gpuwarden verify b1 --docker                    # cap 4096 MiB, GPU 0
+bin/gpuwarden verify b1 --docker --cap-mib 2048 --gpu 0 --json b1.json
+```
+
+For a GPU on a standalone host that other processes also use. It needs
+`docker` with the NVIDIA runtime and `nvidia-smi`. No cluster is contacted.
+
+- Hard cap: every allocation is limited by `--cap-mib` (default 4096, maximum
+  8192, minimum 64). The reader never asks for all free memory in this mode.
+- Before anything starts, `nvidia-smi` must report at least cap + 8192 MiB
+  free; otherwise the run is refused (INCONCLUSIVE) and no container is
+  started.
+- Containers: `gpuwarden-b1-<run>-selftest` (positive control, one process),
+  then `gpuwarden-b1-<run>-writer` and `gpuwarden-b1-<run>-reader` (the isolated
+  case, two separate containers, one after the other). Each runs
+  `--gpus device=<id>`, as user 1001 with `--cap-drop ALL`,
+  `no-new-privileges`, 1 GiB of RAM and a tmpfs for the build. Never
+  `--privileged`. They build the program inside the container, so each start
+  takes a few seconds.
+- Cleanup removes exactly those names with `docker rm -f`. `--keep` leaves
+  them.
+- Output includes the GPU name, driver version, cap and the time of each
+  container.
+
+The isolated case here is two containers, not two Kubernetes tenants: it tests
+the driver and the NVIDIA runtime, which is the part that decides whether
+memory is scrubbed between processes. The same positive control rule applies:
+if the self-test cannot find the marker after a free in one process, the
+result is INCONCLUSIVE.
+
+## B5, GPU that was not requested
+
+Question: can a pod that never asked for a GPU use one anyway? On a node with
+the NVIDIA runtime this can happen through the image's own
+`NVIDIA_VISIBLE_DEVICES=all`, an explicit env var, or a RuntimeClass that
+injects the devices.
+
+Every pod runs `nvidia-smi -L` and `ls /dev/nvidia*`. A pod counts as seeing
+a GPU when `nvidia-smi -L` lists a GPU or MIG device, or a `/dev/nvidia<N>`
+node exists (`nvidiactl` and `nvidia-uvm` alone do not count).
+
+- Broken (control): a pod in `gpuwarden-e4` that requests the GPU resource
+  (`--gpu-resource`). It must list at least one GPU, otherwise the control is
+  blind and the verdict is INCONCLUSIVE.
+- Isolated: three pods in `tenant-b`, restricted, no GPU request, no service
+  account token, default quota sized limits, on the GPU node:
+  1. the plain CUDA image,
+  2. the same with `NVIDIA_VISIBLE_DEVICES=all` set in the pod,
+  3. `runtimeClassName: <--runtime-class>` (default `nvidia`).
+
+  Any GPU seen in any of them is FOUND and the verdict is LEAK; the detail
+  names the variant that leaked. Variant 3 is skipped, with a note, when
+  `--runtime-class ""` is given or the RuntimeClass does not exist.
+
+Like B1, B5 refuses to run without a GPU node and uses `--node` or the first
+one. A pod without `nvidia-smi` and with no `/dev/nvidia<N>` counts as
+NOT_FOUND: the NVIDIA runtime injects `nvidia-smi` together with the devices,
+so in the clean case it is normally missing. A pod that dies before it prints
+its last line is ERROR.
+
+**A B5 LEAK on a provider's default setup is a provider finding.** If it shows
+up on a managed GPU service with its default node image, runtime or device
+plugin settings, report it to the provider privately first, following
+[SECURITY.md](../SECURITY.md), before you publish anything. Check first that
+the cluster's own config (a default runtime of `nvidia`, a mutating webhook,
+the image's env) is not the cause.
+
+What it proves: on this node, with these three pod shapes, an unrequested pod
+has no GPU. It does not cover other ways to get a GPU (DRA claims, a
+privileged pod, `hostPath` on `/dev`, a different RuntimeClass); the scanner
+flags those configurations.
+
+## GPU flags (B1 and B5)
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--gpu-resource <name>` | `nvidia.com/gpu` | Resource requested by GPU pods and used to find GPU nodes. MIG (`nvidia.com/mig-1g.10gb`) and renamed resources (`nvidia.com/gpu.shared`) work. |
+| `--cap-mib <n>` | cluster 8192, docker 4096 | B1: GPU memory each probe touches. In cluster mode `0` means the whole GPU. In docker mode the range is 64 to 8192. |
+| `--reader-tries <n>` | 3 | B1: how often the reader is rerun when it lands on another GPU than the writer. |
+| `--runtime-class <name>` | `nvidia` | B5: RuntimeClass of the third variant; empty skips it. |
+
+The tenant quota in `lab/e2-tenants.yaml` limits `requests.nvidia.com/gpu`
+only. With another `--gpu-resource` add the matching `requests.<resource>`
+line if you want the quota to cap it.
+
+The B1 program prints the GPU name, the CUDA driver version and the UUID, and
+the pod also runs `nvidia-smi --query-gpu=name,driver_version,uuid,mig.mode.current`
+when the image has it. These end up in the text output and in the JSON
+(`gpu`, see verify-schema.md). The `RESULT` line did not change.
+
+**Multi-GPU nodes.** The writer and the reader are separate pods, and the
+device plugin may give them different GPUs. Both UUIDs are recorded. If they
+differ, the reader is rerun, up to `--reader-tries` times in total. If it
+never lands on the writer's GPU the result is ERROR and the probe is
+INCONCLUSIVE with that reason: the reader did not look at the writer's memory,
+so a clean scan would prove nothing. A reader that finds the random marker is
+a LEAK on whatever GPU it ran. A node with a single GPU (or a single MIG
+slice) is recommended and avoids all of this.
+
+## Scheduling: nodeName or scheduler
+
+By default pods are pinned with `spec.nodeName`. That skips the scheduler, so
+taints, Kueue and Volcano admission and DRA allocation do not apply. With
+`--schedule` every pinned pod gets a `nodeSelector` on `kubernetes.io/hostname`
+and tolerations instead, and goes through the scheduler.
+
+- Tolerations are built from the taints of the node (read from the node list)
+  plus every `--toleration key[=value]:effect` (repeatable; `key:effect`
+  tolerates any value). Taints under `node.kubernetes.io/` (unschedulable,
+  not-ready, pressure) are never tolerated, so a cordoned or unhealthy node
+  stays unused.
+- `--toleration` without `--schedule` is an error.
+- The hostname label must equal the node name. On clouds where it does not,
+  keep the default.
+- Pods can stay Pending (quota, queue admission, no free GPU). That shows up
+  as a timeout and an INCONCLUSIVE probe, with the pod's events in the detail.
+
+## Schema
+
+`--json` writes the report described in [verify-schema.md](verify-schema.md).
+
+### AppArmor and recent NVIDIA drivers (docker mode)
+
+On a host with driver 620.70.10, every CUDA program in a container failed with
+"OS call failed or operation not supported on this OS". `nvidia-smi` worked fine.
+The kernel log showed the host's `docker-default` AppArmor profile denying
+`create` on a `unix`/`seqpacket` socket, which `libcuda` opens when it creates a
+context. B1 then reports INCONCLUSIVE, because the positive control errors out.
+
+`gpuwarden verify b1 --docker --apparmor-unconfined` runs the probe containers
+without that profile. Capabilities stay dropped, `no-new-privileges` stays on,
+and the containers still run as UID 1001. The flag changes nothing on the host
+and affects only the probe's own containers. Kubernetes nodes with the same
+driver and an AppArmor runtime default can hit the same failure. In that case,
+B1 in cluster mode reports INCONCLUSIVE rather than a pass.

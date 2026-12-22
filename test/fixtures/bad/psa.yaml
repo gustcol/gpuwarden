@@ -1,0 +1,15 @@
+# Pod Security Admission labels. tenant-bad (in tenant.yaml) has no enforce
+# label at all (GPW-022).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-psa-privileged  # GPW-023
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-psa-baseline    # GPW-024
+  labels:
+    pod-security.kubernetes.io/enforce: baseline

@@ -1,0 +1,51 @@
+# The same areas done right: GPW-046, GPW-047, GPW-052 must stay quiet.
+apiVersion: nvidia.com/v1
+kind: ClusterPolicy
+metadata:
+  name: gpu-policy-hardened
+spec:
+  toolkit:
+    enabled: true
+    env:
+      - {name: DEVICE_LIST_STRATEGY, value: volume-mounts}
+      - {name: ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED, value: "false"}
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: nvidia
+handler: nvidia
+---
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ClusterQueue
+metadata:
+  name: tenant-good-queue
+spec:
+  namespaceSelector:
+    matchLabels: {kubernetes.io/metadata.name: tenant-good}
+---
+# NVIDIA runtime with a GPU request, in a namespace that has a GPU quota and
+# a queue label.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: train-queued
+  namespace: tenant-good
+  labels: {kueue.x-k8s.io/queue-name: tenant-good-queue}
+spec:
+  runtimeClassName: nvidia
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: train
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      resources:
+        limits:
+          nvidia.com/gpu: 1
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]

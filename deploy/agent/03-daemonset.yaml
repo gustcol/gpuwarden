@@ -1,0 +1,94 @@
+# Default variant: no hostPID, no host mounts, non-root, read-only root
+# filesystem, no capabilities. Admitted by the restricted Pod Security profile
+# and by the restricted-v2 SCC on OpenShift (no runAsUser is set on purpose, so
+# OpenShift can assign one from the namespace range).
+#
+# Output goes to stdout as JSON lines, one record per line. Collect it with
+# your normal log pipeline, or add a volume and set --out.
+#
+# Before applying: set the image to your own build, pinned by digest, and set
+# --dcgm-url to a DCGM exporter this pod can reach (see docs/TELEMETRY.md).
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: gpuwarden-agent
+  namespace: gpuwarden-system
+  labels:
+    app.kubernetes.io/name: gpuwarden-agent
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gpuwarden-agent
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gpuwarden-agent
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9402"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: gpuwarden-agent
+      automountServiceAccountToken: true
+      # GPU nodes only (label set by GPU Feature Discovery / the GPU Operator).
+      nodeSelector:
+        nvidia.com/gpu.present: "true"
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: agent
+          # One image runs every subcommand: the release workflow publishes
+          # ghcr.io/<owner>/gpuwarden:<tag> (nothing is published yet, so this
+          # tag is a placeholder) and the Dockerfile entrypoint is `gpuwarden`,
+          # so `args: [agent, ...]` below runs `gpuwarden agent`. Build your own
+          # with the Dockerfile, push it to your registry and replace this with
+          # name@sha256:<digest>. lab/nebius/run-tests.sh does that with AGENT_IMAGE.
+          image: ghcr.io/gustcol/gpuwarden:v0.0.2
+          imagePullPolicy: IfNotPresent
+          args:
+            - agent
+            - --interval=15s
+            - --listen=:9402
+            # Needs a DCGM exporter reachable on the node IP (hostPort 9400 or
+            # hostNetwork). Change this to match your install.
+            - --dcgm-url=http://$(NODE_IP):9400/metrics
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+          ports:
+            - name: metrics
+              containerPort: 9402
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            periodSeconds: 30

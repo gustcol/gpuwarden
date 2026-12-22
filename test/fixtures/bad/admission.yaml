@@ -1,0 +1,185 @@
+# Admission webhooks that break the webhook rules. Every Service lives in
+# kube-system except the one that GPW-034 is about, so each object trips only
+# the rules named next to it.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: policy-fail-open       # GPW-030
+webhooks:
+  - name: pods.policy.example.com
+    failurePolicy: Ignore
+    sideEffects: None
+    admissionReviewVersions: [v1]
+    clientConfig:
+      service: {namespace: kube-system, name: policy, path: /validate}
+    rules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: defaults-fail-open     # GPW-031
+webhooks:
+  - name: pods.defaults.example.com
+    failurePolicy: Ignore
+    sideEffects: None
+    admissionReviewVersions: [v1]
+    clientConfig:
+      service: {namespace: kube-system, name: defaults, path: /mutate}
+    rules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: ["*"]
+        resources: ["*"]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: policy-opt-in-by-pod-label   # GPW-032
+webhooks:
+  - name: pods.optin.example.com
+    failurePolicy: Fail
+    sideEffects: None
+    admissionReviewVersions: [v1]
+    objectSelector:
+      matchLabels: {policy.example.com/enforce: "true"}
+    clientConfig:
+      service: {namespace: kube-system, name: policy, path: /validate}
+    rules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: policy-ignores-labelled-namespaces   # GPW-033
+webhooks:
+  - name: pods.nsignore.example.com
+    failurePolicy: Fail
+    sideEffects: None
+    admissionReviewVersions: [v1]
+    namespaceSelector:
+      matchExpressions:
+        - {key: policy.example.com/ignore, operator: DoesNotExist}
+    clientConfig:
+      service: {namespace: kube-system, name: policy, path: /validate}
+    rules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: injector-in-tenant-namespace   # GPW-034
+webhooks:
+  - name: inject.tenant.example.com
+    failurePolicy: Fail
+    sideEffects: None
+    admissionReviewVersions: [v1]
+    clientConfig:
+      service: {namespace: tenant-bad, name: injector, path: /mutate}
+    rules:
+      - apiGroups: ["apps"]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [deployments]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: policy-match-conditions   # GPW-032
+webhooks:
+  - name: pods.conditions.example.com
+    failurePolicy: Fail
+    sideEffects: None
+    admissionReviewVersions: [v1]
+    matchConditions:
+      - name: skip-annotated-pods
+        expression: "!('policy.example.com/skip' in object.metadata.annotations)"
+    clientConfig:
+      service: {namespace: kube-system, name: policy, path: /validate}
+    rules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: defaults-opt-in-by-pod-label   # GPW-041, mutating webhook skipped by pod label
+webhooks:
+  - name: pods.defaults-optin.example.com
+    failurePolicy: Fail
+    sideEffects: None
+    admissionReviewVersions: [v1]
+    objectSelector:
+      matchLabels: {policy.example.com/defaults: "true"}
+    clientConfig:
+      service: {namespace: kube-system, name: defaults, path: /mutate}
+    rules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: policy-leaves-out-tenant   # GPW-039: selects on the name label, but not tenant-gpu-b
+webhooks:
+  - name: pods.leftout.example.com
+    failurePolicy: Fail
+    sideEffects: None
+    admissionReviewVersions: [v1]
+    namespaceSelector:
+      matchExpressions:
+        - {key: kubernetes.io/metadata.name, operator: NotIn, values: [tenant-gpu-b]}
+    clientConfig:
+      service: {namespace: kube-system, name: policy, path: /validate}
+    rules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [pods]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingWebhookConfiguration
+metadata:
+  name: policy-by-ip-address   # GPW-040
+webhooks:
+  - name: pods.ip.example.com
+    failurePolicy: Fail
+    sideEffects: None
+    admissionReviewVersions: [v1]
+    clientConfig:
+      url: https://10.20.30.40:8443/validate
+    rules:
+      - apiGroups: ["apps"]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [deployments]
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: MutatingWebhookConfiguration
+metadata:
+  name: injector-by-service-url   # GPW-034, named by URL instead of clientConfig.service
+webhooks:
+  - name: inject.url.example.com
+    failurePolicy: Fail
+    sideEffects: None
+    admissionReviewVersions: [v1]
+    clientConfig:
+      url: https://injector.tenant-bad.svc.cluster.local/mutate
+    rules:
+      - apiGroups: ["apps"]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [deployments]

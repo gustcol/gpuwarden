@@ -1,0 +1,35 @@
+# GPW-056: operator and toolkit older than the fix for CVE-2026-24260. The
+# driver version is on gpu-node-1 in gpu-sharing.yaml.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gpu-operator
+  namespace: gpu-operator
+  labels: {app.kubernetes.io/part-of: gpu-operator}
+spec:
+  selector:
+    matchLabels: {app: gpu-operator}
+  template:
+    metadata:
+      labels: {app: gpu-operator}
+    spec:
+      containers:
+        - name: gpu-operator
+          image: nvcr.io/nvidia/gpu-operator:v26.3.1
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nvidia-container-toolkit-daemonset
+  namespace: gpu-operator
+  labels: {app.kubernetes.io/part-of: gpu-operator}
+spec:
+  selector:
+    matchLabels: {app: nvidia-container-toolkit-daemonset}
+  template:
+    metadata:
+      labels: {app: nvidia-container-toolkit-daemonset}
+    spec:
+      containers:
+        - name: nvidia-container-toolkit-daemonset
+          image: nvcr.io/nvidia/k8s/container-toolkit:v1.19.0-ubuntu20.04

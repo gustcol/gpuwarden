@@ -1,0 +1,107 @@
+# Read-only access for `gpuwarden scan --live` when it runs as a service
+# account (a CI job, a CronJob, a debug pod). Interactive users can bind the
+# same ClusterRole to themselves.
+#
+# The list matches what pkg/collect/live.go reads, optional APIs included.
+# Verbs are get and list only. There are no wildcards, and the scanner never
+# creates, updates or deletes anything. Kinds from APIs a cluster does not
+# have are harmless here, and a missing API is not an error for the scanner.
+# `get --raw=/version` and the API discovery calls need no extra rule, every
+# authenticated user can make them.
+#
+# Needs the namespace gpuwarden-system (deploy/agent/00-namespace.yaml creates
+# it). Usage with a token:
+#   kubectl -n gpuwarden-system create token gpuwarden-scanner --duration=1h
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gpuwarden-scanner
+  namespace: gpuwarden-system
+  labels:
+    app.kubernetes.io/name: gpuwarden-scanner
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gpuwarden-scanner
+  labels:
+    app.kubernetes.io/name: gpuwarden-scanner
+rules:
+  # Core
+  - apiGroups: [""]
+    resources:
+      - namespaces
+      - nodes
+      - pods
+      - serviceaccounts
+      - resourcequotas
+      - replicationcontrollers
+      - configmaps
+    verbs: ["get", "list"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs", "cronjobs"]
+    verbs: ["get", "list"]
+  - apiGroups: ["networking.k8s.io"]
+    resources: ["networkpolicies"]
+    verbs: ["get", "list"]
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
+    verbs: ["get", "list"]
+  - apiGroups: ["admissionregistration.k8s.io"]
+    resources: ["validatingwebhookconfigurations", "mutatingwebhookconfigurations"]
+    verbs: ["get", "list"]
+  - apiGroups: ["node.k8s.io"]
+    resources: ["runtimeclasses"]
+    verbs: ["get", "list"]
+  # OpenShift (optional)
+  - apiGroups: ["apps.openshift.io"]
+    resources: ["deploymentconfigs"]
+    verbs: ["get", "list"]
+  - apiGroups: ["security.openshift.io"]
+    resources: ["securitycontextconstraints"]
+    verbs: ["get", "list"]
+  - apiGroups: ["project.openshift.io"]
+    resources: ["projects"]
+    verbs: ["get", "list"]
+  # NVIDIA GPU Operator (optional)
+  - apiGroups: ["nvidia.com"]
+    resources: ["clusterpolicies"]
+    verbs: ["get", "list"]
+  # Cilium (optional)
+  - apiGroups: ["cilium.io"]
+    resources: ["ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies"]
+    verbs: ["get", "list"]
+  # Dynamic Resource Allocation (optional)
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["deviceclasses", "resourceslices", "resourceclaims", "resourceclaimtemplates"]
+    verbs: ["get", "list"]
+  # KubeRay (optional)
+  - apiGroups: ["ray.io"]
+    resources: ["rayclusters"]
+    verbs: ["get", "list"]
+  # Batch schedulers (optional)
+  - apiGroups: ["kueue.x-k8s.io"]
+    resources: ["clusterqueues", "localqueues"]
+    verbs: ["get", "list"]
+  - apiGroups: ["scheduling.volcano.sh"]
+    resources: ["queues"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gpuwarden-scanner
+  labels:
+    app.kubernetes.io/name: gpuwarden-scanner
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: gpuwarden-scanner
+subjects:
+  - kind: ServiceAccount
+    name: gpuwarden-scanner
+    namespace: gpuwarden-system

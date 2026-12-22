@@ -1,0 +1,173 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+// Command sitegen copies the rule catalogue and docs/roadmap.json into the
+// pages under site/, so the site never disagrees with the repository.
+//
+//	go run ./tools/sitegen          # update site/
+//	go run ./tools/sitegen -check   # exit 1 when site/ is out of date
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"github.com/gustcol/gpuwarden/pkg/rules"
+)
+
+type roadmap struct {
+	Updated string  `json:"updated"`
+	Phases  []phase `json:"phases"`
+}
+
+type phase struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Goal  string `json:"goal"`
+	Items []item `json:"items"`
+}
+
+type item struct {
+	ID        string   `json:"id"`
+	Title     string   `json:"title"`
+	Summary   string   `json:"summary"`
+	Status    string   `json:"status"`
+	Scenarios []string `json:"scenarios"`
+	Needs     []string `json:"needs"`
+	DoneWhen  string   `json:"done_when"`
+}
+
+var statuses = []string{"done", "active", "next", "later", "blocked"}
+
+func parseRoadmap(data []byte) (roadmap, error) {
+	var r roadmap
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&r); err != nil {
+		return r, err
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return r, errors.New("extra data after the roadmap object")
+	}
+	if r.Updated == "" || len(r.Phases) == 0 {
+		return r, errors.New("roadmap needs an updated date and at least one phase")
+	}
+	seen := map[string]bool{}
+	for _, p := range r.Phases {
+		if p.ID == "" || p.Title == "" || len(p.Items) == 0 {
+			return r, fmt.Errorf("phase %q needs an id, a title and items", p.ID)
+		}
+		for _, it := range p.Items {
+			if it.ID == "" || it.Title == "" || it.DoneWhen == "" {
+				return r, fmt.Errorf("item %q in phase %q needs an id, a title and done_when", it.ID, p.ID)
+			}
+			if seen[it.ID] {
+				return r, fmt.Errorf("item id %q is used twice", it.ID)
+			}
+			seen[it.ID] = true
+			if !slices.Contains(statuses, it.Status) {
+				return r, fmt.Errorf("item %q has unknown status %q", it.ID, it.Status)
+			}
+		}
+	}
+	return r, nil
+}
+
+// ruleRows returns id, severity, platform and title for every built-in rule.
+func ruleRows() ([][4]string, error) {
+	base, err := rules.Default()
+	if err != nil {
+		return nil, err
+	}
+	slurm, err := rules.DefaultSlurm()
+	if err != nil {
+		return nil, err
+	}
+	var rows [][4]string
+	add := func(rs []rules.Rule, fallback string) {
+		for _, r := range rs {
+			platform := fallback
+			if len(r.Platforms) == 1 {
+				platform = r.Platforms[0]
+			}
+			rows = append(rows, [4]string{r.ID, r.Severity, platform, r.Title})
+		}
+	}
+	add(base, "both")
+	add(slurm, "slurm")
+	return rows, nil
+}
+
+// inject replaces what is between /*name*/ and /*end name*/ with value as
+// JSON. json.Marshal escapes <, > and &, so text cannot close the script tag.
+func inject(page []byte, name string, value any) ([]byte, error) {
+	start, end := []byte("/*"+name+"*/"), []byte("/*end "+name+"*/")
+	if bytes.Count(page, start) != 1 || bytes.Count(page, end) != 1 {
+		return nil, fmt.Errorf("page needs exactly one %s ... %s pair", start, end)
+	}
+	i, j := bytes.Index(page, start)+len(start), bytes.Index(page, end)
+	if j < i {
+		return nil, fmt.Errorf("%s comes before %s", end, start)
+	}
+	data, err := json.Marshal(value)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Concat(page[:i], data, page[j:]), nil
+}
+
+func run(root string, check bool) error {
+	raw, err := os.ReadFile(filepath.Join(root, "docs", "roadmap.json"))
+	if err != nil {
+		return err
+	}
+	plan, err := parseRoadmap(raw)
+	if err != nil {
+		return fmt.Errorf("docs/roadmap.json: %w", err)
+	}
+	rows, err := ruleRows()
+	if err != nil {
+		return err
+	}
+	for _, p := range []struct {
+		file, name string
+		value      any
+	}{{"index.html", "rules", rows}, {"roadmap.html", "roadmap", plan}} {
+		path := filepath.Join(root, "site", p.file)
+		old, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		page, err := inject(old, p.name, p.value)
+		if err != nil {
+			return fmt.Errorf("%s: %w", path, err)
+		}
+		if bytes.Equal(old, page) {
+			continue
+		}
+		if check {
+			return fmt.Errorf("%s is out of date, run: go run ./tools/sitegen", path)
+		}
+		if err := os.WriteFile(path, page, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func main() {
+	check := flag.Bool("check", false, "only report whether site/ is up to date")
+	root := flag.String("root", ".", "repository root")
+	flag.Parse()
+	if err := run(*root, *check); err != nil {
+		fmt.Fprintln(os.Stderr, "sitegen:", err)
+		os.Exit(1)
+	}
+}

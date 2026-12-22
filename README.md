@@ -1,0 +1,109 @@
+<p align="center">
+  <a href="https://www.gpuwarden.com"><img src="docs/assets/gpuwarden.png" alt="GPUWarden scanning an unsafe example cluster and listing critical isolation findings" width="860"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml"><img src="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-14191a" alt="Apache 2.0 license"></a>
+  <img src="https://img.shields.io/badge/rules-71-d42a20" alt="71 rules">
+  <img src="https://img.shields.io/badge/Kubernetes%20%7C%20OpenShift%20%7C%20Slurm-14191a" alt="Kubernetes, OpenShift and Slurm">
+</p>
+
+<p align="center">
+  <a href="https://www.gpuwarden.com">Website</a> ·
+  <a href="https://www.gpuwarden.com/roadmap">Roadmap</a> ·
+  <a href="docs/GUIDE.md">Guide</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
+
+GPUWarden checks whether the tenants of a shared GPU cluster are really kept
+apart. It finds risky settings, then tries to cross the boundary itself in a
+lab, so you don't have to take the configuration's word for it.
+
+It is for people who run GPU clouds, research clusters and internal AI platforms.
+
+## Try it in a minute
+
+You need Go 1.24.7 or newer and `make`. You don't need a cluster or a GPU.
+
+```bash
+git clone https://github.com/gustcol/gpuwarden
+cd gpuwarden
+make build
+bin/gpuwarden scan --dir test/fixtures/bad --html report.html
+```
+
+Open `report.html` to read the findings. To check your own cluster, read only:
+
+```bash
+bin/gpuwarden scan --live --context my-cluster
+```
+
+## What it does
+
+| Command | What you get |
+|---|---|
+| `scan` | Checks Kubernetes, OpenShift and Slurm settings against 71 rules. Read only. Writes text, JSON or a single HTML page. |
+| `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network or a GPU it never asked for. Lab only. |
+| `agent` | Records which pod uses each GPU on a node. Read only. |
+| `anomaly` | Looks through those records for GPU use that nobody requested. |
+| `correlate` | Joins scheduler, GPU, network and host records to look for hidden mining, data theft and silenced monitoring. Experimental. |
+
+## Things it catches
+
+- GPUs time-sliced between tenants, with no memory isolation between them
+- Pods that mount `/dev/nvidia*` or the host's shared memory directly
+- Namespaces that any other tenant can reach over the network
+- Admission webhooks that fail open or can be skipped with a label
+- Slurm jobs that can see GPUs they were not given
+- GPU software versions with known security flaws
+
+Run `bin/gpuwarden rules` for the full list, or
+[search the rules on the website](https://www.gpuwarden.com/#catalogue).
+
+## A test that can fail
+
+Before `verify` reports a pass, the same probe has to catch a leak made on
+purpose. If it misses that leak, the result is **inconclusive**, never a pass.
+The scanner works the same way: a check it could not run is listed as skipped,
+and the exit code says the scan is incomplete.
+
+## What has been tested so far
+
+This is early software, version 0.0.2-dev.
+
+| Part | Tested on | Still open |
+|---|---|---|
+| Kubernetes and OpenShift rules | Every rule on examples, most of them live on k3s and OKD 4.20 lab clusters | GPU rules on a cluster with GPUs |
+| Slurm rules | Saved command output | A live Slurm cluster |
+| GPU memory probe | NVIDIA RTX A6000, in Docker | Inside a cluster |
+| Shared memory, scratch and network probes | k3s and OKD 4.20 | Managed GPU clouds |
+| Unrequested GPU probe | k3s without a GPU, so inconclusive | A cluster with GPUs |
+| `agent` | One GPU host | Several GPU nodes |
+| `correlate` | Synthetic records only | Real records |
+
+Nothing has been validated in production yet, and InfiniBand partition keys
+are not checked. If you run a GPU cluster and can try GPUWarden on it,
+[open an issue](https://github.com/gustcol/gpuwarden/issues). Reports from real
+clusters are the most useful thing you can send. Please remove host and tenant
+names first.
+
+## Documentation
+
+- [Guide](docs/GUIDE.md): options, access rights, rule details, exit codes
+- [Isolation probes](docs/VERIFY.md) and the [lab walkthrough](docs/LAB.md)
+- [Node agent and telemetry](docs/TELEMETRY.md)
+- [Cross-layer rules](docs/CORRELATE.md), with their evaluation and limits
+- [JSON report format](docs/report-schema.md)
+
+## Use it safely
+
+`scan` never changes the cluster. `verify` creates pods, and its broken setups
+are privileged on purpose. Run it only on a cluster you operate or have written
+permission to test.
+
+Found a vulnerability in GPUWarden? See [SECURITY.md](SECURITY.md).
+
+## License
+
+[Apache 2.0](LICENSE). Copyright 2026 Brainiacs B.V.

@@ -1,0 +1,76 @@
+# Platform components that break tenant isolation: GPW-053, 054, 055, 057.
+# GPW-053: authentication turned off and the head exposed.
+apiVersion: ray.io/v1
+kind: RayCluster
+metadata:
+  name: ray-open                # GPW-053
+  namespace: tenant-platform
+spec:
+  authOptions: {mode: disabled}
+  headGroupSpec:
+    serviceType: LoadBalancer
+    template:
+      spec:
+        containers:
+          - name: ray-head
+            image: rayproject/ray:2.61.0
+---
+# GPW-054: a tenant service account that writes ResourceSlices.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tenant-slice-writer
+rules:
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceslices"]
+    verbs: ["create", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tenant-slice-writer     # GPW-054
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: tenant-slice-writer}
+subjects:
+  - {kind: ServiceAccount, name: trainer, namespace: tenant-platform}
+---
+# GPW-055: every user can submit Ray jobs in every namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: batch-user-ray
+rules:
+  - apiGroups: ["ray.io"]
+    resources: ["rayjobs"]
+    verbs: ["create", "get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: batch-user-ray          # GPW-055
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: batch-user-ray}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}
+---
+# GPW-057: a node with MIG and a tenant pod that mounts the host /proc.
+apiVersion: v1
+kind: Node
+metadata:
+  name: mig-node
+  labels:
+    nvidia.com/mig.config: all-1g.5gb
+    nvidia.com/mig.config.state: success
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: mig-peeker              # GPW-057
+  namespace: tenant-platform
+spec:
+  nodeName: mig-node
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+  volumes:
+    - name: proc
+      hostPath: {path: /proc}

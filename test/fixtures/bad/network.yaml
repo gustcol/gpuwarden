@@ -1,0 +1,36 @@
+# Namespaces that have NetworkPolicies, but weak ones.
+# tenant-net-open: a default deny plus a policy that allows every namespace (GPW-043).
+# tenant-net-ingress-only: default-deny ingress, nothing for egress (GPW-044).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-net-open
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: tenant-net-open}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-all-namespaces, namespace: tenant-net-open}
+spec:
+  podSelector: {matchLabels: {app: web}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-net-ingress-only
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: deny-ingress, namespace: tenant-net-ingress-only}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]

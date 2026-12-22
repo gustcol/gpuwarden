@@ -1,0 +1,132 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/gustcol/gpuwarden/pkg/rules"
+)
+
+// scanConfig is the content of a --config file. Every field is optional.
+type scanConfig struct {
+	// PlatformNamespaces are namespaces that are platform components, not tenants.
+	PlatformNamespaces []string `yaml:"platformNamespaces"`
+	// TenantNamespaces, when set, are the only namespaces that count as
+	// tenants. Names or path.Match globs ("team-*").
+	TenantNamespaces []string `yaml:"tenantNamespaces"`
+	// GPUDrivers are DRA driver names (for example gpu.nvidia.com).
+	GPUDrivers []string `yaml:"gpuDrivers"`
+	// FailOn is the lowest severity that makes the exit code 1.
+	FailOn string `yaml:"failOn"`
+}
+
+// parseScanConfig decodes strictly: unknown keys and duplicate keys are errors.
+func parseScanConfig(data []byte) (scanConfig, error) {
+	var c scanConfig
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil && !errors.Is(err, io.EOF) {
+		return scanConfig{}, err
+	}
+	c.FailOn = strings.ToLower(strings.TrimSpace(c.FailOn))
+	if c.FailOn != "" && rules.SeverityRank(c.FailOn) == 0 {
+		return scanConfig{}, fmt.Errorf("failOn: unknown severity %q (low, medium, high, critical)", c.FailOn)
+	}
+	for _, p := range c.TenantNamespaces {
+		if _, err := path.Match(p, ""); err != nil {
+			return scanConfig{}, fmt.Errorf("tenantNamespaces: bad pattern %q: %w", p, err)
+		}
+	}
+	for _, lists := range [][]string{c.PlatformNamespaces, c.TenantNamespaces, c.GPUDrivers} {
+		for _, v := range lists {
+			if strings.TrimSpace(v) == "" {
+				return scanConfig{}, errors.New("empty entry in a list")
+			}
+		}
+	}
+	return c, nil
+}
+
+func loadScanConfig(file string) (scanConfig, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return scanConfig{}, err
+	}
+	c, err := parseScanConfig(data)
+	if err != nil {
+		return scanConfig{}, fmt.Errorf("%s: %w", file, err)
+	}
+	return c, nil
+}
+
+// profiles are presets of platformNamespaces. Namespaces that every cluster
+// treats as system (kube-system, openshift-* on OpenShift) are already skipped
+// and are not repeated here.
+//
+// TODO: the nebius-mk8s and soperator lists are placeholders. Fill them from
+// the first lab scan of each platform. k3s ships everything in kube-system, so
+// its preset is empty on purpose; the profile still validates the name.
+var profiles = map[string][]string{
+	"nebius-mk8s": {},
+	"soperator":   {"soperator-system"},
+	"openshift":   {"cert-manager"},
+	"k3s":         {},
+}
+
+func profileNames() string {
+	names := make([]string, 0, len(profiles))
+	for n := range profiles {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return strings.Join(names, ", ")
+}
+
+// effectiveConfig combines profile, file and flags. Namespace lists are a
+// union; for failOn the flag wins over the file, which wins over the default.
+type effectiveConfig struct {
+	Profile            string
+	PlatformNamespaces []string
+	TenantNamespaces   []string
+	GPUDrivers         []string
+	FailOn             string
+}
+
+func mergeConfig(profile string, file scanConfig, flagPlatformNS []string, flagFailOn string, flagFailOnSet bool) (effectiveConfig, error) {
+	var e effectiveConfig
+	if profile != "" {
+		p, ok := profiles[profile]
+		if !ok {
+			return e, fmt.Errorf("unknown profile %q (%s)", profile, profileNames())
+		}
+		e.Profile = profile
+		e.PlatformNamespaces = append(e.PlatformNamespaces, p...)
+	}
+	e.PlatformNamespaces = uniqueSorted(append(append(e.PlatformNamespaces, file.PlatformNamespaces...), flagPlatformNS...))
+	e.TenantNamespaces = uniqueSorted(file.TenantNamespaces)
+	e.GPUDrivers = uniqueSorted(file.GPUDrivers)
+	switch {
+	case flagFailOnSet:
+		e.FailOn = flagFailOn
+	case file.FailOn != "":
+		e.FailOn = file.FailOn
+	default:
+		e.FailOn = flagFailOn // the flag default
+	}
+	return e, nil
+}
+
+func uniqueSorted(in []string) []string {
+	return nameList(in).list()
+}

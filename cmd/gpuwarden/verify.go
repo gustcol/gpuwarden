@@ -1,0 +1,203 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/collect"
+	"github.com/gustcol/gpuwarden/pkg/verify"
+)
+
+const verifyUsage = `Usage:
+  gpuwarden verify [b1|b2|b3|b4|b5 ...] [options]   run isolation probes (default: all)
+  gpuwarden verify b1 --docker [--cap-mib N]     B1 on this host with docker, no cluster
+
+Each probe runs a positive control (a deliberately broken setup that must leak) and
+an isolated run (tenant-a and tenant-b, which must not). Pods are created only in
+tenant-a, tenant-b and gpuwarden-e4, labelled app.kubernetes.io/managed-by=gpuwarden-verify.
+
+Options:
+  --cli oc|kubectl   CLI to use (default: the first of oc, kubectl that reaches the cluster)
+  --node <name>      pin all pods to this node (B2 and B3 always use one node)
+  --kubeconfig <file>  kubeconfig to use (passed to the CLI on every call)
+  --context <name>   kubeconfig context to use. Required unless --yes is given
+  --yes              create pods on the cluster your kubeconfig points at now, without --context
+  --keep             do not delete the pods (or the node markers) afterwards
+  --timeout <dur>    wait per pod (default 3m; B1 waits five times longer)
+  --json <file>      also write the report as JSON (schema in docs/verify-schema.md)
+  --image-base, --image-net, --image-cuda <image>   override the pinned images
+  --gpu-resource <r> GPU resource to request and to find GPU nodes (default nvidia.com/gpu; for
+                     MIG use nvidia.com/mig-1g.10gb)
+  --schedule         place pods with a nodeSelector on kubernetes.io/hostname and tolerations
+                     instead of nodeName, so the scheduler, taints and admission (Kueue, Volcano,
+                     DRA) apply. Tolerations come from the node's taints plus --toleration
+  --toleration <t>   key[=value]:effect, repeatable, with --schedule
+  --runtime-class <c>  B5: RuntimeClass for the third variant (default nvidia; "" skips it)
+  --reader-tries <n> B1: reruns of the reader when it lands on another GPU than the writer (default 3)
+  --docker           B1 only: use the local docker and GPU instead of a cluster
+  --cap-mib <n>      B1: GPU memory the probe may touch. Cluster default 8192, 0 is the whole GPU.
+                     With --docker: default 4096, 64 to 8192
+  --apparmor-unconfined  with --docker: run the probe containers without AppArmor, for hosts
+                     whose docker-default profile makes CUDA fail ("OS call failed")
+  --gpu <id>         with --docker: GPU index or UUID (default 0)
+
+Exit codes: 0 all probes pass, 1 a leak in isolated mode, 2 usage error or the
+cluster could not be reached, 4 at least one probe is inconclusive (its positive
+control did not leak, or a run failed). 1 wins over 4.`
+
+func verifyCmd(args []string) int {
+	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
+	fs.Usage = func() { fmt.Fprintln(os.Stderr, verifyUsage) }
+	cli := fs.String("cli", "", "oc or kubectl")
+	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file (passed to the CLI as --kubeconfig)")
+	kctx := fs.String("context", "", "kubeconfig context (passed to the CLI as --context)")
+	yes := fs.Bool("yes", false, "create pods on the cluster your kubeconfig points at without naming it with --context")
+	node := fs.String("node", "", "pin pods to this node")
+	keep := fs.Bool("keep", false, "do not clean up")
+	timeout := fs.Duration("timeout", 3*time.Minute, "wait per pod")
+	jsonPath := fs.String("json", "", "write the JSON report to this file")
+	img := verify.DefaultImages()
+	fs.StringVar(&img.Base, "image-base", img.Base, "image for B2 and B3")
+	fs.StringVar(&img.Net, "image-net", img.Net, "image for B4")
+	fs.StringVar(&img.CUDA, "image-cuda", img.CUDA, "image for B1")
+	docker := fs.Bool("docker", false, "B1 on this host with docker")
+	unconfined := fs.Bool("apparmor-unconfined", false, "with --docker: run without the AppArmor profile")
+	capMiB := fs.Int("cap-mib", -1, "B1 GPU memory cap in MiB (cluster default 8192, 0 is the whole GPU; docker default 4096)")
+	gpuRes := fs.String("gpu-resource", "nvidia.com/gpu", "extended resource that requests a GPU")
+	schedule := fs.Bool("schedule", false, "use nodeSelector and tolerations instead of nodeName")
+	var tols tolerationFlag
+	fs.Var(&tols, "toleration", "toleration key[=value]:effect for --schedule (repeatable)")
+	runtimeClass := fs.String("runtime-class", verify.DefaultRuntimeClass, "B5: RuntimeClass for the third variant, empty to skip")
+	readerTries := fs.Int("reader-tries", verify.DefaultReaderTries, "B1: reader attempts when it lands on another GPU")
+	gpu := fs.String("gpu", "0", "GPU index or UUID with --docker")
+
+	// Probe names and flags may be mixed: parse, take one name, parse again.
+	var names []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return verify.ExitUsage
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		names = append(names, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+	var probes []verify.Probe
+	for _, n := range names {
+		p, ok := verify.Lookup(n)
+		if !ok {
+			fmt.Fprintf(os.Stderr, "error: unknown probe %q (b1, b2, b3, b4, b5)\n", n)
+			return verify.ExitUsage
+		}
+		probes = append(probes, p)
+	}
+	if len(probes) == 0 {
+		probes = verify.All()
+	}
+	if *docker && (len(probes) != 1 || probes[0].ID != "B1") {
+		fmt.Fprintln(os.Stderr, "error: --docker works with b1 only: gpuwarden verify b1 --docker")
+		return verify.ExitUsage
+	}
+	fmt.Fprintln(os.Stderr, "gpuwarden verify runs active probes. Use it only on a lab cluster you operate or may test.")
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	started := time.Now()
+	meta := verify.Meta{Version: version, Kept: *keep, Node: *node, Started: started}
+	var results []verify.ProbeResult
+
+	if *docker {
+		if *capMiB < 0 {
+			*capMiB = verify.DefaultCapMiB
+		}
+		if err := verify.ValidateCap(*capMiB); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return verify.ExitUsage
+		}
+		results = []verify.ProbeResult{verify.RunB1Docker(ctx, verify.DockerOptions{
+			Run: verify.ExecRunner, Image: img.CUDA, Device: *gpu, CapMiB: *capMiB, AppArmorUnconfined: *unconfined, Keep: *keep, Log: os.Stderr,
+		})}
+		meta.CLI, meta.Platform, meta.Node = "docker", "host", "host"
+	} else {
+		if err := requireExplicitCluster(*kctx, *yes); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return verify.ExitUsage
+		}
+		sel := collect.Selection{Kubeconfig: *kubeconfig, Context: *kctx}
+		var info collect.ClusterInfo
+		sel.Before = announceCluster(sel, &info, func(ctx context.Context, name string, a ...string) ([]byte, []byte, error) {
+			return verify.ExecRunner(ctx, nil, name, a...)
+		}, os.Stderr)
+		resolved, err := collect.ResolveCLISel(sel, *cli, nil, func(ctx context.Context, name string, a ...string) ([]byte, []byte, error) {
+			return verify.ExecRunner(ctx, nil, name, a...)
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return verify.ExitUsage
+		}
+		if *capMiB < 0 {
+			*capMiB = verify.DefaultClusterCapMiB
+		}
+		if len(tols.list) > 0 && !*schedule {
+			fmt.Fprintln(os.Stderr, "error: --toleration needs --schedule")
+			return verify.ExitUsage
+		}
+		cluster := verify.NewCluster(resolved)
+		cluster.Kubeconfig, cluster.Context = *kubeconfig, *kctx
+		env, err := verify.NewEnv(ctx, cluster, verify.Options{
+			Node: *node, Keep: *keep, Timeout: *timeout, Images: img, Log: os.Stderr,
+			GPUResource: *gpuRes, CapMiB: *capMiB, ReaderTries: *readerTries,
+			Schedule: *schedule, Tolerations: tols.list, RuntimeClass: *runtimeClass,
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return verify.ExitUsage
+		}
+		for _, p := range probes {
+			results = append(results, env.RunProbe(ctx, p))
+		}
+		meta.CLI, meta.RunID, meta.Platform = resolved, env.RunID, "kubernetes"
+		if env.OpenShift {
+			meta.Platform = "openshift"
+		}
+	}
+	meta.Finished = time.Now()
+	rep := verify.BuildReport(meta, results)
+	verify.WriteText(os.Stdout, rep)
+	if *jsonPath != "" {
+		data, err := verify.Marshal(rep)
+		if err == nil {
+			err = os.WriteFile(*jsonPath, data, 0o644)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return verify.ExitUsage
+		}
+	}
+	if rep.ExitCode == verify.ExitInconclusive {
+		fmt.Fprintln(os.Stderr, "some probes are inconclusive: a clean result needs a working positive control")
+	}
+	return rep.ExitCode
+}
+
+// tolerationFlag collects repeated --toleration values.
+type tolerationFlag struct{ list []verify.Toleration }
+
+func (t *tolerationFlag) String() string { return fmt.Sprint(len(t.list)) }
+
+func (t *tolerationFlag) Set(v string) error {
+	tol, err := verify.ParseToleration(v)
+	if err != nil {
+		return err
+	}
+	t.list = append(t.list, tol)
+	return nil
+}

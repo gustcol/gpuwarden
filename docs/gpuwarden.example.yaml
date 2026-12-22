@@ -1,0 +1,22 @@
+# Example scan config for: gpuwarden scan --live --config gpuwarden.yaml
+# Every key is optional. Unknown keys and duplicate keys are errors.
+# Flags win over this file for failOn; namespace lists are combined with
+# --profile and --platform-namespaces.
+
+# Namespaces that hold platform components (policy engine, cert-manager).
+# They are not tenants for GPW-034 to GPW-039 but are still scanned.
+platformNamespaces:
+  - cert-manager
+  - kyverno
+
+# When set, only these namespaces count as tenants. Names or globs.
+tenantNamespaces:
+  - "team-*"
+  - ml-prod
+
+# Extra DRA driver names that count as GPUs, added to gpu.nvidia.com.
+gpuDrivers:
+  - gpu.nvidia.com
+
+# Lowest severity that makes the exit code 1: low, medium, high or critical.
+failOn: high

@@ -1,0 +1,571 @@
+# GPUWarden guide
+
+Everything the short [README](../README.md) leaves out: options, access rights,
+rule details and known limits.
+
+## What it does today
+
+- `gpuwarden scan` works on both Kubernetes and OpenShift. It reads manifests from a directory, or a live
+  cluster through `kubectl` or `oc` (read only, auto-detected), and reports settings
+  that weaken isolation between tenants: host namespaces, privileged
+  containers, host paths, direct GPU device mounts, GPU access that bypasses
+  the device plugin, namespaces without network policy or quota, containers
+  that can run as root, container runtime sockets, Pod Security Admission
+  labels, over-broad admin bindings, and OpenShift SecurityContextConstraints
+  that tenants can use. It also reads admission webhooks, the NVIDIA device
+  plugin sharing config (time-slicing and MPS) and nodes, and flags webhooks
+  that fail open or that a tenant can steer around, GPU sharing between
+  tenants, and GPU nodes that run pods of several tenants.
+- `gpuwarden scan --slurm` does the same kind of check for a Slurm cluster, see
+  [Slurm](#slurm) below. It has only run against saved command output so far.
+- `gpuwarden verify` runs active probes for GPU memory (B1), shared memory
+  (B2), scratch (B3), network (B4) and GPU access without a request (B5). Each has a positive control that must
+  leak and an isolated run that must not; a probe whose control fails is
+  inconclusive, never a pass. Lab only, see [docs/VERIFY.md](VERIFY.md).
+- `gpuwarden agent` is a read-only node agent (DaemonSet manifests in
+  `deploy/agent/`) that records GPU use per pod as JSON lines, and
+  `gpuwarden anomaly` runs a rule and median/MAD model over a recording. See
+  [docs/TELEMETRY.md](TELEMETRY.md); tried on one GPU host so far.
+- `gpuwarden correlate` joins saved scheduler, GPU, network and host records
+  offline and runs five cross-layer rules (XLR-001 to XLR-005). A finding
+  lists its evidence per layer, and a rule that lacks a layer is reported as
+  not evaluated. It has only run on synthetic recordings, and there is no
+  flow collector yet. See [docs/CORRELATE.md](CORRELATE.md).
+- `lab/` holds the manifests and the first probe script for the test bench.
+
+## Quick start
+
+Needs Go 1.24.7 or newer and `make`. A live scan also needs `kubectl` or `oc`.
+
+```
+make build
+bin/gpuwarden rules
+bin/gpuwarden scan --dir test/fixtures/bad
+bin/gpuwarden scan --live --json report.json
+```
+
+Some rules judge an object against the manifests around it (a namespace
+needs its NetworkPolicy and ResourceQuota, a pod its ServiceAccount and
+owner). The files in `test/fixtures/` are meant to be scanned as a directory:
+scan one file alone and a rule can give a different answer, because the objects
+it looks for are not there.
+
+`bin/gpuwarden version`, `--version`, `help`, `-h` and `--help` work as you
+expect; the help text goes to stdout and exits 0. With no command at all the
+usage goes to stderr and the exit code is 2.
+
+Scan exit codes: 0 clean, 1 a finding is `high` or worse (change with `--fail-on`),
+2 the scan could not run (or, with `--dir`, every manifest file failed), 3 the
+scan is incomplete: some rules did not run because their input could not be
+read, or `--dir` skipped files it could not read (a dangling symlink, a symlink
+that leaves the scanned directory, a malformed file, an object that is not a readable Kubernetes resource such as a `kind` that is not a string or a container list that is not a list, each reported on stderr and
+under `skippedInputs` in the JSON), or the input held no Kubernetes objects at
+all. `--allow-skipped` accepts skipped rules and skipped files, but an empty input
+is always 3. Rules skipped only because they name the other platform are
+informational and do not change the exit code. `gpuwarden anomaly` uses 3 when
+the telemetry file holds no records. `gpuwarden correlate` uses 3 when an input
+could not be read in full, or a rule was not evaluated or ran degraded
+(`--allow-skipped` accepts that, unless no rule ran at all). With `--dir`, symlinks to files and directories are followed only
+when they stay inside the scanned directory (a directory already walked is not walked twice), and the directory argument itself may be a symlink.
+
+Version: `make build` stamps `0.0.2-dev+<short commit>` (with `.dirty` when
+the tree has local changes), or the tag itself on an exact tag. That string is
+what `gpuwarden version` and `tool.version` in the JSON report show.
+
+Useful flags: `--namespace <ns>` reads and reports one namespace (live scans:
+it must exist, and it is scanned even if it is a system namespace; with `--dir`
+it is only a filter on the files you give, so a name that matches nothing
+reports the cluster scoped objects and nothing else), `--include-system`
+also checks system namespaces such as kube-system (skipped by default), `--cli oc|kubectl` forces a CLI. If a
+kind cannot be read (for example NetworkPolicy), the scan warns and skips the
+rules that need it instead of guessing. Every pod is checked on its own spec;
+a pod finding is merged into its owner's identical finding only when the
+owner chain is verified by uid.
+
+### Demos without a GPU
+
+`make demo` scans the fixtures and runs the anomaly model on synthetic
+telemetry, with no cluster. The outputs go to `demo/`. It also runs
+`gpuwarden correlate` on one synthetic scenario. `make correlate-eval` scores
+the cross-layer rules on all synthetic scenarios.
+
+`make build && lab/kind-demo.sh` creates a throwaway kind cluster, scans it, runs
+B2 to B4 and deletes it. It needs kind, kubectl and docker or podman, and never
+touches your default kubeconfig.
+
+### Access a live scan needs
+
+`deploy/scanner-rbac.yaml` has a service account and a read-only ClusterRole
+(`get` and `list` only) for running `gpuwarden scan --live` from a CI job or a
+CronJob. Create the `gpuwarden-system` namespace first
+(`deploy/agent/00-namespace.yaml`).
+
+### HTML report
+
+```
+bin/gpuwarden scan --dir test/fixtures/bad --json report.json --html report.html
+bin/gpuwarden report --from report.json --html report.html
+bin/gpuwarden report --from report.json --verify verify.json --html report.html
+```
+
+The page lists the GPU nodes (product, count, sharing mode, tenant namespaces)
+when the scan found any. With `--verify` it adds the probe results from a
+`gpuwarden verify --json` file.
+
+`--html` writes one self-contained page you can open offline or print: summary
+by severity, bar charts, skipped rules (a "not collected" rule means the scan is
+incomplete, so it is shown first), findings grouped by tenant namespace and
+severity, and the rule catalogue. It has no external requests and the report
+reads fine without JavaScript; the only script is a small inline one that adds
+the findings filter box, and without it the box stays hidden. It is a view of the same report model as the JSON, and
+`gpuwarden report` refuses any `schemaVersion` other than `"1"`. The JSON report
+is the stable contract; the HTML layout can change between releases, so do not
+parse it.
+
+### Choosing the cluster
+
+`scan --live` and `verify` use whatever your kubeconfig points at, which is
+easy to get wrong with several clusters. Name it instead:
+
+```
+bin/gpuwarden scan --live --kubeconfig ~/.kube/lab.yaml --context lab
+```
+
+Both flags go to `kubectl` or `oc` on every call. Before the first cluster
+call, gpuwarden prints the CLI, the kubeconfig (or "from environment"), the
+context and the API server URL to stderr, and the JSON report records the
+context and server under `scope.cluster`. `gpuwarden verify` creates privileged
+pods, so it refuses to run unless you pass `--context` or `--yes`.
+
+### Scan config and profiles
+
+`--config gpuwarden.yaml` sets the things you would otherwise repeat on every
+run. See [docs/gpuwarden.example.yaml](gpuwarden.example.yaml).
+
+```
+platformNamespaces: [cert-manager, kyverno]   # not tenants
+tenantNamespaces: ["team-*", ml-prod]         # when set, only these are tenants
+gpuDrivers: [gpu.nvidia.com]                  # extra DRA drivers that count as GPUs
+failOn: medium                                # low | medium | high | critical
+```
+
+Unknown or duplicate keys are errors. Flags override the file for `--fail-on`;
+namespace lists from the profile, the file and `--platform-namespaces` are
+combined. `--profile nebius-mk8s|soperator|openshift|k3s` adds a small preset
+of platform namespaces (the nebius-mk8s and soperator lists are placeholders
+until the first lab scan). The effective values are written to `scope` in the
+JSON report.
+
+See [docs/LAB.md](LAB.md) for the first run in a lab cluster.
+
+## Rules
+
+The catalogue is `pkg/rules/catalogue.yaml`. Each rule names a built-in check
+from `pkg/rules/checks*.go`. Every rule has a manifest that breaks it in
+`test/fixtures/bad` and the test suite fails if a rule stops firing. GPW-022 is
+Kubernetes only: to see it on those fixtures, pass `--platform kubernetes`.
+
+Rules GPW-001 to GPW-029 cover pod settings, GPU use, namespaces, RBAC, Pod
+Security Admission and OpenShift SCCs. `bin/gpuwarden rules` lists them with
+their severity and platform. A rule can name `platforms` in the catalogue
+(kubernetes, openshift, or leave it out for both).
+
+Rules GPW-030 to GPW-041 cover admission webhooks, GPU sharing and nodes. All
+run on both platforms.
+
+| Rule | Severity | What it reports |
+| --- | --- | --- |
+| GPW-030 | high | validating webhook that sees pod creation and fails open (`failurePolicy: Ignore`, or unset on v1beta1) |
+| GPW-031 | medium | the same for a mutating webhook |
+| GPW-032 | high | validating webhook on pods with an `objectSelector` or `matchConditions`: the pod's author sets the labels and annotations and opts out. The message quotes the condition names |
+| GPW-033 | medium | validating webhook on pods whose `namespaceSelector` uses labels other than `kubernetes.io/metadata.name` |
+| GPW-034 | critical | webhook (either kind) served by a Service in a tenant namespace, named in `clientConfig.service` or by a URL like `<svc>.<ns>.svc` (any suffix after `.svc`) |
+| GPW-035 | high | device plugin config time-slices GPUs (`replicas` > 1) while two or more tenant namespaces use GPUs |
+| GPW-036 | medium | the same for MPS sharing |
+| GPW-037 | medium | shared GPUs are not renamed, so a request for `nvidia.com/gpu` may get a slice |
+| GPW-038 | medium | GPU node (a positive allocatable GPU resource, see below) running pods of two or more tenant namespaces |
+| GPW-039 | high | validating webhook on pods whose `namespaceSelector` does not match a tenant namespace (one finding per namespace, naming it) |
+| GPW-040 | medium | webhook (either kind) whose `clientConfig.url` is an IP address: the scanner cannot tell who runs it. Loopback (127.0.0.0/8, `::1`, `localhost`) is not reported, since the API server's own host serves it |
+| GPW-041 | low | mutating webhook on pods with an `objectSelector` or `matchConditions`: same as GPW-032, but skipping a mutation mostly affects the tenant's own pod (Istio injectors opt in by label). It matters when the mutation enforces security |
+| GPW-043 | high | tenant namespace has NetworkPolicies but none is a default-deny ingress (empty `podSelector`, `Ingress` in `policyTypes`, no allow-all rule), or a policy has an ingress rule that allows every source (empty `from`, an empty `namespaceSelector`, or an `ipBlock` set that reaches almost all of IPv4/IPv6 (so `0.0.0.0/0` except the RFC1918 ranges still counts for ingress, since it is the internet), a whole RFC1918 supernet (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, the usual pod network), or at least half of the combined private space (those three plus 100.64.0.0/10, by address count), or a `namespaceSelector` on `kubernetes.io/metadata.name` with `Exists` or `NotIn`). The message names the policy |
+| GPW-044 | medium | tenant namespace has NetworkPolicies but none is a default-deny egress, or a policy has an egress rule that reaches every destination on every port. Policies are additive, so the allow-all rule is reported per policy even when a default deny exists. A rule limited to ports (DNS) does not count as allow-all, and neither does internet-only egress (`0.0.0.0/0` except the RFC1918 ranges). The same broad peers as GPW-043 count, except that only private reach matters for egress (an RFC1918 supernet, half of the combined private space, `Exists`/`NotIn` on the namespace name label). IPv6 egress is stricter than IPv4: many dual-stack clusters give pods global unicast IPv6 addresses, so `::/0` except `fc00::/7` can still reach other tenants' pods. An IPv6 `ipBlock` set is broad for egress when it covers almost the whole family, or most of `fc00::/7`, `fe80::/10` or `::ffff:0:0/96` |
+| GPW-045 | high | tenant namespace runs workloads that request a GPU resource (including renamed shared ones) while no ResourceQuota sets `requests.<that resource>`. A quota on `nvidia.com/gpu` does not cover `nvidia.com/gpu.shared`, and a CPU-only quota does not cover GPUs |
+
+GPW-010 now means no policy at all. GPW-043 and GPW-044 judge namespaces that
+have policies, and GPW-044 stays quiet when there are none (GPW-010 covers
+that). Cilium policies (`CiliumNetworkPolicy`, `CiliumClusterwideNetworkPolicy`)
+are read when the API exists, but their content is not evaluated. A namespace
+that a Cilium policy covers entirely is not reported by GPW-010, and GPW-043 and
+GPW-044 do not claim it lacks a default deny. A policy covers a namespace when
+its `endpointSelector` is empty (a `CiliumNetworkPolicy` in the namespace, or a
+cluster wide one), or when a cluster wide policy selects only that namespace
+through `io.kubernetes.pod.namespace`. Any other selector is partial and does
+not count. The policy is credited per direction: only for ingress if it has
+`ingress` or `ingressDeny` rules, only for egress if it has `egress` or
+`egressDeny` rules. `enableDefaultDeny` set to false for a direction removes
+the credit for it, and so does an allow rule with `fromEntities` or
+`toEntities` containing `all` or `cluster` (egress to `world` is internet-only egress and stays clean, like 0.0.0.0/0 except the private ranges; `fromEntities: [world]` still opens ingress). So does a rule whose `fromCIDR`/`fromCIDRSet`/`toCIDR`/`toCIDRSet` (with `except`) are broad by the same ipBlock test and direction rules as above, and an empty `fromEndpoints`/`toEndpoints` selector in a `CiliumClusterwideNetworkPolicy` (every endpoint in the cluster). In both kinds, an endpoint selector whose only conditions are on the namespace label with `Exists` or `NotIn` reaches other namespaces and removes the credit too. So does a rule with `toPorts` or `icmps` but no `from*`/`to*` peer field, since Cilium reads that as every peer (a fully empty rule, `- {}`, is the default deny idiom and allows nothing). For egress only, a broad peer (or no peer) limited by `toPorts` to a few ports, such as DNS to anywhere, is not counted as open, as in GPW-044 for NetworkPolicy; ingress has no ports exemption. A rule that uses a peer field GPUWarden does not understand (`fromRequires`, `fromGroups`, `fromNodes`, `toFQDNs`, `toServices`, `toGroups`, `toNodes`, `toRequires`, a `cidrGroupRef`) is not credited for that direction. A policy with no rules
+guards nothing, and GPW-010 reports a namespace that only has such policies. The namespaces left unjudged are listed in the text output and in
+`notes` in the JSON report (reason `cilium-not-evaluated`; the scan is not marked incomplete). An allow-all
+ingress rule in a Kubernetes NetworkPolicy is still reported. A live scan
+prints a `note:` line on stderr when it finds Cilium policies. If the Cilium
+list is refused, GPW-010, GPW-043 and GPW-044 are skipped as not collected.
+GPW-045 accepts `requests.<resource>` in a quota (Kubernetes only quotas
+extended resources that way); confirm on lab cluster for distributions that
+allow other forms.
+
+Rule GPW-042 (binding to a tenant) belongs with the RBAC rules:
+
+| Rule | Severity | What it reports |
+| --- | --- | --- |
+| GPW-042 | high, critical for `*` or cluster-admin, or for a RoleBinding in a platform namespace | ClusterRoleBinding that gives a tenant service account (the default one too), the `system:serviceaccounts:<tenant>` group or a broad group a ClusterRole that allows wildcards, secrets get/list/watch, pods create, pods/exec create, nodes/proxy, escalate, bind or impersonate, or writes on webhook configurations, the NVIDIA ClusterPolicy or DRA DeviceClasses. A role that was not collected is reported as unreadable. Subjects that GPW-021 already reports (cluster-admin, admin or edit to a broad group, cluster-admin to a tenant service account group) are left to GPW-021. A RoleBinding is reported when it binds a tenant service account (or its group or user form) from another namespace, or a broad group (system:authenticated, system:serviceaccounts, anonymous) in any namespace: high, critical when the binding is in kube-system, an OpenShift, operator or declared platform namespace. RoleBindings in the account's own namespace are not reported. "Full cluster access" (critical) needs a wildcard resource with a write or wildcard verb in `*`, the core group or a privilege-bearing group (rbac, admissionregistration, certificates, authentication, authorization, apiextensions, apiregistration, oauth.openshift.io, user.openshift.io, security.openshift.io), or an unscoped escalate, bind or impersonate on a wildcard resource; a wildcard resource in other named API groups is high when it can write and not reported when read-only, except for secrets, OAuth tokens and identities. A wildcard verb on any resource is always at least high ("all verbs on ..."). Also covered: writes on CustomResourceDefinitions and APIServices, and deletecollection wherever delete counts. Also covered: writes on NetworkPolicies, namespace update or patch, ResourceQuota and LimitRange changes, pods/ephemeralcontainers and admission policies |
+
+Rules GPW-046, GPW-047 and GPW-052 cover GPU access outside the device plugin and batch queues:
+
+| Rule | Severity | What it reports |
+| --- | --- | --- |
+| GPW-046 | high | GPU operator ClusterPolicy with the container toolkit enabled and a volume-mounts or CDI device list strategy (toolkit or device plugin env `DEVICE_LIST_STRATEGY`, or `cdi.enabled`) that does not set toolkit env `ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false`: an unprivileged pod with `NVIDIA_VISIBLE_DEVICES=all` gets every GPU without requesting one |
+| GPW-047 | high | workload with a `runtimeClassName` whose RuntimeClass handler starts with `nvidia` and no GPU resource request |
+| GPW-052 | high | Kueue or Volcano is installed (a ClusterQueue, LocalQueue or Volcano Queue exists) and a GPU workload in a tenant namespace has no `kueue.x-k8s.io/queue-name` label (Volcano: `schedulerName` is not `volcano`) while the namespace has no GPU ResourceQuota. A Kueue ClusterQueue with an empty `namespaceSelector` (`{}` matches every namespace) is reported at medium severity under the same rule |
+
+Notes on GPW-046, GPW-047 and GPW-052:
+
+- GPW-046 reads the ClusterPolicy only. Without one (drivers installed on the
+  host) it reports nothing, because the toolkit config is on the node. An image
+  that bakes in `NVIDIA_VISIBLE_DEVICES=all` (the `nvidia/cuda` images do) shows
+  nothing in the pod spec and cannot be found statically: that case needs an
+  active probe, a pod with no GPU request that runs `nvidia-smi -L`. With the
+  default `envvar` strategy nothing is reported, since the plugin itself uses
+  the variable and the setting cannot be turned off.
+- Kueue and Volcano are optional APIs: a cluster without them is not a gap and
+  is not warned about. Their presence is judged by the objects read, so an
+  installed Kueue with no queue defined looks like none. A list that is refused
+  makes GPW-052 run on what it has and the scan incomplete.
+- The field names these rules rely on are written from vendor documentation
+  and are kept in `pkg/rules/checks_gpuaccess.go`, marked "confirm on lab
+  cluster".
+
+Rules GPW-053, GPW-054, GPW-055 and GPW-057 cover platform components and MIG:
+
+| Rule | Severity | What it reports |
+| --- | --- | --- |
+| GPW-053 | high, critical with a NodePort or LoadBalancer head Service; one step lower when it depends on something unreadable | RayCluster in a tenant namespace without token authentication: `RAY_AUTH_MODE=disabled` (spec or running pods), `authOptions.mode: disabled`, a Ray version older than 2.52, or nothing set on a version older than 2.61. With nothing set on 2.61 or later, or with an unknown version even when a token is asked for, the message says what cannot be told |
+| GPW-054 | high | tenant identity that can write `resourceclaims/driver` without `resourceNames` or with `arbitrary-node:` verbs, or write ResourceSlices or DeviceClasses. What GPW-042 already reports is not repeated |
+| GPW-055 | high | ClusterRoleBinding that lets a group holding every user create or change batch objects (Kubeflow, Ray, Kueue, JobSet, Volcano and the like). Roles GPW-021 or GPW-042 report are left to them |
+| GPW-057 | high | tenant pod on a MIG node, or asking for a MIG device, that is privileged, mounts `/proc`, `/proc/driver` or a `/proc/<pid>` directory (or its `root` or `cwd`), or sets `NVIDIA_MIG_CONFIG_DEVICES` or `NVIDIA_MIG_MONITOR_DEVICES` to `all` with SYS_ADMIN |
+
+Notes on these four:
+
+- GPW-053 reads the Ray version from the tag of a `rayproject/ray` or
+  `rayproject/ray-ml` image, then from `spec.rayVersion`. KubeRay 1.8 and later
+  turn authentication off unless `spec.authOptions.mode` is `token` or the
+  variable is set, whatever the Ray default is. Pods can add the finding but
+  never clear it. RayClusters are optional: a cluster without the API is not a
+  gap, a refused list skips the rule. Only RayCluster objects are read, and an
+  Ingress in front of the head is not checked.
+- GPW-054: a DRA driver installed outside the platform namespaces looks like a
+  tenant. Declare it with `--platform-namespaces`.
+- GPW-055: the Kueue batch user role as shipped also writes `batch/jobs`, so
+  GPW-042 is the rule that reports it.
+- GPW-057 leaves an added SYS_ADMIN to GPW-005 and the `/dev/nvidia-caps` and
+  `/proc/driver/nvidia` mounts to GPW-008. A node counts as MIG from its
+  `nvidia.com/mig.config` label (other than `all-disabled`), a `-MIG-` product
+  label or allocatable `nvidia.com/mig-*`. If nodes cannot be read, only pods
+  that request a MIG device are judged and the scan is incomplete.
+
+Rules GPW-048 to GPW-051 cover node GPU state and DRA:
+
+| Rule | Severity | What it reports |
+| --- | --- | --- |
+| GPW-048 | high | node whose GPU Feature Discovery labels say each GPU is shared (`nvidia.com/gpu.replicas` > 1, or `nvidia.com/gpu.sharing-strategy` time-slicing or mps) and that runs GPU pods of two or more tenant namespaces. Per node, from what the node reports |
+| GPW-049 | medium | node whose `nvidia.com/mig.config.state` label is present and not `success` while tenant GPU pods run on it |
+| GPW-050 | high | a GPU DeviceClass exists (DRA), a tenant namespace has GPU pods or claims, and no ResourceQuota in it caps DRA devices (`<class>.deviceclass.resource.k8s.io/devices` or `count/resourceclaims.resource.k8s.io`) |
+| GPW-051 | critical | ResourceClaim or ResourceClaimTemplate in a tenant namespace with `adminAccess: true`, or a tenant namespace labelled `resource.kubernetes.io/admin-access=true` |
+
+GPW-056 checks the versions of the GPU stack (see
+[Known-vulnerable versions](#known-vulnerable-versions)):
+
+| Rule | Severity | What it reports |
+| --- | --- | --- |
+| GPW-056 | high, critical when a matched flaw is rated critical | Container Toolkit, GPU Operator, GPU driver or KAI Scheduler at a version with a published isolation flaw. One finding per component and version |
+
+Things worth knowing about these rules:
+
+- Findings are judged on structure and on what the platform runs, never on
+  labels, annotations, tolerations or node selectors that tenants write. A
+  selector is flagged for what it allows, not for what the current namespace
+  labels say.
+- The sharing config is read through a GPU operator ClusterPolicy
+  (`devicePlugin.config.name`, ConfigMap in the operator namespace) or a
+  standalone `nvidia-device-plugin*` DaemonSet that mounts a ConfigMap. A
+  ConfigMap a tenant creates in its own namespace is ignored. A standalone
+  plugin in `kube-system` (or another platform namespace) is read without
+  `--include-system`; the finding is reported on the DaemonSet and names the
+  tenant namespaces. A `rename` equal to the resource name is not a rename. A
+  config that does not parse but mentions `sharing`, `timeSlicing` or `mps` is
+  reported as "sharing config could not be parsed; assumed shared". A repeated
+  YAML key is read the way the plugin reads it: the last one wins. MIG is not
+  a finding on its own, and MIG together with time-slicing is only reported
+  through GPW-035.
+- Every live kind is read separately: webhooks (each kind), nodes, ConfigMaps
+  and ClusterPolicy. If one cannot be read, only the rules that need it are
+  skipped and the scan exits 3. A cluster without the NVIDIA operator CRD is
+  fine, nothing is said.
+- GPW-034 treats every namespace that is not a platform namespace as a tenant
+  one. A policy engine or cert-manager running in its own namespace is flagged,
+  and the fix is to make sure tenants cannot write there (there is no
+  allowlist yet, apart from `--platform-namespaces`). On stock OKD, platform webhooks that fail open (GPW-031) can show up.
+- GPW-005 reports SYS_ADMIN and ALL at high severity, and SYS_PTRACE, SYS_MODULE,
+  SYS_RAWIO, NET_ADMIN, DAC_READ_SEARCH, BPF and PERFMON at medium. A `CAP_`
+  prefix and lower case are accepted.
+- GPW-008 also reports the kubelet `device-plugins` and `pod-resources`
+  directories, `/run/nvidia`, `/var/run/nvidia-container-devices` and
+  `/proc/driver/nvidia`, and paths under them. Host paths are cleaned first, so
+  `/dev//shm` and `/dev/./nvidia0` are caught.
+- `kube-flannel` is a platform namespace only when it holds a flannel
+  DaemonSet. Otherwise it is an ordinary namespace.
+- GPW-030 to GPW-034, GPW-040 and GPW-041 report one finding per webhook configuration
+  (and, for GPW-034, per service namespace) and list the webhook names, so a
+  policy engine with a dozen webhooks is one line.
+- GPW-034 and the tenant counting of GPW-035 to GPW-039 treat every namespace
+  that is not a platform namespace as a tenant. On a real cluster, pass the
+  namespaces of your policy engine, cert-manager and the like with
+  `--platform-namespaces kyverno,cert-manager` (comma list, repeatable). The
+  list is your own input, tenants cannot change it. Those namespaces are not
+  tenants for GPW-034 to GPW-039, but they are scanned like any other one, and
+  unlike system namespaces they are not skipped. The list is printed on stderr
+  and recorded in the JSON report (`scope.platformNamespaces`) and the HTML
+  header. Without the flag nothing is exempted.
+- A GPU is any `nvidia.com/*` resource, `amd.com/gpu`, `gpu.intel.com/*`, any
+  `rename` value of a sharing config in force, and `<name>.shared`. A node is a
+  GPU node when one of them is allocatable with a positive quantity, and a pod
+  asks for a GPU when it requests or limits one.
+- GPW-035 to GPW-038 see pods across namespaces. With `--namespace` a live scan
+  also reads pods and DaemonSets from every namespace (nodes, ConfigMaps and
+  ClusterPolicy were cluster wide already), evaluates on all of it, and keeps
+  the findings that name the requested namespace. The extra objects are not
+  counted in `summary.resources`. If that cluster-wide read is refused, the
+  four rules are listed as not collected and the scan exits 3.
+- GPW-048 is the per node counterpart of GPW-035 and GPW-036. Those read the
+  device plugin config and report on the ClusterPolicy once per tenant; GPW-048
+  reads the labels GPU Feature Discovery puts on each node and reports on the
+  node, only when pods of two or more tenants run there. A node can show up in
+  GPW-038 (several tenants on the node), GPW-048 (the GPU itself is shared) and
+  GPW-035 (the config says so); they answer different questions and are not
+  merged. The label names are constants in `pkg/model/gpu.go`.
+- Which key of the device plugin ConfigMap is in force is decided by the
+  ClusterPolicy `devicePlugin.config.default` and by the node label
+  `nvidia.com/device-plugin.config` (or `DEFAULT_CONFIG` of a standalone
+  plugin). Keys nobody selects are ignored. When neither picks an existing key
+  in a ConfigMap with several keys, every key is assumed in force and the
+  message says so. The default is kept even when every GPU node has a label,
+  which can report a sharing config that no node uses.
+- The GPU operator namespace can have any name. It is a platform namespace
+  when a collected ClusterPolicy reports it in `status.namespace`, when you
+  declare it with `--platform-namespaces` (or in the config or profile), or,
+  as before, when it is `gpu-operator` or `nvidia-gpu-operator` and holds the
+  operator. An ownerReference to a ClusterPolicy is not proof: tenants write
+  the ownerReferences of their own objects, so a forged one would hide the
+  namespace from the scan.
+- DRA: a pod whose `spec.resourceClaims` resolve, through the claim or the
+  template, to a DeviceClass that names a GPU driver (`gpu.nvidia.com`, list in
+  `model.GPUDRADrivers`) counts as a GPU user for GPW-035 to GPW-038, GPW-009
+  and GPW-048 to GPW-050. For GPW-009 the claim has to be named in the
+  container's own `resources.claims`: a GPU claim on the pod exempts only the
+  containers that use it. DeviceClasses, ResourceSlices, ResourceClaims and
+  templates are optional APIs: a cluster without `resource.k8s.io` is fine. A
+  ResourceSlice that publishes a GPU driver on a node makes it a GPU node. A
+  claim that names a class that was not collected counts only if the class name
+  contains the driver name. The telemetry agent reads claims and
+  device classes through `resource.k8s.io` when a pod on its node has claims.
+  Without them it credits no claim as a GPU and reports GPU use by such a pod
+  as ANM-007 instead of ANM-001.
+- ConfigMap bodies are read from every namespace, because the operator
+  namespace is not known before the read. Only GPU configs are kept, in live
+  and `--dir` scans alike: a body that mentions `sharing`, `mig-configs`,
+  `mig-parted` or `migStrategy`. The rest is dropped as soon as it is decoded
+  and is never written to a file or to the report. A login that may not read
+  ConfigMaps cluster wide only loses the sharing rules.
+- GPW-039 evaluates the `namespaceSelector` against the labels of each tenant
+  namespace that was collected (`kubernetes.io/metadata.name` is always taken
+  from the name). It is for validating webhooks only: a mutating webhook that
+  adds convenience, like a sidecar injector, is allowed to skip namespaces.
+  A selector on labels a tenant can edit is still reported by GPW-033 whatever
+  the labels say now.
+- GPW-034 and GPW-040 read `clientConfig.url` too: `<svc>.<ns>.svc[.suffix]`
+  counts as that Service, an IP address (also a bare integer like
+  `https://167772161`) is GPW-040 unless it is loopback (127.0.0.0/8, `::1`, `localhost`), and any other host is not reported, because
+  the scanner cannot know where it runs.
+
+Pod Security Admission on OpenShift: the missing-label rule (GPW-022) is
+marked kubernetes only. OpenShift admits pods through SCCs and its label
+syncer manages the PSA labels on tenant namespaces, so a missing label is
+normal there. The platform is never guessed from labels or annotations,
+because tenants can set those. `scan --live` takes it from the cluster
+(whether the `security.openshift.io` API is served), `scan --dir` from the
+presence of SCC objects in the manifests, and `--platform` overrides both
+(`--openshift` is an alias for `--platform openshift`). The same value decides
+whether `openshift-*` namespaces count as system namespaces. Skipped rules,
+with the reason (`platform` or `not-collected`), are listed in the text output
+and in the JSON report. The
+rules about a label that is set to privileged or baseline (GPW-023, GPW-024)
+run on both platforms, because that is a deliberate choice.
+
+Some rules look past the single object. GPW-017 follows the pod, then its
+ServiceAccount, then the default (token mounted). On OpenShift, GPW-012 drops
+the finding on a workload template when no SCC its ServiceAccount may use
+admits an arbitrary UID (read from SCCs and RBAC, never from live pods);
+otherwise it stays. Findings on cluster scoped bindings
+and SCCs carry the tenant namespace that holds the grant, in the report's
+per-finding `namespace`.
+
+The JSON report has a versioned schema, see
+[docs/report-schema.md](report-schema.md). `verify --json` has its own,
+see [docs/verify-schema.md](verify-schema.md).
+
+`gpuwarden verify` exit codes: 0 all probes pass, 1 a leak in isolated mode,
+2 usage or cluster error, 4 inconclusive.
+
+## Slurm
+
+```
+bin/gpuwarden scan --slurm                                  # live, run on a host with scontrol
+bin/gpuwarden scan --slurm-dir test/fixtures/slurm/bad      # saved output, offline
+```
+
+`--slurm` runs `scontrol show config`, `scontrol show partition -o` and
+`scontrol show node -o` (each with a 30 second timeout), then reads
+`cgroup.conf` and `gres.conf` from the directory of the `SLURM_CONF` path the
+config reports (`/etc/slurm` if it prints none), only if they are readable. It
+never writes and never submits a job. If the files cannot be read, the cgroup
+section of `scontrol show config` stands in for `cgroup.conf`.
+
+`--slurm-dir <dir>` reads the same things saved as text, with these names:
+
+| File | Content |
+| --- | --- |
+| `scontrol-show-config.txt` | `scontrol show config` |
+| `scontrol-show-partition.txt` | `scontrol show partition -o` |
+| `scontrol-show-node.txt` | `scontrol show node -o` |
+| `cgroup.conf` | the file (optional if the config shows the cgroup section) |
+| `gres.conf` | the file (optional, an extra hint about which nodes have GPUs) |
+
+A source that is missing or fails skips only the rules that need it. The scan
+then exits 3 unless you pass `--allow-skipped`, as on Kubernetes. Exit codes,
+`--fail-on`, `--rules` and `--json` work as for the other scans. The JSON
+report is schema version 1 with `platform: "slurm"`.
+
+The Slurm rules live in `pkg/rules/slurm.yaml` and are numbered from GPW-100:
+
+| Rule | Severity | What it flags |
+| --- | --- | --- |
+| GPW-100 | critical | `ConstrainDevices` is not yes in cgroup.conf and GPUs exist |
+| GPW-101 | medium | `ProctrackType` is not `proctrack/cgroup` |
+| GPW-102 | high | `TaskPlugin` has no `task/cgroup` |
+| GPW-103 | high, medium when `ConstrainDevices=yes` and `task/cgroup` are in place | a partition with GPU nodes has neither `OverSubscribe=EXCLUSIVE` nor `ExclusiveUser=YES`, so users share nodes. With devices still fenced per job each job sees only its own GPUs, which is why it drops to medium. GPW-112 is about who may submit, GPW-103 about sharing the node |
+| GPW-104 | medium | no `CR_*_MEMORY` in `SelectTypeParameters` with GPU partitions |
+| GPW-105 | low | no `Epilog` with GPU partitions |
+| GPW-106 | medium | `AccountingStorageEnforce` has neither `limits` nor `all` |
+| GPW-107 | medium | `JobContainerType` has no isolating plugin such as `job_container/tmpfs` (shared /tmp) |
+| GPW-108 | medium | `PrologFlags` has no `Contain` (ssh sessions escape the job cgroup) |
+| GPW-109 | medium | `PrivateData` lacks `jobs`, `usage` or `users` |
+| GPW-110 | high | GPU nodes expose `shard` or `mps` GRES (a GPU shared between jobs) |
+| GPW-111 | medium | `ConstrainRAMSpace` or `ConstrainCores` is not yes in cgroup.conf |
+| GPW-112 | medium | a GPU partition has no `AllowAccounts` or `AllowGroups` limit and is not exclusive per user |
+| GPW-113 | high | the `SLURM_VERSION` of `scontrol show config` has published security flaws (see [Known-vulnerable versions](#known-vulnerable-versions)) |
+
+GPW-103 follows the Slurm documentation: with `select/cons_tres`, jobs of
+different users share a node by default, even with `OverSubscribe=NO`.
+`YES` and `FORCE` are about cores, and GRES such as GPUs are not
+oversubscribed. This is still to be confirmed on the Soperator lab.
+
+`bin/gpuwarden rules` lists them with the Kubernetes rules. A Slurm scan only
+runs the Slurm rules, and Kubernetes scans do not run them.
+
+Partition rules (GPW-103, GPW-104, GPW-105, GPW-112) fail closed when they cannot tell
+which nodes a partition has. `Nodes=ALL` (any case) means every collected node.
+A `Nodes` value with a piece that cannot be read (`gpu[x-y]`, `gpu[05-01]`, an
+unbalanced bracket), or a `gres.conf` GPU entry with no usable `NodeName`,
+makes the partition count as a GPU partition whenever the cluster has any GPU
+node. The rule still produces a finding, and GPW-103 says the Nodes value could
+not be fully read. It never reads "unknown" as "no GPU". Unset or `(null)`
+values and unrecognized yes/no values count as not set, so the rules that
+check them fire.
+
+A partition or node source that is present but holds no records (an empty
+file, or an error message such as `slurm_load_node error: ...`) counts as not
+read, with the first line quoted in the skip detail, so the scan exits 3. A
+file or command output over its limit (64 MiB for `scontrol` output, 4 MiB for
+`cgroup.conf` and `gres.conf`) is never parsed partly: that source is not read.
+
+What it does not do: it reads configuration only. It does not look at job
+scripts, what an Epilog does (GPW-105 only checks that one is set), PAM setup
+such as `pam_slurm_adopt`, containers or enroot settings, GPU driver state, or
+whether `ConstrainDevices` really holds on a node. Settings a node overrides
+locally (a node specific `cgroup.conf`) are not seen. It has not been run on
+a real Slurm cluster, and the lab has none running yet (see [docs/LAB.md](LAB.md)).
+
+## Known-vulnerable versions
+
+GPW-056 and GPW-113 compare versions with a list built into the binary,
+`pkg/advisory/advisories.yaml`. The scan makes no network call for it.
+
+The list is a snapshot, checked on 2026-12-22. It does not follow new
+bulletins, it does not cover every product or every old flaw, and an empty
+result does not mean a version is safe.
+
+Where versions come from:
+
+- Container Toolkit and GPU Operator: image tags of workloads in platform
+  namespaces, and `spec.toolkit` of the ClusterPolicy.
+- GPU driver: the GPU Feature Discovery node labels
+  (`nvidia.com/cuda.driver-version.full` and the older ones). Without them,
+  `spec.driver.version` of the ClusterPolicy.
+- KAI Scheduler: image tags under `kai-scheduler/`, in the `kai-scheduler`
+  namespace or a platform namespace.
+- Slurm: `SLURM_VERSION` of `scontrol show config`, which is the controller.
+  The versions of the slurmd nodes are not checked.
+
+A version that cannot be read (a digest with no tag, `latest`, a precompiled
+driver branch such as `580`, a toolkit installed on the host) is listed under
+"Versions not judged" and in `notes` of the JSON report. So is a release branch
+that the newest bulletins do not mention, such as driver R535 or R570 and Slurm
+24.11 at their last fixed release. None of these is a finding, and none makes
+the scan incomplete.
+
+Some limits worth knowing. A version number cannot show a fix that a
+distribution backported. Some flaws only apply in one configuration (CDI mode,
+say), and the finding says so instead of checking it. Driver entries follow the
+Linux Tesla rows of NVIDIA's bulletins; vGPU Manager hosts are not checked.
+
+To update the list:
+
+1. Open the vendor's own advisory (for NVIDIA,
+   [product-security](https://github.com/NVIDIA/product-security); for Slurm,
+   the SchedMD announcement and the CHANGELOG of each branch).
+2. Add one entry per component and fixed version, with the CVE ids, the
+   source's wording of the affected range, the URL and the date you checked it.
+   Add the branch for drivers and Slurm, and update `branches.current`.
+3. Add the new boundaries to `pkg/advisory/advisory_test.go` and run
+   `go test ./pkg/advisory/`. The loader rejects unknown fields and incomplete
+   entries.
+
+## Roadmap
+
+1. Scanner: more rules (service account level settings). Rules, platform
+   tagging, the JSON schema (M1), the HTML report, the Slurm collector and the
+   admission webhook, GPU sharing and node rules (GPW-030 to GPW-041) are in.
+2. Verifier: probes for GPU memory, shared memory, scratch, network and GPU
+   access without a request, with a positive control for each (`gpuwarden verify`). B2 to B4 passed on k3s
+   and OKD, and B1 passed on an RTX A6000 in Docker mode. Still open: B1
+   inside a cluster, on a datacenter GPU and with MIG, and B5 on a GPU node.
+3. Telemetry agent and anomaly model. A first version exists (`gpuwarden agent`,
+   `gpuwarden anomaly`, `deploy/agent/`, see [docs/TELEMETRY.md](TELEMETRY.md)).
+   It has run on one GPU host (40 GPU processes matched) and on synthetic data.
+   Still open: streaming detection, DCGM checks on real clusters, alert routing.
+
+## Safety
+
+Active probes are for clusters you operate or have written permission to
+test. The `broken` modes and `lab/e4-broken.yaml` are for an isolated lab
+only.

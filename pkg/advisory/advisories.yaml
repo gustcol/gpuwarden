@@ -1,0 +1,402 @@
+# Known isolation flaws in the GPU stack and in Slurm, used by GPW-056 and
+# GPW-113. This is a dated snapshot, not a feed: a version with no entry here
+# is not known to be safe. See "Known-vulnerable versions" in README.md for how
+# to update it. Add an entry only after reading the primary source.
+#
+# A version is affected by an entry when it is older than "fixed" (and, for an
+# entry with a branch, is on that release branch). "affected" quotes the source.
+# For drivers the entries follow the Linux rows of the Tesla product line.
+# Bulletin 5950 disagrees with itself on R620: the Tesla row says fixed in
+# 620.70.10, the RTX row in 620.73.04. The Tesla value is used. Its Tesla R595
+# row is also labelled "R620"; the platform column and the RTX row say R595.
+# It has no row for R610 or R615, so a fixed version there is not judged.
+
+# Components with release branches. "parts" is how many leading numbers name a
+# branch. "current" lists the branches the newest advisories cover: a version on
+# any other older branch that no entry matches is reported as not judged.
+branches:
+  gpu-driver:
+    parts: 1
+    current: ["580", "595", "620"]
+  slurm:
+    parts: 2
+    current: ["25.05", "25.11", "26.05"]
+
+advisories:
+  - component: container-toolkit
+    cves: [CVE-2024-0132, CVE-2024-0133]
+    fixed: "1.16.2"
+    affected: "All versions up to and including v1.16.1"
+    severity: critical
+    source: https://github.com/NVIDIA/product-security/blob/main/2024/5582/5582.md
+    checked: 2026-12-22
+  - component: gpu-operator
+    cves: [CVE-2024-0132, CVE-2024-0133]
+    fixed: "24.6.2"
+    affected: "All versions up to and including 24.6.1"
+    severity: critical
+    source: https://github.com/NVIDIA/product-security/blob/main/2024/5582/5582.md
+    checked: 2026-12-22
+  - component: container-toolkit
+    cves: [CVE-2024-0134]
+    fixed: "1.17.0"
+    affected: "All versions up to and including v1.16.2"
+    severity: medium
+    source: https://github.com/NVIDIA/product-security/blob/main/2024/5585/5585.md
+    checked: 2026-12-22
+  - component: gpu-operator
+    cves: [CVE-2024-0134]
+    fixed: "24.9.0"
+    affected: "All versions up to and including 24.6.2"
+    severity: medium
+    source: https://github.com/NVIDIA/product-security/blob/main/2024/5585/5585.md
+    checked: 2026-12-22
+  - component: container-toolkit
+    cves: [CVE-2024-0135, CVE-2024-0136, CVE-2024-0137]
+    fixed: "1.17.1"
+    affected: "All versions up to and including 1.17.0"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5599/5599.md
+    checked: 2026-12-22
+  - component: gpu-operator
+    cves: [CVE-2024-0135, CVE-2024-0136, CVE-2024-0137]
+    fixed: "24.9.1"
+    affected: "All versions up to and including 24.9.0"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5599/5599.md
+    checked: 2026-12-22
+  - component: container-toolkit
+    cves: [CVE-2025-23359]
+    fixed: "1.17.4"
+    affected: "All versions up to and including 1.17.3"
+    severity: high
+    condition: "NVIDIA says CVE-2025-23359 does not affect CDI use"
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5616/5616.md
+    checked: 2026-12-22
+  - component: gpu-operator
+    cves: [CVE-2025-23359]
+    fixed: "24.9.2"
+    affected: "All versions up to and including 24.9.1"
+    severity: high
+    condition: "NVIDIA says CVE-2025-23359 does not affect CDI use"
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5616/5616.md
+    checked: 2026-12-22
+  - component: container-toolkit
+    cves: [CVE-2025-23266, CVE-2025-23267]
+    fixed: "1.17.8"
+    affected: "All versions up to and including 1.17.7 (CDI mode only for versions prior to 1.17.5)"
+    severity: critical
+    condition: "versions before 1.17.5 are affected by CVE-2025-23266 and CVE-2025-23267 only in CDI mode"
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5659/5659.md
+    checked: 2026-12-22
+  - component: gpu-operator
+    cves: [CVE-2025-23266, CVE-2025-23267]
+    fixed: "25.3.2"
+    affected: "All versions up to and including 25.3.1 (CDI mode only for versions prior to 25.3.1)"
+    severity: critical
+    condition: "versions before 25.3.1 are affected by CVE-2025-23266 and CVE-2025-23267 only in CDI mode"
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5659/5659.md
+    checked: 2026-12-22
+  - component: container-toolkit
+    cves: [CVE-2026-24260]
+    fixed: "1.19.1"
+    affected: "All versions up to and including 1.19.0"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5850/5850.md
+    checked: 2026-12-22
+  - component: gpu-operator
+    cves: [CVE-2026-24260]
+    fixed: "26.3.2"
+    affected: "All versions up to and including 26.3.1"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5850/5850.md
+    checked: 2026-12-22
+  - component: kai-scheduler
+    cves: [CVE-2026-24176, CVE-2026-24177]
+    fixed: "0.13.0"
+    affected: "All versions prior to 0.13.0"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5818/5818.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "535"
+    cves: [CVE-2025-23286]
+    fixed: "535.261.03"
+    affected: "All driver versions prior to 535.261.03"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5670/5670.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "570"
+    cves: [CVE-2025-23279]
+    fixed: "570.172.08"
+    affected: "All driver versions prior to 570.172.08"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5670/5670.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "535"
+    cves: [CVE-2025-23280, CVE-2025-23282, CVE-2025-23300, CVE-2025-23330,
+      CVE-2025-23332, CVE-2025-23345]
+    fixed: "535.274.02"
+    affected: "All driver versions prior to 535.274.02"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5703/5703.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "570"
+    cves: [CVE-2025-23280, CVE-2025-23282, CVE-2025-23300, CVE-2025-23330,
+      CVE-2025-23332, CVE-2025-23345]
+    fixed: "570.195.03"
+    affected: "All driver versions prior to 570.195.03"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5703/5703.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "580"
+    cves: [CVE-2025-23280, CVE-2025-23282, CVE-2025-23300, CVE-2025-23330,
+      CVE-2025-23332, CVE-2025-23345]
+    fixed: "580.95.05"
+    affected: "All driver versions prior to 580.95.05"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5703/5703.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "535"
+    cves: [CVE-2025-33219, CVE-2025-33220]
+    fixed: "535.288.01"
+    affected: "All driver versions prior to 535.288.01"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5747/5747.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "570"
+    cves: [CVE-2025-33219, CVE-2025-33220]
+    fixed: "570.211.01"
+    affected: "All driver versions prior to 570.211.01"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5747/5747.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "580"
+    cves: [CVE-2025-33219, CVE-2025-33220]
+    fixed: "580.126.09"
+    affected: "All driver versions prior to 580.126.09"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5747/5747.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "590"
+    cves: [CVE-2025-33219, CVE-2025-33220]
+    fixed: "590.48.01"
+    affected: "All driver versions prior to 590.48.01"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5747/5747.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "535"
+    cves: [CVE-2025-33221, CVE-2026-24182, CVE-2026-24187, CVE-2026-24190,
+      CVE-2026-24192, CVE-2026-24193, CVE-2026-24194, CVE-2026-24196,
+      CVE-2026-24197, CVE-2026-24199]
+    fixed: "535.309.01"
+    affected: "All driver versions prior to 535.309.01"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5821/5821.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "580"
+    cves: [CVE-2025-33221, CVE-2026-24182, CVE-2026-24187, CVE-2026-24190,
+      CVE-2026-24192, CVE-2026-24193, CVE-2026-24194, CVE-2026-24196,
+      CVE-2026-24197, CVE-2026-24198, CVE-2026-24199]
+    fixed: "580.159.03"
+    affected: "All driver versions prior to 580.159.03"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5821/5821.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "595"
+    cves: [CVE-2025-33221, CVE-2026-24182, CVE-2026-24187, CVE-2026-24190,
+      CVE-2026-24192, CVE-2026-24194, CVE-2026-24196, CVE-2026-24197,
+      CVE-2026-24198, CVE-2026-24199]
+    fixed: "595.71.05"
+    affected: "All driver versions prior to 595.71.05"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5821/5821.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "580"
+    cves: [CVE-2026-47489, CVE-2026-47491, CVE-2026-47492, CVE-2026-47494,
+      CVE-2026-47500, CVE-2026-47501, CVE-2026-47502, CVE-2026-47504,
+      CVE-2026-47507, CVE-2026-47508, CVE-2026-47509, CVE-2026-47510,
+      CVE-2026-47511, CVE-2026-47512, CVE-2026-47513, CVE-2026-47514,
+      CVE-2026-47515, CVE-2026-47516, CVE-2026-47517, CVE-2026-47518,
+      CVE-2026-47522, CVE-2026-47523, CVE-2026-47524, CVE-2026-47525,
+      CVE-2026-47526, CVE-2026-47527, CVE-2026-47528, CVE-2026-47529,
+      CVE-2026-47530, CVE-2026-47531, CVE-2026-47532, CVE-2026-47533,
+      CVE-2026-47534, CVE-2026-47537, CVE-2026-47538, CVE-2026-47540,
+      CVE-2026-47542, CVE-2026-47543, CVE-2026-47545, CVE-2026-47546,
+      CVE-2026-47547, CVE-2026-47548, CVE-2026-47551, CVE-2026-47552,
+      CVE-2026-47553, CVE-2026-47554, CVE-2026-47555, CVE-2026-47556,
+      CVE-2026-47557, CVE-2026-47558, CVE-2026-47559, CVE-2026-47560,
+      CVE-2026-47561, CVE-2026-47562, CVE-2026-47563, CVE-2026-47565,
+      CVE-2026-47566, CVE-2026-47567, CVE-2026-47568, CVE-2026-47569,
+      CVE-2026-47572, CVE-2026-47587, CVE-2026-47588, CVE-2026-47589,
+      CVE-2026-47590, CVE-2026-47591, CVE-2026-47592, CVE-2026-47594,
+      CVE-2026-47595, CVE-2026-47596, CVE-2026-47597, CVE-2026-47598,
+      CVE-2026-47599, CVE-2026-47600, CVE-2026-47601, CVE-2026-47602,
+      CVE-2026-47603, CVE-2026-47604]
+    fixed: "580.178.04"
+    affected: "All driver versions prior to 580.178.04"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5861/5861.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "595"
+    cves: [CVE-2026-47489, CVE-2026-47491, CVE-2026-47492, CVE-2026-47494,
+      CVE-2026-47500, CVE-2026-47501, CVE-2026-47502, CVE-2026-47504,
+      CVE-2026-47507, CVE-2026-47508, CVE-2026-47509, CVE-2026-47510,
+      CVE-2026-47511, CVE-2026-47512, CVE-2026-47513, CVE-2026-47514,
+      CVE-2026-47515, CVE-2026-47516, CVE-2026-47517, CVE-2026-47518,
+      CVE-2026-47522, CVE-2026-47523, CVE-2026-47524, CVE-2026-47525,
+      CVE-2026-47526, CVE-2026-47527, CVE-2026-47528, CVE-2026-47529,
+      CVE-2026-47530, CVE-2026-47531, CVE-2026-47532, CVE-2026-47533,
+      CVE-2026-47534, CVE-2026-47537, CVE-2026-47538, CVE-2026-47540,
+      CVE-2026-47542, CVE-2026-47543, CVE-2026-47545, CVE-2026-47546,
+      CVE-2026-47547, CVE-2026-47548, CVE-2026-47549, CVE-2026-47551,
+      CVE-2026-47552, CVE-2026-47553, CVE-2026-47554, CVE-2026-47555,
+      CVE-2026-47556, CVE-2026-47557, CVE-2026-47558, CVE-2026-47559,
+      CVE-2026-47560, CVE-2026-47561, CVE-2026-47562, CVE-2026-47563,
+      CVE-2026-47565, CVE-2026-47566, CVE-2026-47567, CVE-2026-47568,
+      CVE-2026-47569, CVE-2026-47572, CVE-2026-47586, CVE-2026-47587,
+      CVE-2026-47588, CVE-2026-47589, CVE-2026-47590, CVE-2026-47591,
+      CVE-2026-47592, CVE-2026-47594, CVE-2026-47595, CVE-2026-47596,
+      CVE-2026-47597, CVE-2026-47598, CVE-2026-47599, CVE-2026-47600,
+      CVE-2026-47601, CVE-2026-47602, CVE-2026-47603, CVE-2026-47604]
+    fixed: "595.91.07"
+    affected: "All driver versions prior to 595.91.07"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5861/5861.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "610"
+    cves: [CVE-2026-47489, CVE-2026-47491, CVE-2026-47492, CVE-2026-47494,
+      CVE-2026-47500, CVE-2026-47501, CVE-2026-47502, CVE-2026-47504,
+      CVE-2026-47507, CVE-2026-47508, CVE-2026-47509, CVE-2026-47510,
+      CVE-2026-47511, CVE-2026-47512, CVE-2026-47513, CVE-2026-47514,
+      CVE-2026-47515, CVE-2026-47516, CVE-2026-47517, CVE-2026-47518,
+      CVE-2026-47522, CVE-2026-47523, CVE-2026-47524, CVE-2026-47525,
+      CVE-2026-47526, CVE-2026-47527, CVE-2026-47528, CVE-2026-47529,
+      CVE-2026-47530, CVE-2026-47531, CVE-2026-47532, CVE-2026-47533,
+      CVE-2026-47534, CVE-2026-47537, CVE-2026-47538, CVE-2026-47540,
+      CVE-2026-47542, CVE-2026-47543, CVE-2026-47545, CVE-2026-47546,
+      CVE-2026-47547, CVE-2026-47548, CVE-2026-47549, CVE-2026-47551,
+      CVE-2026-47552, CVE-2026-47553, CVE-2026-47554, CVE-2026-47555,
+      CVE-2026-47556, CVE-2026-47557, CVE-2026-47558, CVE-2026-47559,
+      CVE-2026-47560, CVE-2026-47561, CVE-2026-47562, CVE-2026-47563,
+      CVE-2026-47565, CVE-2026-47566, CVE-2026-47567, CVE-2026-47568,
+      CVE-2026-47569, CVE-2026-47572, CVE-2026-47586, CVE-2026-47587,
+      CVE-2026-47588, CVE-2026-47589, CVE-2026-47590, CVE-2026-47591,
+      CVE-2026-47592, CVE-2026-47594, CVE-2026-47595, CVE-2026-47596,
+      CVE-2026-47597, CVE-2026-47598, CVE-2026-47599, CVE-2026-47600,
+      CVE-2026-47601, CVE-2026-47602, CVE-2026-47603, CVE-2026-47604]
+    fixed: "610.57.04"
+    affected: "All driver versions prior to 610.57.04"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5861/5861.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "615"
+    cves: [CVE-2026-47489, CVE-2026-47491, CVE-2026-47492, CVE-2026-47494,
+      CVE-2026-47500, CVE-2026-47501, CVE-2026-47502, CVE-2026-47504,
+      CVE-2026-47507, CVE-2026-47508, CVE-2026-47509, CVE-2026-47510,
+      CVE-2026-47511, CVE-2026-47512, CVE-2026-47513, CVE-2026-47514,
+      CVE-2026-47515, CVE-2026-47516, CVE-2026-47517, CVE-2026-47518,
+      CVE-2026-47522, CVE-2026-47523, CVE-2026-47524, CVE-2026-47525,
+      CVE-2026-47526, CVE-2026-47527, CVE-2026-47528, CVE-2026-47529,
+      CVE-2026-47530, CVE-2026-47531, CVE-2026-47532, CVE-2026-47533,
+      CVE-2026-47534, CVE-2026-47537, CVE-2026-47538, CVE-2026-47540,
+      CVE-2026-47542, CVE-2026-47543, CVE-2026-47545, CVE-2026-47546,
+      CVE-2026-47547, CVE-2026-47548, CVE-2026-47549, CVE-2026-47551,
+      CVE-2026-47552, CVE-2026-47553, CVE-2026-47554, CVE-2026-47555,
+      CVE-2026-47556, CVE-2026-47557, CVE-2026-47558, CVE-2026-47559,
+      CVE-2026-47560, CVE-2026-47561, CVE-2026-47562, CVE-2026-47563,
+      CVE-2026-47565, CVE-2026-47566, CVE-2026-47567, CVE-2026-47568,
+      CVE-2026-47569, CVE-2026-47572, CVE-2026-47586, CVE-2026-47587,
+      CVE-2026-47588, CVE-2026-47589, CVE-2026-47590, CVE-2026-47591,
+      CVE-2026-47592, CVE-2026-47594, CVE-2026-47595, CVE-2026-47596,
+      CVE-2026-47597, CVE-2026-47598, CVE-2026-47599, CVE-2026-47600,
+      CVE-2026-47601, CVE-2026-47602, CVE-2026-47603, CVE-2026-47604]
+    fixed: "615.71.09"
+    affected: "All driver versions prior to 615.71.09"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5861/5861.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "580"
+    cves: [CVE-2026-65152]
+    fixed: "580.196.11"
+    affected: "All driver versions prior to 580.196.11"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5950/5950.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "595"
+    cves: [CVE-2026-65152]
+    fixed: "595.112.13"
+    affected: "All driver versions prior to 595.112.13"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5950/5950.md
+    checked: 2026-12-22
+  - component: gpu-driver
+    branch: "620"
+    cves: [CVE-2026-65152]
+    fixed: "620.70.10"
+    affected: "All driver versions prior to 620.70.10"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5950/5950.md
+    checked: 2026-12-22
+  - component: slurm
+    branch: "23.11"
+    cves: [CVE-2025-43904]
+    fixed: "23.11.11"
+    affected: "releases of 23.11 before 23.11.11"
+    source: https://lists.schedmd.com/mailman3/hyperkitty/list/slurm-users@lists.schedmd.com/thread/B73QHKW6TKE2T5KDWVPIWNE5H4KWX667/
+    checked: 2026-12-22
+  - component: slurm
+    branch: "24.05"
+    cves: [CVE-2025-43904]
+    fixed: "24.05.8"
+    affected: "releases of 24.05 before 24.05.8"
+    source: https://lists.schedmd.com/mailman3/hyperkitty/list/slurm-users@lists.schedmd.com/thread/B73QHKW6TKE2T5KDWVPIWNE5H4KWX667/
+    checked: 2026-12-22
+  - component: slurm
+    branch: "24.11"
+    cves: [CVE-2025-43904]
+    fixed: "24.11.5"
+    affected: "releases of 24.11 before 24.11.5"
+    source: https://lists.schedmd.com/mailman3/hyperkitty/list/slurm-users@lists.schedmd.com/thread/B73QHKW6TKE2T5KDWVPIWNE5H4KWX667/
+    checked: 2026-12-22
+  - component: slurm
+    branch: "25.05"
+    cves: [CVE-2026-65107, CVE-2026-65108, CVE-2026-65109, CVE-2026-65138,
+      CVE-2026-65139, CVE-2026-65140, CVE-2026-65165, CVE-2026-65168]
+    fixed: "25.05.9"
+    affected: "releases of 25.05 before 25.05.9"
+    source: https://lists.schedmd.com/mailman3/hyperkitty/list/slurm-users@lists.schedmd.com/thread/3YAYJNR6YFN6NLR3S5GVOI6BOTMEZUG5/
+    checked: 2026-12-22
+  - component: slurm
+    branch: "25.11"
+    cves: [CVE-2026-65107, CVE-2026-65108, CVE-2026-65109, CVE-2026-65138,
+      CVE-2026-65139, CVE-2026-65140, CVE-2026-65165, CVE-2026-65168]
+    fixed: "25.11.8"
+    affected: "releases of 25.11 before 25.11.8"
+    source: https://lists.schedmd.com/mailman3/hyperkitty/list/slurm-users@lists.schedmd.com/thread/3YAYJNR6YFN6NLR3S5GVOI6BOTMEZUG5/
+    checked: 2026-12-22
+  - component: slurm
+    branch: "26.05"
+    cves: [CVE-2026-65107, CVE-2026-65108, CVE-2026-65109, CVE-2026-65138,
+      CVE-2026-65139, CVE-2026-65140, CVE-2026-65165]
+    fixed: "26.05.4"
+    affected: "releases of 26.05 before 26.05.4"
+    source: https://lists.schedmd.com/mailman3/hyperkitty/list/slurm-users@lists.schedmd.com/thread/3YAYJNR6YFN6NLR3S5GVOI6BOTMEZUG5/
+    checked: 2026-12-22

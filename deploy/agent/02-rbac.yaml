@@ -1,0 +1,37 @@
+# Read only. The agent never creates, updates, patches or deletes anything.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gpuwarden-agent
+  labels:
+    app.kubernetes.io/name: gpuwarden-agent
+rules:
+  # Used today: GET /api/v1/pods?fieldSelector=spec.nodeName=<node>
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  # Note: this grant is cluster-wide. Kubernetes RBAC cannot limit it to the
+  # pods of one node, the agent only asks for its own node with a fieldSelector.
+  # See "RBAC scope" in docs/TELEMETRY.md.
+  # Used only when a pod on the node has spec.resourceClaims: GET on the DRA
+  # kinds, to tell a GPU claim from another one. The API is optional; without
+  # it (or without this rule) the agent still runs and the pod's claims are
+  # reported as unresolved.
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["deviceclasses", "resourceclaims", "resourceclaimtemplates"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gpuwarden-agent
+  labels:
+    app.kubernetes.io/name: gpuwarden-agent
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: gpuwarden-agent
+subjects:
+  - kind: ServiceAccount
+    name: gpuwarden-agent
+    namespace: gpuwarden-system

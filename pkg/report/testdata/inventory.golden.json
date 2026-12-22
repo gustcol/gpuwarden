@@ -1,0 +1,1112 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "name": "gpuwarden",
+    "version": "test"
+  },
+  "source": {
+    "type": "dir",
+    "location": "test/fixtures/gpu-inventory"
+  },
+  "platform": "unknown",
+  "platformSource": "undetermined",
+  "skippedRules": [],
+  "startedAt": "2026-01-02T03:04:05Z",
+  "finishedAt": "2026-01-02T03:04:07Z",
+  "catalogue": {
+    "ruleCount": 57,
+    "bySeverity": {
+      "critical": 9,
+      "high": 30,
+      "low": 3,
+      "medium": 15
+    },
+    "rules": [
+      {
+        "id": "GPW-001",
+        "title": "Pod shares the host IPC namespace",
+        "severity": "critical",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-002",
+        "title": "Pod shares the host PID namespace",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-003",
+        "title": "Pod uses the host network",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-004",
+        "title": "Privileged container",
+        "severity": "critical",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-005",
+        "title": "Container adds SYS_ADMIN, ALL or another powerful capability",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-006",
+        "title": "Host path volume",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-007",
+        "title": "Host shared memory mounted into the pod",
+        "severity": "critical",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-008",
+        "title": "GPU device or driver path mounted directly",
+        "severity": "critical",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-009",
+        "title": "NVIDIA_VISIBLE_DEVICES set without a GPU request",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-010",
+        "title": "Tenant namespace without NetworkPolicy",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-011",
+        "title": "Tenant namespace without ResourceQuota",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-012",
+        "title": "Container can run as root",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-013",
+        "title": "Container allows privilege escalation",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-014",
+        "title": "Container uses a hostPort",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-015",
+        "title": "Container sets procMount Unmasked",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-016",
+        "title": "Seccomp profile is Unconfined",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-017",
+        "title": "Service account token mounted into a tenant pod",
+        "severity": "low",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-018",
+        "title": "Container runtime socket mounted from the host",
+        "severity": "critical",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-019",
+        "title": "GPU requested without a limit",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-020",
+        "title": "Container overrides shared GPU environment settings",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-021",
+        "title": "Admin role bound to a group that every user belongs to",
+        "severity": "critical",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-022",
+        "title": "Namespace without Pod Security Admission enforce label",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-023",
+        "title": "Namespace enforces the privileged Pod Security level",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-024",
+        "title": "Namespace enforces only the baseline Pod Security level",
+        "severity": "low",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-025",
+        "title": "SCC with host or privileged access is usable by tenants",
+        "severity": "critical",
+        "platforms": [
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-026",
+        "title": "SCC grants permissive settings to a broad group",
+        "severity": "high",
+        "platforms": [
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-027",
+        "title": "SCC allowing any UID is usable by tenants",
+        "severity": "high",
+        "platforms": [
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-028",
+        "title": "Built-in SCC was loosened (restricted, nonroot, hostnetwork)",
+        "severity": "high",
+        "platforms": [
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-029",
+        "title": "Tenant is granted use of a permissive SCC",
+        "severity": "high",
+        "platforms": [
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-030",
+        "title": "Validating webhook on pods fails open",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-031",
+        "title": "Mutating webhook on pods fails open",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-032",
+        "title": "Validating webhook on pods can be skipped by pod labels or match conditions",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-033",
+        "title": "Validating webhook on pods skips namespaces by label",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-034",
+        "title": "Admission webhook is served from a tenant namespace",
+        "severity": "critical",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-035",
+        "title": "GPUs are time-sliced between tenants",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-036",
+        "title": "GPUs are shared between tenants with MPS",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-037",
+        "title": "Shared GPUs are advertised as nvidia.com/gpu",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-038",
+        "title": "GPU node runs pods of several tenants",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-039",
+        "title": "Validating webhook on pods does not cover a tenant namespace",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-040",
+        "title": "Admission webhook calls an IP address",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-041",
+        "title": "Mutating webhook on pods can be skipped by pod labels or match conditions",
+        "severity": "low",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-042",
+        "title": "Binding gives a tenant service account power over the cluster or another namespace",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-043",
+        "title": "Tenant namespace has NetworkPolicies but no default-deny ingress, or one that allows all",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-044",
+        "title": "Tenant namespace has NetworkPolicies but no default-deny egress",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-045",
+        "title": "Tenant namespace runs GPU workloads without a ResourceQuota on that GPU resource",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-046",
+        "title": "GPU container toolkit accepts NVIDIA_VISIBLE_DEVICES from unprivileged pods",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-047",
+        "title": "Workload uses the NVIDIA runtime class without requesting a GPU",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-048",
+        "title": "Node shares each GPU between pods of several tenants",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-049",
+        "title": "MIG configuration of a node is not applied while tenant GPU pods run on it",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-050",
+        "title": "Tenant namespace uses GPUs through DRA without a DRA quota",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-051",
+        "title": "Tenant namespace can use DRA adminAccess",
+        "severity": "critical",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-052",
+        "title": "GPU workload outside the Kueue or Volcano queue and without a GPU quota",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-053",
+        "title": "RayCluster runs without token authentication",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-054",
+        "title": "Tenant identity can write DRA driver status, ResourceSlices or DeviceClasses",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-055",
+        "title": "Every user can create or change batch workloads cluster wide",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-056",
+        "title": "GPU stack runs a version with a known isolation flaw",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-057",
+        "title": "Tenant pod can reach MIG capabilities",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      }
+    ]
+  },
+  "summary": {
+    "resources": 16,
+    "findings": 26,
+    "bySeverity": {
+      "critical": 0,
+      "high": 5,
+      "low": 5,
+      "medium": 16
+    }
+  },
+  "findings": [
+    {
+      "ruleId": "GPW-010",
+      "severity": "high",
+      "title": "Tenant namespace without NetworkPolicy",
+      "namespace": "team-a",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "team-a",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no NetworkPolicy",
+      "remediation": "Add a default-deny NetworkPolicy and allow only the flows the tenant needs.",
+      "controls": [
+        "tenant-isolation/network"
+      ]
+    },
+    {
+      "ruleId": "GPW-010",
+      "severity": "high",
+      "title": "Tenant namespace without NetworkPolicy",
+      "namespace": "team-b",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "team-b",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no NetworkPolicy",
+      "remediation": "Add a default-deny NetworkPolicy and allow only the flows the tenant needs.",
+      "controls": [
+        "tenant-isolation/network"
+      ]
+    },
+    {
+      "ruleId": "GPW-045",
+      "severity": "high",
+      "title": "Tenant namespace runs GPU workloads without a ResourceQuota on that GPU resource",
+      "namespace": "team-a",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "team-a",
+        "apiVersion": "v1"
+      },
+      "message": "workloads request nvidia.com/gpu but no ResourceQuota sets requests.nvidia.com/gpu; the namespace has no ResourceQuota",
+      "remediation": "Add requests.\u003cgpu resource\u003e to a ResourceQuota of the namespace, for every GPU resource the workloads ask for. A quota on nvidia.com/gpu does not cap nvidia.com/gpu.shared or a renamed shared resource; each name needs its own line. A quota on CPU and memory alone does not limit GPUs.",
+      "controls": [
+        "tenant-isolation/resources"
+      ]
+    },
+    {
+      "ruleId": "GPW-045",
+      "severity": "high",
+      "title": "Tenant namespace runs GPU workloads without a ResourceQuota on that GPU resource",
+      "namespace": "team-a",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "team-a",
+        "apiVersion": "v1"
+      },
+      "message": "workloads request nvidia.com/mig-1g.10gb but no ResourceQuota sets requests.nvidia.com/mig-1g.10gb; the namespace has no ResourceQuota",
+      "remediation": "Add requests.\u003cgpu resource\u003e to a ResourceQuota of the namespace, for every GPU resource the workloads ask for. A quota on nvidia.com/gpu does not cap nvidia.com/gpu.shared or a renamed shared resource; each name needs its own line. A quota on CPU and memory alone does not limit GPUs.",
+      "controls": [
+        "tenant-isolation/resources"
+      ]
+    },
+    {
+      "ruleId": "GPW-045",
+      "severity": "high",
+      "title": "Tenant namespace runs GPU workloads without a ResourceQuota on that GPU resource",
+      "namespace": "team-b",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "team-b",
+        "apiVersion": "v1"
+      },
+      "message": "workloads request nvidia.com/gpu but no ResourceQuota sets requests.nvidia.com/gpu; the namespace has no ResourceQuota",
+      "remediation": "Add requests.\u003cgpu resource\u003e to a ResourceQuota of the namespace, for every GPU resource the workloads ask for. A quota on nvidia.com/gpu does not cap nvidia.com/gpu.shared or a renamed shared resource; each name needs its own line. A quota on CPU and memory alone does not limit GPUs.",
+      "controls": [
+        "tenant-isolation/resources"
+      ]
+    },
+    {
+      "ruleId": "GPW-011",
+      "severity": "medium",
+      "title": "Tenant namespace without ResourceQuota",
+      "namespace": "team-a",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "team-a",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no ResourceQuota",
+      "remediation": "Add a ResourceQuota that caps GPU, CPU and memory for the tenant.",
+      "controls": [
+        "tenant-isolation/resources"
+      ]
+    },
+    {
+      "ruleId": "GPW-011",
+      "severity": "medium",
+      "title": "Tenant namespace without ResourceQuota",
+      "namespace": "team-b",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "team-b",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no ResourceQuota",
+      "remediation": "Add a ResourceQuota that caps GPU, CPU and memory for the tenant.",
+      "controls": [
+        "tenant-isolation/resources"
+      ]
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "gpu-operator",
+        "name": "gpu-operator",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container gpu-operator does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "team-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "team-a",
+        "name": "infer",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "team-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "team-a",
+        "name": "train-1",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "team-b",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "team-b",
+        "name": "train-2",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "team-b",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "team-b",
+        "name": "web",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "gpu-operator",
+        "name": "gpu-operator",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container gpu-operator does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "team-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "team-a",
+        "name": "infer",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "team-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "team-a",
+        "name": "train-1",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "team-b",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "team-b",
+        "name": "train-2",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "team-b",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "team-b",
+        "name": "web",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-022",
+      "severity": "medium",
+      "title": "Namespace without Pod Security Admission enforce label",
+      "namespace": "team-a",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "team-a",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no pod-security.kubernetes.io/enforce label",
+      "remediation": "Label the namespace pod-security.kubernetes.io/enforce=restricted (or baseline at the least). On OpenShift, SCC admission is the main control and this rule does not run when the platform is known.",
+      "controls": [
+        "tenant-isolation/pod-security"
+      ]
+    },
+    {
+      "ruleId": "GPW-022",
+      "severity": "medium",
+      "title": "Namespace without Pod Security Admission enforce label",
+      "namespace": "team-b",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "team-b",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no pod-security.kubernetes.io/enforce label",
+      "remediation": "Label the namespace pod-security.kubernetes.io/enforce=restricted (or baseline at the least). On OpenShift, SCC admission is the main control and this rule does not run when the platform is known.",
+      "controls": [
+        "tenant-isolation/pod-security"
+      ]
+    },
+    {
+      "ruleId": "GPW-038",
+      "severity": "medium",
+      "title": "GPU node runs pods of several tenants",
+      "namespace": "team-a",
+      "resource": {
+        "kind": "Node",
+        "namespace": "",
+        "name": "gpu-excl",
+        "apiVersion": "v1"
+      },
+      "message": "GPU node runs pods of 2 tenant namespaces (team-a, team-b); nothing on the node keeps tenants apart",
+      "remediation": "Dedicate GPU nodes to one tenant with a taint on the node that only that tenant's pods tolerate, and enforce the matching node selector with an admission policy. Tolerations and node selectors written by the tenant alone do not keep other tenants off.",
+      "controls": [
+        "tenant-isolation/node"
+      ]
+    },
+    {
+      "ruleId": "GPW-038",
+      "severity": "medium",
+      "title": "GPU node runs pods of several tenants",
+      "namespace": "team-b",
+      "resource": {
+        "kind": "Node",
+        "namespace": "",
+        "name": "gpu-excl",
+        "apiVersion": "v1"
+      },
+      "message": "GPU node runs pods of 2 tenant namespaces (team-a, team-b); nothing on the node keeps tenants apart",
+      "remediation": "Dedicate GPU nodes to one tenant with a taint on the node that only that tenant's pods tolerate, and enforce the matching node selector with an admission policy. Tolerations and node selectors written by the tenant alone do not keep other tenants off.",
+      "controls": [
+        "tenant-isolation/node"
+      ]
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "gpu-operator",
+        "name": "gpu-operator",
+        "apiVersion": "apps/v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ]
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "team-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "team-a",
+        "name": "infer",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ]
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "team-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "team-a",
+        "name": "train-1",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ]
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "team-b",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "team-b",
+        "name": "train-2",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ]
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "team-b",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "team-b",
+        "name": "web",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ]
+    }
+  ],
+  "cluster": {
+    "kubernetesVersion": "v1.31.2",
+    "nodeCount": 7,
+    "gpuOperatorVersion": "v25.3.0"
+  },
+  "inventory": {
+    "nodes": [
+      {
+        "name": "gpu-bare",
+        "gpuCount": 2,
+        "countSource": "allocatable",
+        "mode": "unknown",
+        "modeSource": "none",
+        "namespaces": []
+      },
+      {
+        "name": "gpu-dra",
+        "gpuProduct": "NVIDIA-H100-80GB-HBM3",
+        "gpuCount": 2,
+        "countSource": "resourceslice",
+        "mode": "dra",
+        "modeSource": "resourceslice",
+        "namespaces": []
+      },
+      {
+        "name": "gpu-excl",
+        "gpuProduct": "NVIDIA-A100-SXM4-80GB",
+        "gpuCount": 8,
+        "countSource": "node-labels",
+        "mode": "exclusive",
+        "modeSource": "node-labels",
+        "namespaces": [
+          "team-a",
+          "team-b"
+        ]
+      },
+      {
+        "name": "gpu-mig",
+        "gpuProduct": "NVIDIA-A100-SXM4-80GB",
+        "gpuCount": 1,
+        "countSource": "node-labels",
+        "mode": "mig:1g.10gb",
+        "modeSource": "allocatable",
+        "namespaces": [
+          "team-a"
+        ]
+      },
+      {
+        "name": "gpu-mps",
+        "gpuProduct": "NVIDIA-L40S",
+        "gpuCount": 1,
+        "countSource": "node-labels",
+        "mode": "mps x2",
+        "modeSource": "node-labels",
+        "namespaces": []
+      },
+      {
+        "name": "gpu-timeslice",
+        "gpuProduct": "NVIDIA-A100-SXM4-80GB-SHARED",
+        "gpuCount": 2,
+        "countSource": "node-labels",
+        "mode": "time-slicing x4",
+        "modeSource": "node-labels",
+        "namespaces": []
+      }
+    ]
+  }
+}

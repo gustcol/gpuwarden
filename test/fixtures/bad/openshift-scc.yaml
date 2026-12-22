@@ -1,0 +1,78 @@
+# OpenShift SecurityContextConstraints and the grants that hand them to a tenant.
+apiVersion: security.openshift.io/v1
+kind: SecurityContextConstraints
+metadata:
+  name: tenant-gpu-host        # GPW-025, GPW-027
+allowPrivilegedContainer: true
+allowHostNetwork: true
+allowHostDirVolumePlugin: true
+allowPrivilegeEscalation: true
+runAsUser: {type: RunAsAny}
+seLinuxContext: {type: RunAsAny}
+fsGroup: {type: RunAsAny}
+supplementalGroups: {type: RunAsAny}
+volumes: ["*"]
+users:
+  - system:serviceaccount:tenant-bad:builder
+---
+apiVersion: security.openshift.io/v1
+kind: SecurityContextConstraints
+metadata:
+  name: shared-hostmount       # GPW-025, GPW-026
+allowHostDirVolumePlugin: true
+runAsUser: {type: MustRunAsRange}
+seLinuxContext: {type: MustRunAs}
+fsGroup: {type: MustRunAs}
+supplementalGroups: {type: RunAsAny}
+volumes: [configMap, emptyDir, hostPath, secret]
+groups:
+  - system:authenticated
+---
+apiVersion: security.openshift.io/v1
+kind: SecurityContextConstraints
+metadata:
+  name: restricted-v2          # GPW-028 (loosened copy of the default)
+allowHostPID: true
+allowPrivilegeEscalation: true
+runAsUser: {type: MustRunAsRange}
+seLinuxContext: {type: MustRunAs}
+fsGroup: {type: MustRunAs}
+supplementalGroups: {type: RunAsAny}
+volumes: [configMap, emptyDir, secret]
+groups:
+  - system:authenticated
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: builder-anyuid         # GPW-029 (built-in anyuid SCC)
+  namespace: tenant-bad
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:anyuid
+subjects:
+  - {kind: ServiceAccount, name: builder, namespace: tenant-bad}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: scc-user
+  namespace: tenant-bad
+rules:
+  - apiGroups: [security.openshift.io]
+    resources: [securitycontextconstraints]
+    resourceNames: [privileged]
+    verbs: [use]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: scc-user-binding       # GPW-029 (use rule on privileged)
+  namespace: tenant-bad
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: scc-user
+subjects:
+  - {kind: ServiceAccount, name: trainer, namespace: tenant-bad}

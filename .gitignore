@@ -1,0 +1,12 @@
+bin/
+out/
+*.tar.gz
+.claude/
+
+# Nebius lab: cluster ids, kubeconfig, results and local settings
+lab/nebius/state/
+lab/nebius/results/
+lab/nebius/.env.local
+
+dist/
+demo/

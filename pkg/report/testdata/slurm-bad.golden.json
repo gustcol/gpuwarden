@@ -1,0 +1,403 @@
+{
+  "schemaVersion": "1",
+  "tool": {
+    "name": "gpuwarden",
+    "version": "test"
+  },
+  "source": {
+    "type": "dir",
+    "location": "test/fixtures/slurm/bad"
+  },
+  "platform": "slurm",
+  "platformSource": "flag",
+  "skippedRules": [],
+  "startedAt": "2026-01-02T03:04:05Z",
+  "finishedAt": "2026-01-02T03:04:07Z",
+  "catalogue": {
+    "ruleCount": 14,
+    "bySeverity": {
+      "critical": 1,
+      "high": 4,
+      "low": 1,
+      "medium": 8
+    },
+    "rules": [
+      {
+        "id": "GPW-100",
+        "title": "GPU devices are not constrained by cgroups",
+        "severity": "critical",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-101",
+        "title": "Process tracking does not use cgroups",
+        "severity": "medium",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-102",
+        "title": "TaskPlugin does not include task/cgroup",
+        "severity": "high",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-103",
+        "title": "GPU partition does not keep users apart on a node",
+        "severity": "high",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-104",
+        "title": "Memory is not a consumable resource on GPU partitions",
+        "severity": "medium",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-105",
+        "title": "No Epilog on a cluster with GPU partitions",
+        "severity": "low",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-106",
+        "title": "Accounting limits are not enforced",
+        "severity": "medium",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-107",
+        "title": "Jobs share the node's /tmp and /dev/shm",
+        "severity": "medium",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-108",
+        "title": "PrologFlags does not include Contain",
+        "severity": "medium",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-109",
+        "title": "PrivateData does not hide jobs, usage and users",
+        "severity": "medium",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-110",
+        "title": "GPU nodes expose shard or mps GRES (GPU shared between jobs)",
+        "severity": "high",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-111",
+        "title": "cgroup.conf does not constrain cores or memory",
+        "severity": "medium",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-112",
+        "title": "GPU partition is open to every account and shared between users",
+        "severity": "medium",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-113",
+        "title": "Slurm version has known security flaws",
+        "severity": "high",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
+      }
+    ]
+  },
+  "summary": {
+    "resources": 11,
+    "findings": 14,
+    "bySeverity": {
+      "critical": 1,
+      "high": 4,
+      "low": 1,
+      "medium": 8
+    }
+  },
+  "findings": [
+    {
+      "ruleId": "GPW-100",
+      "severity": "critical",
+      "title": "GPU devices are not constrained by cgroups",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmCgroupConf",
+        "namespace": "",
+        "name": "cgroup.conf",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "ConstrainDevices is unset in cgroup.conf (the default is no) and the cluster has GPUs, so a job can open every GPU on its node, not only the ones it was given",
+      "remediation": "Set ConstrainDevices=yes in cgroup.conf, keep task/cgroup in TaskPlugin, list the GPU device files in gres.conf (or use AutoDetect), and restart slurmd. Without it every job can open every /dev/nvidia* on the node.",
+      "controls": [
+        "tenant-isolation/gpu"
+      ]
+    },
+    {
+      "ruleId": "GPW-102",
+      "severity": "high",
+      "title": "TaskPlugin does not include task/cgroup",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmConfig",
+        "namespace": "",
+        "name": "slurm",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "TaskPlugin is task/affinity without task/cgroup, so the cgroup limits for cores, memory and devices are not applied to jobs",
+      "remediation": "Use TaskPlugin=task/cgroup,task/affinity. The cgroup limits in cgroup.conf (cores, memory, devices) are only applied by task/cgroup.",
+      "controls": [
+        "tenant-isolation/resources"
+      ]
+    },
+    {
+      "ruleId": "GPW-103",
+      "severity": "high",
+      "title": "GPU partition does not keep users apart on a node",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmPartition",
+        "namespace": "",
+        "name": "gpu",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "partition has GPU nodes, OverSubscribe is YES:4 and ExclusiveUser is NO, so jobs of different users can run on the same node at the same time and share the host: memory bandwidth, /dev/shm if not contained, PCIe and NVLink peers. GPU devices are not confirmed to be fenced per job (see GPW-100 and GPW-102), so jobs may also reach each other's GPUs",
+      "remediation": "With select/cons_tres, jobs of different users share a node by default, even with OverSubscribe=NO (YES and FORCE only change how cores are shared, and GRES such as gpu are never oversubscribed). Set OverSubscribe=EXCLUSIVE or ExclusiveUser=YES on partitions with GPU nodes so each node runs the jobs of one user at a time. This follows the Slurm documentation; confirm it on the Soperator lab. The finding is high; it is reported as medium when ConstrainDevices=yes and task/cgroup are in place, because each job then only sees its own GPUs.",
+      "controls": [
+        "tenant-isolation/gpu"
+      ]
+    },
+    {
+      "ruleId": "GPW-110",
+      "severity": "high",
+      "title": "GPU nodes expose shard or mps GRES (GPU shared between jobs)",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmConfig",
+        "namespace": "",
+        "name": "slurm",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "GPU nodes expose shard GRES (gpu04), so several jobs can run on one physical GPU with no memory or fault isolation between them",
+      "remediation": "Remove shard and mps from the nodes' Gres and from gres.conf for GPUs used by different tenants. Shard and MPS give no memory or fault isolation between jobs on the same GPU. Keep them only on nodes dedicated to one tenant, or use MIG with separate instances.",
+      "controls": [
+        "tenant-isolation/gpu"
+      ]
+    },
+    {
+      "ruleId": "GPW-113",
+      "severity": "high",
+      "title": "Slurm version has known security flaws",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmConfig",
+        "namespace": "",
+        "name": "slurm",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "Slurm 24.05.3 has known isolation flaws: CVE-2025-43904; fixed in 24.05.8. Source: lists.schedmd.com/mailman3/hyperkitty/list/slurm-users@lists.schedmd.com/thread/B73QHKW6TKE2T5KDWVPIWNE5H4KWX667/ (checked 2026-12-22)",
+      "remediation": "Upgrade slurmctld, slurmd and slurmdbd to the fixed release named in the finding, or a later one. A distribution package may carry the fix without changing the version number; check its changelog. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
+      "controls": [
+        "tenant-isolation/patching"
+      ]
+    },
+    {
+      "ruleId": "GPW-101",
+      "severity": "medium",
+      "title": "Process tracking does not use cgroups",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmConfig",
+        "namespace": "",
+        "name": "slurm",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "ProctrackType is proctrack/linuxproc, so processes of a finished job can survive and keep running next to the next tenant's job",
+      "remediation": "Set ProctrackType=proctrack/cgroup in slurm.conf so every process of a job is tracked and killed when the job ends.",
+      "controls": [
+        "tenant-isolation/process"
+      ]
+    },
+    {
+      "ruleId": "GPW-104",
+      "severity": "medium",
+      "title": "Memory is not a consumable resource on GPU partitions",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmConfig",
+        "namespace": "",
+        "name": "slurm",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "SelectTypeParameters is CR_CORE without a CR_*_MEMORY option, so memory is not a consumable resource on the GPU partitions (gpu) and one job can use the host memory of its neighbors",
+      "remediation": "Add a memory option to SelectTypeParameters (for example CR_Core_Memory) with SelectType=select/cons_tres, and set DefMemPerGPU or DefMemPerCPU so jobs cannot take the host memory of their neighbors.",
+      "controls": [
+        "tenant-isolation/resources"
+      ]
+    },
+    {
+      "ruleId": "GPW-106",
+      "severity": "medium",
+      "title": "Accounting limits are not enforced",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmConfig",
+        "namespace": "",
+        "name": "slurm",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "AccountingStorageEnforce is none without limits (or all), so associations, QOS and GPU (TRES) limits are not enforced between tenants",
+      "remediation": "Set AccountingStorageEnforce=associations,limits,qos,safe (and a working slurmdbd) so per tenant limits, including GPU TRES limits, are enforced.",
+      "controls": [
+        "tenant-isolation/quota"
+      ]
+    },
+    {
+      "ruleId": "GPW-107",
+      "severity": "medium",
+      "title": "Jobs share the node's /tmp and /dev/shm",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmConfig",
+        "namespace": "",
+        "name": "slurm",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "JobContainerType is job_container/none, so jobs share the node's /tmp and /dev/shm and can read each other's files",
+      "remediation": "Set JobContainerType=job_container/tmpfs (or the equivalent plugin of your Slurm version) and configure it in job_container.conf, so each job gets a private /tmp and /dev/shm. It needs PrologFlags=Contain.",
+      "controls": [
+        "tenant-isolation/storage"
+      ]
+    },
+    {
+      "ruleId": "GPW-108",
+      "severity": "medium",
+      "title": "PrologFlags does not include Contain",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmConfig",
+        "namespace": "",
+        "name": "slurm",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "PrologFlags is unset without Contain, so a user who logs in to an allocated node (pam_slurm_adopt) is not placed in the job's cgroup and container",
+      "remediation": "Set PrologFlags=Contain (it implies Alloc) and use pam_slurm_adopt on compute nodes, so ssh sessions land inside the job's cgroup and cannot see other tenants' GPUs.",
+      "controls": [
+        "tenant-isolation/process"
+      ]
+    },
+    {
+      "ruleId": "GPW-109",
+      "severity": "medium",
+      "title": "PrivateData does not hide jobs, usage and users",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmConfig",
+        "namespace": "",
+        "name": "slurm",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "PrivateData is unset without jobs, usage, users, so users can see other tenants' job names and commands, usage and user accounts with squeue, sacct and sshare",
+      "remediation": "Set PrivateData=jobs,usage,users (add accounts and partitions if tenants should not see them either) in slurm.conf, so users only see their own jobs, usage and accounts in squeue, sacct and sshare.",
+      "controls": [
+        "tenant-isolation/visibility"
+      ]
+    },
+    {
+      "ruleId": "GPW-111",
+      "severity": "medium",
+      "title": "cgroup.conf does not constrain cores or memory",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmCgroupConf",
+        "namespace": "",
+        "name": "cgroup.conf",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "ConstrainRAMSpace is no and ConstrainCores is no in cgroup.conf (the default is no), so a job can use cores and memory it was not allocated, and starve or crash its neighbors on the node",
+      "remediation": "Set ConstrainCores=yes and ConstrainRAMSpace=yes in cgroup.conf (and keep task/cgroup in TaskPlugin), then restart slurmd. Without them a job can use cores and memory beyond its allocation.",
+      "controls": [
+        "tenant-isolation/resources"
+      ]
+    },
+    {
+      "ruleId": "GPW-112",
+      "severity": "medium",
+      "title": "GPU partition is open to every account and shared between users",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmPartition",
+        "namespace": "",
+        "name": "gpu",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "partition has GPU nodes with AllowAccounts=ALL and AllowGroups=ALL, so any account can submit to it. Because the partition is also shared between users (GPW-103), anyone who gets an account can place a job on a node that runs other tenants' jobs; restrict who can submit",
+      "remediation": "Limit who can submit with AllowAccounts or AllowGroups on the partition (or with a partition QOS), or make the partition exclusive per user with OverSubscribe=EXCLUSIVE or ExclusiveUser=YES.",
+      "controls": [
+        "tenant-isolation/access"
+      ]
+    },
+    {
+      "ruleId": "GPW-105",
+      "severity": "low",
+      "title": "No Epilog on a cluster with GPU partitions",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmConfig",
+        "namespace": "",
+        "name": "slurm",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "no Epilog is set and there are GPU partitions (gpu), so nothing cleans up GPU state, temp files or stray processes between jobs of different users",
+      "remediation": "Set Epilog to a script that kills leftover user processes, clears per job temp files and checks the GPUs are idle (for example nvidia-smi --gpu-reset where supported). GPUWarden only sees whether an Epilog is set, not what it does.",
+      "controls": [
+        "tenant-isolation/cleanup"
+      ]
+    }
+  ]
+}

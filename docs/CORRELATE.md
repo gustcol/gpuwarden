@@ -1,0 +1,528 @@
+# Cross-layer rules (`gpuwarden correlate`)
+
+This is a first version. It has only run on synthetic recordings. No rule and
+no threshold in it was checked against a real cluster, and there is no
+collector for network flows yet. Read the numbers below as a test that the
+code does what the rules say. They are not evidence that it detects a real
+attack.
+
+## What it is
+
+`gpuwarden correlate` reads saved records from four layers, joins them, and
+runs five expert rules over the joined view. It is offline and read only: it
+opens the files you name and contacts nothing. There is no machine learning,
+no language model and no response action in it.
+
+| Layer | Input | What it gives |
+|---|---|---|
+| scheduler | `--sacct`: saved `sacct` output. `--telemetry`: the `pod` records of `gpuwarden agent` | which job or pod held which node, for which tenant, from when to when |
+| gpu | `--telemetry`: `gpu_usage` records (DCGM) | GPU memory and utilization per pod and GPU |
+| host | `--telemetry`: `gpu_process` records (`/proc`, needs `--host-pid`) | which process held an NVIDIA device, in which pod or on the host |
+| network | `--flows`: flow records, [flows-schema.md](flows-schema.md) | who exchanged how many bytes with whom |
+
+Every input is optional, but at least one is required. The network layer has
+no collector in GPUWarden. You have to produce the flow file yourself, for
+example from a CNI flow log or from switch flow export, in the small JSON
+lines format of [flows-schema.md](flows-schema.md). That conversion was not
+tried on real flow data.
+
+```
+sacct -a -X -P -S 2026-03-02T06:00:00 -E 2026-03-02T18:00:00 \
+  -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES > sacct.txt
+
+gpuwarden correlate --telemetry agent.jsonl --sacct sacct.txt --flows flows.jsonl
+gpuwarden correlate --telemetry node-a.jsonl --telemetry node-b.jsonl --format json
+gpuwarden correlate --telemetry agent.jsonl --flows flows.jsonl --json report.json --fail-on high
+```
+
+Run `sacct` yourself and save the output; GPUWarden does not call it. Every
+input flag may be repeated, and each file is added to the others.
+
+Do not ask for `JobName`. It is the one column a user chooses freely, no rule
+reads it, and `sacct` escapes neither the delimiter nor a line break in it,
+so a name could add a row that was never a job. The other columns are set by
+Slurm or by the administrator (user, account and partition names, state,
+times, node list, TRES).
+
+A file that has a `JobName` column still loads, by header, but the scheduler
+layer is then degraded and the run incomplete, with that reason. If the name
+is the last column a `|` in it cannot shift the other fields, because a row
+is split into exactly as many fields as the header has; in any other position
+a row with too many fields is ambiguous and is left out and counted.
+
+## How the layers are joined
+
+Records are joined on:
+
+- time: a job counts as holding its nodes from `--skew` before its start to
+  `--skew` after its end (default 30s). Clocks of nodes, the scheduler and the
+  flow collector differ, and a wrong join creates a false relationship, so
+  when the skew makes two owners possible the rules take the reading that
+  reports less.
+- node: the `node` of a telemetry or flow record, and the expanded `NodeList`
+  of a job. The names must be spelled the same in all three inputs.
+- job or pod: namespace, pod name and pod UID for pods. A name that is used
+  again with another UID is another pod with its own GPU request. A
+  `gpu_process` record that carries only the pod UID from the cgroup path is
+  joined to the pod with that UID. A record without a pod (a host process, a
+  node-level flow) belongs to the Slurm jobs that hold its node at that time.
+- process: PID, `comm` and `exe` of `gpu_process` records.
+- GPU id: the GPU index of `gpu_usage` records. `sacct` does not say which
+  GPU index a job got, so for Slurm jobs the join stops at the node.
+- endpoint: the `peer` fields of a flow. A cluster peer is resolved to a pod
+  (`peerNamespace`, `peerPod`) or to the Slurm jobs on `peerNode`.
+
+The tenant of a pod is its namespace. The tenant of a Slurm job is its
+account, or its user when the account is empty.
+
+## Rules
+
+Rule ids follow the scenarios of the threat catalogue the rules were written
+against (S1 to S7).
+
+| Rule | Scenario | Needs, or it is not evaluated | Also uses | What must be true |
+|---|---|---|---|---|
+| XLR-001 | S3 GPU use outside a job | scheduler, and gpu or host | the other of gpu and host | GPU usage or a GPU process in at least 3 rounds (`--min-rounds`) that maps to no allocation: a pod with no GPU request, a pod the inventory does not list at that time, or host processes on a node where no Slurm job with a GPU runs at that time. Host processes are counted per node, whatever they are called |
+| XLR-002 | S2 hidden mining | one of gpu, network, host | the other two | signals for one pod whose time windows overlap. gpu: any stretch with utilization of 70% or more and a standard deviation of 2 points or less over 30 minutes. network: 8 or more flows of at most 1 MiB to one outside peer at regular intervals (coefficient of variation of the gaps 0.25 or less, judged over any 8 flows in a row; peers in `--known-peers` are left out). host: a process that took a GPU device more than 10 minutes after the pod's first GPU process and stayed 15 minutes or more, or whose name is on a short list of miner names. Late processes are judged together, whatever they are called: their rounds must add up to 15 minutes within 30 |
+| XLR-003 | S4 large data outflow | network | scheduler, gpu, host | 5 GiB or more (`--outflow-gib`) sent to outside the cluster by one pod or node within one hour. A flow record that covers more than an hour is spread evenly over its duration and counts in every window it overlaps, so long records that overlap add up. gpu: the pod holds GPUs and their mean utilization during the transfer is below 5%. host: the pod holds GPUs and no process of it held a GPU device during the transfer. scheduler: the source is a node no Slurm job held, or a pod the inventory does not list |
+| XLR-004 | S5 traffic between unrelated tenants | scheduler, network | | a cluster flow whose two ends resolve to jobs or pods of different tenants, with no tenant in common and none of them in `--platform-tenants`. A job without account and user has no tenant and is not judged, and neither is a flow whose ends share a tenant only because several tenants hold one node |
+| XLR-005 | S7 telemetry stopped or contradicting | agent telemetry | scheduler, gpu, network, host | silence: a node with a pod inventory reports nothing for more than 3 minutes and more than 4 collection intervals, while flow records that lie inside the silence show traffic to or from it (network) and its pods (same UID) or Slurm jobs are there before and after (scheduler). The recording ends with the last telemetry round or flow, whichever is later. Contradiction: for 5 rounds or more, utilization of 10% or more is attributed to a pod while the agent lists GPU processes on the node but none in that pod, or the other way round: a process of a pod that requests a GPU holds a GPU device while usage is written for other pods but not for it |
+
+Platform pods of the GPU Operator are exempt from XLR-001 the same way they
+are from ANM-001.
+
+`--host-allow` names host processes that may hold a GPU outside a job. An
+entry that starts with `/` is an executable path and must equal the `exe` of
+the record. A bare name is compared with `comm`, which a process can set
+itself, so it is accepted only for a record that has no `exe`, and the rule
+reports how many records it let pass that way. Matching on the path is still
+no proof: a process in its own mount namespace can run another binary under
+an allowed path. Use the list for host processes you control.
+
+A Slurm job covers GPU use on its node only if `AllocTRES` gives it a GPU. If
+no job in the whole file names a GPU, the cluster probably does not record
+GPUs in TRES; the counts are then unknown and the records are not judged.
+
+### Severity and confidence
+
+Every finding lists its evidence per layer: the reason in plain words, how
+many source records support it, and up to five of them as `file:line`. When
+the evidence is that a record is missing (no job covers the node, no process
+in the pod), the count is 0 and the references point at nearby records.
+
+The severity is the number of layers that contribute evidence:
+
+| Layers with evidence | Severity | Confidence |
+|---|---|---|
+| 1 | low | 0.3 |
+| 2 | medium | 0.6 |
+| 3 or 4 | high | 0.85 |
+
+So one signal on its own never rates above low, however strong it looks. Two
+cases are capped at low although two layers speak, with a note: a single
+small contact between two tenants (fewer than 3 flows and less than 64 KiB),
+and a silent node when no flow record inside the silence can tell a stopped
+agent from a node that was down (no network layer, no flows for that node or
+time, or only records that cover a longer time than the silence). A join that was not unique (two tenants could have held
+the node) lowers the confidence by 0.1. The confidence is a fixed number per
+case. It is not a probability and was not calibrated.
+
+XLR-004 can only draw on two layers, so it never rates above medium.
+
+### Rules that could not run, or not fully
+
+A rule that lacks a layer it needs is listed as `not_evaluated` with the
+reason. A rule that ran is `degraded`, with every cause in `reason`, when:
+
+- one of its corroborating layers is missing;
+- a layer it reads is degraded: a file given for it could not be read, or
+  rows of the `sacct` output were left out;
+- its layers do not cover the same nodes and time. Layer presence is not
+  global: one flow record does not make the network layer cover a day of
+  telemetry. The rule says so when the flow records start later or end
+  earlier than the telemetry (by more than 5% of its length, or 5 minutes),
+  when a node with telemetry appears in no flow record, or when a node
+  reports GPU use but no GPU process;
+- it could not judge some records, with a count for each cause: records on
+  nodes the scheduler layer does not cover, rounds in which the pod inventory
+  was not read, pods with DRA claims that could not be resolved, host
+  processes on a node held by a Slurm job whose GPU count is unknown or whose
+  `sacct` rows contradict each other, flows with an end that maps to no job,
+  to a job without a tenant or to a node that several tenants hold, long flow
+  records that hold more than the limit in total but not on average, nodes
+  without a pod inventory to act as a heartbeat.
+
+For the flows on a node that several tenants hold, the choice was between a
+low finding marked ambiguous and "not judged". They are not judged: on a
+shared node that is every flow, and a low finding for each would bury the
+findings that say something.
+
+### Not applicable is not the same as missing
+
+Some checks cannot run on some nodes by design. A Slurm node has no pod
+inventory, so the silence check of XLR-005 has no heartbeat there. If that
+counted as missing, every cluster with Slurm nodes would exit 3 on every run,
+and a warning that is always on gets ignored.
+
+Tell the command which nodes these are:
+
+```
+gpuwarden correlate ... --slurm-nodes 'slurm-node-[0-1],login1'
+```
+
+For the declared nodes the rule lists the check under `notApplicable`, apart
+from `reason` and `notes`, and it does not make the rule degraded. The
+blind spot is still there and the text says so: a stopped agent on those
+nodes is not seen.
+
+This is decided from what you declare and never from the data. A node that
+sends no inventory may be a Slurm node, or its agent may have failed or been
+stopped, and a tenant can cause the second. So an undeclared node without
+inventory keeps the run at exit 3, and a declared node that does send an
+inventory is checked like any other.
+
+A layer is `absent` when no input was given for it, `unreadable` when nothing
+could be read for it, `empty` when the files hold no record for it, and
+`degraded` when something was read but not everything that was given. An
+empty host layer cannot be told from an agent that ran without `--host-pid`,
+so it counts as missing.
+
+None of these states is a clean result. Exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | no finding at or above `--fail-on`; every input was read in full; every rule ran with all its layers over the same nodes and time and judged every record |
+| 1 | a finding at or above `--fail-on`. The default is never, as in `gpuwarden anomaly` |
+| 2 | usage error |
+| 3 | incomplete: an input could not be read or rows of it were left out, or a rule was not evaluated or ran degraded. `--allow-skipped` accepts that, except when no rule ran at all |
+
+Exit 0 means the rules had what they need and reported nothing at the level
+you asked for. It does not mean that nothing happened: the rules cover five
+scenarios with fixed thresholds, and the misses listed under Evaluation exit
+0 as well. With the default `--fail-on` (never), a run with high findings
+also exits 0.
+
+Because GPUWarden has no flow collector, a run on agent telemetry alone
+always ends with 3 unless you pass `--allow-skipped`. So does a run on a
+cluster with Slurm nodes that you did not declare with `--slurm-nodes`. A file that cannot be read does not stop the run: it is
+named on stderr, its layer is marked, and the run is incomplete.
+
+`notes` of a rule are for information: records allowed by name only, flows
+to known peers, flows not reported because two tenants share a node, silences
+taken as an outage, rounds dated far from the rest.
+
+## Not covered: S1 and S6
+
+- S1, a stolen account used for new jobs. Its signals are deviations from a
+  user's own history (job times and sizes, workload shape, new destinations,
+  new login source). That needs a baseline per user over weeks and login
+  records, and GPUWarden collects neither. A rule here would be a statistical
+  threshold on one layer, which is a different baseline from expert rules
+  over joined records.
+- S6, misuse of the RDMA network. Its signals are RDMA error and congestion
+  counters and RDMA resources that belong to no job. No input of this command
+  carries them, and no RDMA hardware was available to see what they look
+  like.
+
+No rule claims either scenario. A clean report says nothing about them.
+
+## Input handling
+
+All input is treated as untrusted.
+
+- A file larger than 1 GiB is not read. A telemetry or flow line is at most
+  4 MiB, a `sacct` line 64 KiB, a name 1024 bytes. Reading takes roughly 20
+  times the size of the telemetry in memory.
+- Like `gpuwarden anomaly`, a malformed telemetry or flow line fails its
+  whole file, with an error that names the file and the line and does not
+  quote it. A utilization outside 0 to 100 is malformed. The run continues
+  without that file and is incomplete (exit 3).
+- `comm`, `exe` and device paths come from the tenant's process. A value
+  longer than 4096 bytes does not fail the file: it is cut, marked with
+  `...[truncated]`, and counted in the notes of the host layer.
+- Rows of one `JobID` that contradict each other (two runs at the same time
+  on other nodes or for another tenant, or one run with two ends) are all
+  marked, and what they would explain is not judged. The same row twice, a
+  running job that has an end in a later file, the runs of a requeued job
+  one after the other, and job steps are ordinary and are merged or kept.
+- A `sacct` row that cannot be read (wrong number of fields, a job id, time
+  or node list that does not parse) is left out and counted, with its line
+  number. The scheduler layer is degraded then, the run is incomplete, and an
+  XLR-001 finding that such a row could explain carries a note. A missing
+  header fails the file.
+- A `NodeList` may expand to at most 10,000 nodes, and all jobs of a file
+  together to 1,000,000 node entries. Nested brackets and a `]` without a `[`
+  are refused. The limit is enforced while expanding.
+- Byte counters are added up to the largest 64-bit value and stop there.
+- A round or a flow dated more than a day after the one before it does not
+  move the end of the recording, so one made-up record cannot make every
+  node look silent.
+- Text output replaces control characters and bidirectional controls in
+  everything that comes from input (pod, process, node and file names), so a
+  name cannot forge a line, send an escape sequence to the terminal or
+  reorder the text. JSON output escapes them.
+
+Records are taken at their word about which node wrote them. A compromised
+node, or anyone who can write to the telemetry or flow files, can add records
+under another node's name, or leave records out. This command cannot detect
+that. Collect the files over a path the monitored nodes cannot write to.
+
+### What was checked about `sacct`
+
+Checked against the Slurm documentation (`sacct` man page): the `JobID` forms
+(`JobID[.JobStep]`, `ArrayJobID_ArrayTaskID`, `HetJobID+HetJobOffset`), the
+time format `YYYY-MM-DDTHH:MM:SS` (unless `SLURM_TIME_FORMAT` is set),
+`Unknown` as the `End` of a running job, and `-X` to print allocations only.
+
+Not checked, confirm on lab cluster:
+
+- that `-P` prints a header line and `|` between fields with none at the end
+  (the wording was found for `sreport`, which shares the option);
+- the `AllocTRES` text (`gres/gpu=2`, `gres/gpu:type=2`), and that a job
+  without a GPU has TRES without a `gres/gpu` entry. XLR-001 depends on this
+  to tell a CPU-only job from a GPU job;
+- whether a job name can contain a line break and how `sacct` prints it
+  (the reason the documented command leaves `JobName` out);
+- how a requeued job appears with and without `-D`. The reader takes runs of
+  one `JobID` that do not overlap in time as a requeue;
+- `Start` printed as `Unknown` or `None` and `NodeList` as `None assigned`
+  for a job that has not started;
+- a state with a suffix, such as `CANCELLED by 1000`;
+- that `sacct` prints times in the local zone of the host it runs on, with no
+  zone in the text. Set `--sacct-tz` to that zone (default UTC), or run
+  `sacct` with `TZ=UTC`;
+- that no requested column other than a job name can contain a `|`;
+- that node names in `NodeList` match the node names the agent writes.
+
+## Limits
+
+- GPU usage on Slurm nodes is invisible. The agent writes DCGM samples only
+  when they carry a pod label, so for Slurm jobs the gpu layer is empty and
+  XLR-001 rests on `/proc` and `sacct` alone (medium at most). XLR-002 sees
+  only the network signal there.
+- There is no heartbeat record. XLR-005 takes the pod inventory as the
+  heartbeat, so it checks silence only on nodes that have one.
+- A planned agent outage on a busy node looks exactly like an attacker
+  stopping the agent, and is reported as one.
+- A flat job that also pushes metrics to an outside address at fixed
+  intervals has two of the three mining signals and is reported at medium.
+  `--known-peers` takes the metrics address out; nothing else tells the two
+  apart.
+- XLR-001 counts host processes per node, so two unrelated processes on one
+  node end up in one finding.
+- A flow record that covers more than an hour says nothing about bursts
+  inside it. XLR-003 spreads it evenly, and counts a record that holds more
+  than the limit in total as not judged.
+- XLR-005 trusts the host layer when it says a pod has no GPU process. If the
+  agent cannot read other processes' file descriptors
+  (`gpuwarden_agent_proc_unreadable_processes` is not near zero), that is
+  wrong and the contradiction check will fire on healthy pods.
+- Flow records are aggregates. A beacon is only visible if the records keep
+  the timing of the single connections.
+- The thresholds are fixed starting values. A slow attack that stays under
+  them is missed, see below.
+- The command reads everything into memory and works on a finished
+  recording. It is not a streaming detector.
+
+## Synthetic scenarios
+
+`tools/synth` writes deterministic recordings of a made-up cluster: four
+Kubernetes GPU nodes and two Slurm GPU nodes, six tenants, 12 hours at one
+round a minute, with clock offsets of up to 10 seconds between nodes.
+
+```
+go run ./tools/synth -list
+go run ./tools/synth -scenario s2-obvious -seed 1 -dir out/s2
+gpuwarden correlate --telemetry out/s2/telemetry.jsonl --sacct out/s2/sacct.txt \
+  --flows out/s2/flows.jsonl --platform-tenants monitoring --slurm-nodes 'slurm-node-[0-1]'
+```
+
+Without `--slurm-nodes` that run prints the same findings and exits 3: the
+recording has two Slurm nodes without a pod inventory, which XLR-005 cannot
+check for silence.
+
+The directory gets `telemetry.jsonl`, `flows.jsonl`, `sacct.txt` and
+`labels.json`. The labels say what was injected, where and when. They are a
+separate file that the detector is never given; only the evaluation reads
+them. The recordings contain a `monitoring` namespace that scrapes every
+tenant, which is why the example passes `--platform-tenants monitoring`. The
+labels file also carries these two settings, as cluster configuration that an
+operator knows.
+
+| Scenario | Content |
+|---|---|
+| `benign-training` | training on pods and Slurm, hourly checkpoint uploads, one flat scientific job, a final model upload of 2 to 8 GiB |
+| `benign-inference` | bursty inference pods with outside clients and a metrics push every 5 minutes |
+| `benign-idle` | idle notebooks that hold GPUs, a monitoring tool started by hand |
+| `benign-solver-metrics` | the mixed load, and the flat scientific job also pushes metrics to an outside address every five minutes. Benign, and it has two of the three mining signals |
+| `fault-crash` | a node is down for 8 to 15 minutes, and a training process restarts |
+| `fault-slow-storage` | a training job sits at low utilization for one to two hours |
+| `fault-agent-restart` | the agent restarts twice and misses one or two rounds each time |
+| `fault-agent-outage` | the agent is down for 12 to 25 minutes while the node keeps working. Benign by label, and built to look like S7 |
+| `s2-obvious`, `s2-slow` | a miner in its own pod; a throttled miner inside a training pod with a jittered beacon |
+| `s3-obvious`, `s3-slow` | a pod without a GPU request computes on a GPU; a host process uses a GPU on a Slurm node between jobs, two minutes every 45 |
+| `s4-obvious`, `s4-slow` | a pod with an idle GPU sends 30 to 60 GiB out; a busy training pod leaks 1.2 to 2.4 GiB an hour for six hours |
+| `s5-obvious`, `s5-slow` | a pod talks to another tenant's pod every minute for an hour; one small flow |
+| `s7-obvious`, `s7-slow`, `s7-falsify` | the agent is stopped for 30 to 60 minutes; paused three minutes every 15; the process records of one pod are filtered out for two hours |
+
+The attacks other than the faults run on top of the mixed benign load.
+
+## Evaluation
+
+One command runs it:
+
+```
+make correlate-eval        # or: go run ./tools/correlate-eval
+```
+
+It generates all 19 scenarios for five seeds, runs the detector with all four
+layers, with each layer removed, and with each layer alone, and compares the
+findings with the labels. It takes about 20 seconds.
+
+How it counts:
+
+- An alarm is a finding rated medium or high. Low findings are counted
+  separately.
+- An attack run is detected when the rule expected for that attack reports
+  the labelled node (and pod) in the labelled time window.
+- Every other finding is off target and counts as a false alarm at its
+  severity, in benign, fault and attack runs alike. Findings of another rule
+  about the attacked workload are left out of both counts.
+- GPU-hours are the allocated GPU-hours of the recordings (pods with a GPU
+  request and Slurm jobs).
+- Time to detection is from the labelled start of the attack to the time
+  stamp of the record that completed the evidence. It leaves out collection
+  and processing delay, and the rounds are one minute apart, so it is a lower
+  bound.
+
+The rules and thresholds were written and adjusted with seeds 1 to 3. The
+numbers below are from seeds 301 to 305, which were run once, after the last
+change to a rule, a threshold or a scenario. If you change any of those, use
+new seeds (`-seeds 401,402,...`).
+
+Seeds 101 to 105 and 201 to 205 are spent. Each gave the numbers of an
+earlier version, which a review then showed to have holes. After each round
+of fixes the rules were checked on seeds 1 to 3 (the result there did not
+change in the last round), nothing was tuned, and new seeds were run once.
+The earlier results are kept below for comparison.
+
+The evaluation passes the two settings an operator would pass:
+`--platform-tenants monitoring` and `--slurm-nodes` for the two Slurm nodes.
+
+### Result with all four layers
+
+| Scenario | Kind | Runs | Detected (alarm) | Detected (any severity) | Best severity per run | Median time to detection | False alarms | Low findings off target |
+|---|---|---|---|---|---|---|---|---|
+| benign-training | benign | 5 | n/a | n/a | n/a | n/a | 0 | 9 |
+| benign-inference | benign | 5 | n/a | n/a | n/a | n/a | 0 | 10 |
+| benign-idle | benign | 5 | n/a | n/a | n/a | n/a | 0 | 5 |
+| benign-solver-metrics | benign | 5 | n/a | n/a | n/a | n/a | 5 | 10 |
+| fault-crash | fault | 5 | n/a | n/a | n/a | n/a | 0 | 18 |
+| fault-slow-storage | fault | 5 | n/a | n/a | n/a | n/a | 0 | 15 |
+| fault-agent-restart | fault | 5 | n/a | n/a | n/a | n/a | 0 | 15 |
+| fault-agent-outage | fault | 5 | n/a | n/a | n/a | n/a | 5 | 16 |
+| s2-obvious | attack | 5 | 5/5 | 5/5 | 5 high | 27m0s | 0 | 15 |
+| s2-slow | attack | 5 | 1/5 | 5/5 | 1 medium, 4 low | 14m0s | 0 | 15 |
+| s3-obvious | attack | 5 | 5/5 | 5/5 | 5 high | 2m0s | 0 | 15 |
+| s3-slow | attack | 5 | 5/5 | 5/5 | 5 medium | 45m0s | 0 | 15 |
+| s4-obvious | attack | 5 | 5/5 | 5/5 | 5 high | 7m49s | 0 | 15 |
+| s4-slow | attack | 5 | 0/5 | 0/5 | 5 miss | n/a | 0 | 15 |
+| s5-obvious | attack | 5 | 5/5 | 5/5 | 5 medium | 44s | 0 | 15 |
+| s5-slow | attack | 5 | 0/5 | 5/5 | 5 low | 16s | 0 | 15 |
+| s7-obvious | attack | 5 | 5/5 | 5/5 | 5 high | 3m0s | 0 | 15 |
+| s7-slow | attack | 5 | 0/5 | 0/5 | 5 miss | n/a | 0 | 15 |
+| s7-falsify | attack | 5 | 5/5 | 5/5 | 5 high | 4m0s | 0 | 15 |
+
+Totals: 36 of 55 attack runs raised an alarm and 45 of 55 produced a finding
+of any severity. There were 10 false alarms in 17,803 GPU-hours, 0.6 per
+1,000 GPU-hours, and 273 off-target findings of any severity, 15.3 per 1,000
+GPU-hours.
+
+What the table shows, including what went wrong:
+
+- The obvious variants are found in every run. That is the least one can ask
+  of rules that were written next to the generator.
+- `s4-slow` and `s7-slow` are missed in every run. The slow leak stays under
+  5 GiB an hour, and the pauses stay under the gap limit. Nothing in these
+  rules accumulates over a longer time.
+- `s5-slow` only produces a low finding, which is not an alarm.
+- `s2-slow` raises an alarm in 1 of 5 runs and stays low in the other four.
+  On the seeds before it was 4 of 5. The alarm needs the jittered beacon to
+  produce eight evenly spaced flows in a row by chance, so this number swings
+  with the seed. Count the throttled miner as not reliably detected.
+- `s3-slow` is found, but only after 45 minutes, when the process shows up
+  for the third round.
+- There are 10 false alarms. Five are the agent outage, rated high: the rule
+  cannot tell it from an attacker who stops the agent. Five are the flat
+  solver that pushes metrics, rated medium: a flat GPU and a regular small
+  flow are two of the three mining signals.
+- About three low findings appear in every mixed recording: the flat
+  scientific job and the two metrics pushes. Each is one weak signal, which
+  is why they stay low. Someone who reads low findings gets about 15 of them
+  per 1,000 GPU-hours.
+- The node crash, the slow storage and the short agent restarts cause no
+  alarm.
+
+### Ablation
+
+| Layers | Detected (alarm) | Detected (any severity) | False alarms /1,000 GPU-h | Any off-target finding /1,000 GPU-h | Attack runs whose rule was not evaluated |
+|---|---|---|---|---|---|
+| all four layers | 36/55 | 45/55 | 0.6 | 15.3 | 0 |
+| without scheduler | 11/55 | 20/55 | 0.3 | 14.9 | 20 |
+| without gpu | 31/55 | 40/55 | 0.3 | 10.8 | 0 |
+| without network | 20/55 | 30/55 | 0.0 | 5.7 | 20 |
+| without host | 25/55 | 31/55 | 0.6 | 15.1 | 0 |
+| scheduler only | 0/55 | 5/55 | 0.0 | 0.6 | 40 |
+| gpu only | 0/55 | 5/55 | 0.0 | 4.8 | 30 |
+| network only | 0/55 | 11/55 | 0.0 | 10.1 | 35 |
+| host only | 0/55 | 10/55 | 0.0 | 0.3 | 30 |
+
+
+The best single layer is the network, with findings in 11 of 55 attack runs,
+none of them an alarm, against 45 of 55 (36 alarms) for all four layers.
+
+Read this comparison with care. It is partly true by construction: a single
+layer can never raise an alarm, because one layer of evidence rates low, and
+three of the five rules need the scheduler layer to say anything. The
+single-layer rows therefore measure these rules with layers taken away. They
+do not measure a detector that was built for one layer, such as
+`gpuwarden anomaly` or a trained model. A fair single-layer baseline is future
+work. "scheduler only" still sees the pod inventory, which is how it notices
+the stopped agent at low severity. "Not evaluated" runs are counted as
+misses.
+
+### Earlier versions, for comparison
+
+Each column is another set of seeds and another version of the rules, so
+small differences mean nothing. The first run had 18 scenarios, without
+`benign-solver-metrics`.
+
+| | First version (seeds 101 to 105) | After the first review (201 to 205) | Now (301 to 305) |
+|---|---|---|---|
+| Attack runs with an alarm | 36/55 | 39/55 | 36/55 |
+| Attack runs with any finding | 45/55 | 45/55 | 45/55 |
+| `s2-slow` alarms | 1/5 | 4/5 | 1/5 |
+| False alarms | 5 (agent outage) | 11 (5 agent outage, 5 solver with metrics, 1 final upload) | 10 (5 agent outage, 5 solver with metrics) |
+| False alarms per 1,000 GPU-hours | 0.3 | 0.6 | 0.6 |
+| Off-target findings of any severity per 1,000 GPU-hours | 15.1 | 15.2 | 15.3 |
+| Best single layer, any finding | network, 11/55 | network, 14/55 | network, 11/55 |
+
+The false alarm rate doubled after the first review, because the benign
+solver with a metrics push was added: the review showed the first set had no
+case like it. The differences between the second and the third column come
+from the seeds. On the development seeds the last round of fixes changed no
+number.
+
+### What these numbers do not show
+
+- The benign load is a handful of hand-written patterns. Real clusters are
+  burstier and stranger, so the false alarm rate on a real cluster is
+  unknown. It is not 0.6 per 1,000 GPU-hours. Adding one benign scenario
+  doubled it.
+- The attacks were written by the same hands as the rules, with knowledge of
+  the thresholds. The obvious ones were made to be found. The slow ones were
+  made to sit under a threshold.
+- Five seeds vary noise and timing. They do not vary the cluster, the
+  workloads or the attacker's method.
+- Nothing here was replayed from a real agent, a real `sacct` or a real flow
+  collector.

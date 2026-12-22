@@ -1,0 +1,60 @@
+# tenant-net-dns: default deny both ways, with egress opened for DNS only.
+# tenant-net-cilium: only Cilium policies. GPUWarden does not evaluate them, so
+# it reports nothing for the namespace instead of claiming it has no policy.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-net-dns
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: tenant-net-dns}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-dns, namespace: tenant-net-dns}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: tenant-quota, namespace: tenant-net-dns}
+spec:
+  hard:
+    limits.cpu: "16"
+    limits.memory: 64Gi
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-net-cilium
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: {name: default-deny, namespace: tenant-net-cilium}
+spec:
+  endpointSelector: {}
+  ingress:
+    - {}
+  egress:
+    - {}
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: tenant-quota, namespace: tenant-net-cilium}
+spec:
+  hard:
+    limits.cpu: "16"
+    limits.memory: 64Gi

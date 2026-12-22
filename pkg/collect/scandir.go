@@ -1,0 +1,230 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package collect
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/gustcol/gpuwarden/pkg/model"
+)
+
+// SkippedInput is a file under the scanned directory that was not read, with
+// a reason that names no file content.
+type SkippedInput struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+// DirResult is what ScanDir read.
+type DirResult struct {
+	Resources []model.Resource
+	// Files is how many manifest files (.yaml, .yml, .json) were found, and
+	// Skipped lists those that were not read. A scan with any skipped file is
+	// incomplete.
+	Files   int
+	Skipped []SkippedInput
+}
+
+// ScanDir reads every .yaml, .yml and .json file under dir. It does not stop
+// at a file it cannot use: a dangling symlink, a symlink that leaves dir, a
+// file that is unreadable, not a regular file or not valid YAML is listed in
+// Skipped and the scan goes on. An object that cannot be read as a Kubernetes
+// resource (see model.Malformed) is listed there too, once per object. The
+// reason never quotes file content beyond the parser's line and column. It
+// returns an error when dir itself cannot be read, or when manifest files
+// were found and every one of them was skipped.
+//
+// dir may itself be a symlink: the walk starts at its resolved path. A symlink
+// to a directory inside it is followed, with the resolved paths already
+// walked remembered so a link back up the tree cannot loop and a tree
+// reached twice is read once. A symlink to a directory outside dir is not
+// followed and is listed in Skipped, so a scan cannot look complete while a
+// tree was never read.
+func ScanDir(dir string) (DirResult, error) {
+	var out DirResult
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return out, err
+	}
+	st, err := os.Stat(root)
+	if err != nil {
+		return out, err
+	}
+	if !st.IsDir() {
+		return out, fmt.Errorf("%s is not a directory", dir)
+	}
+	// unreadable counts the skips that stand for a manifest file (a directory or
+	// a malformed object inside a file that was read does not).
+	unreadable := 0
+	skip := func(rel, reason string, counts bool) {
+		out.Skipped = append(out.Skipped, SkippedInput{Path: rel, Reason: reason})
+		if counts {
+			unreadable++
+		}
+	}
+	visited := map[string]bool{}
+	var walk func(real, rel string) error
+	walk = func(real, rel string) error {
+		visited[real] = true
+		entries, err := os.ReadDir(real)
+		if err != nil {
+			if rel == "" {
+				return err
+			}
+			skip(rel, "cannot be read: "+shortErr(err), false)
+			return nil
+		}
+		for _, e := range entries {
+			path := filepath.Join(real, e.Name())
+			shown := filepath.Join(rel, e.Name())
+			target, isLink := path, e.Type()&fs.ModeSymlink != 0
+			if isLink {
+				resolved, err := filepath.EvalSymlinks(path)
+				if err != nil {
+					if isManifest(e.Name()) {
+						out.Files++
+						skip(shown, "symlink does not resolve to a readable file", true)
+					}
+					continue
+				}
+				target = resolved
+			}
+			fi, err := os.Stat(target)
+			if err != nil {
+				if isManifest(e.Name()) {
+					out.Files++
+					skip(shown, "cannot be read: "+shortErr(err), true)
+				}
+				continue
+			}
+			if fi.IsDir() {
+				if isLink && !within(root, target) {
+					skip(shown, "symlink to a directory outside the scanned directory was not followed", false)
+					continue
+				}
+				if visited[target] {
+					continue
+				}
+				if err := walk(target, shown); err != nil {
+					return err
+				}
+				continue
+			}
+			if !isManifest(e.Name()) {
+				continue
+			}
+			out.Files++
+			if isLink && !within(root, target) {
+				skip(shown, "symlink points outside the scanned directory and was not followed", true)
+				continue
+			}
+			if !fi.Mode().IsRegular() {
+				skip(shown, "is not a regular file", true)
+				continue
+			}
+			data, err := readVerified(target, fi)
+			if err != nil {
+				skip(shown, "cannot be read: "+shortErr(err), true)
+				continue
+			}
+			res, err := Decode(data)
+			if err != nil {
+				skip(shown, "is not valid YAML or JSON ("+parseLocation(err)+")", true)
+				continue
+			}
+			for i, r := range res {
+				if why := model.Malformed(r); why != "" {
+					skip(shown, fmt.Sprintf("object %d is not a readable Kubernetes resource (%s) and was not checked", i+1, why), false)
+					continue
+				}
+				out.Resources = append(out.Resources, r)
+			}
+		}
+		return nil
+	}
+	if err := walk(root, ""); err != nil {
+		return out, err
+	}
+	if out.Files > 0 && unreadable >= out.Files {
+		return out, fmt.Errorf("none of the %d manifest files under %s could be read", out.Files, dir)
+	}
+	// Same filter as a live scan, so both input paths see the same ConfigMaps.
+	out.Resources = OnlyGPUConfigMaps(out.Resources)
+	return out, nil
+}
+
+// isManifest reports whether a file name has a manifest extension.
+func isManifest(name string) bool {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".yaml", ".yml", ".json":
+		return true
+	}
+	return false
+}
+
+// errChanged is returned when the file opened is not the one that was checked.
+var errChanged = &fs.PathError{Op: "read", Err: errors.New("file changed while being read")}
+
+// readVerified opens path and reads it only if the open handle is the file
+// that was checked, want (the Stat of the resolved path). Checking the handle
+// closes most of the window in which a path could be swapped for a link
+// between the check and the read: the bytes come from the file that was
+// checked, and a handle that is not a regular file is refused before reading.
+// os.OpenRoot (Go 1.24) was considered; it refuses links that leave the root
+// but follows none of the in-root links this scan wants to follow with its
+// own loop guard, so it would replace more than it protects.
+func readVerified(path string, want os.FileInfo) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	got, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !got.Mode().IsRegular() || !os.SameFile(got, want) {
+		return nil, errChanged
+	}
+	return io.ReadAll(f)
+}
+
+// within reports whether path is root or below it. Both must be resolved.
+func within(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// shortErr is the operating system part of a file error (permission denied,
+// no such file), without the path.
+func shortErr(err error) string {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	return "read error"
+}
+
+var lineCol = regexp.MustCompile(`line (\d+)(?:, column (\d+))?`)
+
+// parseLocation keeps only the line (and column) from a YAML parser error.
+// The parser's text can quote the offending value, which for a file that was
+// never meant to be a manifest could be anything.
+func parseLocation(err error) string {
+	m := lineCol.FindStringSubmatch(err.Error())
+	switch {
+	case m == nil:
+		return "no line reported"
+	case m[2] != "":
+		return "line " + m[1] + ", column " + m[2]
+	}
+	return "line " + m[1]
+}

@@ -1,0 +1,212 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GPUWarden scan report",
+  "description": "JSON report written by gpuwarden scan --json. See docs/report-schema.md. Objects are open on purpose: schemaVersion 1 only gains optional fields, so a consumer must ignore fields it does not know.",
+  "type": "object",
+  "required": ["schemaVersion", "tool", "source", "platform", "platformSource", "skippedRules", "startedAt", "finishedAt", "catalogue", "summary", "findings"],
+  "properties": {
+    "schemaVersion": { "const": "1" },
+    "tool": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string" },
+        "version": { "type": "string" }
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": ["type", "location"],
+      "properties": {
+        "type": { "enum": ["dir", "live"] },
+        "location": { "type": "string", "description": "Directory path for dir, CLI name (oc or kubectl) for live. A Slurm scan uses dir with the --slurm-dir path, or live with scontrol." }
+      }
+    },
+    "platform": { "enum": ["kubernetes", "openshift", "slurm", "unknown"] },
+    "platformSource": {
+      "enum": ["flag", "api-discovery", "scc-objects", "no-scc-api", "undetermined"],
+      "description": "How the platform was decided: --platform flag, the live cluster serves the security.openshift.io API, SecurityContextConstraints found, live scan without that API, or not determined (every rule runs). A Slurm scan is always flag."
+    },
+    "scope": {
+      "type": "object",
+      "description": "Present only when the operator declared something: platform or tenant namespaces, a profile, a config file, a --fail-on flag or failOn in the config, or when a live scan recorded its cluster. All fields are optional. failOn is recorded only when it was set, not for the default.",
+      "properties": {
+        "platformNamespaces": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Sorted namespaces the operator declared to be platform components (--platform-namespaces, --config, --profile). They are not tenants for GPW-034 to GPW-039 and are still scanned otherwise."
+        },
+        "tenantNamespaces": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "When present, only namespaces matching these names or globs count as tenants."
+        },
+        "gpuDrivers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "DRA driver names from the scan config."
+        },
+        "failOn": { "$ref": "#/$defs/severity", "description": "Effective --fail-on threshold, recorded only when set by the flag or the config file." },
+        "profile": { "type": "string", "description": "Built-in profile that was used." },
+        "cluster": {
+          "type": "object",
+          "description": "The cluster a live scan used, read from the kubeconfig before the first call.",
+          "properties": {
+            "server": { "type": "string", "description": "API server URL." },
+            "context": { "type": "string", "description": "kubeconfig context in effect." }
+          }
+        }
+      }
+    },
+    "skippedRules": {
+      "type": "array",
+      "description": "Rules that did not run, sorted by rule id. Always an array. A scan with any reason 'not-collected' is incomplete. A rule that ran but did not judge some namespaces is in notes, not here.",
+      "items": {
+        "type": "object",
+        "required": ["ruleId", "reason", "detail"],
+        "properties": {
+          "ruleId": { "type": "string" },
+          "reason": {
+            "enum": ["platform", "not-collected"],
+            "description": "platform: the rule names the other platform (informational). not-collected: an input kind could not be read."
+          },
+          "detail": { "type": "string" }
+        }
+      }
+    },
+    "notes": {
+      "type": "array",
+      "description": "Optional, sorted by rule id. Rules that ran but did not judge some namespaces, for example namespaces guarded by Cilium policies, which GPUWarden does not evaluate. These are not skips and do not make the scan incomplete.",
+      "items": {
+        "type": "object",
+        "required": ["ruleId", "reason", "namespaces", "detail"],
+        "properties": {
+          "ruleId": { "type": "string" },
+          "reason": { "enum": ["cilium-not-evaluated", "version-unknown"], "description": "cilium-not-evaluated: a Cilium policy guards these namespaces and was not evaluated. version-unknown: the version of a component could not be read or judged (namespaces is empty, detail says which). New reasons may be added." },
+          "namespaces": { "type": "array", "items": { "type": "string" }, "description": "Sorted namespaces the rule did not judge." },
+          "detail": { "type": "string" }
+        }
+      }
+    },
+    "skippedInputs": {
+      "type": "array",
+      "description": "Optional, left out when empty. Manifest files of a --dir scan that were not read: a dangling symlink, a symlink that leaves the scanned directory, an unreadable file, or one that is not valid YAML or JSON. Any entry means the scan is incomplete (exit 3). The reason names no file content beyond the parser's line and column.",
+      "items": {
+        "type": "object",
+        "required": ["path", "reason"],
+        "properties": {
+          "path": { "type": "string", "description": "Path relative to the scanned directory." },
+          "reason": { "type": "string" }
+        }
+      }
+    },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "finishedAt": { "type": "string", "format": "date-time" },
+    "catalogue": {
+      "type": "object",
+      "required": ["ruleCount", "bySeverity", "rules"],
+      "properties": {
+        "ruleCount": { "type": "integer", "minimum": 0 },
+        "bySeverity": { "$ref": "#/$defs/severityCounts" },
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "severity", "platforms", "applied"],
+            "properties": {
+              "id": { "type": "string" },
+              "title": { "type": "string", "description": "Rule title. Added without a schemaVersion change: reports written before it have none." },
+              "severity": { "$ref": "#/$defs/severity" },
+              "platforms": {
+                "type": "array",
+                "items": { "enum": ["kubernetes", "openshift", "slurm"] }
+              },
+              "applied": { "type": "boolean", "description": "False when the rule did not run (see skippedRules)." }
+            }
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["resources", "findings", "bySeverity"],
+      "properties": {
+        "resources": { "type": "integer", "minimum": 0 },
+        "findings": { "type": "integer", "minimum": 0 },
+        "bySeverity": { "$ref": "#/$defs/severityCounts" }
+      }
+    },
+    "cluster": {
+      "type": "object",
+      "description": "What the scan could read about the cluster. Present only when something is known. Every field is optional.",
+      "properties": {
+        "kubernetesVersion": { "type": "string", "description": "API server gitVersion, live scans only." },
+        "nodeCount": { "type": "integer", "minimum": 1, "description": "Node objects read. Left out when none were." },
+        "gpuOperatorVersion": { "type": "string", "description": "Image tag of the gpu-operator Deployment, when it was read." }
+      }
+    },
+    "inventory": {
+      "type": "object",
+      "required": ["nodes"],
+      "description": "GPU nodes of the scan. Present only when at least one GPU node was read.",
+      "properties": {
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "gpuCount", "countSource", "mode", "modeSource", "namespaces"],
+            "properties": {
+              "name": { "type": "string" },
+              "gpuProduct": { "type": "string", "description": "Node label nvidia.com/gpu.product, when set." },
+              "gpuCount": { "type": "integer", "minimum": 0 },
+              "countSource": { "enum": ["node-labels", "allocatable", "resourceslice"], "description": "node-labels is the physical count (nvidia.com/gpu.count). allocatable is what the kubelet advertises, which includes slices on a MIG or time-sliced node." },
+              "mode": { "type": "string", "description": "exclusive, mig:<profile or strategy>, time-slicing xN, mps xN, dra or unknown." },
+              "modeSource": { "enum": ["node-labels", "allocatable", "sharing-config", "resourceslice", "none"] },
+              "namespaces": { "type": "array", "items": { "type": "string" }, "description": "Tenant namespaces with a running pod on the node that asks for a GPU." }
+            }
+          }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "Sorted by severity (worst first), rule id, namespace, resource namespace, kind, name, message. Always an array.",
+      "items": {
+        "type": "object",
+        "required": ["ruleId", "severity", "title", "namespace", "resource", "message", "remediation", "controls"],
+        "properties": {
+          "ruleId": { "type": "string", "pattern": "^[A-Z]+-[0-9]+$" },
+          "severity": { "$ref": "#/$defs/severity" },
+          "title": { "type": "string" },
+          "namespace": { "type": "string", "description": "Tenant namespace the finding affects: the object's namespace, or the object's own name for a Namespace or Project. For a cluster scoped binding or SCC it is the tenant namespace of the ServiceAccount, or system:serviceaccounts:<ns> group, that holds the grant (one finding per namespace when there are several). Empty for the part of a grant that reaches everyone, such as system:authenticated." },
+          "resource": {
+            "type": "object",
+            "required": ["kind", "namespace", "name", "apiVersion"],
+            "properties": {
+              "kind": { "type": "string" },
+              "namespace": { "type": "string", "description": "Empty for cluster scoped objects." },
+              "name": { "type": "string" },
+              "apiVersion": { "type": "string" }
+            }
+          },
+          "message": { "type": "string" },
+          "remediation": { "type": "string" },
+          "controls": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "severity": { "enum": ["critical", "high", "medium", "low"] },
+    "severityCounts": {
+      "type": "object",
+      "required": ["critical", "high", "medium", "low"],
+      "properties": {
+        "critical": { "type": "integer", "minimum": 0 },
+        "high": { "type": "integer", "minimum": 0 },
+        "medium": { "type": "integer", "minimum": 0 },
+        "low": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

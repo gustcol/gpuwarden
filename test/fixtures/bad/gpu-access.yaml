@@ -1,0 +1,75 @@
+# GPU access that skips the scheduler or the queue: GPW-046, GPW-047, GPW-052.
+# The namespaces here have no Namespace object, so only these rules matter.
+#
+# GPW-046: toolkit in volume-mounts mode, accept setting not turned off.
+apiVersion: nvidia.com/v1
+kind: ClusterPolicy
+metadata:
+  name: gpu-policy-toolkit      # GPW-046
+spec:
+  toolkit:
+    enabled: true
+    env:
+      - {name: DEVICE_LIST_STRATEGY, value: volume-mounts}
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: nvidia
+handler: nvidia
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: nvidia-runtime-no-gpu   # GPW-047
+  namespace: tenant-access
+spec:
+  runtimeClassName: nvidia
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+---
+# Not detectable from the manifest: the image sets NVIDIA_VISIBLE_DEVICES=all
+# itself (nvidia/cuda images do), the pod spec shows nothing. GPW-046 on the
+# ClusterPolicy above is the finding for it; an active probe confirms it.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: image-env-only
+  namespace: tenant-access
+spec:
+  containers:
+    - name: c
+      image: nvcr.io/nvidia/cuda:12.4.1-base-ubi9
+      command: ["sleep", "3600"]
+---
+# Kueue is installed. This ClusterQueue takes every namespace (GPW-052, medium).
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ClusterQueue
+metadata:
+  name: open-queue
+spec:
+  namespaceSelector: {}
+---
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ClusterQueue
+metadata:
+  name: scoped-queue
+spec:
+  namespaceSelector:
+    matchLabels: {team: gpu}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-no-queue            # GPW-052 (no queue label, no GPU quota)
+  namespace: tenant-queue
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      resources:
+        limits:
+          nvidia.com/gpu: 1

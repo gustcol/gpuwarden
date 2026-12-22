@@ -1,0 +1,61 @@
+# Hardened OpenShift setup: a custom SCC with no host access and no RunAsAny,
+# scoped to one tenant, and bindings to restricted-family or custom SCCs only.
+apiVersion: security.openshift.io/v1
+kind: SecurityContextConstraints
+metadata:
+  name: tenant-good-gpu
+allowPrivilegedContainer: false
+allowHostDirVolumePlugin: false
+allowHostIPC: false
+allowHostNetwork: false
+allowHostPID: false
+allowHostPorts: false
+allowPrivilegeEscalation: false
+requiredDropCapabilities: [ALL]
+runAsUser: {type: MustRunAsNonRoot}
+seLinuxContext: {type: MustRunAs}
+fsGroup: {type: MustRunAs}
+supplementalGroups: {type: MustRunAs}
+volumes: [configMap, downwardAPI, emptyDir, persistentVolumeClaim, projected, secret]
+groups:
+  - system:serviceaccounts:tenant-good
+---
+apiVersion: security.openshift.io/v1
+kind: SecurityContextConstraints
+metadata:
+  name: restricted-v2
+allowPrivilegedContainer: false
+allowPrivilegeEscalation: false
+allowedCapabilities: [NET_BIND_SERVICE]
+requiredDropCapabilities: [ALL]
+runAsUser: {type: MustRunAsRange}
+seLinuxContext: {type: MustRunAs}
+fsGroup: {type: MustRunAs}
+supplementalGroups: {type: RunAsAny}
+volumes: [configMap, downwardAPI, emptyDir, persistentVolumeClaim, projected, secret]
+groups:
+  - system:authenticated
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: trainer-restricted
+  namespace: tenant-good
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:restricted-v2
+subjects:
+  - {kind: ServiceAccount, name: trainer, namespace: tenant-good}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: trainer-custom-scc
+  namespace: tenant-good
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: system:openshift:scc:tenant-good-gpu
+subjects:
+  - {kind: ServiceAccount, name: trainer, namespace: tenant-good}

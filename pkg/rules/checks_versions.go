@@ -1,0 +1,426 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package rules
+
+import (
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/gustcol/gpuwarden/pkg/advisory"
+	"github.com/gustcol/gpuwarden/pkg/model"
+)
+
+// Where versions are read from. Confirm on lab cluster: the labels are the
+// ones GPU Feature Discovery writes, the image names the ones the NVIDIA
+// charts use.
+const (
+	labelDriverVersion = "nvidia.com/cuda.driver-version.full"
+	labelGPUPresent    = "nvidia.com/gpu.present"
+	// kaiNamespace is where the KAI Scheduler chart installs by default.
+	kaiNamespace = "kai-scheduler"
+)
+
+// driverPartLabels are the older spellings of the driver version, one label
+// per number.
+var driverPartLabels = [][]string{
+	{"nvidia.com/cuda.driver-version.major", "nvidia.com/cuda.driver-version.minor", "nvidia.com/cuda.driver-version.revision"},
+	{"nvidia.com/cuda.driver.major", "nvidia.com/cuda.driver.minor", "nvidia.com/cuda.driver.rev"},
+}
+
+// SkipVersion marks a rule that ran but could not judge the version of a
+// component. It is a note: not a finding, and the scan stays complete.
+const SkipVersion = "version-unknown"
+
+var componentNames = map[string]string{
+	advisory.ContainerToolkit: "NVIDIA Container Toolkit",
+	advisory.GPUOperator:      "NVIDIA GPU Operator",
+	advisory.GPUDriver:        "NVIDIA GPU driver",
+	advisory.KAIScheduler:     "KAI Scheduler",
+	advisory.Slurm:            "Slurm",
+}
+
+// The list is embedded and validated by its tests, so a failure to load it is
+// a broken build.
+var advisories = func() *advisory.DB {
+	db, err := advisory.Default()
+	if err != nil {
+		panic(err)
+	}
+	return db
+}()
+
+func init() {
+	checks["gpu-vulnerable-version"] = checkGPUVersions
+	checks["slurm-vulnerable-version"] = slurmConfigCheck(checkSlurmVersion)
+	// The rule runs on whatever it can see; a list that was refused leaves
+	// the scan incomplete.
+	checkPartial["gpu-vulnerable-version"] = []string{"ClusterPolicy", "Node", "Pod", "DaemonSet", "Deployment"}
+	slurmNeeds["slurm-vulnerable-version"] = []string{model.KindSlurmConfig}
+	checkNeeds["slurm-vulnerable-version"] = slurmNeeds["slurm-vulnerable-version"]
+}
+
+// sighting is one place that says which version of a component is in use.
+type sighting struct {
+	component string
+	version   string // as written; "" when the place does not say
+	why       string // why there is no version
+	res       model.Resource
+}
+
+func (s sighting) where() string {
+	if ns := s.res.Namespace(); ns != "" {
+		return s.res.Kind() + " " + ns + "/" + s.res.Name()
+	}
+	return s.res.Kind() + " " + s.res.Name()
+}
+
+// imageVersion turns an image reference, or the version field of a
+// ClusterPolicy, into a sighting's version or the reason there is none.
+func imageVersion(tag, digest string) (version, why string) {
+	switch {
+	case tag != "" && !strings.HasPrefix(tag, "sha256:"):
+		return tag, ""
+	case digest != "" || tag != "":
+		return "", "pinned by digest, with no version tag"
+	}
+	return "", "no version tag"
+}
+
+// imageComponent says which component an image belongs to.
+func imageComponent(repo string) string {
+	segs := strings.Split(repo, "/")
+	switch last := segs[len(segs)-1]; {
+	case last == "container-toolkit":
+		return advisory.ContainerToolkit
+	case last == "gpu-operator" || last == "gpu-operator-validator":
+		return advisory.GPUOperator
+	case slices.Contains(segs[:len(segs)-1], kaiNamespace):
+		return advisory.KAIScheduler
+	}
+	return ""
+}
+
+// gpuSightings collects what the cluster says about the GPU stack. Images are
+// read from platform namespaces only: a tenant can name an image anything.
+func gpuSightings(all []model.Resource, system func(string) bool, declared map[string]bool) []sighting {
+	var out []sighting
+	var policies, gpuNodes []model.Resource
+	seen := map[string]bool{}
+	add := func(component, version, why string, res model.Resource) {
+		seen[component] = true
+		out = append(out, sighting{component: component, version: version, why: why, res: res})
+	}
+	for _, r := range all {
+		switch r.Kind() {
+		case "ClusterPolicy":
+			policies = append(policies, r)
+		case "Node":
+			if nvidiaNode(r) {
+				gpuNodes = append(gpuNodes, r)
+			}
+		}
+		spec, ok := model.PodSpec(r)
+		if !ok {
+			continue
+		}
+		ns := r.Namespace()
+		platform := system(ns) || declared[ns]
+		for _, c := range model.Containers(spec) {
+			repo, tag, digest := advisory.SplitImage(model.Str(c, "image"))
+			component := imageComponent(repo)
+			switch {
+			case component == "":
+				continue
+			case component == advisory.KAIScheduler && !platform && ns != kaiNamespace:
+				add(component, "", "its image runs in namespace "+ns+", which is not a platform namespace (see --platform-namespaces)", r)
+				continue
+			case component != advisory.KAIScheduler && !platform:
+				continue
+			}
+			version, why := imageVersion(tag, digest)
+			add(component, version, why, r)
+		}
+	}
+
+	driverOnNodes := false
+	var silentNodes []model.Resource
+	for _, n := range gpuNodes {
+		if v := nodeDriverVersion(n); v != "" {
+			driverOnNodes = true
+			add(advisory.GPUDriver, v, "", n)
+		} else {
+			silentNodes = append(silentNodes, n)
+		}
+	}
+	for _, p := range policies {
+		if model.Map(p, "spec", "toolkit")["enabled"] == false {
+			add(advisory.ContainerToolkit, "", "toolkit.enabled is false, so it is installed on the hosts", p)
+		} else if v, why, ok := policyVersion(p, "toolkit"); ok {
+			add(advisory.ContainerToolkit, v, why, p)
+		}
+		if !driverOnNodes && model.Map(p, "spec", "driver")["enabled"] != false {
+			if v, why, ok := policyVersion(p, "driver"); ok {
+				add(advisory.GPUDriver, v, why, p)
+			}
+		}
+	}
+	for _, n := range silentNodes {
+		add(advisory.GPUDriver, "", "no driver version label", n)
+	}
+	// What should be there and was not seen anywhere.
+	if len(policies) > 0 && !seen[advisory.GPUOperator] {
+		add(advisory.GPUOperator, "", "no operator image was seen", policies[0])
+	}
+	if !seen[advisory.ContainerToolkit] {
+		var anchor []model.Resource
+		anchor = append(append(anchor, policies...), gpuNodes...)
+		if len(anchor) > 0 {
+			add(advisory.ContainerToolkit, "", "no toolkit image or version was seen (it may be installed on the hosts)", anchor[0])
+		}
+	}
+	return out
+}
+
+// policyVersion reads the version a ClusterPolicy asks for: the version field,
+// or a full image reference in the image field. ok is false when the section
+// says nothing at all.
+func policyVersion(p model.Resource, section string) (version, why string, ok bool) {
+	spec := model.Map(p, "spec", section)
+	v, image := model.Str(spec, "version"), model.Str(spec, "image")
+	_, tag, digest := advisory.SplitImage(image)
+	switch {
+	case strings.HasPrefix(v, "sha256:"):
+		version, why = imageVersion("", v)
+	case v != "":
+		version = v
+	case tag != "" || digest != "":
+		version, why = imageVersion(tag, digest)
+	default:
+		return "", "", false
+	}
+	return version, why, true
+}
+
+func nvidiaNode(n model.Resource) bool {
+	labels := model.Map(n, "metadata", "labels")
+	if labels[labelGPUPresent] == "true" || nodeDriverVersion(n) != "" {
+		return true
+	}
+	for key, v := range model.Map(n, "status", "allocatable") {
+		if (strings.HasPrefix(key, "nvidia.com/gpu") || strings.HasPrefix(key, model.MIGResourcePrefix)) && model.QuantityPositive(v) {
+			return true
+		}
+	}
+	return false
+}
+
+// nodeDriverVersion is the driver GPU Feature Discovery found on the node.
+func nodeDriverVersion(n model.Resource) string {
+	labels := model.Map(n, "metadata", "labels")
+	if v, _ := labels[labelDriverVersion].(string); v != "" {
+		return v
+	}
+	for _, keys := range driverPartLabels {
+		var parts []string
+		for _, k := range keys {
+			if v, _ := labels[k].(string); v != "" {
+				parts = append(parts, v)
+			} else {
+				break
+			}
+		}
+		if len(parts) > 0 {
+			return strings.Join(parts, ".")
+		}
+	}
+	return ""
+}
+
+// versionReport is what GPW-056 says about one scan: findings by the object
+// they are reported on, and the notes.
+type versionReport struct {
+	messages map[string][]versionMessage // by identity of the anchor
+	anchors  []model.Resource
+	notes    []string
+}
+
+type versionMessage struct{ text, severity string }
+
+// anchorRank picks the object a cluster wide finding is reported on: the
+// ClusterPolicy, then a Node, then a workload.
+func anchorRank(r model.Resource) int {
+	switch r.Kind() {
+	case "ClusterPolicy":
+		return 0
+	case "Node":
+		return 1
+	case "Deployment", "DaemonSet":
+		return 2
+	}
+	return 3
+}
+
+const maxPlaces = 5
+
+func shortList(items []string) string {
+	sort.Strings(items)
+	items = slices.Compact(items)
+	if len(items) > maxPlaces {
+		return fmt.Sprintf("%s and %d more", strings.Join(items[:maxPlaces], ", "), len(items)-maxPlaces)
+	}
+	return strings.Join(items, ", ")
+}
+
+// flawMessage is the text of a finding for one component and version. The
+// sources are written without their scheme: the HTML report holds no links.
+func flawMessage(component, version, places string, r advisory.Result) versionMessage {
+	msg := fmt.Sprintf("%s %s%s has known isolation flaws: %s; fixed in %s. Source: %s (checked %s)",
+		componentNames[component], version, places, strings.Join(r.CVEs(), ", "), r.Fixed(),
+		strings.ReplaceAll(strings.Join(r.Sources(), " "), "https://", ""), r.Checked())
+	if c := r.Conditions(); len(c) > 0 {
+		msg += ". Note: " + strings.Join(c, "; ")
+	}
+	sev := ""
+	for _, a := range r.Matches {
+		if SeverityRank(a.Severity) > SeverityRank(sev) {
+			sev = a.Severity
+		}
+	}
+	return versionMessage{msg, sev}
+}
+
+func buildVersionReport(all []model.Resource, system func(string) bool, declared map[string]bool) *versionReport {
+	rep := &versionReport{messages: map[string][]versionMessage{}}
+	sightings := gpuSightings(all, system, declared)
+	sort.SliceStable(sightings, func(i, j int) bool {
+		a, b := sightings[i], sightings[j]
+		if ra, rb := anchorRank(a.res), anchorRank(b.res); ra != rb {
+			return ra < rb
+		}
+		return a.where() < b.where()
+	})
+	type group struct {
+		component, version string
+		result             advisory.Result
+		anchor             model.Resource
+		places             []string
+	}
+	var order []string
+	groups := map[string]*group{}
+	unread := map[string][]string{} // "component|why" -> places
+	for _, s := range sightings {
+		why := s.why
+		if s.version != "" {
+			result := advisories.Match(s.component, s.version)
+			v, ok := advisory.ParseVersion(s.version)
+			switch result.Status {
+			case advisory.NoKnownFlaw:
+				continue
+			case advisory.Vulnerable:
+				shown, _, _ := strings.Cut(strings.TrimPrefix(s.version, "v"), "-")
+				if !ok || v.Pre {
+					shown = s.version
+				}
+				key := fmt.Sprintf("%s|%s|%v", s.component, v.Numbers(), v.Pre)
+				g := groups[key]
+				if g == nil {
+					g = &group{component: s.component, version: shown, result: result, anchor: s.res}
+					groups[key] = g
+					order = append(order, key)
+				}
+				g.places = append(g.places, s.where())
+				continue
+			}
+			why = fmt.Sprintf("version %q: %s", s.version, result.Reason)
+		}
+		key := s.component + "|" + why
+		unread[key] = append(unread[key], s.where())
+	}
+	for _, key := range order {
+		g := groups[key]
+		id := identity(g.anchor)
+		if _, ok := rep.messages[id]; !ok {
+			rep.anchors = append(rep.anchors, g.anchor)
+		}
+		rep.messages[id] = append(rep.messages[id], flawMessage(g.component, g.version, " ("+shortList(g.places)+")", g.result))
+	}
+	for key, places := range unread {
+		component, why, _ := strings.Cut(key, "|")
+		rep.notes = append(rep.notes, fmt.Sprintf("%s not judged (%s): %s", componentNames[component], shortList(places), why))
+	}
+	sort.Strings(rep.notes)
+	return rep
+}
+
+// checkGPUVersions (GPW-056) reports the findings anchored on the object. The
+// report is built once per scan, see EvaluateWith.
+func checkGPUVersions(res model.Resource, _ []model.Resource, sc *scope) []string {
+	if sc.versions == nil {
+		return nil
+	}
+	var out []string
+	id := identity(res)
+	for _, m := range sc.versions.messages[id] {
+		if m.severity != "" {
+			sc.severity(m.text, m.severity)
+		}
+		out = append(out, m.text)
+	}
+	delete(sc.versions.messages, id) // --dir input can hold an object twice
+	return out
+}
+
+// checkSlurmVersion (GPW-113) judges the version of `scontrol show config`.
+func checkSlurmVersion(cfg model.Resource, _ []model.Resource) []string {
+	r := advisories.Match(advisory.Slurm, cfg.Setting("slurm_version"))
+	if r.Status != advisory.Vulnerable {
+		return nil
+	}
+	return []string{flawMessage(advisory.Slurm, cfg.Setting("slurm_version"), "", r).text}
+}
+
+func slurmVersionNote(all []model.Resource) []string {
+	for _, res := range all {
+		if res.Kind() != model.KindSlurmConfig {
+			continue
+		}
+		v := res.Setting("slurm_version")
+		if v == "" {
+			return []string{"Slurm not judged: scontrol show config has no SLURM_VERSION"}
+		}
+		if r := advisories.Match(advisory.Slurm, v); r.Status == advisory.Unknown {
+			return []string{fmt.Sprintf("Slurm not judged: version %q: %s", v, r.Reason)}
+		}
+	}
+	return nil
+}
+
+// VersionNotes lists the components whose version GPW-056 or GPW-113 could not
+// judge. The rules still ran, so the entries are Partial and the scan is not
+// incomplete for them.
+func VersionNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
+	var out []Skip
+	for _, r := range rs {
+		var notes []string
+		switch r.Check {
+		case "gpu-vulnerable-version":
+			declared := map[string]bool{}
+			for _, ns := range o.PlatformNamespaces {
+				declared[ns] = true
+			}
+			notes = buildVersionReport(resources, platformSystem(resources, o), declared).notes
+		case "slurm-vulnerable-version":
+			notes = slurmVersionNote(resources)
+		}
+		if s, skipped := o.skip(r); skipped && !s.Partial {
+			continue
+		}
+		for _, n := range notes {
+			out = append(out, Skip{RuleID: r.ID, Reason: SkipVersion, Partial: true, Detail: n})
+		}
+	}
+	return out
+}

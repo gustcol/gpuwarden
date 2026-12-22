@@ -1,0 +1,482 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package collect
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/model"
+)
+
+// Runner runs one CLI command and returns what it printed. Tests replace it
+// with a fake so nothing ever talks to a cluster.
+type Runner func(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error)
+
+func execRunner(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
+	cmd := exec.CommandContext(ctx, name, args...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	err := cmd.Run()
+	if ctx.Err() != nil {
+		err = fmt.Errorf("timed out: %w", ctx.Err())
+	}
+	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+const (
+	requestTimeout = "--request-timeout=60s"
+	// callTimeout bounds one CLI call. It is a little longer than the
+	// request timeout so the CLI can report its own timeout first.
+	callTimeout = 90 * time.Second
+)
+
+// Options configure a live collection.
+type Options struct {
+	CLI       string // "oc" or "kubectl"
+	Namespace string // when set, only this namespace or project is read
+	// ClusterView makes a --namespace scan read pods and DaemonSets from every
+	// namespace too: the GPU sharing and node rules judge them across tenants.
+	// Findings are cut back to the requested namespace afterwards. Without
+	// Namespace it changes nothing, everything is read anyway.
+	ClusterView bool
+	// Kubeconfig and Context pick the cluster explicitly. When set they are
+	// passed to the CLI as --kubeconfig and --context on every call.
+	Kubeconfig string
+	Context    string
+	Run        Runner // defaults to running the real CLI
+	Warn       io.Writer
+	Timeout    time.Duration
+}
+
+func (o *Options) defaults() {
+	if o.Run == nil {
+		o.Run = execRunner
+	}
+	o.Run = Selection{Kubeconfig: o.Kubeconfig, Context: o.Context}.Wrap(o.Run)
+	o.Kubeconfig, o.Context = "", "" // applied by the wrapper now
+	if o.Warn == nil {
+		o.Warn = os.Stderr
+	}
+	if o.Timeout == 0 {
+		o.Timeout = callTimeout
+	}
+}
+
+// Result is what a live collection returns.
+type Result struct {
+	Resources []model.Resource
+	// NotCollected holds the kinds that could not be read. Rules that need
+	// them must be skipped instead of reporting "none found".
+	NotCollected map[string]bool
+	// Details says why a kind is in NotCollected, when the collector knows
+	// (Slurm: an empty or oversized source, the first line of an error).
+	Details map[string]string
+	// OpenShift is true when the cluster serves the security.openshift.io
+	// API. The platform decides which namespace names are reserved, not the
+	// CLI that happened to be installed.
+	OpenShift bool
+	// ServerVersion is the API server gitVersion (for example v1.31.2), read
+	// with one `get --raw=/version`. Empty when the call failed or the answer
+	// had no gitVersion.
+	ServerVersion string
+}
+
+type kindSpec struct {
+	arg  string // what `get` is given
+	kind string // the Kind in the output, used in NotCollected
+	// Pods are required: without them there is nothing to scan.
+	required bool
+	// optionalAPI kinds belong to an API that only some clusters have.
+	// A cluster without it is fine and gets no warning.
+	optionalAPI bool
+	// ownerOnly kinds are read so findings on pods can be matched to the
+	// workload that owns them. Failing to read them only means duplicates
+	// are not merged; it never disables a rule.
+	ownerOnly bool
+	// clusterScoped kinds are read in full even with --namespace, because
+	// bindings in a namespace point at ClusterRoles, and SCCs are not
+	// namespaced at all.
+	clusterScoped bool
+	// allNamespaces kinds are read from every namespace even with
+	// --namespace: the object that matters (a device plugin config) lives
+	// in a platform namespace, not in the tenant one being scanned.
+	allNamespaces bool
+	// clusterView kinds are read from every namespace when ClusterView is set,
+	// even with --namespace, because some rules compare tenants.
+	clusterView bool
+}
+
+var namespacedKinds = []kindSpec{
+	{arg: "pods", kind: "Pod", required: true, clusterView: true},
+	{arg: "networkpolicies", kind: "NetworkPolicy"},
+	{arg: "resourcequotas", kind: "ResourceQuota"},
+	// Cilium policies exist only where Cilium is the CNI. They are read so a
+	// namespace guarded by them is not reported as having no policy; the
+	// rules do not evaluate their content.
+	{arg: "ciliumnetworkpolicies.cilium.io", kind: "CiliumNetworkPolicy", optionalAPI: true},
+	{arg: "ciliumclusterwidenetworkpolicies.cilium.io", kind: "CiliumClusterwideNetworkPolicy", optionalAPI: true, clusterScoped: true},
+	{arg: "deployments", kind: "Deployment"},
+	{arg: "statefulsets", kind: "StatefulSet"},
+	{arg: "daemonsets", kind: "DaemonSet", clusterView: true},
+	{arg: "jobs", kind: "Job"},
+	{arg: "cronjobs", kind: "CronJob"},
+	{arg: "deploymentconfigs", kind: "DeploymentConfig", optionalAPI: true},
+	{arg: "serviceaccounts", kind: "ServiceAccount"},
+	{arg: "roles", kind: "Role"},
+	{arg: "rolebindings", kind: "RoleBinding"},
+	{arg: "clusterroles", kind: "ClusterRole", clusterScoped: true},
+	{arg: "clusterrolebindings", kind: "ClusterRoleBinding", clusterScoped: true},
+	// SCCs only exist on OpenShift. A cluster without the API is not an
+	// error; one that has it but refuses the list is (the SCC rules skip).
+	{arg: "securitycontextconstraints.security.openshift.io", kind: "SecurityContextConstraints", optionalAPI: true, clusterScoped: true},
+	// Admission webhooks and nodes are cluster scoped. Each kind is read on
+	// its own, so a login that may not list one only disables the rules
+	// that need it.
+	{arg: "validatingwebhookconfigurations.admissionregistration.k8s.io", kind: "ValidatingWebhookConfiguration", clusterScoped: true},
+	{arg: "mutatingwebhookconfigurations.admissionregistration.k8s.io", kind: "MutatingWebhookConfiguration", clusterScoped: true},
+	{arg: "nodes", kind: "Node", clusterScoped: true},
+	// The GPU operator's ClusterPolicy exists only where the operator is
+	// installed. Its device plugin config is a ConfigMap, so ConfigMaps are
+	// read everywhere (and trimmed to the ones that configure GPU sharing).
+	{arg: "clusterpolicies.nvidia.com", kind: "ClusterPolicy", optionalAPI: true, clusterScoped: true},
+	// ConfigMap bodies are read from every namespace, because the operator
+	// namespace is not known before the read. Only the GPU configs are kept
+	// (see GPUConfigMap); the rest is dropped as soon as it is decoded and is
+	// never written anywhere. See docs/LAB.md.
+	{arg: "configmaps", kind: "ConfigMap", allNamespaces: true},
+	// GPW-047 matches a pod's runtimeClassName to the handler. RuntimeClass is
+	// part of core Kubernetes, so a missing API is a failed read, not silence.
+	{arg: "runtimeclasses.node.k8s.io", kind: "RuntimeClass", clusterScoped: true},
+	// Queueing systems (GPW-052). Either may be absent, which is fine.
+	{arg: "clusterqueues.kueue.x-k8s.io", kind: "ClusterQueue", optionalAPI: true, clusterScoped: true},
+	{arg: "localqueues.kueue.x-k8s.io", kind: "LocalQueue", optionalAPI: true},
+	{arg: "queues.scheduling.volcano.sh", kind: "Queue", optionalAPI: true, clusterScoped: true},
+	// KubeRay (GPW-053), present only where the operator is installed.
+	{arg: "rayclusters.ray.io", kind: "RayCluster", optionalAPI: true},
+	// Dynamic Resource Allocation. The API group is only served by clusters
+	// that enable it (the version served differs by Kubernetes release, and
+	// the CLI picks the preferred one). Confirm on lab cluster.
+	{arg: "deviceclasses." + model.DRAAPIGroup, kind: "DeviceClass", optionalAPI: true, clusterScoped: true},
+	{arg: "resourceslices." + model.DRAAPIGroup, kind: "ResourceSlice", optionalAPI: true, clusterScoped: true},
+	{arg: "resourceclaims." + model.DRAAPIGroup, kind: "ResourceClaim", optionalAPI: true},
+	{arg: "resourceclaimtemplates." + model.DRAAPIGroup, kind: "ResourceClaimTemplate", optionalAPI: true},
+	{arg: "replicasets", kind: "ReplicaSet", ownerOnly: true},
+	{arg: "replicationcontrollers", kind: "ReplicationController", ownerOnly: true},
+}
+
+func (o Options) get(ctx context.Context, arg string, name string, clusterScoped bool) ([]model.Resource, string, error) {
+	args := []string{"get", arg}
+	if name != "" {
+		args = append(args, name)
+	}
+	// Namespaces and projects are cluster-scoped: no -n, and a namespace
+	// filter means "fetch that one object by name" (the caller passes it).
+	if !clusterScoped {
+		if o.Namespace != "" {
+			args = append(args, "-n", o.Namespace)
+		} else {
+			args = append(args, "--all-namespaces")
+		}
+	}
+	args = append(args, "-o", "json", requestTimeout)
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	stdout, stderr, err := o.Run(ctx, o.CLI, args...)
+	msg := strings.TrimSpace(string(stderr))
+	if err != nil {
+		return nil, msg, fmt.Errorf("%s get %s failed: %w: %s", o.CLI, arg, err, msg)
+	}
+	res, err := DecodeJSON(stdout)
+	if err != nil {
+		return nil, msg, fmt.Errorf("%s get %s: cannot read output: %w", o.CLI, arg, err)
+	}
+	return res, msg, nil
+}
+
+func (o Options) isOpenShift(ctx context.Context) bool {
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	_, _, err := o.Run(ctx, o.CLI, "get", "--raw=/apis/security.openshift.io", requestTimeout)
+	return err == nil
+}
+
+// serverVersion reads the API server version. It is informational, so any
+// failure gives "" and never stops the scan.
+func (o Options) serverVersion(ctx context.Context) string {
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	stdout, _, err := o.Run(ctx, o.CLI, "get", "--raw=/version", requestTimeout)
+	if err != nil {
+		return ""
+	}
+	var v struct {
+		GitVersion string `json:"gitVersion"`
+	}
+	if json.Unmarshal(stdout, &v) != nil {
+		return ""
+	}
+	return v.GitVersion
+}
+
+func notFound(msg string) bool { return strings.Contains(msg, "NotFound") }
+
+func apiMissing(msg string) bool {
+	return strings.Contains(msg, "doesn't have a resource type") ||
+		strings.Contains(msg, "no matches for kind") ||
+		strings.Contains(msg, "could not find the requested resource")
+}
+
+// Live reads the cluster through oc or kubectl with whatever login the caller
+// already has. It only runs `get`, one kind at a time, so a kind the user may
+// not read costs that kind and not the whole scan.
+func Live(o Options) (*Result, error) {
+	o.defaults()
+	ctx := context.Background()
+	out := &Result{NotCollected: map[string]bool{}}
+	out.OpenShift = o.isOpenShift(ctx)
+	out.ServerVersion = o.serverVersion(ctx)
+
+	namespaces, err := o.namespaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if namespaces == nil {
+		out.NotCollected["Namespace"] = true
+	}
+	out.Resources = append(out.Resources, namespaces...)
+
+	for _, k := range namespacedKinds {
+		scoped := o
+		if k.allNamespaces {
+			scoped.Namespace = ""
+		}
+		wide := o.Namespace != "" && o.ClusterView && k.clusterView
+		if wide {
+			scoped.Namespace = ""
+		}
+		res, msg, err := scoped.get(ctx, k.arg, "", k.clusterScoped)
+		if err != nil && wide {
+			// The cluster-wide read was refused. Read the namespace alone, as a
+			// plain --namespace scan does, and say the rules that compare
+			// tenants lack their input: they must not pass for "nothing found".
+			out.NotCollected[k.kind] = true
+			fmt.Fprintf(o.Warn, "warning: could not read %s in every namespace (%s); the GPU sharing and node rules are skipped\n",
+				k.arg, firstLine(msg))
+			res, msg, err = o.get(ctx, k.arg, "", k.clusterScoped)
+		}
+		switch {
+		case err == nil:
+			switch k.kind {
+			case "Pod":
+				res = withoutFinishedPods(res)
+			case "ReplicaSet", "ReplicationController":
+				res = withoutScaledDown(res)
+			case "ConfigMap":
+				res = OnlyGPUConfigMaps(res)
+			}
+			if len(res) > 0 && strings.HasPrefix(k.kind, "Cilium") {
+				// Not a finding: nothing is wrong. It tells the reader that
+				// these policies exist and the network rules ignore them.
+				fmt.Fprintf(o.Warn, "note: found %d %s object(s); GPUWarden does not evaluate Cilium policies, so a namespace guarded only by them is not reported for GPW-010, GPW-043 or GPW-044\n",
+					len(res), k.kind)
+			}
+			out.Resources = append(out.Resources, res...)
+		case k.required:
+			return nil, err
+		case k.optionalAPI && apiMissing(msg):
+			// This cluster does not have the API. Nothing to say.
+		case k.ownerOnly && apiMissing(msg):
+			// e.g. no ReplicationControllers API: nothing to match.
+		case k.ownerOnly:
+			fmt.Fprintf(o.Warn, "warning: could not read %s (%s); duplicate findings will not be merged\n",
+				k.arg, firstLine(msg))
+		default:
+			out.NotCollected[k.kind] = true
+			fmt.Fprintf(o.Warn, "warning: could not read %s (%s); rules that need them are skipped\n",
+				k.arg, firstLine(msg))
+		}
+	}
+	if out.OpenShift && !out.NotCollected[sccKind] && MissingSCCs(out.Resources) {
+		out.NotCollected[sccKind] = true
+		fmt.Fprintln(o.Warn, SCCMissingWarning)
+	}
+	return out, nil
+}
+
+const sccKind = "SecurityContextConstraints"
+
+// SCCMissingWarning is printed when an OpenShift scan has no SCCs.
+const SCCMissingWarning = "warning: the cluster is OpenShift but no SecurityContextConstraints were read " +
+	"(the API may still be starting); the SCC rules are skipped and the scan is incomplete"
+
+// MissingSCCs reports whether no SCC was read. Every OpenShift cluster has
+// SCCs, so on OpenShift an empty result means the read failed in a way that
+// looked like an absent API (the openshift-apiserver still starting, say),
+// and the SCC rules must not pass for "nothing found".
+func MissingSCCs(res []model.Resource) bool {
+	for _, r := range res {
+		if r.Kind() == sccKind {
+			return false
+		}
+	}
+	return true
+}
+
+// namespaces reads namespaces, or projects when namespaces are off limits
+// (an OpenShift user without cluster-wide rights). It returns nil, nil when
+// neither can be read. With a namespace set it fetches only that object and
+// fails when it does not exist.
+func (o Options) namespaces(ctx context.Context) ([]model.Resource, error) {
+	var nsErr string
+	for _, arg := range []string{"namespaces", "projects"} {
+		res, msg, err := o.get(ctx, arg, o.Namespace, true)
+		if err == nil {
+			if res == nil {
+				res = []model.Resource{}
+			}
+			return res, nil
+		}
+		if o.Namespace != "" && notFound(msg) {
+			return nil, fmt.Errorf("namespace %q not found (checked with: %s get %s %s)", o.Namespace, o.CLI, arg, o.Namespace)
+		}
+		if nsErr == "" {
+			nsErr = firstLine(msg)
+		}
+	}
+	fmt.Fprintf(o.Warn, "warning: could not read namespaces or projects (%s); rules that need them are skipped\n", nsErr)
+	return nil, nil
+}
+
+func firstLine(s string) string {
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return s
+}
+
+// withoutFinishedPods drops pods that have run to completion. They no longer
+// hold any access to the node, and old Job pods would drown the report.
+func withoutFinishedPods(res []model.Resource) []model.Resource {
+	out := res[:0]
+	for _, r := range res {
+		if p := model.Str(r, "status", "phase"); p == "Succeeded" || p == "Failed" {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// gpuConfigMarkers are the strings that make a ConfigMap body a GPU config:
+// the sharing section of a device plugin config, and the MIG layouts of
+// mig-parted (the mig-configs key, the default-mig-parted-config ConfigMap).
+var gpuConfigMarkers = []string{"sharing", "mig-configs", "mig-parted", "migStrategy"}
+
+// GPUConfigMap says whether a ConfigMap looks like an NVIDIA device plugin
+// config (sharing section) or a MIG layout config. Every namespace has a few
+// ConfigMaps and none of the others matter to a rule, so they are dropped
+// instead of being carried through the scan and counted as scanned resources.
+// Live and --dir input use this same filter.
+func GPUConfigMap(r model.Resource) bool {
+	for _, v := range model.Map(r, "data") {
+		s, ok := v.(string)
+		if !ok {
+			continue
+		}
+		for _, m := range gpuConfigMarkers {
+			if strings.Contains(s, m) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// OnlyGPUConfigMaps drops every ConfigMap that is not a GPU config.
+// Other kinds pass through.
+func OnlyGPUConfigMaps(res []model.Resource) []model.Resource {
+	out := res[:0]
+	for _, r := range res {
+		if r.Kind() == "ConfigMap" && !GPUConfigMap(r) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// withoutScaledDown drops ReplicaSets and ReplicationControllers kept only as
+// old revisions (spec.replicas of 0). Nothing runs from them.
+func withoutScaledDown(res []model.Resource) []model.Resource {
+	out := res[:0]
+	for _, r := range res {
+		if n, ok := model.Map(r, "spec")["replicas"].(float64); ok && n == 0 {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// Precheck makes one cheap call to confirm the CLI can reach the cluster.
+func Precheck(o Options) error {
+	o.defaults()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	_, stderr, err := o.Run(ctx, o.CLI, "get", "--raw=/version", "--request-timeout=10s")
+	if err != nil {
+		return fmt.Errorf("%s cannot reach the cluster: %s (check your kubeconfig and login, or try --cli): %w",
+			o.CLI, firstLine(strings.TrimSpace(string(stderr))), err)
+	}
+	return nil
+}
+
+// ResolveCLI picks the CLI to use and checks that it can reach the cluster.
+// With an explicit name only that binary is tried. Without one it tries oc
+// and then kubectl and takes the first that works; both read the same
+// kubeconfig, and oc also works against plain Kubernetes.
+func ResolveCLI(explicit string, look func(string) (string, error), run Runner) (string, error) {
+	return ResolveCLISel(Selection{}, explicit, look, run)
+}
+
+// ResolveCLISel is ResolveCLI for an explicit kubeconfig and context. Before
+// the first cluster call for a candidate it calls sel.Before, if set, so the
+// caller can say which cluster is about to be used.
+func ResolveCLISel(sel Selection, explicit string, look func(string) (string, error), run Runner) (string, error) {
+	if look == nil {
+		look = exec.LookPath
+	}
+	candidates := []string{"oc", "kubectl"}
+	if explicit != "" {
+		candidates = []string{explicit}
+	}
+	var problems []string
+	for _, name := range candidates {
+		if _, err := look(name); err != nil {
+			problems = append(problems, name+" not found in PATH")
+			continue
+		}
+		if sel.Before != nil {
+			sel.Before(name)
+		}
+		if err := Precheck(Options{CLI: name, Run: run, Kubeconfig: sel.Kubeconfig, Context: sel.Context}); err != nil {
+			problems = append(problems, err.Error())
+			continue
+		}
+		return name, nil
+	}
+	if len(problems) == 0 {
+		return "", errors.New("no CLI to try")
+	}
+	return "", errors.New(strings.Join(problems, "; "))
+}

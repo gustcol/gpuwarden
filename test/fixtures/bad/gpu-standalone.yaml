@@ -1,0 +1,51 @@
+# A standalone (helm style) device plugin in kube-system. The DaemonSet is in a
+# system namespace, so no other rule looks at it, but the sharing rules still
+# read the config it mounts and report on it (GPW-035, GPW-036, GPW-037),
+# naming the tenant namespaces that use GPUs.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nvdp-nvidia-device-plugin
+  namespace: kube-system
+spec:
+  selector:
+    matchLabels: {app: nvdp}
+  template:
+    metadata:
+      labels: {app: nvdp}
+    spec:
+      containers:
+        - name: plugin
+          image: nvcr.io/nvidia/k8s-device-plugin:v0.17.0
+      volumes:
+        - name: config
+          configMap: {name: standalone-plugin-config}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: standalone-plugin-config
+  namespace: kube-system
+data:
+  # A rename to the same name is no rename (GPW-035, GPW-037).
+  same-name: |
+    version: v1
+    sharing:
+      timeSlicing:
+        resources:
+          - {name: nvidia.com/gpu, replicas: 2, rename: nvidia.com/gpu}
+  # A repeated key: the plugin keeps the last one, 3 replicas (GPW-036).
+  repeated-key: |
+    version: v1
+    sharing:
+      mps:
+        resources:
+          - {name: nvidia.com/gpu, replicas: 1}
+      mps:
+        resources:
+          - {name: nvidia.com/gpu, replicas: 3}
+  # Does not parse, but talks about sharing: assumed shared.
+  broken: |
+    version: v1
+    sharing:
+      timeSlicing: [unclosed

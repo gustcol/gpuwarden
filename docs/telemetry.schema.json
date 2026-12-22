@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/gustcol/gpuwarden/docs/telemetry.schema.json",
+  "title": "GPUWarden telemetry record (one JSON line)",
+  "type": "object",
+  "required": ["schemaVersion", "type", "source", "time", "node"],
+  "properties": {
+    "schemaVersion": { "const": "1" },
+    "type": { "enum": ["pod", "gpu_usage", "gpu_process"] },
+    "source": { "enum": ["kube", "dcgm", "proc"] },
+    "time": { "type": "string", "format": "date-time", "description": "Start of the collection round, UTC. All records of one round share it." },
+    "node": { "type": "string" },
+    "namespace": { "type": "string" },
+    "pod": { "type": "string" },
+    "podUid": { "type": "string" },
+    "container": { "type": "string" },
+    "gpuRequest": { "type": "integer", "minimum": 0, "description": "pod records: NVIDIA devices the pod asks for (nvidia.com/gpu plus nvidia.com/mig-*)." },
+    "ownerKind": { "type": "string", "description": "pod records: kind of the controlling owner (for example DaemonSet), None if the pod has no controller." },
+    "unresolvedClaims": { "type": "integer", "minimum": 1, "description": "pod records: number of DRA claims (spec.resourceClaims) that could not be resolved to a DeviceClass. Omitted when 0." },
+    "gpu": { "type": "string", "description": "gpu_usage: GPU index as the DCGM exporter labels it." },
+    "gpuUuid": { "type": "string" },
+    "fbUsedMiB": { "type": "number", "minimum": 0, "description": "gpu_usage: framebuffer memory in use, MiB." },
+    "gpuUtilPercent": { "type": "number", "minimum": 0, "maximum": 100 },
+    "pid": { "type": "integer", "description": "gpu_process: process ID in the namespace of the agent's /proc." },
+    "devices": { "type": "array", "items": { "type": "string" }, "description": "gpu_process: paths of the NVIDIA device files the process holds open, as the fd link shows them. The name can be anything, the match is on the device number." },
+    "deviceMatch": { "enum": ["device", "path"], "description": "gpu_process: how the device was recognized. device = stat gave a char device with an NVIDIA major. path = stat failed and the /dev/nvidia path prefix was used." },
+    "cgroup": { "enum": ["kubepods", "host"], "description": "gpu_process: whether the process cgroup path contains kubepods." },
+    "comm": { "type": "string", "description": "gpu_process: /proc/<pid>/comm." },
+    "exe": { "type": "string", "description": "gpu_process: target of /proc/<pid>/exe." },
+    "containerId": { "type": "string", "description": "gpu_process: container ID from the cgroup path." }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "pod" } } },
+      "then": { "required": ["namespace", "pod", "gpuRequest"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "gpu_usage" } } },
+      "then": { "required": ["namespace", "pod", "gpu"], "anyOf": [{ "required": ["fbUsedMiB"] }, { "required": ["gpuUtilPercent"] }] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "gpu_process" } } },
+      "then": { "required": ["pid", "devices"] }
+    }
+  ],
+  "additionalProperties": false
+}

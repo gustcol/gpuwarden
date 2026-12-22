@@ -1,0 +1,146 @@
+# GPU sharing and node placement.
+#
+# The GPU operator's ClusterPolicy points at a device plugin config. The
+# config time-slices nvidia.com/gpu (GPW-035, GPW-037) and shares a second
+# key with MPS (GPW-036), while two tenant namespaces use GPUs (tenant-bad,
+# from hardening.yaml, and tenant-gpu-b below).
+apiVersion: nvidia.com/v1
+kind: ClusterPolicy
+metadata:
+  name: gpu-cluster-policy     # GPW-035, GPW-036, GPW-037
+spec:
+  devicePlugin:
+    enabled: true
+    config:
+      name: device-plugin-config
+      default: shared
+---
+# The operator's device plugin. Its presence makes gpu-operator a system
+# namespace, so nothing in it is reported on.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nvidia-device-plugin-daemonset
+  namespace: gpu-operator
+  labels: {app.kubernetes.io/part-of: gpu-operator}
+  ownerReferences:
+    - {apiVersion: nvidia.com/v1, kind: ClusterPolicy, name: gpu-cluster-policy, uid: 7a1f0000-0000-4000-8000-000000000001, controller: true}
+spec:
+  selector:
+    matchLabels: {app: nvidia-device-plugin-daemonset}
+  template:
+    metadata:
+      labels: {app: nvidia-device-plugin-daemonset}
+    spec:
+      containers:
+        - name: plugin
+          image: nvcr.io/nvidia/k8s-device-plugin:v0.17.0
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: device-plugin-config
+  namespace: gpu-operator
+data:
+  shared: |
+    version: v1
+    sharing:
+      timeSlicing:
+        renameByDefault: false
+        resources:
+          - name: nvidia.com/gpu
+            replicas: 4
+  mps-pool: |
+    version: v1
+    sharing:
+      mps:
+        renameByDefault: true
+        resources:
+          - name: nvidia.com/gpu
+            replicas: 2
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-gpu-b
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-job-b
+  namespace: tenant-gpu-b
+spec:
+  nodeName: gpu-node-1
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      resources:
+        limits:
+          nvidia.com/gpu: 1
+---
+# tenant-bad already runs gpu-shared-env (hardening.yaml). This one puts it on
+# the same node as gpu-job-b.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-job-bad
+  namespace: tenant-bad
+spec:
+  nodeName: gpu-node-1
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      resources:
+        limits:
+          nvidia.com/gpu: 1
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: gpu-node-1             # GPW-038, GPW-048
+  labels:
+    # GPU Feature Discovery says every GPU on this node is split four ways.
+    nvidia.com/gpu.replicas: "4"
+    nvidia.com/cuda.driver-version.full: "580.105.08"
+    nvidia.com/gpu.sharing-strategy: time-slicing
+spec:
+  taints:
+    - {key: nvidia.com/gpu, effect: NoSchedule}
+status:
+  allocatable:
+    cpu: "32"
+    nvidia.com/gpu: "4"
+---
+# This node selects the mps-pool key of the device plugin config with its label
+# (GPW-036 reads that key, and not only the ClusterPolicy default). Its MIG
+# layout has not been applied while a tenant pod runs on it (GPW-049).
+apiVersion: v1
+kind: Node
+metadata:
+  name: gpu-node-2             # GPW-049
+  labels:
+    nvidia.com/device-plugin.config: mps-pool
+    nvidia.com/mig.strategy: single
+    nvidia.com/mig.config: all-1g.5gb
+    nvidia.com/mig.config.state: pending
+status:
+  allocatable:
+    cpu: "32"
+    nvidia.com/gpu: "2"
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-job-mig
+  namespace: tenant-gpu-b
+spec:
+  nodeName: gpu-node-2
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      resources:
+        limits:
+          nvidia.com/gpu: 1

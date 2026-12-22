@@ -1,0 +1,156 @@
+# GPU nodes in every sharing mode the inventory knows, plus one it cannot
+# tell. The label names follow the NVIDIA docs and are unconfirmed on a lab
+# cluster. See pkg/report/inventory.go.
+apiVersion: v1
+kind: Node
+metadata:
+  name: gpu-excl
+  labels:
+    nvidia.com/gpu.product: NVIDIA-A100-SXM4-80GB
+    nvidia.com/gpu.count: "8"
+    nvidia.com/gpu.replicas: "1"
+    nvidia.com/gpu.sharing-strategy: none
+status:
+  allocatable: {cpu: "96", nvidia.com/gpu: "8"}
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: gpu-timeslice
+  labels:
+    nvidia.com/gpu.product: NVIDIA-A100-SXM4-80GB-SHARED
+    nvidia.com/gpu.count: "2"
+    nvidia.com/gpu.replicas: "4"
+    nvidia.com/gpu.sharing-strategy: time-slicing
+status:
+  allocatable: {cpu: "48", nvidia.com/gpu: "8"}
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: gpu-mps
+  labels:
+    nvidia.com/gpu.product: NVIDIA-L40S
+    nvidia.com/gpu.count: "1"
+    nvidia.com/gpu.replicas: "2"
+    nvidia.com/gpu.sharing-strategy: mps
+status:
+  allocatable: {cpu: "32", nvidia.com/gpu: "2"}
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: gpu-mig
+  labels:
+    nvidia.com/gpu.product: NVIDIA-A100-SXM4-80GB
+    nvidia.com/gpu.count: "1"
+    nvidia.com/mig.strategy: mixed
+    nvidia.com/mig.config: all-1g.10gb
+status:
+  allocatable: {cpu: "32", nvidia.com/mig-1g.10gb: "7"}
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: gpu-dra
+  labels:
+    nvidia.com/gpu.product: NVIDIA-H100-80GB-HBM3
+status:
+  allocatable: {cpu: "64"}
+---
+# No labels and no sharing config anywhere: the mode cannot be told.
+apiVersion: v1
+kind: Node
+metadata:
+  name: gpu-bare
+status:
+  allocatable: {cpu: "16", nvidia.com/gpu: "2"}
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: cpu-only
+status:
+  allocatable: {cpu: "64"}
+---
+apiVersion: resource.k8s.io/v1beta1
+kind: ResourceSlice
+metadata:
+  name: gpu-dra-slice
+spec:
+  nodeName: gpu-dra
+  driver: gpu.nvidia.com
+  devices:
+    - {name: gpu-0}
+    - {name: gpu-1}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-a
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-b
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: train-1, namespace: team-a}
+spec:
+  nodeName: gpu-excl
+  containers:
+    - name: c
+      image: registry.example/train:1
+      resources: {limits: {nvidia.com/gpu: 1}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: train-2, namespace: team-b}
+spec:
+  nodeName: gpu-excl
+  containers:
+    - name: c
+      image: registry.example/train:1
+      resources: {limits: {nvidia.com/gpu: 1}}
+---
+# Not a GPU pod: its namespace must not be listed.
+apiVersion: v1
+kind: Pod
+metadata: {name: web, namespace: team-b}
+spec:
+  nodeName: gpu-mps
+  containers:
+    - {name: c, image: "registry.example/web:1"}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: infer, namespace: team-a}
+spec:
+  nodeName: gpu-mig
+  containers:
+    - name: c
+      image: registry.example/infer:1
+      resources: {limits: {nvidia.com/mig-1g.10gb: 1}}
+---
+# A platform namespace: not a tenant, so not listed.
+apiVersion: v1
+kind: Pod
+metadata: {name: dcgm, namespace: kube-system}
+spec:
+  nodeName: gpu-excl
+  containers:
+    - name: c
+      image: registry.example/dcgm:1
+      resources: {limits: {nvidia.com/gpu: 1}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: gpu-operator, namespace: gpu-operator}
+spec:
+  selector: {matchLabels: {app: gpu-operator}}
+  template:
+    metadata: {labels: {app: gpu-operator}}
+    spec:
+      containers:
+        - {name: gpu-operator, image: "nvcr.io/nvidia/gpu-operator:v25.3.0"}

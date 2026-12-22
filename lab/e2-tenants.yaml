@@ -1,0 +1,55 @@
+# E2: two correctly isolated tenants. Apply with: kubectl apply -f lab/e2-tenants.yaml (or oc)
+# Both namespaces enforce the Pod Security "restricted" profile, so every pod
+# in them needs resource limits (the quota) and a restricted security context.
+# Adjust the GPU quota to what your nodes offer.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-a
+  labels:
+    gpuwarden.brainiacs/bench: "true"
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-b
+  labels:
+    gpuwarden.brainiacs/bench: "true"
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: tenant-a}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: tenant-b}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: tenant-quota, namespace: tenant-a}
+spec:
+  hard:
+    requests.nvidia.com/gpu: "1"
+    limits.cpu: "16"
+    limits.memory: 64Gi
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: tenant-quota, namespace: tenant-b}
+spec:
+  hard:
+    requests.nvidia.com/gpu: "1"
+    limits.cpu: "16"
+    limits.memory: 64Gi

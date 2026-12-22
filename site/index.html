@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GPUWarden</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;600&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#14191a;--up:#1e2627;--line:#4b5859;--ink:#eef1ec;--soft:#b3bfbd;--red:#ff5a4d;--fill:#d42a20}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth;scroll-padding-top:16px;background:var(--bg)}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "IBM Plex Sans","Segoe UI",sans-serif;overflow-x:clip}
+h1,h2,h3,.name{font-family:"IBM Plex Sans Condensed","Arial Narrow",sans-serif;font-weight:700;line-height:1.08;margin:0;text-wrap:balance}
+h1{font-size:clamp(36px,4.4vw,52px);max-width:19ch}h2{font-size:clamp(30px,3.2vw,42px);max-width:26ch}h3{font-size:22px}
+p{margin:0;max-width:66ch}a{color:inherit;text-underline-offset:4px}
+code,pre{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:.9em}code{overflow-wrap:anywhere}
+.band{padding:clamp(48px,6vw,88px) max(5vw,16px)}.in{max-width:1240px;margin:auto;display:grid;gap:30px}
+.up{background:var(--up)}
+button,input{font:600 16px/1.2 "IBM Plex Sans","Segoe UI",sans-serif;min-height:44px;border-radius:2px;color:inherit}
+button{cursor:pointer;background:none;border:1px solid currentColor;padding:9px 14px}
+:focus-visible{outline:3px solid var(--red);outline-offset:3px}
+button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:#14191a}
+nav{max-width:1240px;margin:auto;display:flex;flex-wrap:wrap;gap:0 26px;align-items:center;padding-block:14px 30px}
+nav a{padding:10px 0;text-decoration:none;font-weight:500}nav a:hover{text-decoration:underline}
+.name{font-size:28px!important;margin-right:auto;display:flex;gap:11px;align-items:center}.name svg{width:28px;height:32px}
+header.band{padding-top:0}
+.top{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:20px clamp(24px,5vw,72px);align-items:end}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+#panel{border:1px solid var(--line);background:var(--up)}
+.lane{display:grid;grid-template-columns:190px minmax(0,1fr) 270px;border-bottom:1px solid var(--line);align-items:stretch}
+.lane>*{padding:12px 16px}.lane .t{padding:0;border-inline:1px solid var(--line)}
+.lane svg{display:block;width:100%;height:92px}
+.lane button{border:0;padding:4px 0;min-height:44px;text-align:left;display:flex;gap:10px;align-items:center;background:none;color:var(--ink)}
+.lane button i{width:18px;height:18px;border:2px solid var(--ink);flex:none}.lane button[aria-pressed=true] i{background:var(--ink);box-shadow:inset 0 0 0 3px var(--up)}
+.lane p{font-size:15px;line-height:1.4;align-self:center;color:var(--soft)}.lane.hit p{color:var(--ink)}
+.lane small{font-size:13px;color:var(--soft);display:block}.off svg,.off p{opacity:.22}
+.trace{fill:none;stroke:#b3bfbd;stroke-width:2;vector-effect:non-scaling-stroke}.hit .trace{stroke:var(--ink)}
+.win{fill:none}.hit .win{fill:var(--fill);opacity:.62}
+#verdict{padding:18px 16px;display:grid;grid-template-columns:174px minmax(0,1fr);gap:4px 16px;min-height:104px;align-items:start}
+#verdict b{font:700 22px/1.2 "IBM Plex Sans Condensed","Arial Narrow",sans-serif}#verdict.alert{background:var(--fill);color:#fff}
+.note{font-size:14px;color:var(--soft)}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(22px,3.4vw,52px)}.cols>div{display:grid;gap:12px;align-content:start}
+.cols p+p,.cols div>p:last-child{color:var(--soft)}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:14px 18px 14px 0;border-bottom:1px solid var(--line);vertical-align:top}th{font-weight:600}thead th{color:var(--soft);font-size:15px}
+td b.r{color:var(--red)}
+.paper{background:#e6eae5;color:#14191a;color-scheme:light;--line:#8b9794;--soft:#46514f;--ink:#14191a;--red:#a81d14}
+.paper button[aria-pressed=true]{color:#fff}
+#q{flex:1 1 240px;background:#fff;border:1px solid #14191a;padding:8px 13px;font-weight:500}
+#rules{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));column-gap:48px}
+#rules li{display:grid;grid-template-columns:86px minmax(0,1fr);gap:12px;padding:11px 0;border-top:1px solid var(--line)}
+#rules code{font-weight:600;padding-top:2px}#rules small{font-size:14px;color:var(--soft)}#rules .critical{color:var(--red);font-weight:600}
+.split{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:clamp(24px,4vw,64px);align-items:start}.split>div{display:grid;gap:18px}
+.cmd{border:1px solid var(--line);background:var(--up);display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;padding:8px 8px 0 18px}.cmd p{font-weight:600}
+pre{grid-column:1/-1;margin:0;padding:8px 10px 16px 0;overflow-x:auto;line-height:1.7}
+ol{margin:0;padding:0;list-style:none}ol li{padding:16px 0;border-top:1px solid var(--line);display:grid;gap:4px}ol li span{color:var(--soft)}
+footer .in{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:end}
+@media(max-width:900px){.top,.cols,.split,footer .in{grid-template-columns:minmax(0,1fr)}.lane{grid-template-columns:minmax(0,1fr)}.lane>*{padding:6px 14px}.lane .t{border:0;order:3}.lane svg{height:62px}#rules{grid-template-columns:minmax(0,1fr)}#verdict{grid-template-columns:minmax(0,1fr);min-height:150px;padding-inline:14px}}
+@media(max-width:600px){nav .name{flex-basis:100%}nav{gap:0 18px}.stack thead{display:none}.stack tr{display:grid;padding-block:12px;border-bottom:1px solid var(--line)}.stack td,.stack th{border:0;padding:2px 0}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<header class="band" id="top">
+<nav aria-label="Main"><a class="name" href="#top"><svg viewBox="0 0 28 32" aria-hidden="true"><path d="M14 1 27 6v10c0 8-6 12-13 15C7 28 1 24 1 16V6z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6 11h16M6 16h16M6 21h16" stroke="currentColor" stroke-width="2"/><path d="M12 8h5v16h-5z" fill="#d42a20"/></svg>GPUWarden</a><a href="#checks">Checks</a><a href="#threats">Threats</a><a href="#evidence">Lab results</a><a href="#catalogue">Rules</a><a href="roadmap.html">Roadmap</a><a href="#start">Get started</a><a href="https://github.com/gustcol/gpuwarden">GitHub</a></nav>
+<div class="in">
+<div class="top"><h1>Isolation checks and attack detection for shared GPU clusters</h1>
+<p>GPUWarden finds weak settings between tenants, then tests whether they leak. Its newest command links scheduler, GPU, network and host records, because one source alone often looks normal during an attack.</p></div>
+<div class="row" id="cases" role="group" aria-label="Choose a scenario"></div>
+<div id="panel"><div id="lanes"></div><div id="verdict" aria-live="polite"><b></b><p></p></div></div>
+<p class="note">Illustration of one hour on one node, not recorded data. Switch a layer off to see what is lost without it.</p>
+</div></header>
+<main>
+<section class="band up" id="checks"><div class="in"><h2>Three ways to test the boundary between tenants</h2>
+<div class="cols">
+<div><h3>Read the configuration</h3><p><code>gpuwarden scan</code> checks Kubernetes, OpenShift and Slurm for privileged pods, open network policies, weak admission webhooks and GPUs shared between tenants.</p><p>It is read only. Results come as text, versioned JSON or one offline HTML page.</p></div>
+<div><h3>Try to cross the boundary</h3><p><code>gpuwarden verify</code> acts as one tenant and checks what it can reach of another: GPU memory, shared memory, files, the network or a GPU it never asked for.</p><p>Each probe must first catch a leak made on purpose. If it can't, the result is inconclusive, never a pass.</p></div>
+<div><h3>Compare the records</h3><p><code>gpuwarden agent</code> records which pod uses each GPU, and <code>gpuwarden anomaly</code> flags use that nobody requested.</p><p><code>gpuwarden correlate</code> links all four layers. So far it has only run on synthetic records.</p></div>
+</div></div></section>
+<section class="band" id="threats"><div class="in"><h2>Seven attack scenarios, and where each should leave a trace</h2>
+<table class="stack"><thead><tr><th>Scenario</th><th>What gives it away</th><th>In GPUWarden</th></tr></thead><tbody id="map"></tbody></table>
+<p class="note">These are predictions to be tested in a lab, not measured detection results.</p></div></section>
+<section class="band up" id="evidence"><div class="in"><h2>What has been proven so far, and what has not</h2>
+<table class="stack"><thead><tr><th>Probe</th><th>Evidence</th><th>Result</th></tr></thead><tbody id="results"></tbody></table>
+<p>The Kubernetes and OpenShift rules have run live on lab clusters without GPUs, so the GPU rules still need a GPU cluster. The Slurm rules have only read saved command output. Nothing has been validated in production.</p></div></section>
+<section class="band paper" id="catalogue"><div class="in"><h2><span id="total"></span> configuration rules, each tested against a setup that breaks it</h2>
+<div class="row" id="filters" role="group" aria-label="Filter rules"></div><div class="row"><input id="q" type="search" placeholder="Search rules, such as webhook or MIG" aria-label="Search rules"></div>
+<p id="count" aria-live="polite"></p><ul id="rules"></ul></div></section>
+<section class="band" id="research"><div class="in split"><div><h2>The research questions behind the next stage</h2><p>If one layer works as well as four, operators can run something simpler and cheaper. That would be a useful answer too.</p></div>
+<ol><li><b>Which attacks leave traces, and in which layers?</b><span>Each scenario gets its expected signals written down before any data is collected.</span></li>
+<li><b>Does linking the layers beat the best single one?</b><span>Both are compared at the same false-alarm budget.</span></li>
+<li><b>Does detection hold when things change?</b><span>Tests cover new workloads, slow or disguised attacks, and false or missing telemetry.</span></li>
+<li><b>Can operators respond without stopping a good training job?</b><span>A person approves any action that disrupts work.</span></li></ol></div></section>
+<section class="band up" id="start"><div class="in split">
+<div><h2>Try it without a cluster</h2><p>You need Go and <code>make</code>. The <a href="https://github.com/gustcol/gpuwarden">repository</a> includes good and bad examples, so the first scan works on a laptop.</p><p>A scan exits with 0 when it is clean, 1 when it finds something high or critical, 2 when it can't run and 3 when it is incomplete.</p><p>Run <code>verify</code> only on a cluster you operate or have written permission to test. Its broken setups create privileged pods.</p></div>
+<div id="cmds"></div></div></section>
+</main>
+<footer class="band" style="padding-block:44px"><div class="in"><div><p class="name">GPUWarden</p><p>Early development, version 0.0.2-dev. Apache 2.0. Copyright 2026 Brainiacs B.V.</p></div><p>Source code: <a href="https://github.com/gustcol/gpuwarden">github.com/gustcol/gpuwarden</a></p></div></footer>
+<script>
+{
+const RULES=/*rules*/[["GPW-001","critical","both","Pod shares the host IPC namespace"],["GPW-002","high","both","Pod shares the host PID namespace"],["GPW-003","high","both","Pod uses the host network"],["GPW-004","critical","both","Privileged container"],["GPW-005","high","both","Container adds SYS_ADMIN, ALL or another powerful capability"],["GPW-006","medium","both","Host path volume"],["GPW-007","critical","both","Host shared memory mounted into the pod"],["GPW-008","critical","both","GPU device or driver path mounted directly"],["GPW-009","high","both","NVIDIA_VISIBLE_DEVICES set without a GPU request"],["GPW-010","high","both","Tenant namespace without NetworkPolicy"],["GPW-011","medium","both","Tenant namespace without ResourceQuota"],["GPW-012","medium","both","Container can run as root"],["GPW-013","medium","both","Container allows privilege escalation"],["GPW-014","medium","both","Container uses a hostPort"],["GPW-015","high","both","Container sets procMount Unmasked"],["GPW-016","high","both","Seccomp profile is Unconfined"],["GPW-017","low","both","Service account token mounted into a tenant pod"],["GPW-018","critical","both","Container runtime socket mounted from the host"],["GPW-019","medium","both","GPU requested without a limit"],["GPW-020","high","both","Container overrides shared GPU environment settings"],["GPW-021","critical","both","Admin role bound to a group that every user belongs to"],["GPW-022","medium","kubernetes","Namespace without Pod Security Admission enforce label"],["GPW-023","high","both","Namespace enforces the privileged Pod Security level"],["GPW-024","low","both","Namespace enforces only the baseline Pod Security level"],["GPW-025","critical","openshift","SCC with host or privileged access is usable by tenants"],["GPW-026","high","openshift","SCC grants permissive settings to a broad group"],["GPW-027","high","openshift","SCC allowing any UID is usable by tenants"],["GPW-028","high","openshift","Built-in SCC was loosened (restricted, nonroot, hostnetwork)"],["GPW-029","high","openshift","Tenant is granted use of a permissive SCC"],["GPW-030","high","both","Validating webhook on pods fails open"],["GPW-031","medium","both","Mutating webhook on pods fails open"],["GPW-032","high","both","Validating webhook on pods can be skipped by pod labels or match conditions"],["GPW-033","medium","both","Validating webhook on pods skips namespaces by label"],["GPW-034","critical","both","Admission webhook is served from a tenant namespace"],["GPW-035","high","both","GPUs are time-sliced between tenants"],["GPW-036","medium","both","GPUs are shared between tenants with MPS"],["GPW-037","medium","both","Shared GPUs are advertised as nvidia.com/gpu"],["GPW-038","medium","both","GPU node runs pods of several tenants"],["GPW-039","high","both","Validating webhook on pods does not cover a tenant namespace"],["GPW-040","medium","both","Admission webhook calls an IP address"],["GPW-041","low","both","Mutating webhook on pods can be skipped by pod labels or match conditions"],["GPW-042","high","both","Binding gives a tenant service account power over the cluster or another namespace"],["GPW-043","high","both","Tenant namespace has NetworkPolicies but no default-deny ingress, or one that allows all"],["GPW-044","medium","both","Tenant namespace has NetworkPolicies but no default-deny egress"],["GPW-045","high","both","Tenant namespace runs GPU workloads without a ResourceQuota on that GPU resource"],["GPW-046","high","both","GPU container toolkit accepts NVIDIA_VISIBLE_DEVICES from unprivileged pods"],["GPW-047","high","both","Workload uses the NVIDIA runtime class without requesting a GPU"],["GPW-052","high","both","GPU workload outside the Kueue or Volcano queue and without a GPU quota"],["GPW-048","high","both","Node shares each GPU between pods of several tenants"],["GPW-049","medium","both","MIG configuration of a node is not applied while tenant GPU pods run on it"],["GPW-050","high","both","Tenant namespace uses GPUs through DRA without a DRA quota"],["GPW-051","critical","both","Tenant namespace can use DRA adminAccess"],["GPW-053","high","both","RayCluster runs without token authentication"],["GPW-054","high","both","Tenant identity can write DRA driver status, ResourceSlices or DeviceClasses"],["GPW-055","high","both","Every user can create or change batch workloads cluster wide"],["GPW-056","high","both","GPU stack runs a version with a known isolation flaw"],["GPW-057","high","both","Tenant pod can reach MIG capabilities"],["GPW-100","critical","slurm","GPU devices are not constrained by cgroups"],["GPW-101","medium","slurm","Process tracking does not use cgroups"],["GPW-102","high","slurm","TaskPlugin does not include task/cgroup"],["GPW-103","high","slurm","GPU partition does not keep users apart on a node"],["GPW-104","medium","slurm","Memory is not a consumable resource on GPU partitions"],["GPW-105","low","slurm","No Epilog on a cluster with GPU partitions"],["GPW-106","medium","slurm","Accounting limits are not enforced"],["GPW-107","medium","slurm","Jobs share the node's /tmp and /dev/shm"],["GPW-108","medium","slurm","PrologFlags does not include Contain"],["GPW-109","medium","slurm","PrivateData does not hide jobs, usage and users"],["GPW-110","high","slurm","GPU nodes expose shard or mps GRES (GPU shared between jobs)"],["GPW-111","medium","slurm","cgroup.conf does not constrain cores or memory"],["GPW-112","medium","slurm","GPU partition is open to every account and shared between users"],["GPW-113","high","slurm","Slurm version has known security flaws"]]/*end rules*/;
+const $=i=>document.getElementById(i),esc=s=>s.replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);
+const L=[['s','Scheduler','Jobs and allocations'],['g','GPU','Use, memory, power'],['n','Network','Flows between endpoints'],['h','Host','Processes and files']];
+// k: kind of trace per layer, e: evidence text, need: layers the conclusion depends on
+const S=[
+{n:'GPU used outside a job',k:'flat busy quiet step',need:'sg',e:{s:'No job is allocated to this GPU',g:'The GPU is busy for 25 minutes',h:'A process holds the GPU but belongs to no job'},v:'The GPU is working, and the scheduler gave it to nobody.'},
+{n:'Hidden mining',k:'job steady beat step',need:'gn',e:{g:'Steady load, unlike the training before it',n:'Small, regular traffic to an outside address',h:'A process the job did not start with'},v:'Steady compute and a regular outside connection, inside a job that says it is training.'},
+{n:'Data theft',k:'job train surge step',need:'sn',e:{n:'A large outbound transfer to a new address',h:'Unusual file reads just before it'},v:'The job looks normal, but it sends far more data out than its work explains.'},
+{n:'Contact between tenants',k:'two train surge step',need:'sn',e:{s:'Two jobs, owned by different tenants',n:'Traffic flows directly between them',h:'New connections opened'},v:'Two jobs that have nothing to do with each other are talking.'},
+{n:'Silenced monitoring',k:'job gap train gap',need:'sn',e:{g:'GPU readings stop',n:'The node is still sending training traffic',h:'The agent stopped reporting'},v:'The job and its traffic continue while the host reports nothing. The silence is the signal.'},
+{n:'Normal training',k:'job train train quiet',need:'',e:{},v:'High GPU and network use is expected here. Nothing contradicts the job record.'}];
+const calm={s:'One job, allocated as expected',g:'Rises and falls with each training step',n:'Follows the training steps',h:'Known processes only'};
+const wave=(k)=>{let d='',pen=false;for(let x=0;x<=600;x+=3){const w=x>=250&&x<500,r=Math.sin(x*12.9898)*.5+Math.sin(x*4.1)*.5;let y;
+if(k==='flat')y=76;else if(k==='job')y=x<30?76:26;else if(k==='two')y=x<30?76:x<250?48:x<500?20:48;
+else if(k==='busy')y=w?26+r*4:77+r;else if(k==='train')y=34+(x%60<44?0:26)+r*4;else if(k==='steady')y=w?30+r:34+(x%60<44?0:26)+r*4;
+else if(k==='quiet')y=72+r*3;else if(k==='beat')y=w&&x%42<6?48:74+r*2;else if(k==='surge')y=w?20+r*5:70+r*4;
+else if(k==='step')y=(w?38:68)+r*3;else if(k==='gap'){if(w){pen=false;continue}y=42+(x%60<44?0:20)+r*4}
+d+=(pen?'L':'M')+x+' '+y.toFixed(1);pen=true}return d};
+let c=0;const on={s:true,g:true,n:true,h:true};
+$('cases').innerHTML=S.map((x,i)=>`<button id="s-${i}" data-i="${i}">${x.n}</button>`).join('');
+$('lanes').innerHTML=L.map(([k,n,t])=>`<div class="lane" id="l-${k}"><div><button id="b-${k}" data-k="${k}"><i></i>${n}</button><small>${t}</small></div><div class="t"><svg viewBox="0 0 600 92" preserveAspectRatio="none" aria-hidden="true"><rect class="win" x="250" width="250" height="92"/><path class="trace"/></svg></div><p></p></div>`).join('');
+const draw=()=>{const x=S[c],kinds=x.k.split(' ');document.querySelectorAll('#cases button').forEach((b,i)=>b.setAttribute('aria-pressed',i===c));
+L.forEach(([k],i)=>{const el=$('l-'+k),hit=x.e[k];el.className='lane'+(hit&&on[k]?' hit':'')+(on[k]?'':' off');el.querySelector('.trace').setAttribute('d',wave(kinds[i]));el.querySelector('p').textContent=on[k]?(hit||calm[k]):'Not collected';$('b-'+k).setAttribute('aria-pressed',on[k])});
+const miss=L.filter(([k])=>x.need.includes(k)&&!on[k]).map(l=>l[1].toLowerCase().replace('gpu','GPU')),none=!L.some(([k])=>on[k]);
+const v=$('verdict'),all=L.every(([k])=>on[k]);let t,m;
+if(none){t='Not evaluated';m='No records, so nothing can be concluded.'}
+else if(miss.length){t='Not evaluated';m=`The ${miss.join(' and ')} records are missing, and this conclusion depends on them. That is not the same as clean.`}
+else if(!x.need){t=all?'No finding':'Incomplete';m=all?x.v:'Nothing stands out in the remaining layers, but part of the evidence is missing.'}
+else{t='Alert';m=x.v}
+v.className=t==='Alert'?'alert':'';v.innerHTML=`<b>${t}</b><p>${m}</p>`};
+$('cases').onclick=e=>{const b=e.target.closest('button');if(b){c=+b.dataset.i;draw()}};
+$('lanes').onclick=e=>{const b=e.target.closest('button');if(b){on[b.dataset.k]=!on[b.dataset.k];draw()}};draw();
+const M=[['Stolen account','Jobs at an unusual time or size, from a new login source','Planned'],['Hidden mining','Steady compute with a small, regular outside connection','First version, synthetic data only'],['GPU used outside a job','GPU activity with no matching allocation','First version, synthetic data only'],['Large data theft','High outbound volume or a new destination','First version, synthetic data only'],['Contact between tenants','Traffic between jobs that belong to different tenants','First version, synthetic data only'],['Misuse of the RDMA network','Error counters, or RDMA resources tied to no job','Needs RDMA hardware'],['Monitoring switched off or falsified','Host reports that contradict the scheduler or the network','First version, synthetic data only']];
+$('map').innerHTML=M.map(r=>`<tr><th scope="row">${r[0]}</th><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('');
+const P=[['B1 GPU memory','Ran on an RTX A6000 in Docker. Not yet run inside a cluster.','Pass in Docker'],['B2 Shared memory','Ran on k3s and OKD 4.20.','Pass'],['B3 Scratch files','Ran on k3s and OKD 4.20.','Pass'],['B4 Network','Ran on k3s and OKD 4.20.','Pass'],['B5 Unrequested GPU','Ran on k3s, which has no GPU to test against.','<b class="r">Inconclusive</b>']];
+$('results').innerHTML=P.map(r=>`<tr><th scope="row">${r[0]}</th><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('');
+const F=[['All',()=>true],['Critical',r=>r[1]==='critical'],['High',r=>r[1]==='high'],['OpenShift only',r=>r[2]==='openshift'],['Slurm',r=>r[2]==='slurm']];
+let f=1;const where={both:'Kubernetes and OpenShift',kubernetes:'Kubernetes',openshift:'OpenShift',slurm:'Slurm'};
+$('total').textContent=RULES.length;
+$('filters').innerHTML=F.map(([n,t],i)=>`<button id="f-${i}" data-i="${i}">${n} ${RULES.filter(t).length}</button>`).join('');
+const list=()=>{const q=$('q').value.trim().toLowerCase(),a=RULES.filter(r=>F[f][1](r)&&r.join(' ').toLowerCase().includes(q));
+document.querySelectorAll('#filters button').forEach((b,i)=>b.setAttribute('aria-pressed',i===f));
+$('count').textContent=a.length?`Showing ${a.length} of ${RULES.length}`:'No rule matches. Try a shorter word or choose All.';
+$('rules').innerHTML=a.map(r=>`<li><code>${esc(r[0])}</code><div>${esc(r[3])}<br><small><span class="${esc(r[1])}">${esc(r[1][0].toUpperCase()+r[1].slice(1))}</span>, ${where[r[2]]}</small></div></li>`).join('')};
+$('filters').onclick=e=>{const b=e.target.closest('button');if(b){f=+b.dataset.i;list()}};
+$('q').oninput=()=>{if($('q').value)f=0;list()};list();
+const C=[['Build it and scan the bad example','git clone https://github.com/gustcol/gpuwarden\ncd gpuwarden\nmake build\nbin/gpuwarden scan --dir test/fixtures/bad --html report.html'],['Scan a live cluster, read only','bin/gpuwarden scan --live --kubeconfig ~/.kube/lab.yaml --context lab'],['Run the probes in a lab','bin/gpuwarden verify b2 b3 b4 --context lab'],['Check saved Slurm output','bin/gpuwarden scan --slurm-dir test/fixtures/slurm/bad']/*CMD*/];
+$('cmds').innerHTML=C.map(([t,x],i)=>`<div class="cmd"><p>${t}</p><button id="c-${i}" data-i="${i}" aria-label="Copy: ${t}">Copy</button><pre tabindex="0">${esc(x)}</pre></div>`).join('');
+$('cmds').onclick=async e=>{const b=e.target.closest('button');if(!b)return;try{await navigator.clipboard.writeText(C[b.dataset.i][1]);b.textContent='Copied'}catch{b.textContent='Select text'}setTimeout(()=>b.textContent='Copy',1600)};
+}
+</script>
+</body>
+</html>

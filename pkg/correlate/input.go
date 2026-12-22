@@ -1,0 +1,1014 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package correlate
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/gustcol/gpuwarden/pkg/telemetry"
+)
+
+// Limits on input. Every file is untrusted.
+const (
+	MaxFileBytes  = 1 << 30 // largest file read
+	maxLineBytes  = 4 << 20 // longest telemetry or flow line, as in telemetry.ReadAll
+	maxSacctLine  = 64 << 10
+	maxRecords    = 20_000_000 // records per layer file
+	maxNameBytes  = 1024       // longest name taken from a record
+	maxPathBytes  = 4096       // longest comm, exe or device path kept (PATH_MAX); longer ones are cut
+	maxJobNodes   = 10_000     // nodes one sacct NodeList may expand to
+	maxTotalNodes = 1_000_000  // node entries of all jobs of one sacct file
+	maxFlowBytes  = 1 << 50    // largest byte counter in a flow record
+	maxFlowSecond = 86400      // longest flow record, seconds
+)
+
+// truncMark ends a value that was cut to maxPathBytes.
+const truncMark = "...[truncated]"
+
+// FlowSchemaVersion is the schemaVersion of a flow record.
+const FlowSchemaVersion = "1"
+
+// Ref points at a source record: a file and a line in it.
+type Ref struct {
+	Src  int // index into Dataset.Sources
+	Line int
+}
+
+// TRec is a telemetry record with where it came from.
+type TRec struct {
+	telemetry.Record
+	Ref Ref
+}
+
+// Flow is one network flow record (docs/flows-schema.md). It says that the
+// source, a pod or a node, exchanged bytes with a peer during an interval.
+type Flow struct {
+	SchemaVersion   string    `json:"schemaVersion"`
+	Type            string    `json:"type"` // "flow"
+	Time            time.Time `json:"time"` // start of the interval
+	DurationSeconds float64   `json:"durationSeconds,omitempty"`
+	Node            string    `json:"node"`
+	Namespace       string    `json:"namespace,omitempty"`
+	Pod             string    `json:"pod,omitempty"`
+	Peer            string    `json:"peer,omitempty"` // address or name of the other end
+	PeerPort        int       `json:"peerPort,omitempty"`
+	PeerScope       string    `json:"peerScope"` // "cluster" or "external"
+	PeerNode        string    `json:"peerNode,omitempty"`
+	PeerNamespace   string    `json:"peerNamespace,omitempty"`
+	PeerPod         string    `json:"peerPod,omitempty"`
+	Protocol        string    `json:"protocol,omitempty"`
+	BytesOut        int64     `json:"bytesOut"` // from the source to the peer
+	BytesIn         int64     `json:"bytesIn"`
+
+	Ref Ref `json:"-"`
+}
+
+// Peer scopes.
+const (
+	ScopeCluster  = "cluster"
+	ScopeExternal = "external"
+)
+
+// Job is an allocation the scheduler layer knows: a Slurm job from sacct or a
+// pod from the telemetry inventory.
+type Job struct {
+	Kind   string // "slurm" or "pod"
+	ID     string // sacct JobID, or namespace/pod
+	Name   string
+	User   string
+	Tenant string // Slurm account (the user if there is none), or the namespace
+	Nodes  []string
+	GPUs   int       // GPUs allocated; -1 when sacct did not say
+	Start  time.Time // first moment the job holds its nodes
+	End    time.Time // zero while the job is still running
+	State  string
+	Ref    Ref
+	// Conflict is set when the sacct output holds rows for this JobID that
+	// contradict each other. Such a job proves nothing either way.
+	Conflict bool
+
+	// pods only
+	Namespace, Pod   string
+	UID              string
+	UnresolvedClaims int
+	OwnerKind        string
+}
+
+// Dataset is everything that was read. Build it with NewDataset and the Add
+// and Load methods.
+type Dataset struct {
+	Sources   []string // file labels used in references
+	Telemetry []TRec
+	Jobs      []Job // from sacct only; pods are derived from Telemetry
+	Flows     []Flow
+
+	sacctRead    bool   // a sacct file was read, even if it held no job
+	sacctSkipped int    // sacct rows that could not be read and were left out
+	sacctName    bool   // a sacct file has a JobName column
+	mergedJobs   []*Job // Jobs after mergeJobs, made on first use
+	mergedFrom   int    // len(Jobs) when mergedJobs was made
+	conflicts    int    // job ids whose rows contradict each other
+	skippedAt    []string
+	truncated    int // gpu_process records with a comm, exe or device path that was cut
+	problems     map[Layer]string
+	given        map[string]bool // "telemetry", "sacct", "flows": an input was given
+	removed      map[Layer]bool
+}
+
+// NewDataset returns an empty dataset.
+func NewDataset() *Dataset {
+	return &Dataset{problems: map[Layer]string{}, given: map[string]bool{}, removed: map[Layer]bool{}}
+}
+
+// source registers a file label and returns its index. Only the base name is
+// kept, with control characters replaced.
+func (d *Dataset) source(path string) int {
+	d.Sources = append(d.Sources, SafeText(filepath.Base(path)))
+	return len(d.Sources) - 1
+}
+
+// RefString renders a reference as "file:line".
+func (d *Dataset) RefString(r Ref) string {
+	if r.Src < 0 || r.Src >= len(d.Sources) {
+		return "?"
+	}
+	return d.Sources[r.Src] + ":" + strconv.Itoa(r.Line)
+}
+
+// SafeText replaces control characters, so a name taken from input cannot
+// forge lines, send escape sequences to a terminal or reorder the text.
+func SafeText(s string) string {
+	if !utf8.ValidString(s) {
+		s = strings.ToValidUTF8(s, "?")
+	}
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r < 0x20, r == 0x7f, r >= 0x80 && r < 0xa0, r == 0x2028, r == 0x2029:
+			return '?'
+		case r == 0x061c, r == 0x200e, r == 0x200f, r >= 0x202a && r <= 0x202e, r >= 0x2066 && r <= 0x2069:
+			return '?' // bidirectional controls can reorder what a terminal shows
+		}
+		return r
+	}, s)
+}
+
+func (d *Dataset) fail(what string, layers []Layer, err error) {
+	for _, l := range layers {
+		if d.problems[l] == "" {
+			d.problems[l] = what + ": " + err.Error()
+		}
+	}
+}
+
+func openLimited(path string) (io.ReadCloser, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, errors.New(pathErr(err))
+	}
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, errors.New(pathErr(err))
+	}
+	if st.IsDir() {
+		f.Close()
+		return nil, errors.New("is a directory")
+	}
+	if st.Size() > MaxFileBytes {
+		f.Close()
+		return nil, fmt.Errorf("file is larger than %d MiB and was not read", MaxFileBytes>>20)
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{io.LimitReader(f, MaxFileBytes+1), f}, nil
+}
+
+// pathErr drops the path from an os error: the caller names the file.
+func pathErr(err error) string {
+	var pe *os.PathError
+	if errors.As(err, &pe) {
+		return pe.Err.Error()
+	}
+	return err.Error()
+}
+
+// LoadTelemetry reads an agent telemetry file. A file that cannot be read
+// returns the error and marks the scheduler, gpu and host layers: unreadable
+// when nothing else was loaded for them, degraded otherwise. Either way the
+// report is incomplete.
+func (d *Dataset) LoadTelemetry(path string) error {
+	d.given["telemetry"] = true
+	layers := []Layer{Scheduler, GPU, Host}
+	f, err := openLimited(path)
+	if err != nil {
+		d.fail(SafeText(filepath.Base(path)), layers, err)
+		return fmt.Errorf("%s: %w", SafeText(path), err)
+	}
+	defer f.Close()
+	src := d.source(path)
+	recs, cut, err := readTelemetry(f, src)
+	if err != nil {
+		d.fail(d.Sources[src], layers, err)
+		return fmt.Errorf("%s: %w", SafeText(path), err)
+	}
+	d.Telemetry = append(d.Telemetry, recs...)
+	d.truncated += cut
+	return nil
+}
+
+// LoadSacct reads saved sacct output. Times without a zone are read in loc.
+func (d *Dataset) LoadSacct(path string, loc *time.Location) error {
+	d.given["sacct"] = true
+	f, err := openLimited(path)
+	if err != nil {
+		d.fail(SafeText(filepath.Base(path)), []Layer{Scheduler}, err)
+		return fmt.Errorf("%s: %w", SafeText(path), err)
+	}
+	defer f.Close()
+	src := d.source(path)
+	jobs, skipped, named, err := readSacct(f, src, loc)
+	if err != nil {
+		d.fail(d.Sources[src], []Layer{Scheduler}, err)
+		return fmt.Errorf("%s: %w", SafeText(path), err)
+	}
+	d.addJobs(src, jobs, skipped, named)
+	return nil
+}
+
+func (d *Dataset) addJobs(src int, jobs []Job, skipped []int, named bool) {
+	d.Jobs = append(d.Jobs, jobs...)
+	d.sacctRead = true
+	d.sacctName = d.sacctName || named
+	d.sacctSkipped += len(skipped)
+	for _, line := range skipped {
+		if len(d.skippedAt) < 5 {
+			d.skippedAt = append(d.skippedAt, d.RefString(Ref{src, line}))
+		}
+	}
+}
+
+// LoadFlows reads a flow file.
+func (d *Dataset) LoadFlows(path string) error {
+	d.given["flows"] = true
+	f, err := openLimited(path)
+	if err != nil {
+		d.fail(SafeText(filepath.Base(path)), []Layer{Network}, err)
+		return fmt.Errorf("%s: %w", SafeText(path), err)
+	}
+	defer f.Close()
+	src := d.source(path)
+	flows, err := ReadFlows(f, src)
+	if err != nil {
+		d.fail(d.Sources[src], []Layer{Network}, err)
+		return fmt.Errorf("%s: %w", SafeText(path), err)
+	}
+	d.Flows = append(d.Flows, flows...)
+	return nil
+}
+
+// AddTelemetry adds records that are already in memory (tests and the
+// synthetic scenarios). Line numbers count from 1 in the order given.
+func (d *Dataset) AddTelemetry(label string, recs []telemetry.Record) {
+	d.given["telemetry"] = true
+	src := d.source(label)
+	for i, r := range recs {
+		d.Telemetry = append(d.Telemetry, TRec{Record: r, Ref: Ref{src, i + 1}})
+	}
+}
+
+// AddFlows adds flows that are already in memory.
+func (d *Dataset) AddFlows(label string, flows []Flow) {
+	d.given["flows"] = true
+	src := d.source(label)
+	for i, f := range flows {
+		f.Ref = Ref{src, i + 1}
+		d.Flows = append(d.Flows, f)
+	}
+}
+
+// AddSacct parses sacct text that is already in memory.
+func (d *Dataset) AddSacct(label, text string, loc *time.Location) error {
+	d.given["sacct"] = true
+	src := d.source(label)
+	jobs, skipped, named, err := readSacct(strings.NewReader(text), src, loc)
+	if err != nil {
+		d.fail(d.Sources[src], []Layer{Scheduler}, err)
+		return err
+	}
+	d.addJobs(src, jobs, skipped, named)
+	return nil
+}
+
+// Without returns a copy of the dataset with one layer taken out, as if it
+// had never been collected. The evaluation uses it for the ablation.
+func (d *Dataset) Without(l Layer) *Dataset {
+	c := &Dataset{
+		Sources: d.Sources, sacctRead: d.sacctRead, sacctSkipped: d.sacctSkipped, sacctName: d.sacctName, skippedAt: d.skippedAt, truncated: d.truncated,
+		problems: map[Layer]string{}, given: d.given, removed: map[Layer]bool{l: true},
+	}
+	for k, v := range d.problems {
+		c.problems[k] = v
+	}
+	for k := range d.removed {
+		c.removed[k] = true
+	}
+	drop := map[string]bool{}
+	switch l {
+	case Scheduler:
+		drop[telemetry.TypePod] = true
+		c.sacctRead, c.sacctSkipped, c.sacctName, c.skippedAt = false, 0, false, nil
+	case GPU:
+		drop[telemetry.TypeGPUUsage] = true
+	case Host:
+		drop[telemetry.TypeGPUProcess] = true
+	}
+	if l != Scheduler {
+		c.Jobs = d.Jobs
+	}
+	if l != Network {
+		c.Flows = d.Flows
+	}
+	for _, r := range d.Telemetry {
+		if !drop[r.Type] {
+			c.Telemetry = append(c.Telemetry, r)
+		}
+	}
+	return c
+}
+
+// Status says what was read for a layer.
+func (d *Dataset) Status(l Layer) LayerStatus {
+	st := LayerStatus{Layer: l}
+	count := func(typ string) int {
+		n := 0
+		for _, r := range d.Telemetry {
+			if r.Type == typ {
+				n++
+			}
+		}
+		return n
+	}
+	var input []string
+	switch l {
+	case Scheduler:
+		st.Records = count(telemetry.TypePod) + len(d.Jobs)
+		input = []string{"telemetry", "sacct"}
+	case GPU:
+		st.Records = count(telemetry.TypeGPUUsage)
+		input = []string{"telemetry"}
+	case Host:
+		st.Records = count(telemetry.TypeGPUProcess)
+		input = []string{"telemetry"}
+	case Network:
+		st.Records = len(d.Flows)
+		input = []string{"flows"}
+	}
+	given := false
+	for _, in := range input {
+		if d.given[in] {
+			given = true
+			st.Sources = append(st.Sources, in)
+		}
+	}
+	switch {
+	case d.removed[l]:
+		st.Status, st.Records, st.Reason = LayerAbsent, 0, "layer left out"
+	case !given:
+		st.Status, st.Reason = LayerAbsent, "no input was given for this layer"
+	case d.problems[l] != "" && st.Records == 0:
+		st.Status, st.Reason = LayerUnreadable, d.problems[l]
+	case d.problems[l] != "":
+		// Something was read for the layer, but not everything that was given.
+		st.Status, st.Reason = LayerDegraded, "an input was not readable: "+d.problems[l]
+	case st.Records == 0:
+		st.Status = LayerEmpty
+		switch l {
+		case Host:
+			st.Reason = "the telemetry holds no gpu_process record (the agent ran without --host-pid, or no process held a GPU)"
+		case GPU:
+			st.Reason = "the telemetry holds no gpu_usage record (the agent ran without --dcgm-url, or no pod used a GPU)"
+		case Scheduler:
+			st.Reason = "no pod record and no sacct job was read"
+		default:
+			st.Reason = "the file holds no flow record"
+		}
+	default:
+		st.Status = LayerPresent
+	}
+	if st.Status == LayerPresent || st.Status == LayerDegraded {
+		// Each of these leaves the layer usable and the report incomplete.
+		degrade := func(note string) {
+			if st.Status == LayerPresent {
+				st.Status, st.Reason = LayerDegraded, note
+			} else {
+				st.Reason += "; " + note
+			}
+		}
+		if l == Scheduler && d.sacctSkipped > 0 {
+			note := fmt.Sprintf("%d row(s) of the sacct output could not be read and were left out (%s), so a job may be missing", d.sacctSkipped, strings.Join(d.skippedAt, ", "))
+			degrade(note)
+			st.Notes = append(st.Notes, note)
+		}
+		if l == Scheduler && d.sacctName {
+			degrade("the sacct output has a JobName column: a job name is free text, and one with a line break can add a row that was never a job. Save the output without JobName (-o " + SacctFormat + ")")
+		}
+		if l == Scheduler {
+			if d.merged(); d.conflicts > 0 {
+				n := d.conflicts
+				st.Notes = append(st.Notes, fmt.Sprintf("%d job id(s) have rows that contradict each other; what they would explain is not judged", n))
+			}
+		}
+		if l == Host && d.truncated > 0 {
+			st.Notes = append(st.Notes, fmt.Sprintf("%d record(s) had a comm, exe or device path longer than %d bytes; the value was cut and ends in %q", d.truncated, maxPathBytes, truncMark))
+		}
+	}
+	return st
+}
+
+func lineScanner(r io.Reader, max int) *bufio.Scanner {
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), max)
+	return sc
+}
+
+func scanErr(err error, n int) error {
+	if errors.Is(err, bufio.ErrTooLong) {
+		return fmt.Errorf("line %d: line is too long", n+1)
+	}
+	return err
+}
+
+func tooLong(vs ...string) bool {
+	for _, v := range vs {
+		if len(v) > maxNameBytes {
+			return true
+		}
+	}
+	return false
+}
+
+// ReadTelemetry reads agent JSON lines like telemetry.ReadAll, and keeps the
+// line number of every record. Blank lines are skipped. Invalid JSON, another
+// schemaVersion, a record without time or node, a name longer than 1024
+// bytes, or a utilization outside 0 to 100 is an error that names the line
+// and does not quote it. Records of a type this version does not know are
+// skipped.
+//
+// comm, exe and device paths come from the tenant's process. A value longer
+// than 4096 bytes does not fail the file: it is cut and marked.
+func ReadTelemetry(r io.Reader, src int) ([]TRec, error) {
+	recs, _, err := readTelemetry(r, src)
+	return recs, err
+}
+
+// cut shortens a tenant-controlled value to maxPathBytes on a rune boundary.
+func cut(v string) (string, bool) {
+	if len(v) <= maxPathBytes {
+		return v, false
+	}
+	v = v[:maxPathBytes]
+	for i := 0; i < utf8.UTFMax && len(v) > 0; i++ {
+		if r, size := utf8.DecodeLastRuneInString(v); r != utf8.RuneError || size > 1 {
+			break
+		}
+		v = v[:len(v)-1] // a rune that was cut in the middle
+	}
+	return v + truncMark, true
+}
+
+func readTelemetry(r io.Reader, src int) (out []TRec, truncated int, err error) {
+	sc := lineScanner(r, maxLineBytes)
+	n := 0
+	for sc.Scan() {
+		n++
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var rec telemetry.Record
+		if err := json.Unmarshal(line, &rec); err != nil {
+			return nil, 0, fmt.Errorf("line %d: %s", n, jsonErr(err))
+		}
+		if rec.SchemaVersion != telemetry.SchemaVersion {
+			return nil, 0, fmt.Errorf("line %d: schemaVersion is not supported (want %q)", n, telemetry.SchemaVersion)
+		}
+		if rec.Time.IsZero() || rec.Node == "" {
+			return nil, 0, fmt.Errorf("line %d: record has no time or no node", n)
+		}
+		if tooLong(rec.Node, rec.Namespace, rec.Pod, rec.PodUID, rec.Container, rec.GPU, rec.GPUUUID, rec.ContainerID) {
+			return nil, 0, fmt.Errorf("line %d: a field is too long", n)
+		}
+		if u := rec.GPUUtilPercent; u != nil && !(*u >= 0 && *u <= 100) {
+			return nil, 0, fmt.Errorf("line %d: gpuUtilPercent must be between 0 and 100", n)
+		}
+		if m := rec.FBUsedMiB; m != nil && !(*m >= 0 && *m <= 1e9) {
+			return nil, 0, fmt.Errorf("line %d: fbUsedMiB must be between 0 and 1e9", n)
+		}
+		switch rec.Type {
+		case telemetry.TypePod, telemetry.TypeGPUUsage, telemetry.TypeGPUProcess:
+		default:
+			continue
+		}
+		wasCut := false
+		for _, v := range []*string{&rec.Comm, &rec.Exe} {
+			var c bool
+			*v, c = cut(*v)
+			wasCut = wasCut || c
+		}
+		if len(rec.Devices) > maxPathBytes {
+			rec.Devices, wasCut = rec.Devices[:maxPathBytes], true
+		}
+		for i := range rec.Devices {
+			var c bool
+			rec.Devices[i], c = cut(rec.Devices[i])
+			wasCut = wasCut || c
+		}
+		if wasCut {
+			truncated++
+		}
+		if len(out) >= maxRecords {
+			return nil, 0, fmt.Errorf("line %d: more than %d records", n, maxRecords)
+		}
+		rec.Time = rec.Time.UTC()
+		out = append(out, TRec{Record: rec, Ref: Ref{src, n}})
+	}
+	if err := sc.Err(); err != nil {
+		return nil, 0, scanErr(err, n)
+	}
+	return out, truncated, nil
+}
+
+// jsonErr keeps the kind of a JSON error and drops anything that could quote
+// the input.
+func jsonErr(err error) string {
+	var se *json.SyntaxError
+	var te *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &se):
+		return fmt.Sprintf("invalid JSON at byte %d", se.Offset)
+	case errors.As(err, &te):
+		return fmt.Sprintf("field %q has the wrong type", SafeText(te.Field))
+	}
+	return "invalid record"
+}
+
+// ReadFlows reads flow JSON lines (docs/flows-schema.md). Blank lines are
+// skipped. Any line that is not a valid flow record is an error that names
+// the line.
+func ReadFlows(r io.Reader, src int) ([]Flow, error) {
+	var out []Flow
+	sc := lineScanner(r, maxLineBytes)
+	n := 0
+	for sc.Scan() {
+		n++
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var f Flow
+		if err := json.Unmarshal(line, &f); err != nil {
+			return nil, fmt.Errorf("line %d: %s", n, jsonErr(err))
+		}
+		if err := checkFlow(f); err != nil {
+			return nil, fmt.Errorf("line %d: %w", n, err)
+		}
+		if len(out) >= maxRecords {
+			return nil, fmt.Errorf("line %d: more than %d records", n, maxRecords)
+		}
+		f.Time = f.Time.UTC()
+		f.Ref = Ref{src, n}
+		out = append(out, f)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, scanErr(err, n)
+	}
+	return out, nil
+}
+
+func checkFlow(f Flow) error {
+	switch {
+	case f.SchemaVersion != FlowSchemaVersion:
+		return fmt.Errorf("schemaVersion is not supported (want %q)", FlowSchemaVersion)
+	case f.Type != "flow":
+		return errors.New(`type must be "flow"`)
+	case f.Time.IsZero() || f.Node == "":
+		return errors.New("record has no time or no node")
+	case f.PeerScope != ScopeCluster && f.PeerScope != ScopeExternal:
+		return errors.New(`peerScope must be "cluster" or "external"`)
+	case f.BytesOut < 0 || f.BytesIn < 0 || f.BytesOut > maxFlowBytes || f.BytesIn > maxFlowBytes:
+		return errors.New("byte counters must be between 0 and 2^50")
+	case !(f.DurationSeconds >= 0) || f.DurationSeconds > maxFlowSecond:
+		return errors.New("durationSeconds must be between 0 and 86400")
+	case f.PeerPort < 0 || f.PeerPort > 65535:
+		return errors.New("peerPort must be between 0 and 65535")
+	case (f.Pod == "") != (f.Namespace == ""), (f.PeerPod == "") != (f.PeerNamespace == ""):
+		return errors.New("namespace and pod must be given together")
+	case tooLong(f.Node, f.Namespace, f.Pod, f.Peer, f.PeerNode, f.PeerNamespace, f.PeerPod, f.Protocol):
+		return errors.New("a field is too long")
+	}
+	return nil
+}
+
+// SacctFormat is the field list the sacct reader is written for:
+//
+//	sacct -a -X -P -S <start> -E <end> -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES
+//
+// JobName is left out on purpose. It is the one column a user chooses
+// freely, no rule reads it, and sacct escapes neither the delimiter nor a
+// line break in it, so a name could add a row that was never a job.
+const SacctFormat = "JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES"
+
+const sacctTime = "2006-01-02T15:04:05"
+
+// ReadSacct reads `sacct --parsable2` (or --parsable) output with a header
+// line. See readSacct; rows that are skipped there are skipped silently here.
+func ReadSacct(r io.Reader, src int, loc *time.Location) ([]Job, error) {
+	jobs, _, _, err := readSacct(r, src, loc)
+	return jobs, err
+}
+
+// readSacct reads sacct output with a header line. Columns are found by
+// name, in any order and any case. JobID, State, Start, End and NodeList are
+// required; JobName, User, Account, Partition and AllocTRES are used when
+// present.
+//
+// Job steps (a JobID with a dot, such as 12.batch) are skipped, so output
+// without -X also works. Jobs that never started (Start is Unknown or None,
+// or no node was assigned) are skipped. End Unknown means the job is still
+// running. Times carry no zone in sacct output; they are read in loc.
+//
+// A file with a JobName column still loads, and named is true: the caller
+// has to treat the scheduler layer as degraded, because a name with a line
+// break can forge a row. When JobName is the last column a row is split into
+// exactly as many fields as the header has, so the name may contain the
+// delimiter. In any other order a row with more fields than the header is
+// ambiguous. Such a
+// row, and a row with a job id, a time or a node list that cannot be read,
+// does not fail the file: it is left out and its line number is returned in
+// skipped, because one job name must not cost every other job. The caller
+// has to treat the result as incomplete then. A missing header, a line that
+// is too long and too many node entries fail the file.
+func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []int, named bool, err error) {
+	if loc == nil {
+		loc = time.UTC
+	}
+	var col map[string]int
+	ncol, trailing, nameLast, nodes := 0, false, false, 0
+	sc := lineScanner(r, maxSacctLine)
+	n := 0
+	for sc.Scan() {
+		n++
+		line := strings.TrimRight(sc.Text(), "\r")
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if col == nil {
+			if !utf8.ValidString(line) {
+				return nil, nil, false, fmt.Errorf("line %d: the header is not valid UTF-8", n)
+			}
+			trailing = strings.HasSuffix(line, "|") // --parsable ends every line with the delimiter
+			if trailing {
+				line = strings.TrimSuffix(line, "|")
+			}
+			names := strings.Split(line, "|")
+			ncol = len(names)
+			col = map[string]int{}
+			for i, name := range names {
+				col[strings.ToLower(strings.TrimSpace(name))] = i
+			}
+			for _, need := range []string{"jobid", "state", "start", "end", "nodelist"} {
+				if _, ok := col[need]; !ok {
+					return nil, nil, false, fmt.Errorf("line %d: the header has no %s column (expected the header of sacct -P -o %s)", n, need, SacctFormat)
+				}
+			}
+			if i, ok := col["jobname"]; ok {
+				named, nameLast = true, i == ncol-1
+			}
+			continue
+		}
+		if len(skipped) >= maxRecords {
+			return nil, nil, false, fmt.Errorf("line %d: too many rows that cannot be read", n)
+		}
+		if !utf8.ValidString(line) {
+			skipped = append(skipped, n)
+			continue
+		}
+		if trailing {
+			line = strings.TrimSuffix(line, "|")
+		}
+		var f []string
+		if nameLast {
+			f = strings.SplitN(line, "|", ncol) // the rest of the line is the name
+		} else {
+			f = strings.Split(line, "|")
+		}
+		if len(f) != ncol {
+			skipped = append(skipped, n)
+			continue
+		}
+		get := func(name string) string {
+			i, ok := col[name]
+			if !ok {
+				return ""
+			}
+			return strings.TrimSpace(f[i])
+		}
+		id := get("jobid")
+		alloc, _, isStep := strings.Cut(id, ".")
+		if alloc == "" || len(id) > 128 || strings.Trim(alloc, "0123456789_+[]-,%") != "" {
+			skipped = append(skipped, n)
+			continue
+		}
+		if isStep {
+			continue // a step: the allocation line carries what is needed
+		}
+		start, started, err1 := parseSacctTime(get("start"), loc)
+		end, _, err2 := parseSacctTime(get("end"), loc)
+		if err1 != nil || err2 != nil {
+			skipped = append(skipped, n)
+			continue
+		}
+		nodelist := get("nodelist")
+		if !started || nodelist == "" || strings.EqualFold(nodelist, "None assigned") {
+			continue
+		}
+		names, err := expandNodes(nodelist)
+		state, _, _ := strings.Cut(get("state"), " ") // "CANCELLED by 1000"
+		name := get("jobname")
+		if len(name) > maxNameBytes {
+			name = name[:maxNameBytes] // the name is not used by any rule
+		}
+		j := Job{
+			Kind: "slurm", ID: id, Name: strings.ToValidUTF8(name, "?"), User: get("user"), Tenant: get("account"),
+			Nodes: names, GPUs: tresGPUs(get("alloctres")), Start: start, End: end, State: state, Ref: Ref{src, n},
+		}
+		if j.Tenant == "" {
+			j.Tenant = j.User
+		}
+		if err != nil || (!end.IsZero() && end.Before(start)) || tooLong(j.User, j.Tenant, j.State) {
+			skipped = append(skipped, n)
+			continue
+		}
+		if nodes += len(names); nodes > maxTotalNodes {
+			return nil, nil, false, fmt.Errorf("line %d: more than %d node entries in the file", n, maxTotalNodes)
+		}
+		if len(out) >= maxRecords {
+			return nil, nil, false, fmt.Errorf("line %d: more than %d jobs", n, maxRecords)
+		}
+		out = append(out, j)
+	}
+	if err := sc.Err(); err != nil {
+		return nil, nil, false, scanErr(err, n)
+	}
+	if col == nil {
+		return nil, nil, false, errors.New("no header line")
+	}
+	return out, skipped, named, nil
+}
+
+// parseSacctTime reads a sacct time. ok is false for Unknown, None and the
+// empty string, which sacct prints when the time does not exist yet.
+func parseSacctTime(s string, loc *time.Location) (t time.Time, ok bool, err error) {
+	switch strings.ToLower(s) {
+	case "", "unknown", "none":
+		return time.Time{}, false, nil
+	}
+	t, err = time.ParseInLocation(sacctTime, s, loc)
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	return t.UTC(), true, nil
+}
+
+// expandNodes expands a NodeList such as "gpu[01-04,07],cpu1" and refuses
+// lists that would expand to more than maxJobNodes names. Ranges keep their
+// zero padding. Brackets do not nest in a Slurm host list, so a "[" inside a
+// group and a "]" without a group are errors. The cap is enforced while
+// expanding and checked again at the end.
+func expandNodes(list string) ([]string, error) {
+	if len(list) > 8192 {
+		return nil, errors.New("NodeList is too long")
+	}
+	tooMany := fmt.Errorf("NodeList expands to more than %d nodes", maxJobNodes)
+	var out []string
+	// One comma separated piece is a sequence of literals and bracket groups.
+	cur := []string{""}
+	flush := func() error {
+		for _, name := range cur {
+			if name == "" {
+				return errors.New("NodeList has an empty name")
+			}
+		}
+		if len(out)+len(cur) > maxJobNodes {
+			return tooMany
+		}
+		out = append(out, cur...)
+		cur = []string{""}
+		return nil
+	}
+	for i := 0; i < len(list); i++ {
+		switch c := list[i]; c {
+		case ',':
+			if err := flush(); err != nil {
+				return nil, err
+			}
+		case ']':
+			return nil, errors.New("NodeList has a ] without a [")
+		case '[':
+			end := strings.IndexAny(list[i+1:], "[]")
+			if end < 0 || list[i+1+end] == '[' {
+				return nil, errors.New("NodeList has a bracket that is nested or not closed")
+			}
+			var vals []string
+			for _, item := range strings.Split(list[i+1:i+1+end], ",") {
+				a, b, isRange := strings.Cut(item, "-")
+				if !isRange {
+					b = a
+				}
+				lo, err1 := strconv.Atoi(a)
+				hi, err2 := strconv.Atoi(b)
+				if err1 != nil || err2 != nil || lo < 0 || hi < lo || strings.ContainsAny(item, "+ ") {
+					return nil, errors.New("NodeList has a range that cannot be read")
+				}
+				if hi-lo >= maxJobNodes || (len(vals)+hi-lo+1)*len(cur) > maxJobNodes {
+					return nil, tooMany
+				}
+				for v := lo; v <= hi; v++ {
+					vals = append(vals, fmt.Sprintf("%0*d", len(a), v))
+				}
+			}
+			next := make([]string, 0, len(cur)*len(vals))
+			for _, p := range cur {
+				for _, v := range vals {
+					next = append(next, p+v)
+				}
+			}
+			cur = next
+			i += end + 1
+		default:
+			if c <= ' ' || c == 0x7f {
+				return nil, errors.New("NodeList has a character that is not allowed")
+			}
+			for j := range cur {
+				cur[j] += string(c)
+			}
+		}
+	}
+	if err := flush(); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 || len(out) > maxJobNodes {
+		return nil, tooMany
+	}
+	return out, nil
+}
+
+// tresGPUs reads the GPU count from an AllocTRES value such as
+// "billing=8,cpu=8,gres/gpu=2,mem=64G,node=1". It returns 0 when the value
+// names resources but no GPU, and -1 when the value is empty or not
+// readable, so the count is unknown. Typed entries (gres/gpu:a100=2) are
+// used only when the plain gres/gpu entry is missing.
+func tresGPUs(tres string) int {
+	plain, typed, anyTyped, any := -1, 0, false, false
+	for _, kv := range strings.Split(tres, ",") {
+		k, v, ok := strings.Cut(strings.TrimSpace(kv), "=")
+		if !ok || k == "" {
+			continue
+		}
+		any = true
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 || n > 1_000_000 {
+			if k == "gres/gpu" || strings.HasPrefix(k, "gres/gpu:") {
+				return -1
+			}
+			continue
+		}
+		switch {
+		case k == "gres/gpu":
+			plain = n
+		case strings.HasPrefix(k, "gres/gpu:"):
+			typed, anyTyped = typed+n, true
+		}
+	}
+	switch {
+	case plain >= 0:
+		return plain
+	case anyTyped:
+		return typed
+	case any:
+		return 0
+	}
+	return -1
+}
+
+// sameRun reports whether two rows describe one run of one job: the same
+// start, nodes, tenant and GPU count. The end may differ, see mergeJobs.
+func sameRun(a, b *Job) bool {
+	if !a.Start.Equal(b.Start) || a.Tenant != b.Tenant || a.GPUs != b.GPUs || len(a.Nodes) != len(b.Nodes) {
+		return false
+	}
+	for i := range a.Nodes {
+		if a.Nodes[i] != b.Nodes[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// mergeJobs folds the rows of all sacct files into one list.
+//
+// Ordinary repeats are merged: the same row twice (two files that overlap
+// in time), and a job that was running in one snapshot and has an end in a
+// later one. A requeued job has several runs under one JobID that do not
+// overlap in time; they are kept as they are. Steps never get here.
+//
+// Anything else under one JobID is a contradiction: runs that overlap in
+// time on other nodes or for another tenant, one run with two ends, or more
+// runs than maxRuns. All rows of such a job are marked, and the rules do not
+// judge what they would explain, because a made-up row is one way to get
+// there.
+//
+// A contradiction is noted once per JobID and applied to the rows at the
+// end, and a row is compared with at most maxRuns others, so a file with
+// one JobID repeated a million times costs about what any other file costs.
+func mergeJobs(jobs []Job) []*Job {
+	const maxRuns = 64
+	type state struct {
+		runs     []*Job // the runs later rows are compared with, at most maxRuns
+		conflict bool
+	}
+	byID := map[string]*state{}
+	out := make([]*Job, 0, len(jobs))
+	for i := range jobs {
+		j := jobs[i] // a copy: the dataset keeps what was read
+		st := byID[j.ID]
+		if st == nil {
+			st = &state{}
+			byID[j.ID] = st
+		}
+		if len(st.runs) >= maxRuns {
+			st.conflict = true
+			out = append(out, &j)
+			continue
+		}
+		dup := false
+		for _, e := range st.runs {
+			switch {
+			case sameRun(e, &j) && (e.End.Equal(j.End) || j.End.IsZero()):
+				dup = true
+			case sameRun(e, &j) && e.End.IsZero():
+				e.End, dup = j.End, true // the later snapshot knows the end
+			case sameRun(e, &j):
+				st.conflict, dup = true, true // one run, two ends
+			case e.Start.Before(jobEnd(&j)) && j.Start.Before(jobEnd(e)):
+				st.conflict = true // two runs at the same time
+			}
+		}
+		if dup {
+			continue
+		}
+		st.runs = append(st.runs, &j)
+		out = append(out, &j)
+	}
+	for _, j := range out {
+		j.Conflict = byID[j.ID].conflict
+	}
+	return out
+}
+
+// merged returns the jobs of all sacct files, merged once.
+func (d *Dataset) merged() []*Job {
+	if d.mergedFrom != len(d.Jobs) || d.mergedJobs == nil {
+		d.mergedJobs, d.mergedFrom = mergeJobs(d.Jobs), len(d.Jobs)
+		seen := map[string]bool{}
+		for _, j := range d.mergedJobs {
+			if j.Conflict {
+				seen[j.ID] = true
+			}
+		}
+		d.conflicts = len(seen)
+	}
+	return d.mergedJobs
+}
+
+// ExpandNodeList expands a node list as the operator writes it on the
+// command line: names and Slurm host list expressions, separated by commas.
+func ExpandNodeList(list string) ([]string, error) {
+	if strings.TrimSpace(list) == "" {
+		return nil, nil
+	}
+	return expandNodes(strings.TrimSpace(list))
+}

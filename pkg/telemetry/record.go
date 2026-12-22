@@ -1,0 +1,107 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+// Package telemetry holds the node agent: it collects GPU usage attributed to
+// pods and the processes that hold NVIDIA devices open, and writes them as
+// JSON lines (schema in docs/telemetry-schema.md). The agent only reads.
+package telemetry
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"time"
+)
+
+// SchemaVersion is the value of the schemaVersion field in every record.
+const SchemaVersion = "1"
+
+// Record types.
+const (
+	TypePod        = "pod"         // inventory: a pod scheduled on the node
+	TypeGPUUsage   = "gpu_usage"   // GPU memory and utilization attributed to a pod (DCGM)
+	TypeGPUProcess = "gpu_process" // a process that holds /dev/nvidia* open (/proc)
+)
+
+// Record sources.
+const (
+	SourceKube = "kube"
+	SourceDCGM = "dcgm"
+	SourceProc = "proc"
+)
+
+// Record is one JSON line. Which fields are set depends on Type, see
+// docs/telemetry-schema.md. Records from one collection round share Time and
+// Node.
+type Record struct {
+	SchemaVersion string    `json:"schemaVersion"`
+	Type          string    `json:"type"`
+	Source        string    `json:"source"`
+	Time          time.Time `json:"time"`
+	Node          string    `json:"node"`
+	Namespace     string    `json:"namespace,omitempty"`
+	Pod           string    `json:"pod,omitempty"`
+	PodUID        string    `json:"podUid,omitempty"`
+	Container     string    `json:"container,omitempty"`
+
+	// pod
+	GPURequest *int   `json:"gpuRequest,omitempty"`
+	OwnerKind  string `json:"ownerKind,omitempty"` // kind of the controlling owner, "None" if there is none
+	// UnresolvedClaims is the number of DRA claims of the pod that could not be
+	// resolved to a DeviceClass. Omitted when 0.
+	UnresolvedClaims int `json:"unresolvedClaims,omitempty"`
+
+	// gpu_usage
+	GPU            string   `json:"gpu,omitempty"`
+	GPUUUID        string   `json:"gpuUuid,omitempty"`
+	FBUsedMiB      *float64 `json:"fbUsedMiB,omitempty"`
+	GPUUtilPercent *float64 `json:"gpuUtilPercent,omitempty"`
+
+	// gpu_process
+	PID         *int     `json:"pid,omitempty"`
+	Devices     []string `json:"devices,omitempty"`
+	ContainerID string   `json:"containerId,omitempty"`
+	Match       string   `json:"deviceMatch,omitempty"` // "device" (stat) or "path" (fallback)
+	Cgroup      string   `json:"cgroup,omitempty"`      // "kubepods" or "host"
+	Comm        string   `json:"comm,omitempty"`
+	Exe         string   `json:"exe,omitempty"`
+}
+
+// Writer writes records as JSON lines.
+type Writer struct{ enc *json.Encoder }
+
+// NewWriter returns a Writer on w.
+func NewWriter(w io.Writer) *Writer { return &Writer{enc: json.NewEncoder(w)} }
+
+// Write writes one record.
+func (w *Writer) Write(r Record) error { return w.enc.Encode(r) }
+
+// ReadAll reads JSON lines. Blank lines are skipped. A line with another
+// schemaVersion or invalid JSON is an error that names the line.
+func ReadAll(r io.Reader) ([]Record, error) {
+	var out []Record
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	n := 0
+	for sc.Scan() {
+		n++
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var rec Record
+		if err := json.Unmarshal(line, &rec); err != nil {
+			return nil, fmt.Errorf("line %d: %w", n, err)
+		}
+		if rec.SchemaVersion != SchemaVersion {
+			return nil, fmt.Errorf("line %d: schemaVersion %q is not supported (want %q)", n, rec.SchemaVersion, SchemaVersion)
+		}
+		out = append(out, rec)
+	}
+	return out, sc.Err()
+}
+
+func ip(v int) *int         { return &v }
+func fp(v float64) *float64 { return &v }

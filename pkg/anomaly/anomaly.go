@@ -1,0 +1,525 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+// Package anomaly finds odd GPU use in recorded telemetry. It has no machine
+// learning in it. Two kinds of checks run:
+//
+//   - rules, which compare usage with what the pod asked for (a pod that
+//     requests no GPU should not use one);
+//   - a robust baseline per (node, namespace, metric): median and MAD over a
+//     sliding window, plus an EWMA to catch slow rises.
+//
+// Every finding carries a severity, a score from 0 to 100 and a reason in
+// plain language. The same input always gives the same output.
+package anomaly
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/telemetry"
+)
+
+// Severity of a finding.
+type Severity string
+
+// Severities, lowest first.
+const (
+	Low    Severity = "low"
+	Medium Severity = "medium"
+	High   Severity = "high"
+)
+
+// Rank orders severities. Unknown values rank 0.
+func (s Severity) Rank() int {
+	switch s {
+	case Low:
+		return 1
+	case Medium:
+		return 2
+	case High:
+		return 3
+	}
+	return 0
+}
+
+// Finding IDs.
+const (
+	IDUsageNoRequest   = "ANM-001" // GPU memory or utilization in a pod that requests no GPU
+	IDProcessNoRequest = "ANM-002" // process holds /dev/nvidia* in a pod that requests no GPU
+	IDSpike            = "ANM-003" // sudden spike over the baseline
+	IDRise             = "ANM-004" // sustained rise over the baseline (EWMA)
+	IDOtherNode        = "ANM-005" // usage on a node where the tenant has no GPU pod
+	IDUnknownHolder    = "ANM-006" // process holds an NVIDIA device but maps to no pod in the inventory
+	IDUnresolvedClaims = "ANM-007" // GPU use by a pod that requests no GPU but has DRA claims that could not be resolved
+)
+
+// Finding is one anomaly. Repeats of the same condition (same ID, node,
+// namespace, pod, subject and metric) are merged: Count says how many rounds fired.
+type Finding struct {
+	ID        string    `json:"id"`
+	Severity  Severity  `json:"severity"`
+	Score     float64   `json:"score"`
+	Reason    string    `json:"reason"`
+	Node      string    `json:"node"`
+	Namespace string    `json:"namespace"`
+	Pod       string    `json:"pod,omitempty"`
+	Subject   string    `json:"subject,omitempty"` // what an ANM-006 finding is about: pod UID or host process
+	Metric    string    `json:"metric,omitempty"`
+	Value     float64   `json:"value,omitempty"`
+	Median    *float64  `json:"median,omitempty"`
+	MAD       *float64  `json:"mad,omitempty"`
+	FirstSeen time.Time `json:"firstSeen"`
+	LastSeen  time.Time `json:"lastSeen"`
+	Count     int       `json:"count"`
+}
+
+// Config tunes the model. Use DefaultConfig and change fields.
+type Config struct {
+	Window     int     // samples kept per series
+	MinSamples int     // no statistical finding before this many samples
+	K          float64 // spike threshold, in robust standard deviations
+	Alpha      float64 // EWMA weight of the newest sample
+	Sustain    int     // consecutive rounds the EWMA must stay high for ANM-004
+	// IgnoreNamespaces are skipped by every rule (not by the baselines). Empty
+	// by default. A tenant who can create a namespace with one of these names
+	// can hide its GPU use, so only list namespaces that tenants cannot create.
+	IgnoreNamespaces []string
+	// Exemptions suppress ANM-001 for known platform pods, which hold a GPU
+	// without a request. ANM-002 and ANM-005 still evaluate them.
+	Exemptions []Exemption
+	// HostAllow lists comm names or exe paths of host processes that may hold
+	// an NVIDIA device (for example nvidia-persistenced). Empty by default.
+	HostAllow []string
+	// MinFBMiB and MinUtil are the smallest usage the rules count as use.
+	MinFBMiB float64
+	MinUtil  float64
+}
+
+// DefaultConfig returns the defaults documented in docs/TELEMETRY.md.
+func DefaultConfig() Config {
+	return Config{
+		Window:     60,
+		MinSamples: 12,
+		K:          8,
+		Alpha:      0.3,
+		Sustain:    4,
+		Exemptions: DefaultExemptions(),
+		MinFBMiB:   1,
+		MinUtil:    1,
+	}
+}
+
+// Exemption lets pods in Namespace whose name starts with PodPrefix use a GPU
+// without a request (ANM-001 only). If the inventory records the pod's owner
+// kind, the pod must be owned by a DaemonSet.
+type Exemption struct {
+	Namespace string
+	PodPrefix string
+}
+
+// platformPrefixes are the pod name prefixes of the NVIDIA platform DaemonSets.
+var platformPrefixes = []string{
+	"nvidia-dcgm-exporter-", "nvidia-device-plugin-", "nvidia-container-toolkit-",
+	"nvidia-driver-daemonset-", "gpu-feature-discovery-", "nvidia-operator-validator-",
+	"nvidia-mig-manager-",
+}
+
+// DefaultExemptions is the GPU Operator's DaemonSets in the namespaces it is
+// normally installed in. A tenant who can create these namespaces and a
+// DaemonSet in them can still use the exemption, so reserve them.
+func DefaultExemptions() []Exemption {
+	var out []Exemption
+	for _, ns := range []string{"gpu-operator", "nvidia-gpu-operator"} {
+		for _, p := range platformPrefixes {
+			out = append(out, Exemption{Namespace: ns, PodPrefix: p})
+		}
+	}
+	return out
+}
+
+const madScale = 1.4826 // makes MAD comparable to a standard deviation for normal data
+
+// Analyze runs the model over records in time order. Records may come from
+// several nodes and may be unsorted.
+func Analyze(recs []telemetry.Record, cfg Config) []Finding {
+	d := DefaultConfig()
+	if cfg.Window <= 0 {
+		cfg.Window = d.Window
+	}
+	if cfg.MinSamples <= 0 {
+		cfg.MinSamples = d.MinSamples
+	}
+	if cfg.K <= 0 {
+		cfg.K = d.K
+	}
+	if cfg.Alpha <= 0 || cfg.Alpha > 1 {
+		cfg.Alpha = d.Alpha
+	}
+	if cfg.Sustain <= 0 {
+		cfg.Sustain = d.Sustain
+	}
+	e := &engine{cfg: cfg, series: map[string]*series{}, found: map[string]*Finding{}}
+	e.hostAllow = map[string]bool{}
+	for _, h := range cfg.HostAllow {
+		e.hostAllow[h] = true
+	}
+	e.ignore = map[string]bool{}
+	for _, ns := range cfg.IgnoreNamespaces {
+		e.ignore[ns] = true
+	}
+
+	type tickKey struct {
+		t    time.Time
+		node string
+	}
+	ticks := map[tickKey][]telemetry.Record{}
+	var keys []tickKey
+	for _, r := range recs {
+		k := tickKey{r.Time, r.Node}
+		if _, ok := ticks[k]; !ok {
+			keys = append(keys, k)
+		}
+		ticks[k] = append(ticks[k], r)
+	}
+	sort.SliceStable(keys, func(i, j int) bool {
+		if !keys[i].t.Equal(keys[j].t) {
+			return keys[i].t.Before(keys[j].t)
+		}
+		return keys[i].node < keys[j].node
+	})
+	for _, k := range keys {
+		e.tick(k.t, k.node, ticks[k])
+	}
+	return e.results()
+}
+
+type podKey struct{ ns, pod string }
+
+type podEntry struct {
+	req        int
+	owner      string
+	unresolved int // DRA claims the agent could not resolve to a DeviceClass
+}
+
+type engine struct {
+	cfg       Config
+	ignore    map[string]bool
+	hostAllow map[string]bool
+	series    map[string]*series
+	found     map[string]*Finding
+	order     []string
+}
+
+func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {
+	inv := map[podKey]podEntry{}
+	nsHasGPUPod := map[string]bool{}
+	for _, r := range recs {
+		if r.Type != telemetry.TypePod || r.GPURequest == nil {
+			continue
+		}
+		inv[podKey{r.Namespace, r.Pod}] = podEntry{*r.GPURequest, r.OwnerKind, r.UnresolvedClaims}
+		if *r.GPURequest > 0 {
+			nsHasGPUPod[r.Namespace] = true
+		}
+	}
+	haveInv := len(inv) > 0
+
+	type agg struct{ fb, util float64 }
+	perNS := map[string]*agg{}
+	for _, r := range recs {
+		switch r.Type {
+		case telemetry.TypeGPUUsage:
+			fb, util := val(r.FBUsedMiB), val(r.GPUUtilPercent)
+			a := perNS[r.Namespace]
+			if a == nil {
+				a = &agg{}
+				perNS[r.Namespace] = a
+			}
+			a.fb += fb
+			a.util = math.Max(a.util, util)
+			if !haveInv || e.ignore[r.Namespace] || (fb < e.cfg.MinFBMiB && util < e.cfg.MinUtil) {
+				continue
+			}
+			ent, known := inv[podKey{r.Namespace, r.Pod}]
+			req := ent.req
+			switch {
+			case known && req == 0 && e.exempt(r.Namespace, r.Pod, ent.owner):
+				// a platform DaemonSet, see Config.Exemptions
+			case known && req == 0 && ent.unresolved > 0:
+				e.add(e.unresolvedFinding(node, r.Namespace, r.Pod, ent.unresolved,
+					fmt.Sprintf("uses %.0f MiB of GPU memory and %.0f%% GPU utilization", fb, util), "gpu_fb_used_mib", fb), t)
+			case known && req == 0:
+				e.add(Finding{
+					ID: IDUsageNoRequest, Severity: High, Score: 100,
+					Reason: fmt.Sprintf("Pod %s/%s uses %.0f MiB of GPU memory and %.0f%% GPU utilization on node %s, but it requests no GPU. "+
+						"It is getting GPU time that the scheduler and quotas do not account for.", r.Namespace, r.Pod, fb, util, node),
+					Node: node, Namespace: r.Namespace, Pod: r.Pod, Metric: "gpu_fb_used_mib", Value: fb,
+				}, t)
+			case !known && !nsHasGPUPod[r.Namespace]:
+				e.add(Finding{
+					ID: IDOtherNode, Severity: High, Score: 90,
+					Reason: fmt.Sprintf("Namespace %s uses %.0f MiB of GPU memory on node %s, but it has no pod with a GPU request scheduled there "+
+						"(usage is attributed to pod %q, which is not on this node's pod list). Its GPU use is not backed by a schedule on this node.",
+						r.Namespace, fb, node, r.Pod),
+					Node: node, Namespace: r.Namespace, Pod: r.Pod, Metric: "gpu_fb_used_mib", Value: fb,
+				}, t)
+			}
+		case telemetry.TypeGPUProcess:
+			if r.Pod == "" {
+				e.unmatched(t, node, r)
+				continue
+			}
+			if !haveInv || e.ignore[r.Namespace] {
+				continue
+			}
+			ent, ok := inv[podKey{r.Namespace, r.Pod}]
+			if ok && ent.req == 0 && ent.unresolved > 0 {
+				e.add(e.unresolvedFinding(node, r.Namespace, r.Pod, ent.unresolved,
+					"has a process holding "+quoteList(r.Devices)+" open", "", 0), t)
+			} else if ok && ent.req == 0 {
+				pid := 0
+				if r.PID != nil {
+					pid = *r.PID
+				}
+				e.add(Finding{
+					ID: IDProcessNoRequest, Severity: High, Score: 100,
+					Reason: fmt.Sprintf("A process (pid %d) in pod %s/%s on node %s has %s open, but the pod requests no GPU. "+
+						"It reaches the device without going through the device plugin.",
+						pid, r.Namespace, r.Pod, node, quoteList(r.Devices)),
+					Node: node, Namespace: r.Namespace, Pod: r.Pod,
+				}, t)
+			}
+		}
+	}
+
+	names := make([]string, 0, len(perNS))
+	for ns := range perNS {
+		names = append(names, ns)
+	}
+	sort.Strings(names)
+	for _, ns := range names {
+		a := perNS[ns]
+		e.observe(t, node, ns, "gpu_fb_used_mib", a.fb)
+		e.observe(t, node, ns, "gpu_util_percent", a.util)
+	}
+}
+
+// unresolvedFinding is ANM-007: the pod uses a GPU and requests none, but it
+// has DRA claims that could not be resolved, so the use may be backed by a
+// GPU claim or may not be. It is not ANM-001 (a certain violation) and not
+// silence either.
+func (e *engine) unresolvedFinding(node, ns, pod string, claims int, what, metric string, value float64) Finding {
+	return Finding{
+		ID: IDUnresolvedClaims, Severity: Medium, Score: 60,
+		Reason: fmt.Sprintf("Pod %s/%s %s on node %s. It requests no GPU, but it has %d DRA claim(s) that could not be resolved to a device class, "+
+			"so the use may or may not be backed by a GPU claim. Give the agent read access to resource.k8s.io to settle it.", ns, pod, what, node, claims),
+		Node: node, Namespace: ns, Pod: pod, Metric: metric, Value: value,
+	}
+}
+
+// exempt reports whether the pod is a platform pod that may use a GPU without
+// a request. A pod whose inventory record names an owner must be owned by a
+// DaemonSet. Records from older agents carry no owner and match on name alone.
+func (e *engine) exempt(ns, pod, owner string) bool {
+	if owner != "" && owner != "DaemonSet" {
+		return false
+	}
+	for _, x := range e.cfg.Exemptions {
+		if x.Namespace == ns && x.PodPrefix != "" && strings.HasPrefix(pod, x.PodPrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// unmatched handles a gpu_process record that the agent could not map to a
+// pod in the inventory: a static pod, a pod created after the inventory was
+// read, a forged cgroup, or a host process.
+func (e *engine) unmatched(t time.Time, node string, r telemetry.Record) {
+	pid := 0
+	if r.PID != nil {
+		pid = *r.PID
+	}
+	kubepods := r.PodUID != "" || r.ContainerID != "" || r.Cgroup == telemetry.CgroupKubepods
+	if kubepods {
+		uid := r.PodUID
+		if uid == "" {
+			uid = "unknown"
+		}
+		e.add(Finding{
+			ID: IDUnknownHolder, Severity: Medium, Score: 70, Subject: "pod-uid:" + uid,
+			Reason: fmt.Sprintf("GPU device held by a process in an unknown pod (uid %s): pid %d on node %s has %s open, and no pod with that UID is in the node's inventory. "+
+				"It may be a static pod, a pod created after the inventory was read, or a forged cgroup.",
+				uid, pid, node, quoteList(r.Devices)),
+			Node: node,
+		}, t)
+		return
+	}
+	if e.hostAllow[r.Comm] || (r.Exe != "" && e.hostAllow[r.Exe]) {
+		return
+	}
+	who := r.Comm
+	if who == "" {
+		who = "unknown"
+	}
+	e.add(Finding{
+		ID: IDUnknownHolder, Severity: Low, Score: 30, Subject: "host:" + who + ":" + r.Exe,
+		Reason: fmt.Sprintf("GPU device held by a host process (comm %q, exe %q, pid %d) on node %s, outside any pod cgroup. "+
+			"If this is expected, add it to the host allowlist.", r.Comm, r.Exe, pid, node),
+		Node: node,
+	}, t)
+}
+
+func val(p *float64) float64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+// series is the baseline for one (node, namespace, metric).
+type series struct {
+	win     []float64
+	ewma    float64
+	started bool
+	high    int // consecutive rounds the EWMA was high
+}
+
+func (e *engine) observe(t time.Time, node, ns, metric string, x float64) {
+	key := node + "\x00" + ns + "\x00" + metric
+	s := e.series[key]
+	if s == nil {
+		s = &series{}
+		e.series[key] = s
+	}
+	defer func() {
+		s.win = append(s.win, x)
+		if len(s.win) > e.cfg.Window {
+			s.win = s.win[len(s.win)-e.cfg.Window:]
+		}
+	}()
+	if len(s.win) < e.cfg.MinSamples {
+		if !s.started {
+			s.ewma, s.started = x, true
+		} else {
+			s.ewma = e.cfg.Alpha*x + (1-e.cfg.Alpha)*s.ewma
+		}
+		return
+	}
+	med, mad := medianMAD(s.win)
+	sigma := madScale * math.Max(mad, math.Max(0.01*math.Abs(med), 1))
+	z := (x - med) / sigma
+	if z >= e.cfg.K {
+		sev := Low
+		if z >= 2*e.cfg.K {
+			sev = Medium // statistics alone never rate high
+		}
+		m, d := med, mad
+		e.add(Finding{
+			ID: IDSpike, Severity: sev, Score: math.Min(100, 50*z/e.cfg.K),
+			Reason: fmt.Sprintf("%s in namespace %s on node %s is %.4g, far above its usual %.4g (median of the last %d samples; %.1f robust standard deviations).",
+				metricLabel(metric), ns, node, x, med, len(s.win), z),
+			Node: node, Namespace: ns, Metric: metric, Value: x, Median: &m, MAD: &d,
+		}, t)
+	}
+	// EWMA on a clamped value, so one spike does not drag it along.
+	clamped := math.Min(x, med+e.cfg.K*sigma)
+	s.ewma = e.cfg.Alpha*clamped + (1-e.cfg.Alpha)*s.ewma
+	ez := (s.ewma - med) / sigma
+	if ez >= e.cfg.K/2 && z < e.cfg.K {
+		s.high++
+	} else {
+		s.high = 0
+	}
+	if s.high >= e.cfg.Sustain {
+		m, d := med, mad
+		e.add(Finding{
+			ID: IDRise, Severity: Low, Score: math.Min(100, 50*ez/e.cfg.K),
+			Reason: fmt.Sprintf("%s in namespace %s on node %s has stayed above its baseline for %d samples in a row (smoothed value %.4g, median %.4g). "+
+				"This is a slow rise, not a spike.", metricLabel(metric), ns, node, s.high, s.ewma, med),
+			Node: node, Namespace: ns, Metric: metric, Value: s.ewma, Median: &m, MAD: &d,
+		}, t)
+	}
+}
+
+func metricLabel(m string) string {
+	switch m {
+	case "gpu_fb_used_mib":
+		return "GPU memory (MiB)"
+	case "gpu_util_percent":
+		return "GPU utilization (%)"
+	}
+	return m
+}
+
+func (e *engine) add(f Finding, t time.Time) {
+	k := strings.Join([]string{f.ID, f.Node, f.Namespace, f.Pod, f.Subject, f.Metric}, "\x00")
+	if cur, ok := e.found[k]; ok {
+		cur.Count++
+		cur.LastSeen = t
+		if f.Score > cur.Score {
+			cur.Score, cur.Reason, cur.Value, cur.Median, cur.MAD = f.Score, f.Reason, f.Value, f.Median, f.MAD
+			if f.Severity.Rank() > cur.Severity.Rank() {
+				cur.Severity = f.Severity
+			}
+		}
+		return
+	}
+	f.FirstSeen, f.LastSeen, f.Count = t, t, 1
+	e.found[k] = &f
+	e.order = append(e.order, k)
+}
+
+func (e *engine) results() []Finding {
+	out := make([]Finding, 0, len(e.order))
+	for _, k := range e.order {
+		out = append(out, *e.found[k])
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Severity.Rank() != b.Severity.Rank() {
+			return a.Severity.Rank() > b.Severity.Rank()
+		}
+		if a.Score != b.Score {
+			return a.Score > b.Score
+		}
+		return a.FirstSeen.Before(b.FirstSeen)
+	})
+	return out
+}
+
+func medianMAD(xs []float64) (median, mad float64) {
+	s := append([]float64(nil), xs...)
+	median = medianOf(s)
+	for i := range s {
+		s[i] = math.Abs(s[i] - median)
+	}
+	return median, medianOf(s)
+}
+
+func medianOf(s []float64) float64 {
+	sort.Float64s(s)
+	n := len(s)
+	if n == 0 {
+		return 0
+	}
+	if n%2 == 1 {
+		return s[n/2]
+	}
+	return (s[n/2-1] + s[n/2]) / 2
+}
+
+// quoteList quotes each entry so a crafted device path cannot inject
+// newlines or other control characters into a reason.
+func quoteList(xs []string) string {
+	q := make([]string, len(xs))
+	for i, x := range xs {
+		q[i] = strconv.Quote(x)
+	}
+	return strings.Join(q, ", ")
+}

@@ -1,0 +1,202 @@
+# General hardening gaps. Every object breaks the rules named next to it.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hardening-gaps         # GPW-012, GPW-013, GPW-014, GPW-017
+  namespace: tenant-bad
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      ports:
+        - {containerPort: 8080, hostPort: 8080}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: proc-seccomp           # GPW-015, GPW-016
+  namespace: tenant-bad
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    seccompProfile: {type: Unconfined}
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      securityContext:
+        runAsUser: 0
+        allowPrivilegeEscalation: false
+        procMount: Unmasked
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: runtime-socket         # GPW-006, GPW-018
+  namespace: tenant-bad
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      volumeMounts:
+        - {name: crio, mountPath: /var/run/crio/crio.sock}
+  volumes:
+    - name: crio
+      hostPath: {path: /var/run/crio/crio.sock}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-shared-env         # GPW-019, GPW-020
+  namespace: tenant-bad
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      resources:
+        requests:
+          nvidia.com/gpu: 1
+      env:
+        - {name: CUDA_MPS_PIPE_DIRECTORY, value: /tmp/mps-other-tenant}
+        - {name: NVIDIA_DRIVER_CAPABILITIES, value: all}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: everyone-is-admin      # GPW-021
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:authenticated"}
+---
+# GPW-017 through the ServiceAccount: it mounts its token (the default) and
+# the pod does not override that.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: token-sa
+  namespace: tenant-bad
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sa-token-default       # GPW-012, GPW-013, GPW-017
+  namespace: tenant-bad
+spec:
+  serviceAccountName: token-sa
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+---
+# The pod's own setting wins over a ServiceAccount that opts out.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: quiet-sa
+  namespace: tenant-bad
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sa-pod-overrides       # GPW-012, GPW-013, GPW-017
+  namespace: tenant-bad
+spec:
+  serviceAccountName: quiet-sa
+  automountServiceAccountToken: true
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: caps-and-gpu-dirs      # GPW-005 (medium, CAP_ prefix and lower case), GPW-006, GPW-007, GPW-008
+  namespace: tenant-bad
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      securityContext:
+        capabilities:
+          add: [CAP_SYS_PTRACE, net_admin]
+      volumeMounts:
+        - {name: plugins, mountPath: /plugins}
+        - {name: shm, mountPath: /shm}
+        - {name: dev, mountPath: /d}
+  volumes:
+    - name: plugins
+      hostPath: {path: /var/lib/kubelet/device-plugins/}
+    - name: shm
+      hostPath: {path: /dev//shm}
+    - name: dev
+      hostPath: {path: /dev/./nvidia0}
+---
+# GPW-042: cluster wide power for tenant service accounts.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: builder
+  namespace: tenant-bad
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: secret-reader
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tenant-reads-secrets   # GPW-042 (high)
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: secret-reader
+subjects:
+  - {kind: ServiceAccount, name: builder, namespace: tenant-bad}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tenant-default-is-admin   # GPW-042 (critical, the default service account)
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: cluster-admin
+subjects:
+  - {kind: ServiceAccount, name: default, namespace: tenant-bad}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tenant-unknown-role   # GPW-042 (role not collected, unreadable)
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: platform-operator
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: "system:serviceaccounts:tenant-bad"}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: tenant-reads-kube-system-secrets   # GPW-042 (critical, bound in kube-system)
+  namespace: kube-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: secret-reader
+subjects:
+  - {kind: ServiceAccount, name: builder, namespace: tenant-bad}

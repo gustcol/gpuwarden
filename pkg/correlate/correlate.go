@@ -1,0 +1,516 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+// Package correlate joins saved records from four layers (scheduler, GPU,
+// network, host) and runs expert rules over the joined view. It reads files
+// only: it contacts no cluster and changes nothing.
+//
+// The layers are:
+//
+//   - scheduler: Slurm jobs from saved sacct output, and the pod inventory in
+//     the agent's telemetry;
+//   - gpu: gpu_usage records in the telemetry (DCGM);
+//   - host: gpu_process records in the telemetry (/proc);
+//   - network: flow records (docs/flows-schema.md). GPUWarden has no collector
+//     for these yet.
+//
+// A finding lists its evidence layer by layer. Its severity follows the number
+// of layers that contribute evidence, so one signal on its own never rates
+// above low. A rule that lacks a layer it needs is reported as not evaluated,
+// never as clean. The same input always gives the same output. There is no
+// machine learning here; docs/CORRELATE.md describes the rules and limits.
+package correlate
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/anomaly"
+)
+
+// SchemaVersion is the value of schemaVersion in the JSON report.
+const SchemaVersion = "1"
+
+// Layer names one of the four sources of evidence.
+type Layer string
+
+// The layers.
+const (
+	Scheduler Layer = "scheduler"
+	GPU       Layer = "gpu"
+	Network   Layer = "network"
+	Host      Layer = "host"
+)
+
+// Layers lists the layers in the order reports use.
+var Layers = []Layer{Scheduler, GPU, Network, Host}
+
+// Rule ids.
+const (
+	IDOutsideJob  = "XLR-001" // S3: GPU use without a matching allocation
+	IDHiddenMiner = "XLR-002" // S2: steady compute, regular small external traffic, unexpected process
+	IDOutflow     = "XLR-003" // S4: large outbound volume to outside the cluster
+	IDCrossTenant = "XLR-004" // S5: traffic between jobs of unrelated tenants
+	IDTelemetry   = "XLR-005" // S7: telemetry stopped or contradicting other layers
+)
+
+// Rule states.
+const (
+	StatusEvaluated    = "evaluated"     // every layer the rule uses was present
+	StatusDegraded     = "degraded"      // the rule ran, but a corroborating layer is missing
+	StatusNotEvaluated = "not_evaluated" // a layer the rule needs is missing
+)
+
+// Evidence is what one layer contributes to a finding.
+type Evidence struct {
+	Layer   Layer    `json:"layer"`
+	Reason  string   `json:"reason"`
+	Records int      `json:"records"` // how many source records support the reason
+	Refs    []string `json:"refs"`    // a few of them, as "file:line"
+}
+
+// Entities names what a finding is about. Empty fields are left out.
+type Entities struct {
+	Node       string `json:"node,omitempty"`
+	Tenant     string `json:"tenant,omitempty"`
+	Job        string `json:"job,omitempty"`
+	Namespace  string `json:"namespace,omitempty"`
+	Pod        string `json:"pod,omitempty"`
+	GPU        string `json:"gpu,omitempty"`
+	PID        *int   `json:"pid,omitempty"`
+	Process    string `json:"process,omitempty"`
+	Peer       string `json:"peer,omitempty"`
+	PeerTenant string `json:"peerTenant,omitempty"`
+	PeerJob    string `json:"peerJob,omitempty"`
+}
+
+// Window is the time span the evidence covers.
+type Window struct {
+	Start time.Time `json:"start"`
+	End   time.Time `json:"end"`
+}
+
+// Finding is one result of a rule.
+type Finding struct {
+	ID         string           `json:"id"`
+	Scenario   string           `json:"scenario"`
+	Title      string           `json:"title"`
+	Severity   anomaly.Severity `json:"severity"`
+	Confidence float64          `json:"confidence"` // 0 to 1
+	Entities   Entities         `json:"entities"`
+	Window     Window           `json:"window"`
+	// DetectableAt is the time of the record that completed the evidence. A
+	// live detector could not have reported earlier than this.
+	DetectableAt time.Time  `json:"detectableAt"`
+	Evidence     []Evidence `json:"evidence"`
+	Notes        []string   `json:"notes,omitempty"`
+
+	thin      bool // the evidence is thin, so the severity is capped at low
+	ambiguous bool // the join to a job was not unique
+}
+
+// RuleStatus says whether a rule ran.
+type RuleStatus struct {
+	ID       string   `json:"id"`
+	Scenario string   `json:"scenario"`
+	Title    string   `json:"title"`
+	Status   string   `json:"status"`
+	Reason   string   `json:"reason,omitempty"`
+	Findings int      `json:"findings"`
+	Notes    []string `json:"notes,omitempty"`
+	// NotApplicable lists where a check of the rule cannot run by design,
+	// as declared by the operator. It is kept apart from what is missing:
+	// it does not make the rule degraded.
+	NotApplicable []string `json:"notApplicable,omitempty"`
+}
+
+// LayerStatus says what was read for a layer.
+type LayerStatus struct {
+	Layer   Layer    `json:"layer"`
+	Status  string   `json:"status"` // present, absent, empty or unreadable
+	Records int      `json:"records"`
+	Sources []string `json:"sources,omitempty"`
+	Reason  string   `json:"reason,omitempty"`
+	Notes   []string `json:"notes,omitempty"`
+}
+
+// Layer states.
+const (
+	LayerPresent    = "present"
+	LayerAbsent     = "absent"
+	LayerEmpty      = "empty"
+	LayerUnreadable = "unreadable"
+	LayerDegraded   = "degraded" // usable, but an input failed to load or rows were left out
+)
+
+// Report is the result of Analyze.
+type Report struct {
+	SchemaVersion string        `json:"schemaVersion"`
+	SkewSeconds   float64       `json:"skewSeconds"`
+	Layers        []LayerStatus `json:"layers"`
+	Rules         []RuleStatus  `json:"rules"`
+	Findings      []Finding     `json:"findings"`
+}
+
+// Incomplete reports whether a rule was not evaluated or ran degraded, or an
+// input that was given could not be read in full. A report that is
+// incomplete is not a clean result, whatever its findings.
+func (r Report) Incomplete() bool {
+	for _, s := range r.Rules {
+		if s.Status != StatusEvaluated {
+			return true
+		}
+	}
+	for _, l := range r.Layers {
+		if l.Status == LayerDegraded || l.Status == LayerUnreadable {
+			return true
+		}
+	}
+	return false
+}
+
+// NothingEvaluated reports whether no rule ran at all.
+func (r Report) NothingEvaluated() bool {
+	for _, s := range r.Rules {
+		if s.Status != StatusNotEvaluated {
+			return false
+		}
+	}
+	return true
+}
+
+// Config tunes the rules. Use DefaultConfig and change fields.
+type Config struct {
+	// Skew is the clock error allowed when records of two layers are joined on
+	// time: a job counts as running from Skew before its start to Skew after
+	// its end.
+	Skew time.Duration
+
+	// MinUtil and MinFBMiB are the smallest GPU usage counted as use.
+	MinUtil  float64
+	MinFBMiB float64
+	// MinRounds is how many collection rounds a condition must show up in
+	// before XLR-001 and the process signal of XLR-002 report it.
+	MinRounds int
+	// HostAllow lists host processes that may hold an NVIDIA device outside a
+	// job. An entry that starts with "/" is the absolute path of the
+	// executable and must equal the record's exe. Any other entry is a comm
+	// name; a process sets its own comm, so a name is accepted only for a
+	// record without exe, and the rule reports how many records it let pass
+	// that way.
+	HostAllow []string
+	// SlurmNodes are nodes the operator declares to be Slurm nodes without a
+	// pod inventory. Checks that need the inventory do not apply to them and
+	// are reported as not applicable. This is never inferred from the data:
+	// a node that merely sends no inventory may have a failed or stopped
+	// agent.
+	SlurmNodes []string
+	// Exemptions are platform pods that hold a GPU without a request.
+	Exemptions []anomaly.Exemption
+
+	// XLR-002.
+	SteadyWindow    time.Duration // length of the utilization window
+	SteadyMinUtil   float64       // mean utilization the window must reach
+	SteadyMaxStdDev float64       // largest standard deviation still called steady
+	BeaconMinFlows  int           // flows to one external peer before regularity is judged
+	BeaconMaxBytes  int64         // largest flow still called small
+	BeaconMaxCV     float64       // largest coefficient of variation of the gaps between flows
+	ProcSettle      time.Duration // processes seen this soon after the first one are the pod's own
+	ProcMinSpan     time.Duration // a later process must stay this long to count: mining is sustained
+	KnownPeers      []string      // outside peers ("address" or "address:port") that are expected, such as a metrics sink
+	MinerNames      []string      // comm names of well-known miners, lower case
+
+	// XLR-003.
+	OutflowWindow time.Duration // sliding window for outbound volume
+	OutflowBytes  int64         // bytes to outside the cluster in one window
+	IdleUtil      float64       // mean utilization below this is an idle GPU
+	NewPeerAge    time.Duration // a destination first seen this soon before the transfer is new
+
+	// XLR-004.
+	PlatformTenants []string // tenants that may talk to every tenant (monitoring, ingress)
+	CrossMinFlows   int      // fewer flows than this, and fewer bytes than CrossMinBytes, is a single contact
+	CrossMinBytes   int64
+
+	// XLR-005.
+	GapMin         time.Duration // a gap is at least this long
+	GapFactor      float64       // and at least this many collection intervals
+	MismatchRounds int           // rounds two layers must disagree before it is reported
+}
+
+// DefaultConfig returns the defaults documented in docs/CORRELATE.md. They are
+// starting values: none was tuned on a real cluster.
+func DefaultConfig() Config {
+	return Config{
+		Skew:            30 * time.Second,
+		MinUtil:         1,
+		MinFBMiB:        1,
+		MinRounds:       3,
+		Exemptions:      anomaly.DefaultExemptions(),
+		SteadyWindow:    30 * time.Minute,
+		SteadyMinUtil:   70,
+		SteadyMaxStdDev: 2,
+		BeaconMinFlows:  8,
+		BeaconMaxBytes:  1 << 20,
+		BeaconMaxCV:     0.25,
+		ProcSettle:      10 * time.Minute,
+		ProcMinSpan:     15 * time.Minute,
+		MinerNames:      []string{"xmrig", "ethminer", "t-rex", "lolminer", "nbminer", "gminer", "phoenixminer", "teamredminer", "cgminer", "bfgminer"},
+		OutflowWindow:   time.Hour,
+		OutflowBytes:    5 << 30,
+		IdleUtil:        5,
+		NewPeerAge:      time.Hour,
+		CrossMinFlows:   3,
+		CrossMinBytes:   64 << 10,
+		GapMin:          3 * time.Minute,
+		GapFactor:       4,
+		MismatchRounds:  5,
+	}
+}
+
+// Validate rejects settings the rules cannot work with.
+func (c Config) Validate() error {
+	switch {
+	case c.Skew < 0 || c.Skew > time.Hour:
+		return fmt.Errorf("skew must be between 0 and 1h (got %s)", c.Skew)
+	case c.MinRounds < 1:
+		return fmt.Errorf("min rounds must be at least 1 (got %d)", c.MinRounds)
+	case c.SteadyWindow <= 0 || c.OutflowWindow <= 0:
+		return fmt.Errorf("windows must be longer than 0")
+	case c.OutflowBytes < 1:
+		return fmt.Errorf("outflow bytes must be at least 1 (got %d)", c.OutflowBytes)
+	case c.GapMin <= 0 || !(c.GapFactor > 0):
+		return fmt.Errorf("gap settings must be greater than 0")
+	case c.BeaconMinFlows < 3:
+		return fmt.Errorf("beacon flows must be at least 3 (got %d)", c.BeaconMinFlows)
+	case c.MismatchRounds < 1:
+		return fmt.Errorf("mismatch rounds must be at least 1 (got %d)", c.MismatchRounds)
+	}
+	return nil
+}
+
+// ruleOut is what a rule returns.
+type ruleOut struct {
+	findings []Finding
+	notes    []string // for the reader's information
+	na       []string // checks that do not apply, by the operator's declaration
+	unjudged []string // records the rule could not judge: each one makes the rule degraded
+}
+
+// ruleDef describes one rule: what it needs and how to run it.
+type ruleDef struct {
+	id, scenario, title string
+	uses                []Layer // every layer the rule reads
+	// avail returns the rule state for the layers that are present, with a
+	// reason when the rule is degraded or cannot run.
+	avail func(has func(Layer) bool) (status, reason string)
+	run   func(ix *index) ruleOut
+}
+
+func missing(has func(Layer) bool, ls ...Layer) []string {
+	var out []string
+	for _, l := range ls {
+		if !has(l) {
+			out = append(out, string(l))
+		}
+	}
+	return out
+}
+
+var ruleDefs = []ruleDef{
+	{
+		id: IDOutsideJob, scenario: "S3", title: "GPU use without a matching allocation",
+		uses: []Layer{Scheduler, GPU, Host},
+		avail: func(has func(Layer) bool) (string, string) {
+			if !has(Scheduler) {
+				return StatusNotEvaluated, "needs the scheduler layer to know what was allocated"
+			}
+			if !has(GPU) && !has(Host) {
+				return StatusNotEvaluated, "needs the gpu or the host layer to see GPU use"
+			}
+			if m := missing(has, GPU, Host); len(m) > 0 {
+				return StatusDegraded, "no " + m[0] + " layer, so findings cannot rate above medium"
+			}
+			return StatusEvaluated, ""
+		},
+		run: ruleOutsideJob,
+	},
+	{
+		id: IDHiddenMiner, scenario: "S2", title: "Signs of hidden mining in a workload",
+		uses: []Layer{Scheduler, GPU, Network, Host},
+		avail: func(has func(Layer) bool) (string, string) {
+			m := missing(has, GPU, Network, Host)
+			switch len(m) {
+			case 3:
+				return StatusNotEvaluated, "needs at least one of the gpu, network and host layers"
+			case 0:
+				return StatusEvaluated, ""
+			}
+			return StatusDegraded, "no " + strings.Join(m, " or ") + " layer, so fewer signals can corroborate each other"
+		},
+		run: ruleHiddenMiner,
+	},
+	{
+		id: IDOutflow, scenario: "S4", title: "Large outbound data volume",
+		uses: []Layer{Scheduler, GPU, Network, Host},
+		avail: func(has func(Layer) bool) (string, string) {
+			if !has(Network) {
+				return StatusNotEvaluated, "needs the network layer"
+			}
+			if m := missing(has, Scheduler, GPU, Host); len(m) > 0 {
+				return StatusDegraded, "no " + strings.Join(m, " or ") + " layer to corroborate the transfer"
+			}
+			return StatusEvaluated, ""
+		},
+		run: ruleOutflow,
+	},
+	{
+		id: IDCrossTenant, scenario: "S5", title: "Traffic between jobs of unrelated tenants",
+		uses: []Layer{Scheduler, Network},
+		avail: func(has func(Layer) bool) (string, string) {
+			if m := missing(has, Scheduler, Network); len(m) > 0 {
+				return StatusNotEvaluated, "needs the " + strings.Join(m, " and the ") + " layer"
+			}
+			return StatusEvaluated, ""
+		},
+		run: ruleCrossTenant,
+	},
+	{
+		id: IDTelemetry, scenario: "S7", title: "Telemetry stopped or contradicts another layer",
+		uses: []Layer{Scheduler, GPU, Network, Host},
+		avail: func(has func(Layer) bool) (string, string) {
+			if !has(GPU) && !has(Host) && !has(Scheduler) {
+				return StatusNotEvaluated, "needs agent telemetry (pod inventory, gpu or host records)"
+			}
+			if m := missing(has, Scheduler, GPU, Network, Host); len(m) > 0 {
+				return StatusDegraded, "no " + strings.Join(m, " or ") + " layer, so some checks did not run"
+			}
+			return StatusEvaluated, ""
+		},
+		run: ruleTelemetry,
+	},
+}
+
+// RuleInfo describes a rule for listings.
+type RuleInfo struct{ ID, Scenario, Title string }
+
+// Rules lists the rules in id order.
+func Rules() []RuleInfo {
+	var out []RuleInfo
+	for _, d := range ruleDefs {
+		out = append(out, RuleInfo{d.id, d.scenario, d.title})
+	}
+	return out
+}
+
+// Analyze runs every rule whose layers are present. cfg should come from
+// DefaultConfig; zero values are not filled in.
+func Analyze(ds *Dataset, cfg Config) Report {
+	rep := Report{SchemaVersion: SchemaVersion, SkewSeconds: cfg.Skew.Seconds(), Findings: []Finding{}}
+	state := map[Layer]LayerStatus{}
+	for _, l := range Layers {
+		state[l] = ds.Status(l)
+		rep.Layers = append(rep.Layers, state[l])
+	}
+	has := func(l Layer) bool { return state[l].Status == LayerPresent || state[l].Status == LayerDegraded }
+	ix := newIndex(ds, cfg, has)
+	for _, d := range ruleDefs {
+		st := RuleStatus{ID: d.id, Scenario: d.scenario, Title: d.title}
+		st.Status, st.Reason = d.avail(has)
+		if st.Status == StatusNotEvaluated {
+			var why []string
+			for _, l := range Layers {
+				if s := state[l]; !has(l) {
+					why = append(why, fmt.Sprintf("%s is %s", l, s.Status))
+				}
+			}
+			st.Reason += " (" + strings.Join(why, ", ") + ")"
+			rep.Rules = append(rep.Rules, st)
+			continue
+		}
+		out := d.run(ix)
+		fs := out.findings
+		for i := range fs {
+			fs[i].ID, fs[i].Scenario, fs[i].Title = d.id, d.scenario, d.title
+			rate(&fs[i])
+		}
+		// The rule ran. It is evaluated only if every layer it reads was
+		// read in full, the layers cover the same nodes and time, and it
+		// could judge every record.
+		why := []string{}
+		if st.Reason != "" {
+			why = append(why, st.Reason)
+		}
+		for _, l := range d.uses {
+			if s := state[l]; s.Status == LayerDegraded {
+				why = append(why, fmt.Sprintf("the %s layer is degraded (%s)", l, s.Reason))
+			}
+		}
+		why = append(why, ix.coverage(d.uses)...)
+		why = append(why, out.unjudged...)
+		if len(why) > 0 {
+			st.Status, st.Reason = StatusDegraded, strings.Join(why, "; ")
+		}
+		st.Findings, st.Notes, st.NotApplicable = len(fs), out.notes, out.na
+		rep.Rules = append(rep.Rules, st)
+		rep.Findings = append(rep.Findings, fs...)
+	}
+	sort.SliceStable(rep.Findings, func(i, j int) bool {
+		a, b := rep.Findings[i], rep.Findings[j]
+		if a.Severity.Rank() != b.Severity.Rank() {
+			return a.Severity.Rank() > b.Severity.Rank()
+		}
+		if a.ID != b.ID {
+			return a.ID < b.ID
+		}
+		if !a.Window.Start.Equal(b.Window.Start) {
+			return a.Window.Start.Before(b.Window.Start)
+		}
+		return entityKey(a.Entities) < entityKey(b.Entities)
+	})
+	return rep
+}
+
+func entityKey(e Entities) string {
+	return strings.Join([]string{e.Node, e.Namespace, e.Pod, e.Job, e.Process, e.Peer, e.PeerJob, e.GPU}, "\x00")
+}
+
+// rate sets severity and confidence from the number of layers that contribute
+// evidence: one layer is low, two are medium, three or more are high. Thin
+// evidence is capped at low, and a join that was not unique lowers the
+// confidence.
+func rate(f *Finding) {
+	seen := map[Layer]bool{}
+	for _, e := range f.Evidence {
+		seen[e.Layer] = true
+	}
+	switch n := len(seen); {
+	case n >= 3:
+		f.Severity, f.Confidence = anomaly.High, 0.85
+	case n == 2:
+		f.Severity, f.Confidence = anomaly.Medium, 0.6
+	default:
+		f.Severity, f.Confidence = anomaly.Low, 0.3
+	}
+	if f.thin {
+		if f.Severity != anomaly.Low {
+			f.Notes = append(f.Notes, "the evidence is thin, so the severity is capped at low")
+		}
+		f.Severity = anomaly.Low
+		f.Confidence = min(f.Confidence, 0.4)
+	}
+	if f.ambiguous {
+		f.Confidence -= 0.1
+	}
+	sort.SliceStable(f.Evidence, func(i, j int) bool { return layerOrder(f.Evidence[i].Layer) < layerOrder(f.Evidence[j].Layer) })
+}
+
+func layerOrder(l Layer) int {
+	for i, x := range Layers {
+		if x == l {
+			return i
+		}
+	}
+	return len(Layers)
+}

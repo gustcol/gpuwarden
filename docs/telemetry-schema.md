@@ -1,0 +1,76 @@
+# Telemetry schema (version 1)
+
+`gpuwarden agent` writes JSON lines: one JSON object per line, UTF-8. The
+machine readable schema is [telemetry.schema.json](telemetry.schema.json).
+`gpuwarden anomaly` reads the same format. A reader must reject a
+`schemaVersion` it does not know.
+
+All records of one collection round on one node share `time` (UTC, whole
+seconds) and `node`. The anomaly model uses that pair as the round.
+
+## Common fields
+
+| Field | Type | Notes |
+|---|---|---|
+| `schemaVersion` | string | `"1"` |
+| `type` | string | `pod`, `gpu_usage` or `gpu_process` |
+| `source` | string | `kube`, `dcgm` or `proc` |
+| `time` | string | RFC 3339, UTC |
+| `node` | string | node name (`--node`, `$NODE_NAME` or hostname) |
+| `namespace`, `pod`, `podUid`, `container` | string | names only, see privacy in TELEMETRY.md |
+
+## `pod` (source `kube`)
+
+The pods scheduled on the node and how many NVIDIA devices each asks for.
+This is the reference the anomaly rules compare usage against.
+
+| Field | Type | Notes |
+|---|---|---|
+| `gpuRequest` | integer | sum over containers of `nvidia.com/gpu` and `nvidia.com/mig-*` (limit, else request); an init container counts if it is larger than the sum. 0 is written explicitly. |
+| `unresolvedClaims` | integer | number of the pod's DRA claims (`spec.resourceClaims`) that could not be resolved to a DeviceClass, so they are not counted in `gpuRequest`. Omitted when 0. Optional, older recordings lack it. |
+| `ownerKind` | string | kind of the owner with `controller: true` (for example `DaemonSet`), `None` if there is none. Optional, older recordings lack it. |
+
+## `gpu_usage` (source `dcgm`)
+
+GPU use attributed to a pod by the DCGM exporter.
+
+| Field | Type | Notes |
+|---|---|---|
+| `gpu` | string | GPU index label of the exporter |
+| `gpuUuid` | string | optional |
+| `fbUsedMiB` | number | `DCGM_FI_DEV_FB_USED` |
+| `gpuUtilPercent` | number | `DCGM_FI_DEV_GPU_UTIL`, 0 to 100 |
+
+At least one of the two values is present. Samples without a pod label are
+not written, they are counted in `gpuwarden_agent_dcgm_unattributed_samples`.
+
+## `gpu_process` (source `proc`, only with `--host-pid`)
+
+A process that holds an NVIDIA device open. The device is recognized by its
+device number (character device, major 195 or an NVIDIA major from
+`/proc/devices`), not by its name.
+
+| Field | Type | Notes |
+|---|---|---|
+| `pid` | integer | PID as seen in the agent's `/proc` |
+| `devices` | string[] | fd link targets, for example `/dev/nvidia0`, `/dev/nvidiactl`. The name can be anything. |
+| `deviceMatch` | string | `device` (stat identified the device) or `path` (stat failed, `/dev/nvidia` prefix used) |
+| `cgroup` | string | `kubepods` or `host`, from the cgroup path |
+| `comm`, `exe` | string | `/proc/<pid>/comm` and the `/proc/<pid>/exe` link target, optional |
+| `podUid`, `containerId` | string | parsed from `/proc/<pid>/cgroup`; empty for host processes and when the cgroup has no pod UID |
+| `namespace`, `pod` | string | set when `podUid` matches a pod in the inventory |
+
+Command lines, environment and file contents are never read.
+
+## Example
+
+```json
+{"schemaVersion":"1","type":"pod","source":"kube","time":"2026-03-01T12:00:00Z","node":"gpu-1","namespace":"team-a","pod":"web-0","podUid":"6f1c...","gpuRequest":0}
+{"schemaVersion":"1","type":"gpu_usage","source":"dcgm","time":"2026-03-01T12:00:00Z","node":"gpu-1","namespace":"team-a","pod":"web-0","container":"main","gpu":"0","fbUsedMiB":4096,"gpuUtilPercent":30}
+{"schemaVersion":"1","type":"gpu_process","source":"proc","time":"2026-03-01T12:00:00Z","node":"gpu-1","namespace":"team-a","pod":"web-0","podUid":"6f1c...","pid":4242,"devices":["/dev/nvidia0","/dev/nvidiactl"]}
+```
+
+## Changes
+
+Adding an optional field keeps version 1. Renaming, removing or changing the
+meaning of a field bumps `schemaVersion`.

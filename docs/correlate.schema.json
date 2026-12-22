@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/gustcol/gpuwarden/docs/correlate.schema.json",
+  "title": "GPUWarden correlate report",
+  "type": "object",
+  "required": ["schemaVersion", "tool", "skewSeconds", "layers", "rules", "findings"],
+  "properties": {
+    "schemaVersion": { "const": "1" },
+    "tool": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": { "name": { "const": "gpuwarden" }, "version": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "skewSeconds": { "type": "number", "minimum": 0, "description": "Clock error allowed when two layers are joined on time (--skew)." },
+    "layers": { "type": "array", "items": { "$ref": "#/$defs/layer" }, "description": "One entry per layer, in the order scheduler, gpu, network, host." },
+    "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" }, "description": "One entry per rule, in id order." },
+    "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" }, "description": "Most severe first." }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "layerName": { "enum": ["scheduler", "gpu", "network", "host"] },
+    "layer": {
+      "type": "object",
+      "required": ["layer", "status", "records"],
+      "properties": {
+        "layer": { "$ref": "#/$defs/layerName" },
+        "status": { "enum": ["present", "degraded", "absent", "empty", "unreadable"], "description": "degraded: the layer is used, but an input given for it could not be read or rows of it were left out. The report is incomplete then." },
+        "records": { "type": "integer", "minimum": 0 },
+        "sources": { "type": "array", "items": { "enum": ["telemetry", "sacct", "flows"] }, "description": "The inputs that were given for this layer." },
+        "reason": { "type": "string", "description": "Why the layer is not present, or why it is degraded." },
+        "notes": { "type": "array", "items": { "type": "string" }, "description": "Counts of rows that were left out and of values that were cut." }
+      },
+      "additionalProperties": false
+    },
+    "rule": {
+      "type": "object",
+      "required": ["id", "scenario", "title", "status", "findings"],
+      "properties": {
+        "id": { "type": "string", "description": "XLR-001 onwards." },
+        "scenario": { "type": "string", "description": "The scenario of the threat catalogue the rule covers, S2 to S7." },
+        "title": { "type": "string" },
+        "status": { "enum": ["evaluated", "degraded", "not_evaluated"], "description": "degraded: the rule ran, but a layer is missing or degraded, the layers do not cover the same nodes and time, or records could not be judged. not_evaluated: a layer the rule needs is missing. Neither is a clean result." },
+        "reason": { "type": "string", "description": "Set when the status is not evaluated: every cause, separated by semicolons." },
+        "findings": { "type": "integer", "minimum": 0 },
+        "notes": { "type": "array", "items": { "type": "string" }, "description": "For information: what the rule let pass and why, for example records allowed by name or flows to known peers." },
+        "notApplicable": { "type": "array", "items": { "type": "string" }, "description": "Checks of the rule that cannot run on some nodes by design, as the operator declared (--slurm-nodes). Kept apart from what is missing: it does not make the rule degraded." }
+      },
+      "additionalProperties": false
+    },
+    "finding": {
+      "type": "object",
+      "required": ["id", "scenario", "title", "severity", "confidence", "entities", "window", "detectableAt", "evidence"],
+      "properties": {
+        "id": { "type": "string" },
+        "scenario": { "type": "string" },
+        "title": { "type": "string" },
+        "severity": { "enum": ["low", "medium", "high"], "description": "One layer of evidence is low, two are medium, three or more are high." },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
+        "entities": {
+          "type": "object",
+          "properties": {
+            "node": { "type": "string" },
+            "tenant": { "type": "string", "description": "Namespace of a pod, account of a Slurm job." },
+            "job": { "type": "string", "description": "sacct JobID, or namespace/pod." },
+            "namespace": { "type": "string" },
+            "pod": { "type": "string" },
+            "gpu": { "type": "string", "description": "GPU index as the DCGM exporter labels it." },
+            "pid": { "type": "integer" },
+            "process": { "type": "string" },
+            "peer": { "type": "string", "description": "Network peer: an address, or the workload at the other end." },
+            "peerTenant": { "type": "string" },
+            "peerJob": { "type": "string" }
+          },
+          "additionalProperties": false
+        },
+        "window": {
+          "type": "object",
+          "required": ["start", "end"],
+          "properties": { "start": { "type": "string", "format": "date-time" }, "end": { "type": "string", "format": "date-time" } },
+          "additionalProperties": false
+        },
+        "detectableAt": { "type": "string", "format": "date-time", "description": "Time of the record that completed the evidence. A live detector could not have reported earlier." },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["layer", "reason", "records", "refs"],
+            "properties": {
+              "layer": { "$ref": "#/$defs/layerName" },
+              "reason": { "type": "string" },
+              "records": { "type": "integer", "minimum": 0, "description": "Source records that support the reason. 0 when the evidence is that a record is missing." },
+              "refs": { "type": "array", "items": { "type": "string" }, "description": "Up to five source records as file:line. For missing records, nearby records for context." }
+            },
+            "additionalProperties": false
+          }
+        },
+        "notes": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    }
+  }
+}

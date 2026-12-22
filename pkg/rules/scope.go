@@ -1,0 +1,550 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package rules
+
+import (
+	"path"
+	"sort"
+	"strings"
+
+	"github.com/gustcol/gpuwarden/pkg/model"
+)
+
+// Options tune one evaluation run.
+type Options struct {
+	// Platform is kubernetes, openshift, or "" when it is not known (a --dir
+	// scan without SCC objects). It decides which rules apply and which
+	// namespace names are reserved: openshift and openshift-* are system
+	// namespaces only on OpenShift, because on plain Kubernetes anyone can
+	// create them. The same value drives both, so they cannot disagree.
+	Platform string
+	// IncludeSystem also evaluates objects in system namespaces
+	// (kube-system, openshift-*, the GPU operator namespaces, ...).
+	IncludeSystem bool
+	// NotCollected holds the kinds the collector could not read. Rules that
+	// need one of them are skipped, because "I could not look" must not turn
+	// into "there is no NetworkPolicy".
+	NotCollected map[string]bool
+	// Details optionally says why a kind is in NotCollected; it only adds
+	// text to the skip detail.
+	Details map[string]string
+	// Explicit is a namespace the user named with --namespace. It is
+	// evaluated even if it would otherwise count as a system namespace.
+	Explicit string
+	// PlatformNamespaces are namespaces the operator declared (--platform-namespaces)
+	// to be platform components: a policy engine, cert-manager. They are not
+	// tenants for the webhook service rule (GPW-034), for counting the tenants
+	// that use GPUs (GPW-035 to GPW-038) or for the namespace selector coverage
+	// (GPW-039). They are still scanned like any other namespace. The list comes
+	// from the scanner's own input, which tenants cannot write.
+	PlatformNamespaces []string
+	// TenantNamespaces, when not empty, limits who counts as a tenant to the
+	// namespaces that match one of these names or path.Match globs.
+	TenantNamespaces []string
+	// GPUDrivers are the DRA driver names from the scan config. They count as
+	// GPU drivers next to the built-in NVIDIA one.
+	GPUDrivers []string
+}
+
+func (o Options) openshift() bool { return o.Platform == PlatformOpenShift }
+
+// checkNeeds lists the kinds a check cannot work without. Most checks only
+// look at the object they are given and need nothing else. The RBAC checks
+// resolve who may use what through bindings and roles, so a kind they cannot
+// see would turn into "nobody can".
+var checkNeeds = map[string][]string{
+	"ns-no-networkpolicy":  {"Namespace", "NetworkPolicy", kindCiliumPolicy, kindCiliumClusterPol},
+	"netpol-ingress":       {"Namespace", "NetworkPolicy", kindCiliumPolicy, kindCiliumClusterPol},
+	"netpol-egress":        {"Namespace", "NetworkPolicy", kindCiliumPolicy, kindCiliumClusterPol},
+	"gpu-no-quota":         {"Namespace", "ResourceQuota", "Pod"},
+	"ns-no-quota":          {"Namespace", "ResourceQuota"},
+	"broad-admin-binding":  {"RoleBinding", "ClusterRoleBinding"},
+	"tenant-cluster-grant": {"ClusterRoleBinding", "ClusterRole", "RoleBinding", "Role"},
+	"scc-dangerous":        sccGrantKinds,
+	"scc-runasany":         sccGrantKinds,
+	"scc-grant-tenant":     sccGrantKinds,
+	"scc-broad-groups":     {"SecurityContextConstraints"},
+	"scc-restricted-loose": {"SecurityContextConstraints"},
+
+	"webhook-val-fail-open":  {"ValidatingWebhookConfiguration"},
+	"webhook-mut-fail-open":  {"MutatingWebhookConfiguration"},
+	"webhook-object-sel":     {"ValidatingWebhookConfiguration"},
+	"webhook-mut-object-sel": {"MutatingWebhookConfiguration"},
+	"webhook-ns-sel":         {"ValidatingWebhookConfiguration"},
+	"webhook-ns-coverage":    {"ValidatingWebhookConfiguration", "Namespace"},
+	"gpu-time-slicing":       gpuSharingKinds,
+	"gpu-mps":                gpuSharingKinds,
+	"gpu-share-not-renamed":  gpuSharingKinds,
+	"gpu-node-shared":        {"Node", "Pod"},
+	"gpu-toolkit-envvar":     {"ClusterPolicy"},
+	"gpu-nvidia-runtime":     {"RuntimeClass"},
+	"gpu-queue-bypass":       {"ResourceQuota"},
+	"gpu-node-replicas":      {"Node", "Pod"},
+	"gpu-node-mig-state":     {"Node", "Pod"},
+	"dra-no-quota":           {"Namespace", "ResourceQuota", "Pod"},
+	"ray-no-auth":            {kindRayCluster, "Pod"},
+	"dra-write":              {"ClusterRoleBinding", "ClusterRole", "RoleBinding", "Role"},
+	"batch-for-all":          {"ClusterRoleBinding", "ClusterRole"},
+}
+
+// gpuSharingKinds are what the sharing rules read: the ClusterPolicy or
+// device plugin DaemonSet that points at a config, and the ConfigMap itself.
+var gpuSharingKinds = []string{"ClusterPolicy", "ConfigMap", "DaemonSet", "Pod"}
+
+// sharingChecks are the checks that read a device plugin config through its
+// anchor and may need the standalone plugin DaemonSet of a platform namespace.
+var sharingChecks = map[string]bool{"gpu-time-slicing": true, "gpu-mps": true, "gpu-share-not-renamed": true}
+
+// NeedsClusterView reports whether the catalogue has a rule that judges
+// pods, DaemonSets and nodes across namespaces (the GPU sharing and node
+// rules), so a --namespace scan has to read them cluster-wide.
+func NeedsClusterView(rs []Rule) bool {
+	for _, r := range rs {
+		if sharingChecks[r.Check] || r.Check == "gpu-node-shared" || r.Check == "gpu-node-replicas" ||
+			r.Check == "gpu-node-mig-state" || r.Check == "dra-no-quota" || r.Check == "gpu-vulnerable-version" {
+			return true
+		}
+	}
+	return false
+}
+
+// checkPartial lists the kinds a check can do without: it still runs, on what
+// it has, but the scan is incomplete and says so (reason not-collected, exit 3).
+var checkPartial = map[string][]string{
+	"automount-token": {"ServiceAccount"},
+	// One check covers both kinds of webhook configuration. It runs on the
+	// kind it has, and the scan says it is incomplete.
+	"webhook-tenant-svc": {"ValidatingWebhookConfiguration", "MutatingWebhookConfiguration"},
+	"webhook-ip-url":     {"ValidatingWebhookConfiguration", "MutatingWebhookConfiguration"},
+	// A queueing API that is not installed is not collected and not an
+	// error. One that is installed but refused leaves the scan incomplete.
+	"gpu-queue-bypass": {"ClusterQueue", "LocalQueue", "Queue"},
+	// Claims are checked on their own; the namespace label needs Namespaces.
+	"dra-admin-access": {"Namespace"},
+	// Without nodes it still judges the pods that request a MIG device.
+	"mig-capability": {"Node"},
+}
+
+var sccGrantKinds = []string{"SecurityContextConstraints", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"}
+
+// Why a rule did not run.
+const (
+	SkipPlatform     = "platform"      // the rule is for another platform: informational
+	SkipNotCollected = "not-collected" // an input could not be read: the scan is incomplete
+)
+
+// Skip says that a rule did not run, and why.
+type Skip struct {
+	RuleID string
+	Reason string // SkipPlatform or SkipNotCollected
+	Detail string
+	// Partial means the rule still ran, on the input it had.
+	Partial bool
+}
+
+// skip reports whether the rule does not run with these options.
+func (o Options) skip(r Rule) (Skip, bool) {
+	if !r.AppliesTo(o.Platform) {
+		return Skip{RuleID: r.ID, Reason: SkipPlatform,
+			Detail: "applies to " + strings.Join(r.Platforms, ", ") + " only, scan is " + o.Platform}, true
+	}
+	var missing []string
+	for _, kind := range checkNeeds[r.Check] {
+		if o.NotCollected[kind] {
+			if d := o.Details[kind]; d != "" {
+				kind += " (" + d + ")"
+			}
+			missing = append(missing, kind)
+		}
+	}
+	if len(missing) > 0 {
+		return Skip{RuleID: r.ID, Reason: SkipNotCollected, Detail: "could not read " + strings.Join(missing, ", ")}, true
+	}
+	for _, kind := range checkPartial[r.Check] {
+		if o.NotCollected[kind] {
+			missing = append(missing, kind)
+		}
+	}
+	if len(missing) > 0 {
+		return Skip{RuleID: r.ID, Reason: SkipNotCollected, Partial: true,
+			Detail: "could not read " + strings.Join(missing, ", ") + "; the rule ran without them"}, true
+	}
+	return Skip{}, false
+}
+
+// Skips lists every rule that does not run, in catalogue order.
+func Skips(rs []Rule, o Options) []Skip {
+	var out []Skip
+	for _, r := range rs {
+		if s, ok := o.skip(r); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// Incomplete reports whether any skip means an input was not read. Platform
+// skips do not count: a rule that does not apply is not a gap.
+func Incomplete(skips []Skip) bool {
+	for _, s := range skips {
+		if s.Reason == SkipNotCollected {
+			return true
+		}
+	}
+	return false
+}
+
+// scope is what checks get besides the object: who counts as a tenant, the
+// platform, and the owner index.
+type scope struct {
+	platform string
+	owners   *ownerIndex
+	// notCollected mirrors Options.NotCollected.
+	notCollected map[string]bool
+	// noted holds, during one check call, the tenant namespaces a message is
+	// about. See affects.
+	noted map[string][]string
+	// sevs holds, during one check call, severities that replace the rule's
+	// own for single messages. See severity.
+	sevs map[string]string
+	// system tells platform namespaces apart. It ignores --include-system
+	// and --namespace: those choose what to report on, not who is a tenant.
+	system func(ns string) bool
+	// declared holds Options.PlatformNamespaces.
+	declared map[string]bool
+	// tenantPatterns holds Options.TenantNamespaces. Empty means every
+	// non-system namespace is a tenant.
+	tenantPatterns []string
+	// gpuNames caches the resource names the sharing configs advertise.
+	gpuNames map[string]bool
+	// dra caches the DRA index of the scan.
+	dra *model.DRAIndex
+	// gpuDrivers holds Options.GPUDrivers.
+	gpuDrivers []string
+	// versions holds what GPW-056 reports, see buildVersionReport.
+	versions *versionReport
+	// idx caches the by-kind and by-namespace index of the scan.
+	idx *resIndex
+}
+
+// draIndex returns the DRA index (device classes, claims, templates, slices).
+func (s *scope) draIndex(all []model.Resource) *model.DRAIndex {
+	if s.dra == nil {
+		s.dra = model.NewDRAIndexDrivers(all, s.gpuDrivers)
+	}
+	return s.dra
+}
+
+// affects ties a message to the tenant namespaces it is about and returns the
+// message unchanged, so a check can write `out = append(out, sc.affects(msg, ns))`.
+// An empty namespace is kept: it marks a finding tied to no single tenant, for
+// a grant that reaches everyone. The result is sorted and without repeats.
+func (s *scope) affects(msg string, namespaces ...string) string {
+	set := map[string]bool{}
+	for _, ns := range s.noted[msg] {
+		set[ns] = true
+	}
+	for _, ns := range namespaces {
+		set[ns] = true
+	}
+	if len(set) == 0 {
+		return msg
+	}
+	if s.noted == nil {
+		s.noted = map[string][]string{}
+	}
+	list := make([]string, 0, len(set))
+	for ns := range set {
+		list = append(list, ns)
+	}
+	sort.Strings(list)
+	s.noted[msg] = list
+	return msg
+}
+
+// severity gives one message a severity other than the rule's, for a rule
+// whose messages fall into classes (GPW-005, GPW-042). It returns the message
+// unchanged, like affects.
+func (s *scope) severity(msg, sev string) string {
+	if s.sevs == nil {
+		s.sevs = map[string]string{}
+	}
+	s.sevs[msg] = sev
+	return msg
+}
+
+// workload reports whether ns is a tenant that counts for the rules that
+// compare tenants and judge who serves a webhook: a tenant namespace that the
+// operator did not declare a platform namespace.
+func (s *scope) workload(ns string) bool { return s.tenant(ns) && !s.declared[ns] }
+
+// tenant reports whether ns holds tenant workloads.
+func (s *scope) tenant(ns string) bool {
+	if ns == "" || s.system(ns) {
+		return false
+	}
+	if len(s.tenantPatterns) == 0 {
+		return true
+	}
+	for _, p := range s.tenantPatterns {
+		if ok, _ := path.Match(p, ns); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsGPUOperator finds the namespaces that really hold the GPU operator.
+// Two things prove it:
+//
+//   - the namespace a collected ClusterPolicy reports in status.namespace.
+//     A ClusterPolicy is cluster scoped and the operator writes its status, so
+//     tenants cannot forge it;
+//   - a DaemonSet or Deployment labelled part-of=gpu-operator, or the NVIDIA
+//     device plugin, in one of the two fixed operator namespaces (gpu-operator,
+//     nvidia-gpu-operator). This cannot be checked against the API: anyone who
+//     can create a labelled DaemonSet in a namespace of that name can get it
+//     skipped. That is why the skipped namespaces are always listed by name.
+//
+// An ownerReference to a ClusterPolicy is deliberately not proof. Tenants
+// write the ownerReferences of their own objects, so a forged one would let
+// them hide a namespace from the scan. A namespace the operator declares with
+// --platform-namespaces (or in a config or profile) is handled by the callers.
+func holdsGPUOperator(resources []model.Resource) map[string]bool {
+	out := map[string]bool{}
+	for _, r := range resources {
+		if r.Kind() == "ClusterPolicy" {
+			if ns := model.Str(r, "status", "namespace"); ns != "" {
+				out[ns] = true
+			}
+		}
+	}
+	for _, r := range resources {
+		ns := r.Namespace()
+		if !model.IsGPUOperatorNamespace(ns) {
+			continue
+		}
+		if k := r.Kind(); k != "DaemonSet" && k != "Deployment" {
+			continue
+		}
+		if model.Str(r, "metadata", "labels", "app.kubernetes.io/part-of") == "gpu-operator" ||
+			strings.HasPrefix(r.Name(), "nvidia-device-plugin") {
+			out[ns] = true
+		}
+	}
+	return out
+}
+
+// holdsFlannel finds a kube-flannel namespace that really runs the CNI: a
+// DaemonSet named kube-flannel*, or labelled app=flannel or k8s-app=flannel.
+// Without one the namespace is an ordinary namespace, so a tenant cannot hide
+// workloads from the scan by choosing that name. As with the GPU operator, a
+// forged DaemonSet gets the namespace skipped, which is why skipped namespaces
+// are always listed by name.
+func holdsFlannel(resources []model.Resource) map[string]bool {
+	out := map[string]bool{}
+	for _, r := range resources {
+		ns := r.Namespace()
+		if !model.IsFlannelNamespace(ns) || r.Kind() != "DaemonSet" {
+			continue
+		}
+		labels := model.Map(r, "metadata", "labels")
+		if strings.HasPrefix(r.Name(), "kube-flannel") || labels["app"] == "flannel" || labels["k8s-app"] == "flannel" {
+			out[ns] = true
+		}
+	}
+	return out
+}
+
+// platformSystem returns the test for "this namespace belongs to the
+// platform", for the platform and resources of this scan.
+func platformSystem(resources []model.Resource, o Options) func(ns string) bool {
+	gpu := holdsGPUOperator(resources)
+	flannel := holdsFlannel(resources)
+	return func(ns string) bool {
+		switch {
+		case ns == "":
+			return false
+		case model.IsSystemNamespace(ns):
+			return true
+		case o.openshift() && model.IsOpenShiftNamespace(ns):
+			return true
+		}
+		return gpu[ns] || flannel[ns]
+	}
+}
+
+// systemFilter is platformSystem except that a namespace the user named with
+// --namespace is never skipped.
+func systemFilter(resources []model.Resource, o Options) func(ns string) bool {
+	system := platformSystem(resources, o)
+	return func(ns string) bool { return ns != o.Explicit && system(ns) }
+}
+
+// systemNamespaceOf returns the namespace a resource counts under for the
+// system filter: its own name for Namespace and Project objects.
+func systemNamespaceOf(res model.Resource) string {
+	if k := res.Kind(); k == "Namespace" || k == "Project" {
+		return res.Name()
+	}
+	return res.Namespace()
+}
+
+// SkippedSystem returns how many resources the system namespace filter leaves
+// out and the sorted names of those namespaces, so the caller can say so.
+func SkippedSystem(resources []model.Resource, o Options) (n int, namespaces []string) {
+	if o.IncludeSystem {
+		return 0, nil
+	}
+	isSystem := systemFilter(resources, o)
+	seen := map[string]bool{}
+	for _, r := range resources {
+		if ns := systemNamespaceOf(r); isSystem(ns) {
+			n++
+			seen[ns] = true
+		}
+	}
+	for ns := range seen {
+		namespaces = append(namespaces, ns)
+	}
+	sort.Strings(namespaces)
+	return n, namespaces
+}
+
+// inScope drops the resources the rules should not look at. Pods and
+// workloads are always evaluated: nothing is skipped because of who claims to
+// own them.
+func inScope(resources []model.Resource, o Options) []model.Resource {
+	isSystem := systemFilter(resources, o)
+	out := make([]model.Resource, 0, len(resources))
+	for _, r := range resources {
+		if !o.IncludeSystem && isSystem(systemNamespaceOf(r)) {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// mergeOwned folds a finding on an owned object (a Pod, a ReplicaSet, a Job)
+// into the identical finding on its owner, so one misconfigured Deployment is
+// not reported once per replica.
+//
+// Only the finding is merged, never the object: every pod is still evaluated
+// on its own spec. A finding is dropped only when an ancestor, reached through
+// controller ownerReferences that match a collected object by uid, kind, name and
+// namespace, carries the same rule and the same message. If the chain cannot
+// be followed (an owner was not collected, the uid does not match), the
+// finding stays. Anyone who can create pods can write any ownerReference, so
+// the worst a forged one can do is merge a finding into an ancestor that
+// reports the very same thing. Pods with ephemeral containers are never
+// merged: those containers are added after creation and the owner's template
+// does not describe them.
+func mergeOwned(findings []Finding, subjects []model.Resource, ix *ownerIndex) []Finding {
+	for i, f := range findings {
+		id := identity(subjects[i])
+		if ix.reported[id] == nil {
+			ix.reported[id] = map[string]bool{}
+		}
+		ix.reported[id][f.RuleID+"|"+f.Message] = true
+	}
+	out := findings[:0:0]
+	for i, f := range findings {
+		res := subjects[i]
+		if len(model.Slice(model.Map(res, "spec"), "ephemeralContainers")) == 0 &&
+			ix.ancestorReports(res, f.RuleID+"|"+f.Message) {
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// newOwnerIndex indexes the resources by uid for the owner chain walks.
+func newOwnerIndex(all []model.Resource) *ownerIndex {
+	ix := &ownerIndex{
+		byUID:    map[string]model.Resource{},
+		dup:      map[string]bool{},
+		reported: map[string]map[string]bool{},
+	}
+	for _, r := range all {
+		uid := model.Str(r, "metadata", "uid")
+		if uid == "" {
+			continue
+		}
+		if _, seen := ix.byUID[uid]; seen {
+			ix.dup[uid] = true // --dir input is arbitrary; live uids are unique
+		}
+		ix.byUID[uid] = r
+	}
+	return ix
+}
+
+// ownerIndex is what the owner chain walk looks things up in.
+type ownerIndex struct {
+	byUID map[string]model.Resource
+	// dup holds uids that more than one object claims. A chain that touches
+	// one cannot be told apart from a forged one, so it is unverifiable.
+	dup map[string]bool
+	// reported holds "rule|message" per exact object, keyed by identity and
+	// not by the bare uid.
+	reported map[string]map[string]bool
+}
+
+// identity names one exact object, so two objects that share a uid still get
+// separate entries.
+func identity(r model.Resource) string {
+	return r.Namespace() + "/" + r.Kind() + "/" + r.Name() + "/" + model.Str(r, "metadata", "uid")
+}
+
+// ancestorReports follows the controller chain up from res. It answers true
+// only when the chain is a clean line that ends at a root (an object with no
+// controller owner) and that root reports key. A root is never merged into
+// anything, so its finding always survives in the output; whatever is merged
+// into it is covered by it.
+//
+// Anything else is unverifiable and returns false, so the finding is kept:
+// more than one controller reference, an owner that was not collected or does
+// not match on uid, kind, name and namespace, a reference back to the object
+// itself, or any loop (A owns B owns A). Loops are forged by definition, and
+// without a root no finding in them would be left standing.
+func (ix *ownerIndex) ancestorReports(res model.Resource, key string) bool {
+	onChain := map[string]bool{}
+	if uid := model.Str(res, "metadata", "uid"); uid != "" {
+		if ix.dup[uid] {
+			return false
+		}
+		onChain[uid] = true
+	}
+	cur := res
+	for depth := 0; depth < 8; depth++ {
+		var ctrl []map[string]any
+		refs, _ := model.Map(cur, "metadata")["ownerReferences"].([]any)
+		for _, o := range refs {
+			if ref, _ := o.(map[string]any); ref != nil {
+				if isController, _ := ref["controller"].(bool); isController {
+					ctrl = append(ctrl, ref)
+				}
+			}
+		}
+		if len(ctrl) == 0 {
+			// Reached the top. The first object is the subject itself, which
+			// has nothing above it to merge into.
+			return depth > 0 && ix.reported[identity(cur)][key]
+		}
+		if len(ctrl) != 1 {
+			return false
+		}
+		uid, _ := ctrl[0]["uid"].(string)
+		kind, _ := ctrl[0]["kind"].(string)
+		name, _ := ctrl[0]["name"].(string)
+		owner, ok := ix.byUID[uid]
+		if !ok || ix.dup[uid] || onChain[uid] || owner.Kind() != kind || owner.Name() != name || owner.Namespace() != cur.Namespace() {
+			return false
+		}
+		onChain[uid] = true
+		cur = owner
+	}
+	return false
+}

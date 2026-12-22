@@ -1,0 +1,121 @@
+# E4: a tenant that is wrong on purpose, as a positive control for the scanner.
+# `gpuwarden scan --live --namespace gpuwarden-e4` must report every rule.
+#
+# LAB ONLY. Works on Kubernetes and OpenShift.
+# Kubernetes: the Pod Security Admission labels below let the pods start.
+# OpenShift: also let the default service account use the privileged SCC.
+# Apply the namespace first, then grant, then apply the pods (see docs/LAB.md):
+#   oc create rolebinding gpuwarden-e4-scc-privileged \
+#     --clusterrole=system:openshift:scc:privileged \
+#     --serviceaccount=gpuwarden-e4:default -n gpuwarden-e4
+# (kubectl accepts the same command.)
+# The namespace deliberately has no NetworkPolicy and no ResourceQuota.
+# Everything here lives inside gpuwarden-e4: no ClusterRoleBinding, no SCC.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gpuwarden-e4
+  labels:
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/warn: privileged
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: host-namespaces, namespace: gpuwarden-e4}
+spec:
+  hostIPC: true
+  hostPID: true
+  hostNetwork: true
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "86400"]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: privileged, namespace: gpuwarden-e4}
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "86400"]
+      securityContext:
+        privileged: true
+        capabilities: {add: [SYS_ADMIN]}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: host-shm, namespace: gpuwarden-e4}
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "86400"]
+      volumeMounts:
+        - {name: shm, mountPath: /dev/shm}
+  volumes:
+    - name: shm
+      hostPath: {path: /dev/shm}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: gpu-device, namespace: gpuwarden-e4}
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "86400"]
+      volumeMounts:
+        - {name: dev, mountPath: /host-dev}
+  volumes:
+    - name: dev
+      hostPath: {path: /dev}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: gpu-env, namespace: gpuwarden-e4}
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "86400"]
+      env:
+        - {name: NVIDIA_VISIBLE_DEVICES, value: all}
+        - {name: CUDA_MPS_PIPE_DIRECTORY, value: /tmp/mps-other-tenant}   # GPW-020
+        - {name: NVIDIA_DRIVER_CAPABILITIES, value: all}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: host-port, namespace: gpuwarden-e4}   # GPW-014
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "86400"]
+      ports:
+        - {containerPort: 8080, hostPort: 18080}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: seccomp-unconfined, namespace: gpuwarden-e4}   # GPW-016
+spec:
+  securityContext:
+    seccompProfile: {type: Unconfined}
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "86400"]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: runtime-socket, namespace: gpuwarden-e4}   # GPW-018 (and GPW-006)
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "86400"]
+      volumeMounts:
+        - {name: run, mountPath: /host-run, readOnly: true}
+  volumes:
+    - name: run
+      hostPath: {path: /run}       # a parent of the runtime sockets; exists on every node

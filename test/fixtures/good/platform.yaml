@@ -1,0 +1,61 @@
+# The same areas done right: GPW-053, 054, 055, 057 must stay quiet.
+apiVersion: ray.io/v1
+kind: RayCluster
+metadata:
+  name: ray-closed
+  namespace: tenant-good
+spec:
+  authOptions: {mode: token}
+  headGroupSpec:
+    serviceType: ClusterIP
+    template:
+      spec:
+        containers:
+          - name: ray-head
+            image: rayproject/ray:2.61.0
+---
+# A DRA driver identity limited to its own driver and its own node.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: dra-node-driver-status-updater
+rules:
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceclaims/driver"]
+    verbs: ["associated-node:patch", "associated-node:update"]
+    resourceNames: ["gpu.nvidia.com"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: dra-node-driver-status-updater
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: dra-node-driver-status-updater}
+subjects:
+  - {kind: ServiceAccount, name: driver, namespace: kube-system}
+---
+# Batch users get their rights per namespace.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: batch-user-ray
+rules:
+  - apiGroups: ["ray.io"]
+    resources: ["rayjobs"]
+    verbs: ["create", "get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: batch-user-ray
+  namespace: tenant-good
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: batch-user-ray}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: Group, name: team-good}
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: mig-node-good
+  labels:
+    nvidia.com/mig.config: all-1g.5gb
+    nvidia.com/mig.config.state: success

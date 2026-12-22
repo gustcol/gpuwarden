@@ -1,0 +1,214 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/anomaly"
+	"github.com/gustcol/gpuwarden/pkg/telemetry"
+)
+
+func runAgent(args []string) int {
+	fs := flag.NewFlagSet("agent", flag.ExitOnError)
+	node := fs.String("node", firstNonEmpty(os.Getenv("NODE_NAME"), hostname()), "node name (default $NODE_NAME, then the hostname)")
+	interval := fs.Duration("interval", 15*time.Second, "collection interval")
+	dcgm := fs.String("dcgm-url", "", "DCGM exporter metrics URL, for example http://localhost:9400/metrics")
+	out := fs.String("out", "-", "JSON lines output: a file (appended) or - for stdout")
+	listen := fs.String("listen", ":9402", "address for /metrics (the agent's own counters); empty disables")
+	hostPID := fs.Bool("host-pid", false, "scan /proc for processes that hold /dev/nvidia* open (needs hostPID to see other pods)")
+	procRoot := fs.String("proc-root", "/proc", "proc mount to scan with --host-pid")
+	kube := fs.String("kube", "auto", "pod inventory from the API server: auto (when in a cluster), on, off")
+	podsFile := fs.String("pods-file", "", "read the pod inventory from a PodList JSON file instead of the API server")
+	once := fs.Bool("once", false, "collect one round and exit")
+	_ = fs.Parse(args)
+
+	var w io.Writer = os.Stdout
+	if *out != "-" {
+		f, err := os.OpenFile(*out, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+		defer f.Close()
+		w = f
+	}
+	var pods telemetry.PodSource
+	switch {
+	case *podsFile != "":
+		pods = telemetry.FilePods(*podsFile)
+	case *kube == "on" || (*kube == "auto" && os.Getenv("KUBERNETES_SERVICE_HOST") != ""):
+		kp, err := telemetry.InClusterPods(*node)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+		pods = kp
+	case *kube != "auto" && *kube != "off":
+		fmt.Fprintln(os.Stderr, "error: --kube must be auto, on or off")
+		return 2
+	}
+	if *dcgm == "" && !*hostPID && pods == nil {
+		fmt.Fprintln(os.Stderr, "error: nothing to collect; set --dcgm-url, --host-pid or a pod inventory")
+		return 2
+	}
+	a := telemetry.NewAgent(telemetry.Config{
+		Node: *node, Interval: *interval, DCGMURL: *dcgm, HostPID: *hostPID, ProcRoot: *procRoot,
+		Pods: pods, Out: w,
+		Logf: func(f string, v ...any) { fmt.Fprintf(os.Stderr, "gpuwarden agent: "+f+"\n", v...) },
+	})
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if *listen != "" && !*once {
+		mux := http.NewServeMux()
+		mux.Handle("/metrics", a.Metrics.Handler())
+		srv := &http.Server{Addr: *listen, Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+		go func() {
+			if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				fmt.Fprintln(os.Stderr, "gpuwarden agent: metrics server:", err)
+			}
+		}()
+		defer srv.Close()
+	}
+	if err := a.Run(ctx, *once); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 1
+	}
+	return 0
+}
+
+func runAnomaly(args []string) int {
+	fs := flag.NewFlagSet("anomaly", flag.ExitOnError)
+	in := fs.String("in", "", "telemetry JSON lines file (- for stdin)")
+	format := fs.String("format", "text", "text or json")
+	failOn := fs.String("fail-on", "", "exit 1 when a finding is at least this severe: low, medium or high. Default: never (exit 0 even with high findings)")
+	d := anomaly.DefaultConfig()
+	window := fs.Int("window", d.Window, "samples kept per baseline")
+	minSamples := fs.Int("min-samples", d.MinSamples, "samples needed before the baseline is used")
+	k := fs.Float64("k", d.K, "spike threshold in robust standard deviations (MAD based)")
+	ignore := fs.String("ignore-namespaces", "", "comma separated namespaces that every rule skips. Risky: a tenant who can create such a namespace hides its GPU use. Default: none")
+	hostAllow := fs.String("host-allow", "", "comma separated comm names or exe paths of host processes that may hold a GPU device (ANM-006). Default: none")
+	_ = fs.Parse(args)
+	if *in == "" || (*format != "text" && *format != "json") {
+		fmt.Fprintln(os.Stderr, "usage: gpuwarden anomaly --in <telemetry.jsonl> [--format text|json] [--fail-on low|medium|high]  (default fail-on: never)")
+		return 2
+	}
+	switch {
+	case *window < 1:
+		fmt.Fprintf(os.Stderr, "error: --window must be at least 1 (got %d)\n", *window)
+		return 2
+	case *minSamples < 1:
+		fmt.Fprintf(os.Stderr, "error: --min-samples must be at least 1 (got %d)\n", *minSamples)
+		return 2
+	case !(*k > 0) || math.IsInf(*k, 0):
+		fmt.Fprintf(os.Stderr, "error: --k must be a number greater than 0 (got %v)\n", *k)
+		return 2
+	}
+	var threshold anomaly.Severity
+	if *failOn != "" {
+		threshold = anomaly.Severity(*failOn)
+		if threshold.Rank() == 0 {
+			fmt.Fprintln(os.Stderr, "error: --fail-on must be low, medium or high (leave it out to never fail on findings)")
+			return 2
+		}
+	}
+	var r io.Reader = os.Stdin
+	if *in != "-" {
+		f, err := os.Open(*in)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+		defer f.Close()
+		r = f
+	}
+	recs, err := telemetry.ReadAll(r)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+	if len(recs) == 0 {
+		fmt.Fprintln(os.Stderr, "warning: no telemetry records were read, so nothing was checked; exit 3 (incomplete)")
+		return 3
+	}
+	cfg := d
+	cfg.Window, cfg.MinSamples, cfg.K = *window, *minSamples, *k
+	cfg.IgnoreNamespaces = splitList(*ignore)
+	cfg.HostAllow = splitList(*hostAllow)
+	findings := anomaly.Analyze(recs, cfg)
+
+	if *format == "json" {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if findings == nil {
+			findings = []anomaly.Finding{}
+		}
+		_ = enc.Encode(map[string]any{"schemaVersion": "1", "records": len(recs), "findings": findings})
+	} else {
+		fmt.Printf("%d records, %d findings\n", len(recs), len(findings))
+		for _, f := range findings {
+			where := f.Namespace
+			if f.Pod != "" {
+				where += "/" + f.Pod
+			}
+			fmt.Printf("\n[%s] %s score %.0f  %s on %s\n  %s\n  first %s, last %s, seen %d times\n",
+				strings.ToUpper(string(f.Severity)), f.ID, f.Score, safeText(where), safeText(f.Node), safeText(f.Reason),
+				f.FirstSeen.Format(time.RFC3339), f.LastSeen.Format(time.RFC3339), f.Count)
+		}
+	}
+	if threshold != "" {
+		for _, f := range findings {
+			if f.Severity.Rank() >= threshold.Rank() {
+				return 1
+			}
+		}
+	}
+	return 0
+}
+
+func hostname() string {
+	h, _ := os.Hostname()
+	return h
+}
+
+func firstNonEmpty(vs ...string) string {
+	for _, v := range vs {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, v := range strings.Split(s, ",") {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// safeText escapes control characters so record fields cannot forge lines in
+// the text output.
+func safeText(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) {
+			return '?'
+		}
+		return r
+	}, s)
+}

@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GPUWarden verify report",
+  "description": "JSON report written by gpuwarden verify --json. See docs/verify-schema.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schemaVersion", "tool", "cli", "platform", "runId", "node", "kept", "startedAt", "finishedAt", "probes", "summary", "exitCode"],
+  "properties": {
+    "schemaVersion": { "const": "1" },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": { "name": { "type": "string" }, "version": { "type": "string" } }
+    },
+    "cli": { "type": "string", "description": "oc, kubectl or docker" },
+    "platform": { "enum": ["kubernetes", "openshift", "host"] },
+    "runId": { "type": "string" },
+    "node": { "type": "string" },
+    "kept": { "type": "boolean" },
+    "startedAt": { "type": "string", "format": "date-time" },
+    "finishedAt": { "type": "string", "format": "date-time" },
+    "probes": { "type": "array", "items": { "$ref": "#/$defs/probe" } },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pass", "leak", "inconclusive"],
+      "properties": {
+        "pass": { "type": "integer", "minimum": 0 },
+        "leak": { "type": "integer", "minimum": 0 },
+        "inconclusive": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "exitCode": { "enum": [0, 1, 4] }
+  },
+  "$defs": {
+    "mode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["outcome", "detail", "namespaces"],
+      "properties": {
+        "outcome": { "enum": ["FOUND", "NOT_FOUND", "ERROR"] },
+        "detail": { "type": "string" },
+        "namespaces": { "type": "array", "items": { "type": "string" } },
+        "node": { "type": "string", "description": "The node the run used, when known. Optional: gpuwarden report --verify accepts a file without it." },
+        "gpu": { "$ref": "#/$defs/gpu" },
+        "writerGpuUuid": { "type": "string" },
+        "readerAttempts": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "gpu": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "driverVersion": { "type": "string" },
+        "cudaDriverVersion": { "type": "string" },
+        "uuid": { "type": "string" },
+        "migMode": { "enum": ["enabled", "disabled", "unsupported"] }
+      }
+    },
+    "probe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "verdict", "reason"],
+      "properties": {
+        "id": { "enum": ["B1", "B2", "B3", "B4", "B5"] },
+        "name": { "type": "string" },
+        "verdict": { "enum": ["PASS", "LEAK", "INCONCLUSIVE"] },
+        "reason": { "type": "string" },
+        "broken": { "$ref": "#/$defs/mode" },
+        "isolated": { "$ref": "#/$defs/mode" }
+      }
+    }
+  }
+}

@@ -1,0 +1,1290 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package correlate
+
+import (
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/telemetry"
+)
+
+// activeUtil is the utilization from which XLR-005 says a pod is computing.
+const activeUtil = 10
+
+func (ix *index) exempt(j *Job) bool {
+	for _, e := range ix.cfg.Exemptions {
+		if j.Namespace == e.Namespace && strings.HasPrefix(j.Pod, e.PodPrefix) && (j.OwnerKind == "" || j.OwnerKind == "DaemonSet") {
+			return true
+		}
+	}
+	return false
+}
+
+// hostAllowed reports whether a host process is on the allowlist. An entry
+// that starts with "/" must equal the executable path. A bare name matches
+// comm, which the process sets itself, so it is accepted only when the
+// record carries no exe; byName is true then.
+func (ix *index) hostAllowed(r *TRec) (ok, byName bool) {
+	for _, a := range ix.cfg.HostAllow {
+		switch {
+		case a == "":
+		case strings.HasPrefix(a, "/"):
+			if a == r.Exe {
+				return true, false
+			}
+		case r.Exe == "" && a == r.Comm:
+			return true, true
+		}
+	}
+	return false, false
+}
+
+func procName(r *TRec) string {
+	switch {
+	case r.Comm != "":
+		return r.Comm
+	case r.Exe != "":
+		return r.Exe
+	case r.PID != nil:
+		return fmt.Sprintf("pid %d", *r.PID)
+	}
+	return "unknown process"
+}
+
+func gib(b int64) string { return fmt.Sprintf("%.1f GiB", float64(b)/(1<<30)) }
+
+func dur(d time.Duration) string { return d.Round(time.Second).String() }
+
+func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
+
+// ---- XLR-001: GPU use without a matching allocation (S3) ----
+
+type outsideSubject struct {
+	wkey
+	Host bool // GPU use on the node outside every pod
+}
+
+type outsideAcc struct {
+	times       map[int64]time.Time
+	gpuRefs     []Ref
+	hostRefs    []Ref
+	schedReason string
+	schedRefs   []Ref
+	schedFound  bool // the scheduler evidence is a record, not a missing one
+	names       []string
+	pid         *int
+	gpu         string
+}
+
+func ruleOutsideJob(ix *index) ruleOut {
+	accs := map[outsideSubject]*outsideAcc{}
+	var order []outsideSubject
+	var noSched, noInventory, claims, noCount, conflict, byName int
+	var byNameRefs []Ref
+	get := func(s outsideSubject) *outsideAcc {
+		a := accs[s]
+		if a == nil {
+			a = &outsideAcc{times: map[int64]time.Time{}}
+			accs[s] = a
+			order = append(order, s)
+		}
+		return a
+	}
+	// judgePod says why the pod that holds the name at t has no allocation,
+	// or ok=false when it has one or the scheduler layer cannot tell.
+	judgePod := func(k wkey, t time.Time) (reason string, refs []Ref, found, ok bool) {
+		if j := ix.podAt(k, t); j != nil {
+			switch {
+			case j.UnresolvedClaims > 0:
+				claims++ // the request is unknown: ANM-007 reports these pods
+				return "", nil, false, false
+			case j.GPUs > 0 || ix.exempt(j):
+				return "", nil, false, false
+			}
+			return fmt.Sprintf("the pod inventory lists %s with no GPU request", k), []Ref{j.Ref}, true, true
+		}
+		switch {
+		case !ix.inventory(k.Node):
+			noSched++
+			return "", nil, false, false
+		case !ix.inventoryAt(k.Node, t):
+			noInventory++ // the inventory was not read in that round
+			return "", nil, false, false
+		}
+		return fmt.Sprintf("the pod inventory of %s has no pod %s/%s at that time", k.Node, k.Namespace, k.Pod), []Ref{ix.nodes[k.Node].FirstPod}, false, true
+	}
+
+	for i := range ix.ds.Telemetry {
+		r := &ix.ds.Telemetry[i]
+		k := ix.keys[i]
+		inPod := k.Pod != ""
+		switch r.Type {
+		case telemetry.TypeGPUUsage:
+			used := (r.GPUUtilPercent != nil && *r.GPUUtilPercent >= ix.cfg.MinUtil) || (r.FBUsedMiB != nil && *r.FBUsedMiB >= ix.cfg.MinFBMiB)
+			if !inPod || !used {
+				continue
+			}
+			reason, refs, found, ok := judgePod(k, r.Time)
+			if !ok {
+				continue
+			}
+			a := get(outsideSubject{wkey: k})
+			a.schedReason, a.schedRefs, a.schedFound = reason, refs, found
+			a.gpuRefs = append(a.gpuRefs, r.Ref)
+			a.times[r.Time.Unix()] = r.Time
+			a.gpu = r.GPU
+		case telemetry.TypeGPUProcess:
+			var reason string
+			var refs []Ref
+			found := false
+			s := outsideSubject{wkey: k}
+			switch {
+			case inPod:
+				var ok bool
+				if reason, refs, found, ok = judgePod(k, r.Time); !ok {
+					continue
+				}
+			case r.PodUID != "":
+				switch {
+				case !ix.inventory(r.Node):
+					noSched++
+					continue
+				case !ix.inventoryAt(r.Node, r.Time):
+					noInventory++
+					continue
+				}
+				s = outsideSubject{wkey{Node: r.Node}, true}
+				reason = fmt.Sprintf("a process cgroup names a pod UID that the pod inventory of %s never lists", r.Node)
+				refs = []Ref{ix.nodes[r.Node].FirstPod}
+			default:
+				if ok, name := ix.hostAllowed(r); ok {
+					if name {
+						byName++
+						byNameRefs = append(byNameRefs, r.Ref)
+					}
+					continue
+				}
+				// A job covers GPU use on its node only if it was given a GPU.
+				jobs := ix.slurmAt(r.Node, r.Time, r.Time)
+				covered, unknown, disputed := false, false, false
+				for _, j := range jobs {
+					switch {
+					case j.Conflict:
+						disputed = true
+					case j.GPUs > 0:
+						covered = true
+					case j.GPUs < 0 || !ix.sacctHasGPU:
+						unknown = true
+					}
+				}
+				if covered {
+					continue
+				}
+				if disputed {
+					conflict++
+					continue
+				}
+				if unknown {
+					noCount++
+					continue
+				}
+				s = outsideSubject{wkey{Node: r.Node}, true}
+				switch {
+				case len(jobs) > 0:
+					reason = fmt.Sprintf("the Slurm job(s) that hold %s at that time (%s) were allocated no GPU", r.Node, jobIDs(jobs))
+					refs, found = []Ref{jobs[0].Ref}, true
+				case ix.hasSacct && ix.inventory(r.Node):
+					reason = fmt.Sprintf("the process runs outside every pod, and no Slurm job in the sacct file holds %s at that time", r.Node)
+					refs = []Ref{ix.nodes[r.Node].FirstPod}
+				case ix.hasSacct:
+					reason = fmt.Sprintf("no Slurm job in the sacct file holds %s at that time", r.Node)
+					refs = ix.nearestJobs(r.Node, r.Time)
+				case ix.inventory(r.Node):
+					reason = fmt.Sprintf("the process runs outside every pod on %s", r.Node)
+					refs = []Ref{ix.nodes[r.Node].FirstPod}
+				default:
+					noSched++
+					continue
+				}
+			}
+			a := get(s)
+			if a.schedReason == "" {
+				a.schedReason, a.schedRefs, a.schedFound = reason, refs, found
+			}
+			a.hostRefs = append(a.hostRefs, r.Ref)
+			a.times[r.Time.Unix()] = r.Time
+			if name := procName(r); !contains(a.names, name) {
+				a.names = append(a.names, name)
+			}
+			a.pid = r.PID
+		}
+	}
+
+	var out ruleOut
+	for _, s := range order {
+		a := accs[s]
+		if len(a.times) < ix.cfg.MinRounds {
+			continue
+		}
+		ts := sortedTimes(a.times)
+		f := Finding{
+			Entities:     Entities{Node: s.Node, Namespace: s.Namespace, Pod: s.Pod, Tenant: s.Namespace, GPU: a.gpu},
+			Window:       Window{ts[0], ts[len(ts)-1]},
+			DetectableAt: ts[ix.cfg.MinRounds-1],
+		}
+		if len(a.names) == 1 {
+			f.Entities.Process, f.Entities.PID = a.names[0], a.pid
+		}
+		if a.schedFound {
+			f.Evidence = append(f.Evidence, ix.evidence(Scheduler, a.schedReason, a.schedRefs))
+		} else {
+			f.Evidence = append(f.Evidence, ix.absence(Scheduler, a.schedReason, a.schedRefs...))
+			if s.Host && ix.ds.sacctSkipped > 0 {
+				// The missing job may be one of the rows that were left out.
+				f.ambiguous = true
+				f.Notes = append(f.Notes, fmt.Sprintf("%d row(s) of the sacct output could not be read; the job that explains this use may be among them", ix.ds.sacctSkipped))
+			}
+		}
+		if len(a.gpuRefs) > 0 {
+			f.Evidence = append(f.Evidence, ix.evidence(GPU, fmt.Sprintf("GPU memory or utilization was attributed to the pod in %d samples", len(a.gpuRefs)), a.gpuRefs))
+		}
+		if len(a.hostRefs) > 0 {
+			what := "process " + a.names[0]
+			if len(a.names) > 1 {
+				// Counted per node: a process that changes its name every round is still one use.
+				what = fmt.Sprintf("processes under %d names (%s)", len(a.names), some(a.names))
+			}
+			f.Evidence = append(f.Evidence, ix.evidence(Host, fmt.Sprintf("%s held an NVIDIA device in %d rounds", what, len(ts)), a.hostRefs))
+		}
+		out.findings = append(out.findings, f)
+	}
+	if byName > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("%d record(s) of host processes were allowed by name only, because they carry no exe; a process can set its own name (for example %s)",
+			byName, strings.Join(ix.refs(byNameRefs), ", ")))
+	}
+	if noSched > 0 {
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d record(s) on nodes without scheduler data (no pod inventory and no sacct file) were not judged", noSched))
+	}
+	if noInventory > 0 {
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d record(s) from rounds in which the pod inventory was not read were not judged", noInventory))
+	}
+	if claims > 0 {
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d record(s) of pods with DRA claims that could not be resolved were not judged, because their GPU request is unknown (see ANM-007)", claims))
+	}
+	if conflict > 0 {
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d record(s) of host processes were not judged, because the sacct rows of the job that holds their node contradict each other", conflict))
+	}
+	if noCount > 0 {
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d record(s) of host processes on nodes held by a Slurm job whose GPU count sacct did not give were not judged", noCount))
+	}
+	return out
+}
+
+// nearestJobs returns the last Slurm job that started on node before t and
+// the first one after, for context.
+func (ix *index) nearestJobs(node string, t time.Time) []Ref {
+	n := ix.nodes[node]
+	if n == nil {
+		return nil
+	}
+	i := sort.Search(len(n.slurm), func(i int) bool { return n.slurm[i].Start.After(t) })
+	var out []Ref
+	if i > 0 {
+		out = append(out, n.slurm[i-1].Ref)
+	}
+	if i < len(n.slurm) {
+		out = append(out, n.slurm[i].Ref)
+	}
+	return out
+}
+
+func sortedTimes(m map[int64]time.Time) []time.Time {
+	out := make([]time.Time, 0, len(m))
+	for _, t := range m {
+		out = append(out, t)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Before(out[j]) })
+	return out
+}
+
+// ---- XLR-002: signs of hidden mining (S2) ----
+
+type signal struct {
+	layer              Layer
+	start, end, detect time.Time
+	ev                 Evidence
+	peer, proc, gpu    string
+}
+
+func ruleHiddenMiner(ix *index) ruleOut {
+	sigs := map[wkey][]signal{}
+	add := func(k wkey, s signal) { sigs[k] = append(sigs[k], s) }
+
+	// GPU: every stretch of utilization that stays high and flat.
+	for k, byGPU := range ix.usage {
+		for gpu, pts := range byGPU {
+			for _, s := range ix.steady(pts) {
+				s.gpu = gpu
+				add(k, s)
+			}
+		}
+	}
+
+	// Network: small flows to one outside peer at regular intervals.
+	type peerKey struct {
+		wkey
+		Peer string
+		Port int
+	}
+	byPeer := map[peerKey][]int{}
+	known := 0
+	for i, f := range ix.flows {
+		if f.PeerScope != ScopeExternal || f.Peer == "" || f.BytesOut+f.BytesIn > ix.cfg.BeaconMaxBytes {
+			continue
+		}
+		if contains(ix.cfg.KnownPeers, f.Peer) || contains(ix.cfg.KnownPeers, fmt.Sprintf("%s:%d", f.Peer, f.PeerPort)) {
+			known++
+			continue
+		}
+		pk := peerKey{wkey{f.Node, f.Namespace, f.Pod}, f.Peer, f.PeerPort}
+		byPeer[pk] = append(byPeer[pk], i)
+	}
+	for pk, idx := range byPeer {
+		for _, s := range ix.beacons(idx) {
+			s.peer = pk.Peer
+			if pk.Port != 0 {
+				s.peer = fmt.Sprintf("%s:%d", pk.Peer, pk.Port)
+			}
+			s.ev.Reason = fmt.Sprintf("%d small flows to %s outside the cluster at regular intervals", s.ev.Records, s.peer)
+			add(pk.wkey, s)
+		}
+	}
+
+	// Host: a GPU process that is not one of the pod's own, or is named like a miner.
+	for k, pts := range ix.procs {
+		if k.Pod == "" {
+			continue
+		}
+		for _, s := range ix.oddProcess(k, pts) {
+			add(k, s)
+		}
+	}
+
+	keys := make([]wkey, 0, len(sigs))
+	for k := range sigs {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
+	var out ruleOut
+	if known > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("%d small flows to declared known peers were not checked for regularity", known))
+	}
+	for _, k := range keys {
+		ss := sigs[k]
+		sort.SliceStable(ss, func(i, j int) bool {
+			if !ss[i].start.Equal(ss[j].start) {
+				return ss[i].start.Before(ss[j].start)
+			}
+			if ss[i].layer != ss[j].layer {
+				return layerOrder(ss[i].layer) < layerOrder(ss[j].layer)
+			}
+			if ss[i].peer != ss[j].peer {
+				return ss[i].peer < ss[j].peer
+			}
+			return ss[i].gpu < ss[j].gpu
+		})
+		// Signals whose windows overlap corroborate each other.
+		var group []signal
+		var groupEnd time.Time
+		flush := func() {
+			if len(group) == 0 {
+				return
+			}
+			f := Finding{Entities: Entities{Node: k.Node, Namespace: k.Namespace, Pod: k.Pod, Tenant: k.Namespace}}
+			f.Window.Start = group[0].start
+			for _, s := range group {
+				f.Evidence = append(f.Evidence, s.ev)
+				f.Window.End = maxTime(f.Window.End, s.end)
+				f.DetectableAt = maxTime(f.DetectableAt, s.detect)
+				if s.peer != "" && f.Entities.Peer == "" {
+					f.Entities.Peer = s.peer
+				}
+				if s.proc != "" {
+					f.Entities.Process = s.proc
+				}
+				if s.gpu != "" {
+					f.Entities.GPU = s.gpu
+				}
+			}
+			out.findings = append(out.findings, f)
+			group = nil
+		}
+		for _, s := range ss {
+			if len(group) > 0 && s.start.After(groupEnd.Add(ix.cfg.Skew)) {
+				flush()
+			}
+			if len(group) == 0 {
+				groupEnd = s.end
+			}
+			group = append(group, s)
+			groupEnd = maxTime(groupEnd, s.end)
+		}
+		flush()
+	}
+	return out
+}
+
+// steady finds every stretch where utilization stays high and flat for a
+// full window. A stretch ends with the first window that is not flat; the
+// search goes on after it, so an early flat stretch cannot hide a later one.
+func (ix *index) steady(pts []usagePt) []signal {
+	var ps []usagePt
+	for _, p := range pts {
+		if p.Has[0] {
+			ps = append(ps, p)
+		}
+	}
+	win := ix.cfg.SteadyWindow
+	var out []signal
+	var sum, sq float64
+	i := 0
+	open := false
+	var s signal
+	var refs []Ref
+	var why string
+	closeStretch := func() {
+		if open {
+			s.ev = ix.evidence(GPU, why, refs)
+			out = append(out, s)
+			open, refs = false, nil
+		}
+	}
+	for j, p := range ps {
+		sum += p.Util
+		sq += p.Util * p.Util
+		for p.T.Sub(ps[i].T) > win {
+			sum -= ps[i].Util
+			sq -= ps[i].Util * ps[i].Util
+			i++
+		}
+		n := float64(j - i + 1)
+		mean := sum / n
+		sd := math.Sqrt(math.Max(0, sq/n-mean*mean))
+		ok := n >= 10 && p.T.Sub(ps[i].T) >= win*9/10 && mean >= ix.cfg.SteadyMinUtil && sd <= ix.cfg.SteadyMaxStdDev
+		switch {
+		case ok && !open:
+			open = true
+			s = signal{layer: GPU, start: ps[i].T, end: p.T, detect: p.T}
+			for _, q := range ps[i : j+1] {
+				refs = append(refs, q.Ref)
+			}
+			why = fmt.Sprintf("utilization stayed flat at about %.0f%% (standard deviation %.1f) for %s", mean, sd, dur(win))
+		case ok:
+			s.end = p.T
+			refs = append(refs, p.Ref)
+		default:
+			closeStretch()
+		}
+	}
+	closeStretch()
+	return out
+}
+
+// beacons finds runs of flows (indexes into ix.flows, in time order) that
+// come at regular intervals. Flows of the same second count once. Regularity
+// is judged over a sliding window of BeaconMinFlows flows, so a single
+// earlier contact or a pause does not hide a run that starts later.
+func (ix *index) beacons(idx []int) []signal {
+	var at []int // positions in idx: one flow per distinct second
+	for p, i := range idx {
+		if len(at) == 0 || ix.flows[i].Time.Unix() != ix.flows[idx[at[len(at)-1]]].Time.Unix() {
+			at = append(at, p)
+		}
+	}
+	k := ix.cfg.BeaconMinFlows - 1 // gaps in one window
+	if len(at) <= k {
+		return nil
+	}
+	when := func(n int) time.Time { return ix.flows[idx[at[n]]].Time }
+	gap := func(n int) float64 { return when(n).Sub(when(n - 1)).Seconds() }
+	var out []signal
+	var sum, sq float64
+	runStart, runEnd := -1, -1 // flows of the current run, as positions in at
+	var detect time.Time
+	flush := func() {
+		if runStart < 0 {
+			return
+		}
+		last := len(idx) // duplicates of the run's last second belong to it
+		if runEnd+1 < len(at) {
+			last = at[runEnd+1]
+		}
+		var refs []Ref
+		for _, i := range idx[at[runStart]:last] {
+			refs = append(refs, ix.flows[i].Ref)
+		}
+		out = append(out, signal{layer: Network, start: when(runStart), end: when(runEnd), detect: detect, ev: ix.evidence(Network, "", refs)})
+		runStart = -1
+	}
+	for n := 1; n < len(at); n++ {
+		g := gap(n)
+		sum += g
+		sq += g * g
+		if n > k {
+			old := gap(n - k)
+			sum -= old
+			sq -= old * old
+		}
+		if n < k {
+			continue
+		}
+		mean := sum / float64(k)
+		regular := mean > 0 && math.Sqrt(math.Max(0, sq/float64(k)-mean*mean))/mean <= ix.cfg.BeaconMaxCV
+		switch {
+		case regular && runStart < 0:
+			runStart, runEnd, detect = n-k, n, when(n)
+		case regular:
+			runEnd = n
+		case runStart >= 0 && n-k > runEnd:
+			flush() // the window has left the run behind
+		}
+	}
+	flush()
+	return out
+}
+
+// oddProcess looks at the GPU processes of one pod (in time order). It
+// returns up to two signals: a process named like a miner, and processes
+// that joined after the pod's own had settled and stayed.
+//
+// The late processes are judged together, not name by name: a process that
+// calls itself something else every round is still one process that stays.
+// "Stayed" means rounds that add up to ProcMinSpan within twice that time,
+// so a tool that someone runs for a few minutes now and then does not count.
+func (ix *index) oddProcess(k wkey, pts []procPt) []signal {
+	type ident struct {
+		name  string
+		times map[int64]time.Time
+		refs  []Ref
+	}
+	ids := map[string]*ident{}
+	var miners []*ident
+	lateTimes := map[int64]time.Time{}
+	var lateRefs []Ref
+	var lateNames []string
+	for _, p := range pts {
+		key := p.Rec.Comm + "\x00" + p.Rec.Exe
+		base := strings.ToLower(p.Rec.Exe[strings.LastIndex(p.Rec.Exe, "/")+1:])
+		miner := contains(ix.cfg.MinerNames, strings.ToLower(p.Rec.Comm)) || contains(ix.cfg.MinerNames, base)
+		id := ids[key]
+		if id == nil {
+			id = &ident{name: procName(p.Rec), times: map[int64]time.Time{}}
+			ids[key] = id
+			switch {
+			case miner:
+				miners = append(miners, id)
+			case p.T.Sub(pts[0].T) > ix.cfg.ProcSettle:
+				lateNames = append(lateNames, id.name)
+				id.name = "" // marks a late process
+			}
+		}
+		id.times[p.T.Unix()] = p.T
+		id.refs = append(id.refs, p.Rec.Ref)
+		if id.name == "" {
+			lateTimes[p.T.Unix()] = p.T
+			lateRefs = append(lateRefs, p.Rec.Ref)
+		}
+	}
+	var out []signal
+	// Named like a miner: no need to stay long.
+	var s signal
+	var reasons []string
+	var refs []Ref
+	for _, id := range miners {
+		if len(id.times) < ix.cfg.MinRounds {
+			continue
+		}
+		ts := sortedTimes(id.times)
+		if len(reasons) == 0 {
+			s = signal{layer: Host, start: ts[0], end: ts[len(ts)-1], detect: ts[ix.cfg.MinRounds-1], proc: id.name}
+		} else {
+			if ts[0].Before(s.start) {
+				s.start = ts[0]
+			}
+			s.end = maxTime(s.end, ts[len(ts)-1])
+		}
+		reasons = append(reasons, fmt.Sprintf("process %s is named like a known miner", id.name))
+		refs = append(refs, id.refs...)
+	}
+	if len(reasons) > 0 {
+		s.ev = ix.evidence(Host, strings.Join(reasons, "; "), refs)
+		out = append(out, s)
+	}
+	// Joined late and stayed.
+	need := ix.cfg.MinRounds
+	within := 2 * ix.cfg.ProcMinSpan
+	if n := ix.nodes[k.Node]; n != nil && n.Interval > 0 {
+		if r := int((ix.cfg.ProcMinSpan + n.Interval - 1) / n.Interval); r > need {
+			need = r
+		}
+		// The window must be able to hold the rounds it asks for, also on a
+		// node that reports seldom. Half the rounds may be missing.
+		if w := 2 * time.Duration(need) * n.Interval; w > within {
+			within = w
+		}
+	}
+	ts := sortedTimes(lateTimes)
+	for i, j := 0, 0; j < len(ts); j++ {
+		for ts[j].Sub(ts[i]) > within {
+			i++
+		}
+		if j-i+1 < need {
+			continue
+		}
+		what := "process " + lateNames[0]
+		if len(lateNames) > 1 {
+			what = fmt.Sprintf("processes under %d names (%s)", len(lateNames), some(lateNames))
+		}
+		why := fmt.Sprintf("%s took a GPU device %s after the pod's first GPU process and held it in %d rounds", what, dur(ts[0].Sub(pts[0].T)), len(ts))
+		sig := signal{layer: Host, start: ts[i], end: ts[len(ts)-1], detect: ts[j], ev: ix.evidence(Host, why, lateRefs)}
+		if len(lateNames) == 1 {
+			sig.proc = lateNames[0]
+		}
+		out = append(out, sig)
+		break
+	}
+	return out
+}
+
+// ---- XLR-003: large outbound data volume (S4) ----
+
+func ruleOutflow(ix *index) ruleOut {
+	firstSeen := map[string]time.Time{} // tenant or node, and peer
+	seenKey := func(f Flow) string {
+		who := f.Namespace
+		if who == "" {
+			who = "node:" + f.Node
+		}
+		return who + "\x00" + f.Peer
+	}
+	for _, f := range ix.flows {
+		if f.PeerScope == ScopeExternal {
+			if _, ok := firstSeen[seenKey(f)]; !ok {
+				firstSeen[seenKey(f)] = f.Time
+			}
+		}
+	}
+	var flowStart time.Time
+	if len(ix.flows) > 0 {
+		flowStart = ix.flows[0].Time
+	}
+
+	keys := make([]wkey, 0, len(ix.bySrc))
+	for k := range ix.bySrc {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
+
+	win := ix.cfg.OutflowWindow
+	limit := float64(ix.cfg.OutflowBytes)
+	var out ruleOut
+	burst := 0
+	for _, k := range keys {
+		// A record no longer than the window counts in full at its start. A
+		// longer one is an aggregate: its bytes are spread evenly over the
+		// interval it covers, so it adds to every window it overlaps and
+		// leaves a window only when its interval has.
+		var short, long []int
+		for _, i := range ix.bySrc[k] {
+			if f := ix.flows[i]; f.PeerScope == ScopeExternal && f.BytesOut > 0 {
+				if flowEnd(f).Sub(f.Time) > win {
+					long = append(long, i)
+				} else {
+					short = append(short, i)
+				}
+			}
+		}
+		if len(short)+len(long) == 0 {
+			continue
+		}
+		prefix := make([]float64, len(short)+1)
+		for n, i := range short {
+			prefix[n+1] = prefix[n] + float64(ix.flows[i].BytesOut)
+		}
+		// shortIn is the sum of the short records that start in [a, b].
+		shortIn := func(a, b time.Time) float64 {
+			lo := sort.Search(len(short), func(n int) bool { return !ix.flows[short[n]].Time.Before(a) })
+			hi := sort.Search(len(short), func(n int) bool { return ix.flows[short[n]].Time.After(b) })
+			return prefix[hi] - prefix[lo]
+		}
+		// The long records as a rate that changes at their starts and ends.
+		type event struct {
+			t  time.Time
+			dr float64
+		}
+		var evs []event
+		cands := make([]time.Time, 0, len(short)+4*len(long))
+		for _, i := range short {
+			cands = append(cands, ix.flows[i].Time)
+			if len(long) > 0 {
+				// With long records the sum can also peak in the window that
+				// is about to lose this record.
+				cands = append(cands, ix.flows[i].Time.Add(win))
+			}
+		}
+		for _, i := range long {
+			f := ix.flows[i]
+			end := flowEnd(f)
+			rate := float64(f.BytesOut) / end.Sub(f.Time).Seconds()
+			evs = append(evs, event{f.Time, rate}, event{end, -rate})
+			// A window sum peaks when one of its edges is on a start or an end.
+			cands = append(cands, f.Time.Add(win), end, end.Add(win))
+		}
+		sort.SliceStable(evs, func(a, b int) bool { return evs[a].t.Before(evs[b].t) })
+		cum, rate := make([]float64, len(evs)), make([]float64, len(evs))
+		for n, e := range evs {
+			if n > 0 {
+				cum[n] = cum[n-1] + rate[n-1]*e.t.Sub(evs[n-1].t).Seconds()
+				rate[n] = rate[n-1]
+			}
+			rate[n] += e.dr
+		}
+		// longUntil is what the long records sent up to t.
+		longUntil := func(t time.Time) float64 {
+			n := sort.Search(len(evs), func(n int) bool { return evs[n].t.After(t) }) - 1
+			if n < 0 {
+				return 0
+			}
+			return cum[n] + rate[n]*t.Sub(evs[n].t).Seconds()
+		}
+		sort.Slice(cands, func(a, b int) bool { return cands[a].Before(cands[b]) })
+
+		inEpisode := map[int]bool{}
+		open := false
+		var from, to, detect time.Time
+		closeEpisode := func() {
+			if !open {
+				return
+			}
+			open = false
+			var idx []int
+			for _, i := range ix.bySrc[k] {
+				f := ix.flows[i]
+				if f.PeerScope != ScopeExternal || f.BytesOut <= 0 {
+					continue
+				}
+				isLong := flowEnd(f).Sub(f.Time) > win
+				if (isLong && !f.Time.After(to) && !flowEnd(f).Before(from)) || (!isLong && !f.Time.Before(from) && !f.Time.After(to)) {
+					idx = append(idx, i)
+					inEpisode[i] = true
+				}
+			}
+			if len(idx) > 0 {
+				out.findings = append(out.findings, ix.outflowFinding(k, idx, from, to, detect, firstSeen, seenKey, flowStart))
+			}
+		}
+		for n, t := range cands {
+			if n > 0 && t.Equal(cands[n-1]) {
+				continue
+			}
+			sum := shortIn(t.Add(-win), t) + longUntil(t) - longUntil(t.Add(-win))
+			switch {
+			case sum >= limit && !open:
+				open, from, to, detect = true, t.Add(-win), t, t
+			case sum >= limit:
+				to = t
+			case open && t.Sub(to) > win:
+				closeEpisode()
+			}
+		}
+		closeEpisode()
+		// A long record that holds more than the limit in total, in no
+		// window that reached it: the traffic may have come in one burst or
+		// evenly, the record does not say.
+		for _, i := range long {
+			if !inEpisode[i] && float64(ix.flows[i].BytesOut) >= limit {
+				burst++
+			}
+		}
+	}
+	if burst > 0 {
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d flow record(s) cover more than %s and hold %s or more each; spread evenly they stay under the limit, but a burst inside them cannot be ruled out", burst, dur(win), gib(ix.cfg.OutflowBytes)))
+	}
+	return out
+}
+
+func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, firstSeen map[string]time.Time, seenKey func(Flow) string, flowStart time.Time) Finding {
+	var total int64
+	perPeer := map[string]int64{}
+	var refs []Ref
+	long := 0
+	start, end := to, from
+	for _, i := range idx {
+		f := ix.flows[i]
+		b, a, z := f.BytesOut, f.Time, flowEnd(f)
+		if z.Sub(a) > ix.cfg.OutflowWindow {
+			// Only the part of a long record that lies in the episode counts.
+			long++
+			a, z = maxTime(a, from), minTime(z, to)
+			b = int64(float64(b) * z.Sub(a).Seconds() / flowEnd(f).Sub(f.Time).Seconds())
+		} else {
+			z = a
+		}
+		start, end = minTime(start, a), maxTime(end, z)
+		total = addBytes(total, b)
+		perPeer[f.Peer] = addBytes(perPeer[f.Peer], b)
+		refs = append(refs, f.Ref)
+	}
+	peer := ""
+	for p, b := range perPeer {
+		if b > perPeer[peer] || (b == perPeer[peer] && p < peer) || peer == "" {
+			peer = p
+		}
+	}
+	reason := fmt.Sprintf("%s sent to outside the cluster between %s and %s (the limit is %s in %s)",
+		gib(total), stamp(start), stamp(end), gib(ix.cfg.OutflowBytes), dur(ix.cfg.OutflowWindow))
+	if long > 0 {
+		reason += fmt.Sprintf("; %d record(s) cover more than %s and were spread evenly over their duration", long, dur(ix.cfg.OutflowWindow))
+	}
+	if peer != "" {
+		reason += ", mostly to " + peer
+		probe := ix.flows[idx[0]]
+		probe.Peer = peer
+		// Only say "new" when the flow data starts early enough to know.
+		if seen := firstSeen[seenKey(probe)]; !seen.Before(start.Add(-ix.cfg.NewPeerAge)) && flowStart.Before(start.Add(-ix.cfg.NewPeerAge)) {
+			reason += fmt.Sprintf("; this source's tenant first contacted that destination %s before the transfer", dur(start.Sub(seen)))
+		}
+	}
+	f := Finding{
+		Entities:     Entities{Node: k.Node, Namespace: k.Namespace, Pod: k.Pod, Tenant: k.Namespace, Peer: peer},
+		Window:       Window{start, end},
+		DetectableAt: detect,
+		Evidence:     []Evidence{ix.evidence(Network, reason, refs)},
+	}
+	job := ix.podAt(k, start)
+	switch {
+	case k.Pod == "":
+		js := ix.slurmAt(k.Node, start, end)
+		if len(js) == 1 {
+			f.Entities.Job, f.Entities.Tenant = js[0].ID, js[0].Tenant
+		}
+		if len(js) == 0 && ix.hasSacct && !ix.inventory(k.Node) {
+			f.Evidence = append(f.Evidence, ix.absence(Scheduler,
+				fmt.Sprintf("no Slurm job in the sacct file held %s during the transfer", k.Node), ix.nearestJobs(k.Node, start)...))
+		}
+	case job == nil && ix.inventoryAt(k.Node, start) && ix.inventory(k.Node):
+		f.Evidence = append(f.Evidence, ix.absence(Scheduler,
+			fmt.Sprintf("the pod inventory of %s has no pod %s/%s at that time", k.Node, k.Namespace, k.Pod), ix.nodes[k.Node].FirstPod))
+	case job != nil && job.GPUs > 0:
+		f.Entities.Job = job.ID
+		var urefs []Ref
+		var usum float64
+		for _, pts := range ix.usage[k] {
+			for _, p := range pts {
+				if p.Has[0] && !p.T.Before(start) && !p.T.After(end) {
+					usum += p.Util
+					urefs = append(urefs, p.Ref)
+				}
+			}
+		}
+		if len(urefs) >= 3 && usum/float64(len(urefs)) < ix.cfg.IdleUtil {
+			f.Evidence = append(f.Evidence, ix.evidence(GPU,
+				fmt.Sprintf("the pod holds %d GPU(s) and their mean utilization was %.1f%% during the transfer", job.GPUs, usum/float64(len(urefs))), urefs))
+		}
+		if n := ix.nodes[k.Node]; ix.has[Host] && n != nil && n.Procs > 0 {
+			held := false
+			for _, p := range ix.procs[k] {
+				if !p.T.Before(start.Add(-ix.cfg.Skew)) && !p.T.After(end.Add(ix.cfg.Skew)) {
+					held = true
+					break
+				}
+			}
+			if !held {
+				f.Evidence = append(f.Evidence, ix.absence(Host,
+					fmt.Sprintf("no process of the pod held a GPU device during the transfer, although the pod holds %d GPU(s) and the agent reports GPU processes on %s", job.GPUs, k.Node), n.FirstProc))
+			}
+		}
+	}
+	return f
+}
+
+// ---- XLR-004: traffic between jobs of unrelated tenants (S5) ----
+
+// owners returns the jobs behind one end of a flow at time t.
+func (ix *index) owners(node, ns, pod string, t time.Time) []*Job {
+	if pod != "" {
+		if node != "" {
+			if j := ix.podAt(wkey{node, ns, pod}, t); j != nil {
+				return []*Job{j}
+			}
+			return nil
+		}
+		var out []*Job
+		for _, j := range ix.podByName[[2]string{ns, pod}] {
+			if ix.covers(j, t) {
+				out = append(out, j)
+			}
+		}
+		return out
+	}
+	if node == "" {
+		return nil
+	}
+	return ix.slurmAt(node, t, t)
+}
+
+func jobIDs(js []*Job) string {
+	var ids []string
+	for _, j := range js {
+		ids = append(ids, j.ID)
+	}
+	sort.Strings(ids)
+	return strings.Join(ids, ", ")
+}
+
+func ruleCrossTenant(ix *index) ruleOut {
+	type pair struct{ a, b string }
+	type acc struct {
+		src, dst               wkey
+		srcJobs, dstJobs       []*Job
+		flows                  int
+		bytes                  int64
+		refs                   []Ref
+		first, last, detect    time.Time
+		ambiguous, established bool
+	}
+	accs := map[pair]*acc{}
+	var order []pair
+	unresolved, noTenant, shared, disputed := 0, 0, 0, 0
+	for _, f := range ix.flows {
+		if f.PeerScope != ScopeCluster {
+			continue
+		}
+		src := ix.owners(f.Node, f.Namespace, f.Pod, f.Time)
+		dst := ix.owners(f.PeerNode, f.PeerNamespace, f.PeerPod, f.Time)
+		if len(src) == 0 || len(dst) == 0 {
+			unresolved++
+			continue
+		}
+		conflict := false
+		for _, j := range append(append([]*Job{}, src...), dst...) {
+			conflict = conflict || j.Conflict
+		}
+		if conflict {
+			disputed++
+			continue
+		}
+		st, dt := tenantsOf(src), tenantsOf(dst)
+		// A job without account and user has no tenant. That is not the
+		// same as "related": it cannot be judged.
+		if contains(st, "") || contains(dt, "") {
+			noTenant++
+			continue
+		}
+		platform, related := false, false
+		for _, t := range st {
+			platform = platform || contains(ix.cfg.PlatformTenants, t)
+			related = related || contains(dt, t)
+		}
+		for _, t := range dt {
+			platform = platform || contains(ix.cfg.PlatformTenants, t)
+		}
+		if platform {
+			continue
+		}
+		if related {
+			if len(st) > 1 || len(dt) > 1 {
+				shared++ // only related because several tenants hold an end
+			}
+			continue
+		}
+		sk := wkey{f.Node, f.Namespace, f.Pod}
+		dk := wkey{f.PeerNode, f.PeerNamespace, f.PeerPod}
+		if f.PeerPod != "" {
+			dk.Node = dst[0].Nodes[0]
+		}
+		// Both directions of a conversation are one finding.
+		p := pair{sk.String() + "|" + jobIDs(src), dk.String() + "|" + jobIDs(dst)}
+		if p.a > p.b {
+			p.a, p.b = p.b, p.a
+		}
+		a := accs[p]
+		if a == nil {
+			a = &acc{src: sk, dst: dk, srcJobs: src, dstJobs: dst, first: f.Time}
+			accs[p] = a
+			order = append(order, p)
+		}
+		a.flows++
+		a.bytes = addBytes(a.bytes, addBytes(f.BytesOut, f.BytesIn))
+		a.refs = append(a.refs, f.Ref)
+		a.last = f.Time
+		a.ambiguous = a.ambiguous || len(st) > 1 || len(dt) > 1
+		if !a.established && (a.flows >= ix.cfg.CrossMinFlows || a.bytes >= ix.cfg.CrossMinBytes) {
+			a.established, a.detect = true, f.Time
+		}
+	}
+	var out ruleOut
+	for _, p := range order {
+		a := accs[p]
+		st, dt := strings.Join(tenantsOf(a.srcJobs), ", "), strings.Join(tenantsOf(a.dstJobs), ", ")
+		f := Finding{
+			Entities: Entities{
+				Node: a.src.Node, Namespace: a.src.Namespace, Pod: a.src.Pod, Tenant: st, Job: jobIDs(a.srcJobs),
+				Peer: a.dst.String(), PeerTenant: dt, PeerJob: jobIDs(a.dstJobs),
+			},
+			Window: Window{a.first, a.last}, DetectableAt: a.detect,
+			thin: !a.established, ambiguous: a.ambiguous,
+		}
+		if !a.established {
+			f.DetectableAt = a.first
+		}
+		var jrefs []Ref
+		for _, j := range append(append([]*Job{}, a.srcJobs...), a.dstJobs...) {
+			jrefs = append(jrefs, j.Ref)
+		}
+		f.Evidence = []Evidence{
+			ix.evidence(Scheduler, fmt.Sprintf("%s belongs to tenant %s and %s to tenant %s", jobIDs(a.srcJobs), st, jobIDs(a.dstJobs), dt), jrefs),
+			ix.evidence(Network, fmt.Sprintf("%d flows, %d bytes in total, between %s and %s", a.flows, a.bytes, a.src, a.dst), a.refs),
+		}
+		if a.ambiguous {
+			f.Notes = append(f.Notes, "more than one tenant held an end of the flow at that time, so the join is not unique")
+		}
+		out.findings = append(out.findings, f)
+	}
+	if shared > 0 {
+		// Unjudged, not a finding: on a shared node this is every flow, and
+		// a low finding for each would bury the ones that say something.
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d cluster flows were not judged because several tenants hold one end at that time and the two ends share a tenant, so the flow may or may not cross tenants", shared))
+	}
+	if disputed > 0 {
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d cluster flows had an end held by a job whose sacct rows contradict each other and were not judged", disputed))
+	}
+	if unresolved > 0 {
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d cluster flows had an end that maps to no job or pod at that time and were not judged", unresolved))
+	}
+	if noTenant > 0 {
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d cluster flows had an end whose job has no tenant (no account and no user in the sacct output) and were not judged", noTenant))
+	}
+	return out
+}
+
+// ---- XLR-005: telemetry stopped or contradicts another layer (S7) ----
+
+func ruleTelemetry(ix *index) ruleOut {
+	var out ruleOut
+	noHeartbeat, explained := 0, 0
+	var declared, checked []string
+
+	// Silence: a node with a pod inventory stops reporting for a while.
+	for _, name := range ix.names {
+		n := ix.nodes[name]
+		if n.PodRounds < 10 || n.Interval <= 0 {
+			// Not applicable only where the operator said so. Missing
+			// inventory alone proves nothing: a stopped agent looks the same.
+			if contains(ix.cfg.SlurmNodes, name) && n.PodRounds == 0 {
+				declared = append(declared, name)
+			} else {
+				noHeartbeat++
+			}
+			continue
+		}
+		if contains(ix.cfg.SlurmNodes, name) {
+			checked = append(checked, name)
+		}
+		thr := time.Duration(ix.cfg.GapFactor * float64(n.Interval))
+		if thr < ix.cfg.GapMin {
+			thr = ix.cfg.GapMin
+		}
+		check := func(before *round, b time.Time, after *round) {
+			a := before.T
+			if b.Sub(a) <= thr {
+				return
+			}
+			f := Finding{Entities: Entities{Node: name}, Window: Window{a, b}, DetectableAt: a.Add(thr)}
+			ctx := []Ref{before.First}
+			what := fmt.Sprintf("%s reported nothing for %s, from %s to %s; it normally reports every %s", name, dur(b.Sub(a)), stamp(a), stamp(b), dur(n.Interval))
+			if after != nil {
+				ctx = append(ctx, after.First)
+			} else {
+				what = fmt.Sprintf("%s reported nothing after %s, while the recording goes on until %s; it normally reports every %s", name, stamp(a), stamp(b), dur(n.Interval))
+			}
+			f.Evidence = append(f.Evidence, ix.absence(Host, what, ctx...))
+
+			// The node was alive at a and due again one interval later: the
+			// silence proper starts there. Only a flow record that lies
+			// inside it shows that the node was up. One that merely overlaps
+			// it (an hourly total) shows nothing either way.
+			from, to := a.Add(n.Interval+ix.cfg.Skew), b.Add(-ix.cfg.Skew)
+			netKnows := ix.has[Network] && ix.flowNodes[name] && !ix.flowStart.After(from) && !ix.flowEnd.Before(to)
+			coarse := 0
+			if netKnows {
+				lo := sort.Search(len(ix.flows), func(i int) bool { return ix.flows[i].Time.After(from.Add(-maxFlowSecond * time.Second)) })
+				var refs []Ref
+				var bytes int64
+				for _, fl := range ix.flows[lo:] {
+					if !fl.Time.Before(to) {
+						break
+					}
+					if fl.Node != name && fl.PeerNode != name {
+						continue
+					}
+					switch end := flowEnd(fl); {
+					case fl.Time.After(from) && end.Before(to):
+						refs = append(refs, fl.Ref)
+						bytes = addBytes(bytes, addBytes(fl.BytesOut, fl.BytesIn))
+					case end.After(from):
+						coarse++
+					}
+				}
+				switch {
+				case len(refs) > 0:
+					f.Evidence = append(f.Evidence, ix.evidence(Network,
+						fmt.Sprintf("%d flows (%d bytes) to or from %s during the silence, so the node was up", len(refs), bytes, name), refs))
+				case coarse == 0:
+					explained++ // no traffic either: the node was down or idle
+					return
+				}
+			}
+			var jrefs []Ref
+			var names []string
+			for _, j := range ix.slurmAt(name, a, b) {
+				if !j.Conflict && !j.Start.After(a) && (j.End.IsZero() || !j.End.Before(b)) {
+					jrefs = append(jrefs, j.Ref)
+					names = append(names, "job "+j.ID)
+				}
+			}
+			sort.Strings(names)
+			if after != nil {
+				var ks []wkey
+				for k, uid := range before.PodUID {
+					if _, ok := after.Pods[k]; ok && after.PodUID[k] == uid {
+						ks = append(ks, k)
+					}
+				}
+				sort.Slice(ks, func(i, j int) bool { return ks[i].String() < ks[j].String() })
+				for _, k := range ks {
+					jrefs = append(jrefs, before.Pods[k], after.Pods[k])
+					names = append(names, k.Namespace+"/"+k.Pod)
+				}
+			}
+			if len(names) > 0 {
+				f.Evidence = append(f.Evidence, ix.evidence(Scheduler,
+					fmt.Sprintf("%d workload(s) held %s before and after the silence (%s)", len(names), name, some(names)), jrefs))
+			}
+			if len(f.Evidence) < 2 {
+				return // nothing ran there and nothing contradicts the silence
+			}
+			switch {
+			case len(f.Evidence) == 2 && coarse > 0:
+				f.thin = true
+				f.Notes = append(f.Notes, fmt.Sprintf("%d flow record(s) overlap the silence but cover a longer time, so they are too coarse to tell a stopped agent from a node that was down", coarse))
+			case !netKnows:
+				f.thin = true
+				f.Notes = append(f.Notes, "without flow records for this node and time a stopped agent cannot be told from a node that was down")
+			}
+			out.findings = append(out.findings, f)
+		}
+		for i := 0; i+1 < len(n.Rounds); i++ {
+			check(n.Rounds[i], n.Rounds[i+1].T, n.Rounds[i+1])
+		}
+		check(n.Rounds[len(n.Rounds)-1], ix.end, nil)
+	}
+
+	// Contradiction: the gpu and the host layer disagree about one pod.
+	type acc struct {
+		refs  []Ref
+		times []time.Time
+	}
+	noProc, noUsage := map[wkey]*acc{}, map[wkey]*acc{}
+	note := func(m map[wkey]*acc, k wkey, t time.Time, r Ref) {
+		a := m[k]
+		if a == nil {
+			a = &acc{}
+			m[k] = a
+		}
+		a.refs, a.times = append(a.refs, r), append(a.times, t)
+	}
+	for _, name := range ix.names {
+		for _, rd := range ix.nodes[name].Rounds {
+			if rd.Procs > 0 {
+				for k, u := range rd.Usage {
+					if _, ok := rd.ProcAny[k]; !ok && u.Has[0] && u.Util >= activeUtil {
+						note(noProc, k, rd.T, u.Ref)
+					}
+				}
+			}
+			if rd.Usages > 0 {
+				for k, ref := range rd.ProcPods {
+					if j := ix.podAt(k, rd.T); j != nil && j.GPUs > 0 {
+						if _, ok := rd.Usage[k]; !ok {
+							note(noUsage, k, rd.T, ref)
+						}
+					}
+				}
+			}
+		}
+	}
+	emit := func(m map[wkey]*acc, build func(k wkey, a *acc) []Evidence) {
+		keys := make([]wkey, 0, len(m))
+		for k := range m {
+			keys = append(keys, k)
+		}
+		sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
+		for _, k := range keys {
+			a := m[k]
+			if len(a.times) < ix.cfg.MismatchRounds {
+				continue
+			}
+			f := Finding{
+				Entities:     Entities{Node: k.Node, Namespace: k.Namespace, Pod: k.Pod, Tenant: k.Namespace},
+				Window:       Window{a.times[0], a.times[len(a.times)-1]},
+				DetectableAt: a.times[ix.cfg.MismatchRounds-1],
+				Evidence:     build(k, a),
+			}
+			var refs []Ref
+			for _, i := range ix.bySrc[k] {
+				if t := ix.flows[i].Time; !t.Before(f.Window.Start) && !flowEnd(ix.flows[i]).After(f.Window.End) {
+					refs = append(refs, ix.flows[i].Ref)
+				}
+			}
+			if len(refs) > 0 {
+				f.Evidence = append(f.Evidence, ix.evidence(Network, fmt.Sprintf("the pod sent %d flows in that time, so it was running", len(refs)), refs))
+			}
+			out.findings = append(out.findings, f)
+		}
+	}
+	emit(noProc, func(k wkey, a *acc) []Evidence {
+		return []Evidence{
+			ix.evidence(GPU, fmt.Sprintf("utilization of %d%% or more was attributed to the pod in %d rounds", activeUtil, len(a.times)), a.refs),
+			ix.absence(Host, fmt.Sprintf("in the same rounds the agent listed GPU processes on %s, but none in this pod", k.Node), ix.nodes[k.Node].FirstProc),
+		}
+	})
+	emit(noUsage, func(k wkey, a *acc) []Evidence {
+		return []Evidence{
+			ix.absence(GPU, fmt.Sprintf("in the same rounds the agent wrote GPU usage for other pods on %s, but none for this pod", k.Node), ix.nodes[k.Node].FirstUse),
+			ix.evidence(Host, fmt.Sprintf("a process of the pod held a GPU device in %d rounds, and the pod requests a GPU", len(a.times)), a.refs),
+		}
+	})
+
+	if explained > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("%d silence(s) had no traffic to or from the node either and were taken as an outage", explained))
+	}
+	if ix.stray > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("%d round(s) are dated more than a day away from the rest of their node's records and were left out", ix.stray))
+	}
+	if len(declared) > 0 {
+		out.na = append(out.na, fmt.Sprintf("the silence check needs a pod inventory as a heartbeat and does not apply to %d node(s) declared as Slurm nodes (%s); a stopped agent on them is not seen", len(declared), some(declared)))
+	}
+	if len(checked) > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("%d node(s) declared as Slurm nodes have a pod inventory and were checked for silence like any other (%s)", len(checked), some(checked)))
+	}
+	if noHeartbeat > 0 {
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d node(s) have no pod inventory to act as a heartbeat and were not checked for silence (declare Slurm nodes with --slurm-nodes)", noHeartbeat))
+	}
+	return out
+}

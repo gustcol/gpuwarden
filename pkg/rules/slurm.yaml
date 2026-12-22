@@ -1,0 +1,115 @@
+# GPUWarden rule catalogue for Slurm (gpuwarden scan --slurm, --slurm-dir).
+# Ids continue at GPW-100 so the Kubernetes rules keep room to grow.
+# Same format as catalogue.yaml; every rule here is for platform slurm.
+rules:
+  - id: GPW-100
+    title: GPU devices are not constrained by cgroups
+    severity: critical
+    check: slurm-constrain-devices
+    platforms: [slurm]
+    controls: ["tenant-isolation/gpu"]
+    remediation: Set ConstrainDevices=yes in cgroup.conf, keep task/cgroup in TaskPlugin, list the GPU device files in gres.conf (or use AutoDetect), and restart slurmd. Without it every job can open every /dev/nvidia* on the node.
+
+  - id: GPW-101
+    title: Process tracking does not use cgroups
+    severity: medium
+    check: slurm-proctrack
+    platforms: [slurm]
+    controls: ["tenant-isolation/process"]
+    remediation: Set ProctrackType=proctrack/cgroup in slurm.conf so every process of a job is tracked and killed when the job ends.
+
+  - id: GPW-102
+    title: TaskPlugin does not include task/cgroup
+    severity: high
+    check: slurm-task-cgroup
+    platforms: [slurm]
+    controls: ["tenant-isolation/resources"]
+    remediation: Use TaskPlugin=task/cgroup,task/affinity. The cgroup limits in cgroup.conf (cores, memory, devices) are only applied by task/cgroup.
+
+  - id: GPW-103
+    title: GPU partition does not keep users apart on a node
+    severity: high
+    check: slurm-oversubscribe
+    platforms: [slurm]
+    controls: ["tenant-isolation/gpu"]
+    remediation: With select/cons_tres, jobs of different users share a node by default, even with OverSubscribe=NO (YES and FORCE only change how cores are shared, and GRES such as gpu are never oversubscribed). Set OverSubscribe=EXCLUSIVE or ExclusiveUser=YES on partitions with GPU nodes so each node runs the jobs of one user at a time. This follows the Slurm documentation; confirm it on the Soperator lab. The finding is high; it is reported as medium when ConstrainDevices=yes and task/cgroup are in place, because each job then only sees its own GPUs.
+
+  - id: GPW-104
+    title: Memory is not a consumable resource on GPU partitions
+    severity: medium
+    check: slurm-select-memory
+    platforms: [slurm]
+    controls: ["tenant-isolation/resources"]
+    remediation: Add a memory option to SelectTypeParameters (for example CR_Core_Memory) with SelectType=select/cons_tres, and set DefMemPerGPU or DefMemPerCPU so jobs cannot take the host memory of their neighbors.
+
+  - id: GPW-105
+    title: No Epilog on a cluster with GPU partitions
+    severity: low
+    check: slurm-no-epilog
+    platforms: [slurm]
+    controls: ["tenant-isolation/cleanup"]
+    remediation: Set Epilog to a script that kills leftover user processes, clears per job temp files and checks the GPUs are idle (for example nvidia-smi --gpu-reset where supported). GPUWarden only sees whether an Epilog is set, not what it does.
+
+  - id: GPW-106
+    title: Accounting limits are not enforced
+    severity: medium
+    check: slurm-accounting
+    platforms: [slurm]
+    controls: ["tenant-isolation/quota"]
+    remediation: Set AccountingStorageEnforce=associations,limits,qos,safe (and a working slurmdbd) so per tenant limits, including GPU TRES limits, are enforced.
+
+  - id: GPW-107
+    title: Jobs share the node's /tmp and /dev/shm
+    severity: medium
+    check: slurm-job-container
+    platforms: [slurm]
+    controls: ["tenant-isolation/storage"]
+    remediation: Set JobContainerType=job_container/tmpfs (or the equivalent plugin of your Slurm version) and configure it in job_container.conf, so each job gets a private /tmp and /dev/shm. It needs PrologFlags=Contain.
+
+  - id: GPW-108
+    title: PrologFlags does not include Contain
+    severity: medium
+    check: slurm-prolog-contain
+    platforms: [slurm]
+    controls: ["tenant-isolation/process"]
+    remediation: Set PrologFlags=Contain (it implies Alloc) and use pam_slurm_adopt on compute nodes, so ssh sessions land inside the job's cgroup and cannot see other tenants' GPUs.
+
+  - id: GPW-109
+    title: PrivateData does not hide jobs, usage and users
+    severity: medium
+    check: slurm-private-data
+    platforms: [slurm]
+    controls: ["tenant-isolation/visibility"]
+    remediation: Set PrivateData=jobs,usage,users (add accounts and partitions if tenants should not see them either) in slurm.conf, so users only see their own jobs, usage and accounts in squeue, sacct and sshare.
+
+  - id: GPW-110
+    title: GPU nodes expose shard or mps GRES (GPU shared between jobs)
+    severity: high
+    check: slurm-shared-gpu
+    platforms: [slurm]
+    controls: ["tenant-isolation/gpu"]
+    remediation: Remove shard and mps from the nodes' Gres and from gres.conf for GPUs used by different tenants. Shard and MPS give no memory or fault isolation between jobs on the same GPU. Keep them only on nodes dedicated to one tenant, or use MIG with separate instances.
+
+  - id: GPW-111
+    title: cgroup.conf does not constrain cores or memory
+    severity: medium
+    check: slurm-constrain-cores
+    platforms: [slurm]
+    controls: ["tenant-isolation/resources"]
+    remediation: Set ConstrainCores=yes and ConstrainRAMSpace=yes in cgroup.conf (and keep task/cgroup in TaskPlugin), then restart slurmd. Without them a job can use cores and memory beyond its allocation.
+
+  - id: GPW-112
+    title: GPU partition is open to every account and shared between users
+    severity: medium
+    check: slurm-partition-access
+    platforms: [slurm]
+    controls: ["tenant-isolation/access"]
+    remediation: Limit who can submit with AllowAccounts or AllowGroups on the partition (or with a partition QOS), or make the partition exclusive per user with OverSubscribe=EXCLUSIVE or ExclusiveUser=YES.
+
+  - id: GPW-113
+    title: Slurm version has known security flaws
+    severity: high
+    check: slurm-vulnerable-version
+    platforms: [slurm]
+    controls: ["tenant-isolation/patching"]
+    remediation: Upgrade slurmctld, slurmd and slurmdbd to the fixed release named in the finding, or a later one. A distribution package may carry the fix without changing the version number; check its changelog. The advisory list is a dated snapshot, so no finding does not mean the version is safe.

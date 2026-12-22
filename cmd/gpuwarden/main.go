@@ -1,0 +1,583 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+// Command gpuwarden scans a Kubernetes or OpenShift cluster, or a directory of
+// manifests, for settings that weaken isolation between tenants.
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/collect"
+	"github.com/gustcol/gpuwarden/pkg/model"
+	"github.com/gustcol/gpuwarden/pkg/report"
+	"github.com/gustcol/gpuwarden/pkg/rules"
+)
+
+var version = "0.0.2-dev"
+
+// textReport is what the text output prints. The JSON report lives in
+// pkg/report.
+type textReport struct {
+	Version   string
+	Source    string
+	Resources int
+	Rules     int
+	Counts    map[string]int
+	Findings  []rules.Finding
+	Platform  string
+	Skips     []rules.Skip
+}
+
+func main() {
+	os.Exit(run(os.Args[1:]))
+}
+
+// run dispatches a command line (without the program name) and returns the
+// exit code. Asking for help is not an error: it prints the usage on stdout
+// and exits 0. No command, or an unknown one, prints the usage on stderr and
+// exits 2.
+func run(args []string) int {
+	if len(args) < 1 {
+		usage(os.Stderr)
+		return 2
+	}
+	switch args[0] {
+	case "help", "-h", "--help", "-help":
+		usage(os.Stdout)
+		return 0
+	case "version", "--version":
+		fmt.Println(version)
+		return 0
+	}
+	switch args[0] {
+	case "scan":
+		return withProfile(func() int { return scan(args[1:]) })
+	case "rules":
+		return listRules(args[1:])
+	case "report":
+		return renderReport(args[1:])
+	case "verify":
+		return verifyCmd(args[1:])
+	case "agent":
+		return runAgent(args[1:])
+	case "anomaly":
+		return runAnomaly(args[1:])
+	case "correlate":
+		return runCorrelate(args[1:])
+	}
+	fmt.Fprintf(os.Stderr, "error: unknown command %q\n\n", args[0])
+	usage(os.Stderr)
+	return 2
+}
+
+func usage(w io.Writer) {
+	fmt.Fprintln(w, `gpuwarden: tenant isolation checks for shared GPU clusters
+
+Usage:
+  gpuwarden scan --dir <manifests>          scan manifest files
+  gpuwarden scan --live [--cli oc|kubectl]  scan the Kubernetes or OpenShift cluster you are logged in to (read only)
+  gpuwarden scan --slurm                    scan the Slurm cluster this host belongs to (scontrol, read only)
+  gpuwarden scan --slurm-dir <saved>        scan saved scontrol output and cgroup.conf/gres.conf
+  gpuwarden report --from <json> [--verify <json>] --html <file>  render a saved JSON report as HTML
+  gpuwarden verify [b1|b2|b3|b4|b5] [--cli oc|kubectl] [--node n] [--keep] [--json f]
+                                           active isolation probes (lab only, see gpuwarden verify -h)
+  gpuwarden rules                           list the rule catalogue
+  gpuwarden agent [--dcgm-url <url>] [--out <file>]   node telemetry agent (read only), JSON lines
+  gpuwarden anomaly --in <telemetry.jsonl> [--fail-on low|medium|high]
+                                           find anomalies in recorded telemetry (--fail-on default: never, exit 0)
+  gpuwarden correlate [--telemetry <jsonl>] [--sacct <file>] [--flows <jsonl>]
+                                           join saved scheduler, GPU, network and host records and run the
+                                           cross-layer rules (offline, see gpuwarden correlate -h)
+  gpuwarden version                         print the version (also --version)
+  gpuwarden help                            print this text on stdout, exit 0 (also -h, --help)
+
+With no command, or an unknown one, this text goes to stderr and the exit code is 2.
+
+Scan options:
+  --rules <file>     use this catalogue instead of the built-in one
+  --json <file>      also write the report as JSON (schema in docs/report-schema.md)
+  --html <file>      also write the report as one self-contained HTML page
+  --platform <name>  kubernetes, openshift or auto (default auto). Rules that name the
+                     other platform are skipped (informational). auto on --live means
+                     openshift when the cluster serves security.openshift.io, on --dir
+                     when SecurityContextConstraints are present, otherwise kubernetes
+                     (live) or unknown (dir: every rule runs). --openshift is an alias
+                     for --platform openshift
+  --fail-on <sev>    exit 1 when a finding is at least this severe (default high)
+  --kubeconfig <file>  with --live: kubeconfig to use (passed to kubectl/oc on every call)
+  --context <name>   with --live: kubeconfig context to use
+  --config <file>    scan config (YAML, docs/gpuwarden.example.yaml); flags override it
+  --profile <name>   nebius-mk8s, soperator, openshift or k3s: preset platform namespaces
+  --platform-namespaces <list>  namespaces you declare as platform components, not
+                     tenants (comma list, repeatable)
+  --allow-skipped    do not exit 3 when rules were skipped (see below)
+  --namespace <ns>   only read and report this namespace. With --live the namespace must
+                     exist (the read fails otherwise). With --dir it is only a filter on
+                     the files: a name that matches nothing reports the cluster scoped
+                     objects and nothing else
+  --include-system   also check system namespaces (kube-system, openshift-* on OpenShift,
+                     GPU operator namespaces that hold the operator); skipped by default.
+                     A namespace named with --namespace is always checked.
+
+Exit codes:
+  0  no finding at or above --fail-on, and no rule was skipped
+  1  at least one finding at or above --fail-on
+  2  usage error or the scan could not run
+  3  no failing finding, but the scan is incomplete: some rules were skipped because
+     their input could not be read (for example NetworkPolicy), or --dir skipped files
+     it could not read (dangling or outside symlink, malformed file), or the input held
+     no Kubernetes objects at all. Use --allow-skipped to accept skipped rules and
+     skipped files. An empty input is always exit 3.
+     If every manifest file fails the scan stops with 2.`)
+}
+
+func loadRules(path string) ([]rules.Rule, error) {
+	if path == "" {
+		return rules.Default()
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return rules.Load(data)
+}
+
+func listRules(args []string) int {
+	fs := flag.NewFlagSet("rules", flag.ExitOnError)
+	rulesPath := fs.String("rules", "", "catalogue file")
+	_ = fs.Parse(args)
+	rs, err := loadRules(*rulesPath)
+	if err == nil && *rulesPath == "" {
+		var slurm []rules.Rule
+		if slurm, err = rules.DefaultSlurm(); err == nil {
+			rs = append(rs, slurm...)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+	fmt.Printf("%-8s %-9s %-11s %s\n", "ID", "SEVERITY", "PLATFORMS", "TITLE")
+	for _, r := range rs {
+		fmt.Printf("%-8s %-9s %-11s %s\n", r.ID, r.Severity, r.PlatformLabel(), r.Title)
+	}
+	return 0
+}
+
+func scan(args []string) int {
+	fs := flag.NewFlagSet("scan", flag.ExitOnError)
+	dir := fs.String("dir", "", "directory with manifests")
+	live := fs.Bool("live", false, "read from the cluster")
+	cli := fs.String("cli", "", "CLI used with --live: oc or kubectl (default: the first of oc, kubectl that reaches the cluster)")
+	rulesPath := fs.String("rules", "", "catalogue file")
+	jsonPath := fs.String("json", "", "write JSON report to this file")
+	htmlPath := fs.String("html", "", "write HTML report to this file")
+	failOn := fs.String("fail-on", "high", "lowest severity that makes the exit code 1")
+	namespace := fs.String("namespace", "", "only read and report this namespace")
+	allowSkipped := fs.Bool("allow-skipped", false, "exit 0 even when some rules were skipped because their input could not be read")
+	includeSystem := fs.Bool("include-system", false, "also check system namespaces")
+	platformFlag := fs.String("platform", "auto", "kubernetes, openshift or auto")
+	openshift := fs.Bool("openshift", false, "alias for --platform openshift")
+	var platformNS nameList
+	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): not tenants for GPW-034 to GPW-039; comma list, repeatable")
+	slurmLive := fs.Bool("slurm", false, "scan a Slurm cluster with scontrol (read only)")
+	slurmDir := fs.String("slurm-dir", "", "directory with saved scontrol output and cgroup.conf/gres.conf")
+	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file for --live (passed to the CLI as --kubeconfig)")
+	kctx := fs.String("context", "", "kubeconfig context for --live (passed to the CLI as --context)")
+	configPath := fs.String("config", "", "scan config file (YAML, see docs/gpuwarden.example.yaml); flags override it")
+	profile := fs.String("profile", "", "preset of platform namespaces: "+profileNames())
+	_ = fs.Parse(args)
+
+	failOnSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "fail-on" {
+			failOnSet = true
+		}
+	})
+	var fileCfg scanConfig
+	if *configPath != "" {
+		var err error
+		if fileCfg, err = loadScanConfig(*configPath); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+	}
+	eff, err := mergeConfig(*profile, fileCfg, platformNS.list(), *failOn, failOnSet)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+	platformNS = eff.PlatformNamespaces
+	*failOn = eff.FailOn
+	// scope.failOn is recorded only when a flag or the config file set it.
+	recordedFailOn := ""
+	if failOnSet || fileCfg.FailOn != "" {
+		recordedFailOn = eff.FailOn
+	}
+	if (*kubeconfig != "" || *kctx != "") && !*live {
+		fmt.Fprintln(os.Stderr, "error: --kubeconfig and --context only work with --live")
+		return 2
+	}
+
+	if *slurmLive || *slurmDir != "" {
+		return scanSlurm(slurmScan{live: *slurmLive, dir: *slurmDir, otherSource: *dir != "" || *live,
+			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped})
+	}
+	if (*dir == "") == !*live {
+		fmt.Fprintln(os.Stderr, "error: give exactly one of --dir or --live")
+		return 2
+	}
+	threshold := rules.SeverityRank(*failOn)
+	if threshold == 0 {
+		fmt.Fprintf(os.Stderr, "error: unknown severity %q\n", *failOn)
+		return 2
+	}
+	if *openshift {
+		if *platformFlag != "auto" && *platformFlag != rules.PlatformOpenShift {
+			fmt.Fprintf(os.Stderr, "error: --openshift conflicts with --platform %s\n", *platformFlag)
+			return 2
+		}
+		*platformFlag = rules.PlatformOpenShift
+	}
+	switch *platformFlag {
+	case "auto", rules.PlatformKubernetes, rules.PlatformOpenShift:
+	default:
+		fmt.Fprintf(os.Stderr, "error: unknown platform %q\n", *platformFlag)
+		return 2
+	}
+	rs, err := loadRules(*rulesPath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+
+	started := time.Now()
+	var resources []model.Resource
+	opts := rules.Options{IncludeSystem: *includeSystem, Explicit: *namespace, PlatformNamespaces: platformNS.list(),
+		TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers}
+	var clusterInfo collect.ClusterInfo
+	var skippedInputs []collect.SkippedInput
+	if len(opts.PlatformNamespaces) > 0 {
+		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not counted as tenants by GPW-034 to GPW-039: %s\n",
+			strings.Join(opts.PlatformNamespaces, ", "))
+	}
+	source, sourceType, sourceLoc := "dir:"+*dir, "dir", *dir
+	discovered := false
+	serverVersion := ""
+	if *live {
+		sel := collect.Selection{Kubeconfig: *kubeconfig, Context: *kctx}
+		sel.Before = announceCluster(sel, &clusterInfo, nil, os.Stderr)
+		cli, err := collect.ResolveCLISel(sel, *cli, nil, nil)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+		source, sourceType, sourceLoc = "live:"+cli, "live", cli
+		res, err := collect.Live(collect.Options{CLI: cli, Namespace: *namespace, ClusterView: rules.NeedsClusterView(rs),
+			Kubeconfig: *kubeconfig, Context: *kctx})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+		resources, opts.NotCollected = res.Resources, res.NotCollected
+		discovered = res.OpenShift
+		serverVersion = res.ServerVersion
+	} else {
+		dr, err := collect.ScanDir(*dir)
+		for _, sk := range dr.Skipped {
+			fmt.Fprintf(os.Stderr, "warning: skipped %s: %s\n", sk.Path, sk.Reason)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+		resources, skippedInputs = dr.Resources, dr.Skipped
+		if countObjects(resources) == 0 {
+			fmt.Fprintf(os.Stderr, "warning: no Kubernetes objects were found under %s (%d manifest files), so nothing was checked; exit 3 (incomplete)\n", *dir, dr.Files)
+			return 3
+		}
+	}
+
+	platform, platformSource := rules.ResolvePlatform(*platformFlag, *live, discovered, resources)
+	opts.Platform = platform
+	if *live && platform == rules.PlatformOpenShift && !opts.NotCollected["SecurityContextConstraints"] && collect.MissingSCCs(resources) {
+		if opts.NotCollected == nil {
+			opts.NotCollected = map[string]bool{}
+		}
+		opts.NotCollected["SecurityContextConstraints"] = true
+		fmt.Fprintln(os.Stderr, collect.SCCMissingWarning)
+	}
+	// The cluster-wide reads that --namespace needs for the GPU rules are not
+	// part of what the report covers, so they are not counted as skipped.
+	if n, ns := rules.SkippedSystem(inRequestedScope(resources, *namespace), opts); n > 0 {
+		fmt.Fprintf(os.Stderr, "skipped %d resources in %d system namespaces: %s (use --include-system)\n",
+			n, len(ns), strings.Join(ns, ", "))
+	}
+	findings := rules.EvaluateWith(rs, resources, opts)
+	if *namespace != "" {
+		kept := findings[:0]
+		for _, f := range findings {
+			if keepForNamespace(f, *namespace) {
+				kept = append(kept, f)
+			}
+		}
+		findings = kept
+	}
+
+	skips := append(rules.Skips(rs, opts), rules.CiliumNotes(rs, resources, opts)...)
+	skips = append(skips, rules.VersionNotes(rs, resources, opts)...)
+	scanned := countInScope(resources, *namespace)
+	rep := textReport{
+		Version: version, Source: source, Resources: scanned, Rules: len(rs),
+		Counts: map[string]int{}, Findings: findings, Platform: platform, Skips: skips,
+	}
+	worst := 0
+	for _, f := range findings {
+		rep.Counts[strings.ToLower(f.Severity)]++
+		if r := rules.SeverityRank(f.Severity); r > worst {
+			worst = r
+		}
+	}
+
+	printText(rep)
+	if *jsonPath != "" || *htmlPath != "" {
+		out := report.Build(report.Input{
+			Version: version, SourceType: sourceType, SourceLoc: sourceLoc,
+			Platform: platform, PlatformSource: platformSource, Skips: skips,
+			Started: started, Finished: time.Now(),
+			Rules: rs, Resources: scanned, Findings: findings,
+			PlatformNamespaces: opts.PlatformNamespaces,
+			TenantNamespaces:   eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
+			SkippedInputs: reportInputs(skippedInputs),
+			FailOn:        recordedFailOn, Profile: eff.Profile,
+			ClusterServer: clusterInfo.Server, ClusterContext: clusterInfo.Context,
+			Cluster:   report.BuildCluster(resources, serverVersion),
+			Inventory: report.BuildInventory(resources, opts),
+		})
+		if err := writeReports(out, *jsonPath, *htmlPath); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+	}
+	incomplete := rules.Incomplete(skips) || len(skippedInputs) > 0
+	code := exitCode(worst, threshold, incomplete, *allowSkipped)
+	if code == 3 {
+		fmt.Fprintln(os.Stderr, "error: some rules could not run, or some files were not read, so a clean result proves nothing (use --allow-skipped to accept that)")
+	}
+	return code
+}
+
+// countObjects is the number of documents that look like Kubernetes objects
+// (they have a kind).
+func countObjects(resources []model.Resource) int {
+	n := 0
+	for _, r := range resources {
+		if r.Kind() != "" {
+			n++
+		}
+	}
+	return n
+}
+
+func reportInputs(in []collect.SkippedInput) []report.SkippedInput {
+	out := make([]report.SkippedInput, 0, len(in))
+	for _, s := range in {
+		out = append(out, report.SkippedInput{Path: s.Path, Reason: s.Reason})
+	}
+	return out
+}
+
+// nameList is a flag that takes a comma list and can be repeated.
+type nameList []string
+
+func (n *nameList) String() string { return strings.Join(*n, ",") }
+
+func (n *nameList) Set(v string) error {
+	for _, name := range strings.Split(v, ",") {
+		if name = strings.TrimSpace(name); name != "" {
+			*n = append(*n, name)
+		}
+	}
+	return nil
+}
+
+// list returns the names sorted and without repeats.
+func (n nameList) list() []string {
+	set := map[string]bool{}
+	for _, name := range n {
+		set[name] = true
+	}
+	out := make([]string, 0, len(set))
+	for name := range set {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// writeReports writes the JSON and HTML views of one report model.
+func writeReports(rep report.Report, jsonPath, htmlPath string) error {
+	if jsonPath != "" {
+		data, err := report.Marshal(rep)
+		if err == nil {
+			err = os.WriteFile(jsonPath, data, 0o644)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if htmlPath != "" {
+		return report.WriteHTMLFile(htmlPath, rep)
+	}
+	return nil
+}
+
+// renderReport turns a saved JSON report into an HTML page.
+func renderReport(args []string) int {
+	fs := flag.NewFlagSet("report", flag.ExitOnError)
+	from := fs.String("from", "", "JSON report written by gpuwarden scan --json")
+	verifyPath := fs.String("verify", "", "also show the probe results of this gpuwarden verify --json file")
+	htmlPath := fs.String("html", "", "write the HTML report to this file")
+	_ = fs.Parse(args)
+	if *from == "" || *htmlPath == "" {
+		fmt.Fprintln(os.Stderr, "error: give --from <report.json> and --html <report.html>")
+		return 2
+	}
+	if err := report.ConvertFileWithVerify(*from, *verifyPath, *htmlPath); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+	return 0
+}
+
+// countInScope is the number of resources the report says it covered. Without
+// --namespace that is everything collected. With it, it is the objects in that
+// namespace, the Namespace or Project object itself, and the cluster scoped
+// objects (bindings, roles, SCCs), which are read in full because a grant
+// anywhere can reach the namespace.
+func countInScope(resources []model.Resource, ns string) int {
+	return len(inRequestedScope(resources, ns))
+}
+
+// inRequestedScope returns the resources a --namespace report covers. A scan
+// reads more than that (pods and DaemonSets of every namespace, so the GPU
+// rules can compare tenants), and only this part is counted or reported as
+// skipped.
+func inRequestedScope(resources []model.Resource, ns string) []model.Resource {
+	if ns == "" {
+		return resources
+	}
+	var out []model.Resource
+	for _, r := range resources {
+		switch {
+		case r.Kind() == "Namespace" || r.Kind() == "Project":
+			if r.Name() == ns {
+				out = append(out, r)
+			}
+		case r.Namespace() == "" || r.Namespace() == ns:
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// keepForNamespace says whether a finding belongs in a --namespace report: it
+// is in that namespace, it affects it, it is about that Namespace or Project
+// object, or it is a cluster scoped finding tied to no single tenant (a grant
+// to system:authenticated, say), which reaches every namespace.
+func keepForNamespace(f rules.Finding, ns string) bool {
+	if f.ClusterWide {
+		return true
+	}
+	isNS := f.Kind == "Namespace" || f.Kind == "Project"
+	switch {
+	case f.Namespace == ns, f.AffectedNamespace == ns:
+		return true
+	case isNS:
+		return f.Name == ns
+	}
+	return f.Namespace == "" && f.AffectedNamespace == ""
+}
+
+// exitCode: 1 when a finding reaches the threshold, 3 when rules did not run
+// for lack of input and the caller did not accept that, 0 otherwise. Rules
+// skipped because they name the other platform are not a gap and do not count.
+func exitCode(worst, threshold int, incomplete, allowSkipped bool) int {
+	switch {
+	case worst >= threshold:
+		return 1
+	case incomplete && !allowSkipped:
+		return 3
+	}
+	return 0
+}
+
+func printText(rep textReport) {
+	fmt.Printf("gpuwarden %s  source=%s  resources=%d  rules=%d\n\n",
+		rep.Version, rep.Source, rep.Resources, rep.Rules)
+	printSkips(rep)
+	if len(rep.Findings) == 0 {
+		fmt.Println("No findings.")
+		return
+	}
+	for _, f := range rep.Findings {
+		target := f.Name
+		if f.Namespace != "" {
+			target = f.Namespace + "/" + f.Name
+		}
+		fmt.Printf("%-8s %-8s %s %s: %s\n", strings.ToUpper(f.Severity), f.RuleID, f.Kind, target, f.Message)
+	}
+	fmt.Printf("\ncritical=%d high=%d medium=%d low=%d\n",
+		rep.Counts["critical"], rep.Counts["high"], rep.Counts["medium"], rep.Counts["low"])
+}
+
+// printSkips lists the rules that did not run. Rules for the other platform
+// are one informational line; rules that lacked input are listed one by one,
+// because the scan is incomplete for them.
+func printSkips(rep textReport) {
+	var platform []string
+	var missing, notes, versions []rules.Skip
+	for _, s := range rep.Skips {
+		switch s.Reason {
+		case rules.SkipNotCollected:
+			missing = append(missing, s)
+		case rules.SkipVersion:
+			versions = append(versions, s)
+		case rules.SkipCilium:
+			notes = append(notes, s)
+		default:
+			platform = append(platform, s.RuleID)
+		}
+	}
+	if len(platform) > 0 {
+		fmt.Printf("Not applicable on %s: %s\n", rep.Platform, strings.Join(platform, ", "))
+	}
+	if len(missing) > 0 {
+		fmt.Println("Skipped, input not readable:")
+		for _, s := range missing {
+			fmt.Printf("  %s: %s\n", s.RuleID, s.Detail)
+		}
+	}
+	if len(notes) > 0 {
+		fmt.Println("Not evaluated, Cilium policies guard these namespaces:")
+		for _, s := range notes {
+			fmt.Printf("  %s: %s\n", s.RuleID, strings.TrimPrefix(s.Detail, "not evaluated for namespaces guarded by Cilium policies: "))
+		}
+	}
+	if len(versions) > 0 {
+		fmt.Println("Versions not judged (this is not a clean result for them):")
+		for _, s := range versions {
+			fmt.Printf("  %s: %s\n", s.RuleID, s.Detail)
+		}
+	}
+	if len(platform)+len(missing)+len(notes)+len(versions) > 0 {
+		fmt.Println()
+	}
+}

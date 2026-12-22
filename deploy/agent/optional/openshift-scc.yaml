@@ -1,0 +1,45 @@
+# OpenShift only, and only for the hostPID variant (optional/hostpid.yaml).
+# The default agent runs under restricted-v2 and needs none of this.
+#
+# This is a narrow SCC for one service account: host PID, root, SYS_PTRACE and
+# the spc_t SELinux type, and nothing else (no privileged, no host network, no
+# host paths, no host IPC). Cluster admin only. Review it before you apply it.
+#
+#   oc apply -f deploy/agent/optional/openshift-scc.yaml
+#
+# Remove it when you are done: oc delete scc gpuwarden-agent-hostpid
+apiVersion: security.openshift.io/v1
+kind: SecurityContextConstraints
+metadata:
+  name: gpuwarden-agent-hostpid
+allowHostDirVolumePlugin: false
+allowHostIPC: false
+allowHostNetwork: false
+allowHostPID: true
+allowHostPorts: false
+allowPrivilegeEscalation: false
+allowPrivilegedContainer: false
+allowedCapabilities:
+  - SYS_PTRACE
+defaultAddCapabilities: null
+requiredDropCapabilities:
+  - ALL
+readOnlyRootFilesystem: false
+runAsUser:
+  type: RunAsAny
+seLinuxContext:
+  type: RunAsAny
+fsGroup:
+  type: RunAsAny
+supplementalGroups:
+  type: RunAsAny
+seccompProfiles:
+  - runtime/default
+volumes:
+  - configMap
+  - downwardAPI
+  - emptyDir
+  - projected
+  - secret
+users:
+  - system:serviceaccount:gpuwarden-system:gpuwarden-agent

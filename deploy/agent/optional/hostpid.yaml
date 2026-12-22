@@ -1,0 +1,114 @@
+# OPT IN. Read docs/TELEMETRY.md ("hostPID variant") before applying.
+#
+# This runs the agent in the host PID namespace, as root, with CAP_SYS_PTRACE,
+# so it can see which processes on the node hold /dev/nvidia* open and map them
+# to pods through their cgroup. That is the only way to catch a pod that uses a
+# GPU without a device plugin allocation (for example NVIDIA_VISIBLE_DEVICES=all
+# on a privileged container).
+#
+# The risk: a compromise of this pod is a compromise of the node's process
+# view. It can list the open files and cgroup path of
+# every process on the host, and with SYS_PTRACE it can attach to
+# them. The agent code never does that, it only calls readlink on /proc/<pid>/fd
+# and reads /proc/<pid>/cgroup, but the pod has the power. Only use it on
+# nodes you operate, with an image you built and pinned.
+#
+# Apply order:
+#   kubectl delete -f deploy/agent/03-daemonset.yaml     # one agent per node
+#   kubectl apply  -f deploy/agent/optional/hostpid.yaml
+# On OpenShift also apply optional/openshift-scc.yaml first.
+#
+# The first document relabels the namespace as privileged because the
+# restricted and baseline Pod Security profiles forbid hostPID.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gpuwarden-system
+  labels:
+    app.kubernetes.io/name: gpuwarden
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: privileged
+    pod-security.kubernetes.io/warn: privileged
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: gpuwarden-agent-hostpid
+  namespace: gpuwarden-system
+  labels:
+    app.kubernetes.io/name: gpuwarden-agent
+    gpuwarden.brainiacs.io/variant: hostpid
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gpuwarden-agent
+      gpuwarden.brainiacs.io/variant: hostpid
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: gpuwarden-agent
+        gpuwarden.brainiacs.io/variant: hostpid
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9402"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: gpuwarden-agent
+      automountServiceAccountToken: true
+      hostPID: true
+      nodeSelector:
+        nvidia.com/gpu.present: "true"
+      tolerations:
+        - key: nvidia.com/gpu
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: agent
+          image: ghcr.io/gustcol/gpuwarden:v0.0.2
+          imagePullPolicy: IfNotPresent
+          args:
+            - agent
+            - --interval=15s
+            - --listen=:9402
+            - --host-pid
+            - --dcgm-url=http://$(NODE_IP):9400/metrics
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+          ports:
+            - name: metrics
+              containerPort: 9402
+              protocol: TCP
+          securityContext:
+            # Reading /proc/<pid>/fd of other users' processes needs root or
+            # CAP_SYS_PTRACE. Root with all other capabilities dropped.
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+              add: ["SYS_PTRACE"]
+            # On SELinux nodes (OpenShift, RHEL) a container_t process cannot
+            # inspect other containers' processes. spc_t lifts that. Untested
+            # on a real GPU cluster, see docs/TELEMETRY.md.
+            seLinuxOptions:
+              type: spc_t
+            seccompProfile:
+              type: RuntimeDefault
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi

@@ -1,0 +1,96 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/collect"
+	"github.com/gustcol/gpuwarden/pkg/report"
+	"github.com/gustcol/gpuwarden/pkg/rules"
+)
+
+// slurmScan holds what scan() parsed that a Slurm scan needs.
+type slurmScan struct {
+	live         bool   // --slurm
+	dir          string // --slurm-dir
+	otherSource  bool   // --dir or --live was also given
+	rulesPath    string
+	jsonPath     string
+	htmlPath     string
+	failOn       string
+	allowSkipped bool
+}
+
+// scanSlurm runs a Slurm scan. It reuses the text output, the JSON report and
+// the exit codes of the Kubernetes scan.
+func scanSlurm(s slurmScan) int {
+	if (s.live && s.dir != "") || s.otherSource {
+		fmt.Fprintln(os.Stderr, "error: give exactly one of --dir, --live, --slurm or --slurm-dir")
+		return 2
+	}
+	threshold := rules.SeverityRank(s.failOn)
+	if threshold == 0 {
+		fmt.Fprintf(os.Stderr, "error: unknown severity %q\n", s.failOn)
+		return 2
+	}
+	rs, err := rules.DefaultSlurm()
+	if s.rulesPath != "" {
+		rs, err = loadRules(s.rulesPath)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+
+	started := time.Now()
+	var res *collect.Result
+	source, sourceType, sourceLoc := "slurm-dir:"+s.dir, "dir", s.dir
+	if s.live {
+		source, sourceType, sourceLoc = "slurm-live", "live", "scontrol"
+		res, err = collect.Slurm(collect.SlurmOptions{})
+	} else {
+		res, err = collect.SlurmFromDir(s.dir)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+
+	opts := rules.Options{Platform: rules.PlatformSlurm, NotCollected: res.NotCollected, Details: res.Details}
+	findings := rules.EvaluateWith(rs, res.Resources, opts)
+	skips := append(rules.Skips(rs, opts), rules.VersionNotes(rs, res.Resources, opts)...)
+	rep := textReport{
+		Version: version, Source: source, Resources: len(res.Resources), Rules: len(rs),
+		Counts: map[string]int{}, Findings: findings, Platform: rules.PlatformSlurm, Skips: skips,
+	}
+	worst := 0
+	for _, f := range findings {
+		rep.Counts[strings.ToLower(f.Severity)]++
+		if r := rules.SeverityRank(f.Severity); r > worst {
+			worst = r
+		}
+	}
+	printText(rep)
+	if s.jsonPath != "" || s.htmlPath != "" {
+		out := report.Build(report.Input{
+			Version: version, SourceType: sourceType, SourceLoc: sourceLoc,
+			Platform: rules.PlatformSlurm, PlatformSource: "flag", Skips: skips,
+			Started: started, Finished: time.Now(),
+			Rules: rs, Resources: len(res.Resources), Findings: findings,
+		})
+		if err := writeReports(out, s.jsonPath, s.htmlPath); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+	}
+	code := exitCode(worst, threshold, rules.Incomplete(skips), s.allowSkipped)
+	if code == 3 {
+		fmt.Fprintln(os.Stderr, "error: some rules could not run because their input was not readable, so a clean result proves nothing (use --allow-skipped to accept that)")
+	}
+	return code
+}

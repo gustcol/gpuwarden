@@ -1,0 +1,270 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/anomaly"
+	"github.com/gustcol/gpuwarden/pkg/correlate"
+)
+
+// multiFlag collects a flag that may be given more than once.
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
+const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]... [--sacct <sacct.txt>]... [--flows <flows.jsonl>]...
+                           [--skew 30s] [--sacct-tz UTC] [--platform-tenants a,b] [--slurm-nodes list] [--host-allow /path,name]
+                           [--known-peers addr,addr:port] [--min-rounds 3] [--outflow-gib 5]
+                           [--format text|json] [--json <file>] [--fail-on low|medium|high] [--allow-skipped]
+
+Joins saved records from four layers and runs the cross-layer rules XLR-001 to
+XLR-005 (docs/CORRELATE.md). It reads the files it is given and contacts
+nothing. At least one input is required. Every input flag may be repeated.
+
+  --telemetry  agent telemetry (JSON lines of gpuwarden agent): pod inventory (scheduler
+               layer), gpu_usage (gpu layer), gpu_process (host layer)
+  --sacct      saved output of: sacct -a -X -P -o ` + correlate.SacctFormat + `
+  --flows      flow records, JSON lines (docs/flows-schema.md). GPUWarden has no collector for them yet.
+  --slurm-nodes nodes you declare to be Slurm nodes without a pod inventory, as names or a host
+               list (gpu[01-04],login1). Checks that need the inventory are reported as not
+               applicable for them and no longer make the run incomplete. Nothing is inferred
+               from missing data: an undeclared node without inventory keeps the run at exit 3.
+  --host-allow host processes that may hold a GPU outside a job. An absolute path matches the
+               executable. A bare name matches comm only for records without exe, and is reported.
+
+Exit codes:
+  0  no finding at or above --fail-on (default: never), every input was read in full, and every
+     rule ran with all its layers over the same nodes and time and judged every record.
+     It does not mean that nothing happened: see the limits in docs/CORRELATE.md.
+  1  a finding at or above --fail-on
+  2  usage error
+  3  incomplete: an input could not be read or rows of it were left out, or a rule was not
+     evaluated or ran degraded (a layer is absent, empty or covers other nodes or another
+     time, or records could not be judged). --allow-skipped accepts that, unless no rule ran at all.`
+
+func runCorrelate(args []string) int {
+	fs := flag.NewFlagSet("correlate", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var telem multiFlag
+	fs.Var(&telem, "telemetry", "")
+	var sacct, flows multiFlag
+	fs.Var(&sacct, "sacct", "")
+	fs.Var(&flows, "flows", "")
+	known := fs.String("known-peers", "", "")
+	var slurmNodes multiFlag
+	fs.Var(&slurmNodes, "slurm-nodes", "")
+	d := correlate.DefaultConfig()
+	skew := fs.Duration("skew", d.Skew, "")
+	tz := fs.String("sacct-tz", "UTC", "")
+	platform := fs.String("platform-tenants", "", "")
+	hostAllow := fs.String("host-allow", "", "")
+	format := fs.String("format", "text", "")
+	jsonPath := fs.String("json", "", "")
+	failOn := fs.String("fail-on", "", "")
+	allowSkipped := fs.Bool("allow-skipped", false, "")
+	outflowGiB := fs.Float64("outflow-gib", float64(d.OutflowBytes)/(1<<30), "")
+	minRounds := fs.Int("min-rounds", d.MinRounds, "")
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			fmt.Println(correlateUsage)
+			return 0
+		}
+		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, correlateUsage)
+		return 2
+	}
+	if fs.NArg() > 0 || (len(telem) == 0 && len(sacct) == 0 && len(flows) == 0) || (*format != "text" && *format != "json") {
+		fmt.Fprintln(os.Stderr, correlateUsage)
+		return 2
+	}
+	var threshold anomaly.Severity
+	if *failOn != "" {
+		threshold = anomaly.Severity(*failOn)
+		if threshold.Rank() == 0 {
+			fmt.Fprintln(os.Stderr, "error: --fail-on must be low, medium or high (leave it out to never fail on findings)")
+			return 2
+		}
+	}
+	loc, err := time.LoadLocation(*tz)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error: --sacct-tz must be an IANA zone name such as UTC or Europe/Amsterdam")
+		return 2
+	}
+	cfg := d
+	cfg.Skew, cfg.MinRounds = *skew, *minRounds
+	cfg.PlatformTenants, cfg.HostAllow, cfg.KnownPeers = splitList(*platform), splitList(*hostAllow), splitList(*known)
+	if !(*outflowGiB > 0) || *outflowGiB > 1<<20 {
+		fmt.Fprintln(os.Stderr, "error: --outflow-gib must be greater than 0")
+		return 2
+	}
+	cfg.OutflowBytes = int64(*outflowGiB * (1 << 30))
+	for _, list := range slurmNodes {
+		names, err := correlate.ExpandNodeList(list)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error: --slurm-nodes:", err)
+			return 2
+		}
+		cfg.SlurmNodes = append(cfg.SlurmNodes, names...)
+	}
+	if err := cfg.Validate(); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+
+	// A file that cannot be read does not stop the run: its layer is marked
+	// unreadable and the rules that need it are reported as not evaluated.
+	ds := correlate.NewDataset()
+	warn := func(err error) {
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "warning:", err)
+		}
+	}
+	for _, p := range telem {
+		warn(ds.LoadTelemetry(p))
+	}
+	for _, p := range sacct {
+		warn(ds.LoadSacct(p, loc))
+	}
+	for _, p := range flows {
+		warn(ds.LoadFlows(p))
+	}
+	rep := correlate.Analyze(ds, cfg)
+	out := correlateJSON{Report: rep, Tool: toolInfo{"gpuwarden", version}}
+
+	if *jsonPath != "" {
+		f, err := os.Create(*jsonPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+		err = writeCorrelateJSON(f, out)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+	}
+	if *format == "json" {
+		if err := writeCorrelateJSON(os.Stdout, out); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+	} else {
+		printCorrelate(os.Stdout, rep)
+	}
+
+	if threshold != "" {
+		for _, f := range rep.Findings {
+			if f.Severity.Rank() >= threshold.Rank() {
+				return 1
+			}
+		}
+	}
+	switch {
+	case rep.NothingEvaluated():
+		fmt.Fprintln(os.Stderr, "error: no rule could be evaluated, so nothing was checked; exit 3 (incomplete)")
+		return 3
+	case rep.Incomplete() && !*allowSkipped:
+		fmt.Fprintln(os.Stderr, "error: an input was not read in full, or some rules were not evaluated or ran degraded, so a clean result proves nothing for them; exit 3 (use --allow-skipped to accept that)")
+		return 3
+	}
+	return 0
+}
+
+type toolInfo struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+}
+
+// correlateJSON is the JSON report (docs/correlate.schema.json).
+type correlateJSON struct {
+	correlate.Report
+	Tool toolInfo `json:"tool"`
+}
+
+func writeCorrelateJSON(w io.Writer, out correlateJSON) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(out)
+}
+
+// printCorrelate writes the text report. Every string that comes from input
+// passes through safeText.
+func printCorrelate(w io.Writer, rep correlate.Report) {
+	fmt.Fprintf(w, "gpuwarden %s  correlate  skew=%gs\n\nLayers:\n", version, rep.SkewSeconds)
+	for _, l := range rep.Layers {
+		line := fmt.Sprintf("  %-10s %-10s %d records", l.Layer, l.Status, l.Records)
+		if l.Reason != "" {
+			line += "  (" + safeText(l.Reason) + ")"
+		}
+		fmt.Fprintln(w, line)
+		for _, n := range l.Notes {
+			fmt.Fprintln(w, "      note: "+safeText(n))
+		}
+	}
+	fmt.Fprintln(w, "\nRules:")
+	for _, r := range rep.Rules {
+		state := strings.ToUpper(strings.ReplaceAll(r.Status, "_", " "))
+		line := fmt.Sprintf("  %s %-14s %d findings  %s (%s)", r.ID, state, r.Findings, r.Title, r.Scenario)
+		fmt.Fprintln(w, line)
+		if r.Reason != "" {
+			fmt.Fprintln(w, "      "+safeText(r.Reason))
+		}
+		for _, n := range r.NotApplicable {
+			fmt.Fprintln(w, "      not applicable: "+safeText(n))
+		}
+		for _, n := range r.Notes {
+			fmt.Fprintln(w, "      note: "+safeText(n))
+		}
+	}
+	fmt.Fprintf(w, "\n%d findings\n", len(rep.Findings))
+	for _, f := range rep.Findings {
+		fmt.Fprintf(w, "\n[%s] %s %s  confidence %.2f  %s\n", strings.ToUpper(string(f.Severity)), f.ID, f.Title, f.Confidence, safeText(entityText(f.Entities)))
+		fmt.Fprintf(w, "  window %s to %s, detectable at %s\n", f.Window.Start.Format(time.RFC3339), f.Window.End.Format(time.RFC3339), f.DetectableAt.Format(time.RFC3339))
+		for _, e := range f.Evidence {
+			fmt.Fprintf(w, "  %-9s %s\n", e.Layer, safeText(e.Reason))
+			if len(e.Refs) > 0 {
+				fmt.Fprintf(w, "            records: %d, for example %s\n", e.Records, safeText(strings.Join(e.Refs, ", ")))
+			}
+		}
+		for _, n := range f.Notes {
+			fmt.Fprintln(w, "  note: "+safeText(n))
+		}
+	}
+}
+
+func entityText(e correlate.Entities) string {
+	var parts []string
+	add := func(k, v string) {
+		if v != "" {
+			parts = append(parts, k+"="+v)
+		}
+	}
+	add("node", e.Node)
+	add("tenant", e.Tenant)
+	add("job", e.Job)
+	if e.Pod != "" {
+		add("pod", e.Namespace+"/"+e.Pod)
+	}
+	add("gpu", e.GPU)
+	add("process", e.Process)
+	if e.PID != nil {
+		add("pid", fmt.Sprint(*e.PID))
+	}
+	add("peer", e.Peer)
+	add("peerTenant", e.PeerTenant)
+	add("peerJob", e.PeerJob)
+	return strings.Join(parts, " ")
+}

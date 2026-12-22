@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/gustcol/gpuwarden/docs/flows.schema.json",
+  "title": "GPUWarden flow record (one JSON line)",
+  "type": "object",
+  "required": ["schemaVersion", "type", "time", "node", "peerScope", "bytesOut", "bytesIn"],
+  "properties": {
+    "schemaVersion": { "const": "1" },
+    "type": { "const": "flow" },
+    "time": { "type": "string", "format": "date-time", "description": "Start of the interval the record covers." },
+    "durationSeconds": { "type": "number", "minimum": 0, "maximum": 86400, "description": "Length of the interval the record covers. Records longer than an hour are spread over their duration." },
+    "node": { "type": "string", "description": "Node of the source, named as in the telemetry and in sacct NodeList." },
+    "namespace": { "type": "string", "description": "Namespace of the source pod. Given together with pod, or not at all." },
+    "pod": { "type": "string", "description": "Source pod. Leave out for traffic of the node itself (Slurm jobs, host network)." },
+    "peer": { "type": "string", "description": "Address or name of the other end." },
+    "peerPort": { "type": "integer", "minimum": 0, "maximum": 65535 },
+    "peerScope": { "enum": ["cluster", "external"], "description": "Whether the peer is inside the cluster. The collector decides, for example from the pod and node address ranges." },
+    "peerNode": { "type": "string", "description": "cluster peers: the node of the peer." },
+    "peerNamespace": { "type": "string", "description": "cluster peers: namespace of the peer pod. Given together with peerPod, or not at all." },
+    "peerPod": { "type": "string" },
+    "protocol": { "type": "string" },
+    "bytesOut": { "type": "integer", "minimum": 0, "maximum": 1125899906842624, "description": "Bytes from the source to the peer in the interval." },
+    "bytesIn": { "type": "integer", "minimum": 0, "maximum": 1125899906842624 }
+  },
+  "additionalProperties": false
+}

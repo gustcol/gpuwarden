@@ -1,0 +1,940 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/gustcol/gpuwarden/docs/events.schema.json",
+  "title": "GPUWarden event (one JSON line)",
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "kind",
+    "source",
+    "time"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "1"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "job",
+        "login",
+        "flow",
+        "proc",
+        "rdma_counter",
+        "rdma_resource",
+        "heartbeat",
+        "usage"
+      ]
+    },
+    "source": {
+      "type": "string"
+    },
+    "time": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC"
+    },
+    "node": {
+      "type": "string"
+    },
+    "tenant": {
+      "type": "string"
+    },
+    "user": {
+      "type": "string"
+    },
+    "account": {
+      "type": "string"
+    },
+    "jobId": {
+      "type": "string",
+      "description": "slurm:<job id> or k8s:<uid>"
+    },
+    "namespace": {
+      "type": "string"
+    },
+    "pod": {
+      "type": "string"
+    },
+    "podUid": {
+      "type": "string"
+    },
+    "job": {
+      "$ref": "#/$defs/job"
+    },
+    "login": {
+      "$ref": "#/$defs/login"
+    },
+    "flow": {
+      "$ref": "#/$defs/flow"
+    },
+    "proc": {
+      "$ref": "#/$defs/proc"
+    },
+    "rdmaCounter": {
+      "$ref": "#/$defs/rdmaCounter"
+    },
+    "rdmaResource": {
+      "$ref": "#/$defs/rdmaResource"
+    },
+    "heartbeat": {
+      "$ref": "#/$defs/heartbeat"
+    },
+    "usage": {
+      "$ref": "#/$defs/usage"
+    }
+  },
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "job"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "job"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "login"
+              ]
+            },
+            {
+              "required": [
+                "flow"
+              ]
+            },
+            {
+              "required": [
+                "proc"
+              ]
+            },
+            {
+              "required": [
+                "rdmaCounter"
+              ]
+            },
+            {
+              "required": [
+                "rdmaResource"
+              ]
+            },
+            {
+              "required": [
+                "heartbeat"
+              ]
+            },
+            {
+              "required": [
+                "usage"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "login"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "login"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "job"
+              ]
+            },
+            {
+              "required": [
+                "flow"
+              ]
+            },
+            {
+              "required": [
+                "proc"
+              ]
+            },
+            {
+              "required": [
+                "rdmaCounter"
+              ]
+            },
+            {
+              "required": [
+                "rdmaResource"
+              ]
+            },
+            {
+              "required": [
+                "heartbeat"
+              ]
+            },
+            {
+              "required": [
+                "usage"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "flow"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "flow"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "job"
+              ]
+            },
+            {
+              "required": [
+                "login"
+              ]
+            },
+            {
+              "required": [
+                "proc"
+              ]
+            },
+            {
+              "required": [
+                "rdmaCounter"
+              ]
+            },
+            {
+              "required": [
+                "rdmaResource"
+              ]
+            },
+            {
+              "required": [
+                "heartbeat"
+              ]
+            },
+            {
+              "required": [
+                "usage"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "proc"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "proc"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "job"
+              ]
+            },
+            {
+              "required": [
+                "login"
+              ]
+            },
+            {
+              "required": [
+                "flow"
+              ]
+            },
+            {
+              "required": [
+                "rdmaCounter"
+              ]
+            },
+            {
+              "required": [
+                "rdmaResource"
+              ]
+            },
+            {
+              "required": [
+                "heartbeat"
+              ]
+            },
+            {
+              "required": [
+                "usage"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "rdma_counter"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "rdmaCounter"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "job"
+              ]
+            },
+            {
+              "required": [
+                "login"
+              ]
+            },
+            {
+              "required": [
+                "flow"
+              ]
+            },
+            {
+              "required": [
+                "proc"
+              ]
+            },
+            {
+              "required": [
+                "rdmaResource"
+              ]
+            },
+            {
+              "required": [
+                "heartbeat"
+              ]
+            },
+            {
+              "required": [
+                "usage"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "rdma_resource"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "rdmaResource"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "job"
+              ]
+            },
+            {
+              "required": [
+                "login"
+              ]
+            },
+            {
+              "required": [
+                "flow"
+              ]
+            },
+            {
+              "required": [
+                "proc"
+              ]
+            },
+            {
+              "required": [
+                "rdmaCounter"
+              ]
+            },
+            {
+              "required": [
+                "heartbeat"
+              ]
+            },
+            {
+              "required": [
+                "usage"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "heartbeat"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "heartbeat"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "job"
+              ]
+            },
+            {
+              "required": [
+                "login"
+              ]
+            },
+            {
+              "required": [
+                "flow"
+              ]
+            },
+            {
+              "required": [
+                "proc"
+              ]
+            },
+            {
+              "required": [
+                "rdmaCounter"
+              ]
+            },
+            {
+              "required": [
+                "rdmaResource"
+              ]
+            },
+            {
+              "required": [
+                "usage"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "usage"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "usage"
+        ],
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "job"
+              ]
+            },
+            {
+              "required": [
+                "login"
+              ]
+            },
+            {
+              "required": [
+                "flow"
+              ]
+            },
+            {
+              "required": [
+                "proc"
+              ]
+            },
+            {
+              "required": [
+                "rdmaCounter"
+              ]
+            },
+            {
+              "required": [
+                "rdmaResource"
+              ]
+            },
+            {
+              "required": [
+                "heartbeat"
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "job": {
+      "type": "object",
+      "required": [
+        "state",
+        "gpus"
+      ],
+      "properties": {
+        "state": {
+          "type": "string",
+          "description": "pending, running, completed, failed, cancelled, timeout or other"
+        },
+        "name": {
+          "type": "string",
+          "description": "untrusted"
+        },
+        "partition": {
+          "type": "string",
+          "description": "Slurm partition or Kubernetes queue label"
+        },
+        "submit": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "start": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "end": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "gpus": {
+          "type": "integer"
+        },
+        "cpus": {
+          "type": "integer"
+        },
+        "timeLimitSeconds": {
+          "type": "integer"
+        },
+        "rdmaRequested": {
+          "type": "boolean",
+          "description": "absent when unknown"
+        },
+        "declaredType": {
+          "type": "string",
+          "description": "training, inference, notebook or batch; set by the tenant, untrusted"
+        }
+      },
+      "additionalProperties": false
+    },
+    "login": {
+      "type": "object",
+      "required": [
+        "service",
+        "outcome"
+      ],
+      "properties": {
+        "service": {
+          "type": "string",
+          "description": "sshd or kube-apiserver"
+        },
+        "method": {
+          "type": "string",
+          "description": "publickey, password, token or certificate"
+        },
+        "outcome": {
+          "type": "string",
+          "description": "accepted or failed"
+        },
+        "source": {
+          "type": "string",
+          "description": "address, or h:<hex> when hashed"
+        },
+        "sourceNet": {
+          "type": "string",
+          "description": "IPv4 /24 or IPv6 /48, or h:<hex>"
+        }
+      },
+      "additionalProperties": false
+    },
+    "flow": {
+      "type": "object",
+      "required": [
+        "direction"
+      ],
+      "properties": {
+        "direction": {
+          "type": "string",
+          "description": "egress, ingress or internal"
+        },
+        "proto": {
+          "type": "string"
+        },
+        "srcIp": {
+          "type": "string"
+        },
+        "dstIp": {
+          "type": "string"
+        },
+        "srcPort": {
+          "type": "integer"
+        },
+        "dstPort": {
+          "type": "integer"
+        },
+        "dstClass": {
+          "type": "string",
+          "description": "pod, cluster, private, public or unknown"
+        },
+        "dstName": {
+          "type": "string"
+        },
+        "openSeconds": {
+          "type": "integer"
+        },
+        "peerNamespace": {
+          "type": "string"
+        },
+        "peerPod": {
+          "type": "string"
+        },
+        "peerTenant": {
+          "type": "string"
+        },
+        "verdict": {
+          "type": "string",
+          "description": "forwarded or dropped"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "absent when the source has no byte count"
+        },
+        "packets": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "connections": {
+          "type": "integer"
+        },
+        "windowSeconds": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "proc": {
+      "type": "object",
+      "required": [
+        "pid"
+      ],
+      "properties": {
+        "pid": {
+          "type": "integer"
+        },
+        "ppid": {
+          "type": "integer"
+        },
+        "uid": {
+          "type": "integer"
+        },
+        "binary": {
+          "type": "string"
+        },
+        "parentBinary": {
+          "type": "string"
+        },
+        "cgroup": {
+          "type": "string",
+          "description": "kubepods, slurm or host"
+        }
+      },
+      "additionalProperties": false
+    },
+    "rdmaCounter": {
+      "type": "object",
+      "required": [
+        "device",
+        "port",
+        "group",
+        "name",
+        "value"
+      ],
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "group": {
+          "type": "string",
+          "description": "counters or hw_counters"
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "cumulative"
+        }
+      },
+      "additionalProperties": false
+    },
+    "rdmaResource": {
+      "type": "object",
+      "required": [
+        "device",
+        "type",
+        "id"
+      ],
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "type": {
+          "type": "string",
+          "description": "qp or cm_id"
+        },
+        "id": {
+          "type": "string"
+        },
+        "qpType": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "pid": {
+          "type": "integer"
+        },
+        "comm": {
+          "type": "string"
+        },
+        "kernel": {
+          "type": "boolean"
+        },
+        "srcAddr": {
+          "type": "string"
+        },
+        "dstAddr": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    },
+    "heartbeat": {
+      "type": "object",
+      "required": [
+        "seq",
+        "agentVersion",
+        "configHash",
+        "sources"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "agentVersion": {
+          "type": "string"
+        },
+        "configHash": {
+          "type": "string"
+        },
+        "bootId": {
+          "type": "string"
+        },
+        "sources": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "source name to ok, error or off"
+        }
+      },
+      "additionalProperties": false
+    },
+    "usage": {
+      "type": "object",
+      "required": [
+        "cpuCores",
+        "windowSeconds"
+      ],
+      "properties": {
+        "cpuCores": {
+          "type": "number"
+        },
+        "cpuLimitCores": {
+          "type": "number",
+          "description": "absent when there is no limit"
+        },
+        "windowSeconds": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    },
+    "finding": {
+      "type": "object",
+      "required": [
+        "id",
+        "scenario",
+        "severity",
+        "category",
+        "score",
+        "reason",
+        "layers",
+        "evidence",
+        "firstSeen",
+        "lastSeen",
+        "count"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "scenario": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string",
+          "description": "low, medium or high"
+        },
+        "category": {
+          "type": "string",
+          "description": "abuse or waste; waste never rates above low"
+        },
+        "score": {
+          "type": "number",
+          "description": "0 to 100"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "tenant": {
+          "type": "string"
+        },
+        "user": {
+          "type": "string"
+        },
+        "jobId": {
+          "type": "string"
+        },
+        "node": {
+          "type": "string"
+        },
+        "namespace": {
+          "type": "string"
+        },
+        "pod": {
+          "type": "string"
+        },
+        "layers": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "scheduler, gpu, network or host"
+        },
+        "notEvaluated": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        },
+        "firstSeen": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "lastSeen": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "count": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false,
+      "description": "Not an event line: the result of a rule."
+    },
+    "evidence": {
+      "type": "object",
+      "required": [
+        "kind",
+        "source",
+        "time",
+        "summary"
+      ],
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "time": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "summary": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}
