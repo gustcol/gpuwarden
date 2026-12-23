@@ -5,6 +5,7 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,6 +34,8 @@ type Agent struct {
 	Metrics *Metrics
 	mu      sync.Mutex // serializes writes to Out
 	w       *Writer
+	// dcgmMissing is the metric the last DCGM scrape lacked, "" for none.
+	dcgmMissing string
 }
 
 // NewAgent returns an Agent.
@@ -96,13 +99,15 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 
 	if a.cfg.DCGMURL != "" {
 		enabled++
-		usage, unattr, err := FetchDCGM(ctx, a.cfg.Client, a.cfg.DCGMURL)
+		sc, err := FetchDCGM(ctx, a.cfg.Client, a.cfg.DCGMURL)
+		if err == nil || errors.Is(err, ErrNoGPUMetrics) {
+			a.dcgmCoverage(sc)
+		}
 		if err != nil {
 			failed++
 			a.fail(SourceDCGM, err)
 		} else {
-			a.Metrics.SetGauge("gpuwarden_agent_dcgm_unattributed_samples", float64(unattr))
-			for _, u := range usage {
+			for _, u := range sc.Usage {
 				r := base
 				r.Type, r.Source = TypeGPUUsage, SourceDCGM
 				r.Namespace, r.Pod, r.Container = u.Namespace, u.Pod, u.Container
@@ -149,6 +154,29 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 		return recs, fmt.Errorf("all %d sources failed", enabled)
 	}
 	return recs, nil
+}
+
+// dcgmCoverage reports how much of what the agent reads the exporter served.
+// A missing metric is logged when it changes, not on every round. A scrape
+// with neither metric is a source error, logged by the caller.
+func (a *Agent) dcgmCoverage(sc DCGMScrape) {
+	missing, count := "", 0
+	if !sc.HasFB {
+		missing, count = "GPU memory", count+1
+	}
+	if !sc.HasUtil {
+		missing, count = "GPU utilization", count+1
+	}
+	a.Metrics.SetGauge("gpuwarden_agent_dcgm_unattributed_samples", float64(sc.Unattributed))
+	a.Metrics.SetGauge("gpuwarden_agent_dcgm_invalid_samples", float64(sc.Invalid))
+	a.Metrics.SetGauge("gpuwarden_agent_dcgm_missing_metrics", float64(count))
+	if count != 1 {
+		missing = ""
+	}
+	if missing != "" && missing != a.dcgmMissing {
+		a.cfg.Logf("source %s: the exporter served no usable %s metric, so it is left out of the records; this is not zero use", SourceDCGM, missing)
+	}
+	a.dcgmMissing = missing
 }
 
 func (a *Agent) fail(source string, err error) {

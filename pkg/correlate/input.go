@@ -399,7 +399,7 @@ func (d *Dataset) Status(l Layer) LayerStatus {
 		case Host:
 			st.Reason = "the telemetry holds no gpu_process record (the agent ran without --host-pid, or no process held a GPU)"
 		case GPU:
-			st.Reason = "the telemetry holds no gpu_usage record (the agent ran without --dcgm-url, or no pod used a GPU)"
+			st.Reason = "the telemetry holds no gpu_usage record (the agent ran without --dcgm-url, could not read GPU metrics from the exporter, or no pod used a GPU; see the agent log)"
 		case Scheduler:
 			st.Reason = "no pod record and no sacct job was read"
 		default:
