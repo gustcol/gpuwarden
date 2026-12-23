@@ -24,7 +24,7 @@ func FromDir(dir string) ([]model.Resource, error) {
 		return nil, err
 	}
 	if len(r.Skipped) > 0 {
-		return nil, fmt.Errorf("%s: %s", r.Skipped[0].Path, r.Skipped[0].Reason)
+		return nil, fmt.Errorf("%s: %s", Quoted(r.Skipped[0].Path), r.Skipped[0].Reason)
 	}
 	return r.Resources, nil
 }

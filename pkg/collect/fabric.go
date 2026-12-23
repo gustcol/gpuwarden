@@ -46,13 +46,36 @@ func Printable(s string) string {
 	if len(s) > 80 {
 		s = strings.ToValidUTF8(s[:80], "") + "..."
 	}
-	for _, r := range s {
-		if !unicode.IsPrint(r) || r == unicode.ReplacementChar {
-			return strconv.QuoteToASCII(s)
-		}
+	return Quoted(s)
+}
+
+// Quoted is a name taken from the input, such as a file name, quoted when it
+// holds a character that could start a line, color a terminal or reorder text.
+func Quoted(s string) string {
+	if strings.ContainsFunc(s, unfit) {
+		return strconv.QuoteToASCII(s)
 	}
 	return s
 }
+
+// Escaped is a text with such names in it, on one line.
+func Escaped(s string) string {
+	if !strings.ContainsFunc(s, unfit) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if unfit(r) {
+			q := strconv.QuoteToASCII(string(r))
+			b.WriteString(q[1 : len(q)-1])
+		} else {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func unfit(r rune) bool { return !unicode.IsPrint(r) || r == unicode.ReplacementChar }
 
 // labels gives each name its printable form. Names are identities and stay
 // apart even when their printable forms are cut or quoted to the same text:

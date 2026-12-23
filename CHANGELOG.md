@@ -66,10 +66,15 @@ production.
   object is in makes the scan incomplete (exit 3). Files that hold no Kubernetes
   object, such as Helm values or a `Chart.yaml`, are ignored with a note. A JSON
   patch file is not: it makes the scan incomplete.
-- A binding that names a service account by its user name,
-  `system:serviceaccount:<namespace>:<name>`, counts like one that names the
-  account when GPW-025, GPW-027 and GPW-029 look for tenants that can use an
-  OpenShift SCC. This changes live scans too.
+- Live scans and file scans: a binding to the user
+  `system:serviceaccount:<namespace>:<name>` now counts as a binding to that
+  service account when GPW-025, GPW-027 and GPW-029 look for tenants that can use
+  an OpenShift SCC. It was missed in a ClusterRoleBinding. In a RoleBinding the
+  finding now names the namespace of the account. A RoleBinding in a tenant
+  namespace to a `kube-system` account written this way is no longer reported,
+  the same as when it is written as a ServiceAccount.
+- File, namespace and object names with control characters are quoted in the text
+  output and in warnings, so a file name cannot start a line in a CI log.
 
 ### What has been tested
 

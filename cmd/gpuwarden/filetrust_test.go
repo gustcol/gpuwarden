@@ -440,3 +440,26 @@ func TestJSONPatchIsNotIgnored(t *testing.T) {
 		}
 	}
 }
+
+// Names come from whoever wrote the files. One with a line end could start a
+// workflow command in a CI log.
+func TestNamesCannotForgeLines(t *testing.T) {
+	const evil = "x\n::error::forged\x1b[31m\u202e"
+	dir := t.TempDir()
+	writeFile(t, dir, "ok.yaml", okPod)
+	writeFile(t, dir, evil+"-values.yaml", "replicas: 1\n")
+	writeFile(t, dir, evil+"-bad.yaml", "a: [\n")
+	writeFile(t, dir, "pod.yaml", "apiVersion: v1\nkind: Pod\nmetadata:\n  name: \"x\\n::error::forged\\e[31m\\u202e\"\n  namespace: \"n\\n::error::forged\"\n"+
+		"spec:\n  hostPID: true\n  containers: [{name: \"c\\n::error::forged\", securityContext: {privileged: true}}]\n")
+	for _, args := range [][]string{{"--dir", dir}, {"--dir", dir, "--system-namespaces", "n*"}} {
+		_, out, errOut := capture(t, func() int { return scan(args) })
+		for name, text := range map[string]string{"stdout": out, "stderr": errOut} {
+			if !strings.Contains(text, "::error::") {
+				t.Errorf("%v: %s does not name the input: %q", args, name, text)
+			}
+			if strings.Contains(text, "\n::error::") || strings.ContainsAny(text, "\x1b\u202e") {
+				t.Errorf("%v: %s passes a name through: %q", args, name, text)
+			}
+		}
+	}
+}

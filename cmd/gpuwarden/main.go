@@ -345,7 +345,7 @@ func scan(args []string) (code int) {
 	} else {
 		dr, err := collect.ScanDir(*dir)
 		for _, sk := range dr.Skipped {
-			fmt.Fprintf(os.Stderr, "warning: skipped %s: %s\n", sk.Path, sk.Reason)
+			fmt.Fprintf(os.Stderr, "warning: skipped %s: %s\n", collect.Quoted(sk.Path), sk.Reason)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
@@ -357,7 +357,7 @@ func scan(args []string) (code int) {
 				more = fmt.Sprintf(" and %d more", n)
 			}
 			fmt.Fprintf(os.Stderr, "note: ignored what is not a Kubernetes object, such as Helm values, in %d files: %s%s\n",
-				ignored.Count, strings.Join(ignored.Examples, ", "), more)
+				ignored.Count, quotedList(ignored.Examples), more)
 		}
 		resources, skippedInputs = dr.Resources, dr.Skipped
 		if countObjects(resources) == 0 {
@@ -392,7 +392,7 @@ func scan(args []string) (code int) {
 	skippedResources, skippedNamespaces := rules.SkippedSystem(inRequestedScope(resources, *namespace), opts)
 	if skippedResources > 0 {
 		fmt.Fprintf(os.Stderr, "skipped %d resources in %d system namespaces: %s (use --include-system)\n",
-			skippedResources, len(skippedNamespaces), strings.Join(skippedNamespaces, ", "))
+			skippedResources, len(skippedNamespaces), quotedList(skippedNamespaces))
 	}
 	findings := rules.EvaluateWith(rs, resources, opts)
 	if *namespace != "" {
@@ -617,6 +617,15 @@ func exitCode(worst, threshold int, incomplete, allowSkipped bool) int {
 	return 0
 }
 
+// quotedList joins names taken from the input.
+func quotedList(names []string) string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = collect.Quoted(n)
+	}
+	return strings.Join(out, ", ")
+}
+
 func printText(rep textReport) {
 	fmt.Printf("gpuwarden %s  source=%s  resources=%d  rules=%d\n\n",
 		rep.Version, rep.Source, rep.Resources, rep.Rules)
@@ -631,11 +640,11 @@ func printText(rep textReport) {
 		return
 	}
 	for _, f := range rep.Findings {
-		target := f.Name
+		target := collect.Quoted(f.Name)
 		if f.Namespace != "" {
-			target = f.Namespace + "/" + f.Name
+			target = collect.Quoted(f.Namespace) + "/" + target
 		}
-		fmt.Printf("%-8s %-8s %s %s: %s\n", strings.ToUpper(f.Severity), f.RuleID, f.Kind, target, f.Message)
+		fmt.Printf("%-8s %-8s %s %s: %s\n", strings.ToUpper(f.Severity), f.RuleID, collect.Quoted(f.Kind), target, collect.Escaped(f.Message))
 	}
 	fmt.Printf("\ncritical=%d high=%d medium=%d low=%d\n",
 		rep.Counts["critical"], rep.Counts["high"], rep.Counts["medium"], rep.Counts["low"])
@@ -649,7 +658,7 @@ func printNotChecked(rep textReport) {
 	}
 	if rep.SkippedResources > 0 {
 		fmt.Printf("NOT CHECKED: %d resources in system namespaces %s (use --include-system)\n",
-			rep.SkippedResources, strings.Join(rep.SkippedNamespaces, ", "))
+			rep.SkippedResources, quotedList(rep.SkippedNamespaces))
 	}
 	if len(rep.SystemNamespaces) > 0 || rep.SkippedResources > 0 {
 		fmt.Println()
@@ -663,6 +672,7 @@ func printSkips(rep textReport) {
 	var platform []string
 	var explained, missing, notes, versions, settings, releases, files []rules.Skip
 	for _, s := range rep.Skips {
+		s.Detail = collect.Escaped(s.Detail)
 		switch s.Reason {
 		case rules.SkipNotCollected:
 			missing = append(missing, s)

@@ -155,5 +155,12 @@ func TestEveryNameOfAServiceAccountCounts(t *testing.T) {
 		if got := run(t, "GPW-025", crb("use-open", "["+s+"]")+scc, rules.Options{FromCluster: true, Platform: "openshift"}); len(got) != 0 {
 			t.Errorf("%s: %+v", s, got)
 		}
+		if strings.Contains(s, "Group") {
+			continue // any group in a RoleBinding of a tenant is taken as its own
+		}
+		doc := roleBinding("tenant-b", "ClusterRole", "use-open", "["+s+"]") + scc
+		if got := run(t, "GPW-025", doc, rules.Options{FromCluster: true, Platform: "openshift"}); len(got) != 0 {
+			t.Errorf("RoleBinding, %s: %+v", s, got)
+		}
 	}
 }
