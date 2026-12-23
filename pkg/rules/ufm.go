@@ -34,31 +34,37 @@ func checkUFMPartitions(res model.Resource, all []model.Resource, sc *scope) []s
 	f := sc.fabricPorts(all)
 	members := model.Map(res, "spec", "ports")
 	isDefault := specInt(res, "pkey") == defaultPartition
-	var out []string
-	var s sharing
-	// Going by the members, not by every tenant port, keeps the work linear.
-	for guid, v := range members {
-		p, listed := f.byGUID[guid]
-		if !listed {
-			continue // infrastructure, or not in tenants.yaml
+	if isDefault {
+		var out []string
+		// Going by the members, not by every tenant port, keeps the work linear.
+		for guid, v := range members {
+			if p, listed := f.byGUID[guid]; listed && v == "full" {
+				out = append(out, fmt.Sprintf(
+					"UFM lists port %s of tenant %s as a full member of the default partition, so it can exchange packets with every port in that partition",
+					p.guid, p.label))
+			}
 		}
-		full := v == "full"
-		if !isDefault {
-			s.add(p, full)
-		} else if full {
-			out = append(out, fmt.Sprintf(
-				"UFM lists port %s of tenant %s as a full member of the default partition, so it can exchange packets with every port in that partition",
-				p.guid, p.label))
-		}
+		// A fixed order for the messages, whatever the order of the map.
+		slices.Sort(out)
+		return out
 	}
-	// A fixed order for the messages, whatever the order of the map.
-	slices.Sort(out)
-	if s.open() {
-		out = append(out, fmt.Sprintf(
+	// The same two views as the OpenSM scan, with UFM's listing in the place of
+	// partitions.conf.
+	listed, ports := partitionViews(f, specInt(res, "pkey"), "", members, func(p tenantPort) string {
+		m, _ := members[p.guid].(string)
+		return m
+	})
+	if listed.open() {
+		return []string{fmt.Sprintf(
 			"UFM lists ports of tenants %s in partition %s with at least one of them a full member, so these tenants can reach each other",
-			s.names(), res.Name()))
+			listed.names(), res.Name())}
 	}
-	return out
+	if ports.open() {
+		return []string{fmt.Sprintf(
+			"going by the saved P_Key tables, and UFM's listing for ports without one, tenants %s are in partition %s with at least one of them a full member, so these tenants can reach each other",
+			ports.names(), res.Name())}
+	}
+	return nil
 }
 
 // checkUFMSM (GPW-202) judges the subnet manager settings UFM reports. It only

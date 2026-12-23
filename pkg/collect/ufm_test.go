@@ -371,7 +371,7 @@ func TestCollectUFMIncomplete(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(res.NotCollected) == 0 {
+			if len(res.NotCollected)+len(res.PartlyRead) == 0 {
 				t.Error("the folder reads as complete")
 			}
 		})
@@ -572,7 +572,7 @@ func TestUFMFromDir(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v == "good" && len(res.NotCollected) != 0 {
+		if v == "good" && (len(res.NotCollected) != 0 || len(res.PartlyRead) != 0) {
 			t.Errorf("good: %v", res.Details)
 		}
 		k := kinds(res.Resources)
@@ -604,27 +604,27 @@ func TestUFMFromDirGaps(t *testing.T) {
 		"no tenants file":        {remove(FabricFileTenants), model.KindFabricPartitionData, "tenants.yaml is missing"},
 		"no manifest":            {remove(UFMFileManifest), model.KindFabricPartitionData, "ufm-collection.json"},
 		"no pkeys":               {remove(UFMFilePkeys), model.KindFabricPartitionData, "ufm-pkeys.json is missing"},
-		"no ports":               {remove(UFMFilePorts), model.KindFabricPartitionGaps, "ufm-ports.json is missing"},
+		"no ports":               {remove(UFMFilePorts), model.KindFabricPartitionData, "ufm-ports.json is missing"},
 		"no smconf":              {remove(UFMFileSMConf), model.KindFabricSM, "ufm-smconf.json is missing"},
 		"unknown version":        {edit(UFMFileVersion, "6.18.0-5", "7.0.0-1"), model.KindFabricPartitionGaps, "7.0.0-1"},
 		"unknown version 2":      {edit(UFMFileVersion, "6.18.0-5", "6.14.0-1"), model.KindFabricSMGaps, "6.14.0-1"},
 		"no version":             {remove(UFMFileVersion), model.KindFabricSMGaps, "ufm-version.json is missing"},
-		"null membership":        {edit(UFMFilePkeys, `"limited"`, `null`), model.KindFabricPartitionGaps, "membership"},
+		"null membership":        {edit(UFMFilePkeys, `"limited"`, `null`), model.KindFabricPartitionData, "membership"},
 		"unlisted member":        {edit(FabricFileTenants, "infrastructure:\n  - guid: \"0x0002c90300000001\"\n", ""), model.KindFabricPartitionGaps, "does not list"},
 		"unlisted port":          {edit(UFMFilePorts, "Switch IB Port", "Computer IB Port"), model.KindFabricPartitionGaps, "900a840300ac8c40"},
 		"second port of a node":  {edit(UFMFilePorts, "[", `[{"guid": "0002c903000a0001", "name": "0002c903000a0009_2", "description": "Computer IB Port"},`), model.KindFabricPartitionGaps, "0002c903000a0009_2"},
 		"shared name prefix":     {edit(UFMFilePorts, "[", `[{"guid": "0002c903000c0001", "name": "0002c903000a0001_2", "description": "Computer IB Port"},`), model.KindFabricPartitionGaps, "0002c903000a0001_2, guid 0x0002c903000c0001"},
-		"no switch list":         {remove(UFMFileSwitches), model.KindFabricPartitionGaps, "ufm-switches.json is missing"},
+		"no switch list":         {remove(UFMFileSwitches), model.KindFabricPartitionData, "ufm-switches.json is missing"},
 		"switch not in systems":  {edit(UFMFileSwitches, "900a840300ac8c40", "900a840300ac8c41"), model.KindFabricPartitionGaps, "900a840300ac8c40_1"},
 		"listed GUID, two ports": {edit(UFMFilePorts, "[", `[{"guid": "0002c903000a0001", "name": "0002c903000a0001_2", "description": "Computer IB Port"},`), model.KindFabricPartitionGaps, "0002c903000a0001_2"},
 		"host that says switch":  {edit(UFMFilePorts, "[", `[{"guid": "0002c903000c0002", "name": "0002c903000c0002_1", "description": "Switch IB Port"},`), model.KindFabricPartitionGaps, "0002c903000c0002_1"},
 		"repeated key":           {edit(UFMFilePkeys, "{", `{"0x1": {"guids": [{"guid": "0002c903000b0001", "membership": "full"}]},`), model.KindFabricPartitionData, "ufm-pkeys.json"},
-		"no default":             {edit(UFMFilePkeys, `"0x7fff"`, `"0x9"`), model.KindFabricPartitionGaps, "0x7fff"},
+		"no default":             {edit(UFMFilePkeys, `"0x7fff"`, `"0x9"`), model.KindFabricPartitionData, "0x7fff"},
 		"tenant not in default":  {edit(UFMFilePkeys, `"0002c903000a0001"`, `"0002c90300000001"`), model.KindFabricPartitionGaps, "0x0002c903000a0001"},
-		"no protection level":    {edit(UFMFileSMConf, `"m_key_protection_level": 2,`, ""), model.KindFabricSMGaps, "m_key_protection_level"},
-		"no enforcement":         {edit(UFMFileSMConf, `"part_enforce": "both"`, `"x": 1`), model.KindFabricSMGaps, "part_enforce"},
-		"status not ok":          {edit(UFMFileManifest, `"pkeys": "ok"`, `"pkeys": "HTTP 403"`), model.KindFabricPartitionGaps, "HTTP 403"},
-		"status missing":         {edit(UFMFileManifest, `"ports": "ok",`, ""), model.KindFabricPartitionGaps, "ports"},
+		"no protection level":    {edit(UFMFileSMConf, `"m_key_protection_level": 2,`, ""), model.KindFabricSM, "m_key_protection_level"},
+		"no enforcement":         {edit(UFMFileSMConf, `"part_enforce": "both"`, `"x": 1`), model.KindFabricSM, "part_enforce"},
+		"status not ok":          {edit(UFMFileManifest, `"pkeys": "ok"`, `"pkeys": "HTTP 403"`), model.KindFabricPartitionData, "HTTP 403"},
+		"status missing":         {edit(UFMFileManifest, `"ports": "ok",`, ""), model.KindFabricPartitionData, "ports"},
 		"newer format":           {edit(UFMFileManifest, `"format": 1`, `"format": 2`), model.KindFabricPartitionData, "format"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -634,8 +634,8 @@ func TestUFMFromDirGaps(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if !res.NotCollected[c.kind] || !strings.Contains(res.Details[c.kind], c.detail) {
-				t.Errorf("not collected %v, details %v", res.NotCollected, res.Details)
+			if !(res.NotCollected[c.kind] || res.PartlyRead[c.kind]) || !strings.Contains(res.Details[c.kind], c.detail) {
+				t.Errorf("not collected %v, partly read %v, details %v", res.NotCollected, res.PartlyRead, res.Details)
 			}
 		})
 	}
@@ -678,4 +678,46 @@ func FuzzUFMFromDir(f *testing.F) {
 			t.Fatal(err)
 		}
 	})
+}
+
+// A tenants.yaml shared with the OpenSM scan can name saved P_Key tables. A
+// UFM scan does not read them.
+func TestUFMFromDirReadsNoTables(t *testing.T) {
+	dir := copyUFM(t, "good")
+	p := filepath.Join(dir, FabricFileTenants)
+	data, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const guid = `"0x0002c903000a0001"`
+	if !strings.Contains(string(data), guid) {
+		t.Fatalf("%s does not hold %s", FabricFileTenants, guid)
+	}
+	edited := strings.Replace(string(data), guid, guid+"\n      pkeys: smpquery-pkeys-a.txt", 1)
+	if err := os.WriteFile(p, []byte(edited), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "smpquery-pkeys-a.txt"), []byte("0: 0x7fff 0x8005\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := UFMFromDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.NotCollected) != 0 || len(res.PartlyRead) != 0 {
+		t.Errorf("gaps: %v", res.Details)
+	}
+	ports := 0
+	for _, r := range res.Resources {
+		if r.Kind() != model.KindFabricPort {
+			continue
+		}
+		ports++
+		if _, held := model.Map(r, "spec")["pkeys"]; held {
+			t.Errorf("port %s has a table", r.Name())
+		}
+	}
+	if ports == 0 {
+		t.Error("no ports")
+	}
 }

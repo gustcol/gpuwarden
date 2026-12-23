@@ -6,10 +6,12 @@ package rules_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/gustcol/gpuwarden/pkg/collect"
+	"github.com/gustcol/gpuwarden/pkg/model"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
@@ -46,7 +48,7 @@ func scanUFM(t *testing.T, variant, file, old, new string) ([]rules.Finding, []r
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := rules.Options{Platform: rules.PlatformFabric, NotCollected: res.NotCollected, Details: res.Details}
+	opts := rules.Options{Platform: rules.PlatformFabric, NotCollected: res.NotCollected, PartlyRead: res.PartlyRead, Details: res.Details}
 	return rules.EvaluateWith(rs, res.Resources, opts), rules.Skips(rs, opts)
 }
 
@@ -191,6 +193,85 @@ func TestUFMTenantNamesThatPrintAlike(t *testing.T) {
 			a, b, ok := strings.Cut(list, ", ")
 			if !ok || a == b {
 				t.Errorf("the message does not tell them apart: %s", shared)
+			}
+		})
+	}
+}
+
+// A port is judged by its saved table when there is one, and by what UFM lists
+// otherwise, as in the OpenSM scan. A table saved before UFM's partitions
+// changed must not add up with the listing into sharing that never existed.
+// A UFM collection has no tables today, so the resources are built here.
+func TestUFMStaleTablesAreNotSharing(t *testing.T) {
+	const a, b = "0x0000000000000010", "0x0000000000000020"
+	rs, err := rules.DefaultUFM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		listed         []string // full members of partition 5 in UFM
+		tableA, tableB []any    // nil: no table
+		want           string   // in the message; "" means no finding
+	}{
+		"stale table":        {[]string{b}, []any{0x7fff, 0x8005}, []any{0x7fff}, ""},
+		"sharing in UFM":     {[]string{a, b}, []any{0x7fff}, []any{0x7fff}, "UFM lists ports of tenants a, b"},
+		"sharing in tables":  {[]string{b}, []any{0x7fff, 0x8005}, []any{0x7fff, 0x8005}, "saved P_Key tables"},
+		"table and listing":  {[]string{b}, []any{0x7fff, 0x8005}, nil, "saved P_Key tables"},
+		"no tables, one":     {[]string{b}, nil, nil, ""},
+		"no tables, sharing": {[]string{a, b}, nil, nil, "UFM lists ports of tenants a, b"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			members := map[string]any{}
+			for _, g := range c.listed {
+				members[g] = "full"
+			}
+			res := []model.Resource{model.NewFabric(model.KindFabricPartition, "0x0005", map[string]any{"pkey": 5, "ports": members})}
+			for _, p := range []struct {
+				tenant, guid string
+				table        []any
+			}{{"a", a, c.tableA}, {"b", b, c.tableB}} {
+				spec := map[string]any{"tenant": p.tenant, "label": p.tenant, "guid": p.guid}
+				if p.table != nil {
+					spec["pkeys"] = p.table
+				}
+				res = append(res, model.NewFabric(model.KindFabricPort, p.guid, spec))
+			}
+			fs := rules.EvaluateWith(rs, res, rules.Options{Platform: rules.PlatformFabric})
+			if c.want == "" {
+				if len(fs) != 0 {
+					t.Errorf("findings %+v", fs)
+				}
+				return
+			}
+			if len(fs) != 1 || fs[0].Severity != "high" || !strings.Contains(fs[0].Message, c.want) {
+				t.Errorf("findings %+v", fs)
+			}
+		})
+	}
+}
+
+// When UFM gave only part of an answer, the rule runs on it and the skip says
+// that only part was read.
+func TestUFMPartialAnswers(t *testing.T) {
+	for name, c := range map[string]struct{ variant, file, old, new, id, text string }{
+		"paging stopped":   {"bad", "ufm-collection.json", `"ports": "ok"`, `"ports": "paging stopped at page 2 of 3"`, "GPW-201", "read only part of InfiniBandPartitionData (ports: paging stopped"},
+		"request refused":  {"bad", "ufm-collection.json", `"pkeys": "ok"`, `"pkeys": "HTTP 403"`, "GPW-201", "read only part of InfiniBandPartitionData (pkeys: HTTP 403"},
+		"setting left out": {"bad", "", "", "", "GPW-202", "read only part of OpenSMConfig ("},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fs, skips := scanUFM(t, c.variant, c.file, c.old, c.new)
+			if !rules.Incomplete(skips) {
+				t.Errorf("not incomplete: %+v", skips)
+			}
+			found := false
+			for _, s := range skips {
+				found = found || s.RuleID == c.id && s.Partial && strings.Contains(s.Detail, c.text)
+			}
+			if !found {
+				t.Errorf("skips %+v", skips)
+			}
+			if !slices.ContainsFunc(fs, func(f rules.Finding) bool { return f.RuleID == c.id }) {
+				t.Errorf("what was read is not judged: %+v", fs)
 			}
 		})
 	}

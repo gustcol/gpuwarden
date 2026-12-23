@@ -855,8 +855,8 @@ bin/gpuwarden scan --ufm-dir ufm-saved
 ```
 
 **This has not run against a real UFM.** It was written from the NVIDIA UFM
-Enterprise REST API Guide v6.27.1 and tested only against a local test server
-with synthetic answers. Expect to find differences, and please report them.
+Enterprise REST API Guide v6.27.1 and tried on a simulated UFM only, a local
+test server with synthetic answers. Expect to find differences, and please report them.
 
 `collect-ufm` sends five GET requests and nothing else:
 
@@ -920,7 +920,9 @@ both are reported as unaccounted for.
 A switch port needs no entry when UFM's system list also calls its GUID a
 switch; calling itself a switch port is not enough. A switch GUID that is a
 member of a partition does need one.
-Without this file GPW-201 can't be judged and the scan says so.
+Without this file GPW-201 can't be judged and the scan says so. A `pkeys` entry,
+which names a saved P_Key table for the OpenSM scan, is allowed and not read
+here: what UFM lists is what gets judged.
 
 ### What is flagged
 
@@ -938,6 +940,9 @@ The OpenSM scan also has a low GPW-201, for a partition file that gives new
 ports full membership while every listed tenant port is limited. UFM has no
 documented read request that says what membership a new port gets, so this scan
 can't report it.
+
+When UFM gives only part of an answer, the rules run on what there is and the
+report says that only part was read. `--metrics` works as with the other scans.
 
 A scan is incomplete (exit 3 without findings at or above `--fail-on`) when a
 request was refused or failed, an answer was not understood, paging stopped or

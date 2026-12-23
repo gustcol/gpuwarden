@@ -41,14 +41,17 @@ func UFMFromDir(dir string) (*Result, error) {
 	if _, err := os.ReadDir(dir); err != nil {
 		return nil, err
 	}
-	res := &Result{NotCollected: map[string]bool{}, Details: map[string]string{}}
-	missing := func(kind string, g gaps) {
+	res := &Result{NotCollected: map[string]bool{}, PartlyRead: map[string]bool{}, Details: map[string]string{}}
+	mark := func(set map[string]bool, kind string, g gaps) {
 		if len(g) > 0 {
-			res.NotCollected[kind] = true
+			set[kind] = true
 			res.Details[kind] = g.String()
 		}
 	}
-	var partGaps, smGaps gaps
+	missing := func(kind string, g gaps) { mark(res.NotCollected, kind, g) }
+	// What UFM did not give, or gave only in part, goes apart from what can't be
+	// judged in an answer that is whole.
+	var partGaps, smGaps, partly, smPartly gaps
 
 	var manifest ufmManifest
 	data, err := readFabricFile(dir, UFMFileManifest, fabricMaxFile)
@@ -107,7 +110,7 @@ func UFMFromDir(dir string) (*Result, error) {
 	if !haveTenants {
 		partGaps.add("%v, so tenant ports cannot be told from infrastructure", err)
 	}
-	status(ufmInputPkeys, &partGaps)
+	status(ufmInputPkeys, &partly)
 	var parts map[string]ufmPartition
 	data, err = readFabricFile(dir, UFMFilePkeys, ufmMaxSaved)
 	if err == nil {
@@ -116,11 +119,11 @@ func UFMFromDir(dir string) (*Result, error) {
 			err = fmt.Errorf("%s: %w", UFMFilePkeys, err)
 		}
 		for _, b := range bad {
-			partGaps.add("%s: %s", UFMFilePkeys, b)
+			partly.add("%s: %s", UFMFilePkeys, b)
 		}
 	}
 	if err != nil {
-		partGaps.add("%v", err)
+		partly.add("%v", err)
 	}
 	usable := haveTenants && parts != nil
 
@@ -130,11 +133,11 @@ func UFMFromDir(dir string) (*Result, error) {
 	}
 	unlisted := map[string]bool{}
 	if usable {
-		res.Resources = append(res.Resources, ufmResources(parts, tenants, known, unlisted, &partGaps)...)
+		res.Resources = append(res.Resources, ufmResources(parts, tenants, known, unlisted, &partGaps, &partly)...)
 	}
 
 	// The switch list is what lets a switch port go unlisted.
-	status(ufmInputSwitch, &partGaps)
+	status(ufmInputSwitch, &partly)
 	switches := map[string]bool{}
 	data, err = readFabricFile(dir, UFMFileSwitches, ufmMaxSaved)
 	if err == nil {
@@ -142,7 +145,7 @@ func UFMFromDir(dir string) (*Result, error) {
 		var bad []string
 		list, bad, err = ufmSanitizeSystems(data)
 		for _, b := range bad {
-			partGaps.add("%s: %s", UFMFileSwitches, b)
+			partly.add("%s: %s", UFMFileSwitches, b)
 		}
 		for _, sw := range list {
 			switches[sw.GUID] = true
@@ -152,11 +155,11 @@ func UFMFromDir(dir string) (*Result, error) {
 		}
 	}
 	if err != nil {
-		partGaps.add("%v", err)
+		partly.add("%v", err)
 	}
 
 	// The port list shows host ports that are in no partition listing.
-	status(ufmInputPorts, &partGaps)
+	status(ufmInputPorts, &partly)
 	var ports []ufmPort
 	var stray []string
 	data, err = readFabricFile(dir, UFMFilePorts, ufmMaxSaved)
@@ -166,15 +169,15 @@ func UFMFromDir(dir string) (*Result, error) {
 		}
 	}
 	if err != nil {
-		partGaps.add("%v", err)
+		partly.add("%v", err)
 	} else {
 		var bad problems
 		ports = cleanPorts(ports, &bad)
 		for _, b := range bad {
-			partGaps.add("%s: %s", UFMFilePorts, b)
+			partly.add("%s: %s", UFMFilePorts, b)
 		}
 		if len(ports) == 0 {
-			partGaps.add("%s lists no ports", UFMFilePorts)
+			partly.add("%s lists no ports", UFMFilePorts)
 		}
 		stray = unmatchedPorts(ports, known, switches)
 	}
@@ -186,11 +189,12 @@ func UFMFromDir(dir string) (*Result, error) {
 	}
 	if usable {
 		missing(model.KindFabricPartitionGaps, partGaps)
+		mark(res.PartlyRead, model.KindFabricPartitionData, partly)
 	} else {
-		missing(model.KindFabricPartitionData, partGaps)
+		missing(model.KindFabricPartitionData, append(partGaps, partly...))
 	}
 
-	status(ufmInputSMConf, &smGaps)
+	status(ufmInputSMConf, &smPartly)
 	var sm ufmSM
 	data, err = readFabricFile(dir, UFMFileSMConf, fabricMaxFile)
 	if err == nil {
@@ -199,12 +203,13 @@ func UFMFromDir(dir string) (*Result, error) {
 		}
 	}
 	if err != nil {
-		smGaps.add("%v", err)
-		missing(model.KindFabricSM, smGaps)
+		smPartly.add("%v", err)
+		missing(model.KindFabricSM, append(smGaps, smPartly...))
 		return res, nil
 	}
-	res.Resources = append(res.Resources, ufmSMResource(sm, &smGaps))
+	res.Resources = append(res.Resources, ufmSMResource(sm, &smPartly))
 	missing(model.KindFabricSMGaps, smGaps)
+	mark(res.PartlyRead, model.KindFabricSM, smPartly)
 	return res, nil
 }
 
@@ -293,7 +298,7 @@ func some(list []string) string {
 }
 
 // ufmResources turns partitions and tenant ports into what the rules read.
-func ufmResources(parts map[string]ufmPartition, tenants *Tenants, known, unlisted map[string]bool, g *gaps) []model.Resource {
+func ufmResources(parts map[string]ufmPartition, tenants *Tenants, known, unlisted map[string]bool, g, partly *gaps) []model.Resource {
 	var out []model.Resource
 	names := make([]string, 0, len(parts))
 	for name := range parts {
@@ -323,7 +328,7 @@ func ufmResources(parts map[string]ufmPartition, tenants *Tenants, known, unlist
 			}
 		}
 		if unknown > 0 {
-			g.add("partition 0x%04x: %d members come without a membership", pkey, unknown)
+			partly.add("partition 0x%04x: %d members come without a membership", pkey, unknown)
 		}
 		if pkey == ufmDefaultPkey {
 			haveDefault = true
@@ -336,7 +341,7 @@ func ufmResources(parts map[string]ufmPartition, tenants *Tenants, known, unlist
 		}))
 	}
 	if !haveDefault {
-		g.add("the answer has no partition 0x%04x, so membership of the default partition is unknown", ufmDefaultPkey)
+		partly.add("the answer has no partition 0x%04x, so membership of the default partition is unknown", ufmDefaultPkey)
 	}
 	var tenantNames []string
 	for _, p := range tenants.Ports {

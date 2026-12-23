@@ -76,6 +76,7 @@ type ufmScan struct {
 	htmlPath     string
 	failOn       string
 	allowSkipped bool
+	metrics      *metricsOut
 }
 
 // scanUFM scans a saved UFM collection. Text output, JSON report and exit codes
@@ -105,7 +106,7 @@ func scanUFM(s ufmScan) int {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
-	opts := rules.Options{Platform: rules.PlatformFabric, NotCollected: res.NotCollected, Details: res.Details}
+	opts := rules.Options{Platform: rules.PlatformFabric, NotCollected: res.NotCollected, PartlyRead: res.PartlyRead, Details: res.Details}
 	findings := rules.EvaluateWith(rs, res.Resources, opts)
 	skips := rules.Skips(rs, opts)
 	rep := textReport{
@@ -120,6 +121,7 @@ func scanUFM(s ufmScan) int {
 		}
 	}
 	printText(rep)
+	s.metrics.set(scanRun(rs, findings, skips, true))
 	if s.jsonPath != "" || s.htmlPath != "" {
 		out := report.Build(report.Input{
 			Version: version, SourceType: "dir", SourceLoc: s.dir,

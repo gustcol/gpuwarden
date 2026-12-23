@@ -6,6 +6,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -50,5 +51,38 @@ func TestCollectUFMUsage(t *testing.T) {
 	}
 	if _, err := os.Stat(out); err == nil {
 		t.Error("the folder was created by a run that could not start")
+	}
+}
+
+// --metrics writes the file for a UFM scan too, clean ones included, so that an
+// older file does not stand for this run.
+func TestScanUFMMetrics(t *testing.T) {
+	for _, c := range []struct {
+		dir, complete string
+		want          int
+	}{
+		// The bad fixture also leaves a setting out.
+		{"../../test/fixtures/ufm/bad", "0", 1},
+		{"../../test/fixtures/ufm/good", "1", 0},
+		{t.TempDir(), "0", 3},
+	} {
+		out := filepath.Join(t.TempDir(), "m.prom")
+		if got := run([]string{"scan", "--ufm-dir", c.dir, "--metrics", out}); got != c.want {
+			t.Errorf("%s: exit %d, want %d", c.dir, got, c.want)
+		}
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Errorf("%s: %v", c.dir, err)
+			continue
+		}
+		complete := ""
+		for _, line := range strings.Split(string(data), "\n") {
+			if strings.HasPrefix(line, "gpuwarden_run_complete{") {
+				complete = line[len(line)-1:]
+			}
+		}
+		if complete != c.complete || !strings.Contains(string(data), "GPW-201") {
+			t.Errorf("%s: complete %q in\n%s", c.dir, complete, data)
+		}
 	}
 }

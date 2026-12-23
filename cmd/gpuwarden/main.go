@@ -278,7 +278,8 @@ func scan(args []string) (code int) {
 	}
 	if *ufmDir != "" {
 		return scanUFM(ufmScan{dir: *ufmDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "",
-			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped})
+			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
+			metrics: metrics})
 	}
 	if *slurmLive || *slurmDir != "" {
 		if len(systemNS) > 0 {
