@@ -43,7 +43,7 @@ use the schema in this repository, or open the objects in your copy.
 | `platform` | string | `kubernetes`, `openshift`, `slurm` or `unknown` |
 | `platformSource` | string | `flag`, `api-discovery`, `scc-objects`, `no-scc-api` or `undetermined`. Always `flag` for Slurm |
 | `skippedRules` | array | Rules that did not run, sorted by id. Each has `ruleId`, `reason` (`platform` or `not-collected`) and `detail`. `platform` also covers GPW-114 on a Slurm release older than 25.11. A rule that ran but did not judge some namespaces is not listed here, see `notes` |
-| `notes` | array | Optional, left out when empty. Rules that ran but did not judge some namespaces, a component version or a setting. Each has `ruleId`, `reason` (`cilium-not-evaluated`: a Cilium policy guards the namespaces and GPUWarden does not evaluate it), `namespaces` (sorted) and `detail`; `version-unknown`: GPW-056 or GPW-113 could not read or judge a version, `namespaces` is empty and `detail` names the component; `setting-unknown`: a Slurm rule did not find a value it needs, or found one in a form it does not know, `namespaces` is empty and `detail` names it. `release-unchecked`: the Slurm release is not one the rules were checked against, `namespaces` is empty. Not skips. Only `setting-unknown` makes the scan incomplete |
+| `notes` | array | Optional, left out when empty. Rules that ran but did not judge some namespaces, a component version or a setting. Each has `ruleId`, `reason` (`cilium-not-evaluated`: a Cilium policy guards the namespaces and GPUWarden does not evaluate it), `namespaces` (sorted) and `detail`; `version-unknown`: GPW-056 or GPW-113 could not read or judge a version, `namespaces` is empty and `detail` names the component; `setting-unknown`: a Slurm rule did not find a value it needs, or found one in a form it does not know, `namespaces` is empty and `detail` names it. `release-unchecked`: the Slurm release is not one the rules were checked against, `namespaces` is empty. Not skips. Only `setting-unknown` makes the scan incomplete; `partition-file`: an InfiniBand scan found `partition_config_file` in `opensm.conf`, and `detail` names the path `partitions.conf` was read as a copy of |
 | `skippedInputs` | array | Optional, left out when empty. Manifest files of a `--dir` scan that were not read (dangling symlink, symlink out of the scanned directory, unreadable, not valid YAML). Each has `path` (relative to the directory) and `reason`. Any entry makes the scan incomplete (exit 3) |
 | `startedAt`, `finishedAt` | string | RFC 3339, UTC |
 | `catalogue` | object | `ruleCount`, `bySeverity`, and `rules`: id, severity, platforms and `applied` for each rule |
@@ -194,6 +194,16 @@ cluster wide config, `cgroup.conf` for that file), and `namespace` is empty.
 `slurm` platform value and `slurm` in a rule's `platforms` were added without
 changing `schemaVersion`: reports written before stay valid. The frozen output
 for `test/fixtures/slurm/bad` is `pkg/report/testdata/slurm-bad.golden.json`.
+
+## InfiniBand scans
+
+`gpuwarden scan --fabric-dir` uses the same layout with `platform: "fabric"`
+and rule ids from GPW-200. `source.type` is `dir`. In a finding,
+`resource.kind` is `InfiniBandPartition` (name is the P_Key),
+`InfiniBandPort` (name is the table label or the port GUID),
+`InfiniBandPortTables` or `OpenSMConfig`. Key values are not part of the
+report. The `fabric` value of `platform` and of a rule's `platforms` was added
+without changing `schemaVersion`.
 
 ## Skipped rules
 

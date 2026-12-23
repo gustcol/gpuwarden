@@ -1,0 +1,9 @@
+tenants:
+  team-a:
+    - guid: "0x0000000000100003"
+      pkeys: smpquery-pkeys-node01.txt
+  team-b:
+    - guid: "0x0000000000100005"
+      pkeys: smpquery-pkeys-node02.txt
+infrastructure:
+  - guid: "0x0000000000100001"

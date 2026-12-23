@@ -169,6 +169,9 @@ func (o Options) skip(r Rule) (Skip, bool) {
 	}
 	for _, kind := range checkPartial[r.Check] {
 		if o.NotCollected[kind] {
+			if d := o.Details[kind]; d != "" {
+				kind += " (" + d + ")"
+			}
 			missing = append(missing, kind)
 		}
 	}
@@ -246,6 +249,8 @@ type scope struct {
 	gpuDrivers []string
 	// versions holds what GPW-056 reports, see buildVersionReport.
 	versions *versionReport
+	// fab caches what GPW-201 needs about the tenant ports.
+	fab *fabricPorts
 	// idx caches the by-kind and by-namespace index of the scan.
 	idx *resIndex
 }

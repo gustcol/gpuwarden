@@ -87,6 +87,8 @@ Usage:
   gpuwarden scan --live [--cli oc|kubectl]  scan the Kubernetes or OpenShift cluster you are logged in to (read only)
   gpuwarden scan --slurm                    scan the Slurm cluster this host belongs to (scontrol, read only)
   gpuwarden scan --slurm-dir <saved>        scan saved scontrol output and cgroup.conf/gres.conf
+  gpuwarden scan --fabric-dir <saved>       scan saved InfiniBand partition and OpenSM files (no hardware
+                                           access, see docs/GUIDE.md; not tried on a real fabric)
   gpuwarden report --from <json> [--verify <json>] --html <file>  render a saved JSON report as HTML
   gpuwarden verify [b1|b2|b3|b4|b5] [--cli oc|kubectl] [--node n] [--keep] [--json f]
                                            active isolation probes (lab only, see gpuwarden verify -h)
@@ -171,6 +173,11 @@ func listRules(args []string) int {
 		if slurm, err = rules.DefaultSlurm(); err == nil {
 			rs = append(rs, slurm...)
 		}
+		var fabric []rules.Rule
+		if err == nil {
+			fabric, err = rules.DefaultFabric()
+			rs = append(rs, fabric...)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -201,6 +208,7 @@ func scan(args []string) (code int) {
 	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): not tenants for GPW-034 to GPW-039; comma list, repeatable")
 	slurmLive := fs.Bool("slurm", false, "scan a Slurm cluster with scontrol (read only)")
 	slurmDir := fs.String("slurm-dir", "", "directory with saved scontrol output and cgroup.conf/gres.conf")
+	fabricDir := fs.String("fabric-dir", "", "directory with saved InfiniBand files: partitions.conf, opensm.conf, tenants.yaml and smpquery-pkeys-*.txt")
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file for --live (passed to the CLI as --kubeconfig)")
 	kctx := fs.String("context", "", "kubeconfig context for --live (passed to the CLI as --context)")
 	configPath := fs.String("config", "", "scan config file (YAML, see docs/gpuwarden.example.yaml); flags override it")
@@ -240,6 +248,10 @@ func scan(args []string) (code int) {
 		return 2
 	}
 
+	if *fabricDir != "" {
+		return scanFabric(fabricScan{dir: *fabricDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "",
+			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped})
+	}
 	if *slurmLive || *slurmDir != "" {
 		return scanSlurm(slurmScan{live: *slurmLive, dir: *slurmDir, otherSource: *dir != "" || *live,
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
@@ -563,7 +575,7 @@ func printText(rep textReport) {
 // because the scan is incomplete for them.
 func printSkips(rep textReport) {
 	var platform []string
-	var explained, missing, notes, versions, settings, releases []rules.Skip
+	var explained, missing, notes, versions, settings, releases, files []rules.Skip
 	for _, s := range rep.Skips {
 		switch s.Reason {
 		case rules.SkipNotCollected:
@@ -574,6 +586,8 @@ func printSkips(rep textReport) {
 			settings = append(settings, s)
 		case rules.SkipRelease:
 			releases = append(releases, s)
+		case rules.SkipPartitionFile:
+			files = append(files, s)
 		case rules.SkipCilium:
 			notes = append(notes, s)
 		default:
@@ -622,7 +636,10 @@ func printSkips(rep textReport) {
 		}
 		fmt.Printf("Slurm release not checked: %s\n  rules: %s\n", releases[0].Detail, strings.Join(ids, ", "))
 	}
-	if len(platform)+len(explained)+len(missing)+len(notes)+len(versions)+len(settings)+len(releases) > 0 {
+	for _, s := range files {
+		fmt.Printf("Partition file: %s\n", s.Detail)
+	}
+	if len(platform)+len(explained)+len(missing)+len(notes)+len(versions)+len(settings)+len(releases)+len(files) > 0 {
 		fmt.Println()
 	}
 }

@@ -1,0 +1,19 @@
+# GPUWarden rule catalogue for InfiniBand (gpuwarden scan --fabric-dir).
+# Ids start at GPW-200. Same format as catalogue.yaml; every rule here is for
+# platform fabric.
+rules:
+  - id: GPW-201
+    title: InfiniBand partitions do not keep tenants apart
+    severity: high
+    check: fabric-partitions
+    platforms: [fabric]
+    controls: ["tenant-isolation/network"]
+    remediation: In partitions.conf, make tenant ports limited members of the default partition (Default=0x7fff, ipoib:ALL=limited, SELF=full), name the infrastructure ports that need full membership, and give each tenant a partition of its own. A shared service such as storage is a full member of a partition where the tenants are limited members. Reload the subnet manager and check the port tables with smpquery pkeys.
+
+  - id: GPW-202
+    title: The subnet manager runs with weak or default protection
+    severity: high
+    check: fabric-opensm
+    platforms: [fabric]
+    controls: ["tenant-isolation/network"]
+    remediation: In opensm.conf set a random m_key with m_key_protection_level 2, replace the default sm_key (the same on every subnet manager) and sa_key with random values, leave part_enforce at both, and let only the SM's administrator read the file. Plan an M_Key change before making it on a running fabric.

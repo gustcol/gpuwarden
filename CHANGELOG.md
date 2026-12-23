@@ -21,9 +21,10 @@ production.
 
 ### Added
 
-- `gpuwarden scan`: 72 rules for Kubernetes, OpenShift and Slurm. It reads a
-  live cluster or saved files, changes nothing, and writes text, JSON or a
-  single HTML page. A check it could not run is listed as skipped.
+- `gpuwarden scan`: 74 rules for Kubernetes, OpenShift, Slurm and InfiniBand.
+  It reads a live cluster (not for InfiniBand) or saved files, changes nothing,
+  and writes text, JSON or a single HTML page. A check it could not run is
+  listed as skipped.
 - `gpuwarden verify`: probes that act as one tenant and try to reach another
   through GPU memory, shared memory, scratch files, the network or a GPU it
   never asked for. For lab clusters only: it creates pods, some privileged.
@@ -43,6 +44,9 @@ production.
   `--gpu-index-nodes`) and tell which job was given which GPU, and the agent
   records the Slurm job of each GPU process. Experimental,
   not tried on a live cluster.
+- `gpuwarden scan --fabric-dir`: GPW-201 and GPW-202 check saved OpenSM
+  partition and subnet manager settings, and `smpquery` P_Key tables, for ports
+  that let one tenant reach another. Experimental, not tried on a real fabric.
 - `--metrics` on `scan`, `anomaly` and `correlate` writes the result as
   Prometheus metrics, and `gpuwarden exporter` serves that file. Example
   manifests and alert rules are in `deploy/`. Not yet tried on a live cluster.
@@ -62,6 +66,7 @@ production.
 | Unrequested GPU probe | k3s without a GPU, so inconclusive | A cluster with GPUs |
 | `agent` | One GPU host | Several GPU nodes, running as a DaemonSet next to a device plugin |
 | `correlate` | Synthetic records only | Real records |
+| InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |
 
 ### Fixed
 
@@ -76,7 +81,8 @@ production.
 
 - The scanner has not yet read a real GPU node, device plugin or GPU Operator
   ClusterPolicy. Some field names and labels come from vendor documentation.
-- InfiniBand partition keys are not checked.
+- InfiniBand settings are read from saved files of upstream OpenSM only, not
+  from vendor subnet managers, and have not been tried on a real fabric.
 - `correlate` misses the slow leak and the paused variant in its own synthetic
   evaluation, and reports a planned agent outage as an attack. See
   [docs/CORRELATE.md](docs/CORRELATE.md).
