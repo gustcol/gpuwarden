@@ -100,14 +100,18 @@ func TestKrewManifest(t *testing.T) {
 }
 
 func TestVersions(t *testing.T) {
-	for _, v := range []string{"v0.1.0", "v1.0.0-rc.1"} {
+	for _, v := range []string{"v0.1.0", "v10.20.30", "v1.0.0-rc.1", "v1.0.0-0.3.7", "v1.0.0-x-y-z.--", "v1.0.0-01a"} {
 		if !safeVersion.MatchString(v) || !tagVersion.MatchString(v) {
 			t.Errorf("%q is a release tag", v)
 		}
 	}
-	for _, v := range []string{"0.0.2-dev+0a067e0.dirty", "v1", "v01.0.0"} {
-		if !safeVersion.MatchString(v) || tagVersion.MatchString(v) {
-			t.Errorf("%q is a version but not a release tag", v)
+	for _, v := range []string{"0.0.2-dev+0a067e0.dirty", "v1", "v01.0.0", "v1.02.0", "v1.0.0-rc..1",
+		"v1.0.0-rc.", "v1.0.0-", "v1.0.0-01", "v1.0.0+build"} {
+		if checkVersion(v, false) != nil {
+			t.Errorf("%q must be usable in a dry run", v)
+		}
+		if tagVersion.MatchString(v) || checkVersion(v, true) == nil {
+			t.Errorf("%q is not a release tag", v)
 		}
 	}
 	for _, v := range []string{"", "-x", "v1.0.0 -X a=b", "../v1", `v1"`, "v1$(id)"} {
@@ -123,7 +127,8 @@ func TestOneGoRelease(t *testing.T) {
 	number := strings.TrimPrefix(goToolchain, "go")
 	for file, want := range map[string]string{
 		"../../.github/workflows/release.yml": `go-version: "` + number + `"`,
-		"../../Dockerfile":                    "FROM golang:" + number + "-",
+		"../../Dockerfile":                    "FROM --platform=$BUILDPLATFORM golang:" + number + "-",
+		"../../Makefile":                      "GOTOOLCHAIN=" + goToolchain + " go run ./tools/release -version",
 	} {
 		data, err := os.ReadFile(file)
 		if err != nil {
@@ -139,7 +144,7 @@ func TestOneGoRelease(t *testing.T) {
 // else.
 func TestOneWayToBuild(t *testing.T) {
 	for file, want := range map[string]string{
-		"../../.github/workflows/release.yml": `go run ./tools/release -version "$TAG" -out dist`,
+		"../../.github/workflows/release.yml": `GOTOOLCHAIN=` + goToolchain + ` go run ./tools/release -release -version "$TAG" -out dist`,
 		"../../Makefile":                      `go run ./tools/release -version "$(VERSION)" -out dist`,
 	} {
 		data, err := os.ReadFile(file)
@@ -148,6 +153,24 @@ func TestOneWayToBuild(t *testing.T) {
 		}
 		if !strings.Contains(string(data), want) || strings.Contains(string(data), "GOARCH=") {
 			t.Errorf("%s does not build through tools/release alone", file)
+		}
+	}
+}
+
+// The publish job accepts only the files it knows, so it has to know every
+// platform.
+func TestPublishExpectsEveryPlatform(t *testing.T) {
+	data, err := os.ReadFile("../../.github/workflows/release.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, p := range platforms {
+		names = append(names, p.OS+"-"+p.Arch)
+	}
+	for _, want := range []string{"for p in " + strings.Join(names, " ") + "; do", manifestFile} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("release.yml does not contain %q", want)
 		}
 	}
 }

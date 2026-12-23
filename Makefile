@@ -40,7 +40,7 @@ correlate-eval:
 # v0.1.0, the krew manifest. It does not sign or publish anything.
 release-dry:
 	rm -rf dist
-	go run ./tools/release -version "$(VERSION)" -out dist
+	GOTOOLCHAIN=go1.27.5 go run ./tools/release -version "$(VERSION)" -out dist
 
 # Rewrites THIRD_PARTY_NOTICES after go.mod changes. A test fails until the
 # file matches.

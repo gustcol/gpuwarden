@@ -7,9 +7,10 @@
 // The release workflow and `make release-dry` both run it, from the
 // repository root. It signs and publishes nothing.
 //
-// The same source, version and Go release give the same bytes: the build uses
-// -trimpath without VCS stamping, and archive entries have a fixed order,
-// owner, mode and time.
+// The same source and version give the same bytes: the build uses -trimpath
+// without VCS stamping, archive entries have a fixed order, owner, mode and
+// time, and the command refuses to run under another Go release, because the
+// compressor is the one it was built with.
 package main
 
 import (
@@ -26,16 +27,20 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"text/template"
 	"time"
 )
 
-// goToolchain is the Go release that builds the binaries. A test keeps the
-// release workflow and the Dockerfile on the same one.
+// goToolchain is the Go release that builds the binaries and runs this
+// command. A test keeps the Makefile, the release workflow and the Dockerfile
+// on the same one.
 const goToolchain = "go1.27.5"
 
 const repoURL = "https://github.com/gustcol/gpuwarden"
+
+const manifestFile = "gpuwarden.yaml"
 
 // platforms are listed in the order of the files in SHA256SUMS.
 var platforms = []platform{
@@ -46,12 +51,21 @@ var platforms = []platform{
 // modTime is the time of every archive entry.
 var modTime = time.Date(1980, 1, 1, 0, 0, 0, 0, time.UTC)
 
+// semverNumber and semverPre are the parts of SemVer 2.0.0: no leading zeros
+// in numbers and no empty identifiers.
+const (
+	semverNumber = `(0|[1-9][0-9]*)`
+	semverPre    = `(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)`
+)
+
 var (
 	// safeVersion limits what reaches file names and the linker flags.
 	safeVersion = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._+-]*$`)
-	// tagVersion is what a release tag looks like. Only such a version gets a
-	// krew manifest, because krew wants a semantic version with a leading v.
-	tagVersion = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$`)
+	// tagVersion is what a release tag looks like: SemVer with a leading v and
+	// no build metadata, which an image tag can't hold. It is the only check
+	// of the tag, and only such a version gets a krew manifest.
+	tagVersion = regexp.MustCompile(`^v` + semverNumber + `\.` + semverNumber + `\.` + semverNumber +
+		`(-` + semverPre + `(\.` + semverPre + `)*)?$`)
 )
 
 //go:embed krew.yaml.tmpl
@@ -65,6 +79,8 @@ type archive struct {
 	SHA256 string
 }
 
+type sum struct{ Name, SHA256 string }
+
 type entry struct {
 	name string
 	mode int64
@@ -74,13 +90,14 @@ type entry struct {
 func main() {
 	version := flag.String("version", "", "version to stamp, for a release the tag (v0.1.0)")
 	out := flag.String("out", "dist", "output directory, must be empty or absent")
+	release := flag.Bool("release", false, "fail unless -version is a release tag")
 	update := flag.Bool("notices", false, "rewrite "+noticesFile+" from go.mod and stop")
 	flag.Parse()
 	var err error
 	if *update {
 		err = writeNotices()
 	} else {
-		err = run(*version, *out)
+		err = run(*version, *out, *release)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "release:", err)
@@ -100,9 +117,22 @@ func writeNotices() error {
 	return os.WriteFile(noticesFile, text, 0o644)
 }
 
-func run(version, out string) error {
+func checkVersion(version string, release bool) error {
 	if !safeVersion.MatchString(version) {
 		return fmt.Errorf("-version %q: give a version such as v0.1.0", version)
+	}
+	if release && !tagVersion.MatchString(version) {
+		return fmt.Errorf("%q is not a release tag: use vMAJOR.MINOR.PATCH, optionally with a -suffix", version)
+	}
+	return nil
+}
+
+func run(version, out string, release bool) error {
+	if err := checkVersion(version, release); err != nil {
+		return err
+	}
+	if v := runtime.Version(); v != goToolchain {
+		return fmt.Errorf("running under %s, the release needs %s: set GOTOOLCHAIN=%s", v, goToolchain, goToolchain)
 	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return err
@@ -150,21 +180,25 @@ func run(version, out string) error {
 		archives = append(archives, archive{p, name, fmt.Sprintf("%x", sha256.Sum256(buf.Bytes()))})
 	}
 
-	sums := checksums(archives)
-	if err := os.WriteFile(filepath.Join(out, "SHA256SUMS"), []byte(sums), 0o644); err != nil {
-		return err
+	var files []sum
+	for _, a := range archives {
+		files = append(files, sum{a.Name, a.SHA256})
 	}
-	fmt.Print(sums)
-
-	if !tagVersion.MatchString(version) {
+	if tagVersion.MatchString(version) {
+		manifest, err := krewManifest(version, archives)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(out, manifestFile), manifest, 0o644); err != nil {
+			return err
+		}
+		files = append(files, sum{manifestFile, fmt.Sprintf("%x", sha256.Sum256(manifest))})
+	} else {
 		fmt.Printf("no krew manifest: %s is not a release tag\n", version)
-		return nil
 	}
-	manifest, err := krewManifest(version, archives)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(filepath.Join(out, "gpuwarden.yaml"), manifest, 0o644)
+	sums := checksums(files)
+	fmt.Print(sums)
+	return os.WriteFile(filepath.Join(out, "SHA256SUMS"), []byte(sums), 0o644)
 }
 
 func archiveName(version string, p platform) string {
@@ -207,10 +241,10 @@ func writeArchive(w io.Writer, entries []entry) error {
 }
 
 // checksums is the content of SHA256SUMS, in the format of sha256sum.
-func checksums(archives []archive) string {
+func checksums(files []sum) string {
 	var b strings.Builder
-	for _, a := range archives {
-		fmt.Fprintf(&b, "%s  %s\n", a.SHA256, a.Name)
+	for _, f := range files {
+		fmt.Fprintf(&b, "%s  %s\n", f.SHA256, f.Name)
 	}
 	return b.String()
 }
