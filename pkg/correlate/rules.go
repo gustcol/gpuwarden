@@ -6,6 +6,7 @@ package correlate
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -79,6 +80,8 @@ type outsideAcc struct {
 	names       []string
 	pid         *int
 	gpu         string
+	missing     string // a statement that a job missing from sacct would undo
+	weak        bool   // the reason is what is left without that statement
 }
 
 func ruleOutsideJob(ix *index) ruleOut {
@@ -119,6 +122,9 @@ func ruleOutsideJob(ix *index) ruleOut {
 		return fmt.Sprintf("the pod inventory of %s has no pod %s/%s at that time", k.Node, k.Namespace, k.Pod), []Ref{ix.nodes[k.Node].FirstPod}, false, true
 	}
 
+	// The periods for which the sacct output is stated to list every job.
+	seen := ix.sacctSeen()
+
 	// With scontrol input, some records are judged per GPU.
 	var slurm *slurmGPU
 	if ix.ds.scontrol.given && ix.hasSacct {
@@ -152,6 +158,9 @@ func ruleOutsideJob(ix *index) ruleOut {
 			var reason string
 			var refs []Ref
 			found := false
+			// What a missing job would undo, and whether the reason is only
+			// what is left without it.
+			missing, weak := "", false
 			s := outsideSubject{wkey: k}
 			switch {
 			case inPod:
@@ -204,16 +213,29 @@ func ruleOutsideJob(ix *index) ruleOut {
 					continue
 				}
 				s = outsideSubject{wkey{Node: r.Node}, true}
+				listed := seen.covers(r.Time, r.Time, ix.cfg.Skew)
 				switch {
 				case len(jobs) > 0:
 					reason = fmt.Sprintf("the Slurm job(s) that hold %s at that time (%s) were allocated no GPU", r.Node, jobIDs(jobs))
 					refs, found = []Ref{jobs[0].Ref}, true
+					// A job with a GPU may be missing, unless the cgroup of
+					// the process names one of these.
+					if !listed && !slices.ContainsFunc(jobs, func(j *Job) bool { return j.ID == r.SlurmJob }) {
+						missing, reason, refs, found = reason, "", nil, false
+					}
 				case ix.hasSacct && ix.inventory(r.Node):
 					reason = fmt.Sprintf("the process runs outside every pod, and no Slurm job in the sacct file holds %s at that time", r.Node)
 					refs = []Ref{ix.nodes[r.Node].FirstPod}
+					if !listed {
+						missing, weak = fmt.Sprintf("no Slurm job in the sacct file holds %s at that time", r.Node), true
+						reason = fmt.Sprintf("the process runs outside every pod on %s", r.Node)
+					}
 				case ix.hasSacct:
 					reason = fmt.Sprintf("no Slurm job in the sacct file holds %s at that time", r.Node)
 					refs = ix.nearestJobs(r.Node, r.Time)
+					if !listed {
+						missing, reason, refs = reason, "", nil
+					}
 				case ix.inventory(r.Node):
 					reason = fmt.Sprintf("the process runs outside every pod on %s", r.Node)
 					refs = []Ref{ix.nodes[r.Node].FirstPod}
@@ -223,8 +245,11 @@ func ruleOutsideJob(ix *index) ruleOut {
 				}
 			}
 			a := get(s)
-			if a.schedReason == "" {
-				a.schedReason, a.schedRefs, a.schedFound = reason, refs, found
+			if reason != "" && (a.schedReason == "" || (a.weak && !weak)) {
+				a.schedReason, a.schedRefs, a.schedFound, a.weak = reason, refs, found, weak
+			}
+			if a.missing == "" {
+				a.missing = missing
 			}
 			a.hostRefs = append(a.hostRefs, r.Ref)
 			a.times[r.Time.Unix()] = r.Time
@@ -250,10 +275,15 @@ func ruleOutsideJob(ix *index) ruleOut {
 		if len(a.names) == 1 {
 			f.Entities.Process, f.Entities.PID = a.names[0], a.pid
 		}
+		if a.missing != "" && (a.schedReason == "" || a.weak) {
+			f.Notes = append(f.Notes, a.missing+"; "+unlisted)
+		}
 		if a.schedFound {
 			f.Evidence = append(f.Evidence, ix.evidence(Scheduler, a.schedReason, a.schedRefs))
 		} else {
-			f.Evidence = append(f.Evidence, ix.absence(Scheduler, a.schedReason, a.schedRefs...))
+			if a.schedReason != "" {
+				f.Evidence = append(f.Evidence, ix.absence(Scheduler, a.schedReason, a.schedRefs...))
+			}
 			if s.Host && ix.ds.sacctSkipped > 0 {
 				// The missing job may be one of the rows that were left out.
 				f.ambiguous = true
@@ -299,6 +329,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 	if noCount > 0 {
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d record(s) of host processes on nodes held by a Slurm job whose GPU count sacct did not give were not judged", noCount))
 	}
+	out.withheld()
 	return out
 }
 
@@ -738,6 +769,7 @@ func ruleOutflow(ix *index) ruleOut {
 	limit := float64(ix.cfg.OutflowBytes)
 	var out ruleOut
 	burst := 0
+	owner := ix.attribution(ix.sacctSeen())
 	for _, k := range keys {
 		// A record no longer than the window counts in full at its start. A
 		// longer one is an aggregate: its bytes are spread evenly over the
@@ -829,7 +861,7 @@ func ruleOutflow(ix *index) ruleOut {
 				}
 			}
 			if len(idx) > 0 {
-				out.findings = append(out.findings, ix.outflowFinding(k, idx, from, to, detect, firstSeen, seenKey, flowStart))
+				out.findings = append(out.findings, ix.outflowFinding(k, idx, from, to, detect, firstSeen, seenKey, flowStart, owner))
 			}
 		}
 		for n, t := range cands {
@@ -859,10 +891,11 @@ func ruleOutflow(ix *index) ruleOut {
 	if burst > 0 {
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d flow record(s) cover more than %s and hold %s or more each; spread evenly they stay under the limit, but a burst inside them cannot be ruled out", burst, dur(win), gib(ix.cfg.OutflowBytes)))
 	}
+	out.withheld()
 	return out
 }
 
-func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, firstSeen map[string]time.Time, seenKey func(Flow) string, flowStart time.Time) Finding {
+func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, firstSeen map[string]time.Time, seenKey func(Flow) string, flowStart time.Time, owner *attribution) Finding {
 	var total int64
 	perPeer := map[string]int64{}
 	var refs []Ref
@@ -914,12 +947,22 @@ func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, f
 	switch {
 	case k.Pod == "":
 		js := ix.slurmAt(k.Node, start, end)
-		if len(js) == 1 {
-			f.Entities.Job, f.Entities.Tenant = js[0].ID, js[0].Tenant
+		if ix.hasSacct {
+			// Over the whole of every record, not only the episode: a
+			// record may run on past the job.
+			first, last := ix.flows[idx[0]].Time, flowEnd(ix.flows[idx[0]])
+			for _, i := range idx[1:] {
+				first, last = minTime(first, ix.flows[i].Time), maxTime(last, flowEnd(ix.flows[i]))
+			}
+			owner.nameFlows(&f, k.Node, first, last, "flow records")
 		}
 		if len(js) == 0 && ix.hasSacct && !ix.inventory(k.Node) {
-			f.Evidence = append(f.Evidence, ix.absence(Scheduler,
-				fmt.Sprintf("no Slurm job in the sacct file held %s during the transfer", k.Node), ix.nearestJobs(k.Node, start)...))
+			none := fmt.Sprintf("no Slurm job in the sacct file held %s during the transfer", k.Node)
+			if owner.seen.covers(start, end, ix.cfg.Skew) {
+				f.Evidence = append(f.Evidence, ix.absence(Scheduler, none, ix.nearestJobs(k.Node, start)...))
+			} else {
+				f.Notes = append(f.Notes, none+"; "+unlisted)
+			}
 		}
 	case job == nil && ix.inventoryAt(k.Node, start) && ix.inventory(k.Node):
 		f.Evidence = append(f.Evidence, ix.absence(Scheduler,
@@ -1006,7 +1049,9 @@ func ruleCrossTenant(ix *index) ruleOut {
 		refs                   []Ref
 		first, last, detect    time.Time
 		ambiguous, established bool
+		past                   map[string]string // ends whose job cannot be named, and why
 	}
+	owner := ix.attribution(ix.sacctSeen())
 	accs := map[pair]*acc{}
 	var order []pair
 	unresolved, noTenant, shared, disputed := 0, 0, 0, 0
@@ -1065,9 +1110,20 @@ func ruleCrossTenant(ix *index) ruleOut {
 		}
 		a := accs[p]
 		if a == nil {
-			a = &acc{src: sk, dst: dk, srcJobs: src, dstJobs: dst, first: f.Time}
+			a = &acc{src: sk, dst: dk, srcJobs: src, dstJobs: dst, first: f.Time, past: map[string]string{}}
 			accs[p] = a
 			order = append(order, p)
+		}
+		for _, e := range []struct {
+			k    wkey
+			jobs []*Job
+		}{{sk, src}, {dk, dst}} {
+			key := e.k.String() + "|" + jobIDs(e.jobs)
+			if e.k.Pod == "" && a.past[key] == "" {
+				if why := owner.flowEndOwner(e.k.Node, e.jobs, f.Time, flowEnd(f)); why != "" {
+					a.past[key] = why
+				}
+			}
 		}
 		a.flows++
 		a.bytes = addBytes(a.bytes, addBytes(f.BytesOut, f.BytesIn))
@@ -1093,12 +1149,45 @@ func ruleCrossTenant(ix *index) ruleOut {
 		if !a.established {
 			f.DetectableAt = a.first
 		}
+		// end says who held one end, or why that is not said.
+		told := false // the first half of the reason carries the verb
+		end := func(k wkey, jobs []*Job, job, tenant *string) string {
+			why := a.past[k.String()+"|"+jobIDs(jobs)]
+			if why == "" {
+				verb := "belongs "
+				if told {
+					verb = ""
+				}
+				told = true
+				if k.Pod == "" {
+					if note := restsOnRunning("the name rests on", jobs...); note != "" {
+						f.Notes = append(f.Notes, note)
+					}
+				}
+				// Several tenants hold the end: the flow is of one of
+				// them, so none is put down as its tenant.
+				if len(tenantsOf(jobs)) > 1 {
+					of := *tenant
+					*job, *tenant = "", ""
+					return fmt.Sprintf("%s %sto one of tenant %s", jobIDs(jobs), verb, of)
+				}
+				return fmt.Sprintf("%s %sto tenant %s", jobIDs(jobs), verb, *tenant)
+			}
+			*job, *tenant = "", ""
+			// Both ends often lack the same thing; it is said once.
+			if note := why + ", so no job or tenant is named for that end"; !slices.Contains(f.Notes, note) {
+				f.Notes = append(f.Notes, note)
+			}
+			return fmt.Sprintf("the job behind the flows of %s cannot be told", k.Node)
+		}
+		who := end(a.src, a.srcJobs, &f.Entities.Job, &f.Entities.Tenant)
+		who += " and " + end(a.dst, a.dstJobs, &f.Entities.PeerJob, &f.Entities.PeerTenant)
 		var jrefs []Ref
 		for _, j := range append(append([]*Job{}, a.srcJobs...), a.dstJobs...) {
 			jrefs = append(jrefs, j.Ref)
 		}
 		f.Evidence = []Evidence{
-			ix.evidence(Scheduler, fmt.Sprintf("%s belongs to tenant %s and %s to tenant %s", jobIDs(a.srcJobs), st, jobIDs(a.dstJobs), dt), jrefs),
+			ix.evidence(Scheduler, who, jrefs),
 			ix.evidence(Network, fmt.Sprintf("%d flows, %d bytes in total, between %s and %s", a.flows, a.bytes, a.src, a.dst), a.refs),
 		}
 		if a.ambiguous {
@@ -1337,4 +1426,19 @@ func ruleTelemetry(ix *index) ruleOut {
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d node(s) have no pod inventory to act as a heartbeat and were not checked for silence (declare Slurm nodes with --slurm-nodes)", noHeartbeat))
 	}
 	return out
+}
+
+// withheld leaves a rule degraded when a finding lacks evidence only because
+// no stated period covers its time. A lower severity is right then, but the
+// run must not end as if all had been judged.
+func (o *ruleOut) withheld() {
+	n := 0
+	for _, f := range o.findings {
+		if slices.ContainsFunc(f.Notes, func(note string) bool { return strings.HasSuffix(note, unlisted) }) {
+			n++
+		}
+	}
+	if n > 0 {
+		o.unjudged = append(o.unjudged, fmt.Sprintf("in %d finding(s) a missing Slurm job was not counted as evidence, because the sacct output is not known to list every job of that time; give the values of sacct -S and -E as --sacct-span, and export with -D", n))
+	}
 }

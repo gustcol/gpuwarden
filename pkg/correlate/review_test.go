@@ -281,6 +281,7 @@ func TestUnresolvedClaimsAreCountedAsUnjudged(t *testing.T) {
 func TestRenamingHostProcessIsCountedPerNode(t *testing.T) {
 	w := base()
 	w.job("100", "acct-a", "s1", 0, 5)
+	w.span(0, 120)
 	for i := 20; i < 60; i++ {
 		hostProc(w, i, "s1", fmt.Sprintf("w%d", i), fmt.Sprintf("/tmp/w%d", i))
 	}
@@ -295,6 +296,7 @@ func TestCPUOnlySlurmJobDoesNotCoverGPUUse(t *testing.T) {
 	w := base()
 	w.sacct = []string{gpuJob, "100|alice|acct-a|cpu|RUNNING|2026-03-01T00:00:00|Unknown|s1|billing=1,cpu=1,mem=4G,node=1"}
 	w.proc(10, 30, "s1", "", "", "python3")
+	w.span(0, 120)
 	f := one(t, run(t, w.ds(t)), IDOutsideJob)
 	if !strings.Contains(f.Evidence[0].Reason, "no GPU") {
 		t.Errorf("reason %q", f.Evidence[0].Reason)

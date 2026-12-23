@@ -25,6 +25,8 @@ type slurmCase struct {
 	recs     []telemetry.Record
 	declared []string // --gpu-index-nodes
 	loose    []string // nodes without ConstrainDevices; others of declared have it
+	unstated bool     // the period of the sacct output is not stated
+	span     *Window  // the stated period; nil states a day around the records
 }
 
 func allocRow(id, account, node string, gpus int, start, end time.Time) string {
@@ -71,6 +73,15 @@ func (c slurmCase) run(t *testing.T) ([]Finding, RuleStatus) {
 	d.AddTelemetry("agent.jsonl", c.recs)
 	if err := d.AddSacct("sacct.txt", SacctFormatHeader+"\n"+strings.Join(c.sacct, "\n")+"\n", nil); err != nil {
 		t.Fatal(err)
+	}
+	if !c.unstated {
+		span := Window{s0.Add(-24 * time.Hour), s0.Add(24 * time.Hour)}
+		if c.span != nil {
+			span = *c.span
+		}
+		if err := d.StateSacctSpan(span); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if c.records != nil {
 		if err := d.AddScontrolJobs("jobs.json", jobsDoc(c.records...), nil); err != nil {

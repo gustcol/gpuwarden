@@ -498,6 +498,10 @@ gpuwarden correlate --sacct sacct.txt \
 - Do not use `-s` for this export. It lists only jobs in the states you name.
 - Without it no job is named from `sacct` alone and no tenant is judged to be
   within its share from `sacct`. Use over the share is still reported.
+- Without it, that the file holds no job for a node or a GPU is not evidence
+  either. XLR-001 and XLR-003 still report what they see, say so in a note, and
+  rate it without the scheduler layer. So the severity can be lower than with
+  the period stated.
 
 ### GPU share (XLR-006)
 
