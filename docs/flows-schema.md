@@ -119,13 +119,13 @@ against the IPFIX agent.
 | `peerScope` | `cluster` when the peer is a pod, node or service. Otherwise the narrower of `--cluster-cidr` and `--external-cidr` that holds the address. No match, or the same width in both: not judged |
 | Services | A service address is a cluster peer without a pod, so XLR-004 reports it as not resolved. See below for what is behind it |
 | Copies | See below |
-| Conversation records | `_RecordType` other than `flowLog` is ignored: those records add up the bytes of the flow logs. An export with only conversation records gives nothing |
+| Conversation records | `_RecordType` other than `flowLog` is ignored: those records add up the bytes of the flow logs. One whose connection has no flow log covering its time is not judged, because its bytes are nowhere else. A gap in the middle of that time is not noticed |
 | ICMP | `IcmpType` and `IcmpCode` are part of what identifies a flow when copies are looked for, not when a request and its reply are joined |
 | Nothing counted | A record with neither `Bytes` nor `Packets`, such as one that only holds packet drops, is ignored |
 | Names | DNS names, MAC addresses, labels and everything else the format has no field for are dropped |
 
 **The same packets appear more than once.** A message delivered twice is
-dropped. One agent keeps one entry per connection (addresses, ports, protocol,
+dropped, also when only `TimeReceived` differs. One agent keeps one entry per connection (addresses, ports, protocol,
 ICMP type and code,
 [types.h](https://github.com/netobserv/netobserv-ebpf-agent/blob/main/bpf/common/types.h))
 and empties it each time it reports
@@ -139,32 +139,41 @@ them are added, because nobody else can have seen those packets. The rest have
 to be found among the kept records within a second of them. When they are not,
 or when something had to be added, the whole output is marked `partial`: the
 nodes lost packets, took over from each other or have clocks apart, and the
-records cannot say which. Copies are only counted twice if two nodes' clocks
+records cannot say which. Two nodes rarely count the same bytes exactly, so up
+to one percent of a record is let go, and the node with more bytes is the one
+kept. Copies are only counted twice if two nodes' clocks
 differ by more than `--skew`. Without `AgentIP`, `FlowDirection` and the
 interfaces stand in for it, and overlapping records that look alike are treated
 as copies and marked `partial`.
 
-**Services.** A record of traffic to a Service holds the Service address, not
-where the packets went, and a Service can lead outside the cluster. With the
-agent feature `PacketTranslation` (not on by default) the record also has
-`XlatDstAddr`, `XlatDstPort` and `XlatDstK8S_Type`, the other end of the
-node's address translation
+**Services, load balancers and node addresses.** A record of traffic to such
+an address holds the address the sender used, not where the packets went, and
+it can lead outside the cluster. NetObserv names no Service for a load balancer
+or a node address. With the agent feature `PacketTranslation` (not on by
+default) the record also has `XlatDstAddr`, `XlatDstPort` and
+`XlatDstK8S_Type`, the other end of the node's address translation
 ([pkt_translation.h](https://github.com/netobserv/netobserv-ebpf-agent/blob/main/bpf/flows/pkt_translation.h)).
-When that backend is outside the cluster, it is written as the peer. Without
-the fields the backend is unknown, which is true of almost every Service record
-in a default export. Marking all of them would make every run incomplete, so
-the converter adds up what each pod sent to unknown backends over the whole
-input and marks the output `partial` when one pod reaches `--service-limit-gib`
-(1 GiB). Downloads through a Service do not count.
+This is used for every destination in the cluster that is not a pod, and a
+backend outside the cluster is written as the peer.
 
-So a normal export of a default installation shows a note with the Service
-bytes and stays complete while pods send little to Services. Jobs that upload
-checkpoints or datasets through a Service will reach the limit: turn on
-`PacketTranslation`, or raise the limit if you accept the gap. **The gap:**
-below the limit, an upload through a Service that leads outside is written as
-cluster traffic and nothing says so beyond that note. Services without a
-translation on the node, or translated by something the agent does not see,
-stay unknown.
+Without the fields the backend of a Service or of a cluster address with no
+object is unknown, which is true of almost every such record in a default
+export. Marking all of them would make every run incomplete, so the converter
+adds up what each pod, and each node with `--node-traffic include`, sent that
+way over the whole input and marks the output `partial` when one reaches
+`--service-limit-gib` (1 GiB). Downloads do not count. A node address has a
+node object and is not added up.
+
+Jobs that upload checkpoints or datasets through a Service, or to a storage
+server inside `--cluster-cidr` that is not a pod or node, will reach the limit:
+turn on `PacketTranslation` (this settles Services, not a real host), or raise
+the limit if you accept the gap. **The gap:** below the limit, an upload that
+leads outside is written as cluster traffic and nothing says so beyond the note
+in the summary.
+
+A DNS cache on a link-local address (port 53), such as NodeLocal DNSCache, is
+written as a cluster peer. Other link-local, multicast and loopback peers are
+not judged.
 
 **Node addresses.** NetObserv names host network pods after their node
 ([informers.go](https://github.com/netobserv/flowlogs-pipeline/blob/main/pkg/pipeline/transform/kubernetes/informers/informers.go)).
@@ -201,14 +210,33 @@ fewer namespaces than you think.
 ### Summary and exit codes
 
 The summary on stderr gives the records read, written and merged, and the
-skipped ones by reason. `--out` must be `-`, a new file or a regular file,
-which is replaced. The file is readable by its owner only (0600). Links, pipes
-and devices are refused. Exit 0: everything was converted or held nothing to
-judge, and nothing is sampled. Exit 2: usage error, or a file could not be read
-or written, or the input mixes clusters. Exit 3: some records could not be
-judged or reconciled, a pod reached the Service limit, records are sampled or unknown (`--allow-skipped` accepts that), or nothing
-was written. Run `correlate` even after exit 3 if you like: the records carry
-`sampling` and `partial`, so its report stays degraded.
+skipped ones by reason. It warns about an input of exactly 30 lines, what
+`logcli` returns unless `--limit` says otherwise. `--out` must be `-`, a new
+file or a regular file, which is replaced. The file is readable by its owner
+only (0600). Links, pipes and devices are refused.
+
+Exit 0: everything was converted or held nothing to judge, and nothing is
+sampled. Exit 2: usage error, or a file could not be read or written, or the
+input mixes clusters. Exit 3: some records could not be judged or reconciled, a
+source reached the limit for unknown backends, records are sampled or unknown
+(`--allow-skipped` accepts that), or nothing was written. Run `correlate` even
+after exit 3 if you like: the records carry `sampling` and `partial`, so its
+report stays degraded.
+
+**A default installation gives exit 3**, for two reasons. The agent samples one
+packet in 50, and any record between two nodes, or between a node and anything
+else that is not a pod, is left out as not judged. For a complete conversion:
+
+- set `spec.agent.ebpf.sampling: 1` in the FlowCollector before the period you
+  want to look at;
+- run `gpuwarden flows` with `--node-traffic ignore` (node traffic is out of
+  scope) or `include`;
+- keep `spec.processor.logTypes: Flows`, export every namespace, and with
+  `logcli` use `--include-common-labels` and a `--limit` above the number of
+  records.
+
+Other reasons listed in the summary, such as multicast peers, still give exit 3.
+`--allow-skipped` accepts an incomplete result; it does not make it complete.
 
 ### Limits
 

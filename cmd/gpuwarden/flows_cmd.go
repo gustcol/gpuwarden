@@ -44,8 +44,9 @@ files it is given and contacts nothing. It has not run on a live export.
                   out as out of scope, include writes it as traffic of the node. With ignore,
                   correlate also loses these records as a sign that a silent node was up (XLR-005).
   --service-limit-gib
-                  how much one pod may send to Services whose backend is not known before the
-                  output counts as partial. The NetObserv feature PacketTranslation names backends.
+                  how much one pod or node may send to Services, or to cluster addresses with no
+                  object, whose backend is not known before the output counts as partial. The
+                  NetObserv feature PacketTranslation names backends.
   --skew          clock difference allowed between two nodes that saw the same packets
 
 Byte counts are never scaled up. A summary goes to stderr. One run of 2,000,000 records
@@ -54,7 +55,7 @@ needs about 2 GiB of memory.
 Exit codes:
   0  every record was converted or held nothing to judge, and none is sampled
   2  usage error, or an input or the output could not be read or written
-  3  incomplete: records could not be judged or reconciled, a pod sent more than the limit
+  3  incomplete: records could not be judged or reconciled, a source sent more than the limit
      to unknown backends, or records are sampled or do not say whether they are
      (--allow-skipped accepts that), or nothing was written (never accepted)`
 
@@ -92,11 +93,11 @@ func runFlows(args []string) int {
 	allowSkipped := fs.Bool("allow-skipped", false, "")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Println(flowsUsage)
+			fmt.Println(asProg(flowsUsage))
 			return 0
 		}
 		fmt.Fprintln(os.Stderr, "error:", safeText(err.Error()))
-		fmt.Fprintln(os.Stderr, flowsUsage)
+		fmt.Fprintln(os.Stderr, asProg(flowsUsage))
 		return 2
 	}
 	node := *nodeTraffic
@@ -105,7 +106,7 @@ func runFlows(args []string) int {
 		*sampling < 0 || *sampling > 1<<30 || *skew < 0 || *skew > time.Hour ||
 		!(*serviceGiB >= 0 && *serviceGiB <= 1<<20) ||
 		*maxRecords < 1 || *maxRecords > 20_000_000 { // correlate reads no more
-		fmt.Fprintln(os.Stderr, flowsUsage)
+		fmt.Fprintln(os.Stderr, asProg(flowsUsage))
 		return 2
 	}
 
@@ -218,9 +219,12 @@ func printFlowStats(w io.Writer, st netobserv.Stats) {
 	if st.Unreconciled > 0 {
 		fmt.Fprintf(w, "warning: in %d stretch(es) of time the records of two nodes could not be reconciled, so traffic may be missing\n", st.Unreconciled)
 	}
-	if st.ServiceRecords > 0 {
-		fmt.Fprintf(w, "note: %d record(s), %d MiB, were sent to Services whose backend is not known; %d pod(s) reached the limit\n",
-			st.ServiceRecords, st.ServiceBytes>>20, st.ServicePodsAbove)
+	if st.UnknownRecords > 0 {
+		fmt.Fprintf(w, "note: %d record(s), %d MiB, were sent to Services or cluster addresses with no object, whose backend is not known; %d pod(s) or node(s) reached the limit\n",
+			st.UnknownRecords, st.UnknownBytes>>20, st.UnknownAbove)
+	}
+	if st.AtLogcliLimit > 0 {
+		fmt.Fprintf(w, "warning: %d input(s) hold exactly 30 lines, what logcli returns unless --limit says otherwise; the export may be cut short\n", st.AtLogcliLimit)
 	}
 	if ignoredNode > 0 {
 		fmt.Fprintln(w, "note: node traffic was left out, so correlate cannot use it as a sign that a silent node was up")

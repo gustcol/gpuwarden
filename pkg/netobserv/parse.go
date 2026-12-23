@@ -230,6 +230,9 @@ func parse(line []byte, declared int64) (r parsed) {
 	}
 	r.cluster, _ = f.text("K8S_ClusterName")
 	r.bad, r.ignored = f.read(&r, declared)
+	if r.ignored == reasonConversation {
+		f.conversation(&r)
+	}
 	if r.bad != "" || (r.ignored != "" && r.ignored != reasonNoCount) {
 		return r
 	}
@@ -249,9 +252,38 @@ func parse(line []byte, declared int64) (r parsed) {
 		agent = agent[:maxObserver]
 	}
 	r.observer = agent
-	sum := sha256.Sum256(line)
+	// The pipeline sets TimeReceived when it decodes a message, so it differs
+	// between two deliveries of one.
+	delete(f, "TimeReceived")
+	content, err := json.Marshal(f)
+	if err != nil {
+		content = line
+	}
+	sum := sha256.Sum256(content)
 	copy(r.hash[:], sum[:])
 	return r
+}
+
+// conversation reads which connection a conversation record is about, and
+// when. One that does not say keeps an invalid address and counts by itself.
+func (f fields) conversation(r *parsed) {
+	src, ok1 := address(f, "SrcAddr")
+	dst, ok2 := address(f, "DstAddr")
+	proto, _, ok3 := f.number("Proto")
+	srcPort, _, ok4 := f.number("SrcPort")
+	dstPort, _, ok5 := f.number("DstPort")
+	if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || proto < 0 || proto > 255 ||
+		srcPort < 0 || srcPort > 65535 || dstPort < 0 || dstPort > 65535 {
+		r.bad, r.ignored = reasonNoFlowLog, ""
+		return
+	}
+	r.srcAddr, r.dstAddr, r.proto = src, dst, uint8(proto)
+	r.srcPort, r.dstPort = uint16(srcPort), uint16(dstPort)
+	start, _, ok6 := f.number("TimeFlowStartMs")
+	stop, _, ok7 := f.number("TimeFlowEndMs")
+	if ok6 && ok7 && start >= minTimeMs && stop <= maxTimeMs && start <= stop {
+		r.startMs, r.endMs = start, stop
+	}
 }
 
 // backend reads where packet translation sent the packets, when it says so.

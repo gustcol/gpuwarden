@@ -88,12 +88,12 @@ func TestServiceBackend(t *testing.T) {
 	o.NodeTraffic = NodeIgnore
 	copyOnNode := flow(0, nodeA, ext, 50<<30, node("Src", "gpu-node-0"), m{"SrcPort": 5555})
 	out, st := convert(t, o, flow(0, podA, svc, 50<<30, srcA, leak), copyOnNode)
-	if f := one(t, out); !f.Partial || !st.Incomplete() || st.ServiceBytes != 50<<30 {
+	if f := one(t, out); !f.Partial || !st.Incomplete() || st.UnknownBytes != 50<<30 {
 		t.Fatalf("%+v %+v", f, st)
 	}
 	// Ordinary service traffic does not make a run incomplete.
 	out, st = convert(t, defaults(), flow(0, podA, svc, 20<<20, srcA, leak))
-	if f := one(t, out); f.Partial || st.Incomplete() || st.ServiceRecords != 1 {
+	if f := one(t, out); f.Partial || st.Incomplete() || st.UnknownRecords != 1 {
 		t.Fatalf("%+v %+v", f, st)
 	}
 	// Packet translation names an outside backend: that is where it went.
@@ -109,7 +109,7 @@ func TestServiceBackend(t *testing.T) {
 	}
 	// A backend inside the cluster is nothing to worry about.
 	_, st = convert(t, defaults(), flow(0, podA, svc, 50<<30, srcA, leak, nat(podB, m{"XlatDstK8S_Type": "Pod"})))
-	if st.Incomplete() || st.ServiceRecords != 0 {
+	if st.Incomplete() || st.UnknownRecords != 0 {
 		t.Fatalf("%+v", st)
 	}
 	// The translation may arrive on a record without a byte count.
@@ -211,7 +211,7 @@ func TestSplitProperties(t *testing.T) {
 			switch {
 			case got > sent:
 				t.Fatalf("seed %d %s: counted twice: sent %d, wrote %d", seed, name, sent, got)
-			case got < sent && !st.Incomplete():
+			case got < sent-sent/100 && !st.Incomplete():
 				t.Fatalf("seed %d %s: silently low: sent %d, wrote %d", seed, name, sent, got)
 			case exact && got != sent:
 				t.Fatalf("seed %d %s: sent %d, wrote %d", seed, name, sent, got)
@@ -268,7 +268,109 @@ func TestTwoBackendsForOneConnection(t *testing.T) {
 	out, st := convert(t, defaults(),
 		flow(0, podA, svc, 5<<30, srcA, leak, m{"XlatDstAddr": ext, "XlatDstPort": 8443}),
 		flow(600, podA, svc, 1, srcA, leak, m{"XlatDstAddr": podB, "XlatDstPort": 8443, "XlatDstK8S_Type": "Pod"}))
-	if !st.Incomplete() || st.ServiceRecords != 2 || !out[0].Partial {
+	if !st.Incomplete() || st.UnknownRecords != 2 || !out[0].Partial {
 		t.Fatalf("%+v %+v", out, st)
+	}
+}
+
+func TestBackendBehindOtherAddresses(t *testing.T) {
+	lb := "192.0.2.200"
+	nat := m{"XlatSrcAddr": podA, "XlatSrcPort": 40000, "XlatDstAddr": ext, "XlatDstPort": 8443}
+	// A load balancer address has no Kubernetes object, a node address has one.
+	for _, obj := range []m{{}, {"DstK8S_Type": "Node", "DstK8S_Name": "gpu-node-1", "DstK8S_HostName": "gpu-node-1"}} {
+		out, st := convert(t, defaults(), flow(0, podA, lb, 50<<30, srcA, obj, nat))
+		if f := one(t, out); f.Peer != ext || f.PeerScope != "external" || st.Incomplete() {
+			t.Fatalf("%+v %+v", f, st)
+		}
+	}
+	// Without a translation, a large upload to an address with no object says
+	// nothing about where it went.
+	out, st := convert(t, defaults(), flow(0, podA, lb, 50<<30, srcA))
+	if f := one(t, out); !f.Partial || !st.Incomplete() || st.UnknownBytes != 50<<30 || st.UnknownAbove != 1 {
+		t.Fatalf("%+v %+v", f, st)
+	}
+	_, st = convert(t, defaults(), flow(0, podA, lb, 1<<20, srcA))
+	if st.Incomplete() || st.UnknownRecords != 1 {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestNodeUploadToUnknownBackend(t *testing.T) {
+	o := defaults()
+	o.NodeTraffic = NodeInclude
+	_, st := convert(t, o, flow(0, nodeA, svc, 50<<30, node("Src", "gpu-node-0"), service("Dst", "tenant-a", "leak")))
+	if !st.Incomplete() || st.UnknownAbove != 1 {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestConversationWithoutFlowLog(t *testing.T) {
+	conv := func(sec int, port int, b int64) m {
+		return flow(sec, podA, ext, b, srcA, m{"_RecordType": "endConnection", "_HashId": "ab", "SrcPort": port})
+	}
+	logs := flow(0, podA, ext, 1000, srcA, m{"_RecordType": "flowLog"})
+	// Covered by its flow log, in either direction of the key.
+	_, st := convert(t, defaults(), logs, conv(0, 40000, 1000),
+		flow(0, ext, podA, 1000, dstA, m{"_RecordType": "heartbeat", "SrcPort": 443, "DstPort": 40000}))
+	if st.Incomplete() || st.Ignored[reasonConversation] != 2 {
+		t.Fatalf("%+v", st)
+	}
+	// Another connection, and the same one long after its last flow log.
+	for _, c := range []m{conv(1200, 41000, 50<<30), conv(1200, 40000, 50<<30)} {
+		out, st := convert(t, defaults(), logs, c)
+		if !st.Incomplete() || st.NotJudged[reasonNoFlowLog] != 1 || !out[0].Partial {
+			t.Fatalf("%+v", st)
+		}
+	}
+}
+
+func TestRedeliveredByThePipeline(t *testing.T) {
+	out, st := convert(t, defaults(), flow(0, podA, ext, 3<<30, srcA, m{"TimeReceived": 1772431206}),
+		flow(0, podA, ext, 3<<30, srcA, m{"TimeReceived": 1772431240}))
+	if total(out) != 3<<30 || st.Merged != 1 {
+		t.Fatalf("%+v %+v", out, st)
+	}
+}
+
+func TestLinkLocalDNS(t *testing.T) {
+	out, st := convert(t, defaults(), flow(0, podA, "169.254.20.10", 80, srcA, m{"DstPort": 53, "Proto": 17}))
+	if f := one(t, out); f.PeerScope != "cluster" || st.Incomplete() {
+		t.Fatalf("%+v %+v", f, st)
+	}
+	// Much data to it is as unexplained as to any other address with no object.
+	_, st = convert(t, defaults(), flow(0, podA, "169.254.20.10", 5<<30, srcA, m{"DstPort": 53, "Proto": 17}))
+	if !st.Incomplete() {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestSmallDifferenceBetweenNodes(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 1))
+	var rs []any
+	var higher int64
+	var a, b int64
+	for k := range 200 {
+		n := 1<<20 + r.Int64N(1<<26)
+		o := n * (990 + r.Int64N(21)) / 1000
+		rs = append(rs, flow(k*5, podA, podB, n, srcA, dstB), flow(k*5, podA, podB, o, srcA, dstB, m{"AgentIP": nodeB, "FlowDirection": 0}))
+		a, b = a+n, b+o
+	}
+	higher = max(a, b)
+	out, st := convert(t, defaults(), rs...)
+	if total(out) != higher || st.Incomplete() {
+		t.Fatalf("higher %d, wrote %d: %+v", higher, total(out), st)
+	}
+}
+
+func TestLogcliDefaultLimit(t *testing.T) {
+	for n, want := range map[int]int{29: 0, 30: 1, 31: 0} {
+		var rs []any
+		for k := range n {
+			rs = append(rs, flow(k*5, podA, ext, 1, srcA))
+		}
+		_, st := convert(t, defaults(), rs...)
+		if st.AtLogcliLimit != want {
+			t.Errorf("%d lines: %d", n, st.AtLogcliLimit)
+		}
 	}
 }

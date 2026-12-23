@@ -267,6 +267,7 @@ func TestPeerScope(t *testing.T) {
 		{"mapped ipv4", defaults(), "::ffff:192.0.2.99", nil, "cluster", ""},
 		{"multicast", defaults(), "224.0.0.251", nil, "", reasonSpecial},
 		{"link local", defaults(), "169.254.169.254", nil, "", reasonSpecial},
+		{"link local IPv6", defaults(), "fe80::1", nil, "", reasonSpecial},
 		{"loopback", defaults(), "127.0.0.1", nil, "", reasonSpecial},
 		{"a name without a kind", defaults(), ext, m{"DstK8S_Name": "infer-0"}, "", reasonNoKind},
 	}
