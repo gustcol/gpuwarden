@@ -10,7 +10,7 @@ metadata:
   name: shares-host
   namespace: tenant-a
 spec:
-  hostPID: true
+  hostPID: false
   containers:
     - name: main
       image: registry.example.com/app:1.0
