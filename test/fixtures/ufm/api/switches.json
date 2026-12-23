@@ -1,0 +1,15 @@
+[
+  {
+    "guid": "900a840300ac8c40",
+    "system_guid": "900a840300ac8c40",
+    "name": "900a840300ac8c40",
+    "type": "switch",
+    "ip": "192.0.2.30",
+    "system_name": "switch",
+    "model": "MQM9700",
+    "role": "tor",
+    "ports": [
+      "900a840300ac8c40_1"
+    ]
+  }
+]

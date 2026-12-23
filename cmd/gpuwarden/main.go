@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -79,6 +80,8 @@ func run(args []string) int {
 		return runCorrelate(args[1:])
 	case "exporter":
 		return runExporter(args[1:])
+	case "collect-ufm":
+		return collectUFM(args[1:])
 	}
 	fmt.Fprintf(os.Stderr, "error: unknown command %q\n\n", args[0])
 	usage(os.Stderr)
@@ -95,6 +98,10 @@ Usage:
   gpuwarden scan --slurm-dir <saved>        scan saved scontrol output and cgroup.conf/gres.conf
   gpuwarden scan --fabric-dir <saved>       scan saved InfiniBand partition and OpenSM files (no hardware
                                            access, see docs/GUIDE.md; not tried on a real fabric)
+  gpuwarden collect-ufm --url https://<ufm> --out <dir>
+                                           save InfiniBand partitions, ports, switches and SM settings from UFM
+                                           (GET only, see gpuwarden collect-ufm -h; not tried on a real UFM)
+  gpuwarden scan --ufm-dir <dir>            scan what collect-ufm saved, with your tenants.yaml
   gpuwarden report --from <json> [--verify <json>] --html <file>  render a saved JSON report as HTML
   gpuwarden verify [b1|b2|b3|b4|b5] [--cli oc|kubectl] [--node n] [--keep] [--json f]
                                            active isolation probes (lab only, see gpuwarden verify -h)
@@ -161,6 +168,29 @@ Exit codes:
      If every manifest file fails the scan stops with 2.`))
 }
 
+// The two InfiniBand scans share a platform and rule ids, but their checks read
+// different saved files. These are the prefixes of their check names.
+const opensmChecks, ufmChecks = "fabric-", "ufm-"
+
+// withoutChecks drops the rules of a catalogue that are for the other source.
+func withoutChecks(rs []rules.Rule, prefix string) []rules.Rule {
+	return slices.DeleteFunc(slices.Clone(rs), func(r rules.Rule) bool { return strings.HasPrefix(r.Check, prefix) })
+}
+
+// nothingApplies reports, and says on stderr, that no rule of the catalogue is
+// for any of these platforms: every rule would be skipped, and "No findings"
+// would read as a clean result.
+func nothingApplies(rs []rules.Rule, platforms ...string) bool {
+	for _, r := range rs {
+		if slices.ContainsFunc(platforms, r.AppliesTo) {
+			return false
+		}
+	}
+	fmt.Fprintf(os.Stderr, "error: the catalogue has no rule for a %s scan, so nothing would be checked\n",
+		strings.Join(platforms, " or "))
+	return true
+}
+
 func loadRules(path string) ([]rules.Rule, error) {
 	if path == "" {
 		return rules.Default()
@@ -186,6 +216,11 @@ func listRules(args []string) int {
 		if err == nil {
 			fabric, err = rules.DefaultFabric()
 			rs = append(rs, fabric...)
+		}
+		var ufm []rules.Rule
+		if err == nil {
+			ufm, err = rules.DefaultUFM()
+			rs = addUnlisted(rs, ufm)
 		}
 	}
 	if err != nil {
@@ -220,6 +255,7 @@ func scan(args []string) (code int) {
 	slurmLive := fs.Bool("slurm", false, "scan a Slurm cluster with scontrol (read only)")
 	slurmDir := fs.String("slurm-dir", "", "directory with saved scontrol output and cgroup.conf/gres.conf")
 	fabricDir := fs.String("fabric-dir", "", "directory with saved InfiniBand files: partitions.conf, opensm.conf, tenants.yaml and smpquery-pkeys-*.txt")
+	ufmDir := fs.String("ufm-dir", "", "folder saved by gpuwarden collect-ufm, with tenants.yaml")
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file for --live (passed to the CLI as --kubeconfig)")
 	kctx := fs.String("context", "", "kubeconfig context for --live (passed to the CLI as --context)")
 	configPath := fs.String("config", "", "scan config file (YAML, see docs/gpuwarden.example.yaml); flags override it")
@@ -259,8 +295,43 @@ func scan(args []string) (code int) {
 		return 2
 	}
 
+	// A catalogue of the user's own may hold nothing for this source. Which of
+	// kubernetes and openshift applies is checked again once it is known.
+	if *rulesPath != "" {
+		custom, err := loadRules(*rulesPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+		platforms := []string{rules.PlatformKubernetes, rules.PlatformOpenShift}
+		switch {
+		case *fabricDir != "" || *ufmDir != "":
+			platforms = []string{rules.PlatformFabric}
+		case *slurmLive || *slurmDir != "":
+			platforms = []string{rules.PlatformSlurm}
+		case *openshift || *platformFlag == rules.PlatformOpenShift:
+			platforms = platforms[1:]
+		case *platformFlag == rules.PlatformKubernetes:
+			platforms = platforms[:1]
+		}
+		switch {
+		case *fabricDir != "":
+			custom = withoutChecks(custom, ufmChecks)
+		case *ufmDir != "":
+			custom = withoutChecks(custom, opensmChecks)
+		}
+		if nothingApplies(custom, platforms...) {
+			return 2
+		}
+	}
+
 	if *fabricDir != "" {
-		return scanFabric(fabricScan{dir: *fabricDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "",
+		return scanFabric(fabricScan{dir: *fabricDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *ufmDir != "",
+			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
+			metrics: metrics})
+	}
+	if *ufmDir != "" {
+		return scanUFM(ufmScan{dir: *ufmDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "",
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
 			metrics: metrics})
 	}
@@ -371,6 +442,9 @@ func scan(args []string) (code int) {
 		platform, platformSource = "", "undetermined" // every rule applies
 	}
 	opts.Platform = platform
+	if nothingApplies(rs, platform) {
+		return 2
+	}
 	if !*live && platform == "" && rules.DetectPlatform(resources) == rules.PlatformOpenShift {
 		fmt.Fprintln(os.Stderr, "note: the files hold SecurityContextConstraints, but files do not choose the platform, so every rule runs; pass --platform openshift if they are for OpenShift")
 	}

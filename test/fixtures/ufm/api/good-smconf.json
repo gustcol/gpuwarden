@@ -1,0 +1,10 @@
+{
+  "m_key": "0x5ec4e7000000a1b2",
+  "sm_key": "0x5ec4e7000000c3d4",
+  "sa_key": "0x5ec4e7000000e5f6",
+  "m_key_protection_level": 2,
+  "no_partition_enforcement": false,
+  "part_enforce": "both",
+  "m_key_per_port": false,
+  "sm_priority": 15
+}

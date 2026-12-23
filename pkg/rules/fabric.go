@@ -198,11 +198,30 @@ func fabricPartition(res model.Resource, f *fabricPorts, sc *scope) []string {
 		}
 		return out
 	}
-	// Two views: what partitions.conf gives, and what each port has, which is
-	// its saved table when there is one and the file otherwise. Adding the two
-	// up would report sharing that never existed, when a table was saved
-	// before the file changed.
-	var conf, ports sharing
+	conf, ports := partitionViews(f, pkey, allCA, members, membership)
+	label := model.Str(res, "spec", "label")
+	if label == "" {
+		label = "unnamed"
+	}
+	if conf.open() {
+		return []string{fmt.Sprintf(
+			"partitions.conf puts ports of tenants %s in partition %s (%s) with at least one of them a full member, so these tenants can reach each other",
+			conf.names(), res.Name(), label)}
+	}
+	if !ports.open() {
+		return nil
+	}
+	return []string{fmt.Sprintf(
+		"going by the saved P_Key tables, and partitions.conf for ports without one, tenants %s are in partition %s (%s) with at least one of them a full member, so these tenants can reach each other",
+		ports.names(), res.Name(), label)}
+}
+
+// partitionViews gives who holds a partition other than the default one, two
+// ways: what is configured, and what each port has, which is its saved table
+// when there is one and the configuration otherwise. Adding the two up would
+// report sharing that never existed, when a table was saved before the
+// configuration changed. With allCA empty only the ports in members belong.
+func partitionViews(f *fabricPorts, pkey int, allCA string, members map[string]any, membership func(tenantPort) string) (conf, ports sharing) {
 	for _, p := range f.holders[pkey] {
 		ports.add(p, p.table[pkey])
 	}
@@ -225,21 +244,7 @@ func fabricPartition(res model.Resource, f *fabricPorts, sc *scope) []string {
 			add(p)
 		}
 	}
-	label := model.Str(res, "spec", "label")
-	if label == "" {
-		label = "unnamed"
-	}
-	if conf.open() {
-		return []string{fmt.Sprintf(
-			"partitions.conf puts ports of tenants %s in partition %s (%s) with at least one of them a full member, so these tenants can reach each other",
-			conf.names(), res.Name(), label)}
-	}
-	if !ports.open() {
-		return nil
-	}
-	return []string{fmt.Sprintf(
-		"going by the saved P_Key tables, and partitions.conf for ports without one, tenants %s are in partition %s (%s) with at least one of them a full member, so these tenants can reach each other",
-		ports.names(), res.Name(), label)}
+	return conf, ports
 }
 
 // fabricBlanket is the finding for a default partition that takes every port

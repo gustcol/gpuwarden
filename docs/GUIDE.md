@@ -21,6 +21,9 @@ rule details and known limits.
 - `gpuwarden scan --fabric-dir` checks saved InfiniBand partition and subnet
   manager settings, see [InfiniBand](#infiniband) below. It has not run against
   a real fabric.
+- `gpuwarden collect-ufm` and `scan --ufm-dir` do the same for a fabric run by
+  NVIDIA UFM, see [below](#infiniband-through-nvidia-ufm). They have not run
+  against a real UFM.
 - `gpuwarden verify` runs active probes for GPU memory (B1), shared memory
   (B2), scratch (B3), network (B4) and GPU access without a request (B5). Each has a positive control that must
   leak and an isolated run that must not; a probe whose control fails is
@@ -61,7 +64,9 @@ expect; the help text goes to stdout and exits 0. With no command at all the
 usage goes to stderr and the exit code is 2.
 
 Scan exit codes: 0 clean, 1 a finding is `high` or worse (change with `--fail-on`),
-2 the scan could not run (or, with `--dir`, every manifest file failed), 3 the
+2 the scan could not run (or, with `--dir`, every manifest file failed, or a
+`--rules` catalogue holds no rule for what is scanned; the OpenSM and UFM rules
+do not count for each other's source), 3 the
 scan is incomplete: some rules did not run because their input could not be
 read, a Slurm rule could not judge a setting it needs, or `--dir` skipped files it could not read (a dangling symlink, a symlink
 that leaves the scanned directory, a malformed file, an object that is not a readable Kubernetes resource such as a `kind` that is not a string or a container list that is not a list, each reported on stderr and
@@ -831,8 +836,9 @@ each other file.
 
 Not covered:
 
-- Subnet managers from vendors: UFM and switch based SMs keep their settings
-  elsewhere. Options that upstream OpenSM doesn't have, such as
+- Subnet managers from vendors. For UFM see
+  [the next section](#infiniband-through-nvidia-ufm); switch based SMs keep
+  their settings elsewhere. Options that upstream OpenSM doesn't have, such as
   `allowed_sm_guids` or per port M_Keys, are not judged.
 - What the running SM holds. The files may be newer or older than its
   configuration, and only the saved P_Key tables show what a port really got.
@@ -840,6 +846,149 @@ Not covered:
   virtual GUIDs, GUIDs a tenant can change, SHARP, VS, CC and N2N keys, RoCE
   and Ethernet.
 - Ports that are not channel adapters.
+
+## InfiniBand through NVIDIA UFM
+
+```
+export GPUWARDEN_UFM_USERNAME=... GPUWARDEN_UFM_PASSWORD=...    # or --credentials-file
+bin/gpuwarden collect-ufm --url https://ufm.example.net --ca-file ufm-ca.pem --out ufm-saved
+$EDITOR ufm-saved/tenants.yaml                                  # which port belongs to whom
+bin/gpuwarden scan --ufm-dir ufm-saved
+```
+
+**This has not run against a real UFM.** It was written from the NVIDIA UFM
+Enterprise REST API Guide v6.27.1 and tried on a simulated UFM only, a local
+test server with synthetic answers. Expect to find differences, and please report them.
+
+`collect-ufm` sends GET requests and nothing else:
+
+| Request | Used for |
+| --- | --- |
+| `GET /ufmRest/app/ufm_version` | whether the version is one this was written for (6.15 to 6.27) |
+| `GET /ufmRest/resources/pkeys?guids_data=true` | partitions, their members and full or limited membership |
+| `GET /ufmRest/resources/ports?page_number=N&rpp=1000` | host ports, to find any that no tenant or partition accounts for |
+| `GET /ufmRest/resources/systems?type=switch` | which GUIDs are switches |
+| `GET /ufmRest/app/smconf?param_name` | subnet manager keys, protection level, partition enforcement |
+| `GET /ufmRest/app/smconf?param_name=<setting>` | `m_key_protection_level` or `part_enforce`, only when the request above left it out |
+
+The last one is only ever asked for those two settings, never for a key. The
+guide says the answer is "the value of the key" and shows no example, so a bare
+JSON value and an object that holds the name are both read.
+
+With an access token the prefix is `/ufmRestV3`.
+
+### What is saved
+
+Only an allowlist of fields is written, each with a fixed shape: the version
+number, P_Keys, port GUIDs, membership, port names (GUID and number) and port
+type, and the state of each subnet manager setting. UFM's answer about the
+subnet manager holds the fabric's keys. They are reduced to zero, default or
+set in memory, and the values are never written or printed. Partition names,
+host names and addresses are dropped. Port GUIDs still describe your fabric, so
+files are mode 600 and a new folder is mode 700.
+
+### Logging in
+
+Give the login in exactly one way:
+
+- `GPUWARDEN_UFM_USERNAME` and `GPUWARDEN_UFM_PASSWORD`, or `GPUWARDEN_UFM_TOKEN`
+- `--credentials-file` with `username=` and `password=` lines, or `token=`
+- `--client-cert` and `--client-key`, for UFM's client certificate login
+
+No flag takes a secret, and a secret file that others can read is refused. TLS
+is always verified; `--ca-file` names a private certificate authority, and
+there is no option to skip verification. Redirects are not followed, and no
+proxy is used.
+
+Use an account with as few rights as UFM allows. The user manual (v6.27.10)
+names four roles, and `Monitoring_Only` is the lowest ("view the fabric
+configuration"). Neither the manual nor the API guide says which role may call
+these requests, so we have not confirmed that it is enough. If an input
+says `HTTP 403`, that role can't read it. Avoid tokens where you can: the
+manual says only System Admin users can create them.
+
+### tenants.yaml
+
+It takes port GUIDs (not node GUIDs), written with `0x`:
+
+```yaml
+tenants:
+  team-a:
+    - guid: "0x0002c903000a0001"
+  team-b:
+    - guid: "0x0002c903000b0001"
+infrastructure:          # subnet manager, storage, gateways
+  - guid: "0x0002c90300000001"
+```
+
+List every host port that UFM shows, under a tenant or under `infrastructure`.
+One listed GUID accounts for one port. If two ports depend on the same GUID,
+both are reported as unaccounted for.
+A switch port needs no entry when UFM's system list also has its switch;
+calling itself a switch port is not enough. That covers the aggregated and plane
+ports of XDR switches, which UFM ties to their switch through `systemID`. The
+other side of this: a port that UFM itself ties to a switch, and lists in no
+partition, is not reported. A switch GUID that is a member of a partition does need an entry.
+Without this file GPW-201 can't be judged and the scan says so. A `pkeys` entry,
+which names a saved P_Key table for the OpenSM scan, is allowed and not read
+here: what UFM lists is what gets judged.
+
+### What is flagged
+
+| Rule | Severity | What it flags |
+| --- | --- | --- |
+| GPW-201 | high | a tenant port is a full member of the default partition (0x7fff); two tenants are in one other partition and at least one side is a full member |
+| GPW-202 | high | `m_key` is zero; `m_key` is set with `m_key_protection_level 0` |
+| GPW-202 | medium | `sm_key` or `sa_key` is zero or the public default 1; partition enforcement is off |
+| GPW-202 | low | `m_key_protection_level 1`; `part_enforce` is `in` or `out` only |
+
+Limited members can't reach each other, so tenants that share a partition as
+limited members are not flagged.
+
+The OpenSM scan also has a low GPW-201, for a partition file that gives new
+ports full membership while every listed tenant port is limited. UFM has no
+documented read request that says what membership a new port gets, so this scan
+can't report it.
+
+### Saved files
+
+The manifest records when the collection was made, which the scan prints, and a
+SHA-256 of each saved file. A file that doesn't match makes the scan incomplete.
+This catches mistakes, such as files of two runs in one folder. It does not
+catch tampering: whoever can change a file can change the manifest too.
+
+When UFM gives only part of an answer, the rules run on what there is and the
+report says that only part was read. `--metrics` works as with the other scans.
+
+A scan is incomplete (exit 3 without findings at or above `--fail-on`) when a
+request was refused or failed, an answer was not understood, paging stopped or
+did not add up, an answer repeated a key, the version is unknown, a member has no membership, the default
+partition or a tenant port in it is missing from the answer, UFM shows a port
+that `tenants.yaml` doesn't list, or a setting that matters is absent from the
+subnet manager answer, a saved file doesn't match the manifest, or an answer
+holds `site_name`, which UFM Prime and multi-site setups add. A single-site UFM
+with `expose_site_name` turned on adds it too, so it also exits 3. `collect-ufm`
+itself exits 3 when an input is not complete, a member without a membership and a
+missing default partition included. It stops at once when the login is rejected.
+
+The guide's example of the subnet manager answer has no
+`m_key_protection_level` and no `part_enforce`. If your UFM leaves them out too,
+GPW-202 stays incomplete, because assuming a value could hide a weak one.
+
+Not covered:
+
+- UFM's security profile (General, Bare Metal Cloud, Secured). The API guide
+  documents no read request that returns it. UFM's own IB security
+  verification is a POST request, so GPUWarden does not call it.
+- What the switches and hosts hold. These are UFM's records and settings, not
+  P_Key tables read from ports. UFM may also override `opensm.conf` values from
+  `gv.cfg`.
+- Logical environments and logical servers. `tenants.yaml` is the only source
+  of who owns a port.
+- Virtual ports, SHARP, the VS, CC and N2N keys, RoCE and Ethernet.
+- `partitions.conf.user_ext`, a file of extra partitions that UFM merges into
+  `partitions.conf`. The API may not show what is in it, so check it by hand.
+- UFM Prime setups with several sites.
 
 ## Known-vulnerable versions
 

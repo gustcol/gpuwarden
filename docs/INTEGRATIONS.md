@@ -1,8 +1,8 @@
 # Integrations
 
 This is mostly a plan. The agent's own `/metrics` endpoint, its DCGM exporter
-input and the [Prometheus output](#prometheus-output) are built. The rest is not.
-The
+input, the UFM collector below and the
+[Prometheus output](#prometheus-output) are built. The rest is not. The
 [roadmap](https://www.gpuwarden.com/roadmap) shows the status of each item.
 
 ## Why connect to other tools
@@ -21,6 +21,18 @@ which GPU, and whether the records of different layers agree.
 | [Tetragon](https://github.com/cilium/tetragon) | yes | to confirm | on Linux hosts | Process starts and exits | Command lines may hold secrets, so we drop them |
 | Slurm accounting (`sacct`) | no | no | yes | Who held which node, and when | Does not say which GPU index a job got |
 | [Slurm metrics](https://slurm.schedmd.com/metrics.html) | no | no | 25.11 and newer | Job, user, node and partition totals | No login by default |
+
+## NVIDIA UFM Enterprise
+
+`gpuwarden collect-ufm` reads partitions, ports, switches, subnet manager settings and the
+version from UFM's REST API, with GET requests only, and `scan --ufm-dir` judges
+the saved files. It has not run against a real UFM.
+
+For the account, use a UFM user with the `Monitoring_Only` role, the lowest of
+the four. NVIDIA's documentation does not say whether that role may read
+partition keys and subnet manager settings, so check that no input comes back
+as `HTTP 403`. Don't use an access token unless you have to: only System Admin
+users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvidia-ufm).
 
 ## Where findings should go
 

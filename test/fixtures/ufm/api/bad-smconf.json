@@ -1,0 +1,11 @@
+{
+  "m_key": "0x0",
+  "sm_key": "0x1",
+  "sa_key": "0x1",
+  "m_key_lease_period": 60,
+  "no_partition_enforcement": false,
+  "m_key_per_port": false,
+  "sm_priority": 15,
+  "log_file": "/opt/ufm/files/log/opensm.log",
+  "sa_enhanced_trust_model": false
+}

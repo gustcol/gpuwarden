@@ -1,0 +1,7 @@
+{
+  "m_key": "zero",
+  "sm_key": "default",
+  "sa_key": "default",
+  "m_key_per_port": false,
+  "no_partition_enforcement": false
+}

@@ -47,6 +47,7 @@ bin/gpuwarden scan --live --context my-cluster
 |---|---|
 | `scan` | Checks Kubernetes, OpenShift, Slurm and InfiniBand settings against 74 rules. Read only. Writes text, JSON or a single HTML page. |
 | `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network or a GPU it never asked for. Lab only. |
+| `collect-ufm` | Saves InfiniBand partitions, ports, switches and subnet manager settings from NVIDIA UFM with GET requests, for `scan`. |
 | `agent` | Records which pod uses each GPU on a node. Read only. |
 | `anomaly` | Looks through those records for GPU use that nobody requested. |
 | `correlate` | Joins scheduler, GPU, network and host records to look for hidden mining, data theft and silenced monitoring. Experimental. |
@@ -84,9 +85,11 @@ This is early software, version 0.0.2-dev.
 | `agent` | One GPU host | Several GPU nodes |
 | `correlate` | Synthetic records only | Real records |
 | InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |
+| `collect-ufm` | A local test server with synthetic answers | A real UFM |
 
-Nothing has been validated in production yet. InfiniBand settings are only
-read from saved files, for OpenSM, and that has not been tried on a real fabric. If you run a GPU cluster and can try GPUWarden on it,
+Nothing has been validated in production yet. InfiniBand settings are read
+from saved OpenSM files or through NVIDIA UFM, and neither has been tried on a
+real fabric. If you run a GPU cluster and can try GPUWarden on it,
 [open an issue](https://github.com/gustcol/gpuwarden/issues). Reports from real
 clusters are the most useful thing you can send. Please remove host and tenant
 names first.

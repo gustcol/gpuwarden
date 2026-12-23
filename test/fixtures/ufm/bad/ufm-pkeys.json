@@ -1,0 +1,38 @@
+{
+  "0x7fff": {
+    "guids": [
+      {
+        "guid": "0002c903000a0001",
+        "membership": "full"
+      },
+      {
+        "guid": "0002c903000a0002",
+        "membership": "limited"
+      },
+      {
+        "guid": "0002c903000b0001",
+        "membership": "limited"
+      },
+      {
+        "guid": "0002c90300000001",
+        "membership": "full"
+      }
+    ]
+  },
+  "0x1": {
+    "guids": [
+      {
+        "guid": "0002c903000a0001",
+        "membership": "full"
+      },
+      {
+        "guid": "0002c903000b0001",
+        "membership": "full"
+      },
+      {
+        "guid": "0002c90300000001",
+        "membership": "full"
+      }
+    ]
+  }
+}

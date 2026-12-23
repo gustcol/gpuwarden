@@ -47,6 +47,9 @@ production.
 - `gpuwarden scan --fabric-dir`: GPW-201 and GPW-202 check saved OpenSM
   partition and subnet manager settings, and `smpquery` P_Key tables, for ports
   that let one tenant reach another. Experimental, not tried on a real fabric.
+- `gpuwarden collect-ufm` and `scan --ufm-dir`: read InfiniBand partitions and
+  subnet manager settings from NVIDIA UFM with GET requests only, and check
+  them with GPW-201 and GPW-202. Experimental, tried on a simulated UFM only.
 - `--metrics` on `scan`, `anomaly` and `correlate` writes the result as
   Prometheus metrics, and `gpuwarden exporter` serves that file, for every
   source `scan` reads, InfiniBand files included. Example manifests and alert
@@ -54,6 +57,8 @@ production.
 - Downloads for linux and darwin (amd64 and arm64), with signed checksums and
   an SBOM, a multi-arch container image, and a krew manifest so it can run as
   `kubectl gpuwarden`.
+- A `--rules` catalogue with no rule for what is scanned makes `scan` exit 2,
+  so it can't report "No findings" without having checked anything.
 - The license and the third-party notices are in every archive and in the image.
 
 - `scan --dir` trusts nothing the files say about the cluster. It checks every
@@ -88,6 +93,7 @@ production.
 | `agent` | One GPU host | Several GPU nodes, running as a DaemonSet next to a device plugin |
 | `correlate` | Synthetic records only | Real records |
 | InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |
+| `collect-ufm` | A simulated UFM: a local test server with synthetic answers | A real UFM |
 
 ### Fixed
 
@@ -102,8 +108,9 @@ production.
 
 - The scanner has not yet read a real GPU node, device plugin or GPU Operator
   ClusterPolicy. Some field names and labels come from vendor documentation.
-- InfiniBand settings are read from saved files of upstream OpenSM only, not
-  from vendor subnet managers, and have not been tried on a real fabric.
+- InfiniBand settings are read from saved files of upstream OpenSM or through
+  NVIDIA UFM, not from other subnet managers. Neither has been tried on a real
+  fabric.
 - `correlate` misses the slow leak and the paused variant in its own synthetic
   evaluation, and reports a planned agent outage as an attack. See
   [docs/CORRELATE.md](docs/CORRELATE.md).

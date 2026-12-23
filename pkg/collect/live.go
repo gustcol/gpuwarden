@@ -80,6 +80,8 @@ type Result struct {
 	NotCollected map[string]bool
 	// PartlyRead holds the kinds of which only some objects could be listed.
 	PartlyRead map[string]bool
+	// CollectedAt is when a saved collection was made, if it records that.
+	CollectedAt string
 	// Details says why a kind is in NotCollected, when the collector knows
 	// (Slurm: an empty or oversized source, the first line of an error).
 	Details map[string]string
