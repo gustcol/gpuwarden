@@ -72,13 +72,13 @@ step_nvattest() {
 }
 
 step_persistence() {
-  if pgrep -a nvidia-persiste 2>/dev/null | grep -- '--uvm-persistence-mode' >/dev/null; then pass "nvidia-persistenced already runs with --uvm-persistence-mode"; fi
-  # In CC mode, when the last client closes the GPU the driver drops the session
-  # keys, and only a GPU reset brings it back. So hold the device open while the
-  # daemon restarts.
-  local dev="${NVIDIA_DEV:-/dev/nvidia0}" hold
-  [ -e "$dev" ] || cant "$dev is not there: not restarting nvidia-persistenced without holding the GPU open"
-  exec {hold}<>"$dev" || cant "$dev cannot be opened: the GPU may need a reset (NVIDIA's CC deployment guide)"
+  if uvm_persistence_on; then
+    gpu_release
+    pass "nvidia-persistenced already runs with --uvm-persistence-mode"
+  fi
+  # The holder keeps the GPU open while the daemon restarts.
+  gpu_hold
+  [ -n "$(holder_pid || true)" ] || cant "nothing holds $NVIDIA_DEV open, so nvidia-persistenced is not restarted"
   if [ -f /usr/lib/systemd/system/nvidia-persistenced.service ] || [ -f /lib/systemd/system/nvidia-persistenced.service ]; then
     mkdir -p /etc/systemd/system/nvidia-persistenced.service.d
     printf '[Service]\nExecStart=\nExecStart=/usr/bin/nvidia-persistenced --user nvidia-persistenced --uvm-persistence-mode --verbose\n' \
@@ -89,7 +89,8 @@ step_persistence() {
     run nvidia-persistenced --uvm-persistence-mode
   fi
   sleep 3
-  pgrep -a nvidia-persiste | grep -- '--uvm-persistence-mode' >/dev/null || fail "nvidia-persistenced is not running in UVM persistence mode"
+  uvm_persistence_on || fail "nvidia-persistenced is not running in UVM persistence mode"
+  gpu_release
   pass "persistence mode on"
 }
 
@@ -179,6 +180,12 @@ step_gpu_attest() {
   pass "token received"
 }
 
+# The policy accepts a nonce for an hour.
+evidence_fresh() {
+  [ $(($(date +%s) - $(stat -c %Y "$1/nonce.json"))) -lt 3600 ] \
+    || cant "the nonce is over an hour old, past the policy's maxAge: run --only gpu-attest,attest-verify"
+}
+
 token_args() {
   local d
   d="$(evidence_dir)"
@@ -196,6 +203,7 @@ full_policy() { # FILE GPUS
 step_attest_verify() {
   local d args
   d="$(evidence_dir)"
+  evidence_fresh "$d"
   mapfile -t args < <(token_args)
   full_policy "$STEP_DIR/policy.json" "$(gpu_count)"
   attest_verify verify --nonce "$d/nonce.json" "${args[@]}" --policy "$STEP_DIR/policy.json"
@@ -209,6 +217,7 @@ step_attest_verify() {
 step_attest_negative() {
   local d args t="$STEP_DIR"
   d="$(evidence_dir)"
+  evidence_fresh "$d"
   mapfile -t args < <(token_args)
   NEG_BAD=0
   "$GPUWARDEN" attest nonce --out "$t/other-nonce.json" >/dev/null

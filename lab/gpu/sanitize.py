@@ -126,7 +126,8 @@ def known_words(results, nvidia_smi):
             data = f.read()
         chip = data[0x1A0:0x1E0].hex()
         if len(chip) == 128 and set(chip) != {"0"}:
-            for part in (chip, chip.upper(), chip[:32], chip[:32].upper()):
+            # Turin chips have an 8 byte id, padded with zeros: 16 digits.
+            for part in (chip, chip.upper(), chip[:32], chip[:32].upper(), chip[:16], chip[:16].upper()):
                 add(part, "<chip-id>")
     return words
 
@@ -142,7 +143,7 @@ def is_address(text):
 def bounded(value):
     """value, but not as a part of a longer word. Hex ids match in either case."""
     tail = r"(?![A-Za-z0-9])" if value[-1].isalnum() else ""
-    flags = re.I if re.fullmatch(r"[0-9a-fA-F-]{32,}", value) else 0
+    flags = re.I if re.fullmatch(r"[0-9a-fA-F-]{16,}", value) else 0
     return re.compile(r"(?<![A-Za-z0-9])" + re.escape(value) + tail, flags)
 
 

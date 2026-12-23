@@ -16,8 +16,9 @@ What has and has not been tested:
   memory) passed on an NVIDIA RTX A6000 in docker host mode, so on a GPU
   host and not inside a cluster, and in a cluster on an A100 80 GB
   ([GPU-LAB.md](GPU-LAB.md)). B5 was inconclusive on k3s without a GPU, and on
-  the A100 node it found a LEAK with the default NVIDIA runtime setting and
-  passed with it turned off. Expect small differences on a cluster you have not tried, and
+  the A100 node a pod with `runtimeClassName: nvidia` and no GPU request got
+  the GPU with the default NVIDIA runtime setting (B5 LEAK), and B5 passed with
+  the setting turned off. Expect small differences on a cluster you have not tried, and
   write down what you changed.
 - On Slurm, the scan and the hooks have run in a container lab without GPUs
   ([what ran](GUIDE.md#what-has-run-on-a-real-slurm)). The GPU lab of section 8

@@ -31,7 +31,8 @@ on a cluster you operate or may test. B2, B3 and B4 passed on k3s and on OKD
 4.20 in the lab, and B1 passed on an RTX A6000 in docker host mode (not
 inside a cluster). B5 was inconclusive on k3s without a GPU. On a one node
 k3s with an A100 80 GB, B1 passed, B5 found a LEAK with the default NVIDIA
-runtime setting and passed with it turned off, and B6 found the metrics
+runtime setting (only the pod with `runtimeClassName: nvidia` got the GPU, with
+CDI on) and passed with the setting turned off, and B6 found the metrics
 readable ([GPU-LAB.md](GPU-LAB.md)). A cluster you have not tried may still show differences,
 so treat the first run there as a test of the probes.
 
@@ -206,8 +207,8 @@ slice at a time), nor L2 cache or registers. The scanner checks the
 configuration around those.
 
 Status: manifests and parsing are unit tested. The CUDA program has been
-compiled and run on an NVIDIA RTX A6000 in docker host mode (see below), but
-in a cluster on an A100 80 GB ([GPU-LAB.md](GPU-LAB.md)).
+compiled and run on an NVIDIA RTX A6000 in docker host mode (see below) and in
+a cluster on an A100 80 GB ([GPU-LAB.md](GPU-LAB.md)).
 
 ### B1 on a host with docker (no cluster)
 

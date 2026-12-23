@@ -19,11 +19,12 @@ The k3s and OKD labs had no GPU, so a lot is still unproven:
 - B1 (GPU memory) has run as docker containers on a workstation card (RTX
   A6000) and as pods on a one node k3s with an A100
   ([GPU-LAB.md](GPU-LAB.md)), never on a managed cluster.
-- The scanner has never seen a GPU node, a device plugin or a GPU Operator
-  ClusterPolicy for real. GPW-035 to GPW-038 have run live only on
-  clusters without a GPU node, so they have fired only on fixtures.
-- The telemetry agent has run on one host, not as a DaemonSet next to a device
-  plugin, and its DCGM and `/proc` parsing is untested on a cluster.
+- The scanner has seen a GPU node, the device plugin and a GPU Operator
+  ClusterPolicy only on that one node k3s. GPW-035, GPW-037 and GPW-038 fired
+  live there. The other GPU rules have mostly fired on fixtures.
+- The telemetry agent has run as a DaemonSet on that node and read
+  dcgm-exporter. Its `/proc` parsing, which needs the privileged variant, is
+  untested on a cluster.
 - A managed control plane is new. On k3s and OKD we owned the webhooks and
   add-ons. Here the provider installs things, and we find out which namespaces
   and webhooks are theirs (the `--platform-namespaces` question).

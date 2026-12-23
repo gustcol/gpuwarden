@@ -121,14 +121,14 @@ report with any single byte changed was refused.
 | --- | --- |
 | `t0` to `t4`, `t7` | the test plan of [NEBIUS.md](NEBIUS.md#test-plan) on a one node k3s, with the same pass rules |
 | `b1`, `b1-full` | GPU memory between two tenants, with 8 GiB and with the whole GPU |
-| `b5` | a tenant pod without a GPU request. A LEAK can be the default NVIDIA runtime setting, which trusts `NVIDIA_VISIBLE_DEVICES` from any image |
+| `b5` | tenant pods without a GPU request: a plain one, one with `NVIDIA_VISIBLE_DEVICES=all` and one with `runtimeClassName: nvidia`. A LEAK can come from the default NVIDIA runtime setting |
 | `b5-hardened` | the same with that setting turned off for unprivileged containers, then put back |
 | `telemetry` | T6: the agent reads dcgm-exporter, a CUDA load runs in a tenant, the records must show GPU use above 0% and `gpuwarden anomaly` must find nothing |
 | `time-slicing` | 4 replicas per GPU. GPW-048 must stay silent with one tenant and fire with two |
 | `gpu-metrics` | can a pod in an open namespace read the exporter, does GPW-067 say so, what does `verify b6` say, and does an ingress policy stop it. An allowed pod must still read them, and so must the first one after the policy is gone |
 | `slurm-install`, `slurm-gpu`, `slurm-epilog` | Slurm on the same node. With `ConstrainDevices=no` a job without `--gres` opens the GPU, with `yes` it can't; GPW-100 and `node-check` must agree. Then `node-check` as a job epilog |
-| `mig-check`, `mig` | a short try at enabling MIG early on; `mig` applies the smallest layout, scans with a GPU pod in each tenant and runs B1, which needs writer and reader on the same slice |
-| `mig-cross` | two large slices. A writer holds a marker in one while a reader in the other looks for it, after a control in the reader's slice. COULD NOT TELL if the writer let go |
+| `mig-check`, `mig` | a short try at enabling MIG early on; `mig` applies the seven slice layout, scans with a GPU pod in each tenant and runs B1, where PASS or INCONCLUSIVE is right because writer and reader meet on a slice only by luck. Then one slice over the whole GPU, where B1 must PASS |
+| `mig-cross` | two large slices. A writer holds a marker in one while a reader in the other looks for it, after a control in the reader's slice. COULD NOT TELL if the writer let go, or if less than 90% of a slice was written or scanned |
 
 It shows how these rules and probes behave on one datacenter GPU, with these
 driver, operator and exporter versions. It says nothing about several nodes or
@@ -155,9 +155,10 @@ One run, on a VM with driver 580.196.07, GPU Operator 26.7.3 and CDI on:
 
 - B1 passed with 8 GiB and with the whole GPU: the next process got only zeroed
   memory. That is one driver on one GPU.
-- B5 was a LEAK with the default NVIDIA runtime setting, which gives a GPU to a
-  pod that asks through `NVIDIA_VISIBLE_DEVICES` or the `nvidia` RuntimeClass
-  without requesting one, and passed with the setting turned off.
+- B5 was a LEAK with the default NVIDIA runtime setting: the pod with
+  `runtimeClassName: nvidia` and no GPU request got the GPU. The plain pod and
+  the one that only set `NVIDIA_VISIBLE_DEVICES=all` did not, in this run with
+  CDI on. With the setting turned off none of the three got it.
 - A pod in a namespace without a NetworkPolicy read the GPU metrics. GPW-067
   and `verify b6` said so, and an ingress policy blocked the fetch.
 - Slurm let a job without `--gres` open the GPU with `ConstrainDevices=no` and
@@ -176,7 +177,7 @@ pods and the other changes made after that run have **not run on a GPU**.
 
 | Step | What it does |
 | --- | --- |
-| `persistence`, `cc-state` | UVM persistence mode, and `nvidia-smi conf-compute` must report CC on |
+| `persistence`, `cc-state` | UVM persistence mode, and `nvidia-smi conf-compute` must report CC on. Until persistence mode runs, a background process holds `/dev/nvidia0` open, because a confidential GPU that loses its last client needs a reset |
 | `node-check` | before the GPU is marked ready: the guest and the CC state as `node-check` reads them |
 | `gpu-attest` | `nvattest` with the remote verifier and the same nonce as the CPU report |
 | `attest-verify`, `attest-negative` | both pieces of evidence verified offline, with a GPU count in the policy, and the three bad inputs refused |

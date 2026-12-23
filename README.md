@@ -101,7 +101,7 @@ This is early software, version 0.0.2-dev.
 | Slurm rules and `correlate` on Slurm | Slurm 25.11.9 and 24.11.5 in a lab without GPUs, and saved output | A production cluster, GPU nodes at scale |
 | GPU memory probe | NVIDIA RTX A6000 in Docker, A100 80 GB on a one node k3s | MIG, several GPUs or nodes |
 | Shared memory, scratch and network probes | k3s and OKD 4.20 | Managed GPU clouds |
-| Unrequested GPU probe | k3s with one A100: leaks with the default runtime setting, passes with it off | Other platforms |
+| Unrequested GPU probe | k3s with one A100: a `nvidia` RuntimeClass pod got the GPU with the default runtime setting, none with it off | Other platforms |
 | `agent` | One GPU host | Several GPU nodes |
 | `correlate` | Synthetic records, and `sacct` and `scontrol` output of the Slurm lab | Real GPU and network records |
 | InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |

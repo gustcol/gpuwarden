@@ -280,8 +280,10 @@ claim_folder() { # DIR
   fi
 }
 
+end_hold() { ! declare -F gpu_release_at_end >/dev/null || gpu_release_at_end; }
+
 run_one() {
-  local i="$1" name limit needs flag dir need t0 rc=0 verdict missing=""
+  local i="$1" name limit needs flag dir need t0 rc=0 verdict missing="" grace
   name="${STEP_NAMES[$i]}"; limit="${STEP_LIMITS[$i]}"; needs="${STEP_NEEDS[$i]}"; flag="${STEP_FLAGS[$i]}"
   dir="$(step_dir "$name")"
   set_aside "$dir" "$RESULTS/previous"
@@ -311,8 +313,11 @@ run_one() {
     return 0
   fi
   t0=$SECONDS
+  # After its limit a step still has this long to undo what it changed: turning
+  # MIG off again takes minutes, and 20s would leave it on.
+  case "$name" in mig | mig-cross) grace=720 ;; time-slicing) grace=300 ;; *) grace=30 ;; esac
   set +e
-  STEP_DIR="$dir" RESULTS="$RESULTS" timeout -k 20 "$limit" bash "$SESSION_SCRIPT" --run-step "$name" </dev/null 2>&1 | tee "$dir/output.log"
+  STEP_DIR="$dir" RESULTS="$RESULTS" timeout -k "$grace" "$limit" bash "$SESSION_SCRIPT" --run-step "$name" </dev/null 2>&1 | tee "$dir/output.log"
   rc=${PIPESTATUS[0]}
   set -e
   case "$rc" in
@@ -337,6 +342,10 @@ run_session() {
     # breaks apt and daemons. The results folder stays private by itself.
     umask 022
     cd "$REPO_ROOT"
+    # So that the EXIT traps run when the time limit stops the step.
+    trap 'exit 143' TERM
+    # Session 3: keep the GPU open before the step's first nvidia-smi.
+    if [ "${LAB_CC:-0}" = 1 ] && declare -F gpu_hold >/dev/null; then gpu_hold; fi
     "step_$(printf '%s' "$2" | tr - _)"
     exit 0
   fi
@@ -402,6 +411,7 @@ run_session() {
       log "STOP: this machine is not usable for this session. Fix what the note says and run the"
       log "script again, or delete the VM now."
       sed 's/^/  /' "$(step_dir "$name")/notes"
+      end_hold
       give_back
       delete_reminder
       exit 3
@@ -413,6 +423,7 @@ run_session() {
   cat "$RESULTS/summary.md"
   time_line
   log "results: $RESULTS"
+  end_hold
   give_back
   delete_reminder
   [ "$n_fail" -eq 0 ] || exit 1

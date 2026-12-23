@@ -358,7 +358,8 @@ func b1Isolated(ctx context.Context, e *Env) ModeResult {
 		if !mismatch {
 			break
 		}
-		e.logf("  reader %d used GPU %s, the writer used %s", n, rg.deviceID(), w.deviceID())
+		// Quoted: the values come from the pod's output.
+		e.logf("  reader %d used GPU %q, the writer used %q", n, rg.deviceID(), w.deviceID())
 	}
 	if mismatch {
 		r.Detail = fmt.Sprintf("INCONCLUSIVE: the writer used GPU %s but the reader ran on %s in all %d attempts, so the reader never looked at the writer's memory; run B1 on a node with a single GPU (--node)",

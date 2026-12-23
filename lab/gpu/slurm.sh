@@ -27,7 +27,8 @@ step_slurm_install() {
   slurm_path
   local cpus mem hw dev="${SLURM_GPU_DEV:-/dev/nvidia0}"
   if [ ! -e "$dev" ] && [ "${LAB_ALLOW_NO_GPU:-0}" = 1 ]; then
-    # Test machines only: a device node with NVIDIA's major number and no driver.
+    # Test machines only: a stand-in that opens without a driver (the numbers of
+    # /dev/full, not NVIDIA's).
     mknod -m 0666 "$dev" c 1 7
     note "LAB_ALLOW_NO_GPU=1: made a $dev without a driver behind it"
   fi

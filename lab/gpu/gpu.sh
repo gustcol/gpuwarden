@@ -10,6 +10,49 @@ gpu_on_pci() {
   return 1
 }
 
+# --- session 3: keeping a confidential GPU open ---
+# In CC mode the driver drops the session keys when the last client closes the
+# GPU, and then only a GPU reset brings it back. Until nvidia-persistenced holds
+# it in UVM persistence mode, a background process holds the device open. It
+# lives across steps.
+NVIDIA_DEV="${NVIDIA_DEV:-/dev/nvidia0}"
+HOLD_FILE="${GPU_HOLD_FILE:-/run/gpuwarden-lab/gpu-hold.pid}"
+
+uvm_persistence_on() { pgrep -a nvidia-persiste 2>/dev/null | grep -- '--uvm-persistence-mode' >/dev/null; }
+holder_pid() {
+  local p
+  p="$(cat "$HOLD_FILE" 2>/dev/null || true)"
+  [ -n "$p" ] && [ "$(cat "/proc/$p/comm" 2>/dev/null)" = sleep ] && printf '%s' "$p"
+}
+gpu_hold() {
+  [ "${LAB_CC:-0}" = 1 ] || return 0
+  if uvm_persistence_on || [ -n "$(holder_pid || true)" ]; then return 0; fi
+  # Make the device file without starting a client that would close again.
+  if [ ! -e "$NVIDIA_DEV" ] && [ -e /proc/driver/nvidia/version ] && have nvidia-modprobe; then nvidia-modprobe -c 0 || true; fi
+  [ -e "$NVIDIA_DEV" ] || return 0
+  mkdir -p "$(dirname "$HOLD_FILE")"
+  # A session of its own, so that a step's time limit does not take it along.
+  setsid bash -c 'exec 3<>"$1" || exit 1; echo "$$" >"$2"; exec sleep 21600' _ "$NVIDIA_DEV" "$HOLD_FILE" </dev/null >/dev/null 2>&1 &
+  sleep 1
+  if [ -n "$(holder_pid || true)" ]; then log "holding $NVIDIA_DEV open (pid $(holder_pid))"
+  else note "could not hold $NVIDIA_DEV open: the GPU may need a reset (NVIDIA's CC deployment guide)"; fi
+}
+gpu_release() {
+  local p
+  p="$(holder_pid || true)"
+  [ -z "$p" ] || kill "$p" 2>/dev/null || true
+  rm -f "$HOLD_FILE"
+}
+# At the end of a run. Letting go before persistence runs would cost the GPU its
+# session, so then the holder stays.
+gpu_release_at_end() {
+  [ "${LAB_CC:-0}" = 1 ] || return 0
+  if uvm_persistence_on; then gpu_release
+  elif [ -n "$(holder_pid || true)" ]; then
+    log "UVM persistence mode is not running, so pid $(holder_pid) keeps $NVIDIA_DEV open. Run --only persistence; killing it may cost a GPU reset"
+  fi
+}
+
 driver_works() { "$NVIDIA_SMI" -L 2>/dev/null | grep '^GPU ' >/dev/null; }
 gpu_query() { "$NVIDIA_SMI" --query-gpu="$1" --format=csv,noheader,nounits | head -n 1; }
 gpu_count() { "$NVIDIA_SMI" -L | grep -c '^GPU '; }
@@ -58,6 +101,7 @@ step_driver() {
   if grep -q '^nouveau ' /proc/modules; then modprobe -r nouveau || note "nouveau could not be unloaded"; fi
   modprobe nvidia || true
   modprobe nvidia-uvm || true
+  gpu_hold
   until_ok 60 driver_works \
     || cant "the driver is installed but nvidia-smi does not work. A reboot may be needed: the kit never reboots, do it only if your provider supports it, then run the script again"
   pass "installed driver $(gpu_query driver_version)"

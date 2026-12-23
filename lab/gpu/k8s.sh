@@ -401,37 +401,80 @@ mig_set() { # LAYOUT
   mig_state_is success
 }
 
+gpus_any() { [ "$(gpu_allocatable)" -ge 1 ]; }
+# Pods that hold a slice keep the layout from changing.
+mig_cleanup() {
+  local ns
+  for ns in tenant-a tenant-b; do kc -n "$ns" delete pod gpw-share --ignore-not-found --wait=true --timeout=60s || true; done
+  mig_set all-disabled || note "MIG is still on: nvidia-smi -mig 0"
+}
+mig_b1() { # OUT [ARGS...]
+  local out="$1"
+  shift
+  gw_verify "$out" b1 --image-cuda "$IMAGE_CUDA_PINNED" --cap-mib 2048 --timeout 5m "$@"
+}
+# b1_is OUT KIND: what a b1 report shows. control: the positive control leaked.
+# nomatch: inconclusive only because the reader never got the writer's slice.
+b1_is() {
+  python3 -I -c 'import json,sys
+p = json.load(open(sys.argv[1]))["probes"][0]
+if sys.argv[2] == "control":
+    ok = p["broken"]["outcome"] == "FOUND"
+else:
+    d = p["isolated"]["detail"]
+    ok = d.startswith("INCONCLUSIVE: the writer used GPU MIG-") and "in all" in d
+sys.exit(0 if ok else 1)' "$1" "$2"
+}
+
 step_mig() {
   [ -f "$LAB_HOME/mig-available" ] || cant "the mig-check step found that MIG cannot be turned on here"
-  [ "$(gpu_allocatable)" -ge 1 ] || cant "no allocatable nvidia.com/gpu"
-  local layout=all-1g.5gb
-  [ "$(gpu_query memory.total)" -lt 60000 ] || layout=all-1g.10gb
+  until_ok 240 gpus_any || cant "no allocatable nvidia.com/gpu"
+  local small=all-1g.5gb whole=all-7g.40gb ns seven
+  if [ "$(gpu_query memory.total)" -ge 60000 ]; then small=all-1g.10gb whole=all-7g.80gb; fi
   systemctl stop nvidia-dcgm 2>/dev/null || true
-  trap 'mig_set all-disabled || note "MIG is still on: nvidia-smi -mig 0"' EXIT
-  mig_set "$layout" || cant "MIG layout $layout was not applied (state $(node_label nvidia.com/mig.config.state)). The kit does not reboot"
+  trap mig_cleanup EXIT
+  mig_set "$small" || cant "MIG layout $small was not applied (state $(node_label nvidia.com/mig.config.state)). The kit does not reboot"
   "$NVIDIA_SMI" -L
-  until_ok 240 sh -c "kubectl --kubeconfig '$KUBE' get nodes -o json | grep -q '\"nvidia.com/gpu\": \"[2-9]'" \
-    || cant "the node does not advertise the slices"
+  until_ok 240 gpus_are 7 || cant "the node does not advertise seven slices"
   note "allocatable nvidia.com/gpu: $(gpu_allocatable), replicas label '$(node_label nvidia.com/gpu.replicas)'"
-  kc apply -f "$REPO_ROOT/lab/e2-tenants.yaml"
+  kc apply -f "$REPO_ROOT/lab/e2-tenants.yaml" || cant "could not create the tenants"
   # The sharing rules judge running pods: give each tenant a slice first.
-  local ns
   for ns in tenant-a tenant-b; do
-    ts_pod "$ns"
+    ts_pod "$ns" || cant "could not create the $ns pod"
     until_ok 240 kc wait --for=condition=Ready -n "$ns" pod/gpw-share --timeout=10s || cant "the $ns pod did not get a slice"
   done
   gw_scan "$STEP_DIR/scan.json"
-  for ns in tenant-a tenant-b; do kc -n "$ns" delete pod gpw-share --wait=true --timeout=90s; done
+  for ns in tenant-a tenant-b; do
+    kc -n "$ns" delete pod gpw-share --wait=true --timeout=90s || cant "could not delete the $ns pod"
+  done
   note "GPU sharing rules in the scan: $(python3 -I -c 'import json,sys
 print(" ".join(sorted({f["ruleId"] for f in json.load(open(sys.argv[1]))["findings"] if "GPW-035" <= f["ruleId"] <= "GPW-049"})) or "none")' "$STEP_DIR/scan.json")"
   # What the exporter serves for MIG instances, which TELEMETRY.md has not seen.
   kc -n "$GPU_NS" rollout status ds/nvidia-dcgm-exporter --timeout=120s || true
   kc get --raw "/api/v1/namespaces/$GPU_NS/services/nvidia-dcgm-exporter:9400/proxy/metrics" >"$STEP_DIR/dcgm-mig-metrics.txt" || note "could not read the exporter"
-  gw_verify "$STEP_DIR/b1-mig.json" b1 --image-cuda "$IMAGE_CUDA_PINNED" --cap-mib 2048 --reader-tries 7 --timeout 5m
+
+  # Seven slices: writer and reader meet on one only by luck, so both PASS and
+  # INCONCLUSIVE are right answers here.
+  mig_b1 "$STEP_DIR/b1-seven.json" --reader-tries 7
   case "$VRC" in
-    0) note "b1 on a MIG slice: PASS" ;;
+    0) seven=PASS ;;
     1) fail "b1 LEAK on MIG slices: keep every log" ;;
-    *) cant "MIG was applied and scanned, b1 could not tell (writer and reader need the same slice)" ;;
+    4) { b1_is "$STEP_DIR/b1-seven.json" control && b1_is "$STEP_DIR/b1-seven.json" nomatch; } \
+         || cant "b1 on seven slices was inconclusive for another reason than the slice, see output.log"
+       seven="INCONCLUSIVE, the reader never got the writer's slice" ;;
+    *) cant "b1 on seven slices: exit $VRC" ;;
   esac
-  pass "MIG $layout applied, scanned, b1 passed on one slice"
+  note "b1 with seven slices: $seven"
+
+  # One slice over the whole GPU: there is only one place to land, so it must PASS.
+  mig_set "$whole" || cant "MIG layout $whole was not applied (state $(node_label nvidia.com/mig.config.state))"
+  "$NVIDIA_SMI" -L
+  until_ok 240 gpus_are 1 || cant "the node does not advertise one slice"
+  mig_b1 "$STEP_DIR/b1-one.json"
+  case "$VRC" in
+    0) note "b1 with one slice: PASS" ;;
+    1) fail "b1 LEAK on a MIG slice: keep every log" ;;
+    *) fail "b1 with a single slice did not PASS (exit $VRC): see b1-one.json, the MIG device may not be reported as expected" ;;
+  esac
+  pass "MIG $small scanned, b1 with seven slices: $seven; b1 on $whole: PASS"
 }

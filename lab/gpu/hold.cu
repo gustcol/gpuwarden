@@ -26,7 +26,9 @@ int main(int argc, char **argv) {
     wrote += chunk;
   }
   cudaDeviceSynchronize();
-  printf("HOLDING bytes=%zu\n", wrote);
+  size_t free_b = 0, total_b = 0;
+  cudaMemGetInfo(&free_b, &total_b);
+  printf("HOLDING bytes=%zu total=%zu\n", wrote, total_b);
   fflush(stdout);
   sleep((unsigned)atoi(argv[2]));
   return 0;

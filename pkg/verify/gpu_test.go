@@ -422,3 +422,16 @@ func TestB1RunScriptReportsTheMIGDevice(t *testing.T) {
 		t.Errorf("got %v from %q", got, out)
 	}
 }
+
+// The device id comes from the pod's output and must not reach a terminal raw.
+func TestB1ProgressLineEscapesThePodsValues(t *testing.T) {
+	f := newFake()
+	f.nodesJSON = oneGPUNode
+	f.logs = readerLogs([]string{"\x1b[2Jbb", "aa"})
+	var log strings.Builder
+	e := f.env(t, func(o *Options) { o.Log = &log })
+	e.RunProbe(context.Background(), mustProbe("b1"))
+	if out := log.String(); strings.Contains(out, "\x1b") || !strings.Contains(out, `\x1b[2Jbb`) {
+		t.Errorf("progress line not escaped: %q", out)
+	}
+}
