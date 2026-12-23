@@ -86,7 +86,12 @@ the rule and can also change it.
 1. In a pull request, move what is under "Unreleased" into a section headed
    `## 0.1.0 - YYYY-MM-DD`, above the older versions, and leave "Unreleased"
    empty on top. Check that its list of what is tested still
-   matches the README. Merge it.
+   matches the README. In the same pull request, point the image in
+   `deploy/agent/03-daemonset.yaml` and `deploy/agent/optional/hostpid.yaml` at
+   the new tag, set the version in `charts/gpuwarden/Chart.yaml`, the README and
+   the website, and move the development version in `Makefile`,
+   `cmd/gpuwarden/main.go` and `Dockerfile` to the next one. Merge it, and tag
+   soon after, because until then the manifests name an image that isn't there.
 2. Update your copy and try the build. This signs and publishes nothing:
 
    ```bash
@@ -136,13 +141,6 @@ that adds the file as `plugins/gpuwarden.yaml`. Read the
 [developer guide](https://krew.sigs.k8s.io/docs/developer-guide/) again before
 you do, since the rules can change. The krew maintainers decide whether to
 accept a plugin. For later releases, send the new file the same way.
-
-### After the release
-
-In a pull request, point the image in `deploy/agent/03-daemonset.yaml` and
-`deploy/agent/optional/hostpid.yaml` at the new tag, and move
-the development version in `Makefile`, `cmd/gpuwarden/main.go` and
-`Dockerfile` to the next one.
 
 ## Immutable releases
 
@@ -200,8 +198,7 @@ cd ..
 ```
 
 The last command checks that the signing run was for the commit the tag points
-to. These commands have not been tried against a real release yet; there is
-none.
+to.
 
 For the image:
 

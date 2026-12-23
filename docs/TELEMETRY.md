@@ -365,7 +365,7 @@ for use in tests.
 
 There is one image for the whole tool. The release workflow pushes
 `ghcr.io/<owner>/gpuwarden:<tag>`, and the manifests name
-`ghcr.io/gustcol/gpuwarden:v0.1.0`. Its entrypoint is `gpuwarden`, so the
+`ghcr.io/gustcol/gpuwarden:v0.2.0`. Its entrypoint is `gpuwarden`, so the
 DaemonSet's `args: [agent, ...]` runs `gpuwarden agent`. To use your own, build
 and push the image (see `Dockerfile`) and put its name in the `image:` line of
 `deploy/agent/03-daemonset.yaml` (and `optional/hostpid.yaml`), or let the lab

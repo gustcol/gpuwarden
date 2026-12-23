@@ -108,7 +108,7 @@ and the exit code says the scan is incomplete.
 
 ## What has been tested so far
 
-This is early software, version 0.1.0. The [changelog](CHANGELOG.md) has the full
+This is early software, version 0.2.0. The [changelog](CHANGELOG.md) has the full
 list of what is in it.
 
 | Part | Tested on | Still open |

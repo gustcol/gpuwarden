@@ -53,7 +53,7 @@ spec:
           # so `args: [agent, ...]` below runs `gpuwarden agent`. Build your own
           # with the Dockerfile, push it to your registry and replace this with
           # name@sha256:<digest>. lab/nebius/run-tests.sh does that with AGENT_IMAGE.
-          image: ghcr.io/gustcol/gpuwarden:v0.1.0
+          image: ghcr.io/gustcol/gpuwarden:v0.2.0
           imagePullPolicy: IfNotPresent
           args:
             - agent
