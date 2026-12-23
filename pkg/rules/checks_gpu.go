@@ -464,7 +464,7 @@ func checkGPUSharing(strategy, name string) checkFunc {
 			return nil
 		}
 		tenants := gpuTenantNamespaces(all, sc)
-		if len(tenants) < 2 {
+		if sc.tenantCount(tenants) < 2 {
 			return nil
 		}
 		var entries []sharingEntry
@@ -500,7 +500,7 @@ func checkSharedGPUNotRenamed(res model.Resource, all []model.Resource, sc *scop
 		return nil
 	}
 	tenants := gpuTenantNamespaces(all, sc)
-	if len(tenants) < 2 {
+	if sc.tenantCount(tenants) < 2 {
 		return nil
 	}
 	var entries []sharingEntry
@@ -572,10 +572,10 @@ func checkSharedGPUNode(res model.Resource, all []model.Resource, sc *scope) []s
 		}
 		set[p.Namespace()] = true
 	}
-	if len(set) < 2 {
+	tenants := sortedKeys(set)
+	if sc.tenantCount(tenants) < 2 {
 		return nil
 	}
-	tenants := sortedKeys(set)
 	note := "nothing on the node keeps tenants apart"
 	if dedicatingTaint(res) {
 		note = "the node has a dedicating taint, but pods of several tenants run on it anyway"
