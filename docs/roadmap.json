@@ -211,20 +211,58 @@
         {
           "id": "rule-storage",
           "title": "Shared storage between tenants",
-          "summary": "WEKA, VAST Data, Lustre, IBM Storage Scale, BeeGFS and CephFS separate tenants in different ways. First find out which weak settings can be read without secrets or write access.",
-          "status": "next",
+          "summary": "WEKA, VAST Data, Lustre, IBM Storage Scale, BeeGFS and CephFS often reach a node with one login for all its tenants. The first rules find volumes of two tenants on the same directory and risky driver settings. Not yet tried on a real storage system.",
+          "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "The first storage system has rules that fire on a shared setup and stay quiet on a separated one."
         },
         {
+          "id": "rule-storage-exports",
+          "title": "NFS exports and Lustre settings",
+          "summary": "Read saved NFS export lists and the settings of Lustre file systems on AWS, to see which machines may reach a directory and with which rights.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The rules match what an administrator sees on a test server."
+        },
+        {
+          "id": "storage-vendor",
+          "title": "WEKA and VAST from the inside",
+          "summary": "Read tenants, views and access rules from the storage system itself with read-only requests. No free edition was found to test with.",
+          "status": "blocked",
+          "scenarios": [],
+          "needs": [
+            "A site with WEKA or VAST that is willing to test"
+          ],
+          "done_when": "A read-only run on a real system matches what its administrator sees."
+        },
+        {
           "id": "rule-slurm-k8s",
           "title": "Slurm on Kubernetes",
-          "summary": "Slinky, SUNK and Soperator run Slurm inside Kubernetes. Some gaps only show when both are read together, such as a job that reaches the Kubernetes API.",
-          "status": "next",
+          "summary": "Slinky, SUNK and Soperator run Slurm inside Kubernetes. Work starts with Slinky, which is open source: no false findings on its own pods, and Slurm settings read from the cluster.",
+          "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "The scan has run on a Slinky install and its findings match what an administrator sees."
+        },
+        {
+          "id": "rule-slurm-keys",
+          "title": "Slurm keys and ports in Kubernetes",
+          "summary": "Who can read the keys that Slurm keeps in the cluster, open a shell in its pods, or reach its control ports from another namespace.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The rules find an open setup on a Slinky test cluster and stay quiet on a closed one."
+        },
+        {
+          "id": "rule-two-schedulers",
+          "title": "One GPU, two schedulers",
+          "summary": "Slurm and Kubernetes can both hand out the GPUs of one node without knowing of each other. Report nodes where that is possible.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "A node open to both schedulers is reported, and a node kept for one of them is not."
         }
       ]
     },
@@ -281,6 +319,15 @@
             "Owner approval"
           ],
           "done_when": "The probe gives a clear result on a shared GPU that no other workload uses, with its control leaking."
+        },
+        {
+          "id": "probe-reject",
+          "title": "Metrics probe where the network refuses",
+          "summary": "Some network plugins refuse a blocked connection instead of dropping it. The metrics probe then cannot tell a policy from a closed port and gives no verdict.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The probe passes on such a cluster when a policy protects the exporter, and still never passes on a closed port alone."
         }
       ]
     },
@@ -760,7 +807,7 @@
         {
           "id": "int-prometheus",
           "title": "Prometheus metrics and alerts",
-          "summary": "Export scan results and anomaly findings as metrics, with example alerts. On OpenShift this uses monitoring for user projects. An alert fired and cleared on an OKD lab. A dashboard is still to come.",
+          "summary": "Export scan results and anomaly findings as metrics, with example alerts. On OpenShift this uses monitoring for user projects. An alert fired and cleared on an OKD lab. A Grafana dashboard is built and in review.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -837,7 +884,7 @@
         {
           "id": "int-policy-report",
           "title": "PolicyReport output",
-          "summary": "Some viewers still read the older PolicyReport objects, not OpenReports. The same findings will be written in both formats.",
+          "summary": "Some viewers still read the older PolicyReport objects, not OpenReports. The same findings can be written in both formats. The code is in review and its results showed up in Policy Reporter.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -846,7 +893,7 @@
         {
           "id": "int-policy-pack",
           "title": "Policies for admission",
-          "summary": "A few checks that need only one object, for Kubernetes admission policies, Kyverno and the OpenShift Compliance Operator. They warn by default.",
+          "summary": "A few checks that need only one object, for Kubernetes admission policies, Kyverno and the OpenShift Compliance Operator. They warn by default. The code is in review. It has not run on OpenShift yet.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -862,6 +909,18 @@
           "done_when": "Each result names its control and what it does not show, and a skipped rule is listed as not judged."
         },
         {
+          "id": "int-ai-conformance",
+          "title": "Kubernetes AI Conformance",
+          "summary": "That program asks for safe GPU sharing but has no isolation test for it yet. The idea is to offer one, based on the memory probe.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [
+            "Owner approval",
+            "A shared GPU to test on"
+          ],
+          "done_when": "A proposal with a working test has been discussed with the maintainers."
+        },
+        {
           "id": "int-sarif",
           "title": "Findings in pull requests",
           "summary": "Write SARIF, so a manifest that breaks isolation is flagged in code review before it reaches the cluster.",
@@ -873,7 +932,7 @@
         {
           "id": "int-helm",
           "title": "Helm chart",
-          "summary": "Install the scheduled scan, its Prometheus exporter and, as an option, the node agent with one command. The chart grants no write access, which a test checks. It was installed on OKD 4.20; plain Kubernetes is still to come.",
+          "summary": "Install the scheduled scan, its Prometheus exporter and, as an option, the node agent with one command. The chart grants no write access, which a test checks. It was installed on OKD 4.20. Fixes from a run on plain Kubernetes are in review.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -1052,12 +1111,10 @@
         {
           "id": "release",
           "title": "First public release",
-          "summary": "Signed archives, a container image, a software bill of materials and a kubectl plugin. Nothing has been published yet.",
-          "status": "active",
+          "summary": "Version 0.1.0 is out: signed archives for Linux and macOS, a signed container image, a software bill of materials and release notes. The files of a release cannot be changed afterward.",
+          "status": "done",
           "scenarios": [],
-          "needs": [
-            "Owner approval"
-          ],
+          "needs": [],
           "done_when": "A tagged release with signed checksums is available to download."
         }
       ]
