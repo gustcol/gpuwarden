@@ -6,8 +6,9 @@
 #   * || check_gpuwarden_node --fail-on critical    # NHC fails the node
 #
 # NHC marks a node offline when a check fails, unless MARK_OFFLINE=0. Run the
-# first line for a while before you use the second. Think twice about
-# --fail-on unknown: a tenant can make a result UNKNOWN on purpose.
+# first line for a while before you use the second. Don't use --fail-on warning
+# or unknown: a tenant can cause both on purpose, for example by listening on
+# port 9400.
 
 function gpuwarden_started() { # start time of a process that still runs
     local stat fields

@@ -666,6 +666,10 @@ from `slurm.conf.example`. The scripts write to syslog with the tag
 `gpuwarden-node-check` and always exit 0. They wait at most 10 seconds for the
 check, so a check stuck in the kernel doesn't hold up a job.
 
+If you write your own Prolog or Epilog, make it exit 0 too. A non-zero exit
+drains the node, and a tenant can cause one: any user's program that listens on
+port 9400 on every address makes the result WARNING.
+
 ### NHC
 
 Copy `gpuwarden.nhc` to the NHC scripts folder and add one line to `nhc.conf`:
@@ -677,8 +681,9 @@ Copy `gpuwarden.nhc` to the NHC scripts folder and add one line to `nhc.conf`:
 This only logs. Once the output is quiet on your nodes,
 `* || check_gpuwarden_node --fail-on critical` lets NHC act on it. A setting
 that is wrong on every node, such as missing device fencing, would then take
-every node offline. Don't use `--fail-on unknown` here: a tenant can cause
-UNKNOWN on purpose.
+every node offline. Don't use `--fail-on warning` or `--fail-on unknown` here.
+A tenant can cause both on purpose, for example by listening on port 9400, and
+would take the node offline for everybody.
 
 ### Node Problem Detector
 
@@ -707,41 +712,99 @@ uses GCM's check runtime, so the arguments, config file, logs, sinks, telemetry
 record and exit codes are those of GCM's own checks. Meta has not reviewed or
 endorsed it.
 
-GCM keeps its checks in a fixed list and loads none from outside. So the file
-imports your installed GCM, adds one command to the `health_checks` group and
-runs that group. Nothing in GCM changes, and GCM's own commands still work
-through it. The `health_checks` program itself doesn't get the new command.
+#### What it needs
 
-Copy the file to the node, owned by root, and run it as root with the Python
-that GCM is installed in:
+GCM from source. Only commit `c8c4588` was tried. The released package on PyPI,
+`gpucm` 0.0.2, is too old: it has no `gcm.health_checks.check_utils.runtime`,
+and the check answers UNKNOWN and says so. Install it in its own Python
+environment, here `/opt/gcm`:
 
 ```bash
-python3 gpuwarden_check.py check-gpuwarden CLUSTER nagios
-python3 gpuwarden_check.py check-gpuwarden CLUSTER app --sink file -o file_path=/var/log/gpuwarden.jsonl
+git clone https://github.com/facebookresearch/gcm.git && cd gcm
+git checkout c8c45884bc7b7d4ad120bd6ce42a1c3f07e6b261
+python3 -m venv /opt/gcm
+/opt/gcm/bin/pip install -r requirements.txt
+/opt/gcm/bin/pip install --no-deps .
 ```
 
-It runs `/usr/local/bin/gpuwarden`, or the program you name with `--gpuwarden`.
-It passes on `--root`, `--slurm-conf-dir`, `--min-uid`, `--allow-uid`, `--skip`,
-`--conf-compute-file` and `--expect-confidential` from
-[node-check](GUIDE.md#node-check). In an `epilog` it passes `SLURM_JOB_ID` as
-`--ending-job`. In GCM's config file the table is
-`[health_checks.check-gpuwarden]`.
+Use both `pip` commands. A plain `pip install .` takes a newer OpenTelemetry
+that GCM does not import.
+
+GCM's Debian package can't run the check. Its `health_checks` program has its
+own Python built in and starts only GCM's command group
+([`pyoxidizer.bzl`](https://github.com/facebookresearch/gcm/blob/c8c45884bc7b7d4ad120bd6ce42a1c3f07e6b261/pyoxidizer.bzl)).
+We read that in the packaging source and did not build the package. Install
+from source next to it.
+
+#### Run it
+
+GCM keeps its checks in a fixed list and loads none from outside. So the file
+imports your installed GCM, adds one command to the `health_checks` group and
+runs that group. Nothing in GCM changes, and GCM's own commands are still there
+through it. The `health_checks` program itself doesn't get the new command.
+
+Copy the file into a folder that only root can write to, keep the file owned by
+root, and run it as root with `python3 -I`. Without `-I`, Python imports modules
+from the script's folder and from `PYTHONPATH`.
+
+```bash
+sudo /opt/gcm/bin/python3 -I /usr/local/lib/gpuwarden/gpuwarden_check.py \
+  check-gpuwarden CLUSTER nagios --log-folder /var/log/gpuwarden-gcm
+sudo /opt/gcm/bin/python3 -I /usr/local/lib/gpuwarden/gpuwarden_check.py \
+  check-gpuwarden CLUSTER app --log-folder /var/log/gpuwarden-gcm \
+  --sink file -o file_path=/var/log/gpuwarden-gcm/results.jsonl
+```
+
+Always give an absolute `--log-folder` that only root can write to. GCM's
+default, `healthchecks`, is relative to the current folder, and its log file
+follows a symlink that someone else put there.
+
+It runs `/usr/local/bin/gpuwarden`, or the program you name with `--gpuwarden`,
+which has to be an absolute path. It passes on `--root`, `--slurm-conf-dir`,
+`--min-uid`, `--allow-uid`, `--skip`, `--conf-compute-file` and
+`--expect-confidential` from [node-check](GUIDE.md#node-check). In an `epilog`
+it passes `SLURM_JOB_ID` as `--ending-job`.
+
+There are two time limits. `--node-timeout` is node-check's own `--timeout`: 2s
+unless set, at most 30s, and checks still running then are UNKNOWN. GCM's
+`--timeout`, in whole seconds, is when the check stops waiting for the program
+(300 unless set).
+
+Settings can go in GCM's config file, `/etc/fb-healthchecks/config.toml` or the
+one named with `--config`. The table name has a hyphen and the keys have
+underscores:
+
+```toml
+[health_checks.check-gpuwarden]
+log_folder = "/var/log/gpuwarden-gcm"
+gpuwarden = "/usr/local/bin/gpuwarden"
+expect_confidential = true   # only on nodes that should have SEV-SNP or TDX
+node_timeout = "10s"
+```
+
+GCM drops a key it doesn't know without a word, so this check answers UNKNOWN
+for one in its table, for a table written `check_gpuwarden`, and for a
+`--config` file that is not there. A default config file that is missing is
+fine.
 
 | Result | Exit code | When |
 |---|---|---|
 | OK | 0 | node-check says OK and at least one check ran |
 | WARNING | 1 | node-check says WARNING |
 | CRITICAL | 2 | node-check says CRITICAL |
-| UNKNOWN | 3 | node-check says UNKNOWN, or there is no report to trust: no binary, a timeout, a crash, output that is cut or unreadable, an exit code that doesn't match the report, no check that ran, a usage error, GCM missing |
+| UNKNOWN | 3 | node-check says UNKNOWN, or there is no report to trust: no binary, a timeout, a crash, output that is cut or unreadable, an exit code that doesn't match the report, no check that ran, a usage error, a setting that would be ignored, no usable GCM |
 
 As with GCM's other checks, `nagios` prints the state and the name only. `app`
-and `--verbose-out` add the message.
+and `--verbose-out` add the message. Characters outside ASCII are escaped.
 
 Know this before you wire it up:
 
-- In a Slurm Prolog or Epilog any non-zero exit drains the node, and GCM has no
-  switch to report without failing. Add `|| true`, or use the
-  [hook scripts](#slurm) above, until the output is quiet on your nodes.
+- In a Slurm Prolog or Epilog, always add `|| true`, or use the
+  [hook scripts](#slurm) above instead. Keep it that way. Any non-zero exit
+  drains the node, GCM has no switch to report without failing, and a tenant
+  can cause one: any user's program that listens on port 9400 on every address
+  makes the result WARNING, and a tenant can make it UNKNOWN too. With
+  `|| true` the result still reaches the log and the sink, so alert from there.
 - There is no GCM kill switch for it. Those are generated inside GCM.
 - GCM's `--detach` is ignored here, also from the config file. In GCM it
   returns 0 before the check has run.
@@ -752,12 +815,11 @@ Know this before you wire it up:
   Problem Detector or in a second one, with a different metrics port.
 
 What was run: GCM at commit `c8c4588`, installed from its source with its locked
-`requirements.txt` (a plain `pip install` of the source takes a newer
-OpenTelemetry that GCM does not import), on Python 3.12 in a container without a
-network. The real `gpuwarden` binary judged made-up `/proc` and `/dev` trees and
-gave OK, WARNING, CRITICAL and UNKNOWN through GCM's `file` sink. It has not run
-on a GPU node, in a real Slurm Prolog or Epilog, under Nagios or with another
-sink. `tools/gcm-test.sh` repeats the tests.
+`requirements.txt`, on Python 3.12 in a container without a network. The real
+`gpuwarden` binary judged made-up `/proc` and `/dev` trees and gave OK, WARNING,
+CRITICAL and UNKNOWN through GCM's `file` sink. It has not run on a GPU node, in
+a real Slurm Prolog or Epilog, under Nagios or with a network sink.
+`tools/gcm-test.sh` repeats the tests.
 
 ### Reading GCM's data
 

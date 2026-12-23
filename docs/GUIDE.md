@@ -2150,9 +2150,10 @@ mean that the thing is not there: a kernel without System V IPC has no
 warning level. `--fail-on` picks what counts as a problem there: `critical`
 (default), `warning`, `unknown` or `never`.
 
-Don't use `--fail-on unknown` where a failure drains or cordons the node. A
-tenant can make a result UNKNOWN on purpose, for example with very many
-processes, and would take the node out for everybody.
+Don't use `--fail-on unknown` or `--fail-on warning` where a failure drains or
+cordons the node. A tenant can make a result UNKNOWN on purpose, for example
+with very many processes, or WARNING, by listening on port 9400, and would take
+the node out for everybody.
 
 | Format | 0 | 1 | 3 |
 |---|---|---|---|
