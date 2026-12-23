@@ -264,6 +264,7 @@ func TestOpenServerEdges(t *testing.T) {
 		{"gRPC on loopback with a key", server(vllm, withArgs("--host, 127.0.0.1, --api-key, k, --grpc-port, '50051'"), ""), "quiet", "", ""},
 		{"SageMaker off", server(tritonImage, command("tritonserver, --allow-http=0, --allow-grpc=0, --allow-sagemaker=false"), ""), "quiet", "", ""},
 		{"Triton off with more arguments", server(tritonImage, shell("tritonserver --allow-http=0 --allow-grpc=0 $EXTRA_ARGS"), ""), "noted", "variable", ""},
+		{"Calico rule that only logs", server(vllm, "", "") + "apiVersion: projectcalico.org/v3\nkind: NetworkPolicy\nmetadata: {name: q, namespace: tenant-a}\nspec: {ingress: [{action: Log}]}\n---\n", "fires", "Unconfirmed", ""},
 		{"a port out of range", server(vllm, withArgs("--port, '65536'"), ""), "fires", "a port that is not read", ""},
 	}, rules.Options{FromCluster: true})
 }
