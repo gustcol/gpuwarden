@@ -1,0 +1,192 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/correlate"
+	"github.com/gustcol/gpuwarden/pkg/netobserv"
+)
+
+const flowsUsage = `usage: gpuwarden flows --from netobserv --in <export.jsonl>... --out <flows.jsonl>
+                       [--cluster-cidr list]... [--external-cidr list]... [--sampling n]
+                       [--node-traffic report|ignore|include] [--skew 30s] [--max-records n] [--allow-skipped]
+
+Converts flow logs of the Network Observability operator (NetObserv) into the
+flow records gpuwarden correlate reads (docs/flows-schema.md). It reads the
+files it is given and contacts nothing. It has not run on a live export.
+
+  --in            JSON lines: messages of the Kafka exporter, or the output of
+                  logcli query --output=jsonl (keep the labels). May be repeated.
+                  The OpenTelemetry and IPFIX exporters are not supported.
+  --out           where to write the flow records, or - for stdout
+  --cluster-cidr  address ranges inside the cluster (pods, services, nodes, load balancers)
+  --external-cidr address ranges outside it. The narrower range wins. 0.0.0.0/0,::/0 says
+                  that everything outside --cluster-cidr is external. Without a range that
+                  holds it, an address with no Kubernetes object is not judged.
+  --sampling      what the collector sampled, for records without a Sampling field: 1 means
+                  every packet. Without it such records are written as "not known".
+  --node-traffic  traffic between a node address and something that is not a pod. It can be a
+                  host network pod, or a second copy of pod traffic after source NAT.
+                  report (default) leaves it out and counts it as not judged, ignore leaves it
+                  out as out of scope, include writes it as traffic of the node.
+  --skew          clock difference allowed between two nodes that saw the same packets
+
+Byte counts are never scaled up. A summary goes to stderr.
+
+Exit codes:
+  0  every record was converted or held nothing to judge, and none is sampled
+  2  usage error, or an input or the output could not be read or written
+  3  incomplete: records could not be judged, or are sampled or do not say whether they
+     are (--allow-skipped accepts that), or nothing was written (never accepted)`
+
+// prefixFlag collects address ranges, comma separated and repeatable.
+type prefixFlag []netip.Prefix
+
+func (p *prefixFlag) String() string { return fmt.Sprint([]netip.Prefix(*p)) }
+
+func (p *prefixFlag) Set(v string) error {
+	for _, s := range splitList(v) {
+		x, err := netip.ParsePrefix(s)
+		if err != nil {
+			return errors.New("not an address range such as 10.0.0.0/8")
+		}
+		*p = append(*p, x.Masked())
+	}
+	return nil
+}
+
+func runFlows(args []string) int {
+	fs := flag.NewFlagSet("flows", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	from := fs.String("from", "", "")
+	var in multiFlag
+	fs.Var(&in, "in", "")
+	out := fs.String("out", "", "")
+	var cluster, external prefixFlag
+	fs.Var(&cluster, "cluster-cidr", "")
+	fs.Var(&external, "external-cidr", "")
+	sampling := fs.Int64("sampling", 0, "")
+	nodeTraffic := fs.String("node-traffic", netobserv.NodeReport, "")
+	skew := fs.Duration("skew", 30*time.Second, "")
+	maxRecords := fs.Int("max-records", netobserv.DefaultMaxRecords, "")
+	allowSkipped := fs.Bool("allow-skipped", false, "")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Println(flowsUsage)
+			return 0
+		}
+		fmt.Fprintln(os.Stderr, "error:", safeText(err.Error()))
+		fmt.Fprintln(os.Stderr, flowsUsage)
+		return 2
+	}
+	node := *nodeTraffic
+	if fs.NArg() > 0 || *from != "netobserv" || len(in) == 0 || *out == "" ||
+		(node != netobserv.NodeReport && node != netobserv.NodeIgnore && node != netobserv.NodeInclude) ||
+		*sampling < 0 || *sampling > 1<<30 || *skew < 0 || *skew > time.Hour ||
+		*maxRecords < 1 || *maxRecords > 20_000_000 { // correlate reads no more
+		fmt.Fprintln(os.Stderr, flowsUsage)
+		return 2
+	}
+
+	fail := func(path string, err error) int {
+		fmt.Fprintf(os.Stderr, "error: %s: %s\n", safeText(path), safeText(err.Error()))
+		return 2
+	}
+	c := netobserv.New(netobserv.Options{ClusterCIDRs: cluster, ExternalCIDRs: external, Sampling: *sampling,
+		NodeTraffic: node, Slack: *skew, MaxRecords: *maxRecords})
+	for _, p := range in {
+		if sameFile(p, *out) {
+			return fail(p, errors.New("--out must not be an input"))
+		}
+		if err := readNetObserv(c, p); err != nil {
+			return fail(p, err)
+		}
+	}
+	flows, st := c.Finish()
+	if err := writeFlows(*out, flows); err != nil {
+		return fail(*out, err)
+	}
+	printFlowStats(os.Stderr, st)
+	switch {
+	case st.Written == 0:
+		fmt.Fprintln(os.Stderr, "error: no flow record was written, so there is no network layer; exit 3 (incomplete)")
+		return 3
+	case st.Incomplete() && !*allowSkipped:
+		fmt.Fprintln(os.Stderr, "error: the output is not the whole traffic, so a clean correlate result proves nothing for the rest; exit 3 (use --allow-skipped to accept that)")
+		return 3
+	}
+	return 0
+}
+
+func readNetObserv(c *netobserv.Converter, path string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return c.Read(f)
+}
+
+func sameFile(a, b string) bool {
+	x, errx := os.Stat(a)
+	y, erry := os.Stat(b)
+	return errx == nil && erry == nil && os.SameFile(x, y)
+}
+
+// writeFlows writes to a temporary file first, so that a run that fails
+// leaves no half written flow file.
+func writeFlows(path string, flows []correlate.Flow) error {
+	if path == "-" {
+		return netobserv.Write(os.Stdout, flows)
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".flows-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name()) // gone already after a successful rename
+	err = netobserv.Write(f, flows)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+func printFlowStats(w io.Writer, st netobserv.Stats) {
+	fmt.Fprintf(w, "gpuwarden flows: read %d, written %d, merged %d\n", st.Read, st.Written, st.Merged)
+	group := func(title string, m map[string]int) {
+		if len(m) == 0 {
+			return
+		}
+		reasons := make([]string, 0, len(m))
+		for r := range m {
+			reasons = append(reasons, r)
+		}
+		sort.Strings(reasons)
+		fmt.Fprintln(w, title)
+		for _, r := range reasons {
+			fmt.Fprintf(w, "  %8d  %s\n", m[r], r)
+		}
+	}
+	group("skipped, not judged:", st.NotJudged)
+	group("skipped, ignored (nothing to judge):", st.Ignored)
+	if st.Sampled > 0 {
+		fmt.Fprintf(w, "warning: %d written record(s) are sampled: their byte counts are lower bounds, and flows may be missing altogether\n", st.Sampled)
+	}
+	if st.UnknownSampling > 0 {
+		fmt.Fprintf(w, "warning: %d written record(s) do not say whether they were sampled (see --sampling)\n", st.UnknownSampling)
+	}
+}

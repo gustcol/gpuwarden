@@ -37,7 +37,7 @@ nothing. At least one input is required. Every input flag may be repeated.
   --telemetry  agent telemetry (JSON lines of gpuwarden agent): pod inventory (scheduler
                layer), gpu_usage (gpu layer), gpu_process (host layer)
   --sacct      saved output of: sacct -a -X -P -o ` + correlate.SacctFormat + `
-  --flows      flow records, JSON lines (docs/flows-schema.md). GPUWarden has no collector for them yet.
+  --flows      flow records, JSON lines (docs/flows-schema.md). gpuwarden flows converts NetObserv exports.
   --scontrol-jobs saved output of: scontrol -d show job --json (Slurm 24.11 or later; the
                text form is refused). With --sacct, XLR-001 then judges GPU use per job on Slurm.
   --scontrol-pids saved output of scontrol listpids on one node, as node=file. It names the job

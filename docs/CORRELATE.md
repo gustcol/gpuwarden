@@ -2,7 +2,8 @@
 
 This is a first version. It has only run on synthetic recordings. No rule and
 no threshold in it was checked against a real cluster, and there is no
-collector for network flows yet. Read the numbers below as a test that the
+collector for network flows. `gpuwarden flows` converts NetObserv exports,
+and it has not run on a live one. Read the numbers below as a test that the
 code does what the rules say. They are not evidence that it detects a real
 attack.
 
@@ -20,11 +21,19 @@ no language model and no response action in it.
 | host | `--telemetry`: `gpu_process` records (`/proc`, needs `--host-pid`) | which process held an NVIDIA device, in which pod or on the host |
 | network | `--flows`: flow records, [flows-schema.md](flows-schema.md) | who exchanged how many bytes with whom |
 
-Every input is optional, but at least one is required. The network layer has
-no collector in GPUWarden. You have to produce the flow file yourself, for
-example from a CNI flow log or from switch flow export, in the small JSON
-lines format of [flows-schema.md](flows-schema.md). That conversion was not
-tried on real flow data.
+Every input is optional, but at least one is required. GPUWarden collects no
+flow records itself. For the Network Observability operator,
+`gpuwarden flows --from netobserv` converts an export
+([NetObserv input](flows-schema.md#netobserv-input)). For other sources you
+have to write the small JSON lines format of
+[flows-schema.md](flows-schema.md) yourself. Neither path was tried on real
+flow data.
+
+Flow records that are sampled, do not say whether they are, or come from a
+partial conversion make every rule that reads the network layer (XLR-002 to
+XLR-005) degraded. The rules run as usual: sampled byte counts are lower
+bounds, so XLR-003 can miss a transfer, and XLR-005 can take a silence without
+sampled traffic for an outage.
 
 ```
 sacct -a -X -P -S 2026-03-02T06:00:00 -E 2026-03-02T18:00:00 \

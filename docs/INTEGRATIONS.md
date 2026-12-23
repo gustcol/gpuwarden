@@ -1,8 +1,8 @@
 # Integrations
 
 This is mostly a plan. The agent's own `/metrics` endpoint, its DCGM exporter
-input, the UFM collector below and the
-[Prometheus output](#prometheus-output) are built. The rest is not. The
+input, the UFM collector below, the [Prometheus output](#prometheus-output) and
+the NetObserv converter are built. The rest is not. The
 [roadmap](https://www.gpuwarden.com/roadmap) shows the status of each item.
 
 ## Why connect to other tools
@@ -16,7 +16,7 @@ which GPU, and whether the records of different layers agree.
 | Source | Kubernetes | OpenShift | Slurm | What it adds | Limits |
 |---|---|---|---|---|---|
 | [NVIDIA DCGM exporter](https://github.com/NVIDIA/dcgm-exporter) | yes | yes | yes | GPU use and memory | Already read by the agent, tried on one host |
-| [NetObserv](https://github.com/netobserv/network-observability-operator) | yes | yes | no | Bytes, addresses, pod names and DNS names per flow | Needs an exporter: Kafka, OpenTelemetry or IPFIX |
+| [NetObserv](https://github.com/netobserv/network-observability-operator) | yes | yes | no | Bytes, addresses, pod names and DNS names per flow | Converter for Kafka and Loki JSON, not tried on a live export. Samples packets by default. DNS names are not kept |
 | [Cilium Hubble](https://docs.cilium.io/en/stable/observability/hubble/configuration/export/) | with Cilium | with Cilium | no | Which pods talk to each other | Flow records have no byte count |
 | [Tetragon](https://github.com/cilium/tetragon) | yes | to confirm | on Linux hosts | Process starts and exits | Command lines may hold secrets, so we drop them |
 | Slurm accounting (`sacct`) | no | no | yes | Who held which node, and when | Does not say which GPU index a job got |
@@ -45,8 +45,9 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
 
 ## Order of work
 
-1. **NetObserv input.** The data theft and tenant contact rules exist and have
-   no live source of byte counts. One reader would cover Kubernetes and OpenShift.
+1. **NetObserv input.** `gpuwarden flows --from netobserv` converts exports
+   ([details](flows-schema.md#netobserv-input)). Next is a run against a live
+   FlowCollector on Kubernetes and on OpenShift.
 2. **Prometheus output.** Built, see below. Not yet run on a cluster.
 3. **Helm chart.** Trying the agent on a cluster should take one command.
 4. **Slurm sources and SARIF.** Both can be tested without a GPU.

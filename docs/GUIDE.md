@@ -40,6 +40,11 @@ rule details and known limits.
   (`--scontrol-jobs`) lets XLR-001 tell which job was given which GPU. That
   has not run against a live Slurm cluster either. See
   [docs/CORRELATE.md](CORRELATE.md).
+- `gpuwarden flows --from netobserv` converts flow logs of the Network
+  Observability operator (Kafka or Loki JSON) for `correlate --flows`. Offline
+  and read only. It has not run on a live NetObserv export. Sampled data is
+  marked as such and never scaled. See
+  [NetObserv input](flows-schema.md#netobserv-input).
 - `lab/` holds the manifests and the first probe script for the test bench.
 
 ## Quick start
@@ -76,7 +81,9 @@ files, but an empty input or namespace is always 3. Rules skipped only because t
 informational and do not change the exit code. `gpuwarden anomaly` uses 3 when
 the telemetry file holds no records. `gpuwarden correlate` uses 3 when an input
 could not be read in full, or a rule was not evaluated or ran degraded
-(`--allow-skipped` accepts that, unless no rule ran at all). With `--dir`, symlinks to files and directories are followed only
+(`--allow-skipped` accepts that, unless no rule ran at all). `gpuwarden flows`
+uses 3 when records could not be judged or are sampled (`--allow-skipped`
+accepts that), and when it wrote nothing (always). With `--dir`, symlinks to files and directories are followed only
 when they stay inside the scanned directory (a directory already walked is not walked twice), and the directory argument itself may be a symlink.
 
 Version: `make build` stamps `0.0.2-dev+<short commit>` (with `.dirty` when
