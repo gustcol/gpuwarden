@@ -33,6 +33,12 @@ type Grouping struct {
 	// Apart are namespaces that the label or the map names a tenant for and
 	// that were not grouped.
 	Apart []ApartNamespace `json:"apart"`
+	// Unmatched are entries of the map that match no tenant namespace of the
+	// input, so they did nothing.
+	Unmatched []string `json:"unmatched"`
+	// Removed counts, by rule, the findings that grouping took out. Run sets
+	// it. It is nil when they could not be counted.
+	Removed map[string]int `json:"removed"`
 }
 
 // GroupedTenant is one tenant with several namespaces.
@@ -71,7 +77,7 @@ func (s *scope) groupTenants(resources []model.Resource, o Options) (map[string]
 	if o.TenantLabel == "" && len(o.TenantMap) == 0 {
 		return nil, nil
 	}
-	g := &Grouping{Label: o.TenantLabel, Map: len(o.TenantMap) > 0, Tenants: []GroupedTenant{}, Apart: []ApartNamespace{}}
+	g := &Grouping{Label: o.TenantLabel, Map: len(o.TenantMap) > 0, Tenants: []GroupedTenant{}, Apart: []ApartNamespace{}, Unmatched: []string{}}
 	names := map[string]bool{}
 	labels := map[string][]string{} // namespace -> values of the label
 	objects := map[string]model.Resource{}
@@ -88,6 +94,15 @@ func (s *scope) groupTenants(resources []model.Resource, o Options) (map[string]
 			names[ns] = true
 		}
 	}
+	listed := map[string]bool{}
+	for ns := range o.TenantMap {
+		listed[ns] = !names[ns]
+	}
+	for _, ns := range sortedKeys(listed) {
+		if listed[ns] {
+			g.Unmatched = append(g.Unmatched, ns)
+		}
+	}
 	var writers map[string]string
 	if o.TenantLabel != "" {
 		switch {
@@ -100,7 +115,12 @@ func (s *scope) groupTenants(resources []model.Resource, o Options) (map[string]
 		case o.NotCollected["Namespace"]:
 			g.LabelNotUsed = "the Namespace objects could not be read"
 		case o.TenantLabel == capsuleLabel:
-			g.LabelNotUsed = capsuleRefusal(resources, o)
+			// Capsule's webhooks guard the label against its users, who may
+			// create and patch namespaces. They do not guard it against
+			// someone who can act as another identity or change the webhooks.
+			if g.LabelNotUsed = s.capsuleRefusal(resources, o); g.LabelNotUsed == "" {
+				g.LabelNotUsed, _ = s.namespaceWriters(resources, o)
+			}
 		default:
 			g.LabelNotUsed, writers = s.namespaceWriters(resources, o)
 		}
@@ -149,9 +169,15 @@ func (s *scope) groupTenants(resources []model.Resource, o Options) (map[string]
 	return of, g
 }
 
+// platformNamespace reports a namespace whose service accounts are the
+// platform's own.
+func (s *scope) platformNamespace(ns string) bool {
+	return !noPlatformAccounts(ns) && (s.system(ns) || s.declared[ns])
+}
+
 // capsuleRefusal says why Capsule's webhooks do not show that the label is
 // guarded, or "".
-func capsuleRefusal(resources []model.Resource, o Options) string {
+func (s *scope) capsuleRefusal(resources []model.Resource, o Options) string {
 	for _, want := range [][2]string{{kindValidatingWebhook, capsuleValidatingWebhook}, {kindMutatingWebhook, capsuleMutatingWebhook}} {
 		kind, name := want[0], want[1]
 		if o.NotCollected[kind] || o.PartlyRead[kind] {
@@ -164,11 +190,14 @@ func capsuleRefusal(resources []model.Resource, o Options) string {
 					continue
 				}
 				found = true
+				url, service := model.Str(w, "clientConfig", "url"), model.Str(w, "clientConfig", "service", "namespace")
 				switch {
 				case model.Str(w, "failurePolicy") != "Fail":
 					return "webhook " + name + " does not fail closed (failurePolicy is not Fail), so a namespace write gets through while Capsule is down"
 				case len(model.Map(w, "namespaceSelector")) > 0 || len(model.Map(w, "objectSelector")) > 0 || len(model.Slice(w, "matchConditions")) > 0:
 					return "webhook " + name + " has a selector or a match condition, so some namespace writes may not reach Capsule"
+				case url != "" || !s.platformNamespace(service):
+					return "webhook " + name + " is not served by a service in a platform namespace, so whoever runs its server decides what passes (declare Capsule's namespace with --platform-namespaces)"
 				case !coversNamespaceWrites(w):
 					return "webhook " + name + " does not cover the creation and update of namespaces and their status and finalize subresources"
 				}
@@ -185,7 +214,11 @@ func coversNamespaceWrites(w map[string]any) bool {
 	for _, op := range []string{"CREATE", "UPDATE"} {
 		for _, res := range []string{"namespaces", "namespaces/status", "namespaces/finalize"} {
 			if !slices.ContainsFunc(model.Slice(w, "rules"), func(r map[string]any) bool {
-				return hasString(model.Strings(r, "apiGroups"), "", "*") && hasString(model.Strings(r, "operations"), op, "*") &&
+				// Namespaces are cluster scoped, so a rule for namespaced
+				// objects never matches them.
+				scope := model.Str(r, "scope")
+				return (scope == "" || scope == "*" || scope == "Cluster") && hasString(model.Strings(r, "apiVersions"), "v1", "*") &&
+					hasString(model.Strings(r, "apiGroups"), "", "*") && hasString(model.Strings(r, "operations"), op, "*") &&
 					hasString(model.Strings(r, "resources"), res, "*/*")
 			}) {
 				return false
@@ -209,10 +242,12 @@ func ownedByCapsuleTenant(ns model.Resource, tenant string) bool {
 	return n == 1 && match
 }
 
-// namespaceWriters judges by RBAC who can change namespace labels, for a label
-// whose platform the scan does not know. A tenant who can create or change any
-// namespace makes the label useless (first result). A RoleBinding in a tenant
-// namespace only reaches that namespace (second result, by namespace).
+// namespaceWriters judges by RBAC who can change namespace labels, or can
+// get the power to. A tenant who can do so cluster wide, or who can run code
+// as the platform, makes the label useless (first result). A RoleBinding in a
+// tenant namespace only reaches that namespace (second result, by namespace).
+// For Capsule's label the direct namespace writes do not count: its webhooks
+// judge those.
 func (s *scope) namespaceWriters(resources []model.Resource, o Options) (string, map[string]string) {
 	for _, kind := range []string{"ClusterRoleBinding", "ClusterRole", "RoleBinding", "Role"} {
 		if o.NotCollected[kind] || o.PartlyRead[kind] {
@@ -225,39 +260,63 @@ func (s *scope) namespaceWriters(resources []model.Resource, o Options) (string,
 	if len(ix.byKind["ClusterRoleBinding"]) == 0 {
 		return "the input holds no ClusterRoleBinding, so it does not show who can write the label", nil
 	}
+	capsule := o.TenantLabel == capsuleLabel
+	// why is what a role lets its holder do about the label, or "".
+	why := func(b model.Resource, cluster bool) string {
+		roles := rolesFor(b, ix)
+		switch {
+		case !roleReadable(b, ix):
+			return "binds a role that cannot be read, which may allow writing the label, to"
+		case cluster && !capsule && mayWriteNamespaces(roles):
+			return "allows creating or changing namespaces, and so writing the label, to"
+		}
+		if power := takesPower(roles, cluster, capsule); power != "" {
+			return "allows to " + power + ", which can lead to writing the label, to"
+		}
+		return ""
+	}
+	refusal := func(b model.Resource, what string) string {
+		who, unsure := s.outsider(b, ix)
+		if who == "" || what == "" {
+			return ""
+		}
+		out := ref(b) + " " + what + " " + who
+		if unsure {
+			out += "; the scan cannot tell whether that is a tenant"
+		}
+		return out
+	}
 	for _, b := range ix.byKind["ClusterRoleBinding"] {
-		if who, unsure := s.namespaceWriter(b, ix); who != "" {
-			why := ref(b) + " lets " + who + " create or change namespaces, and so write the label"
-			if unsure {
-				why += "; the scan cannot tell whether that is a tenant"
-			}
-			return why, nil
+		if out := refusal(b, why(b, true)); out != "" {
+			return out, nil
 		}
 	}
 	local := map[string]string{}
 	for _, b := range ix.byKind["RoleBinding"] {
-		if ns := b.Namespace(); local[ns] == "" && s.workload(ns) {
-			if who, _ := s.namespaceWriter(b, ix); who != "" {
-				local[ns] = ref(b) + " lets " + who + " change this namespace, and so write the label"
+		switch ns := b.Namespace(); {
+		case s.system(ns) || s.declared[ns]:
+			// Whoever can run code here, or take the identity of what runs
+			// here, holds what the platform holds.
+			if out := refusal(b, why(b, false)); out != "" {
+				return out, nil
+			}
+		case local[ns] == "" && s.workload(ns):
+			roles := rolesFor(b, ix)
+			if !roleReadable(b, ix) || mayChangeNamespace(roles) || mayGrantRoles(roles) {
+				local[ns] = refusal(b, "may let its subject change this namespace, and so write the label:")
 			}
 		}
 	}
 	return "", local
 }
 
-// namespaceWriter names a subject of the binding who is not known to be the
-// platform or an administrator and may write the namespaces it reaches. unsure
-// is set when the scan cannot tell whether that subject is a tenant.
-func (s *scope) namespaceWriter(b model.Resource, ix *resIndex) (who string, unsure bool) {
-	cluster := b.Kind() == "ClusterRoleBinding"
-	roles := rolesFor(b, ix)
-	if !mayWriteNamespaces(roles, cluster) && roleReadable(b, ix) {
-		return "", false
-	}
+// outsider names a subject of the binding who is not known to be the platform
+// or an administrator. unsure is set when the scan cannot tell whether that
+// subject is a tenant.
+func (s *scope) outsider(b model.Resource, ix *resIndex) (who string, unsure bool) {
 	// Who holds the whole cluster needs no label to reach another tenant.
-	_, everything := rolePowers(roles)
-	admin := cluster && (everything || model.Str(b, "roleRef", "name") == "cluster-admin")
-	platform := func(ns string) bool { return !noPlatformAccounts(ns) && (s.system(ns) || s.declared[ns]) }
+	admin := b.Kind() == "ClusterRoleBinding" &&
+		(model.Str(b, "roleRef", "name") == "cluster-admin" || fullAccess(rolesFor(b, ix)))
 	for _, sub := range model.Slice(b, "subjects") {
 		kind, name, ns := model.Str(sub, "kind"), model.Str(sub, "name"), model.Str(sub, "namespace")
 		if user, ok := strings.CutPrefix(name, "system:serviceaccount:"); ok && kind == "User" {
@@ -271,11 +330,11 @@ func (s *scope) namespaceWriter(b model.Resource, ix *resIndex) (who string, uns
 		group, saGroup := strings.CutPrefix(name, "system:serviceaccounts:")
 		switch {
 		case kind == "ServiceAccount":
-			if !platform(ns) {
+			if !s.platformNamespace(ns) {
 				return "ServiceAccount " + plain(ns) + "/" + plain(name), false
 			}
 		case kind == "Group" && saGroup:
-			if !platform(group) {
+			if !s.platformNamespace(group) {
 				return "Group " + plain(name), false
 			}
 		case isBroadSubject(kind, name):
@@ -288,22 +347,100 @@ func (s *scope) namespaceWriter(b model.Resource, ix *resIndex) (who string, uns
 	return "", false
 }
 
-// mayWriteNamespaces reports a rule that creates, updates or patches Namespace
-// objects. Creating counts only in a ClusterRoleBinding.
-func mayWriteNamespaces(roles []model.Resource, cluster bool) bool {
-	verbs := []string{"update", "patch", "*"}
-	if cluster {
-		verbs = append(verbs, "create")
-	}
+// anyRule reports whether a rule of one of the roles passes match.
+func anyRule(roles []model.Resource, match func(groups, resources, verbs []string) bool) bool {
 	for _, r := range roles {
 		for _, rule := range model.Slice(r, "rules") {
-			if hasString(model.Strings(rule, "apiGroups"), "", "*") && hasString(model.Strings(rule, "verbs"), verbs...) &&
-				hasString(model.Strings(rule, "resources"), "namespaces", "namespaces/status", "namespaces/finalize", "*", "*/*", "*/status", "*/finalize") {
+			if match(model.Strings(rule, "apiGroups"), model.Strings(rule, "resources"), model.Strings(rule, "verbs")) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// fullAccess is a rule for every verb on every resource of every API group.
+func fullAccess(roles []model.Resource) bool {
+	for _, r := range roles {
+		for _, rule := range model.Slice(r, "rules") {
+			if len(model.Strings(rule, "resourceNames")) == 0 && hasString(model.Strings(rule, "apiGroups"), "*") &&
+				hasString(model.Strings(rule, "resources"), "*") && hasString(model.Strings(rule, "verbs"), "*") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var namespaceResources = []string{"namespaces", "namespaces/status", "namespaces/finalize"}
+
+// mayChangeNamespace reports a rule that updates or patches Namespace objects.
+func mayChangeNamespace(roles []model.Resource) bool {
+	return anyRule(roles, func(groups, resources, verbs []string) bool {
+		return anyOf(groups, []string{""}) && resourceMatches(resources, namespaceResources) && anyOf(verbs, []string{"update", "patch"})
+	})
+}
+
+// mayWriteNamespaces also counts creating a namespace, which a
+// ClusterRoleBinding can allow. On OpenShift, creating a Project does that and
+// keeps the labels. Updating or patching a Project cannot change them:
+// https://github.com/openshift/openshift-apiserver/blob/8a56e479fe282b6eacf3655cf61aa1c31ba2a756/pkg/project/apis/project/validation/validation.go
+func mayWriteNamespaces(roles []model.Resource) bool {
+	return mayChangeNamespace(roles) || anyRule(roles, func(groups, resources, verbs []string) bool {
+		if !anyOf(verbs, []string{"create"}) {
+			return false
+		}
+		return anyOf(groups, []string{""}) && resourceMatches(resources, []string{"namespaces"}) ||
+			anyOf(groups, []string{"project.openshift.io"}) && resourceMatches(resources, []string{"projects"})
+	})
+}
+
+// mayGrantRoles reports the two verbs that let a subject grant more than it
+// holds. Without them, writing roles and rolebindings can't add a power.
+func mayGrantRoles(roles []model.Resource) bool {
+	return anyRule(roles, func(groups, resources, verbs []string) bool {
+		return anyOf(groups, []string{"rbac.authorization.k8s.io"}) && resourceMatches(resources, []string{"roles", "clusterroles"}) &&
+			anyOf(verbs, []string{"escalate", "bind"})
+	})
+}
+
+// powersToTake are the powers of rolePowers that let their holder act as
+// someone else, or run code where it can take another identity.
+var powersToTake = []string{
+	"escalate, bind or impersonate", "read secrets", "create pods", "create or change workload controllers",
+	"exec into pods", "attach to pods", "add ephemeral containers to pods", "reach kubelets through nodes/proxy",
+	"mint service account tokens", "approve certificate", "read OAuth tokens", "change APIServices",
+}
+
+// takesPower says which power of the roles can be turned into a write of the
+// label, or "". cluster says that the grant is cluster wide.
+func takesPower(roles []model.Resource, cluster, capsule bool) string {
+	labels, everything := rolePowers(roles)
+	if everything {
+		return "do everything"
+	}
+	for _, label := range labels {
+		if slices.ContainsFunc(powersToTake, func(p string) bool { return strings.HasPrefix(label, p) }) {
+			return label
+		}
+	}
+	if !cluster {
+		return ""
+	}
+	// A mutating webhook or policy can set the label on somebody else's
+	// request. Capsule's guard is a validating webhook, which a writer of
+	// those can also take away. A rule that names objects counts too: the
+	// scan does not know what a changed one would then match.
+	resources := []string{"mutatingwebhookconfigurations", "mutatingadmissionpolicies", "mutatingadmissionpolicybindings"}
+	if capsule {
+		resources = append(resources, "validatingwebhookconfigurations")
+	}
+	if anyRule(roles, func(groups, have, verbs []string) bool {
+		return anyOf(groups, []string{"admissionregistration.k8s.io"}) && resourceMatches(have, resources) && anyOf(verbs, writeVerbs)
+	}) {
+		return "change admission webhooks or policies"
+	}
+	return ""
 }
 
 // tenantOf is the tenant of a namespace, as a key: two namespaces of one

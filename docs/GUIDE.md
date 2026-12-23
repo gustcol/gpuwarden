@@ -383,7 +383,8 @@ then report a team for sharing with itself. You can say how namespaces group,
 with a label key, a tenant map, or both. The scan never does it on its own.
 
 ```
-gpuwarden scan --live --tenant-label capsule.clastix.io/tenant
+gpuwarden scan --live --tenant-label capsule.clastix.io/tenant \
+  --platform-namespaces capsule-system
 gpuwarden scan --dir manifests --tenant-map tenants.yaml
 ```
 
@@ -412,27 +413,55 @@ tenants cannot write it:
 - With `capsule.clastix.io/tenant`, Capsule's webhooks
   `namespaces.validating.projectcapsule.dev` and
   `namespaces.mutating.projectcapsule.dev` must both be there, with
-  `failurePolicy: Fail`, no selector, no match condition, and rules for
-  creating and updating namespaces. A namespace also needs the ownerReference
-  to its Capsule Tenant, with the same name. This follows Capsule v0.16.1.
-  Capsule administrators can move a namespace between tenants, and the scan
-  does not read who they are. Releases with other webhook names are not
-  grouped.
-- With any other key, the scan reads RBAC. Nothing is grouped if a tenant
-  service account, a broad group, or a user or group it cannot place may create
-  or change namespaces. Holders of `cluster-admin` or of every permission are
-  taken to be administrators. A RoleBinding in a tenant namespace that lets its
-  subject change that namespace keeps that one apart. The platform's own
-  controllers are told apart by namespace, so name yours with
-  `--platform-namespaces`. The scan does not see what a controller or an
-  admission policy copies into the label from something a tenant writes. Check
-  that yourself before you choose a key.
+  `failurePolicy: Fail`, no selector, no match condition, rules for creating
+  and updating namespaces, and a service in a platform namespace. Name
+  Capsule's own namespace with `--platform-namespaces`. A namespace also needs
+  the ownerReference to its Capsule Tenant, with the same name. This follows
+  Capsule v0.16.1. Capsule administrators can move a namespace between tenants,
+  and the scan does not read who they are. Releases with other webhook names
+  are not grouped.
+- With any other key, the scan reads RBAC. Nothing is grouped if a tenant may
+  create or change namespaces cluster wide. On OpenShift, creating a `Project`
+  counts too. Updating one does not, because the API server refuses a label
+  change there.
+
+With either kind of key, nothing is grouped when a tenant holds a power that can
+be turned into that write. Cluster wide these are: impersonate, escalate or
+bind; creating pods or workload controllers; exec, attach, ephemeral containers
+or `nodes/proxy`; reading Secrets or OAuth tokens; minting service account
+tokens; approving certificates; and changing APIServices, mutating webhooks or
+mutating admission policies (with Capsule, validating webhooks too). The same
+goes for those powers in a RoleBinding in a platform namespace such as
+`kube-system`. A "tenant" here is a service account outside the platform
+namespaces, a broad group, or a user or group the scan cannot place. Holders of
+`cluster-admin` or of every verb on every resource are taken to be
+administrators. The platform's own controllers are told apart by namespace, so
+name yours with `--platform-namespaces`.
+
+With other keys than Capsule's, a RoleBinding in a tenant namespace keeps that
+namespace apart when it allows changing the namespace object, or `escalate` or
+`bind` on roles. The default `admin` and `edit` roles do not: writing roles and
+rolebindings without those two verbs can't grant more than the holder has. Their
+impersonation, tokens and pods reach only the service accounts of that
+namespace, and those are judged by their own grants.
+
+The scan can't see everything that writes a label. Access outside RBAC (cloud
+IAM, an authorization webhook) is invisible to it, and so is who wrote the label
+in the past, before a grant was removed. Nor does it see what a controller or an
+admission policy copies into the label from something a tenant writes. Check
+that yourself before you choose a key.
+
+A tenant map trusts names. If a listed namespace is deleted and someone else
+creates one with the same name, it is grouped as before.
 
 A namespace without the label, or not in the map, is a tenant of its own. So is
 one where the label and the map disagree. The text output and
 `scope.tenantGrouping` in the JSON report say which namespaces were grouped,
-which were kept apart and why, and why a label was not used. `correlate` does
-not read the tenant map yet.
+which were kept apart and why, and why a label was not used. They also list map
+entries that match no tenant namespace, and count by rule the findings that
+grouping removed. A comparison with a baseline shows those as gone, so read the
+counts before you take them for fixed. `correlate` does not read the tenant map
+yet.
 
 ## Operator lists
 

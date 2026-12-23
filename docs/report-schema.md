@@ -174,8 +174,10 @@ tenant map. It has `label` (the label key, left out with a map only), `map`
 (true when a map was given), `joinedNamespaces` (how many namespaces share a
 tenant with another one), `tenants` (each tenant with two or more namespaces:
 `name`, `namespaces`), `apart` (namespaces that were named a tenant and left on
-their own: `namespace`, `reason`) and `labelNotUsed` (why no namespace was
-grouped by its label, left out otherwise). Tenant names come from the label
+their own: `namespace`, `reason`), `unmatched` (entries of the map that match no
+tenant namespace), `removed` (rule id to the number of findings that grouping
+took out; `null` when they were not counted) and `labelNotUsed` (why no
+namespace was grouped by its label, left out otherwise). Tenant names come from the label
 values or the map. The reason texts can change. Finding fields and fingerprints
 do not change with grouping; GPW-035 to 038, 048, 058, 059 and 065 report
 fewer findings.

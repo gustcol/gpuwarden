@@ -187,7 +187,7 @@ func TestTenantLabel(t *testing.T) {
 		t.Fatalf("one team: %s", describe(got))
 	}
 	g := groupingOf(t, labelCluster(), byLabel())
-	want := &rules.Grouping{Label: tenantKey, JoinedNamespaces: 2, Apart: []rules.ApartNamespace{},
+	want := &rules.Grouping{Label: tenantKey, JoinedNamespaces: 2, Apart: []rules.ApartNamespace{}, Unmatched: []string{},
 		Tenants: []rules.GroupedTenant{{Name: "red", Namespaces: []string{"red-1", "red-2"}}}}
 	if !reflect.DeepEqual(g, want) {
 		t.Errorf("grouping = %+v", g)
@@ -327,6 +327,7 @@ kind: %s
 metadata: {name: capsule-dynamic}
 webhooks:
   - name: %s
+    clientConfig: {service: {name: capsule-webhook-service, namespace: capsule-system}}
     %s
     rules: [{apiGroups: [''], apiVersions: [v1], operations: [CREATE, UPDATE], resources: [namespaces, namespaces/status, namespaces/finalize]}]
 `, kind, name, more)
@@ -338,7 +339,7 @@ func capsuleHooks(validating, mutating string) string {
 }
 
 func TestCapsuleLabel(t *testing.T) {
-	o := rules.Options{FromCluster: true, TenantLabel: capsuleKey}
+	o := capsuleOptions()
 	// Capsule lets its users patch namespaces. Its webhooks guard the label.
 	pods := nodeCluster("", "red-1", "red-2") + nsWriter("ClusterRoleBinding", "", "create, patch", "{kind: Group, name: projectcapsule.dev}")
 	spaces := capsuleNS("red-1", "red", "red") + capsuleNS("red-2", "red", "red")
@@ -388,4 +389,215 @@ func decodeObjects(t *testing.T, manifest string) []model.Resource {
 		t.Fatal(err)
 	}
 	return res
+}
+
+func capsuleOptions() rules.Options {
+	return rules.Options{FromCluster: true, TenantLabel: capsuleKey, PlatformNamespaces: []string{"capsule-system"}}
+}
+
+// grant is a role with one rule and a binding of it.
+func grant(kind, ns, group, resources, verbs, subject string) string {
+	n, roleKind := "", "ClusterRole"
+	if ns != "" {
+		n = ", namespace: " + ns
+	}
+	if kind == "RoleBinding" {
+		roleKind = "Role"
+	}
+	return fmt.Sprintf("---\napiVersion: rbac.authorization.k8s.io/v1\nkind: %s\nmetadata: {name: zz%s}\nrules: [{apiGroups: ['%s'], resources: [%s], verbs: [%s]}]\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: %s\nmetadata: {name: zz%s}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: %s, name: zz}\nsubjects: [%s]\n",
+		roleKind, n, group, resources, verbs, kind, n, roleKind, subject)
+}
+
+const (
+	rbacGroup = "rbac.authorization.k8s.io"
+	blueSA    = "{kind: ServiceAccount, name: ci, namespace: blue}"
+	userLee   = "{kind: User, name: lee}"
+)
+
+// Whoever can get themselves the power to change a namespace can write the
+// label: in one namespace, that one stays apart.
+func TestTenantLabelEscalationInANamespace(t *testing.T) {
+	base := nodeCluster("", "red-1", "blue") + labelled("red-1", "red") + labelled("blue", "red") + adminRBAC
+	for name, extra := range map[string]string{
+		"all verbs on roles": grant("RoleBinding", "blue", rbacGroup, "roles, rolebindings", "'*'", userLee),
+		"escalate":           grant("RoleBinding", "blue", rbacGroup, "roles", "create, escalate", userLee),
+		"bind":               grant("RoleBinding", "blue", rbacGroup, "clusterroles", "bind", userLee),
+		"status":             grant("RoleBinding", "blue", "", "namespaces/status", "patch", userLee),
+		"finalize":           grant("RoleBinding", "blue", "", "namespaces/finalize", "update", userLee),
+		"all resources":      grant("RoleBinding", "blue", "", "'*'", "update", userLee),
+		"all verbs":          grant("RoleBinding", "blue", "", "namespaces", "'*'", userLee),
+	} {
+		g := groupingOf(t, base+extra, byLabel())
+		if g.JoinedNamespaces != 0 || len(g.Apart) != 1 || g.Apart[0].Namespace != "blue" {
+			t.Errorf("%s: %+v", name, g)
+		}
+		if got := run(t, "GPW-038", base+extra, byLabel()); len(got) != 2 {
+			t.Errorf("%s: %s", name, describe(got))
+		}
+	}
+}
+
+// Cluster wide, or in a platform namespace, the label is not used at all.
+func TestTenantLabelEscalationClusterWide(t *testing.T) {
+	crb := func(group, resources, verbs, subject string) string {
+		return grant("ClusterRoleBinding", "", group, resources, verbs, subject)
+	}
+	cases := map[string]string{
+		"impersonate users":          crb("", "users, groups", "impersonate", blueSA),
+		"impersonate accounts":       crb("", "serviceaccounts", "impersonate", blueSA),
+		"bind clusterroles":          crb(rbacGroup, "clusterroles", "bind", blueSA),
+		"escalate clusterroles":      crb(rbacGroup, "clusterroles", "escalate, update", userLee),
+		"all of rbac":                crb(rbacGroup, "'*'", "'*'", userLee),
+		"tokens":                     crb("", "serviceaccounts/token", "create", blueSA),
+		"pods":                       crb("", "pods", "create", blueSA),
+		"workloads":                  crb("apps", "deployments", "patch", blueSA),
+		"secrets":                    crb("", "secrets", "get", blueSA),
+		"exec":                       crb("", "pods/exec", "create", blueSA),
+		"mutating webhooks":          crb("admissionregistration.k8s.io", "mutatingwebhookconfigurations", "create", blueSA),
+		"admission policies":         crb("admissionregistration.k8s.io", "mutatingadmissionpolicies", "create", blueSA),
+		"openshift projects":         crb("project.openshift.io", "projects", "create", blueSA),
+		"pods in kube-system":        grant("RoleBinding", "kube-system", "", "pods", "create", blueSA),
+		"escalate in kube-system":    grant("RoleBinding", "kube-system", rbacGroup, "roles", "escalate", userLee),
+		"status":                     crb("", "namespaces/status", "patch", blueSA),
+		"finalize":                   crb("", "namespaces/finalize", "update", blueSA),
+		"every resource":             crb("", "'*'", "patch", blueSA),
+		"user form of an account":    crb("", "namespaces", "patch", "{kind: User, name: 'system:serviceaccount:blue:ci'}"),
+		"group of accounts":          crb("", "namespaces", "patch", "{kind: Group, name: 'system:serviceaccounts:blue'}"),
+		"account in kube-public":     crb("", "namespaces", "patch", "{kind: ServiceAccount, name: ci, namespace: kube-public}"),
+		"powers without cluster all": crb("*", "secrets", "'*'", userLee),
+	}
+	for name, extra := range cases {
+		m := labelCluster() + extra
+		if g := groupingOf(t, m, byLabel()); g.JoinedNamespaces != 0 || g.LabelNotUsed == "" {
+			t.Errorf("%s: %+v", name, g)
+		}
+		if got := run(t, "GPW-038", m, byLabel()); len(got) != 2 {
+			t.Errorf("%s: %s", name, describe(got))
+		}
+	}
+	// What cannot lead to a namespace write changes nothing. Changing or
+	// patching a project cannot change its labels.
+	for name, extra := range map[string]string{
+		"policies":         crb("networking.k8s.io", "networkpolicies", "'*'", blueSA),
+		"quotas":           crb("", "resourcequotas", "patch", blueSA),
+		"project update":   crb("project.openshift.io", "projects", "update, patch", blueSA),
+		"project requests": crb("project.openshift.io", "projectrequests", "create", "{kind: Group, name: 'system:authenticated:oauth'}"),
+		"reads":            crb("", "pods, namespaces", "get, list", "{kind: Group, name: 'system:authenticated'}"),
+		"system pods":      grant("RoleBinding", "kube-system", "", "pods", "create", "{kind: User, name: 'system:kube-scheduler'}"),
+	} {
+		if g := groupingOf(t, labelCluster()+extra, byLabel()); g.JoinedNamespaces != 2 {
+			t.Errorf("%s: %+v", name, g)
+		}
+	}
+}
+
+// The rules of the default admin and edit ClusterRoles that matter here,
+// Kubernetes v1.34.
+const defaultAdmin = `---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: admin}
+rules:
+- {apiGroups: [''], resources: [pods, pods/attach, pods/exec, pods/portforward, pods/proxy], verbs: [get, list, watch, create, delete, deletecollection, patch, update]}
+- {apiGroups: [''], resources: [secrets, configmaps, serviceaccounts], verbs: [get, list, watch, create, delete, deletecollection, patch, update]}
+- {apiGroups: [''], resources: [serviceaccounts], verbs: [impersonate]}
+- {apiGroups: [''], resources: [serviceaccounts/token], verbs: [create]}
+- {apiGroups: [''], resources: [namespaces], verbs: [get, list, watch]}
+- {apiGroups: [apps], resources: [deployments, daemonsets, statefulsets, replicasets], verbs: [get, list, watch, create, delete, deletecollection, patch, update]}
+- {apiGroups: [rbac.authorization.k8s.io], resources: [rolebindings, roles], verbs: [get, list, watch, create, delete, deletecollection, patch, update]}
+`
+
+// A team with the default admin role in its own namespaces cannot change the
+// namespace objects and cannot grant what it does not hold, so it is grouped.
+func TestTenantLabelDefaultAdminRole(t *testing.T) {
+	m := labelCluster() + defaultAdmin
+	for _, ns := range []string{"red-1", "red-2"} {
+		m += fmt.Sprintf("---\napiVersion: rbac.authorization.k8s.io/v1\nkind: RoleBinding\nmetadata: {name: admin, namespace: %s}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: admin}\nsubjects: [%s, {kind: ServiceAccount, name: ci, namespace: %s}]\n", ns, userLee, ns)
+	}
+	if g := groupingOf(t, m, byLabel()); g.JoinedNamespaces != 2 || len(g.Apart) != 0 || g.LabelNotUsed != "" {
+		t.Errorf("%+v", g)
+	}
+	// The same role cluster wide makes pods anywhere.
+	wide := m + "---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata: {name: admin}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: admin}\nsubjects: [" + userLee + "]\n"
+	if g := groupingOf(t, wide, byLabel()); g.JoinedNamespaces != 0 {
+		t.Errorf("cluster wide: %+v", g)
+	}
+}
+
+func TestCapsuleGuards(t *testing.T) {
+	const closed = "failurePolicy: Fail"
+	pods := nodeCluster("", "red-1", "red-2") + nsWriter("ClusterRoleBinding", "", "create, patch", "{kind: Group, name: projectcapsule.dev}")
+	spaces := capsuleNS("red-1", "red", "red") + capsuleNS("red-2", "red", "red")
+	hooks := capsuleHooks(closed, closed)
+	check := func(name string, m string, o rules.Options, joined int) {
+		t.Helper()
+		if g := groupingOf(t, m, o); g.JoinedNamespaces != joined {
+			t.Errorf("%s: %+v", name, g)
+		}
+	}
+	check("default", pods+spaces+hooks, capsuleOptions(), 2)
+	check("scope cluster", pods+spaces+strings.ReplaceAll(hooks, "apiVersions: [v1],", "apiVersions: ['*'], scope: Cluster,"), capsuleOptions(), 2)
+	check("scope namespaced", pods+spaces+strings.ReplaceAll(hooks, "apiVersions: [v1],", "apiVersions: [v1], scope: Namespaced,"), capsuleOptions(), 0)
+	check("api version", pods+spaces+strings.ReplaceAll(hooks, "apiVersions: [v1],", "apiVersions: [v9],"), capsuleOptions(), 0)
+	check("url", pods+spaces+strings.ReplaceAll(hooks, "clientConfig: {service: {name: capsule-webhook-service, namespace: capsule-system}}", "clientConfig: {url: 'https://blue.example/allow'}"), capsuleOptions(), 0)
+	check("tenant service", pods+spaces+strings.ReplaceAll(hooks, "namespace: capsule-system", "namespace: blue"), capsuleOptions(), 0)
+	check("undeclared", pods+spaces+hooks, rules.Options{FromCluster: true, TenantLabel: capsuleKey}, 0)
+	// The webhooks do not stop someone who can act as somebody else.
+	for name, extra := range map[string]string{
+		"impersonate":        grant("ClusterRoleBinding", "", "", "users", "impersonate", blueSA),
+		"tokens":             grant("ClusterRoleBinding", "", "", "serviceaccounts/token", "create", blueSA),
+		"pods in its system": grant("RoleBinding", "capsule-system", "", "pods", "create", blueSA),
+	} {
+		check(name, pods+spaces+hooks+extra, capsuleOptions(), 0)
+	}
+	for _, kind := range []string{"ValidatingWebhookConfiguration", "MutatingWebhookConfiguration"} {
+		o := capsuleOptions()
+		o.PartlyRead = map[string]bool{kind: true}
+		check("partly read "+kind, pods+spaces+hooks, o, 0)
+	}
+	two := capsuleNS("red-1", "red", "red") + strings.Replace(capsuleNS("red-2", "red", "red"), "uid: u}", "uid: u}, {apiVersion: capsule.clastix.io/v1beta2, kind: Tenant, name: red, uid: v}", 1)
+	check("two owners", pods+two+hooks, capsuleOptions(), 0)
+}
+
+func TestTenantMapListsWhatItDoesNotFind(t *testing.T) {
+	m := nodeCluster("", "red-1", "blue")
+	o := rules.Options{FromCluster: true, TenantMap: map[string]string{"red-1": "red", "red_2": "red", "blue*": "red", "kube-system": "red"}}
+	g := groupingOf(t, m, o)
+	if !reflect.DeepEqual(g.Unmatched, []string{"blue*", "kube-system", "red_2"}) || g.JoinedNamespaces != 0 {
+		t.Errorf("%+v", g)
+	}
+}
+
+func TestTenantLabelTwoValues(t *testing.T) {
+	m := labelCluster() + labelled("red-2", "green")
+	g := groupingOf(t, m, byLabel())
+	if g.JoinedNamespaces != 0 || len(g.Apart) != 1 || !strings.Contains(g.Apart[0].Reason, "twice") {
+		t.Errorf("%+v", g)
+	}
+}
+
+func TestGroupingSaysWhatItRemoved(t *testing.T) {
+	rs, err := rules.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ran := func(m string, o rules.Options) rules.Outcome {
+		out, err := rules.Run(t.Context(), rs, decodeObjects(t, m), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	got := ran(labelCluster(), byLabel())
+	if got.Grouping.Removed["GPW-038"] != 2 {
+		t.Errorf("removed = %v", got.Grouping.Removed)
+	}
+	plain := ran(labelCluster(), rules.Options{FromCluster: true})
+	n := 0
+	for _, c := range got.Grouping.Removed {
+		n += c
+	}
+	if len(plain.Findings)-len(got.Findings) != n {
+		t.Errorf("removed %v, but %d findings became %d", got.Grouping.Removed, len(plain.Findings), len(got.Findings))
+	}
 }

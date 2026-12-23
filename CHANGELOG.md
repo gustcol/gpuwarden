@@ -19,7 +19,6 @@ the text of the GitHub release. The version rules are in
 
 ## 0.1.0 - 2026-12-23
 
-
 The first release. GPUWarden checks whether tenants on a shared GPU cluster are
 really kept apart. It reads Kubernetes, OpenShift, Slurm and InfiniBand settings
 and says what lets one tenant reach another. This is early software: it has run

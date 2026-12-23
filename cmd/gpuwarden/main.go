@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"slices"
@@ -814,6 +815,19 @@ func groupingText(g *rules.Grouping) []string {
 	out := []string{fmt.Sprintf("Tenant grouping by %s: %d namespaces counted with others", strings.Join(by, " and "), g.JoinedNamespaces)}
 	if g.LabelNotUsed != "" {
 		out = append(out, "The label was not used: "+g.LabelNotUsed)
+	}
+	if len(g.Unmatched) > 0 {
+		out = append(out, "Entries of the tenant map that match no tenant namespace: "+quotedList(g.Unmatched))
+	}
+	switch {
+	case g.Removed == nil:
+		out = append(out, "How many findings grouping removed was not counted: without it the scan is over its limits")
+	case len(g.Removed) > 0:
+		rules := make([]string, 0, len(g.Removed))
+		for _, id := range slices.Sorted(maps.Keys(g.Removed)) {
+			rules = append(rules, fmt.Sprintf("%s %d", id, g.Removed[id]))
+		}
+		out = append(out, "Findings removed by grouping: "+strings.Join(rules, ", "))
 	}
 	for _, t := range g.Tenants {
 		out = append(out, fmt.Sprintf("  tenant %s: %s", strconv.Quote(t.Name), quotedList(t.Namespaces)))
