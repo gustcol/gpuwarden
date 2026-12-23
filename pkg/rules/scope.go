@@ -23,8 +23,6 @@ type Options struct {
 	// SystemNamespaces names it, and no object exempts another by saying that
 	// the platform put it there.
 	FromCluster bool
-	// judged holds, during one Run, what was read of each exporter.
-	judged map[[2]uintptr]judgedExporter
 	// Platform is kubernetes, openshift, or "" when it is not known (a --dir
 	// scan without --platform). It decides which rules apply and which
 	// namespace names are reserved: openshift and openshift-* are system
@@ -292,8 +290,6 @@ type scope struct {
 	owners   *ownerIndex
 	// fromCluster mirrors Options.FromCluster.
 	fromCluster bool
-	// judged mirrors Options.judged.
-	judged map[[2]uintptr]judgedExporter
 	// looksPlatform is system plus what the input claims about itself. In a
 	// file scan that proves nothing, so use it only where it can add a finding
 	// or raise a severity, never to exempt anything.
@@ -385,7 +381,7 @@ func newScope(resources []model.Resource, o Options) *scope {
 		}
 		looks = platformSystem(resources, claimed)
 	}
-	sc := &scope{judged: o.judged, system: system, looksPlatform: looks, unchecked: systemFilter(resources, o), platform: o.Platform,
+	sc := &scope{system: system, looksPlatform: looks, unchecked: systemFilter(resources, o), platform: o.Platform,
 		fromCluster: o.FromCluster, notCollected: o.NotCollected, tenantPatterns: o.TenantNamespaces, gpuDrivers: o.GPUDrivers,
 		confidentialPatterns: o.ConfidentialNamespaces, confidentialHandlers: o.ConfidentialHandlers,
 		ordinaryHandlers: o.OrdinaryHandlers, includeSystem: o.IncludeSystem, namespaces: o.Namespaces, declared: map[string]bool{}}
