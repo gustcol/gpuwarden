@@ -5,6 +5,9 @@ kind: ClusterPolicy
 metadata:
   name: gpu-cluster-policy
 spec:
+  # Kata sandbox workloads with confidential computing mode on (GPW-306).
+  sandboxWorkloads: {enabled: true, mode: kata}
+  ccManager: {enabled: true, defaultMode: "on"}
   devicePlugin:
     enabled: true
     config:

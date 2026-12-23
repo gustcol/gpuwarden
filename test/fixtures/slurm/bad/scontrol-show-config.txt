@@ -51,6 +51,7 @@ SwitchType              = (null)
 TaskEpilog              = (null)
 TaskPlugin              = task/affinity
 TaskPluginParam         = (null type)
+TLSType                 = tls/none
 TmpFS                   = /tmp
 TreeWidth               = 16
 

@@ -362,6 +362,7 @@ var slurmGaps = map[string]slurmGap{
 	"slurm-partition-access": withGPUFacts(true, slurmPartitionGap),
 	// GPW-114 reports its own gaps (VersionNotes).
 	"slurm-open-metrics": func([]model.Resource) string { return "" },
+	"slurm-tls":          slurmTLSGap,
 }
 
 // SettingNotes lists the Slurm rules that could not judge a setting
@@ -380,9 +381,13 @@ func SettingNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 			continue
 		}
 		if g := gap(resources); g != "" {
-			out = append(out, Skip{RuleID: r.ID, Reason: SkipSetting, Partial: true, Detail: "not judged: " + g})
+			out = append(out, Skip{RuleID: r.ID, Reason: SkipSetting, Partial: true, Detail: "not judged: " + g + evidenceSuffix(r.Evidence)})
 		}
 		// Releases this old have no metrics endpoint, so GPW-114 does not apply.
+		// GPW-130 does not apply to releases without TLS, and says so itself.
+		if r.Check == "slurm-tls" && slurmTLSTooOld(resources) != "" {
+			continue
+		}
 		if doubt != "" && !(r.Check == "slurm-open-metrics" && rel.older()) {
 			out = append(out, Skip{RuleID: r.ID, Reason: SkipRelease, Partial: true, Detail: doubt})
 		}

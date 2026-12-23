@@ -90,12 +90,17 @@ func scanRun(rs []rules.Rule, findings []rules.Finding, skips []rules.Skip, inpu
 	}
 	judged := map[string]bool{} // rules that may not report 0
 	for _, s := range skips {
+		// A note on what a passing setting does not cover leaves the rule
+		// evaluated.
+		if s.Reason == rules.SkipNotCovered {
+			continue
+		}
 		if judged[s.RuleID] {
 			continue // one series per rule, however many reasons it has
 		}
 		judged[s.RuleID] = true
 		switch {
-		case s.Reason == rules.SkipPlatform:
+		case s.Reason == rules.SkipPlatform, s.Reason == rules.SkipNoClaim:
 			r.NotApplicable = append(r.NotApplicable, s.RuleID)
 		case s.Reason == rules.SkipNotCollected && !s.Partial:
 			r.NotEvaluated = append(r.NotEvaluated, s.RuleID)

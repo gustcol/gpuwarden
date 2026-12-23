@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -27,6 +28,15 @@ type scanConfig struct {
 	TenantNamespaces []string `yaml:"tenantNamespaces"`
 	// GPUDrivers are DRA driver names (for example gpu.nvidia.com).
 	GPUDrivers []string `yaml:"gpuDrivers"`
+	// ConfidentialNamespaces claim confidential computing for namespaces:
+	// names or path.Match globs.
+	ConfidentialNamespaces []string `yaml:"confidentialNamespaces"`
+	// ConfidentialHandlers are RuntimeClass handlers that count as
+	// confidential next to the built-in ones.
+	ConfidentialHandlers []string `yaml:"confidentialHandlers"`
+	// OrdinaryHandlers are RuntimeClass handlers that are not confidential,
+	// by exact name, so they do not leave a claim in doubt.
+	OrdinaryHandlers []string `yaml:"ordinaryHandlers"`
 	// FailOn is the lowest severity that makes the exit code 1.
 	FailOn string `yaml:"failOn"`
 }
@@ -48,11 +58,27 @@ func parseScanConfig(data []byte) (scanConfig, error) {
 			return scanConfig{}, fmt.Errorf("tenantNamespaces: bad pattern %q: %w", p, err)
 		}
 	}
-	for _, lists := range [][]string{c.PlatformNamespaces, c.TenantNamespaces, c.GPUDrivers} {
+	for _, p := range c.ConfidentialNamespaces {
+		if _, err := path.Match(p, ""); err != nil {
+			return scanConfig{}, fmt.Errorf("confidentialNamespaces: bad pattern %q: %w", p, err)
+		}
+	}
+	for _, lists := range [][]string{c.PlatformNamespaces, c.TenantNamespaces, c.GPUDrivers,
+		c.ConfidentialNamespaces, c.ConfidentialHandlers, c.OrdinaryHandlers} {
 		for _, v := range lists {
 			if strings.TrimSpace(v) == "" {
 				return scanConfig{}, errors.New("empty entry in a list")
 			}
+		}
+	}
+	for _, h := range c.OrdinaryHandlers {
+		switch {
+		case strings.ContainsAny(h, "*?[\\"):
+			return scanConfig{}, fmt.Errorf("ordinaryHandlers: %q: names are exact, patterns are not allowed", h)
+		case rules.ConfidentialByName(h):
+			return scanConfig{}, fmt.Errorf("ordinaryHandlers: %q is a confidential or development handler", h)
+		case slices.Contains(c.ConfidentialHandlers, h):
+			return scanConfig{}, fmt.Errorf("ordinaryHandlers: %q is also in confidentialHandlers", h)
 		}
 	}
 	return c, nil
@@ -96,11 +122,14 @@ func profileNames() string {
 // effectiveConfig combines profile, file and flags. Namespace lists are a
 // union; for failOn the flag wins over the file, which wins over the default.
 type effectiveConfig struct {
-	Profile            string
-	PlatformNamespaces []string
-	TenantNamespaces   []string
-	GPUDrivers         []string
-	FailOn             string
+	OrdinaryHandlers       []string
+	ConfidentialNamespaces []string
+	ConfidentialHandlers   []string
+	Profile                string
+	PlatformNamespaces     []string
+	TenantNamespaces       []string
+	GPUDrivers             []string
+	FailOn                 string
 }
 
 func mergeConfig(profile string, file scanConfig, flagPlatformNS []string, flagFailOn string, flagFailOnSet bool) (effectiveConfig, error) {
@@ -116,6 +145,9 @@ func mergeConfig(profile string, file scanConfig, flagPlatformNS []string, flagF
 	e.PlatformNamespaces = uniqueSorted(append(append(e.PlatformNamespaces, file.PlatformNamespaces...), flagPlatformNS...))
 	e.TenantNamespaces = uniqueSorted(file.TenantNamespaces)
 	e.GPUDrivers = uniqueSorted(file.GPUDrivers)
+	e.ConfidentialNamespaces = uniqueSorted(file.ConfidentialNamespaces)
+	e.ConfidentialHandlers = uniqueSorted(file.ConfidentialHandlers)
+	e.OrdinaryHandlers = uniqueSorted(file.OrdinaryHandlers)
 	switch {
 	case flagFailOnSet:
 		e.FailOn = flagFailOn

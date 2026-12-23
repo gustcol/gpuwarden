@@ -18,6 +18,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -370,13 +371,18 @@ func countTenants(resources []model.Resource, o rules.Options, runNS string) (te
 // details of a skip can name namespaces, so only kinds and counts are printed.
 func writeAICRRules(w io.Writer, rs []rules.Rule, skips []rules.Skip) {
 	notRun := map[string]bool{}
-	var otherPlatform, unread []string
-	notes := map[string]int{}
+	var otherPlatform, noClaim, unread []string
+	notes, uncovered := map[string]int{}, map[string]int{}
 	for _, s := range skips {
 		switch s.Reason {
 		case rules.SkipPlatform:
 			notRun[s.RuleID] = true
 			otherPlatform = append(otherPlatform, s.RuleID)
+		case rules.SkipNoClaim:
+			notRun[s.RuleID] = true
+			noClaim = append(noClaim, s.RuleID)
+		case rules.SkipNotCovered:
+			uncovered[s.RuleID]++
 		case rules.SkipNotCollected:
 			if !s.Partial {
 				notRun[s.RuleID] = true
@@ -397,6 +403,7 @@ func writeAICRRules(w io.Writer, rs []rules.Rule, skips []rules.Skip) {
 	fmt.Fprintf(w, "rules: %d in the catalogue, %d run\n", len(rs), len(ran))
 	writeIDs(w, "  run: ", ran)
 	writeIDs(w, "  other platform: ", otherPlatform)
+	writeIDs(w, "  not run, no confidential computing claimed: ", noClaim)
 	for _, line := range unread {
 		fmt.Fprintln(w, "  input not readable: "+line)
 	}
@@ -407,6 +414,9 @@ func writeAICRRules(w io.Writer, rs []rules.Rule, skips []rules.Skip) {
 	sort.Strings(ids)
 	for _, id := range ids {
 		fmt.Fprintf(w, "  not judged: %s, %d case(s), for example an unknown version or a Cilium policy\n", id, notes[id])
+	}
+	for _, id := range slices.Sorted(maps.Keys(uncovered)) {
+		fmt.Fprintf(w, "  not covered: %s, %d case(s), outside what the rule reads\n", id, uncovered[id])
 	}
 }
 

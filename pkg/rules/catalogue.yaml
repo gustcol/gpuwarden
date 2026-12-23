@@ -435,3 +435,115 @@ rules:
     check: secnet-no-policy
     controls: ["tenant-isolation/network"]
     remediation: Add a default deny MultiNetworkPolicy in the pod's namespace with the annotation k8s.v1.cni.cncf.io/policy-for naming the network, and make sure something enforces it (useMultiNetworkPolicy on OpenShift). This is a gap in coverage, not proof of a leak.
+
+  - id: GPW-300
+    title: Pod in a confidential namespace does not use a confidential runtime class
+    severity: high
+    check: cc-runtime-class
+    evidence: configured
+    controls: ["tenant-isolation/confidential"]
+    remediation: Give the pod a runtime class whose handler runs it in a confidential virtual machine, for example kata-qemu-snp or kata-qemu-tdx, or move it out of the namespace. A handler of your own goes into confidentialHandlers in the scan config. Peer pods (kata-remote) are not judged.
+
+  - id: GPW-301
+    title: Pod uses a development or debug confidential runtime class
+    severity: medium
+    check: cc-dev-class
+    evidence: configured
+    controls: ["tenant-isolation/confidential"]
+    remediation: Use the release runtime class of the hardware you have. The coco-dev classes run without a trusted execution environment, and the debug and devkit variants are for development. The severity is high in a namespace declared confidential.
+
+  - id: GPW-302
+    title: Confidential pod overrides the guest by annotation
+    severity: medium
+    check: cc-annotations
+    evidence: configured
+    controls: ["tenant-isolation/confidential"]
+    remediation: Remove the io.katacontainers.config annotations from the pod, except cc_init_data, the agent policy and sizing, and limit enable_annotations in the Kata configuration of the nodes. The guest kernel, image, initrd and firmware should come from the platform. The severity is high for an annotation that replaces a part of that base.
+
+  - id: GPW-303
+    title: Confidential pod sets no agent policy
+    severity: medium
+    check: cc-agent-policy
+    evidence: configured
+    controls: ["tenant-isolation/confidential"]
+    remediation: Give the pod an agent policy, in cc_init_data or the agent policy annotation, unless the guest image already has a restrictive one. Without a policy the host can ask the Kata agent to run commands in the pod. This finding is low on OpenShift, and the policy inside a guest image is not visible to the scan.
+
+  - id: GPW-304
+    title: GPU node reports a broken confidential computing mode (experimental)
+    severity: medium
+    check: cc-node-mode
+    evidence: node-reported
+    controls: ["tenant-isolation/confidential"]
+    remediation: Look at the logs of the CC manager on the node and set nvidia.com/cc.mode again. A change can take a few minutes, so scan again before acting on a mismatch. Never run tenant data on a GPU in devtools mode.
+
+  - id: GPW-305
+    title: Confidential GPU pod runs on a node that does not report the mode on (experimental)
+    severity: high
+    check: cc-pod-on-node
+    evidence: node-reported
+    controls: ["tenant-isolation/confidential"]
+    remediation: Schedule confidential GPU pods only on nodes that report nvidia.com/cc.mode.state on or ppcie, for example with a node selector, and fix the mode on the node.
+
+  - id: GPW-306
+    title: Kata sandbox workloads without the GPU confidential computing mode on (experimental)
+    severity: medium
+    check: cc-operator-mode
+    evidence: configured
+    controls: ["tenant-isolation/confidential"]
+    remediation: Set spec.ccManager.enabled to true and defaultMode to "on" in the ClusterPolicy. A label on a node overrides the default for that node only.
+
+  - id: GPW-307
+    title: GPU sharing on a node in confidential computing mode (experimental)
+    severity: medium
+    check: cc-gpu-sharing
+    evidence: node-reported
+    controls: ["tenant-isolation/confidential"]
+    remediation: Set the MIG layout of the node to all-disabled and remove the sharing config. NVIDIA lists MIG and MPS as not supported in confidential computing configurations.
+
+  - id: GPW-308
+    title: Key broker runs inside the cluster it serves
+    severity: medium
+    check: cc-broker-inside
+    evidence: configured
+    controls: ["tenant-isolation/confidential"]
+    remediation: Run the key broker service (Trustee, for example) in a separate cluster or host that the people who administer this cluster do not control.
+
+  - id: GPW-309
+    title: Confidential node offers both passthrough and ordinary GPU resources (experimental)
+    severity: medium
+    check: cc-two-gpu-plugins
+    evidence: node-reported
+    controls: ["tenant-isolation/confidential"]
+    remediation: Keep nodes for confidential containers apart from nodes that run the ordinary device plugin, with the nvidia.com/gpu.workload.config node label.
+
+  - id: GPW-320
+    title: Secrets are stored in etcd without encryption
+    severity: low
+    check: enc-secrets
+    evidence: configured
+    controls: ["tenant-isolation/encryption"]
+    remediation: Turn on encryption at rest, on OpenShift with spec.encryption.type of the APIServer and elsewhere with --encryption-provider-config. The default of kubeadm and OpenShift is off. The severity is medium where confidential computing is claimed.
+
+  - id: GPW-321
+    title: Tenant volumes use a storage class without volume encryption
+    severity: low
+    check: enc-volumes
+    evidence: configured
+    controls: ["tenant-isolation/encryption"]
+    remediation: 'Use a storage class that encrypts volumes, for example encrypted: "true" with Ceph CSI or Longhorn and a key of your own. Self-encrypting drives are not visible to the scan. The severity is medium in a namespace declared confidential.'
+
+  - id: GPW-322
+    title: Pod network encryption is off
+    severity: low
+    check: enc-pod-network
+    evidence: configured
+    controls: ["tenant-isolation/encryption"]
+    remediation: Turn on WireGuard or IPsec in Cilium, WireGuard in Calico or IPsec in OVN-Kubernetes if the network between nodes is not trusted. The severity is medium when confidential namespaces are declared.
+
+  - id: GPW-323
+    title: Confidential pod uses RDMA or a secondary network
+    severity: low
+    check: cc-unprotected-nets
+    evidence: configured
+    controls: ["tenant-isolation/confidential"]
+    remediation: Check how this traffic is protected. The pod network settings the scan reads do not apply to it, so the application may have to encrypt it.

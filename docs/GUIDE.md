@@ -15,7 +15,10 @@ rule details and known limits.
   that tenants can use. It also reads admission webhooks, the NVIDIA device
   plugin sharing config (time-slicing and MPS) and nodes, and flags webhooks
   that fail open or that a tenant can steer around, GPU sharing between
-  tenants, and GPU nodes that run pods of several tenants.
+  tenants, and GPU nodes that run pods of several tenants. It also reports
+  missing encryption settings and, where a cluster claims confidential
+  computing, checks that claim against the settings (see
+  [Confidential computing checks](#confidential-computing-checks)).
 - `gpuwarden scan --slurm` does the same kind of check for a Slurm cluster, see
   [Slurm](#slurm) below. It has only run against saved command output so far.
 - `gpuwarden scan --fabric-dir` checks saved InfiniBand partition and subnet
@@ -267,6 +270,9 @@ run. See [docs/gpuwarden.example.yaml](gpuwarden.example.yaml).
 platformNamespaces: [cert-manager, kyverno]   # not tenants
 tenantNamespaces: ["team-*", ml-prod]         # when set, only these are tenants
 gpuDrivers: [gpu.nvidia.com]                  # extra DRA drivers that count as GPUs
+confidentialNamespaces: [medical-records]     # meant to run confidential workloads
+confidentialHandlers: [my-tee-handler]        # extra confidential RuntimeClass handlers
+ordinaryHandlers: [my-sandbox]                # handlers of yours that are not confidential
 failOn: medium                                # low | medium | high | critical
 ```
 
@@ -629,6 +635,136 @@ see [docs/verify-schema.md](verify-schema.md).
 `gpuwarden verify` exit codes: 0 all probes pass, 1 a leak in isolated mode,
 2 usage or cluster error, 4 inconclusive.
 
+## Confidential computing checks
+
+These rules compare what a cluster says about confidential computing with what
+its settings show. They read configuration and node labels. They do not check
+attestation, so none of their results proves anything about the hardware or
+about what is protected. Every finding and note ends with its evidence level,
+and the JSON report has it in `evidence`.
+
+| Level | What it means | In this version |
+| --- | --- | --- |
+| configured | a setting somebody wrote, which may not be what runs | yes |
+| reported by the node (`node-reported`) | a component on the node wrote it, so a compromised node can write anything | yes |
+| proven by attestation | signed evidence from the hardware was checked | no, not done at all |
+
+A passing rule means the settings it reads do not contradict the claim. It does
+not mean the workload is confidential.
+
+### Claiming confidential computing
+
+GPW-300 to GPW-309 and GPW-323 run only when the input claims it, through any
+of these:
+
+- `confidentialNamespaces` in the scan config (names or globs);
+- a pod or workload whose RuntimeClass has a confidential handler, or one of
+  the development variants;
+- a node that asks for `nvidia.com/cc.mode` `on`, `ppcie` or `devtools`;
+- a GPU Operator ClusterPolicy in Kata mode (`sandboxWorkloads.enabled: true`,
+  `mode: kata`) with `ccManager.enabled: true` and a default mode other than
+  `off`. Kata mode alone also runs ordinary Kata GPU workloads, so it is not a
+  claim.
+
+Without a claim they are listed as not applicable (`no-claim` in the report),
+report nothing and do not change the exit code. If Pods, workloads, Nodes,
+RuntimeClasses or the ClusterPolicy could not be read and no claim was found,
+the rules are skipped as not collected instead, and the scan is incomplete.
+The same goes for manifest files that were not read. If a pod names a runtime
+class that was not read or has an unknown handler, and nothing else makes a
+claim, the report says it is not known and does not say there is none.
+
+In a `--dir` scan only a pod or workload counts as something found in a
+declared namespace (a Namespace object or a ConfigMap does not), and only a
+`node.k8s.io` RuntimeClass defines a handler. A scan of files still takes the
+RuntimeClass and Node objects in them as written.
+
+What these rules cannot judge under a claim makes the scan incomplete (exit 3),
+so a declared namespace does not pass as clean. That covers a pod on an unknown
+handler, GPU nodes without a reported state when the operator makes the claim,
+and, in a live scan, a confidential GPU Deployment, StatefulSet or DaemonSet
+that wants replicas and has no pods of its own. Manifest files hold no pods and
+often no Nodes, so there these last gaps are only noted: a `--dir` scan says
+that a live scan judges them.
+It does not cover pods
+outside `--namespace`, pods in namespaces the scan leaves out (system namespaces
+in a live scan, only the ones named by `--system-namespaces` in a `--dir` scan,
+and in both cases a declared confidential namespace is still checked), or a key
+broker that was not found.
+A `--namespace` scan of another namespace than the declared ones keeps its exit
+code and says they were not checked. Without a claim, and for the encryption
+rules, what cannot be seen (a managed control plane, an unknown storage driver
+or network plugin) is noted as not judged and the exit code stays as it was.
+
+`ordinaryHandlers` tells the rules that a handler of yours is not confidential.
+Names are exact. A built-in confidential or development handler is refused, a
+declared namespace still gets GPW-300 on it, and it says nothing about a
+RuntimeClass that was not read. The scan prints the list and records it in the
+report's `scope`.
+
+The handler decides what counts, not the name of the RuntimeClass. Built in are
+the Kata Containers 4.5.0 handlers for SEV-SNP, TDX and IBM Secure Execution
+(with their NVIDIA GPU forms), the ones of the OpenShift sandboxed containers
+operator, and `kata-cc` of AKS. `kata-qemu-coco-dev` and the `-debug` and
+`-devkit` variants are development classes. A handler that is in no list,
+`kata-remote` (peer pods) included, is not judged and the report says so. Add
+your own with `confidentialHandlers`.
+
+### The rules
+
+| Rule | Severity | Evidence | What it reports |
+| --- | --- | --- | --- |
+| GPW-300 | high | configured | pod or workload in a declared namespace with no runtime class, or with a handler that is not confidential |
+| GPW-301 | medium, high in a declared namespace | configured | pod on a development or debug confidential class |
+| GPW-302 | medium, high for path, kernel, image, initrd, firmware, firmware_volume, jailer_path, virtio_fs_daemon or guest_hook_path | configured | confidential pod with any `io.katacontainers.config.*` annotation other than `cc_init_data`, the agent policy and the sizing ones (`default_vcpus`, `default_max_vcpus`, `default_memory`, `memory_slots`, `default_gpus`, `default_gpu_model`). That includes `kernel_params`, which some Confidential Containers guides use. Only the names are shown, high ones first, never their values. Not looked at: `io.katacontainers.enable_vcpus_pinning`, `asset_hash_type`, `container.resource.*` and `sgx.intel.com/epc`, which in the Kata 4.5.0 source change host pinning, how an annotated asset is checked, or resources, and not what the guest is built from |
+| GPW-303 | medium, low on OpenShift | configured | confidential pod with neither `cc_init_data` nor an agent policy annotation. A policy built into the guest image is not visible |
+| GPW-304 (experimental) | medium, high for failed or devtools on a node with confidential pods | reported by the node | `nvidia.com/cc.mode.state` failed or devtools, different from `cc.mode`, or ready while off |
+| GPW-305 (experimental) | high | reported by the node | confidential GPU pod on a node whose state is not `on` or `ppcie` |
+| GPW-306 (experimental) | medium, high for devtools | configured | Kata sandbox workloads with the CC manager off, or with a default mode of `off` or `devtools`, whatever the node labels say |
+| GPW-307 (experimental) | medium | reported by the node | MIG or replicas on a node in confidential computing mode |
+| GPW-308 | medium | configured | a key broker (Trustee) in the cluster that runs the confidential workloads. One that is not recognized is only noted |
+| GPW-309 (experimental) | medium | reported by the node | one node offering both `nvidia.com/pgpu` and `nvidia.com/gpu` |
+| GPW-323 | low | configured | confidential pod with an RDMA device or a secondary network |
+
+The rules marked experimental read GPU node labels and GPU Operator settings.
+They follow the vendor documentation and source code and have never run on a
+cluster with confidential GPUs.
+
+### Encryption settings
+
+These four run without a claim and report a setting that is off. A setting
+that is on does not show that data is protected.
+
+| Rule | Severity | What it reports |
+| --- | --- | --- |
+| GPW-320 | low, medium with a claim | OpenShift `spec.encryption.type` unset or `identity`, or a `kube-apiserver` pod without `--encryption-provider-config`. Managed control planes and k3s show neither, and are noted as not judged. The file behind the flag is not read |
+| GPW-321 | low, medium in a declared namespace | tenant PersistentVolumeClaim on a Ceph CSI or Longhorn StorageClass without `encrypted: "true"`, or on local-path. The class is the one Kubernetes would use: the `volume.beta.kubernetes.io/storage-class` annotation, then `spec.storageClassName`, then every default class. When the annotation and the field name different classes, both are judged, and an empty annotation is ignored. A `null` counts as no field, as it does for the API server. A claim that asks for no class, or names it with something that is not a string, is noted as not judged. One finding per class. Cloud and other provisioners are noted as not judged |
+| GPW-322 | low, medium with declared namespaces | Cilium without WireGuard or IPsec, Calico without WireGuard, or OVN-Kubernetes without IPsec. Other network plugins are not judged |
+| GPW-130 (Slurm) | low | `TLSType` is `tls/none` or unset on Slurm 25.05 or newer |
+
+They are low because most clusters have at least one of these off: kubeadm and
+OpenShift do not encrypt Secrets at rest unless asked, and pod network
+encryption is off by default in Cilium, Calico and OVN-Kubernetes. With the
+default `--fail-on` they do not change the exit code.
+
+The scan reads StorageClasses, PersistentVolumeClaims, the OpenShift APIServer
+and Network settings, the Calico FelixConfiguration, the Trustee operator
+objects and four keys of the `cilium-config` ConfigMap. It never reads a
+Secret or a key.
+
+### What no rule covers
+
+- GPU memory contents, and how NVLink traffic between GPUs is protected.
+- InfiniBand, RoCE and other RDMA traffic, and secondary networks.
+- Traffic within one node, and host network traffic.
+- Self-encrypting drives, disk encryption of the hosts and encryption done by
+  the application.
+- Firmware versions, BIOS settings, and whether a CPU's confidential computing
+  is really on.
+- Whether an agent policy, an init data document or a key release policy is any
+  good. Only its presence is looked at.
+- With `--namespace`, a key broker or API server outside that namespace.
+
 ## Slurm
 
 ```
@@ -682,6 +818,7 @@ The Slurm rules live in `pkg/rules/slurm.yaml` and are numbered from GPW-100:
 | GPW-112 | medium | a GPU partition has no `AllowAccounts` or `AllowGroups` limit and is not exclusive per user |
 | GPW-113 | high | the `SLURM_VERSION` of `scontrol show config` has published security flaws (see [Known-vulnerable versions](#known-vulnerable-versions)) |
 | GPW-114 | medium | Slurm metrics are on and can be read without a login (see [Metrics without a login](#metrics-without-a-login)) |
+| GPW-130 | low | no TLS for Slurm's own traffic (see [Encryption settings](#encryption-settings)) |
 
 GPW-103 follows the Slurm documentation: with `select/cons_tres`, jobs of
 different users share a node by default, even with `OverSubscribe=NO`.

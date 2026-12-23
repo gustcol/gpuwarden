@@ -79,7 +79,7 @@ requests. The scanner image and the manifests have not been built or applied.
 | `gpuwarden_namespace_findings` | the same and `tenant_namespace` | Only with `--metrics-namespaces`, only counts above 0 |
 | `gpuwarden_rule_not_evaluated` | `command`, `rule` | The rule did not run for lack of input |
 | `gpuwarden_rule_partial` | `command`, `rule` | The rule ran but did not judge everything, or, on a Slurm release that was not checked, its result is not confirmed (this case leaves `gpuwarden_run_complete` as it is) |
-| `gpuwarden_rule_not_applicable` | `command`, `rule` | The rule is for another platform |
+| `gpuwarden_rule_not_applicable` | `command`, `rule` | The rule is for another platform, or checks confidential computing and nothing claims it |
 | `gpuwarden_input_newest_timestamp_seconds` | `command`, and `layer` for `correlate` (`scheduler` for pod records, `sacct`, `gpu`, `host`, `network`) | Time of the newest record read. `anomaly` and `correlate` only |
 | `gpuwarden_run_complete` | `command` | 1 when all input was read, every applicable rule ran and no Slurm setting was left unjudged |
 | `gpuwarden_last_run_timestamp_seconds` | `command` | When the last run wrote the file |
@@ -399,6 +399,9 @@ arguments in the catalog entry:
 - `--profile`, `--platform` and `--fail-on` work as they do in `scan`.
 
 A `--config` file can't be used, because AICR mounts no file of yours.
+So `aicr` can't be told about confidential namespaces or handlers yet. Its
+confidential computing rules run only when the cluster itself makes the claim,
+through a runtime class, a node label or the GPU Operator.
 
 ### What it checks and what it doesn't
 

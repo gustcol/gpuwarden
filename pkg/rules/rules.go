@@ -29,6 +29,9 @@ type Rule struct {
 	// Platforms lists where the rule applies: kubernetes, openshift or both.
 	// Empty means both.
 	Platforms []string `yaml:"platforms" json:"platforms,omitempty"`
+	// Evidence says what a finding of the rule rests on, for the rules that
+	// state it: configured or node-reported. Empty for the other rules.
+	Evidence string `yaml:"evidence" json:"evidence,omitempty"`
 }
 
 // Platform names used in the catalogue and by the scanner.
@@ -131,6 +134,7 @@ type Finding struct {
 	// ClusterWide marks a finding about the whole cluster that happens to be
 	// reported on a namespaced object, so --namespace keeps it.
 	ClusterWide bool     `json:"-"`
+	Evidence    string   `json:"evidence,omitempty"`
 	Controls    []string `json:"controls,omitempty"`
 	Remediation string   `json:"remediation,omitempty"`
 }
@@ -157,13 +161,17 @@ func Load(data []byte) ([]Rule, error) {
 			return nil, fmt.Errorf("duplicate rule id %s", r.ID)
 		}
 		seen[r.ID] = true
-		if _, ok := checks[r.Check]; !ok {
+		_, perObject := checks[r.Check]
+		if _, perScan := scanChecks[r.Check]; !perObject && !perScan {
 			return nil, fmt.Errorf("rule %s: unknown check %q", r.ID, r.Check)
 		}
 		for _, p := range r.Platforms {
 			if p != PlatformKubernetes && p != PlatformOpenShift && p != PlatformSlurm && p != PlatformFabric {
 				return nil, fmt.Errorf("rule %s: unknown platform %q", r.ID, p)
 			}
+		}
+		if r.Evidence != "" && evidenceSuffix(r.Evidence) == "" {
+			return nil, fmt.Errorf("rule %s: unknown evidence level %q", r.ID, r.Evidence)
 		}
 		if SeverityRank(r.Severity) == 0 {
 			return nil, fmt.Errorf("rule %s: unknown severity %q", r.ID, r.Severity)
@@ -221,14 +229,25 @@ func EvaluateWith(rs []Rule, resources []model.Resource, opts Options) []Finding
 	owners := newOwnerIndex(resources)
 	sc := newScope(resources, opts)
 	sc.owners = owners
-	sc.tenantPatterns = opts.TenantNamespaces
-	sc.gpuDrivers = opts.GPUDrivers
-	sc.declared = map[string]bool{}
-	for _, ns := range opts.PlatformNamespaces {
-		sc.declared[ns] = true
-	}
 	for _, rule := range rs {
 		if s, skipped := opts.skip(rule); skipped && !s.Partial {
+			continue
+		}
+		if scan, ok := scanChecks[rule.Check]; ok {
+			for _, h := range sc.runScan(scan, resources, targets) {
+				sev := rule.Severity
+				if h.severity != "" {
+					sev = h.severity
+				}
+				subjects = append(subjects, h.res)
+				out = append(out, Finding{
+					RuleID: rule.ID, Title: rule.Title, Severity: sev,
+					Kind: h.res.Kind(), APIVersion: h.res.APIVersion(), Namespace: h.res.Namespace(), Name: h.res.Name(),
+					AffectedNamespace: h.affected, ClusterWide: h.clusterWide,
+					Message: h.message + evidenceSuffix(rule.Evidence), Evidence: rule.Evidence,
+					Controls: rule.Controls, Remediation: rule.Remediation,
+				})
+			}
 			continue
 		}
 		check := checks[rule.Check]
@@ -270,7 +289,8 @@ func EvaluateWith(rs []Rule, resources []model.Resource, opts Options) []Finding
 						RuleID: rule.ID, Title: rule.Title, Severity: sev,
 						Kind: res.Kind(), APIVersion: res.APIVersion(), Namespace: res.Namespace(), Name: res.Name(),
 						AffectedNamespace: ns,
-						Message:           msg, Controls: rule.Controls, Remediation: rule.Remediation,
+						Message:           msg + evidenceSuffix(rule.Evidence), Evidence: rule.Evidence,
+						Controls: rule.Controls, Remediation: rule.Remediation,
 						ClusterWide: rule.Check == "gpu-vulnerable-version",
 					})
 				}

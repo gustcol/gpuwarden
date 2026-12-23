@@ -46,7 +46,7 @@ func TestMultusConfigMapIsKept(t *testing.T) {
 		return model.Resource{"kind": "ConfigMap", "metadata": map[string]any{"name": name, "namespace": "kube-system"},
 			"data": map[string]any{key: `{"namespaceIsolation":true}`}}
 	}
-	got := OnlyGPUConfigMaps([]model.Resource{
+	got := FilterConfigMaps([]model.Resource{
 		cm("multus-daemon-config", "daemon-config.json"), cm("other", "daemon-config.json"), cm("multus-daemon-config", "x"),
 	})
 	if len(got) != 1 || got[0].Name() != "multus-daemon-config" {

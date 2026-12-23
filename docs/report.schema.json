@@ -51,6 +51,21 @@
           "items": { "type": "string" },
           "description": "DRA driver names from the scan config."
         },
+        "confidentialNamespaces": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Namespaces (names or globs) the scan config declares confidential."
+        },
+        "confidentialHandlers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "RuntimeClass handlers the scan config adds to the confidential ones."
+        },
+        "ordinaryHandlers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "RuntimeClass handlers the scan config declares not confidential."
+        },
         "failOn": { "$ref": "#/$defs/severity", "description": "Effective --fail-on threshold, recorded only when set by the flag or the config file." },
         "profile": { "type": "string", "description": "Built-in profile that was used." },
         "cluster": {
@@ -72,8 +87,8 @@
         "properties": {
           "ruleId": { "type": "string" },
           "reason": {
-            "enum": ["platform", "not-collected"],
-            "description": "platform: the rule names the other platform, or the Slurm release is too old to have what it checks (informational). not-collected: an input kind could not be read."
+            "enum": ["platform", "not-collected", "no-claim"],
+            "description": "platform: the rule names the other platform, or the Slurm release is too old to have what it checks (informational). not-collected: an input kind could not be read. no-claim: the rule checks confidential computing and nothing in the input claims it (informational)."
           },
           "detail": { "type": "string" }
         }
@@ -87,7 +102,7 @@
         "required": ["ruleId", "reason", "namespaces", "detail"],
         "properties": {
           "ruleId": { "type": "string" },
-          "reason": { "enum": ["cilium-not-evaluated", "version-unknown", "setting-unknown", "release-unchecked", "partition-file", "not-judged"], "description": "partition-file: opensm.conf names a partition file, and the saved partitions.conf was read as a copy of it (namespaces is empty, detail has the path). cilium-not-evaluated: a Cilium policy guards these namespaces and was not evaluated. version-unknown: the version of a component could not be read or judged (namespaces is empty, detail says which). setting-unknown: the collected configuration lacks a value the rule needs (namespaces is empty, detail names it); the scan is incomplete. not-judged: a secondary network rule could not judge something; the scan is not incomplete for it. release-unchecked: the Slurm release is not one the rules were checked against (namespaces is empty, detail names it); informational. New reasons may be added." },
+          "reason": { "enum": ["cilium-not-evaluated", "version-unknown", "setting-unknown", "release-unchecked", "partition-file", "not-judged", "not-covered"], "description": "partition-file: opensm.conf names a partition file, and the saved partitions.conf was read as a copy of it (namespaces is empty, detail has the path). cilium-not-evaluated: a Cilium policy guards these namespaces and was not evaluated. version-unknown: the version of a component could not be read or judged (namespaces is empty, detail says which). setting-unknown: the collected configuration lacks a value the rule needs (namespaces is empty, detail names it); the scan is incomplete. release-unchecked: the Slurm release is not one the rules were checked against (namespaces is empty, detail names it); informational. not-judged: an encryption or secondary network rule could not judge something, or it is not known whether confidential computing is claimed; the scan is not incomplete for it. not-covered: a setting is on, and detail says what it does not cover. New reasons may be added." },
           "namespaces": { "type": "array", "items": { "type": "string" }, "description": "Sorted namespaces the rule did not judge." },
           "detail": { "type": "string" }
         }
@@ -214,7 +229,8 @@
           },
           "message": { "type": "string" },
           "remediation": { "type": "string" },
-          "controls": { "type": "array", "items": { "type": "string" } }
+          "controls": { "type": "array", "items": { "type": "string" } },
+          "evidence": { "enum": ["configured", "node-reported"], "description": "Optional. What a confidential computing or encryption finding rests on: a setting somebody wrote, or something a component on the node reported. Neither is attestation." }
         }
       }
     }

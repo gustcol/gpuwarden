@@ -76,8 +76,13 @@ type Scope struct {
 	// values of the scan config (file, profile and flags combined).
 	TenantNamespaces []string `json:"tenantNamespaces,omitempty"`
 	GPUDrivers       []string `json:"gpuDrivers,omitempty"`
-	FailOn           string   `json:"failOn,omitempty"`
-	Profile          string   `json:"profile,omitempty"`
+	// ConfidentialNamespaces and ConfidentialHandlers are what the scan
+	// config claims about confidential computing.
+	ConfidentialNamespaces []string `json:"confidentialNamespaces,omitempty"`
+	ConfidentialHandlers   []string `json:"confidentialHandlers,omitempty"`
+	OrdinaryHandlers       []string `json:"ordinaryHandlers,omitempty"`
+	FailOn                 string   `json:"failOn,omitempty"`
+	Profile                string   `json:"profile,omitempty"`
 	// Cluster is the cluster a live scan used.
 	Cluster *ClusterScope `json:"cluster,omitempty"`
 }
@@ -190,6 +195,9 @@ type Finding struct {
 	Message     string   `json:"message"`
 	Remediation string   `json:"remediation"`
 	Controls    []string `json:"controls"`
+	// Evidence says what the finding rests on, for the rules that state it:
+	// configured or node-reported.
+	Evidence string `json:"evidence,omitempty"`
 }
 
 // Input is everything Build needs. Times are passed in so tests can fix them.
@@ -217,10 +225,14 @@ type Input struct {
 	// Effective scan config, recorded under scope. All optional.
 	TenantNamespaces []string
 	GPUDrivers       []string
-	FailOn           string
-	Profile          string
-	ClusterServer    string
-	ClusterContext   string
+	// ConfidentialNamespaces and ConfidentialHandlers come from the scan config.
+	ConfidentialNamespaces []string
+	ConfidentialHandlers   []string
+	OrdinaryHandlers       []string
+	FailOn                 string
+	Profile                string
+	ClusterServer          string
+	ClusterContext         string
 
 	// Cluster and Inventory come from BuildCluster and BuildInventory. Both
 	// may be nil.
@@ -268,6 +280,7 @@ func Build(in Input) Report {
 			Namespace: AffectedNamespace(f),
 			Resource:  Resource{Kind: f.Kind, Namespace: f.Namespace, Name: f.Name, APIVersion: f.APIVersion},
 			Message:   f.Message, Remediation: f.Remediation, Controls: controls,
+			Evidence: f.Evidence,
 		})
 	}
 	sortFindings(findings)
@@ -275,8 +288,8 @@ func Build(in Input) Report {
 	skipped := make([]SkippedRule, 0, len(in.Skips))
 	var notes []Note
 	for _, sk := range in.Skips {
-		if sk.Reason == rules.SkipVersion || sk.Reason == rules.SkipSetting || sk.Reason == rules.SkipRelease || sk.Reason == rules.SkipPartitionFile ||
-			sk.Reason == rules.SkipNotJudged {
+		if sk.Reason == rules.SkipVersion || sk.Reason == rules.SkipSetting || sk.Reason == rules.SkipRelease ||
+			sk.Reason == rules.SkipPartitionFile || sk.Reason == rules.SkipNotCovered || sk.Reason == rules.SkipNotJudged {
 			notes = append(notes, Note{RuleID: sk.RuleID, Reason: sk.Reason, Namespaces: []string{}, Detail: sk.Detail})
 			continue
 		}
@@ -352,11 +365,16 @@ func buildScope(in Input) *Scope {
 		GPUDrivers:         sorted(in.GPUDrivers),
 		FailOn:             in.FailOn,
 		Profile:            in.Profile,
+
+		ConfidentialNamespaces: sorted(in.ConfidentialNamespaces),
+		ConfidentialHandlers:   sorted(in.ConfidentialHandlers),
+		OrdinaryHandlers:       sorted(in.OrdinaryHandlers),
 	}
 	if in.ClusterServer != "" || in.ClusterContext != "" {
 		s.Cluster = &ClusterScope{Server: in.ClusterServer, Context: in.ClusterContext}
 	}
 	if s.PlatformNamespaces == nil && s.SystemNamespaces == nil && s.TenantNamespaces == nil && s.GPUDrivers == nil &&
+		s.ConfidentialNamespaces == nil && s.ConfidentialHandlers == nil && s.OrdinaryHandlers == nil &&
 		s.FailOn == "" && s.Profile == "" && s.Cluster == nil {
 		return nil
 	}

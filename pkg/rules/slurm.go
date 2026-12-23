@@ -40,6 +40,7 @@ var slurmNeeds = map[string][]string{
 	"slurm-shared-gpu":        {model.KindSlurmConfig, model.KindSlurmNode},
 	"slurm-constrain-cores":   {model.KindSlurmCgroup},
 	"slurm-partition-access":  {model.KindSlurmPartition, model.KindSlurmNode},
+	"slurm-tls":               {model.KindSlurmConfig},
 }
 
 func init() {
@@ -56,6 +57,7 @@ func init() {
 	checks["slurm-shared-gpu"] = slurmConfigCheck(checkSlurmSharedGPU)
 	checks["slurm-constrain-cores"] = checkSlurmConstrainCoresRAM
 	checks["slurm-partition-access"] = checkSlurmPartitionAccess
+	checks["slurm-tls"] = slurmConfigCheck(checkSlurmTLS)
 	for k, v := range slurmNeeds {
 		checkNeeds[k] = v
 	}

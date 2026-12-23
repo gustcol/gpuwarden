@@ -14,11 +14,11 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 15,
+    "ruleCount": 16,
     "bySeverity": {
       "critical": 1,
       "high": 4,
-      "low": 1,
+      "low": 2,
       "medium": 9
     },
     "rules": [
@@ -156,16 +156,25 @@
           "slurm"
         ],
         "applied": true
+      },
+      {
+        "id": "GPW-130",
+        "title": "Slurm does not use TLS for its own traffic",
+        "severity": "low",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
       }
     ]
   },
   "summary": {
     "resources": 11,
-    "findings": 15,
+    "findings": 16,
     "bySeverity": {
       "critical": 1,
       "high": 4,
-      "low": 1,
+      "low": 2,
       "medium": 9
     }
   },
@@ -424,6 +433,24 @@
       "controls": [
         "tenant-isolation/cleanup"
       ]
+    },
+    {
+      "ruleId": "GPW-130",
+      "severity": "low",
+      "title": "Slurm does not use TLS for its own traffic",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmConfig",
+        "namespace": "",
+        "name": "slurm",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "TLSType is tls/none or unset, so Slurm does not use TLS for its own traffic (evidence: configured)",
+      "remediation": "On Slurm 25.05 and newer, set TLSType=tls/s2n and give the daemons their certificates, or protect the network between them another way. See https://slurm.schedmd.com/tls.html.",
+      "controls": [
+        "tenant-isolation/encryption"
+      ],
+      "evidence": "configured"
     }
   ]
 }

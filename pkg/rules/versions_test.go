@@ -205,7 +205,9 @@ func TestSlurmVersion(t *testing.T) {
 			got = append(got, f.RuleID+" "+f.Message)
 		}
 		for _, s := range rules.VersionNotes(rs, res.Resources, opts) {
-			notes = append(notes, s.RuleID+" "+s.Detail)
+			if s.RuleID == "GPW-113" { // GPW-130 has its own release note
+				notes = append(notes, s.RuleID+" "+s.Detail)
+			}
 		}
 		g, n := strings.Join(got, "\n"), strings.Join(notes, "\n")
 		if (c.want == "") != (g == "") || (c.want != "" && (!strings.HasPrefix(g, "GPW-113 ") || !strings.Contains(g, c.want))) {

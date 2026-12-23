@@ -35,7 +35,7 @@ production.
 - `gpuwarden aicr`: the live scan as an external validator for NVIDIA AI Cluster
   Runtime, written against the source of v1.5.0. It has never run inside AI
   Cluster Runtime.
-- `gpuwarden scan`: 78 rules for Kubernetes, OpenShift, Slurm and InfiniBand.
+- `gpuwarden scan`: 93 rules for Kubernetes, OpenShift, Slurm and InfiniBand.
   It reads a live cluster (not for InfiniBand) or saved files, changes nothing,
   and writes text, JSON or a single HTML page. A check it could not run is
   listed as skipped.
@@ -54,6 +54,17 @@ production.
   listed and makes the scan incomplete.
 - GPW-114: Slurm metrics that can be read without a login, on Slurm 25.11 and
   newer.
+- Confidential computing checks, GPW-300 to GPW-309 and GPW-323. They run only
+  where confidential computing is claimed (`confidentialNamespaces` in the scan
+  config, a confidential runtime class or the GPU Operator's Kata mode), and
+  every result says whether it is configured or reported by the node. They do
+  not check attestation. The GPU node rules are experimental. `ordinaryHandlers` names
+  runtime handlers of your own that are not confidential.
+- Encryption setting checks: Secrets at rest (GPW-320), tenant volumes
+  (GPW-321), pod network (GPW-322) and Slurm TLS (GPW-130). They report
+  settings that are off, mostly as low. A live scan now also lists
+  StorageClasses and PersistentVolumeClaims. A scanner that runs with the old
+  ClusterRole exits 3 until `deploy/scanner-rbac.yaml` is applied again.
 - `gpuwarden correlate`: joins scheduler, GPU, network and host records.
   Experimental.
 - `gpuwarden correlate` can read saved `scontrol` output on Slurm

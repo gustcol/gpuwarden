@@ -18,5 +18,21 @@ tenantNamespaces:
 gpuDrivers:
   - gpu.nvidia.com
 
+# Namespaces that are meant to run confidential workloads. Names or globs.
+# This is one way to claim confidential computing: GPW-300 to GPW-309 and
+# GPW-323 run only under a claim.
+confidentialNamespaces:
+  - medical-records
+
+# RuntimeClass handlers that count as confidential, added to the built-in
+# Kata, OpenShift and AKS ones.
+confidentialHandlers:
+  - my-tee-handler
+
+# RuntimeClass handlers of your own that are not confidential, by exact name.
+# Under a claim, a pod on an unknown handler makes the scan incomplete.
+ordinaryHandlers:
+  - my-sandbox
+
 # Lowest severity that makes the exit code 1: low, medium, high or critical.
 failOn: high

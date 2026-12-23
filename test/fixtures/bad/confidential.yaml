@@ -1,0 +1,120 @@
+# Confidential computing claims that the settings around them do not back up.
+# The tests declare tenant-cc as a confidential namespace, as a scan config
+# would with confidentialNamespaces.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-cc
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata: {name: kata-qemu-snp}
+handler: kata-qemu-snp
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata: {name: kata-qemu-nvidia-gpu-snp}
+handler: kata-qemu-nvidia-gpu-snp
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata: {name: kata-qemu-coco-dev}
+handler: kata-qemu-coco-dev
+---
+# GPW-300: an ordinary container in the declared namespace.
+# GPW-323: it also attaches to a second network.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cc-plain
+  namespace: tenant-cc
+  annotations: {k8s.v1.cni.cncf.io/networks: storage-net}
+spec:
+  containers:
+    - {name: app, image: registry.example.com/app:1}
+---
+# GPW-301: the test class without a TEE.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cc-dev
+  namespace: tenant-cc
+spec:
+  runtimeClassName: kata-qemu-coco-dev
+  containers:
+    - {name: app, image: registry.example.com/app:1}
+---
+# GPW-302: the pod picks its own guest kernel. GPW-303: no agent policy.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cc-override
+  namespace: tenant-cc
+  annotations:
+    io.katacontainers.config.hypervisor.kernel: /opt/kata/share/kata-containers/vmlinux-custom
+spec:
+  runtimeClassName: kata-qemu-snp
+  containers:
+    - {name: app, image: registry.example.com/app:1}
+---
+# GPW-305: a confidential GPU pod on a node with the mode off.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cc-gpu
+  namespace: tenant-cc
+spec:
+  runtimeClassName: kata-qemu-nvidia-gpu-snp
+  nodeName: cc-node-off
+  containers:
+    - name: train
+      image: registry.example.com/train:1
+      resources: {limits: {nvidia.com/pgpu: 1}}
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: cc-node-off
+  labels:
+    nvidia.com/gpu.present: "true"
+    nvidia.com/cc.mode: "off"
+    nvidia.com/cc.mode.state: "off"
+    nvidia.com/cc.ready.state: "false"
+---
+# GPW-304: the mode change failed. GPW-307 is on the next node.
+apiVersion: v1
+kind: Node
+metadata:
+  name: cc-node-failed
+  labels:
+    nvidia.com/cc.mode: "on"
+    nvidia.com/cc.mode.state: "failed"
+---
+# GPW-307 (sharing with the mode on) and GPW-309 (two kinds of GPU resource).
+apiVersion: v1
+kind: Node
+metadata:
+  name: cc-node-shared
+  labels:
+    nvidia.com/cc.mode: "on"
+    nvidia.com/cc.mode.state: "on"
+    nvidia.com/cc.ready.state: "true"
+    nvidia.com/gpu.replicas: "4"
+status:
+  allocatable: {nvidia.com/pgpu: "1", nvidia.com/gpu: "1"}
+---
+# GPW-306: Kata sandbox workloads with the CC manager not enabled.
+apiVersion: nvidia.com/v1
+kind: ClusterPolicy
+metadata:
+  name: cc-cluster-policy
+spec:
+  sandboxWorkloads: {enabled: true, mode: kata}
+  ccManager: {enabled: false}
+---
+# GPW-308: the key broker runs in the cluster it serves.
+apiVersion: confidentialcontainers.org/v1alpha1
+kind: KbsConfig
+metadata:
+  name: kbsconfig
+  namespace: trustee-operator-system

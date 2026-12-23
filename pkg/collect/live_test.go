@@ -216,16 +216,22 @@ func TestNamespaceFlagScopesTheGets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// ConfigMaps are the one kind read everywhere: the device plugin config
-	// lives in a platform namespace. Everything else stays scoped.
+	// ConfigMaps and the key broker objects are read everywhere: the device
+	// plugin config and the broker live outside the tenant namespace.
+	// Everything else stays scoped.
 	for _, c := range f.calls {
 		line := strings.Join(c, " ")
-		if strings.Contains(line, "--all-namespaces") && !strings.Contains(line, "get configmaps ") {
+		if strings.Contains(line, "--all-namespaces") && !strings.Contains(line, "get configmaps ") &&
+			!strings.Contains(line, "get kbsconfigs.") && !strings.Contains(line, "get trusteeconfigs.") {
 			t.Errorf("--all-namespaces used with a namespace set: %s", line)
 		}
 	}
 	if !f.has("get pods -n tenant-a ") {
 		t.Errorf("pods not scoped with -n: %v", f.calls)
+	}
+	if !f.has("get kbsconfigs.confidentialcontainers.org --all-namespaces") ||
+		!f.has("get trusteeconfigs.confidentialcontainers.org --all-namespaces") {
+		t.Errorf("key broker objects not read everywhere: %v", f.calls)
 	}
 	if !f.has("get namespaces tenant-a") {
 		t.Errorf("namespace not fetched by name: %v", f.calls)

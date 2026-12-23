@@ -194,7 +194,7 @@ func TestCiliumNoteIsNotASkippedRule(t *testing.T) {
 func TestSettingNoteValidatesAgainstSchema(t *testing.T) {
 	rs, _ := rules.DefaultSlurm()
 	res := collect.BuildSlurm(map[string][]byte{"config": []byte(
-		"SLURM_VERSION = 26.05.4\nMetricsType = metrics/openmetrics\nPrivateData = none\n")})
+		"SLURM_VERSION = 26.05.4\nMetricsType = metrics/openmetrics\nPrivateData = none\nTLSType = tls/s2n\n")})
 	opts := rules.Options{Platform: rules.PlatformSlurm}
 	rep := report.Build(report.Input{Version: "test", SourceType: "dir", SourceLoc: "x",
 		Platform: rules.PlatformSlurm, PlatformSource: "flag", Rules: rs,
