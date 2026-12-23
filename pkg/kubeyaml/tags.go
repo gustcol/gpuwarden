@@ -32,10 +32,7 @@ var anchor = regexp.MustCompile("^&[0-9A-Za-z_-]+(?:[ \t\r\n\u0085\u2028\u2029]|
 // starts there must be the value and not a tag.
 func checkTags(text []byte, doc *yaml.Node) error {
 	text = bytes.TrimPrefix(text, []byte("\ufeff"))
-	starts := []int{0} // of each line
-	for _, at := range lineBreak.FindAllIndex(text, -1) {
-		starts = append(starts, at[1])
-	}
+	at := newPositions(text)
 	var walk func(n *yaml.Node) error
 	walk = func(n *yaml.Node) error {
 		switch {
@@ -44,7 +41,7 @@ func checkTags(text []byte, doc *yaml.Node) error {
 			if !plainTags[n.ShortTag()] {
 				return &Refusal{n.Line, tagRefusal}
 			}
-		case n.Line < 1 || n.Line > len(starts) || !startsWithValue(text[starts[n.Line-1]:], n):
+		case !startsWithValue(at.from(n.Line, n.Column), n):
 			return &Refusal{n.Line, tagRefusal}
 		}
 		for _, c := range n.Content {
@@ -57,12 +54,57 @@ func checkTags(text []byte, doc *yaml.Node) error {
 	return walk(doc)
 }
 
-// startsWithValue looks at the text from the line of n. When it is not sure it
-// says no.
+// positions finds a line and column in a text without reading the line again
+// for every value on it.
+type positions struct {
+	text  []byte
+	lines []int // the number of the first character of each line
+	marks []int // the offset of every markEvery-th character
+}
+
+const markEvery = 64
+
+func newPositions(text []byte) positions {
+	p := positions{text: text, lines: []int{0}}
+	breaks := lineBreak.FindAllIndex(text, -1)
+	count := 0
+	for i := 0; i < len(text); count++ {
+		if count%markEvery == 0 {
+			p.marks = append(p.marks, i)
+		}
+		_, size := utf8.DecodeRune(text[i:])
+		i += size
+		if len(breaks) > 0 && breaks[0][1] == i {
+			p.lines = append(p.lines, count+1)
+			breaks = breaks[1:]
+		}
+	}
+	return p
+}
+
+// from is the text from a line and column on, both counted from 1. It is nil
+// for a line that is not there.
+func (p positions) from(line, column int) []byte {
+	if line < 1 || line > len(p.lines) || column < 1 {
+		return nil
+	}
+	char := p.lines[line-1] + column - 1
+	if char/markEvery >= len(p.marks) {
+		return []byte{}
+	}
+	rest := p.text[p.marks[char/markEvery]:]
+	for i := char % markEvery; i > 0 && len(rest) > 0; i-- {
+		_, size := utf8.DecodeRune(rest)
+		rest = rest[size:]
+	}
+	return rest
+}
+
+// startsWithValue looks at the text from the place of n on. When it is not sure
+// it says no.
 func startsWithValue(text []byte, n *yaml.Node) bool {
-	for i := 1; i < n.Column && len(text) > 0; i++ {
-		_, size := utf8.DecodeRune(text)
-		text = text[size:]
+	if text == nil {
+		return false
 	}
 	if n.Anchor != "" {
 		text = text[len(anchor.Find(text)):]

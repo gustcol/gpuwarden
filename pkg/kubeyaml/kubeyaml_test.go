@@ -11,6 +11,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -108,5 +109,40 @@ func TestManyMergesEnd(t *testing.T) {
 	}
 	if _, err := decode("a: &a {b: 1, <<: *a}\n"); err == nil {
 		t.Error("a map that merges itself was read")
+	}
+}
+
+// The place of a value is looked up in the text. That may not mean reading a
+// long line again for each value on it.
+func TestLongLineIsQuick(t *testing.T) {
+	text := "é: [" + strings.Repeat("é, ", 300_000) + "&a # c\n ! x]\n"
+	done := make(chan error, 1)
+	go func() {
+		_, err := decode(text)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || Reason(err) == "" {
+			t.Errorf("the tag at the end of a long line was missed: %v", err)
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("still busy after 20 seconds")
+	}
+}
+
+func TestPositions(t *testing.T) {
+	text := []byte(strings.Repeat("é", 63) + "ab\r\n" + strings.Repeat("x😀", 100) + "\u2028\n" + strings.Repeat("y", 130) + "z")
+	p := newPositions(text)
+	for _, c := range []struct {
+		line, column int
+		want         string
+	}{{1, 1, "é"}, {1, 63, "é"}, {1, 64, "a"}, {1, 65, "b"}, {2, 1, "x"}, {2, 2, "😀"}, {2, 200, "😀"}, {3, 1, "\n"}, {4, 1, "y"}, {4, 131, "z"}} {
+		if got := string(p.from(c.line, c.column)); !strings.HasPrefix(got, c.want) {
+			t.Errorf("line %d, column %d: %.8q, want %q", c.line, c.column, got, c.want)
+		}
+	}
+	if p.from(0, 1) != nil || p.from(6, 1) != nil || len(p.from(4, 500)) != 0 {
+		t.Error("a place outside the text")
 	}
 }
