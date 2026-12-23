@@ -82,6 +82,11 @@ production.
   Prometheus metrics, and `gpuwarden exporter` serves that file, for every
   source `scan` reads, InfiniBand files included. Example manifests and alert
   rules are in `deploy/`. Not yet tried on a live cluster.
+- `gpuwarden scan --defectdojo` and `--openreports` write the findings as a
+  DefectDojo import file and as OpenReports objects. The DefectDojo file is not
+  written when rules could not check everything, because a reimport would close
+  their findings. An earlier build was imported into a test DefectDojo 3.6.200;
+  the OpenReports objects have not been applied to a live cluster.
 - `pkg/scan`, a Go package to run the Kubernetes and OpenShift rules inside
   another program. The JSON report has a `fingerprint` that names a finding
   across scans, and `unconfirmed` on a finding that may be wrong because some
