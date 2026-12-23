@@ -175,7 +175,7 @@
         {
           "id": "rule-secondary-net",
           "title": "Secondary networks between tenants",
-          "summary": "Rules for Multus, macvlan and SR-IOV networks that one tenant can attach to or share with another.",
+          "summary": "Rules for Multus, macvlan and SR-IOV networks that one tenant can attach to or share with another. The four rules are in; a run on a default OpenShift cluster is still to come.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -742,7 +742,7 @@
         {
           "id": "int-netobserv",
           "title": "Network flows from NetObserv",
-          "summary": "Read flow records from the Network Observability operator, which runs on Kubernetes and OpenShift. They carry bytes per pod, which the data theft and tenant contact rules need.",
+          "summary": "Read flow records from the Network Observability operator, which runs on Kubernetes and OpenShift. They carry bytes per pod, which the data theft and tenant contact rules need. The converter is in and works on synthetic records; real exports are still to be tried.",
           "status": "active",
           "scenarios": [
             "S2",
@@ -855,7 +855,7 @@
         {
           "id": "int-aicr",
           "title": "NVIDIA AI Cluster Runtime",
-          "summary": "Run the checks as an external validator during cluster validation.",
+          "summary": "Run the checks as an external validator during cluster validation. The command and catalog entry are in; they have not run inside AI Cluster Runtime yet.",
           "status": "active",
           "scenarios": [],
           "needs": [],
