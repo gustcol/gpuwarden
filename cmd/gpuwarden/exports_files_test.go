@@ -55,12 +55,14 @@ func TestExportsOnlyReplaceTheirOwnFiles(t *testing.T) {
 		return scan(append([]string{"--dir", badFixtures, "--platform", "kubernetes"}, extra...))
 	}
 	for name, c := range map[string]struct{ flag, content string }{
-		"a json file":         {"--defectdojo", `{"mine":true}`},
-		"a yaml file":         {"--openreports", "apiVersion: v1\nkind: Secret\n"},
-		"a text file":         {"--openreports", "notes"},
-		"somebody's report":   {"--openreports", "apiVersion: openreports.io/v1alpha1\nkind: Report\nmetadata: {name: x, labels: {}}\nsource: other\n"},
-		"ours plus a secret":  {"--openreports", "apiVersion: openreports.io/v1alpha1\nkind: ClusterReport\nmetadata: {name: gpuwarden, labels: {app.kubernetes.io/managed-by: gpuwarden}}\nsource: gpuwarden\n---\nkind: Secret\n"},
-		"a json report of us": {"--defectdojo", `{"tool":{"name":"gpuwarden"},"findings":[]}`},
+		"a json file":          {"--defectdojo", `{"mine":true}`},
+		"a yaml file":          {"--openreports", "apiVersion: v1\nkind: Secret\n"},
+		"a text file":          {"--openreports", "notes"},
+		"somebody's report":    {"--openreports", "apiVersion: openreports.io/v1alpha1\nkind: Report\nmetadata: {name: x, labels: {}}\nsource: other\n"},
+		"our OpenReports file": {"--policyreport", "apiVersion: openreports.io/v1alpha1\nkind: ClusterReport\nmetadata: {name: gpuwarden, labels: {app.kubernetes.io/managed-by: gpuwarden}}\nsource: gpuwarden\n"},
+		"somebody's policies":  {"--policyreport", "apiVersion: wgpolicyk8s.io/v1alpha2\nkind: PolicyReport\nmetadata: {name: x}\nresults: [{source: kyverno, policy: p}]\n"},
+		"ours plus a secret":   {"--openreports", "apiVersion: openreports.io/v1alpha1\nkind: ClusterReport\nmetadata: {name: gpuwarden, labels: {app.kubernetes.io/managed-by: gpuwarden}}\nsource: gpuwarden\n---\nkind: Secret\n"},
+		"a json report of us":  {"--defectdojo", `{"tool":{"name":"gpuwarden"},"findings":[]}`},
 	} {
 		p := path("foreign.json")
 		write(p, c.content)
@@ -69,22 +71,27 @@ func TestExportsOnlyReplaceTheirOwnFiles(t *testing.T) {
 		}
 	}
 	// Our own earlier files and empty ones are replaced.
-	dojo, or := path("d.json"), path("or.yaml")
+	dojo, or, polr := path("d.json"), path("or.yaml"), path("polr.yaml")
 	write(or, "")
 	for range 2 {
-		if code := run("--defectdojo", dojo, "--defectdojo-partial", "--openreports", or); code != 1 {
+		if code := run("--defectdojo", dojo, "--defectdojo-partial", "--openreports", or, "--policyreport", polr); code != 1 {
 			t.Fatalf("own files: exit %d", code)
 		}
 	}
 	// One path cannot hold two outputs, however it is spelled.
 	same := path("same.json")
-	for _, other := range []string{"--openreports", "--json", "--html"} {
+	for _, other := range []string{"--openreports", "--policyreport", "--json", "--html"} {
 		if code := run("--defectdojo", same, other, dir+"/./same.json"); code != 2 {
 			t.Errorf("--defectdojo and %s on one file: exit %d", other, code)
 		}
 		if _, err := os.Stat(same); err == nil {
 			t.Errorf("%s: something was written", other)
 			_ = os.Remove(same)
+		}
+	}
+	for _, other := range []string{"--openreports", "--json"} {
+		if code := run("--policyreport", same, other, same); code != 2 {
+			t.Errorf("--policyreport and %s on one file: exit %d", other, code)
 		}
 	}
 	if err := os.Link(or, path("hard.json")); err == nil {

@@ -73,9 +73,10 @@ func strict(schema map[string]any, doc any, path string) []string {
 	return errs
 }
 
-func crdSchema(t *testing.T, plural string) map[string]any {
+// crdSchema reads the schema of one version from the CRD in testdata.
+func crdSchema(t *testing.T, group, plural, version string) map[string]any {
 	t.Helper()
-	data, err := os.ReadFile("testdata/openreports/openreports.io_" + plural + ".yaml")
+	data, err := os.ReadFile("testdata/" + group + "/" + group + ".io_" + plural + ".yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,10 +90,16 @@ func crdSchema(t *testing.T, plural string) map[string]any {
 			}
 		}
 	}
-	if err := yaml.Unmarshal(data, &crd); err != nil || crd.Spec.Versions[0].Name != "v1alpha1" {
+	if err := yaml.Unmarshal(data, &crd); err != nil {
 		t.Fatal("crd", err)
 	}
-	return crd.Spec.Versions[0].Schema.OpenAPIV3Schema
+	for _, v := range crd.Spec.Versions {
+		if v.Name == version {
+			return v.Schema.OpenAPIV3Schema
+		}
+	}
+	t.Fatalf("no version %s in the CRD of %s", version, plural)
+	return nil
 }
 
 type orResult struct {
@@ -119,7 +126,16 @@ func openReports(t *testing.T, r report.Report, o report.OpenReportsOptions) []o
 	if err != nil {
 		t.Fatal(err)
 	}
-	schemas := map[string]map[string]any{"Report": crdSchema(t, "reports"), "ClusterReport": crdSchema(t, "clusterreports")}
+	return readReports(t, data, "openreports.io/v1alpha1", map[string]map[string]any{
+		"Report":        crdSchema(t, "openreports", "reports", "v1alpha1"),
+		"ClusterReport": crdSchema(t, "openreports", "clusterreports", "v1alpha1"),
+	})
+}
+
+// readReports checks every object of data against the schema of its kind and
+// returns them.
+func readReports(t *testing.T, data []byte, apiVersion string, schemas map[string]map[string]any) []orDoc {
+	t.Helper()
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var docs []orDoc
 	seen := map[string]bool{}
@@ -138,16 +154,19 @@ func openReports(t *testing.T, r report.Report, o report.OpenReportsOptions) []o
 		if err := n.Decode(&d); err != nil {
 			t.Fatal(err)
 		}
+		if schemas[d.Kind] == nil {
+			t.Fatalf("kind %q", d.Kind)
+		}
 		out, _ := yaml.Marshal(&n)
 		d.size = len(out)
 		if e := strict(schemas[d.Kind], raw, "$"); len(e) > 0 {
 			t.Fatalf("%s %s: %v", d.Kind, d.Metadata.Name, e[:1])
 		}
-		if d.APIVersion != "openreports.io/v1alpha1" || d.Metadata.Labels["app.kubernetes.io/managed-by"] != "gpuwarden" {
+		if d.APIVersion != apiVersion || d.Metadata.Labels["app.kubernetes.io/managed-by"] != "gpuwarden" {
 			t.Fatalf("apiVersion %q labels %v", d.APIVersion, d.Metadata.Labels)
 		}
 		key := d.Kind + "/" + d.Metadata.Namespace + "/" + d.Metadata.Name
-		if seen[key] || (d.Kind == "Report") == (d.Metadata.Namespace == "") {
+		if seen[key] || strings.HasPrefix(d.Kind, "Cluster") != (d.Metadata.Namespace == "") {
 			t.Fatalf("object %s", key)
 		}
 		seen[key] = true

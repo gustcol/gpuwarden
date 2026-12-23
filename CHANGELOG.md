@@ -17,6 +17,28 @@ the text of the GitHub release. The version rules are in
 - The JSON report records `scope.namespace`, the value of `--namespace`, and
   `check` for each rule in `catalogue.rules`. A Kubernetes or OpenShift report
   now always has a `scope` object.
+- `gpuwarden scan --policyreport <file>` writes the findings as
+  `wgpolicyk8s.io/v1alpha2` `PolicyReport` and `ClusterPolicyReport` objects,
+  for viewers that do not read OpenReports. It says the same as
+  `--openreports`. Tried in Policy Reporter 2.20.1 and 3.11.2
+  ([what was seen](docs/INTEGRATIONS.md#what-was-tried-in-a-viewer)). Apply one
+  of the two formats, not both.
+
+### Changed
+
+- With `--namespace`, `--openreports` writes only the `Report` of that
+  namespace and no `ClusterReport`. It says how many of the findings it reported
+  are left out and holds the rules that were skipped or could not run.
+
+### Fixed
+
+- Applying the OpenReports file of a `--namespace` scan could drop findings from
+  other namespaces and from the `ClusterReport`, because those objects held only
+  part of them.
+- The report files now say when system namespaces were left out, as a `skip`
+  result named `system-namespaces`.
+- With two report files, one that cannot be written no longer leaves the other
+  already replaced.
 
 ## 0.1.0 - 2026-12-23
 
