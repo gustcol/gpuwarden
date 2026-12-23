@@ -63,7 +63,8 @@ Scripts must pass `--context` or `--yes`.
 Flags: `--cli oc|kubectl` (default: the first that reaches the cluster, `oc`
 first; nothing depends on one of them), `--node` (pin every pod to that node),
 `--keep` (skip cleanup), `--timeout` (wait per pod, default 3m, B1 five times
-that; B6 longer with many exporter pods, up to 30m), `--image-base`, `--image-net`, `--image-cuda`. GPU and scheduling flags are
+that; B6 longer with many exporter pods, up to 30m; give B6 at least 2m,
+since its client waits 30 seconds before the second look), `--image-base`, `--image-net`, `--image-cuda`. GPU and scheduling flags are
 described in [GPU flags](#gpu-flags-b1-and-b5) and [Scheduling](#scheduling-nodename-or-scheduler).
 
 Without `--node`, B2 and B3 let the scheduler place the writer and then pin the
@@ -153,7 +154,7 @@ It proves that the default-deny policies in the two tenants stop pod to pod
 traffic across the namespaces, and that the probe can see a connection when
 one is allowed. A CNI that does not enforce NetworkPolicy (some k3s setups)
 will make the isolated run FOUND: that is a correct finding, the policies do
-nothing there. It tests one direction and one port, pod IP only. It does not
+nothing there, or one of them starts late on a new pod. It tests one direction and one port, pod IP only. It does not
 test Services, egress to the internet, or the node network.
 
 ## B1, GPU memory
@@ -317,9 +318,19 @@ or `tcpSocket`) for that: the kubelet reaches the port and the pod is Ready.
 The exporter's container is the one whose image name ends in `dcgm-exporter`;
 in a pod with no such image no port counts as shown.
 
+The client looks twice. A network plugin can apply a policy late on a new pod,
+so it first tries up to 16 addresses right after it starts, and then does all of
+the above 30 seconds after its start. On k3s the delay we measured was up to
+about 2 seconds; Kubernetes gives no upper bound, so the probe waits many times
+that. See
+[Pod lifecycle](https://kubernetes.io/docs/concepts/services-networking/network-policies/#pod-lifecycle).
+The control does not wait.
+
 | Isolated result | Meaning |
 | --- | --- |
-| FOUND (LEAK) | the pod got GPU metrics (`DCGM_FI_`, `gpu_` or `xpum_` names). The detail says whether pod labels of other namespaces were in them at that moment |
+| FOUND (LEAK) | the pod got GPU metrics (`DCGM_FI_`, `gpu_` or `xpum_` names) on the second look. The detail says whether pod labels of other namespaces were in them at that moment |
+| FOUND (LEAK), right after it started | only the first look got metrics, and the second was blocked, refused or not clear. A policy most likely starts late on new pods, so a new pod can read for a moment. An ingress policy on the exporter's pods is the usual fix, and where there is one already, a password on the exporter |
+| FOUND (LEAK), got no GPU metrics | the first look opened the connection and got neither GPU metrics nor a 401, and the second was blocked. No metrics were read, but the port was open to a new pod, and one that is answered sooner reads in that moment. Same fix |
 | NOT_FOUND (PASS) | every condition below holds |
 | ERROR (INCONCLUSIVE) | anything else |
 
@@ -335,7 +346,8 @@ PASS needs all of this. What is not known to hold counts as not holding.
 - Every other running container declares a TCP port. No container declares a
   `hostPort` on a pod outside the host network, and there is no ephemeral
   container.
-- Every address was tried.
+- Every address was tried on the second look. The first look tries at most 16,
+  and a PASS says how many when there are more.
 - Every one either timed out twice on a port the kubelet probes, or asked for a
   password (401) in a pod where the exporter was identified.
 - After a timeout, the same client also reached a stub in `gpuwarden-e4`.
@@ -375,7 +387,9 @@ tell" when the exporter is blocked:
 
 The same goes for any pod that declares more ports than the one the kubelet
 probes. A network plugin that rejects a connection instead of dropping it gives
-a refused connection, which looks the same as nothing listening.
+a refused connection, which looks the same as nothing listening. The built-in
+network policy controller of k3s does that (seen on v1.35.3), so B6 cannot
+pass there on a network policy alone: with an ingress policy on the exporter it says it could not tell.
 
 The client reads the answer as a stream and keeps none of it. Only the address,
 a three digit status and the yes or no about other namespaces reach the logs,
@@ -384,9 +398,10 @@ the output and the JSON. No name of another tenant does.
 Without an exporter pod with those labels B6 has nothing to test. It is
 inconclusive, and `gpuwarden verify` then exits 4.
 
-**Egress in the lab.** `lab/e2-tenants.yaml` denies `tenant-b` all egress, so
-there B6 says it could not tell: the pod cannot send anything, which shows
-nothing about the exporter. To test the exporter's own protection, allow
+**Egress in the lab.** `lab/e2-tenants.yaml` denies `tenant-b` all egress. If
+that policy starts late on the client pod, B6 says LEAK, as above. If the pod is
+blocked from its start, B6 says it could not tell: the pod cannot send anything,
+which shows nothing about the exporter. To test the exporter's own protection, allow
 egress from `tenant-b` for the run, and remove the policy afterwards:
 
 ```
@@ -400,6 +415,10 @@ YAML
 
 A tenant that may write NetworkPolicies, or has none, can send from its own
 namespace, so egress rules in a tenant namespace do not protect the exporter.
+They can also start late on new pods. On k3s with its built-in network policy
+controller, new pods under a default-deny egress policy read the metrics for up
+to about 2 seconds, and were blocked from the first try when the exporter had an
+ingress policy. Other network plugins were not tested.
 
 Limits: B6 tests one tenant namespace and the pod network only, not node
 ports or load balancers unless you name one with `--metrics-target`. A pod

@@ -38,7 +38,7 @@ func TestB6GoExporter(t *testing.T) {
 	control := stubServer(t, 200, stubMetrics)
 	for _, ms := range []int{0, 5, 50, 300, 2000} {
 		target := goExporter(t, time.Duration(ms)*time.Millisecond)
-		out, err := exec.Command("sh", "-c", b6ClientScript([]Target{{target, proofLive}}, control, 3, time.Minute)).Output()
+		out, err := exec.Command("sh", "-c", b6ClientScript([]Target{{target, proofLive}}, control, 3, time.Minute, 0)).Output()
 		if got, detail := parseOutcome(string(out)); err != nil || got != Found {
 			t.Errorf("gather %d ms: %v %s %q", ms, err, got, detail)
 		}

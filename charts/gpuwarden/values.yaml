@@ -8,8 +8,8 @@ fullnameOverride: ""
 imagePullSecrets: []
 
 # The image of the repository Dockerfile, used by the exporter and the agent.
-# No public image exists yet: build your own and push it. Set repository and
-# either digest or tag. A digest wins over a tag.
+# Use the image of a release (ghcr.io/gustcol/gpuwarden, tag v0.1.0) or build
+# your own and push it. Set repository and either digest or tag. A digest wins over a tag.
 image:
   repository: ""
   tag: ""
