@@ -98,15 +98,15 @@ This is early software, version 0.0.2-dev.
 | Part | Tested on | Still open |
 |---|---|---|
 | Kubernetes and OpenShift rules | Every rule on examples, most of them live on k3s and OKD 4.20 lab clusters | GPU rules on a cluster with GPUs |
-| Slurm rules | Saved command output | A live Slurm cluster |
+| Slurm rules and `correlate` on Slurm | Slurm 25.11.9 and 24.11.5 in a lab without GPUs, and saved output | A production cluster, GPU nodes at scale |
 | GPU memory probe | NVIDIA RTX A6000, in Docker | Inside a cluster |
 | Shared memory, scratch and network probes | k3s and OKD 4.20 | Managed GPU clouds |
 | Unrequested GPU probe | k3s without a GPU, so inconclusive | A cluster with GPUs |
 | `agent` | One GPU host | Several GPU nodes |
-| `correlate` | Synthetic records only | Real records |
+| `correlate` | Synthetic records, and `sacct` and `scontrol` output of the Slurm lab | Real GPU and network records |
 | InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |
 | `collect-ufm` | A local test server with synthetic answers | A real UFM |
-| `node-check` | One GPU host without Slurm, read only | Inside Slurm and the other health tools |
+| `node-check` | One GPU host read only, and Slurm hooks and NHC in the lab | A real cron or systemd setup, the other health tools |
 | `attest` | Made-up evidence and one published AMD report | A machine with confidential computing on |
 
 Nothing has been validated in production yet. InfiniBand settings are read

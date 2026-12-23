@@ -20,7 +20,8 @@ rule details and known limits.
   computing, checks that claim against the settings (see
   [Confidential computing checks](#confidential-computing-checks)).
 - `gpuwarden scan --slurm` does the same kind of check for a Slurm cluster, see
-  [Slurm](#slurm) below. It has only run against saved command output so far.
+  [Slurm](#slurm) below. It has run on a real Slurm in a lab without GPUs, see
+  [What has run on a real Slurm](#what-has-run-on-a-real-slurm).
 - `gpuwarden scan --fabric-dir` checks saved InfiniBand partition and subnet
   manager settings, see [InfiniBand](#infiniband) below. It has not run against
   a real fabric.
@@ -42,7 +43,7 @@ rule details and known limits.
   not evaluated. It has only run on synthetic recordings, and there is no
   flow collector yet. On Slurm, saved `scontrol -d show job --json` output
   (`--scontrol-jobs`) lets XLR-001 tell which job was given which GPU. That
-  has not run against a live Slurm cluster either. See
+  has run on a real Slurm with made-up GPU devices. See
   [docs/CORRELATE.md](CORRELATE.md). With your own lists it also matches
   mining pools and process names and compares each tenant's GPU allocation
   with the agreed share, see [Operator lists](#operator-lists).
@@ -426,7 +427,11 @@ nothing leaves room for another owner:
 - matching flow records have only a node and a time. They name a job only on a
   node without pods (a pod on the host network looks the same), when
   the period of the `sacct` output covers them and every record lies inside one
-  job that held the node alone. A job shown as running counts up to the stated end.
+  job that held the node alone. A job shown as running counts up to the stated end;
+- small flows at regular intervals are flow records like any other and are
+  named on the same terms, with or without a list. When a list match that
+  joins such a finding reaches outside the job, the finding as a whole names
+  nobody. It keeps its evidence and severity.
 
 A process seen in several jobs of one tenant on a node names the tenant and no
 job.
@@ -482,7 +487,9 @@ gpuwarden correlate --sacct sacct-2026-03-01.txt --sacct sacct-2026-03-02.txt \
 What the script does:
 
 - One file per UTC day, `sacct-<day>.txt`, midnight to midnight, so daylight
-  saving changes nothing. A day is written a quarter of an hour after it ends
+  saving changes nothing. `sacct` lists a job from the time it became eligible,
+  so a job that was eligible before midnight is in the earlier day's export
+  even if it started after midnight. A day is written a quarter of an hour after it ends
   at the earliest. Each run looks at the last 7 days (`-n`) and writes the ones
   that are missing, so a missed run is made up.
 - It runs `sacct -a -D -X -P --local` with `TZ=UTC`, and asks for `Cluster`
@@ -499,7 +506,8 @@ What the script does:
 - `correlate` reads the times of such a file as UTC, whatever `--sacct-tz`
   says. A file that was cut, joined or edited is an error and the run is
   incomplete. The sum catches mistakes, not someone who means to forge a file.
-  Exports of two clusters in one run are refused too.
+  Once a run is given exports of two clusters, no job of either is used and
+  nobody is named from `sacct`, whichever file came first.
 - Before it exports, it reads `DBD Agent queue size` from `sdiag`
   ([manual](https://slurm.schedmd.com/sdiag.html)): what `slurmctld` has not
   sent to `slurmdbd` yet is not in `sacct`. It waits up to five minutes for the
@@ -507,7 +515,8 @@ What the script does:
   read it exports all the same and writes that into the file.
 - It does not write a day that `PurgeJobAfter` of `slurmdbd.conf` may already
   have removed jobs from. That is an error only for the newest day.
-- It exits 3 when Slurm fails or is not ready, 4 when a file or the directory
+- It exits 3 when Slurm fails or is not ready (`slurmdbd` that cannot be
+  reached included), 4 when a file or the directory
   cannot be used and 5 when the user may not see all jobs. Cron mails the
   message, systemd marks the unit as failed.
 
@@ -588,7 +597,9 @@ the last pod round, `sacct` time or stated end of the period, and no `sacct`
 time counts past that end. A job shown as still running counts up to the end of
 its file's period, or without one up to the last time in the file. The
 report says which window was judged; check it, because a mistyped year moves
-it. A pod counts its GPU request for as long as
+it. Quiet days at the end of a stated period count too: with `--sacct-span` or
+exports that reach past the last record, only the last window before that end
+is judged. A pod counts its GPU request for as long as
 the inventory lists it. A Slurm job counts the GPUs of `AllocTRES` from start
 to end. This is what was allocated, not what was computed on. A tenant is over
 its share when the average is above the number, with no margin.
@@ -1680,8 +1691,8 @@ reads a setting is also listed under "Slurm release not checked", with reason
 code. Values printed in a known form are still judged.
 
 The `test/fixtures/slurm/current-good` and `current-bad` directories are
-synthetic, written from the 26.11.1 source. None of this has been run against a
-live cluster of any of these releases.
+synthetic, written from the 26.11.1 source. Of these releases, 24.11.5 and
+25.11.9 have run for real, see below.
 
 `bin/gpuwarden rules` lists them with the Kubernetes rules. A Slurm scan only
 runs the Slurm rules, and Kubernetes scans do not run them.
@@ -1707,8 +1718,27 @@ scripts, what an Epilog does (GPW-105 only checks that one is set), PAM setup
 such as `pam_slurm_adopt`, containers or enroot settings, which directories
 `namespace.yaml` or `job_container.conf` make private, GPU driver state, or
 whether `ConstrainDevices` really holds on a node. Settings a node overrides
-locally (a node specific `cgroup.conf`) are not seen. It has not been run on
-a real Slurm cluster, and the lab has none running yet (see [docs/LAB.md](LAB.md)).
+locally (a node specific `cgroup.conf`) are not seen.
+
+### What has run on a real Slurm
+
+Slurm 25.11.9, built from source, and 24.11.5 from the Debian packages, both
+in containers on one machine. The GPUs were made-up device files, so nothing
+here says anything about a GPU or its driver.
+
+- On both: the Slurm scan (live on 24.11.5, from saved output of 25.11.9), the
+  export script with `sacct`, and `correlate` on its files.
+- On 25.11.9: `correlate` with `scontrol -d show job --json` and `scontrol
+  listpids`, the Prolog, Epilog and health check hooks, and NHC.
+
+Not run: the export under a real cron or systemd timer, the NHC line that only
+logs, and private `/dev/shm` or `/tmp` (`job_container/tmpfs`,
+`namespace/tmpfs`) with jobs running.
+
+One more check used a real GPU: a single node with Slurm 25.11.9 and an A100. A
+job submitted without `--gres` could open the GPU with `ConstrainDevices=no`
+and could not with `yes`. GPW-100 and `node-check`, run in the job's Epilog,
+agreed with what the job could do.
 
 ### Metrics without a login
 
@@ -2322,8 +2352,9 @@ and `--timeout` (default 2s).
 
 - Tested on made up `/proc`, `/sys` and `/dev` trees, and run once on a Linux
   host without Slurm or a GPU, and as a normal user on one with an NVIDIA GPU.
-  The leftover checks had nothing to do there. It has not run on a live Slurm
-  cluster or inside NHC or NPD. Inside GCM it has run only in a
+  The leftover checks had nothing to do there. The Slurm hooks and the NHC
+  check have run in a [Slurm lab](#what-has-run-on-a-real-slurm). It has not
+  run inside NPD. Inside GCM it has run only in a
   [container with made-up data](INTEGRATIONS.md#inside-meta-gcm).
 - The `cc-` checks were tested on made up trees and run on two Linux servers
   without SEV-SNP or TDX in use. They have not run on a host with SEV-SNP or TDX,
