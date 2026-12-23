@@ -1126,6 +1126,174 @@ To update the list:
    `go test ./pkg/advisory/`. The loader rejects unknown fields and incomplete
    entries.
 
+## Node check
+
+`gpuwarden node-check` looks at the node it runs on and prints one line. It is
+made for the health check slots that cluster tools already have: Slurm hooks,
+LBNL Node Health Check (NHC), Kubernetes Node Problem Detector (NPD) and
+anything that reads Nagios plugin codes. How to wire each one is in
+[INTEGRATIONS.md](INTEGRATIONS.md#node-check).
+
+```bash
+sudo gpuwarden node-check
+# GPUWARDEN CRITICAL - bmc-device: /dev/ipmi0 (mode 0666) is open to every user: any tenant can talk to the BMC
+```
+
+It reads local files under `/proc`, `/sys`, `/dev` and the Slurm configuration
+folder. It opens no network connection, runs no command and reads no process
+environment. It never drains, kills, resets or deletes anything. Run it as
+root, because another user's open files can't be read otherwise.
+
+### Checks
+
+| Check | Reports | State | Why it matters |
+|---|---|---|---|
+| `gpu-fencing` | On a Slurm node with GPUs, `ConstrainDevices` is not `yes` or `TaskPlugin` has no `task/cgroup` | CRITICAL | A job can open GPUs it was not given |
+| `bmc-device` | An IPMI device file every user can read or write | CRITICAL | A tenant can talk to the BMC |
+| `dpu-device` | An RShim device file every user can read or write | CRITICAL | A tenant can reflash or take over the BlueField DPU |
+| `ib-management-device` | `/dev/infiniband/umad*` or `issm*` open to every user | CRITICAL | With `umad` a tenant can send fabric management datagrams; opening `issm` marks the port as running a subnet manager |
+| `imex-channel` | An IMEX channel open to every user | WARNING | Jobs that share a channel can share GPU memory across nodes |
+| `driver-params` | NVIDIA driver with profiling open to all users, or with system memory clearing turned off | WARNING | Performance counters leak what others run; memory may keep old data |
+| `monitoring-ports` | Port 9400 (DCGM exporter), 5555 (DCGM host engine) or 1778 (dynolog) listening on every address | WARNING | These are not known to ask for a login unless one is set up |
+| `leftover-processes` | Processes of users with no job on the node, or a cgroup of an ended job that still has processes | WARNING | Left over from a job, or started outside the scheduler |
+| `leftover-gpu` | Such a process holds an NVIDIA device | CRITICAL | The next tenant shares the GPU with it |
+| `leftover-shm` | POSIX or System V shared memory of users with no job | WARNING | Data a later process may read |
+
+A job counts as running only while a `slurmstepd` owned by root is in the
+place Slurm gives it: the `job_N/step_X/slurm` cgroup with cgroup v2, or the
+job's own freezer cgroup with v1. A root process that a tenant managed to name
+`slurmstepd` does not count. A process left in the cgroup of a job that is gone
+is a leftover, and a process inside the cgroup of a running job never is,
+whatever user it runs as.
+
+Other `slurmd` and `slurmstepd` processes are only believed when their program
+has that name and they are in the pid namespace of process 1, so one in a pod
+with its own is ignored, and so is one whose cgroup is a container's
+(`kubepods`, Docker, containerd, CRI-O, Podman, LXC). Zombies are ignored too.
+The mount namespace is not
+compared, because a `slurmstepd` can be in that of its job. While a
+`slurmstepd` of the node is outside its place, as happens for a moment when a
+job starts or ends, processes that could belong to a job are UNKNOWN. The
+`slurmstepd infinity` that only keeps the cgroup scope is not counted. It is
+told apart by its command line, which is read for root's `slurmstepd` and
+nothing else.
+
+A process that keeps forking may never show up in the list of processes. Inside
+a job's cgroup it is still noticed, because `leftover-processes` also reports an
+ended job whose cgroup has processes (`cgroup.events` with cgroup v2,
+`cgroup.procs` with v1). The job whose Epilog runs is left out of this while its
+`slurmstepd` is there. An ended job is only reported when it is seen in two
+looks at the node.
+
+`leftover-gpu` looks at the open files of each such process and of all its
+threads, and at its memory mappings, because a mapped device stays in use after
+the file is closed. A mapping counts by its path or by the device node behind
+it. When the main thread has ended, another thread's mappings are read. It reads
+at most 4096 files per table, 65536 files and 512 threads per process, and
+131072 lines of mappings. Past that, when the time runs out first, when a thread
+ends while it is read, or when no mappings can be read, it reports UNKNOWN.
+A file that is closed or moved while it is looked at makes it look once more.
+The rest of the process is still read, and UNKNOWN is only reported when no
+device is found in it. What it found is still reported. A process that moves an open
+device to another number after the list of numbers was read, and closes the old
+one before anything looked at it, can still be missed. A mapping stays put.
+
+The three `leftover` checks and `gpu-fencing` only apply where `slurmd`,
+`slurmstepd`, a Slurm job cgroup or the `slurmstepd.scope` cgroup is found. Users below ID 1000 (`--min-uid`),
+`nobody` and systemd dynamic users are treated as system accounts. Name
+administrators and site services with `--allow-uid`.
+
+The severity of the device checks rests on what the device does, not on how it
+is shipped. The Linux kernel asks for no capability to use an IPMI or `umad`
+device, so the file mode is what keeps a tenant out, and RShim's documentation
+shows that writing to its files loads DPU firmware and resets the DPU. We have
+not confirmed the mode the RShim driver gives its devices, or that the DCGM
+host engine asks for no login. The host engine listens only on 127.0.0.1 unless
+told otherwise; dynolog listens on every address.
+
+Some things are left out on purpose because a healthy node has them: GPU and
+`uverbs` device files with mode 0666 (NVIDIA's and RDMA's defaults, fencing is
+done with device cgroups) and ports bound to loopback.
+
+### States and exit codes
+
+| State | Meaning | Exit code |
+|---|---|---|
+| OK | Nothing found | 0 |
+| WARNING | A weak setting or a leftover | 1 |
+| CRITICAL | A tenant boundary is open | 2 |
+| UNKNOWN | Something needed could not be read, or the time ran out | 3 |
+
+A check that does not apply to the node is `not_applicable`. The overall state
+is the worst one, with UNKNOWN above OK and below WARNING. A usage error is
+also 3. An input that is there but can't be read is never OK. A missing one can
+mean that the thing is not there: a kernel without System V IPC has no
+`/proc/sysvipc/shm`, and a node without IPv6 has no `/proc/net/tcp6`.
+
+`--format npd` and `--format nhc` use what those tools understand, which has no
+warning level. `--fail-on` picks what counts as a problem there: `critical`
+(default), `warning`, `unknown` or `never`.
+
+Don't use `--fail-on unknown` where a failure drains or cordons the node. A
+tenant can make a result UNKNOWN on purpose, for example with very many
+processes, and would take the node out for everybody.
+
+| Format | 0 | 1 | 3 |
+|---|---|---|---|
+| `npd` | Healthy | A check at or above `--fail-on` | Otherwise, a check is UNKNOWN |
+| `nhc` | Everything else, UNKNOWN too | A check at or above `--fail-on` | Not used |
+
+`--always-exit-zero` reports and exits 0 whatever happens, including a typo in
+another flag. Use it in a Slurm Prolog or Epilog, where a non-zero exit drains
+the node.
+
+`--format json` gives one object with `state` and a `checks` list of `id`,
+`state` and `message`. The one line formats are cut at 480 bytes (80 for
+`npd`, its default message limit). Counts are shown, not who: `--details` adds
+process IDs, user IDs and shared memory file names to the JSON. User names and
+command lines are never printed.
+
+Other options: `--root` for a container that has the node's `/` somewhere else,
+`--slurm-conf-dir` (relative to the root), `--skip` to turn checks off,
+`--ending-job` for the Epilog, and `--timeout` (default 2s).
+
+### Limits
+
+- Tested on made up `/proc`, `/sys` and `/dev` trees, and run once on a Linux
+  host without Slurm or a GPU, and as a normal user on one with an NVIDIA GPU.
+  The leftover checks had nothing to do there. It has not run on a live Slurm
+  cluster or inside NHC, NPD or GCM.
+- `gpu-fencing` reads the configuration. It does not prove the kernel filter is
+  attached, and it does not read included files or `gres.conf`.
+- Finding jobs needs `slurmstepd` in the job cgroups: cgroup v2 with
+  `proctrack/cgroup` or `task/cgroup`, or cgroup v1 with `proctrack/cgroup`.
+  Otherwise leftovers are reported as UNKNOWN. A `slurmd` set to run job steps
+  as another user than root is not handled. Slurm that runs inside containers
+  is not supported: `gpu-fencing` and the `leftover` checks show as not
+  applicable when the node has no other sign of Slurm. Where job cgroups are on
+  the node and no `slurmd` of its own is found, a `slurmstepd` in a container
+  makes leftovers UNKNOWN.
+- Outside the cgroups of jobs, a process that keeps forking can go unseen.
+- A user with any job on the node may have processes and files from an older
+  one, and they are not reported.
+- A user with very many processes or open files can turn `leftover-gpu` into
+  UNKNOWN. On fake trees on a busy server, 1,000 such processes with 50 files
+  each took under 1s. With 5,000 of them the 2s default ran out, after the one
+  holding a GPU had been found. With 20,000, or with 200 that had 5,000 files
+  each, it ran out before anything was found. The result is then UNKNOWN, never
+  OK.
+- A file on a file system that stops answering, such as a tenant's FUSE mount,
+  could hang a check in the kernel, where not even SIGKILL ends it. Files are
+  examined with `statx` and `AT_STATX_DONT_SYNC` to avoid that, on amd64 and
+  arm64. Reading the mappings of a process can still wait on its memory lock.
+  So the example scripts stop waiting after 10 seconds (`GPUWARDEN_WAIT`). If
+  the check survives SIGKILL, they note it in `/run` and start no other one
+  while it is there, and say so in the log.
+- `/tmp`, scratch folders and GPU memory are not checked. Use
+  [`verify`](VERIFY.md) in a lab to test what a new job can read.
+- A port check sees the address, not the program or whether a login was set up.
+  A port bound to one network address is not reported.
+
 ## Roadmap
 
 1. Scanner: more rules (service account level settings). Rules, platform

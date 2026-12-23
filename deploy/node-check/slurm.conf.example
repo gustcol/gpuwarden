@@ -1,0 +1,12 @@
+# Lines to add to slurm.conf. Copy the scripts to /etc/slurm/gpuwarden/ first
+# and make them owned by root and writable by root only.
+
+# Periodic check. Slurm takes one HealthCheckProgram: if you use NHC, keep it
+# and add gpuwarden.nhc to NHC instead.
+HealthCheckProgram=/etc/slurm/gpuwarden/slurm-healthcheck.sh
+HealthCheckInterval=300
+HealthCheckNodeState=ANY
+
+# Slurm runs every Epilog and Prolog line, so these sit next to yours.
+Epilog=/etc/slurm/gpuwarden/slurm-epilog.sh
+# Prolog=/etc/slurm/gpuwarden/slurm-prolog.sh

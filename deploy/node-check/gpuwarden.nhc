@@ -1,0 +1,65 @@
+# shellcheck shell=bash
+# LBNL Node Health Check file. Put it in the NHC scripts folder (often
+# /etc/nhc/scripts) and add one of these lines to nhc.conf:
+#
+#   * || check_gpuwarden_node                       # log only
+#   * || check_gpuwarden_node --fail-on critical    # NHC fails the node
+#
+# NHC marks a node offline when a check fails, unless MARK_OFFLINE=0. Run the
+# first line for a while before you use the second. Think twice about
+# --fail-on unknown: a tenant can make a result UNKNOWN on purpose.
+
+function gpuwarden_started() { # start time of a process that still runs
+    local stat fields
+    { read -r stat </proc/"$1"/stat; } 2>/dev/null || return 0
+    read -r -a fields <<<"${stat##*) }"
+    [[ ${fields[0]} == Z ]] || echo "${fields[19]}"
+}
+
+function check_gpuwarden_node() {
+    local line='' out pid i rc=124 old='' since='' bin=${GPUWARDEN_BIN:-/usr/local/bin/gpuwarden}
+    local wait_s=${GPUWARDEN_WAIT:-10} run=${GPUWARDEN_RUN:-/run}
+    local stuck=$run/gpuwarden-node-check.stuck
+
+    # A check stuck in the kernel is not joined by another one.
+    { read -r old since <"$stuck"; } 2>/dev/null
+    if [[ $old && $since && $(gpuwarden_started "$old") == "$since" ]]; then
+        log "check_gpuwarden_node:  not run: an earlier node check (pid $old) is still stuck"
+        return 0
+    fi
+    # Not a command substitution: it would wait for a process stuck in the
+    # kernel, which not even SIGKILL ends.
+    if ! out=$(mktemp "$run/gpuwarden.XXXXXX"); then
+        log "check_gpuwarden_node:  not run: could not create a file in $run"
+        return 0
+    fi
+    "$bin" node-check --format nhc --fail-on never "$@" </dev/null >"$out" 2>/dev/null &
+    pid=$!
+    since=$(gpuwarden_started "$pid")
+    # Only while it is still a running job of this shell is its ID surely its own.
+    for ((i = 0; i < wait_s * 10; i++)); do
+        [[ $'\n'$(jobs -rp)$'\n' == *$'\n'$pid$'\n'* ]] || break
+        sleep 0.1
+    done
+    if [[ $'\n'$(jobs -rp)$'\n' == *$'\n'$pid$'\n'* ]]; then
+        kill -KILL "$pid" 2>/dev/null
+        sleep 0.5
+        if [[ $since && $(gpuwarden_started "$pid") == "$since" ]]; then
+            echo "$pid $since" >"$stuck"
+        fi
+    else
+        wait "$pid"
+        rc=$?
+    fi
+    line=$(head -c 4096 "$out")
+    rm -f "$out"
+    if [[ $rc -eq 1 ]]; then
+        die 1 "check_gpuwarden_node:  $line"
+        return 1
+    fi
+    # A missing, crashed or stuck binary is logged, not treated as a sick node.
+    if [[ $rc -ne 0 || "$line" != "gpuwarden node-check OK"* ]]; then
+        log "check_gpuwarden_node:  ${line:-gpuwarden node-check did not run, status $rc}"
+    fi
+    return 0
+}

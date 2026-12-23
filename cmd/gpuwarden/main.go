@@ -100,6 +100,8 @@ func run(args []string) int {
 		return aicrSupervise(args[1:], os.Stdout)
 	case aicrScanCommand:
 		return aicrScan(args[1:], os.Stdout)
+	case "node-check":
+		return nodeCheck(args[1:])
 	}
 	fmt.Fprintf(os.Stderr, "error: unknown command %q\n\n", args[0])
 	usage(os.Stderr)
@@ -138,6 +140,9 @@ Usage:
                                            the live scan as an external validator of NVIDIA AI Cluster
                                            Runtime. Its exit codes differ: 0 passed, 1 failed, 3 incomplete
                                            or could not run, 4 crashed, never 2 (see docs/INTEGRATIONS.md)
+  gpuwarden node-check [--format nagios|json|npd|nhc]
+                                           isolation checks on this node, for health check slots
+                                           (read only, see gpuwarden node-check -h)
   gpuwarden version                         print the version (also --version)
   gpuwarden help                            print this text on stdout, exit 0 (also -h, --help)
 

@@ -1,0 +1,29 @@
+{
+  "plugin": "custom",
+  "pluginConfig": {
+    "invoke_interval": "5m",
+    "timeout": "5s",
+    "max_output_length": 80,
+    "concurrency": 1,
+    "enable_message_change_based_condition_update": false
+  },
+  "source": "gpuwarden-node-check",
+  "metricsReporting": true,
+  "conditions": [
+    {
+      "type": "GPUIsolationProblem",
+      "reason": "GPUIsolationCheckPassed",
+      "message": "gpuwarden node check found no critical isolation problem"
+    }
+  ],
+  "rules": [
+    {
+      "type": "permanent",
+      "condition": "GPUIsolationProblem",
+      "reason": "GPUIsolationCheckFailed",
+      "path": "/usr/local/bin/gpuwarden",
+      "args": ["node-check", "--format", "npd", "--root", "/host"],
+      "timeout": "5s"
+    }
+  ]
+}
