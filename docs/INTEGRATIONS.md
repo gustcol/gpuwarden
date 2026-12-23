@@ -795,19 +795,30 @@ object with only `generateName` is shown as that prefix followed by `*`.
 
 ### Alert identity
 
-The fingerprint is made from the rule, the file, the object (API group, kind,
-namespace, name or `generateName`), the affected namespace and the message. It
-does not use line numbers, so moving an object keeps its alert. The same object
-written twice in one file is told apart by order.
+An alert is identified by the finding's fingerprint, the same value as
+`fingerprint` in the JSON report, together with the file. The fingerprint is
+made from the rule, the object (API group, kind, namespace, name), the affected
+namespace and the problem, see
+[EMBEDDING.md](EMBEDDING.md#the-same-finding-in-two-scans). Line numbers are not
+part of it, so an alert stays the same when its object moves within the file, or
+when other objects and files come before it. It also stays when only changing
+data in the message is different, such as the list of tenants that share a GPU.
 
-An alert closes and a new one opens when the file is renamed, the object is
-renamed, or the message changes. Some messages hold facts that change, such as
-the list of tenant namespaces that use a shared GPU. GPW-056 is reported once
-for each vulnerable version, on the first object that carries it.
+Two findings of one rule in one file are two alerts, since they are about
+different objects or problems. The same object written twice in one file is told
+apart by order. An object with only a `generateName` has no name, so that prefix
+is used too.
 
-GitHub reads only `primaryLocationLineHash`, so the fingerprint is stored under
-that name. The `upload-sarif` action computes its own value, sees that one is
-already there, keeps it and logs a warning for each result.
+An alert closes and a new one opens when the file or the object is renamed. A
+problem of the whole cluster, such as a vulnerable version (GPW-056), is reported
+on the first object that shows it. Its identity leaves out the file and the
+object, so it stays when another object comes first.
+
+GitHub reads only `primaryLocationLineHash`, so the identity is stored under that
+name. The bare fingerprint is next to it as `gpuwarden/v1`, to match an alert
+with the JSON report. The `upload-sarif` action computes its own
+`primaryLocationLineHash`, sees that one is already there, keeps it and logs a
+warning for each result.
 
 ### Incomplete scans
 
@@ -821,6 +832,10 @@ SARIF `invocations` object. So:
 - What you left out with `--system-namespaces` or `--namespace`, and files that
   were ignored because they hold no Kubernetes object, are in notifications too.
   They do not make the scan incomplete.
+- A rule that ran and could not judge something, or that says what a setting
+  leaves open, gives a note or a warning. Rules for another platform, or for
+  confidential computing that nothing claims, are listed as not applicable. None
+  of these makes the scan incomplete.
 - Each file or object that was not checked is also a result (GPW-000, medium),
   so it is visible in GitHub.
 - The example workflow uploads a branch scan only when it is complete. In a

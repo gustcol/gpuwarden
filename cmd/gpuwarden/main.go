@@ -378,6 +378,7 @@ func scan(args []string) (code int) {
 			return 2
 		}
 	}
+
 	if *fabricDir != "" {
 		return scanFabric(fabricScan{dir: *fabricDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *ufmDir != "",
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
@@ -594,7 +595,7 @@ func scan(args []string) (code int) {
 		code = 3
 	}
 	if *sarifPath != "" {
-		in := sarif.Input{Rules: rs, Findings: findings, Skips: skips, Incomplete: incomplete,
+		in := sarif.Input{Rules: rs, Findings: findings, Fingerprint: report.Fingerprint, Skips: skips, Incomplete: incomplete,
 			Notices: ignoredNotice(ignored), ExitCode: code}
 		switch {
 		case emptyNamespace:
@@ -602,9 +603,9 @@ func scan(args []string) (code int) {
 		case *namespace != "":
 			in.Notices = append(in.Notices, "only findings for namespace "+*namespace+" were reported (--namespace)")
 		}
-		if skippedResources > 0 {
+		if ran.SkippedResources > 0 {
 			in.Notices = append(in.Notices, fmt.Sprintf("%d resources in namespaces left out with --system-namespaces were not checked: %s",
-				skippedResources, strings.Join(skippedNamespaces, ", ")))
+				ran.SkippedResources, strings.Join(ran.SkippedNamespaces, ", ")))
 		}
 		if err := sarifOut.write(dirResult, in); err != nil {
 			fmt.Fprintln(os.Stderr, "error: sarif:", err)

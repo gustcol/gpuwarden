@@ -279,7 +279,7 @@ func evaluate(ctx context.Context, rs []Rule, resources []model.Resource, opts O
 					Kind: h.res.Kind(), APIVersion: h.res.APIVersion(), Namespace: h.res.Namespace(), Name: h.res.Name(),
 					AffectedNamespace: h.affected, ClusterWide: h.clusterWide, NoObject: h.noObject, Key: h.key,
 					Message: h.message + evidenceSuffix(rule.Evidence), Evidence: rule.Evidence,
-					Controls: rule.Controls, Remediation: rule.Remediation,
+					Controls: rule.Controls, Remediation: rule.Remediation, Subject: h.res,
 				})
 			}
 			if opts.tooMany(len(out), messageBytes) {

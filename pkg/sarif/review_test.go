@@ -218,3 +218,42 @@ func TestCallerFingerprint(t *testing.T) {
 		t.Errorf("two problems and a repeated one: %v", both)
 	}
 }
+
+// Each reason a rule gives for not judging something has one place in the log.
+func TestSkipReasons(t *testing.T) {
+	for _, c := range []struct {
+		reason, level string
+		config        bool
+	}{
+		{rules.SkipNotCollected, "error", false}, {rules.SkipSetting, "error", false},
+		{rules.SkipPlatform, "note", true}, {rules.SkipNoClaim, "note", true},
+		{rules.SkipNotJudged, "note", false}, {rules.SkipNotCovered, "note", false},
+		{rules.SkipVersion, "warning", false}, {rules.SkipCilium, "warning", false},
+	} {
+		skips := []rules.Skip{{RuleID: "GPW-010", Reason: c.reason, Detail: "d"}}
+		d, _ := build(t, sarif.Input{Version: "t", Rules: catalogue(t), Skips: skips, Incomplete: rules.Incomplete(skips)})
+		inv := d.Runs[0].Invocations[0]
+		list, other := inv.ToolExecutionNotifications, inv.ToolConfigurationNotifications
+		if c.config {
+			list, other = other, list
+		}
+		if len(list) != 1 || len(other) != 0 || list[0].Level != c.level || inv.ExecutionSuccessful == rules.Incomplete(skips) {
+			t.Errorf("%s: %+v", c.reason, inv)
+		}
+	}
+}
+
+// A finding about the cluster is reported on the first object that shows it. It
+// stays the same alert when that is another one.
+func TestClusterFindingKeepsItsIdentity(t *testing.T) {
+	id := func(path string) string {
+		d, _ := build(t, sarif.Input{Version: "t", Rules: catalogue(t),
+			Findings:    []rules.Finding{{RuleID: "GPW-056", Severity: "high", Kind: "Pod", Name: path, Message: "m", NoObject: true}},
+			Fingerprint: func(rules.Finding) string { return "v1:abc" },
+			Locate:      func(rules.Finding) (sarif.Location, bool) { return sarif.Location{Path: path, Line: 1}, true }})
+		return d.Runs[0].Results[0].PartialFingerprints["primaryLocationLineHash"]
+	}
+	if id("a.yaml") != id("b.yaml") {
+		t.Error("the identity follows the file")
+	}
+}

@@ -388,6 +388,11 @@ func Build(in Input) (Log, error) {
 		if fingerprint != "" {
 			// It does not know the file, nor a generateName.
 			id = hash(fingerprint, l.Path, prefix)
+			if f.NoObject {
+				// The problem was only seen here first, so another file could
+				// take its place.
+				id = hash(fingerprint)
+			}
 		}
 		if err := add(f.RuleID, f.Severity, text, l, problem, id, fingerprint); err != nil {
 			return Log{}, err
@@ -431,9 +436,12 @@ func Build(in Input) (Log, error) {
 		case rules.Incomplete([]rules.Skip{s}):
 			n.Level = "error"
 			notify(n)
-		case s.Reason == rules.SkipPlatform:
+		case s.Reason == rules.SkipPlatform, s.Reason == rules.SkipNoClaim: // does not apply
 			n.Level = "note"
 			inv.ToolConfigurationNotifications = append(inv.ToolConfigurationNotifications, n)
+		case s.Reason == rules.SkipNotJudged, s.Reason == rules.SkipNotCovered:
+			n.Level = "note"
+			notify(n)
 		default: // the rule ran and did not judge everything
 			n.Level = "warning"
 			notify(n)
@@ -487,7 +495,7 @@ func Build(in Input) (Log, error) {
 		results = results[:MaxResults]
 	}
 
-	if in.Incomplete && inv.ExecutionSuccessful {
+	if (in.Incomplete || in.ExitCode > 1) && inv.ExecutionSuccessful {
 		notify(Notification{Level: "error", Message: Message{"the scan is incomplete, so a missing result proves nothing"}})
 	}
 

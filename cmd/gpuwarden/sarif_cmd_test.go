@@ -60,8 +60,10 @@ type sarifSummary struct {
 	Runs []struct {
 		Invocations []invocation
 		Results     []struct {
-			RuleID    string
-			Locations []struct {
+			RuleID              string
+			Message             struct{ Text string }
+			PartialFingerprints map[string]string
+			Locations           []struct {
 				PhysicalLocation struct {
 					ArtifactLocation struct{ URI string }
 				}
@@ -529,5 +531,124 @@ func TestScanSARIFFromALinkedWorkingDirectory(t *testing.T) {
 	code, _, errs := capture(t, func() int { return run([]string{"scan", "--dir", "m", "--sarif", "r.sarif"}) })
 	if code != 1 {
 		t.Fatalf("code=%d %s", code, errs)
+	}
+}
+
+// identities scans dir and gives the alert identities of one rule by message.
+func identities(t *testing.T, dir, rule string) map[string]string {
+	t.Helper()
+	capture(t, func() int { return run([]string{"scan", "--dir", dir, "--sarif", "r.sarif", "--json", "r.json"}) })
+	s, _ := readSARIF(t, "r.sarif")
+	var rep struct {
+		Findings []struct{ RuleID, Fingerprint string }
+	}
+	data, err := os.ReadFile("r.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &rep); err != nil {
+		t.Fatal(err)
+	}
+	inReport := map[string]bool{}
+	for _, f := range rep.Findings {
+		inReport[f.Fingerprint] = true
+	}
+	out, seen := map[string]string{}, map[string]bool{}
+	for _, r := range s.Runs[0].Results {
+		if r.RuleID != rule {
+			continue
+		}
+		id := r.PartialFingerprints["primaryLocationLineHash"]
+		if id == "" || seen[id] {
+			t.Errorf("identity %q of %q is empty or used twice", id, r.Message.Text)
+		}
+		seen[id] = true
+		if fp := r.PartialFingerprints["gpuwarden/v1"]; !inReport["v1:"+fp] {
+			t.Errorf("%q: fingerprint %q is not the one in the JSON report", r.Message.Text, fp)
+		}
+		out[r.Message.Text] = id
+	}
+	return out
+}
+
+func TestScanSARIFIdentityIsTheFindings(t *testing.T) {
+	named := func(name string) string { return strings.Replace(privilegedPod, "name: p,", "name: "+name+",", 1) }
+	repo(t, map[string]string{
+		"a/x.yaml": named("one") + "---\n" + named("two"),
+		"b/x.yaml": named("one") + "---\n" + named("two"),
+	})
+	const rule = "GPW-004"
+	before := identities(t, "a", rule)
+	if len(before) != 2 {
+		t.Fatalf("got %d alerts of %s, want 2: %v", len(before), rule, before)
+	}
+	// Other lines, the other order, and a file that is read earlier.
+	for name, text := range map[string]string{
+		"a/x.yaml": "# a comment\n\n" + named("two") + "---\n# more\n" + named("one"),
+		"a/0.yaml": named("three"),
+	} {
+		if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after := identities(t, "a", rule)
+	if len(after) != 3 {
+		t.Fatalf("got %d alerts, want 3: %v", len(after), after)
+	}
+	other := identities(t, "b", rule)
+	for text, id := range before {
+		if after[text] != id {
+			t.Errorf("%q changed its identity after a move", text)
+		}
+		if other[text] == id {
+			t.Errorf("%q has the same identity in another file", text)
+		}
+	}
+}
+
+// Whatever happens in a scan, the log and the exit code say the same.
+func TestScanSARIFAgreesWithTheExitCode(t *testing.T) {
+	const runtimeClass = "apiVersion: node.k8s.io/v1\nkind: RuntimeClass\nmetadata: {name: x}\nhandler: %s\n"
+	repo(t, map[string]string{
+		"clean/s.yaml": service, "finding/p.yaml": privilegedPod,
+		"partly/s.yaml": service, "partly/b.yaml": "a: [\n",
+		"both/p.yaml": privilegedPod, "both/b.yaml": "a: [\n",
+		"empty/values.yaml": "a: 1\n",
+		"handler/r.yaml":    fmt.Sprintf(runtimeClass, "something"),
+		"claim/r.yaml":      fmt.Sprintf(runtimeClass, "kata-qemu-snp"),
+	})
+	for _, c := range []struct {
+		dir      string
+		args     []string
+		code     int
+		complete bool
+	}{
+		{"clean", nil, 0, true},
+		{"finding", nil, 1, true},
+		{"finding", []string{"--fail-on", "critical"}, -1, true},
+		{"partly", nil, 3, false},
+		{"partly", []string{"--allow-skipped"}, 0, false}, // accepted, and still not everything
+		{"both", nil, 1, false},
+		{"empty", nil, 3, false},
+		{"clean", []string{"--namespace", "typo"}, 3, false},
+		{"clean", []string{"--namespace", "typo", "--allow-skipped"}, 3, false},
+		{"handler", nil, -1, true},
+		{"claim", nil, -1, true},
+	} {
+		code, _, errs := capture(t, func() int {
+			return run(append([]string{"scan", "--dir", c.dir, "--sarif", "r.sarif"}, c.args...))
+		})
+		s, _ := readSARIF(t, "r.sarif")
+		inv := s.Runs[0].Invocations[0]
+		if c.code < 0 { // whatever the rules say, the two must agree
+			c.complete = code != 3
+			c.code = code
+		}
+		if code != c.code || inv.ExitCode != code || inv.ExecutionSuccessful != c.complete {
+			t.Errorf("%s %v: code=%d, want %d, invocation=%+v\n%s", c.dir, c.args, code, c.code, inv, errs)
+		}
+		if !inv.ExecutionSuccessful && !inv.says("error", "") {
+			t.Errorf("%s %v: no notification says why", c.dir, c.args)
+		}
 	}
 }

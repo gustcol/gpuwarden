@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/gustcol/gpuwarden/pkg/collect"
+	"github.com/gustcol/gpuwarden/pkg/report"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 	"github.com/gustcol/gpuwarden/pkg/sarif"
 )
@@ -59,7 +60,7 @@ func scan(t *testing.T, base, dir string) sarif.Input {
 		places[reflect.ValueOf(res).Pointer()] = sarif.Location{Path: filepath.ToSlash(rel), Line: r.Origins[i].Line, Index: r.Origins[i].Index}
 	}
 	rs := catalogue(t)
-	return sarif.Input{Version: "test", Rules: rs, Findings: rules.Evaluate(rs, r.Resources),
+	return sarif.Input{Version: "test", Rules: rs, Findings: rules.Evaluate(rs, r.Resources), Fingerprint: report.Fingerprint,
 		Locate: func(f rules.Finding) (sarif.Location, bool) {
 			l, ok := places[reflect.ValueOf(f.Subject).Pointer()]
 			return l, ok
