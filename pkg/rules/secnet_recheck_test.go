@@ -125,13 +125,14 @@ func TestMultusDefaultNetworks(t *testing.T) {
 		if got := noteOf(notes, ruleSegment); !strings.Contains(got, c.contains) {
 			t.Errorf("%s: note %q", name, got)
 		}
+		reason := rules.SkipNotJudged
+		if name == "unreadable config file" {
+			reason = rules.SkipSetting
+		}
 		for _, n := range notes {
-			if n.Reason != rules.SkipNotJudged || !n.Partial {
+			if n.Reason != reason || !n.Partial {
 				t.Errorf("%s: %+v", name, n)
 			}
-		}
-		if rules.Incomplete(notes) {
-			t.Errorf("%s: must not make the scan incomplete", name)
 		}
 	}
 }

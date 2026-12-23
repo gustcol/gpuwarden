@@ -74,8 +74,8 @@ func Malformed(r Resource) string {
 	}
 	if r.Kind() == "Node" {
 		for key, v := range Map(r, "metadata", "labels") {
-			if _, text := v.(string); v != nil && !text && strings.HasPrefix(key, "nvidia.com/cc.") {
-				return "a confidential computing label of the node is not a string"
+			if _, text := v.(string); v != nil && !text && strings.HasPrefix(key, "nvidia.com/") {
+				return "an NVIDIA label of the node is not a string"
 			}
 		}
 	}
@@ -178,7 +178,7 @@ var (
 	}
 	metadataFields  = []field{{"metadata.annotations", aMap}, {"metadata.labels", aMap}}
 	containerFields = []field{
-		{"securityContext", aMap}, {"securityContext.privileged", aBool}, {"securityContext.allowPrivilegeEscalation", aBool},
+		{"image", aString}, {"securityContext", aMap}, {"securityContext.privileged", aBool}, {"securityContext.allowPrivilegeEscalation", aBool},
 		{"securityContext.runAsNonRoot", aBool}, {"securityContext.runAsUser", aNumber},
 		{"securityContext.capabilities", aMap}, {"securityContext.capabilities.add", aList},
 		{"securityContext.seccompProfile", aMap}, {"resources", aMap}, {"resources.limits", aMap},
@@ -188,6 +188,7 @@ var (
 		{"spec.enableDefaultDeny", aMap}, {"spec.enableDefaultDeny.ingress", aBool}, {"spec.enableDefaultDeny.egress", aBool},
 	}
 	objectFields = map[string][]field{
+		"RuntimeClass":   {{"handler", aString}},
 		"StatefulSet":    {{"spec.volumeClaimTemplates", aList}},
 		"ServiceAccount": {{"automountServiceAccountToken", aBool}},
 		"SecurityContextConstraints": {
@@ -198,7 +199,9 @@ var (
 		},
 		"ClusterPolicy": {
 			{"spec", aMap}, {"spec.toolkit", aMap}, {"spec.toolkit.enabled", aBool}, {"spec.driver", aMap},
-			{"spec.driver.enabled", aBool}, {"spec.cdi", aMap}, {"spec.cdi.enabled", aBool},
+			{"spec.driver.enabled", aBool},
+			{"spec.driver.version", aString}, {"spec.driver.image", aString}, {"spec.toolkit.version", aString}, {"spec.toolkit.image", aString},
+			{"spec.cdi", aMap}, {"spec.cdi.enabled", aBool},
 			{"spec.sandboxWorkloads", aMap}, {"spec.sandboxWorkloads.enabled", aBool}, {"spec.sandboxWorkloads.mode", aString},
 			{"spec.ccManager", aMap}, {"spec.ccManager.enabled", aBool}, {"spec.ccManager.defaultMode", aString},
 		},
@@ -225,7 +228,9 @@ func wrongAnnotation(ann map[string]any) string {
 // volumeSources are the volume types that rules read as a map.
 var volumeSources = []field{{"nfs", aMap}, {"iscsi", aMap}, {"fc", aMap}, {"cephfs", aMap}, {"rbd", aMap},
 	{"glusterfs", aMap}, {"csi", aMap}, {"csi.driver", aString}, {"flexVolume", aMap}, {"flexVolume.driver", aString},
-	{"hostPath", aMap}}
+	{"hostPath", aMap}, {"quobyte", aMap}, {"scaleIO", aMap}, {"storageos", aMap}, {"azureFile", aMap},
+	{"azureDisk", aMap}, {"awsElasticBlockStore", aMap}, {"gcePersistentDisk", aMap}, {"cinder", aMap},
+	{"vsphereVolume", aMap}, {"portworxVolume", aMap}}
 
 func wrongVolume(spec map[string]any, where string) string {
 	list, _ := spec["volumes"].([]any)
@@ -266,6 +271,7 @@ func wrongEntry(c map[string]any, where string) string {
 		list  string
 		field field
 	}{{"env", field{"name", aString}}, {"env", field{"value", aString}}, {"env", field{"valueFrom", aMap}},
+		{"env", field{"valueFrom.fieldRef", aMap}}, {"env", field{"valueFrom.fieldRef.fieldPath", aString}},
 		{"envFrom", field{"prefix", aString}}, {"volumeMounts", field{"mountPath", aString}}} {
 		list, _ := c[check.list].([]any)
 		for _, item := range list {

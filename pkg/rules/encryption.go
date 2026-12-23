@@ -57,6 +57,9 @@ func checkSecretsAtRest(c *scanInput) []hit {
 	}
 	var servers, without []model.Resource
 	for _, p := range c.sc.ofKindIn(c.all, "Pod", "kube-system") {
+		if v := model.Map(p, "metadata", "labels")["component"]; v != nil && !isString(v) {
+			c.sc.wrongType("the component label of a pod in kube-system is not a string, so it is not known whether that is the API server")
+		}
 		if model.Str(p, "metadata", "labels", "component") != "kube-apiserver" {
 			continue
 		}
@@ -154,6 +157,13 @@ func judgeClass(sc model.Resource) volumeVerdict {
 	return volumeNotJudged
 }
 
+// classWrong reports a value of a type the API server would refuse.
+func classWrong(sc model.Resource) bool {
+	provisioner, parameters, encrypted := sc["provisioner"], sc["parameters"], model.Map(sc, "parameters")["encrypted"]
+	return provisioner != nil && !isString(provisioner) || parameters != nil && !isMap(parameters) ||
+		encrypted != nil && !isString(encrypted)
+}
+
 // The annotations Kubernetes reads next to the fields:
 // https://github.com/kubernetes/kubernetes/blob/v1.34.0/pkg/volume/util/storageclass.go
 var defaultClassAnnotations = []string{"storageclass.kubernetes.io/is-default-class",
@@ -167,11 +177,15 @@ const claimClassAnnotation = "volume.beta.kubernetes.io/storage-class"
 // An annotation can be added to a claim that is already bound, so it never
 // hides the field: when both name a class, both are judged, and an empty
 // annotation is ignored. A null is the same as no field, since the API server
-// drops it. named is false when the claim gets the default class. why says what
-// cannot be judged: no class at all, or a value of another type.
-func claimClasses(claim map[string]any) (names []string, named bool, why string) {
+// drops it. named is false when the claim gets the default class. unnamed
+// is set when it asks for no class at all, and wrong says which value is of
+// another type.
+func claimClasses(claim map[string]any) (names []string, named, unnamed bool, wrong string) {
 	if v := claim["spec"]; v != nil && !isMap(v) {
-		return nil, false, "the spec of a volume claim is not a map, so its StorageClass was not judged"
+		return nil, false, false, "the spec of a volume claim is not a map, so its StorageClass was not judged"
+	}
+	if v := claim["metadata"]; v != nil && !isMap(v) || model.Map(claim, "metadata")["annotations"] != nil && !isMap(model.Map(claim, "metadata")["annotations"]) {
+		wrong = "the metadata or annotations of a volume claim are not a map, so its StorageClass was not judged"
 	}
 	annotation := model.Map(claim, "metadata", "annotations")[claimClassAnnotation]
 	field := model.Map(claim, "spec")["storageClassName"]
@@ -185,14 +199,16 @@ func claimClasses(claim map[string]any) (names []string, named bool, why string)
 	}
 	switch {
 	case annotation != nil && !annotationText || field != nil && !fieldText:
-		why = "a volume claim names a StorageClass with a value that is not a string, which was not judged"
+		wrong = "a volume claim names a StorageClass with a value that is not a string, which was not judged"
 	case field != nil && fromField == "" || field == nil && annotation != nil && fromAnnotation == "":
-		why = "a volume claim asks for no StorageClass; the volume behind it was not judged"
+		unnamed = true
 	}
-	return names, field != nil || fromAnnotation != "", why
+	return names, field != nil || fromAnnotation != "", unnamed, wrong
 }
 
 func isMap(v any) bool { _, ok := v.(map[string]any); return ok }
+
+func isString(v any) bool { _, ok := v.(string); return ok }
 
 type volumeClaim struct {
 	namespace string
@@ -218,7 +234,11 @@ func (c *scanInput) volumeClaims() []volumeClaim {
 			add(r)
 		}
 		if r.Kind() == "StatefulSet" {
-			for _, t := range model.Slice(r, "spec", "volumeClaimTemplates") {
+			templates := model.Slice(r, "spec", "volumeClaimTemplates")
+			if list, _ := model.Map(r, "spec")["volumeClaimTemplates"].([]any); len(list) != len(templates) {
+				c.sc.wrongType("a volume claim template is not a map, so its StorageClass was not judged")
+			}
+			for _, t := range templates {
 				if !c.claimsRead(r, t) {
 					add(t)
 				}
@@ -234,7 +254,7 @@ func (c *scanInput) volumeClaims() []volumeClaim {
 				case isMap(t):
 					add(model.Map(v, "ephemeral", "volumeClaimTemplate"))
 				case t != nil || !isMap(source):
-					c.sc.unknown("an ephemeral volume is not a map, so its StorageClass was not judged")
+					c.sc.wrongType("an ephemeral volume is not a map, so its StorageClass was not judged")
 				}
 			}
 		}
@@ -248,7 +268,7 @@ func (c *scanInput) volumeClaims() []volumeClaim {
 // A template that names its class is judged either way.
 func (c *scanInput) claimsRead(set model.Resource, template map[string]any) bool {
 	// In files anybody can add a claim, which must not remove a finding.
-	if _, named, _ := claimClasses(template); named || !c.sc.fromCluster {
+	if _, named, _, _ := claimClasses(template); named || !c.sc.fromCluster {
 		return false
 	}
 	replicas, first := 1.0, 0.0
@@ -281,8 +301,8 @@ func checkVolumeClasses(c *scanInput) []hit {
 	var defaults []string
 	for _, sc := range c.sc.ofKind(c.all, "StorageClass") {
 		for _, a := range defaultClassAnnotations {
-			if v := model.Map(sc, "metadata", "annotations")[a]; v != nil && model.Str(sc, "metadata", "annotations", a) != v {
-				c.sc.unknown("the default class annotation of StorageClass %q is not a string", sc.Name())
+			if v := model.Map(sc, "metadata", "annotations")[a]; v != nil && !isString(v) {
+				c.sc.wrongType("the default class annotation of StorageClass %q is not a string", sc.Name())
 			}
 		}
 		if slices.ContainsFunc(defaultClassAnnotations, func(a string) bool {
@@ -294,13 +314,16 @@ func checkVolumeClasses(c *scanInput) []hit {
 	users := map[string]map[string]bool{} // class name -> tenant namespaces
 	for _, claim := range c.volumeClaims() {
 		ns := claim.namespace
-		names, named, why := claimClasses(claim.claim)
-		if why != "" {
-			c.sc.unknown("%s", why)
+		names, named, unnamed, wrong := claimClasses(claim.claim)
+		if wrong != "" {
+			c.sc.wrongType("%s", wrong)
+		}
+		if unnamed {
+			c.sc.unknown("a volume claim asks for no StorageClass; the volume behind it was not judged")
 		}
 		if !named {
 			names = defaults
-			if len(names) == 0 && why == "" {
+			if len(names) == 0 && wrong == "" && !unnamed {
 				c.sc.unknown("a volume claim names no StorageClass and no default one was read")
 			}
 		}
@@ -330,7 +353,9 @@ func checkVolumeClasses(c *scanInput) []hit {
 				worst, verdict = sc, v
 			}
 		}
-		if verdict == volumeNotJudged {
+		if verdict == volumeNotJudged && classWrong(worst) {
+			c.sc.wrongType("the provisioner or parameters of StorageClass %q have the wrong type, so volume encryption was not judged", name)
+		} else if verdict == volumeNotJudged {
 			c.sc.unknown("StorageClass %q uses provisioner %q: volume encryption depends on the provider or driver, and was not judged",
 				name, model.Str(worst, "provisioner"))
 		}
@@ -384,6 +409,11 @@ func checkPodNetwork(c *scanInput) []hit {
 		switch {
 		case set("enable-wireguard") || set("enable-ipsec"):
 			on("Cilium")
+		case set("enable-ztunnel") && slices.ContainsFunc([]string{"enable-wireguard", "enable-ipsec"}, func(k string) bool {
+			v := model.Map(m, "data")[k]
+			return v != nil && !isString(v)
+		}):
+			c.sc.wrongType("the WireGuard or IPsec setting of Cilium is not a string, so pod network encryption was not judged")
 		case set("enable-ztunnel"):
 			c.sc.unknown("Cilium uses ztunnel, whose coverage depends on which workloads are enrolled")
 		default:
@@ -396,7 +426,15 @@ func checkPodNetwork(c *scanInput) []hit {
 		}
 		recognized = true
 		v4, v6 := model.Bool(f, "spec", "wireguardEnabled"), model.Bool(f, "spec", "wireguardEnabledV6")
+		wrong := slices.ContainsFunc([]string{"wireguardEnabled", "wireguardEnabledV6"}, func(k string) bool {
+			v := model.Map(f, "spec")[k]
+			_, ok := v.(bool)
+			return v != nil && !ok
+		})
 		switch {
+		case wrong && (v4 || v6):
+			c.sc.wrongType("a WireGuard setting of Calico is not true or false, so it was not judged")
+			continue
 		case v4 && v6:
 			on("Calico")
 			continue
@@ -418,7 +456,7 @@ func checkPodNetwork(c *scanInput) []hit {
 			typ := model.Map(n, "spec", "defaultNetwork")["type"]
 			if _, text := typ.(string); spec != nil && !isMap(spec) || network != nil && !isMap(network) || typ != nil && !text {
 				if strings.HasPrefix(n.APIVersion(), "operator.openshift.io/") && n.Name() == "cluster" {
-					c.sc.unknown("the network type in the Network object is not a string, so its encryption setting was not judged")
+					c.sc.wrongType("the network type in the Network object is not a string, so its encryption setting was not judged")
 				}
 			}
 			continue
@@ -427,6 +465,8 @@ func checkPodNetwork(c *scanInput) []hit {
 		ipsec := model.Map(n, "spec", "defaultNetwork", "ovnKubernetesConfig", "ipsecConfig")
 		mode := model.Str(ipsec, "mode")
 		switch {
+		case ipsec["mode"] != nil && !isString(ipsec["mode"]):
+			c.sc.wrongType("the IPsec mode of OVN-Kubernetes is not a string, so it was not judged")
 		case ipsec == nil || mode == "Disabled":
 			off(n, "OVN-Kubernetes IPsec is off, so pod traffic between nodes is not encrypted by the network plugin")
 		case mode == "Full":

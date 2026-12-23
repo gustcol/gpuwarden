@@ -50,23 +50,26 @@ func (b *Budget) tooManyBytes() error {
 // Decode parses one or more YAML or JSON documents and flattens List objects.
 // Documents and values are the ones kubectl would send, see pkg/kubeyaml.
 func (b *Budget) Decode(ctx context.Context, data []byte) ([]model.Resource, error) {
+	out, err := b.decode(ctx, data)
+	return out.resources, err
+}
+
+func (b *Budget) decode(ctx context.Context, data []byte) (flat, error) {
 	if b.bytes += int64(len(data)); b.MaxBytes > 0 && b.bytes > b.MaxBytes {
-		return nil, b.tooManyBytes()
+		return flat{}, b.tooManyBytes()
 	}
-	var out []model.Resource
+	var out flat
 	err := kubeyaml.Read(ctx, data, func(doc *yaml.Node, linesBefore int) error {
 		return b.checkTree(ctx, doc, linesBefore)
-	}, func(doc map[string]any) error {
+	}, func(doc map[string]any, at kubeyaml.Place) error {
 		b.Documents++
-		res, err := b.flatten(ctx, doc, 0)
-		out = append(out, res...)
-		return err
+		return b.flatten(ctx, doc, at, 0, &out)
 	})
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		return nil, ctxErr
+		return flat{}, ctxErr
 	}
 	if err != nil {
-		return nil, err
+		return flat{}, err
 	}
 	return out, nil
 }
@@ -76,20 +79,28 @@ func (b *Budget) Decode(ctx context.Context, data []byte) ([]model.Resource, err
 // false), or single objects that are not readable Kubernetes resources. The
 // error is only for a reached limit or the end of ctx.
 func (b *Budget) Manifest(ctx context.Context, name string, data []byte) (res []model.Resource, skipped []SkippedInput, parsed bool, err error) {
-	res, skipped, _, parsed, err = b.manifest(ctx, name, data, false)
-	return res, skipped, parsed, err
+	m, err := b.manifest(ctx, name, data, false)
+	return m.resources, m.skipped, m.parsed, err
+}
+
+// contents is what one manifest holds.
+type contents struct {
+	flat    // the readable objects
+	skipped []SkippedInput
+	ignored bool // a document that is no Kubernetes object was left out
+	parsed  bool
 }
 
 // manifest is Manifest that, for a file of a directory, leaves out documents
 // that are no Kubernetes objects and says so in ignored.
-func (b *Budget) manifest(ctx context.Context, name string, data []byte, inDir bool) (res []model.Resource, skipped []SkippedInput, ignored, parsed bool, err error) {
-	all, err := b.Decode(ctx, data)
-	unread := func(reason string) (_ []model.Resource, _ []SkippedInput, _, _ bool, _ error) {
-		return nil, []SkippedInput{{Path: name, Reason: reason}}, false, false, nil
+func (b *Budget) manifest(ctx context.Context, name string, data []byte, inDir bool) (contents, error) {
+	all, err := b.decode(ctx, data)
+	unread := func(reason string) (contents, error) {
+		return contents{skipped: []SkippedInput{{Path: name, Reason: reason}}}, nil
 	}
 	switch {
 	case errors.Is(err, ErrLimit), ctx.Err() != nil:
-		return nil, nil, false, false, cmp.Or(ctx.Err(), err)
+		return contents{}, cmp.Or(ctx.Err(), err)
 	case errors.Is(err, errKeys):
 		return unread(fmt.Sprintf("holds a map with more than %d keys (%s)", b.MaxKeys, parseLocation(err)))
 	case kubeyaml.IsPatch(err):
@@ -97,19 +108,20 @@ func (b *Budget) manifest(ctx context.Context, name string, data []byte, inDir b
 	case err != nil:
 		return unread("is not valid YAML or JSON (" + parseLocation(err) + ")")
 	}
-	res, skipped, ignored = readable(name, all, inDir)
-	return res, skipped, ignored, true, nil
+	out := readable(name, all, inDir)
+	out.parsed = true
+	return out, nil
 }
 
 // Object takes one object that is already decoded and opens it when it is a
 // List. It shares the maps with obj and never writes to them.
 func (b *Budget) Object(ctx context.Context, name string, obj map[string]any) ([]model.Resource, []SkippedInput, error) {
-	all, err := b.flatten(ctx, obj, 0)
-	if err != nil {
+	var all flat
+	if err := b.flatten(ctx, obj, kubeyaml.Place{}, 0, &all); err != nil {
 		return nil, nil, err
 	}
-	res, skipped, _ := readable(name, all, false)
-	return res, skipped, nil
+	out := readable(name, all, false)
+	return out.resources, out.skipped, nil
 }
 
 func (b *Budget) addObject() error {
@@ -121,19 +133,19 @@ func (b *Budget) addObject() error {
 
 // readable separates the objects the rules can read from those they cannot. In
 // a directory, documents that are no objects are only noted.
-func readable(name string, res []model.Resource, inDir bool) (kept []model.Resource, skipped []SkippedInput, ignored bool) {
-	kept = make([]model.Resource, 0, len(res))
-	for i, r := range res {
+func readable(name string, all flat, inDir bool) contents {
+	var out contents
+	for i, r := range all.resources {
 		if inDir && kubeyaml.NotAnObject(name, r) {
-			ignored = true
+			out.ignored = true
 			continue
 		}
 		if why := model.Malformed(r); why != "" {
-			skipped = append(skipped, SkippedInput{Path: name,
+			out.skipped = append(out.skipped, SkippedInput{Path: name,
 				Reason: fmt.Sprintf("object %d is not a readable Kubernetes resource (%s) and was not checked", i+1, why)})
 			continue
 		}
-		kept = append(kept, r)
+		out.add(r, all.lines[i])
 	}
-	return kept, skipped, ignored
+	return out
 }

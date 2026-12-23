@@ -5,6 +5,7 @@ package rules
 
 import (
 	"fmt"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -309,7 +310,9 @@ func nodeDriverVersion(n model.Resource) string {
 // versionReport is what GPW-056 says about one scan: findings by the object
 // they are reported on, and the notes.
 type versionReport struct {
-	messages map[string][]versionMessage // by identity of the anchor
+	// messages are keyed by the anchor itself, not by its name: files can hold
+	// one object at two versions, and each finding belongs to its own file.
+	messages map[uintptr][]versionMessage
 	anchors  []model.Resource
 	notes    []string
 }
@@ -376,7 +379,7 @@ func flawMessage(component, version, places string, r advisory.Result) versionMe
 }
 
 func buildVersionReport(all []model.Resource, system func(string) bool, declared map[string]bool) *versionReport {
-	rep := &versionReport{messages: map[string][]versionMessage{}}
+	rep := &versionReport{messages: map[uintptr][]versionMessage{}}
 	sightings := gpuSightings(all, system, declared)
 	sort.SliceStable(sightings, func(i, j int) bool {
 		a, b := sightings[i], sightings[j]
@@ -435,7 +438,7 @@ func buildVersionReport(all []model.Resource, system func(string) bool, declared
 	}
 	for _, key := range order {
 		g := groups[key]
-		id := identity(g.anchor)
+		id := reflect.ValueOf(g.anchor).Pointer()
 		if _, ok := rep.messages[id]; !ok {
 			rep.anchors = append(rep.anchors, g.anchor)
 		}
@@ -458,8 +461,7 @@ func checkGPUVersions(res model.Resource, _ []model.Resource, sc *scope) []strin
 		return nil
 	}
 	var out []string
-	id := identity(res)
-	for _, m := range sc.versions.messages[id] {
+	for _, m := range sc.versions.messages[reflect.ValueOf(res).Pointer()] {
 		sev := m.severity
 		// Anyone can run a scheduler's image. It is the cluster's scheduler
 		// only where the platform or the user says so.
@@ -491,7 +493,6 @@ func checkGPUVersions(res model.Resource, _ []model.Resource, sc *scope) []strin
 		}
 		out = append(out, sc.key(m.text, m.key))
 	}
-	delete(sc.versions.messages, id) // --dir input can hold an object twice
 	return out
 }
 

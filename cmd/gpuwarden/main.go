@@ -22,6 +22,7 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/model"
 	"github.com/gustcol/gpuwarden/pkg/report"
 	"github.com/gustcol/gpuwarden/pkg/rules"
+	"github.com/gustcol/gpuwarden/pkg/sarif"
 )
 
 var version = "0.0.2-dev"
@@ -165,6 +166,10 @@ Scan options:
   --json <file>      also write the report as JSON (schema in docs/report-schema.md)
   --html <file>      also write the report as one self-contained HTML page
 `+exportUsage+`
+  --sarif <file>     with --dir: also write SARIF 2.1.0 for code scanning (name ending in
+                     .sarif or .sarif.json). Paths are relative to the root of the git
+                     repository that holds --dir. Look at executionSuccessful in it
+                     before you upload: false means the scan was incomplete
   --platform <name>  kubernetes, openshift or auto (default auto). Rules that name the
                      other platform are skipped (informational). auto on --live means
                      openshift when the cluster serves security.openshift.io, otherwise
@@ -279,6 +284,7 @@ func scan(args []string) (code int) {
 	rulesPath := fs.String("rules", "", "catalogue file")
 	jsonPath := fs.String("json", "", "write JSON report to this file")
 	htmlPath := fs.String("html", "", "write HTML report to this file")
+	sarifPath := fs.String("sarif", "", "with --dir: write SARIF 2.1.0 to this file")
 	failOn := fs.String("fail-on", "high", "lowest severity that makes the exit code 1")
 	namespace := fs.String("namespace", "", "only read and report this namespace")
 	allowSkipped := fs.Bool("allow-skipped", false, "exit 0 even when some rules were skipped or could not judge a setting")
@@ -303,7 +309,11 @@ func scan(args []string) (code int) {
 	_ = fs.Parse(args)
 	defer func() { code = metrics.finish(code) }()
 	exp.namespace = *namespace
-	if err := exp.prepare(*rulesPath, *jsonPath, *htmlPath); err != nil {
+	if err := distinct(*sarifPath, *jsonPath, *htmlPath); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+	if err := exp.prepare(*rulesPath, *jsonPath, *htmlPath, *sarifPath); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
@@ -339,6 +349,10 @@ func scan(args []string) (code int) {
 		return 2
 	}
 
+	if *sarifPath != "" && (*live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "") {
+		fmt.Fprintln(os.Stderr, "error: --sarif works with --dir only: a finding from a live cluster, Slurm or InfiniBand has no file and line to point at")
+		return 2
+	}
 	// A catalogue of the user's own may hold nothing for this source. Which of
 	// kubernetes and openshift applies is checked again once it is known.
 	if *rulesPath != "" {
@@ -422,7 +436,16 @@ func scan(args []string) (code int) {
 		return 2
 	}
 
+	var sarifOut sarifOutput
+	if *sarifPath != "" {
+		if sarifOut, err = prepareSARIF(*sarifPath, *dir); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+	}
+
 	started := time.Now()
+	var dirResult collect.DirResult
 	var resources []model.Resource
 	opts := rules.Options{IncludeSystem: *includeSystem, PlatformNamespaces: platformNS.list(),
 		TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
@@ -477,9 +500,15 @@ func scan(args []string) (code int) {
 			fmt.Fprintf(os.Stderr, "note: ignored what is not a Kubernetes object, such as Helm values, in %d files: %s%s\n",
 				ignored.Count, quotedList(ignored.Examples), more)
 		}
-		resources, skippedInputs = dr.Resources, dr.Skipped
+		dirResult, resources, skippedInputs = dr, dr.Resources, dr.Skipped
 		if countObjects(resources) == 0 {
 			fmt.Fprintf(os.Stderr, "warning: no Kubernetes objects were found under %s (%d manifest files), so nothing was checked; exit 3 (incomplete)\n", *dir, dr.Files)
+			if *sarifPath != "" {
+				if err := sarifOut.write(dr, sarif.Input{Rules: rs, NoObjects: true, Incomplete: true, Notices: ignoredNotice(ignored), ExitCode: 3}); err != nil {
+					fmt.Fprintln(os.Stderr, "error: sarif:", err)
+					return 2
+				}
+			}
 			return 3
 		}
 	}
@@ -564,14 +593,32 @@ func scan(args []string) (code int) {
 	}
 	incomplete := rules.Incomplete(skips) || len(skippedInputs) > 0
 	code = exitCode(worst, threshold, incomplete, *allowSkipped)
-	if code == 0 && emptyNamespace {
-		return 3 // like an empty input, --allow-skipped does not turn this into a pass
+	// Like an empty input, --allow-skipped does not turn this into a pass.
+	emptyPass := code == 0 && emptyNamespace
+	refusedPass := code == 0 && refused && !emptyPass // the refusal is already explained
+	if emptyPass || refusedPass {
+		code = 3
 	}
-	if code == 3 {
+	if *sarifPath != "" {
+		in := sarif.Input{Rules: rs, Findings: findings, Fingerprint: report.Fingerprint, Skips: skips, Incomplete: incomplete,
+			Notices: ignoredNotice(ignored), ExitCode: code}
+		switch {
+		case emptyNamespace:
+			in.NotChecked = append(in.NotChecked, "no object in the files is in namespace "+*namespace+" (--namespace), so nothing in it was checked")
+		case *namespace != "":
+			in.Notices = append(in.Notices, "only findings for namespace "+*namespace+" were reported (--namespace)")
+		}
+		if ran.SkippedResources > 0 {
+			in.Notices = append(in.Notices, fmt.Sprintf("%d resources in namespaces left out with --system-namespaces were not checked: %s",
+				ran.SkippedResources, strings.Join(ran.SkippedNamespaces, ", ")))
+		}
+		if err := sarifOut.write(dirResult, in); err != nil {
+			fmt.Fprintln(os.Stderr, "error: sarif:", err)
+			return 2
+		}
+	}
+	if code == 3 && !emptyPass && !refusedPass {
 		fmt.Fprintln(os.Stderr, "error: some rules could not run, or some files were not read, so a clean result proves nothing (use --allow-skipped to accept that)")
-	}
-	if refused && code == 0 {
-		return 3
 	}
 	return code
 }

@@ -182,9 +182,10 @@ const (
 	SkipPlatform     = "platform"      // the rule is for another platform: informational
 	SkipNotCollected = "not-collected" // an input could not be read: the scan is incomplete
 	// SkipNotJudged marks what an encryption, secondary network, volume or
-	// inference rule could not judge, or that it is not known whether confidential computing is
-	// claimed. It does not make the scan incomplete. The confidential rules
-	// report their gaps under a claim as SkipSetting, which does.
+	// inference rule could not judge, or that it is not known whether
+	// confidential computing is claimed. It does not make the scan incomplete.
+	// A value of the wrong type in a file is SkipSetting instead, which does.
+	// The confidential rules also report their gaps under a claim that way.
 	SkipNotJudged = "not-judged"
 )
 

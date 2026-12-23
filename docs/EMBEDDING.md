@@ -95,7 +95,7 @@ later version can add one:
 | `empty` | a manifest, or the whole input, holds no object |
 | `not-collected` | you named the kind in `Input.NotCollected` or `Input.PartlyRead`; also given for each rule that needs it |
 | `unknown-kind` | no rule knows this name in one of those two |
-| `setting-unknown` | something in the input or the options claims confidential computing, and a rule for it could not judge a setting |
+| `setting-unknown` | something in the input or the options claims confidential computing, and a rule for it could not judge a setting, or an encryption or secondary network rule met a value of the wrong type |
 | `unknown-namespace` | a namespace or pattern in the options matches nothing |
 
 Some workloads keep their pods where the rules don't look, for example a Volcano
@@ -188,7 +188,8 @@ Don't use it unless you read the report.
 
 A scan is complete when every entry in `skippedRules` has the reason `platform`
 or `no-claim`, no entry in `notes` has the reason `setting-unknown` (Slurm scans
-have those, and scans where something claims confidential computing) and
+have those, scans where something claims confidential computing, and files with a
+value of the wrong type) and
 `skippedInputs` is missing or empty. Treat a reason you don't know in
 `skippedRules` as incomplete.
 

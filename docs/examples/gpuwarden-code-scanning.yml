@@ -1,0 +1,52 @@
+# Copy to .github/workflows/ in the repository that holds your manifests.
+#
+# Before you use it, replace the 40 zeros with the full commit id of the
+# GPUWarden version you reviewed, and set "directory". A full commit id cannot
+# be moved; a branch or tag can.
+#
+# "directory" should hold manifests only. Any .yaml, .yml or .json file in it
+# that cannot be read (a tsconfig.json with comments, a JSON patch, an
+# unrendered Helm template) makes the scan incomplete.
+#
+# If you check out with "path:", also give upload-sarif the same folder as
+# "checkout_path".
+name: gpuwarden
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions: {}
+
+jobs:
+  manifests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read # check out the manifests
+      security-events: write # upload the SARIF file
+      # In a private repository the upload also needs "actions: read".
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Fails when there are findings at or above fail-on, or when something
+      # could not be checked.
+      - id: scan
+        uses: gustcol/gpuwarden@0000000000000000000000000000000000000000
+        with:
+          directory: deploy
+          fail-on: high
+
+      # GitHub closes every alert that is missing from a new upload. So an
+      # incomplete scan is never uploaded for a branch. In a pull request it is,
+      # when it has results, so they can be read next to the change.
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        if: >-
+          ${{ !cancelled() && steps.scan.outputs.sarif-file != '' &&
+          (steps.scan.outputs.complete == 'true' ||
+          (github.event_name == 'pull_request' && steps.scan.outputs.results != '0')) }}
+        with:
+          sarif_file: ${{ steps.scan.outputs.sarif-file }}
+          category: gpuwarden

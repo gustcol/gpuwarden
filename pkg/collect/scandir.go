@@ -24,11 +24,26 @@ import (
 type SkippedInput struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+	// Real is the file with symlinks resolved, when it was inside the scanned
+	// directory. Path keeps the name the file was found under.
+	Real string `json:"-"`
+}
+
+// Origin is where an object was read from: the file, with symlinks resolved,
+// and the line the object starts on (0 when not known).
+type Origin struct {
+	File string
+	Line int
+	// Index is the position of the object among those of the file, from 0.
+	Index int
 }
 
 // DirResult is what ScanDir read.
 type DirResult struct {
 	Resources []model.Resource
+	// Origins has one entry for each of Resources, in the same order. It is
+	// empty when Budget.Check is set.
+	Origins []Origin
 	// Files is how many manifest files (.yaml, .yml, .json) were found, and
 	// Skipped lists those that were not read. A scan with any skipped file is
 	// incomplete.
@@ -149,28 +164,42 @@ func (b *Budget) ScanDir(ctx context.Context, dir string) (DirResult, error) {
 				skip(shown, "is not a regular file", true)
 				continue
 			}
+			// The file is inside the directory, so a skip can name its real path.
+			skipFile := func(reason string, counts bool) {
+				skip(shown, reason, counts)
+				out.Skipped[len(out.Skipped)-1].Real = target
+			}
 			data, err := readVerified(target, fi, b)
 			if errors.Is(err, ErrLimit) {
 				return err
 			}
 			if err != nil {
-				skip(shown, "cannot be read: "+shortErr(err), true)
+				skipFile("cannot be read: "+shortErr(err), true)
 				continue
 			}
-			res, skipped, ignored, parsed, err := b.manifest(ctx, shown, data, true)
+			m, err := b.manifest(ctx, shown, data, true)
 			if err != nil {
 				return err
 			}
-			for _, sk := range skipped {
-				skip(sk.Path, sk.Reason, !parsed)
+			for _, sk := range m.skipped {
+				skipFile(sk.Reason, !m.parsed)
 			}
-			if ignored {
+			if m.ignored {
 				out.Ignored = append(out.Ignored, shown)
 			}
 			if b.Check != nil {
-				res = b.Check(shown, res)
+				out.Resources = append(out.Resources, FilterConfigMaps(b.Check(shown, m.resources))...)
+				continue
 			}
-			out.Resources = append(out.Resources, res...)
+			for i, r := range m.resources {
+				// Same filter as a live scan, so both input paths see the same
+				// ConfigMaps. It can return a copy, so it runs before the origin
+				// is noted.
+				for _, kept := range FilterConfigMaps([]model.Resource{r}) {
+					out.Resources = append(out.Resources, kept)
+					out.Origins = append(out.Origins, Origin{File: target, Line: m.lines[i], Index: i})
+				}
+			}
 		}
 		return nil
 	}
@@ -180,8 +209,6 @@ func (b *Budget) ScanDir(ctx context.Context, dir string) (DirResult, error) {
 	if out.Files > 0 && unreadable >= out.Files {
 		return out, fmt.Errorf("none of the %d manifest files under %s could be read", out.Files, dir)
 	}
-	// Same filter as a live scan, so both input paths see the same ConfigMaps.
-	out.Resources = FilterConfigMaps(out.Resources)
 	return out, nil
 }
 

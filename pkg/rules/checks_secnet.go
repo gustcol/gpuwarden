@@ -89,7 +89,7 @@ func secondaryNetworkNotes(ctx context.Context, rs []Rule, resources []model.Res
 	)
 	// Networks, only the ones that tenants can use.
 	byType := map[string]map[string]bool{}
-	byProblem := map[string]map[string]bool{}
+	byProblem := map[problem]map[string]bool{}
 	nameless := map[string]bool{}
 	add := func(m map[string]map[string]bool, key, value string) {
 		if m[key] == nil {
@@ -117,7 +117,10 @@ func secondaryNetworkNotes(ctx context.Context, rs []Rule, resources []model.Res
 			add(byType, plain(typ), shown)
 		}
 		for _, problem := range d.problems {
-			add(byProblem, problem, shown)
+			if byProblem[problem] == nil {
+				byProblem[problem] = map[string]bool{}
+			}
+			byProblem[problem][shown] = true
 		}
 	}
 	// What pods ask for.
@@ -127,16 +130,21 @@ func secondaryNetworkNotes(ctx context.Context, rs []Rule, resources []model.Res
 			missing[plain(key)] = true
 		}
 	}
-	refused := map[string]bool{}
-	for workload, ns := range ix.badAnnotations {
-		if len(o.Namespaces) == 0 || slices.Contains(o.Namespaces, ns) {
-			refused[plain(workload)] = true
+	refused, unreadable := map[string]bool{}, map[string]bool{}
+	for workload, bad := range ix.badAnnotations {
+		if len(o.Namespaces) == 0 || slices.Contains(o.Namespaces, bad.namespace) {
+			if bad.unread {
+				unreadable[plain(workload)] = true
+			} else {
+				refused[plain(workload)] = true
+			}
 		}
 	}
 
 	type gap struct {
 		checks []string
 		text   string
+		unread bool
 	}
 	var gaps []gap
 	if len(byType) > 0 {
@@ -149,32 +157,36 @@ func secondaryNetworkNotes(ctx context.Context, rs []Rule, resources []model.Res
 		for _, typ := range types {
 			parts = append(parts, fmt.Sprintf("%s (%s)", typ, shortList(sortedKeys(byType[typ]))))
 		}
-		gaps = append(gaps, gap{network, "tenant isolation is not judged on networks of CNI types GPUWarden does not model: " + strings.Join(parts, ", ")})
+		gaps = append(gaps, gap{network, "tenant isolation is not judged on networks of CNI types GPUWarden does not model: " + strings.Join(parts, ", "), false})
 	}
-	problems := make([]string, 0, len(byProblem))
+	problems := make([]problem, 0, len(byProblem))
 	for problem := range byProblem {
 		problems = append(problems, problem)
 	}
-	sort.Strings(problems)
+	sort.Slice(problems, func(i, j int) bool { return problems[i].text < problems[j].text })
 	for _, problem := range problems {
-		gaps = append(gaps, gap{network, fmt.Sprintf("tenant isolation is not judged on %s: %s", shortList(sortedKeys(byProblem[problem])), problem)})
+		gaps = append(gaps, gap{network, fmt.Sprintf("tenant isolation is not judged on %s: %s", shortList(sortedKeys(byProblem[problem])), problem.text), problem.unread})
 	}
 	if len(missing) > 0 {
-		gaps = append(gaps, gap{network, "tenant isolation is not judged on networks that pods attach but that are not in the scanned objects: " + shortList(sortedKeys(missing))})
+		gaps = append(gaps, gap{network, "tenant isolation is not judged on networks that pods attach but that are not in the scanned objects: " + shortList(sortedKeys(missing)), false})
 	}
 	if len(refused) > 0 {
 		gaps = append(gaps, gap{append([]string{"secnet-cross-namespace"}, network...),
-			"networks are not judged where Multus would refuse the network annotation: " + shortList(sortedKeys(refused))})
+			"networks are not judged where Multus would refuse the network annotation: " + shortList(sortedKeys(refused)), false})
+	}
+	if len(unreadable) > 0 {
+		gaps = append(gaps, gap{append([]string{"secnet-cross-namespace"}, network...),
+			"networks are not judged where the network annotation cannot be read: " + shortList(sortedKeys(unreadable)), true})
 	}
 	if len(nameless) > 0 {
 		gaps = append(gaps, gap{[]string{"secnet-shared-segment", "secnet-no-policy"},
-			"networks with no namespace in the file, so tenants are not compared on them: " + shortList(sortedKeys(nameless))})
+			"networks with no namespace in the file, so tenants are not compared on them: " + shortList(sortedKeys(nameless)), false})
 	}
 	for _, text := range sortedKeys(ix.configGaps) {
-		gaps = append(gaps, gap{config, text})
+		gaps = append(gaps, gap{config, text, ix.configGaps[text]})
 	}
 	for _, text := range sortedKeys(ix.unfollowed) {
-		gaps = append(gaps, gap{network, text})
+		gaps = append(gaps, gap{network, text, false})
 	}
 
 	var out []Skip
@@ -184,7 +196,14 @@ func secondaryNetworkNotes(ctx context.Context, rs []Rule, resources []model.Res
 		}
 		for _, g := range gaps {
 			if slices.Contains(g.checks, r.Check) {
-				out = append(out, Skip{RuleID: r.ID, Reason: SkipNotJudged, Partial: true, Detail: g.text})
+				// In files, what cannot be read must not pass as clean. A cluster
+				// keeps a broken CNI config that any tenant can write, and that
+				// must not hold up every scan.
+				reason := SkipNotJudged
+				if g.unread && !o.FromCluster {
+					reason = SkipSetting
+				}
+				out = append(out, Skip{RuleID: r.ID, Reason: reason, Partial: true, Detail: g.text})
 			}
 		}
 	}
@@ -215,9 +234,16 @@ type segment struct {
 	tagged bool
 }
 
+// problem is why something is not judged. unread means that a value has the
+// wrong type or cannot be parsed.
+type problem struct {
+	text   string
+	unread bool
+}
+
 type netDef struct {
-	problems  []string // why the config, or part of it, is not judged
-	unmodeled []string // CNI types whose wiring is not worked out
+	problems  []problem // why the config, or part of it, is not judged
+	unmodeled []string  // CNI types whose wiring is not worked out
 	segments  []segment
 	vfs       []virtualFunction
 	ip        bool // carries IP traffic that a MultiNetworkPolicy could filter
@@ -232,9 +258,14 @@ func (d *netDef) repeated(key string) string {
 	return fmt.Sprintf(" (the input holds %d definitions of %s, and what any of them allows is reported)", d.count, key)
 }
 
-func (d *netDef) problem(text string) {
-	if !slices.Contains(d.problems, text) {
-		d.problems = append(d.problems, text)
+func (d *netDef) problem(text string) { d.note(problem{text, false}) }
+
+// cannotRead is a problem with a value of the wrong type.
+func (d *netDef) cannotRead(text string) { d.note(problem{text, true}) }
+
+func (d *netDef) note(p problem) {
+	if !slices.Contains(d.problems, p) {
+		d.problems = append(d.problems, p)
 	}
 }
 
@@ -242,7 +273,7 @@ func (d *netDef) problem(text string) {
 // tell which of two is applied, so what either allows counts.
 func (d *netDef) merge(o *netDef) {
 	for _, p := range o.problems {
-		d.problem(p)
+		d.note(p)
 	}
 	d.unmodeled = append(d.unmodeled, o.unmodeled...)
 	slices.Sort(d.unmodeled)
@@ -346,10 +377,10 @@ func parseNetworks(value, defaultNS string) (refs []netRef, ok bool) {
 
 // podNetRefs is what one pod or workload template asks Multus for.
 type podNetRefs struct {
-	extra      []netRef // from the networks annotation
-	primary    []netRef // from the default-network annotation
-	byDefault  []netRef // from the defaultNetworks of the Multus ConfigMap
-	unreadable []string // annotations Multus would refuse
+	extra      []netRef        // from the networks annotation
+	primary    []netRef        // from the default-network annotation
+	byDefault  []netRef        // from the defaultNetworks of the Multus ConfigMap
+	unreadable map[string]bool // annotations Multus would refuse, true for one that cannot be read
 }
 
 // attached returns every network Multus would attach to a pod of podNS, once.
@@ -430,7 +461,11 @@ func (sc *scope) networksOf(res model.Resource, ix *secnetIndex) (podNetRefs, bo
 		}
 		refs, parsed := parseNetworks(text, def)
 		if !isText || !parsed {
-			out.unreadable = append(out.unreadable, key)
+			if out.unreadable == nil {
+				out.unreadable = map[string]bool{}
+			}
+			// A list or a map in the text is JSON that did not decode.
+			out.unreadable[key] = !isText || strings.ContainsAny(text, "[{")
 			continue
 		}
 		if key == annDefaultNetwork {
@@ -461,11 +496,15 @@ type cniPlugin struct {
 // macvlan, ipvlan, vlan, sriov, ib-sriov and ipoib are modeled.
 func parseNetDef(res model.Resource) *netDef {
 	d := &netDef{count: 1}
+	if spec := res["spec"]; spec != nil && !isMap(spec) {
+		d.cannotRead("spec is not a map")
+		return d
+	}
 	raw, set := model.Map(res, "spec")["config"]
 	text, isText := raw.(string)
 	switch {
 	case set && raw != nil && !isText:
-		d.problem("spec.config is not a string")
+		d.cannotRead("spec.config is not a string")
 		return d
 	case text == "":
 		d.problem("there is no spec.config, so the configuration is a file on the node")
@@ -473,7 +512,7 @@ func parseNetDef(res model.Resource) *netDef {
 	}
 	var top map[string]json.RawMessage
 	if json.Unmarshal([]byte(text), &top) != nil || top == nil {
-		d.problem("spec.config is not valid JSON")
+		d.cannotRead("spec.config is not valid JSON")
 		return d
 	}
 	var head struct {
@@ -481,7 +520,7 @@ func parseNetDef(res model.Resource) *netDef {
 		Plugins json.RawMessage `json:"plugins"`
 	}
 	if json.Unmarshal([]byte(text), &head) != nil {
-		d.problem("the type field of spec.config is not a string")
+		d.cannotRead("the type field of spec.config is not a string")
 		return d
 	}
 	var plugins []json.RawMessage
@@ -490,7 +529,7 @@ func parseNetDef(res model.Resource) *netDef {
 		plugins = []json.RawMessage{json.RawMessage(text)}
 	case head.Plugins != nil:
 		if json.Unmarshal(head.Plugins, &plugins) != nil {
-			d.problem("the plugins field of spec.config is not a list")
+			d.cannotRead("the plugins field of spec.config is not a list")
 			return d
 		}
 	}
@@ -499,6 +538,11 @@ func parseNetDef(res model.Resource) *netDef {
 		return d
 	}
 	ann := model.Map(res, "metadata", "annotations")
+	for _, k := range []string{annResourceName, annIBPartitionKey} {
+		if v := ann[k]; v != nil && !isString(v) {
+			d.cannotRead("the " + k + " annotation is not a string")
+		}
+	}
 	resource, _ := ann[annResourceName].(string)
 	partition, _ := ann[annIBPartitionKey].(string)
 	for i, body := range plugins {
@@ -506,7 +550,11 @@ func parseNetDef(res model.Resource) *netDef {
 			Type     string          `json:"type"`
 			Topology json.RawMessage `json:"topology"`
 		}
-		if json.Unmarshal(body, &head) != nil || head.Type == "" {
+		if json.Unmarshal(body, &head) != nil {
+			d.cannotRead("a plugin in spec.config is not an object, or its type is not a string")
+			continue
+		}
+		if head.Type == "" {
 			d.problem("spec.config names no plugin type")
 			continue
 		}
@@ -515,6 +563,8 @@ func parseNetDef(res model.Resource) *netDef {
 			var topology string
 			noTopology := head.Topology == nil || (json.Unmarshal(head.Topology, &topology) == nil && topology == "")
 			switch {
+			case head.Type == "ovn-k8s-cni-overlay" && head.Topology != nil && json.Unmarshal(head.Topology, &topology) != nil:
+				d.cannotRead("the topology field of spec.config is not a string")
 			case chainPlugins[head.Type] || head.Type == "loopback":
 			case head.Type == "ovn-k8s-cni-overlay" && noTopology: // the cluster network
 			case head.Type == "ovn-k8s-cni-overlay" && topology != "":
@@ -526,7 +576,7 @@ func parseNetDef(res model.Resource) *netDef {
 		}
 		p, ok := decodePlugin(body, keys)
 		if !ok {
-			d.problem("the " + head.Type + " configuration cannot be read (a field has the wrong type)")
+			d.cannotRead("the " + head.Type + " configuration cannot be read (a field has the wrong type)")
 			continue
 		}
 		p.Type = head.Type
@@ -629,7 +679,7 @@ type secnetIndex struct {
 	// unreadableConfig names the Multus ConfigMaps that cannot be read.
 	// configGaps and unfollowed say what of the ConfigMaps is not judged.
 	unreadableConfig map[string]bool
-	configGaps       map[string]bool
+	configGaps       map[string]bool // true for a ConfigMap that cannot be read
 	unfollowed       map[string]bool
 	// reported keeps two definitions of a network from saying the same twice.
 	reported  map[string]bool
@@ -647,9 +697,14 @@ type secnetIndex struct {
 	// namespaces attaching it, and badAnnotations the namespace per workload
 	// whose annotation Multus would refuse.
 	missing        map[string]map[string]bool
-	badAnnotations map[string]string
+	badAnnotations map[string]badAnnotation
 	policies       map[string][]model.Resource     // "pod namespace|network"
 	uncovered      map[string]map[string]*podCount // network -> pod namespace
+}
+
+type badAnnotation struct {
+	namespace string
+	unread    bool
 }
 
 // defaultNet is one of the defaultNetworks of a Multus ConfigMap.
@@ -760,7 +815,7 @@ func (ix *secnetIndex) readMultusConfig(all []model.Resource, sc *scope) []readC
 		c := readConfig{from: "ConfigMap " + plain(cm.Namespace()) + "/" + cm.Name()}
 		if !sc.system(cm.Namespace()) && !sc.declared[cm.Namespace()] {
 			if cm.Namespace() == "openshift-multus" {
-				ix.configGaps[c.from+" is not read without --platform openshift, so its isolation setting and default networks are not judged"] = true
+				ix.configGaps[c.from+" is not read without --platform openshift, so its isolation setting and default networks are not judged"] = false
 			}
 			continue
 		}
@@ -873,7 +928,7 @@ func (sc *scope) secnetIndex(all []model.Resource) *secnetIndex {
 		members: map[string]map[string]bool{}, attachedSegments: map[string]map[string]bool{}, summary: map[string]string{},
 		policies: map[string][]model.Resource{}, uncovered: map[string]map[string]*podCount{},
 		unreadableConfig: map[string]bool{}, configGaps: map[string]bool{},
-		missing: map[string]map[string]bool{}, badAnnotations: map[string]string{}, unfollowed: map[string]bool{}, reported: map[string]bool{}}
+		missing: map[string]map[string]bool{}, badAnnotations: map[string]badAnnotation{}, unfollowed: map[string]bool{}, reported: map[string]bool{}}
 	sc.secnet = ix
 	configs := ix.readMultusConfig(all, sc)
 	add := func(m map[string]map[string]bool, key, ns string) {
@@ -915,8 +970,8 @@ func (sc *scope) secnetIndex(all []model.Resource) *secnetIndex {
 			continue
 		}
 		ns := r.Namespace()
-		for _, annotation := range refs.unreadable {
-			ix.badAnnotations[ns+"/"+r.Name()+" "+annotation] = ns
+		for annotation, unread := range refs.unreadable {
+			ix.badAnnotations[ns+"/"+r.Name()+" "+annotation] = badAnnotation{ns, unread}
 		}
 		var labels map[string]string
 		for _, ref := range refs.attached(ix, ns) {

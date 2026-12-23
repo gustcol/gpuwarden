@@ -1,8 +1,9 @@
 # Integrations
 
 This is mostly a plan. The agent's own `/metrics` endpoint, its DCGM exporter
-input, the UFM collector below, the [Prometheus output](#prometheus-output), the
-NetObserv converter, the [node check](#node-check), the
+input, the UFM collector below, the [Prometheus output](#prometheus-output),
+the [SARIF output](#sarif-output), the NetObserv converter, the
+[node check](#node-check), the
 [AI Cluster Runtime validator](#nvidia-ai-cluster-runtime-validator) and the
 [DefectDojo](#defectdojo) and [OpenReports](#openreports) files are built.
 The validator has not run inside AI Cluster Runtime yet. The rest is not built.
@@ -54,7 +55,8 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
    FlowCollector on Kubernetes and on OpenShift.
 2. **Prometheus output.** Built, see below. Not yet run on a cluster.
 3. **Helm chart.** Trying the agent on a cluster should take one command.
-4. **Slurm sources and SARIF.** Both can be tested without a GPU.
+4. **Slurm sources and SARIF.** SARIF is built, see below. No upload from a real
+   repository has been tried.
 5. **OpenTelemetry, OpenReports, Hubble and Tetragon**, when a user asks for one.
 
 ## Rules every integration follows
@@ -721,3 +723,148 @@ helm install policy-reporter policy-reporter/policy-reporter \
   -n policy-reporter --create-namespace --set ui.enabled=true
 kubectl port-forward service/policy-reporter-ui 8082:8080 -n policy-reporter
 ```
+
+## SARIF output
+
+`gpuwarden scan --dir <manifests> --sarif <file>` writes SARIF 2.1.0, so GitHub
+code scanning can show findings for manifests. A workflow to copy is in
+[examples/gpuwarden-code-scanning.yml](examples/gpuwarden-code-scanning.yml).
+It uses the composite action in [action.yml](../action.yml), which builds
+GPUWarden from the source at the commit you pin. No upload from a real
+repository has been tried yet.
+
+The action needs Go on the runner. `ubuntu-latest` has it and `ubuntu-slim`
+does not. It does not install Go or change `PATH` or `GOTOOLCHAIN` for your other
+steps. It builds with new module and build caches, so each run downloads the one
+dependency again and checks it against `go.sum`. If the build fails, the step
+exits 2. If the
+runner's Go is older than `go.mod` asks for, Go downloads that toolchain and
+checks it against the Go checksum database. The `directory` input has no
+default, and should hold manifests only: a `tsconfig.json` with comments, a JSON
+patch or an unrendered Helm template cannot be read, and each one makes the scan
+incomplete. Files that are not Kubernetes objects, such as Helm values, are
+ignored with a note. Scan rendered output, see the
+[guide](GUIDE.md#yaml-that-means-something-else-to-kubectl).
+
+The format follows GitHub's
+[SARIF support for code scanning](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)
+and is tested against the
+[OASIS schema](https://docs.oasis-open.org/sarif/sarif/v2.1.0/errata01/os/schemas/sarif-schema-2.1.0.json).
+
+### Severity
+
+| GPUWarden | SARIF `level` | `security-severity` | GitHub shows |
+|---|---|---|---|
+| critical | error | 9.5 | Critical |
+| high | error | 8.0 | High |
+| medium | warning | 5.5 | Medium |
+| low | note | 2.0 | Low |
+
+GitHub takes the security severity from the rule, not from the result. A few
+findings are milder than their rule (some capabilities in GPW-005, an open
+Kueue ClusterQueue in GPW-052). Their `level` says so, but GitHub shows the
+rule's severity.
+
+### Files and lines
+
+An alert points at the line where the object starts, not at the field that is
+wrong. That holds for each document of a multi-document file and each item of a
+`List`. So when a pull request changes a field inside an existing object, the
+alert may not be drawn on the diff: GitHub only does that when the alert's line
+is part of the change. The alert is still listed for the pull request, and the
+job fails.
+
+Lines are counted the way Git counts them. YAML also ends a line at a lone
+carriage return, U+0085, U+2028 and U+2029, and those are not counted.
+
+Paths are relative to the root of the git repository that holds the `--dir`
+directory, so a checkout into a subfolder of a workspace works. If no `.git` is
+found there or above, the scan stops with exit 2. It also stops when `--dir` goes
+through a symlink that sits in one repository and leads into another. With `actions/checkout` and
+`path:`, give `upload-sarif` the same folder as `checkout_path`. If `--dir` is
+inside a submodule, paths are relative to the submodule, which GitHub does not
+match against the outer repository: scan from the outer repository's own files.
+
+A file reached through a symlink inside `--dir` is reported under its real path,
+and once. No absolute path is written, and no path outside `--dir`.
+
+Names from manifests are escaped in messages, so they cannot form links or
+mention a user: brackets get a backslash, and `://`, `www.` and a leading `@` are
+written with `\u002f`, `\u002e` and `\u0040`. An
+object with only `generateName` is shown as that prefix followed by `*`.
+
+### Alert identity
+
+An alert is identified by the finding's fingerprint, the same value as
+`fingerprint` in the JSON report, together with the file. The fingerprint is
+made from the rule, the object (API group, kind, namespace, name), the affected
+namespace and the problem, see
+[EMBEDDING.md](EMBEDDING.md#the-same-finding-in-two-scans). Line numbers are not
+part of it, so an alert stays the same when its object moves within the file, or
+when other objects and files come before it. It also stays when only changing
+data in the message is different, such as the list of tenants that share a GPU.
+
+Two findings of one rule in one file are two alerts, since they are about
+different objects or problems. The same object written twice in one file is told
+apart by order. An object with only a `generateName` has no name, so that prefix
+is used too.
+
+An alert closes and a new one opens when the file or the object is renamed.
+GitHub also does that when the same result is
+[reported in another file](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support),
+whatever its fingerprint says. This matters for a problem of the whole cluster,
+such as a vulnerable version (GPW-056), which is reported on one object that shows
+it. Its fingerprint leaves out the file and the object, but when an object in
+another file takes its place, expect GitHub to close the alert and open a new one.
+
+GitHub reads only `primaryLocationLineHash`, so the identity is stored under that
+name. The bare fingerprint is next to it as `gpuwarden/v1`, to match an alert
+with the JSON report. The `upload-sarif` action computes its own
+`primaryLocationLineHash`, sees that one is already there, keeps it and logs a
+warning for each result.
+
+### Incomplete scans
+
+GitHub closes the alerts that are missing from a new upload, and it ignores the
+SARIF `invocations` object. So:
+
+- `invocations[0].executionSuccessful` is `false` when a file or object was not
+  checked, a rule could not run, no Kubernetes object was found, no object is in
+  the `--namespace` you named, or results were cut. A notification says why.
+  This is also true with `--allow-skipped`, which only changes the exit code.
+- What you left out with `--system-namespaces` or `--namespace`, and files that
+  were ignored because they hold no Kubernetes object, are in notifications too.
+  They do not make the scan incomplete.
+- A rule that ran and could not judge something, or that says what a setting
+  leaves open, gives a note or a warning. Rules for another platform, or for
+  confidential computing that nothing claims, are listed as not applicable. None
+  of these makes the scan incomplete. So a change to a value that can be read but
+  that the rule does not know, such as an unknown StorageClass provisioner, can
+  still close an alert. Look at the notes of a scan that closes one. A value of
+  the wrong type makes the scan incomplete instead.
+- Each file or object that was not checked is also a result (GPW-000, medium),
+  so it is visible in GitHub.
+- The example workflow uploads a branch scan only when it is complete. In a
+  pull request it also uploads an incomplete one that has results.
+- When the scan cannot run (exit 2), no file is written. If the command line was
+  valid and `--dir` is a directory in a repository, an older file at the same
+  path is removed first, but do not count on that: check the exit code. A directory where every manifest fails to parse is
+  such a case.
+
+If you upload the file with your own workflow, check `executionSuccessful`
+first. A scan narrowed with `--namespace` or `--system-namespaces`, uploaded under
+the same category as a full scan, closes the other alerts.
+
+### Limits
+
+- `--dir` only. `--live`, `--slurm`, `--slurm-dir`, `--fabric-dir` and
+  `--ufm-dir` are refused, because their findings have no file and line.
+- The output name must end in `.sarif` or `.sarif.json`.
+- One category per scanned directory. If you scan two directories for the same
+  commit, give each upload its own `category`.
+- GitHub rejects a run with more than 25,000 results, so the rest are cut and
+  the scan counts as incomplete. It displays at most 5,000, most severe first.
+- Helm templates and Kustomize overlays are read as they are on disk. Render
+  them first, and note that alerts then point at the rendered files, which have
+  to be committed for GitHub to show them.
+- The tool does not know about pull requests: it scans the whole directory.

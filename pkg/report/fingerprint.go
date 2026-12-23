@@ -12,6 +12,10 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
+// Fingerprint returns what Build puts in Finding.Fingerprint, for an output that
+// is not made from a Report.
+func Fingerprint(f rules.Finding) string { return fingerprint(f) }
+
 // fingerprint identifies a finding across scans. Two scans that see the same
 // problem on the same object give the same value, whatever the order of the
 // input, the severity of the rule or the version of the API group.
