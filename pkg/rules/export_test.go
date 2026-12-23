@@ -31,7 +31,7 @@ func NeededKinds() []string {
 	for _, m := range []map[string][]string{checkNeeds, checkPartial} {
 		for _, kinds := range m {
 			for _, k := range kinds {
-				if !strings.HasPrefix(k, "Slurm") && !strings.HasPrefix(k, "InfiniBand") && !strings.HasPrefix(k, "OpenSM") {
+				if !strings.HasPrefix(k, "Slurm") && !strings.HasPrefix(k, "InfiniBand") && !strings.HasPrefix(k, "OpenSM") && !strings.HasPrefix(k, "NFS") {
 					set[k] = true
 				}
 			}
@@ -48,4 +48,11 @@ func GPUMetricsWork(resources []model.Resource) (services, configs int) {
 		checkGPUMetrics(res, resources, sc)
 	}
 	return sc.metrics.servicesRead, sc.metrics.configsRead
+}
+
+// SetNFSBudget changes the work limit of GPW-077 for one test.
+func SetNFSBudget(t interface{ Cleanup(func()) }, n int) {
+	old := nfsBudget
+	nfsBudget = n
+	t.Cleanup(func() { nfsBudget = old })
 }

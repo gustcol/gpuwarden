@@ -117,6 +117,13 @@ The system namespaces that a live scan skips by default are only noted.
   a built-in id that ran another check as not judged.
 - `correlate`, `anomaly`, `node-check` and `attest` are not in the map.
 - A rule that the map does not name is listed as unmapped, with its findings.
+- Rules on shared storage are treated alike. GPW-068 and 072, which show that
+  tenants share files, are on SC-4 and C5 OPS-31. GPW-069 to 071 and the NFS
+  export rules GPW-073 to 077 are settings, so they are on CM-6, NIS2 6.3 and
+  C5 OPS-26. An export list names no tenants, so it is not evidence on SC-4.
+- AC-6 maps GPW-073, which reads an NFS export list. A Kubernetes scan does
+  not run it, so for AC-6 such a scan can at best end in
+  `nothing found in the part that ran`.
 
 ## Sources
 
@@ -212,10 +219,10 @@ control and what it leaves open. The data is
 |---|---|
 | SP 800-234 SC-4, accelerators | B1, GPW-105 |
 | SP 800-234 AC-2, assigned nodes | GPW-108, GPW-112 |
-| SP 800-53 AC-3, access enforcement | B5, GPW-008, 009, 046, 047, 053, 066, 100, 114 |
+| SP 800-53 AC-3, access enforcement | B5, GPW-008, 009, 046, 047, 053, 066, 100, 114, 074, 075, 076, 077 |
 | SP 800-53 AC-4(21), separation of flows | B4, B6, GPW-003, 014, 058, 059, 060, 067, 201 |
-| SP 800-53 AC-6, least privilege | GPW-004, 005, 012, 013, 021, 042, 051, 054, 055 |
-| SP 800-53 CM-6, configuration settings | GPW-015, 016, 022, 023, 024, 028, 030, 031, 032, 039, 069, 070, 071, 101, 102, 109, 111 |
+| SP 800-53 AC-6, least privilege | GPW-004, 005, 012, 013, 021, 042, 051, 054, 055, 070, 073 |
+| SP 800-53 CM-6, configuration settings | GPW-015, 016, 022, 023, 024, 028, 030, 031, 032, 039, 069, 070, 071, 073, 074, 075, 076, 077, 101, 102, 109, 111 |
 | SP 800-53 SC-4, shared resources | B1, B2, B3, GPW-001, 006, 007, 035, 036, 048, 065, 068, 072, 103, 107, 110 |
 | SP 800-53 SC-7(21), isolation of components | B4, GPW-010, 043, 044, 061, 201, 202 |
 | SP 800-53 SC-39, process isolation | GPW-001, 002, 004, 005, 015, 018, 101 |
@@ -224,14 +231,14 @@ control and what it leaves open. The data is
 | NIS2 Annex 6.8.1 | B4, GPW-010, 043, 044, 058, 059, 201 |
 | NIS2 Annex 6.8.2(e) | B4, GPW-003, 010, 014, 043, 044, 061, 201, 202 |
 | NIS2 Annex 6.7.2 | B4, B6, GPW-010, 043, 044, 058, 059, 060, 061, 067, 201 |
-| NIS2 Annex 6.3 | GPW-015, 016, 022, 023, 024, 028, 030, 031, 032, 039, 069, 070, 071, 101, 102, 109, 111 |
+| NIS2 Annex 6.3 | GPW-015, 016, 022, 023, 024, 028, 030, 031, 032, 039, 069, 070, 071, 073, 074, 075, 076, 077, 101, 102, 109, 111 |
 | NIS2 Annex 11.2 | GPW-021, 042, 054, 055, 112 |
 | NIS2 Annex 11.3 | GPW-021, 042, 051 |
 | BSI C5:2026 OPS-31 | B1, B2, B3, GPW-001, 006, 007, 035, 036, 048, 065, 068, 072, 103, 107, 110 |
 | BSI C5:2026 COS-06 | B4, GPW-003, 010, 014, 043, 044, 058, 059, 060, 061, 201, 202 |
 | BSI C5:2026 COS-05 | GPW-003, 010, 044, 202 |
 | BSI C5:2026 OPS-35 | GPW-001, 002, 004, 005, 015, 016, 018 |
-| BSI C5:2026 OPS-26 | GPW-022, 023, 024, 028, 030, 031, 032, 039, 069, 070, 071, 101, 102, 109, 111 |
+| BSI C5:2026 OPS-26 | GPW-022, 023, 024, 028, 030, 031, 032, 039, 069, 070, 071, 073, 074, 075, 076, 077, 101, 102, 109, 111 |
 | BSI C5:2026 IAM-06 | GPW-021 |
 
 ## Kubernetes AI Conformance

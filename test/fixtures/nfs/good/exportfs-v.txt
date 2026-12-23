@@ -1,0 +1,6 @@
+/srv/nfs/team-a
+		192.0.2.16/28(sync,wdelay,hide,no_subtree_check,sec=krb5p,rw,secure,root_squash,no_all_squash)
+/srv/nfs/team-b
+		192.0.2.32/28(sync,wdelay,hide,no_subtree_check,sec=krb5p,rw,secure,root_squash,no_all_squash)
+/srv/nfs/backup
+		192.0.2.10(sync,wdelay,hide,no_subtree_check,sec=krb5p,rw,secure,no_root_squash,no_all_squash)

@@ -1,0 +1,42 @@
+# GPUWarden rule catalogue for NFS export lists (gpuwarden scan --nfs-dir).
+# Same format as catalogue.yaml; every rule here is for platform nfs.
+rules:
+  - id: GPW-073
+    title: NFS export lets a client act as root or in the root group
+    severity: high
+    check: nfs-root-squash
+    platforms: [nfs]
+    controls: ["tenant-isolation/storage"]
+    remediation: Use root_squash, and no anonuid=0 or anongid=0, for every client that is not an administration host. Name the administration hosts in admin-hosts.yaml next to the export list. Some Kubernetes NFS drivers ask for no_root_squash to change the owner of new volumes; then give that export to as few addresses as you can.
+
+  - id: GPW-074
+    title: NFS export is open to everyone or to a very wide network
+    severity: high
+    check: nfs-wide-export
+    platforms: [nfs]
+    controls: ["tenant-isolation/storage"]
+    remediation: List the hosts or the narrowest networks that need the export, one export per tenant, instead of * or a large range.
+
+  - id: GPW-075
+    title: NFS export accepts requests from unprivileged source ports
+    severity: low
+    check: nfs-insecure-port
+    platforms: [nfs]
+    controls: ["tenant-isolation/storage"]
+    remediation: Remove insecure. With secure, which is the default, a process needs the right to open a port below 1024 to speak NFS to this export without Kerberos.
+
+  - id: GPW-076
+    title: NFS export trusts the user IDs the client sends
+    severity: low
+    check: nfs-sec-sys
+    platforms: [nfs]
+    controls: ["tenant-isolation/storage"]
+    remediation: If tenants share an export or a client address, require Kerberos with sec=krb5, krb5i or krb5p and leave out sys. Otherwise treat each export as belonging to every machine that may mount it.
+
+  - id: GPW-077
+    title: Exported directory holds another export that is stricter
+    severity: medium
+    check: nfs-nested
+    platforms: [nfs]
+    controls: ["tenant-isolation/storage"]
+    remediation: Move the inner directory out of the outer export, or make it a file system of its own without crossmnt on the outer export, or give the outer export options at least as strict.

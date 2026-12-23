@@ -120,6 +120,37 @@ func TestEveryMappedIDExists(t *testing.T) {
 	}
 }
 
+// The NFS rules are settings of shared storage, as GPW-069 to 071 are, so they
+// sit on the same configuration controls, and each on the access control its
+// argument is about, even where that keeps a scan of another platform from the
+// best result.
+func TestNFSRulesAreDecided(t *testing.T) {
+	known, err := KnownIDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := []string{"SP 800-53 CM-6", "NIS2 (EU) 2024/2690 Annex 6.3", "BSI C5:2026 OPS-26"}
+	want := map[string][]string{"GPW-069": settings, "GPW-071": settings,
+		"GPW-070": append([]string{"SP 800-53 AC-6"}, settings...),
+		"GPW-073": append([]string{"SP 800-53 AC-6"}, settings...)}
+	for _, id := range []string{"GPW-074", "GPW-075", "GPW-076", "GPW-077"} {
+		want[id] = append([]string{"SP 800-53 AC-3"}, settings...)
+	}
+	for id, controls := range want {
+		var in []string
+		for _, c := range load(t).Controls {
+			if slices.Contains(c.IDs(), id) {
+				in = append(in, c.Name())
+			}
+		}
+		slices.Sort(in)
+		controls = slices.Sorted(slices.Values(controls))
+		if !slices.Contains(known, id) || !slices.Equal(in, controls) {
+			t.Errorf("%s: mapped to %q, want %q", id, in, controls)
+		}
+	}
+}
+
 // The table of docs/CONTROLS.md names the same rules and probes as the map.
 func TestDocsTableMatchesTheMap(t *testing.T) {
 	doc, err := os.ReadFile("../../docs/CONTROLS.md")
@@ -430,6 +461,9 @@ func TestParseVerify(t *testing.T) {
 func ac6(t *testing.T, f func(*report.Report)) (Assessment, string) {
 	t.Helper()
 	r := scanReport(t, nil)
+	// AC-6 maps a rule on NFS export lists, which a Kubernetes scan does not
+	// run. It is added here so that each case shows its own gap.
+	r.Catalogue.Rules = append(r.Catalogue.Rules, report.RuleInfo{ID: "GPW-073", Check: "nfs-root-squash", Applied: true})
 	f(&r)
 	res := Assess(load(t), r, nil)
 	return find(t, res, "SP 800-53 AC-6"), text(t, res)

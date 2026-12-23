@@ -219,12 +219,21 @@
         },
         {
           "id": "rule-storage-exports",
-          "title": "NFS exports and Lustre settings",
-          "summary": "Read saved NFS export lists and the settings of Lustre file systems on AWS, to see which machines may reach a directory and with which rights.",
-          "status": "later",
+          "title": "NFS export settings",
+          "summary": "Read the export list saved from an NFS server, to see which machines may reach a directory and with which rights.",
+          "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "The rules match what an administrator sees on a test server."
+        },
+        {
+          "id": "rule-storage-lustre",
+          "title": "Lustre settings on AWS",
+          "summary": "Read the settings of Lustre file systems on AWS, such as root squash, from saved output.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The rules match what an administrator sees on a test file system."
         },
         {
           "id": "storage-vendor",

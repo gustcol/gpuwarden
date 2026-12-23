@@ -300,6 +300,10 @@ fingerprint:
 | GPW-201 (shared partition) | the partition number and the tenants in it |
 | GPW-201 (default partition) | the port and its tenant, or that every port is a full member |
 | GPW-202 | the setting and its value, also when the value is the default |
+| GPW-073, GPW-074 | the client, as the export list writes it. For networks that are wide only together, all of them. A path too long to show is added |
+| GPW-075 | the clients. A new client gives a new fingerprint |
+| GPW-076 | the exports that accept `sec=sys`, one finding per server. A new export gives a new fingerprint. A new client of a listed export does not |
+| GPW-077 | the inner export and the clients that get more. The finding is on the outer one |
 
 A tenant that joins a shared node or config gets a finding of its own, so it is
 not hidden by the ones you accepted. The number of replicas is not in the

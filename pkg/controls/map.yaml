@@ -128,6 +128,18 @@ controls:
       - ids: [GPW-114]
         why: Slurm metrics without a login give cluster data to anyone who can reach the controller.
         not: It reads the configuration and does not fetch the metrics.
+      - ids: [GPW-074]
+        why: The export list is how the server limits who reaches the files, and this entry limits nobody or very few.
+        not: It reads a saved export list, not firewalls or file permissions, and does not show that any machine connected.
+      - ids: [GPW-075]
+        why: A process without any privilege on the client can send its own NFS requests, past the file permissions the client enforces.
+        not: It reads the export list, not what runs on the client or what the network allows.
+      - ids: [GPW-076]
+        why: With sec=sys the server checks file permissions against user IDs that the client chooses, so they do not hold against a client machine.
+        not: This is how NFS works without Kerberos. It reads the list and does not show that any ID was forged.
+      - ids: [GPW-077]
+        why: An outer export can give a client access to files that the export inside it was written to refuse.
+        not: The export list does not show file systems, and no access is tried.
 
   - source: nist-800-53
     id: AC-4(21)
@@ -183,6 +195,12 @@ controls:
       - ids: [GPW-055]
         why: Letting every user create batch workloads across the cluster grants more than each one needs.
         not: It does not judge what a single named user may do.
+      - ids: [GPW-073]
+        why: A client that keeps root or the root group on shared files can do far more than a tenant workload needs.
+        not: It reads a saved export list, not the file permissions, and does not know which clients belong to which tenant.
+      - ids: [GPW-070]
+        why: NFS mode exports the root of a file system without root squash, so root on a node is root on the files.
+        not: It reads the pod spec of the plugin, not the export rules on the storage system.
 
   - source: nist-800-53
     id: CM-6
@@ -215,6 +233,15 @@ controls:
       - ids: [GPW-071]
         why: secureSslMode is the setting that makes the Storage Scale driver check the certificate of the management API, and it is off by default.
         not: It reads that one setting, not the certificates or the network to the storage system.
+      - ids: [GPW-073]
+        why: An export that lets a client keep root or the root group is an insecure setting of shared storage.
+        not: It reads a saved export list, not the file permissions on the server.
+      - ids: [GPW-074, GPW-075, GPW-076]
+        why: Exports to very many machines, from any source port or with sec=sys are settings that decide how well shared storage is protected.
+        not: It reads a saved export list, not firewalls, Kerberos setup or file permissions.
+      - ids: [GPW-077]
+        why: An outer export that gives more than the export inside it undoes the stricter setting.
+        not: The export list does not show file systems, and no access is tried.
 
   - source: nist-800-53
     id: SC-4
@@ -407,6 +434,15 @@ controls:
       - ids: [GPW-071]
         why: With secureSslMode off, the Storage Scale driver does not check the certificate of the management API.
         not: It reads that one setting, not the certificates or the network to the storage system.
+      - ids: [GPW-073]
+        why: An export that lets a client keep root or the root group is an insecure setting of shared storage.
+        not: It reads a saved export list, not the file permissions on the server.
+      - ids: [GPW-074, GPW-075, GPW-076]
+        why: Exports to very many machines, from any source port or with sec=sys are settings that decide how well shared storage is protected.
+        not: It reads a saved export list, not firewalls, Kerberos setup or file permissions.
+      - ids: [GPW-077]
+        why: An outer export that gives more than the export inside it undoes the stricter setting.
+        not: The export list does not show file systems, and no access is tried.
 
   - source: nis2
     id: "11.2"
@@ -541,6 +577,15 @@ controls:
       - ids: [GPW-071]
         why: With secureSslMode off, the Storage Scale driver does not check the certificate of the management API.
         not: It reads that one setting, not the certificates or the network to the storage system.
+      - ids: [GPW-073]
+        why: An export that lets a client keep root or the root group is an insecure setting of shared storage.
+        not: It reads a saved export list, not the file permissions on the server.
+      - ids: [GPW-074, GPW-075, GPW-076]
+        why: Exports to very many machines, from any source port or with sec=sys are settings that decide how well shared storage is protected.
+        not: It reads a saved export list, not firewalls, Kerberos setup or file permissions.
+      - ids: [GPW-077]
+        why: An outer export that gives more than the export inside it undoes the stricter setting.
+        not: The export list does not show file systems, and no access is tried.
 
   - source: bsi-c5
     id: IAM-06
