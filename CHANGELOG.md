@@ -156,6 +156,8 @@ production.
 | `correlate` | Synthetic records only | Real records |
 | InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |
 | `collect-ufm` | A simulated UFM: a local test server with synthetic answers | A real UFM |
+| `node-check` | One GPU host without Slurm, read only | Inside Slurm and the other health tools |
+| `attest` | Made-up evidence and one published AMD report | A machine with confidential computing on |
 
 ### Fixed
 
