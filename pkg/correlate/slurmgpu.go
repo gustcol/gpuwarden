@@ -27,8 +27,9 @@ type slurmVerdict struct {
 	gpus    []int                    // the GPUs the finding is about
 	reason  func(gpus string) string // set for a finding; gpus are those of all rounds
 	refs    []Ref
-	weak    bool // the job comes from listpids alone, which has no time
-	mig     bool // a MIG capability is held although the records give whole GPUs
+	weak    bool   // the job comes from listpids alone, which has no time
+	mig     bool   // a MIG capability is held although the records give whole GPUs
+	run     string // the run(s) of the job(s): a requeued job starts again
 }
 
 type slurmUnjudged int
@@ -75,21 +76,22 @@ type slurmGPU struct {
 	declared  map[string]bool // --gpu-index-nodes
 	confined  map[string]bool // --gpu-constrained-nodes
 	aware     map[string]bool // nodes on which the agent recognized a job cgroup
-	disagreed int             // records that disagree about one run
+	disagreed []string        // records that disagree about one run
 	migHeld   map[int]bool    // records with a MIG capability beside whole GPUs
-	running   int             // running records that match no sacct run
+	running   []string        // running records that match no sacct run
 	anyGPU    bool
 	unmatch   map[string][]*ScontrolJob // by node: records that match no sacct run
 	unmatchN  int
 	verdicts  map[int]slurmVerdict
-	unjudged  [unjudgedKinds]map[int]bool
+	unjudged  [unjudgedKinds]map[int]string // record to the job, if known
 }
 
-func (s *slurmGPU) skip(why slurmUnjudged, i int) {
+// skip counts a record as not judged, with the job if one is known.
+func (s *slurmGPU) skip(why slurmUnjudged, i int, job string) {
 	if s.unjudged[why] == nil {
-		s.unjudged[why] = map[int]bool{}
+		s.unjudged[why] = map[int]string{}
 	}
-	s.unjudged[why][i] = true
+	s.unjudged[why][i] = job
 }
 
 func newSlurmGPU(ix *index) *slurmGPU {
@@ -114,11 +116,10 @@ func newSlurmGPU(ix *index) *slurmGPU {
 	}
 	data := ix.ds.scontrol
 	bad := disagreeing(data.jobs, ix.cfg.Skew)
-	s.disagreed = len(bad)
 	for i := range data.jobs {
 		r := &data.jobs[i]
 		for _, g := range r.Alloc {
-			s.anyGPU = s.anyGPU || g.Shared || len(g.GPUs) > 0 || !g.Known
+			s.anyGPU = s.anyGPU || g.Shared || len(g.GPUs) > 0 || (!g.Known && r.Running)
 		}
 		if r.Start.IsZero() || len(r.Alloc) == 0 {
 			continue
@@ -130,6 +131,7 @@ func newSlurmGPU(ix *index) *slurmGPU {
 			}
 		}
 		if bad[i] {
+			s.disagreed = append(s.disagreed, "job "+r.ID)
 			// Neither the run nor its number can be trusted.
 			if match != nil {
 				s.runs[match] = nil
@@ -142,7 +144,7 @@ func newSlurmGPU(ix *index) *slurmGPU {
 		}
 		if match == nil {
 			if r.Running {
-				s.running++
+				s.running = append(s.running, "job "+r.ID)
 			} else {
 				s.unmatchN++
 			}
@@ -162,10 +164,13 @@ func newSlurmGPU(ix *index) *slurmGPU {
 			// disputed before
 		case !seen:
 			s.runs[match] = &slurmRun{alloc: r.Alloc, suspended: r.Suspended, ref: r.Ref}
-		case sameAlloc(old.alloc, r.Alloc):
-			old.suspended = old.suspended || r.Suspended
 		default:
-			s.runs[match] = nil
+			alloc, ok := mergeAlloc(old.alloc, r.Alloc)
+			if !ok {
+				s.runs[match] = nil
+				continue
+			}
+			old.alloc, old.suspended = alloc, old.suspended || r.Suspended
 		}
 	}
 	for node, list := range data.pids {
@@ -181,6 +186,33 @@ func newSlurmGPU(ix *index) *slurmGPU {
 	}
 	s.judge()
 	return s
+}
+
+// mergeAlloc joins two records of one run. A node whose GPUs one record does
+// not give (slurmctld drops them when a job ends) takes them from the other.
+// ok is false when both give them and differ, or the nodes differ.
+func mergeAlloc(a, b map[string]ScontrolGres) (out map[string]ScontrolGres, ok bool) {
+	if len(a) != len(b) {
+		return nil, false
+	}
+	out = map[string]ScontrolGres{}
+	for n, x := range a {
+		y, found := b[n]
+		if !found {
+			return nil, false
+		}
+		switch {
+		case x.Known && y.Known:
+			if x.Shared != y.Shared || x.MIGType != y.MIGType || !slices.Equal(x.GPUs, y.GPUs) {
+				return nil, false
+			}
+		case y.Known:
+			x, y = y, x
+		}
+		x.Shared, x.MIGType = x.Shared || y.Shared, x.MIGType || y.MIGType
+		out[n] = x
+	}
+	return out, true
 }
 
 // disagreeing returns the records that tell another story than a record of the
@@ -200,13 +232,19 @@ func disagreeing(jobs []ScontrolJob, skew time.Duration) map[int]bool {
 	out := map[int]bool{}
 	for _, g := range groups {
 		slices.SortStableFunc(g, func(a, b int) int { return jobs[a].Start.Compare(jobs[b].Start) })
-		// Neighbors are enough: what differs within the skew differs
-		// between two of them.
+		// One run is a chain of starts within the skew. Each record is held
+		// against all that the ones before it say.
 		from, bad := 0, false
+		alloc := jobs[g[0]].Alloc
 		for k := 1; k <= len(g); k++ {
 			if k < len(g) && jobs[g[k]].Start.Sub(jobs[g[k-1]].Start) <= skew {
-				a, b := &jobs[g[k-1]], &jobs[g[k]]
-				bad = bad || a.RawID != b.RawID || a.ID != b.ID || a.User != b.User || a.Account != b.Account || !sameAlloc(a.Alloc, b.Alloc)
+				a, b := &jobs[g[from]], &jobs[g[k]]
+				merged, ok := mergeAlloc(alloc, b.Alloc)
+				if !ok || a.RawID != b.RawID || a.ID != b.ID || a.User != b.User || a.Account != b.Account {
+					bad = true
+				} else {
+					alloc = merged
+				}
 				continue
 			}
 			if bad {
@@ -215,6 +253,9 @@ func disagreeing(jobs []ScontrolJob, skew time.Duration) map[int]bool {
 				}
 			}
 			from, bad = k, false
+			if k < len(g) {
+				alloc = jobs[g[k]].Alloc
+			}
 		}
 	}
 	return out
@@ -340,12 +381,12 @@ func (s *slurmGPU) jobOf(i int, r *TRec) (j *Job, weak, ok, outside bool) {
 			other := strconv.FormatUint(uint64(raw), 10)
 			switch {
 			case raw == 0:
-				s.skip(contradiction, i)
+				s.skip(contradiction, i, name)
 				return nil, false, false, false
 			case name == "":
 				name, weak = other, true
 			case !strings.HasPrefix(name, "s") && name != other:
-				s.skip(contradiction, i)
+				s.skip(contradiction, i, name)
 				return nil, false, false, false
 			}
 		}
@@ -366,7 +407,7 @@ func (s *slurmGPU) jobOf(i int, r *TRec) (j *Job, weak, ok, outside bool) {
 	if len(found) != 1 || found[0].Conflict {
 		// From listpids alone this may be an old or reused PID, which proves
 		// nothing, and that the process is outside every job least of all.
-		s.skip(unknownJob, i)
+		s.skip(unknownJob, i, name)
 		return nil, false, false, false
 	}
 	return found[0], weak, true, false
@@ -469,12 +510,12 @@ func (s *slurmGPU) judgeJob(a *attributed) {
 			why = disagreement
 		}
 		for _, i := range a.recs {
-			s.skip(why, i)
+			s.skip(why, i, a.job.ID)
 		}
 		return
 	case g.Shared || g.MIGType:
 		for _, i := range a.recs {
-			s.skip(sharedGPU, i)
+			s.skip(sharedGPU, i, a.job.ID)
 		}
 		return
 	case !s.anyGPU:
@@ -488,6 +529,11 @@ func (s *slurmGPU) judgeJob(a *attributed) {
 		}
 	}
 	held := sortedKeys(a.held)
+	// With no GPU job on the node the node rule reports this as it does
+	// without scontrol input, and keeps counting rounds the way it did.
+	if len(g.GPUs) == 0 && !slices.ContainsFunc(s.ix.slurmAt(a.node, a.t, a.t), func(j *Job) bool { return j.GPUs > 0 }) {
+		return
+	}
 	var outside []int
 	declared := s.declared[a.node]
 	if declared {
@@ -502,12 +548,12 @@ func (s *slurmGPU) judgeJob(a *attributed) {
 		// Without ConstrainDevices a program may open every GPU of the node.
 		// The node rule stays as it is without scontrol input.
 		for _, i := range a.recs {
-			s.skip(unconstrained, i)
+			s.skip(unconstrained, i, a.job.ID)
 		}
 		return
 	}
 	job, node := a.job.ID, a.node
-	v := slurmVerdict{job: job, tenant: a.job.Tenant, refs: []Ref{run.ref, a.job.Ref}, weak: a.weak, mig: mig}
+	v := slurmVerdict{job: job, tenant: a.job.Tenant, refs: []Ref{run.ref, a.job.Ref}, weak: a.weak, mig: mig, run: stamp(a.job.Start)}
 	switch {
 	case len(outside) > 0:
 		given := "no GPU on " + node
@@ -527,7 +573,7 @@ func (s *slurmGPU) judgeJob(a *attributed) {
 	default:
 		if !declared && len(g.GPUs) > 0 {
 			for _, i := range a.recs {
-				s.skip(undeclaredIndex, i)
+				s.skip(undeclaredIndex, i, a.job.ID)
 			}
 		}
 		v = slurmVerdict{covered: true}
@@ -552,7 +598,7 @@ func (s *slurmGPU) judgeHolders(gpu int, holders []*attributed) {
 		return
 	}
 	skew := s.ix.cfg.Skew
-	var ids, tenants []string
+	var ids, tenants, starts []string
 	var refs []Ref
 	weak, mig, suspended := false, false, false
 	given := map[int]bool{}
@@ -574,6 +620,7 @@ func (s *slurmGPU) judgeHolders(gpu int, holders []*attributed) {
 		}
 		ids = append(ids, a.job.ID)
 		tenants = append(tenants, a.job.Tenant)
+		starts = append(starts, stamp(a.job.Start))
 		refs = append(refs, run.ref, a.job.Ref)
 		weak, mig, suspended = weak || a.weak, mig || a.mig, suspended || run.suspended
 	}
@@ -590,15 +637,16 @@ func (s *slurmGPU) judgeHolders(gpu int, holders []*attributed) {
 	if why != unjudgedKinds {
 		for _, a := range holders {
 			for _, i := range a.recs {
-				s.skip(why, i)
+				s.skip(why, i, a.job.ID)
 			}
 		}
 		return
 	}
 	slices.Sort(ids)
 	slices.Sort(tenants)
+	slices.Sort(starts)
 	v := slurmVerdict{
-		job: strings.Join(ids, ", "), tenant: strings.Join(slices.Compact(tenants), ", "), gpus: []int{gpu}, refs: refs, weak: weak, mig: mig,
+		job: strings.Join(ids, ", "), tenant: strings.Join(slices.Compact(tenants), ", "), gpus: []int{gpu}, refs: refs, weak: weak, mig: mig, run: strings.Join(starts, " "),
 	}
 	job := v.job
 	v.reason = func(gpus string) string {
@@ -637,18 +685,18 @@ func (s *slurmGPU) judgeLoose(i int) {
 	}
 	// A node may be written one way by the agent and another way by sacct.
 	if n := ix.nodes[r.Node]; n == nil || len(n.slurm) == 0 {
-		s.skip(unknownNode, i)
+		s.skip(unknownNode, i, "")
 		return
 	}
 	if ix.ds.sacctSkipped > 0 {
-		s.skip(unknownIndices, i) // the job that holds the GPU may be a row that was left out
+		s.skip(unknownIndices, i, "") // the job that holds the GPU may be a row that was left out
 		return
 	}
 	// A job scontrol shows and sacct does not: the sacct file may be older.
 	for _, x := range s.unmatch[r.Node] {
 		if !r.Time.Before(x.Start.Add(-ix.cfg.Skew)) && !slices.ContainsFunc(jobs, func(j *Job) bool { return j.ID == x.ID }) &&
 			(x.End.IsZero() || !r.Time.After(x.End.Add(ix.cfg.Skew))) {
-			s.skip(unknownIndices, i)
+			s.skip(unknownIndices, i, "")
 			return
 		}
 	}
@@ -659,15 +707,15 @@ func (s *slurmGPU) judgeLoose(i int) {
 		g, run, ok := s.gres(j, r.Node)
 		switch {
 		case j.Conflict || !ok:
-			s.skip(unknownIndices, i)
+			s.skip(unknownIndices, i, "")
 			return
 		case g.Shared || g.MIGType:
-			s.skip(sharedGPU, i)
+			s.skip(sharedGPU, i, "")
 			return
 		}
 		for _, x := range g.GPUs {
 			if held[x] && !oneAfterAnother(jobs) {
-				s.skip(contradiction, i)
+				s.skip(contradiction, i, "")
 				return
 			}
 			held[x] = true
@@ -676,7 +724,7 @@ func (s *slurmGPU) judgeLoose(i int) {
 		ids = append(ids, j.ID)
 	}
 	if !s.declared[r.Node] {
-		s.skip(undeclaredIndex, i)
+		s.skip(undeclaredIndex, i, "")
 		return
 	}
 	mig = mig && len(held) > 0
@@ -702,7 +750,7 @@ func (s *slurmGPU) judgeLoose(i int) {
 		// older agent, or a node whose cgroup paths were never recognized,
 		// does not show that it is outside.
 		if len(r.GPUMinors) == 0 || !s.aware[node] {
-			s.skip(unrecognized, i)
+			s.skip(unrecognized, i, "")
 			s.verdicts[i] = slurmVerdict{covered: true}
 			return
 		}
@@ -743,31 +791,61 @@ func oneAfterAnother(jobs []*Job) bool {
 	return true
 }
 
+// examples names up to three of the entries, each once.
+func examples(names []string) string {
+	slices.Sort(names)
+	return some(slices.Compact(names))
+}
+
 // report returns what the rule could not judge.
 func (s *slurmGPU) report() (notes, unjudged []string) {
 	d := s.ix.ds.scontrol
 	if d.problem != "" {
-		unjudged = append(unjudged, "an scontrol input was not readable: "+d.problem)
+		unjudged = append(unjudged, "an scontrol input was not used: "+d.problem)
 	}
 	if d.rejected > 0 {
 		unjudged = append(unjudged, fmt.Sprintf("%d record(s) or line(s) of the scontrol output could not be read and were left out (%s)", d.rejected, strings.Join(d.at, ", ")))
 	}
 	for why, m := range s.unjudged {
-		if len(m) > 0 {
-			unjudged = append(unjudged, fmt.Sprintf("%d GPU record(s) %s were not judged per GPU", len(m), slurmUnjudgedText[why]))
+		if len(m) == 0 {
+			continue
 		}
+		var names []string
+		for i, job := range m {
+			name := s.ix.ds.Telemetry[i].Node
+			if job != "" {
+				name = "job " + job + " on " + name
+			}
+			names = append(names, name)
+		}
+		unjudged = append(unjudged, fmt.Sprintf("%d GPU record(s) %s were not judged per GPU (%s)", len(m), slurmUnjudgedText[why], examples(names)))
 	}
 	if len(s.migHeld) > 0 {
 		unjudged = append(unjudged, fmt.Sprintf("%d GPU record(s) hold a MIG capability although scontrol gives whole GPUs there; they were judged as whole GPUs, check the node", len(s.migHeld)))
 	}
-	if s.running > 0 {
-		unjudged = append(unjudged, fmt.Sprintf("%d scontrol record(s) of running jobs match no job of the sacct file, so what those jobs hold was not judged (is the sacct output older, or --sacct-tz wrong?)", s.running))
+	if n := len(s.running); n > 0 {
+		unjudged = append(unjudged, fmt.Sprintf("%d scontrol record(s) of running jobs match no job of the sacct file, so what those jobs hold was not judged (%s; is the sacct output older, or --sacct-tz wrong?)", n, examples(s.running)))
 	}
-	if s.disagreed > 0 {
-		unjudged = append(unjudged, fmt.Sprintf("%d scontrol record(s) disagree with another record of the same job and were not used", s.disagreed))
+	if n := len(s.disagreed); n > 0 {
+		unjudged = append(unjudged, fmt.Sprintf("%d scontrol record(s) disagree with another record of the same job and were not used (%s)", n, examples(s.disagreed)))
 	}
 	if s.unmatchN > 0 {
 		notes = append(notes, fmt.Sprintf("%d scontrol record(s) match no job of the sacct file (same id, start, user, account, nodes and GPU count) and were not used", s.unmatchN))
+	}
+	// A mistyped node name would switch its checks off without a word.
+	for _, f := range []struct {
+		flag  string
+		names []string
+	}{{"--gpu-constrained-nodes", s.ix.cfg.GPUConstrainedNodes}, {"--gpu-index-nodes", s.ix.cfg.GPUIndexNodes}} {
+		var unknown []string
+		for _, n := range f.names {
+			if s.ix.nodes[n] == nil {
+				unknown = append(unknown, n)
+			}
+		}
+		if len(unknown) > 0 {
+			notes = append(notes, fmt.Sprintf("%s names %d node(s) that neither the telemetry nor sacct show (%s)", f.flag, len(unknown), examples(unknown)))
+		}
 	}
 	return notes, unjudged
 }

@@ -4,11 +4,13 @@
 package correlate
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gustcol/gpuwarden/pkg/anomaly"
 	"github.com/gustcol/gpuwarden/pkg/telemetry"
 )
 
@@ -239,4 +241,209 @@ func TestSlurmNodeNotInSacct(t *testing.T) {
 			Time: mid.Add(time.Duration(i) * time.Minute), Node: "n1.example.com", GPU: "0", GPUUtilPercent: &u})
 	}
 	expect(t, c, "", "no sacct row names")
+}
+
+// analyze runs XLR-001 over one or more scontrol files.
+func analyze(t *testing.T, c slurmCase, docs ...string) ([]Finding, RuleStatus) {
+	t.Helper()
+	d := NewDataset()
+	d.AddTelemetry("a", c.recs)
+	if err := d.AddSacct("s", SacctFormatHeader+"\n"+strings.Join(c.sacct, "\n")+"\n", nil); err != nil {
+		t.Fatal(err)
+	}
+	for i, doc := range docs {
+		_ = d.AddScontrolJobs(fmt.Sprint("jobs", i), doc, nil)
+	}
+	cfg := DefaultConfig()
+	cfg.GPUIndexNodes, cfg.GPUConstrainedNodes = c.declared, []string{"n1", "n2"}
+	rep := Analyze(d, cfg)
+	var fs []Finding
+	for _, f := range rep.Findings {
+		if f.ID == IDOutsideJob {
+			fs = append(fs, f)
+		}
+	}
+	return fs, rep.Rules[0]
+}
+
+// finished is the record slurmctld gives after the job ended: no gres_detail.
+func finished(j sjob) string {
+	j.state, j.tres = "COMPLETED", "cpu=8,gres/gpu=1"
+	o := j.object()
+	o["gres_detail"] = []string{}
+	b, err := json.Marshal(map[string]any{"jobs": []any{o}})
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+func TestSlurmFinishedRecord(t *testing.T) {
+	c := twoJobs()
+	c.recs = gpuProc("n1", "101", 2, 0, mid)
+	running, fin := jobsDoc(c.records...), finished(c.records[1])
+	for name, docs := range map[string][]string{
+		"running then finished": {running, fin},
+		"finished then running": {fin, running},
+	} {
+		fs, st := analyze(t, c, docs...)
+		if got(fs) != "101 0" || strings.Contains(st.Reason, "disagree") {
+			t.Errorf("%s: %q %s", name, got(fs), st.Reason)
+		}
+	}
+	if fs, st := analyze(t, c, fin); len(fs) != 0 || !strings.Contains(st.Reason, "no usable scontrol record") {
+		t.Errorf("finished alone: %q %s", got(fs), st.Reason)
+	}
+	// Requeued: the run that ended and the one that runs now.
+	old := c.records[1]
+	old.start, old.end = s0.Add(-3*time.Hour), s0.Add(-2*time.Hour)
+	fs, st := analyze(t, c, finished(old), running, fin)
+	if got(fs) != "101 0" || strings.Contains(st.Reason, "disagree") {
+		t.Errorf("requeue: %q %s", got(fs), st.Reason)
+	}
+	// A record with no detail must not hide that two others differ.
+	other := c.records[1]
+	other.nodes = []string{"n1|gpu:a100:1(IDX:0)"}
+	fs, st = analyze(t, c, running, fin, jobsDoc(other))
+	if len(fs) != 0 || !strings.Contains(st.Reason, "disagree") {
+		t.Errorf("differ: %q %s", got(fs), st.Reason)
+	}
+}
+
+// Every sentence of a finding names the GPUs it is true for, and two runs of
+// a requeued job are two findings.
+func TestSlurmFindingText(t *testing.T) {
+	c := twoJobs()
+	c.recs = append(seen(), gpuProc("n1", "", 9, 3, mid)...)
+	c.recs = append(c.recs, gpuProc("n1", "", 10, 0, mid.Add(5*time.Minute))...)
+	fs, _ := analyze(t, c, jobsDoc(c.records...))
+	if got(fs) != " 0,3" {
+		t.Fatalf("%q", got(fs))
+	}
+	reason := fs[0].Evidence[0].Reason
+	for _, want := range []string{"GPU 3 of n1 is in use outside", "holds GPU 0 of n1"} {
+		if !strings.Contains(reason, want) {
+			t.Errorf("%q lacks %q", reason, want)
+		}
+	}
+
+	c = twoJobs()
+	r1, r2 := s0, s0.Add(30*time.Minute)
+	c.sacct = []string{allocRow("101", "a2", "n1", 1, r1, r1.Add(20*time.Minute)), allocRow("101", "a2", "n1", 1, r2, time.Time{})}
+	a := oneNode(101, "n1", "gpu:a100:1(IDX:0)")
+	a.account, a.start, a.end = "a2", r1, r1.Add(20*time.Minute)
+	b := oneNode(101, "n1", "gpu:a100:1(IDX:1)")
+	b.account, b.start, b.end = "a2", r2, r2.Add(time.Hour)
+	c.recs = append(gpuProc("n1", "101", 1, 1, r1.Add(5*time.Minute)), gpuProc("n1", "101", 2, 0, r2.Add(5*time.Minute))...)
+	fs, _ = analyze(t, c, jobsDoc(a), jobsDoc(b))
+	if got(fs) != "101 1; 101 0" {
+		t.Errorf("requeue: %q", got(fs))
+	}
+}
+
+func usage(gpu string, at time.Time, n int) []telemetry.Record {
+	var out []telemetry.Record
+	for i := range n {
+		u := 90.0
+		out = append(out, telemetry.Record{SchemaVersion: "1", Type: telemetry.TypeGPUUsage,
+			Time: at.Add(time.Duration(i) * time.Minute), Node: "n1", GPU: gpu, GPUUtilPercent: &u})
+	}
+	return out
+}
+
+// The GPU layer raises severity only for a GPU that the processes hold.
+func TestSlurmGPUEvidenceSameGPU(t *testing.T) {
+	c := twoJobs()
+	c.recs = append(seen(), gpuProc("n1", "", 9, 5, mid)...)
+	c.recs = append(c.recs, usage("3", mid, 5)...)
+	fs, _ := analyze(t, c, jobsDoc(c.records...))
+	for _, f := range fs {
+		if f.Severity != anomaly.Medium {
+			t.Errorf("unrelated GPUs: %s %s", f.Severity, f.Entities.GPU)
+		}
+	}
+	if got(fs) != " 5; "+" 3" && got(fs) != " 3; "+" 5" {
+		t.Errorf("unrelated GPUs: %q", got(fs))
+	}
+	c.recs = append(seen(), gpuProc("n1", "", 9, 3, mid)...)
+	c.recs = append(c.recs, usage("3", mid, 5)...)
+	fs, _ = analyze(t, c, jobsDoc(c.records...))
+	if got(fs) != " 3" || fs[0].Severity != anomaly.High {
+		t.Errorf("same GPU: %q %+v", got(fs), fs)
+	}
+}
+
+// Single rounds hours apart do not last.
+func TestSlurmHasToLast(t *testing.T) {
+	c := twoJobs()
+	c.sacct = []string{allocRow("100", "a1", "n1", 1, s0, time.Time{})}
+	c.records = c.records[:1]
+	c.recs = seen()
+	for i := range 3 {
+		c.recs = append(c.recs, gpuProc("n1", "", 1000+i, 3, mid.Add(time.Duration(i*3)*time.Hour))[:1]...)
+		c.recs = append(c.recs, usage("2", mid.Add(time.Duration(i*3)*time.Hour), 1)...)
+	}
+	if fs, _ := analyze(t, c, jobsDoc(c.records...)); len(fs) != 0 {
+		t.Errorf("%q", got(fs))
+	}
+}
+
+// A CPU job alone on a node is reported by the node rule, which counts rounds
+// as it did without scontrol input.
+func TestSlurmKeepsNodeRule(t *testing.T) {
+	c := twoJobs()
+	c.sacct = []string{allocRow("102", "a3", "n1", 0, s0, time.Time{}), allocRow("100", "a1", "n2", 1, s0, time.Time{})}
+	j := oneNode(102, "n1", "")
+	j.account = "a3"
+	for i := range 3 {
+		c.recs = append(c.recs, gpuProc("n1", "102", 9, 0, mid.Add(time.Duration(i*3)*time.Hour))[:1]...)
+	}
+	fs, _ := analyze(t, c, jobsDoc(j, oneNode(100, "n2", "gpu:a100:1(IDX:0)")))
+	if len(fs) != 1 {
+		t.Errorf("%+v", fs)
+	}
+}
+
+func TestSlurmClusters(t *testing.T) {
+	c := twoJobs()
+	c.recs = gpuProc("n1", "101", 2, 0, mid)
+	mine := strings.ReplaceAll(jobsDoc(c.records...), `"account"`, `"cluster": "one", "account"`)
+	other := strings.ReplaceAll(jobsDoc(oneNode(101, "x9", "gpu:a100:1(IDX:0)")), `"account"`, `"cluster": "two", "account"`)
+	for _, docs := range [][]string{{mine, other}, {other, mine}} {
+		if fs, st := analyze(t, c, docs...); len(fs) != 0 || !strings.Contains(st.Reason, "more than one cluster") {
+			t.Errorf("%q %s", got(fs), st.Reason)
+		}
+	}
+	both := strings.Replace(mine, `"cluster": "one"`, `"cluster": "two"`, 1)
+	if _, _, err := ReadScontrolJobs(strings.NewReader(both), 0, nil); err == nil {
+		t.Error("one file of two clusters was read")
+	}
+	zero := strings.Replace(jobsDoc(oneNode(7, "n1", "")), `"job_id": 7`, `"job_id": 0`, 1)
+	if jobs, rejected, err := ReadScontrolJobs(strings.NewReader(zero), 0, nil); err != nil || len(jobs)+len(rejected) != 0 {
+		t.Error("job_id 0:", jobs, rejected, err)
+	}
+}
+
+func TestSlurmNamesWhatWasNotJudged(t *testing.T) {
+	c := twoJobs()
+	c.declared = nil
+	c.recs = gpuProc("n1", "101", 2, 0, mid)
+	_, st := analyze(t, c, jobsDoc(c.records...))
+	if !strings.Contains(st.Reason, "job 101 on n1") {
+		t.Error(st.Reason)
+	}
+	d := NewDataset()
+	d.AddTelemetry("a", c.recs)
+	if err := d.AddSacct("s", SacctFormatHeader+"\n"+strings.Join(c.sacct, "\n")+"\n", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.AddScontrolJobs("j", jobsDoc(c.records...), nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultConfig()
+	cfg.GPUConstrainedNodes = []string{"n1", "gpu-typo"}
+	notes := strings.Join(Analyze(d, cfg).Rules[0].Notes, " ")
+	if !strings.Contains(notes, "gpu-typo") {
+		t.Error(notes)
+	}
 }

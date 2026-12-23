@@ -36,6 +36,7 @@ const (
 	maxGPUs    = 1024 // GPUs (or MIG instances) one node may list
 
 	scontrolCommand = "scontrol -d show job --json"
+	mixedClusters   = "the scontrol input holds jobs of more than one cluster"
 )
 
 // ScontrolGres is what one job holds on one node.
@@ -56,8 +57,9 @@ type ScontrolJob struct {
 	State     string
 	Start     time.Time // zero while the job has not started
 	End       time.Time // of a running job this is the time limit, not an end
-	Running   bool      // it holds its nodes now: running or suspended
-	Suspended bool      // the job is or was suspended
+	Cluster   string
+	Running   bool // it holds its nodes now: running or suspended
+	Suspended bool // the job is or was suspended
 	Nodes     []string
 	Alloc     map[string]ScontrolGres
 	Ref       Ref
@@ -83,7 +85,8 @@ func (n *jsonNumber) value() int64 {
 }
 
 type jsonJob struct {
-	JobID        uint32      `json:"job_id"`
+	JobID        *uint32     `json:"job_id"`
+	Cluster      string      `json:"cluster"`
 	ArrayJobID   *jsonNumber `json:"array_job_id"`
 	ArrayTaskID  *jsonNumber `json:"array_task_id"`
 	HetJobID     *jsonNumber `json:"het_job_id"`
@@ -125,6 +128,7 @@ func ReadScontrolJobs(r io.Reader, src int, loc *time.Location) (jobs []Scontrol
 		return nil, nil, bad("not a JSON object")
 	}
 	line, at, records, nodes, seenJobs := 1, 0, 0, 0, false
+	cluster := ""
 	for dec.More() {
 		key, err := dec.Token()
 		if err != nil {
@@ -146,6 +150,13 @@ func ReadScontrolJobs(r io.Reader, src int, loc *time.Location) (jobs []Scontrol
 				if records++; records > maxScontrolRecords {
 					return nil, nil, fmt.Errorf("line %d: more than %d records", line, maxScontrolRecords)
 				}
+				var id struct {
+					JobID *uint32 `json:"job_id"`
+				}
+				// scontrol leaves these out of its text as well.
+				if json.Unmarshal(raw, &id) == nil && id.JobID != nil && *id.JobID == 0 {
+					continue
+				}
 				j, ok := parseScontrolJob(raw)
 				if !ok {
 					rejected = append(rejected, line)
@@ -153,6 +164,12 @@ func ReadScontrolJobs(r io.Reader, src int, loc *time.Location) (jobs []Scontrol
 				}
 				if nodes += len(j.Nodes); nodes > maxTotalNodes {
 					return nil, nil, fmt.Errorf("line %d: more than %d node entries in the file", line, maxTotalNodes)
+				}
+				if j.Cluster != "" && cluster != "" && j.Cluster != cluster {
+					return nil, nil, fmt.Errorf("line %d: %s", line, mixedClusters)
+				}
+				if j.Cluster != "" {
+					cluster = j.Cluster
 				}
 				j.Ref = Ref{src, line}
 				jobs = append(jobs, j)
@@ -199,11 +216,11 @@ func ReadScontrolJobs(r io.Reader, src int, loc *time.Location) (jobs []Scontrol
 
 func parseScontrolJob(raw []byte) (j ScontrolJob, ok bool) {
 	var in jsonJob
-	if json.Unmarshal(raw, &in) != nil || in.JobID == 0 || len(in.JobState) == 0 {
+	if json.Unmarshal(raw, &in) != nil || in.JobID == nil || len(in.JobState) == 0 {
 		return j, false
 	}
-	j.RawID, j.Alloc = in.JobID, map[string]ScontrolGres{}
-	j.ID = strconv.FormatUint(uint64(in.JobID), 10)
+	j.RawID, j.Cluster, j.Alloc = *in.JobID, in.Cluster, map[string]ScontrolGres{}
+	j.ID = strconv.FormatUint(uint64(*in.JobID), 10)
 	switch {
 	case in.ArrayJobID.value() != 0:
 		// The record of the tasks that still wait has no task id.
@@ -225,7 +242,7 @@ func parseScontrolJob(raw []byte) (j ScontrolJob, ok bool) {
 	if t := in.EndTime.value(); t != 0 {
 		j.End = time.Unix(t, 0).UTC()
 	}
-	if tooLong(j.User, j.Account, j.State, j.ID) {
+	if tooLong(j.User, j.Account, j.State, j.ID, j.Cluster) {
 		return j, false
 	}
 	if in.Nodes != "" {
@@ -249,7 +266,9 @@ func parseScontrolJob(raw []byte) (j ScontrolJob, ok bool) {
 		if _, twice := j.Alloc[n.Name]; twice || !slices.Contains(j.Nodes, n.Name) {
 			return j, false
 		}
-		g := ScontrolGres{Known: !listed}
+		// slurmctld drops the detail of a job that has ended, so only a
+		// running job without it is known to hold nothing.
+		g := ScontrolGres{Known: j.Running && !listed}
 		if len(in.GresDetail) != 0 {
 			if g, ok = parseNodeGres(in.GresDetail[i]); !ok {
 				return j, false
@@ -430,6 +449,8 @@ type scontrolData struct {
 	rejected int                  // records and lines that could not be read
 	at       []string             // a few of them
 	problem  string               // a file that could not be read
+	cluster  string
+	mixed    bool // jobs of two clusters: none of them is used
 }
 
 func (d *Dataset) reject(src int, lines []int) {
@@ -471,7 +492,21 @@ func (d *Dataset) readScontrolJobs(path string, r io.Reader, loc *time.Location)
 	if err != nil {
 		return d.scontrolFailed(path, err)
 	}
+	// Job numbers of two clusters collide, and nothing says which cluster
+	// the telemetry and sacct are about.
+	for _, j := range jobs {
+		if j.Cluster == "" {
+			continue
+		}
+		if d.scontrol.cluster == "" {
+			d.scontrol.cluster = j.Cluster
+		}
+		d.scontrol.mixed = d.scontrol.mixed || j.Cluster != d.scontrol.cluster
+	}
 	d.scontrol.jobs = append(d.scontrol.jobs, jobs...)
+	if d.scontrol.mixed {
+		d.scontrol.jobs, d.scontrol.problem = nil, mixedClusters
+	}
 	d.reject(src, rejected)
 	return nil
 }

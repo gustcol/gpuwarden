@@ -66,6 +66,7 @@ func TestParseSlurmCgroupNamespace(t *testing.T) {
 		"4:devices:/../../slurm/uid_1001/job_5/step_0":                                  "5",
 		"0::/../../user.slice/user-1.slice/x.slice/slurmstepd.scope/job_5/step_0":       "",
 		"0::/slurmstepd.scope/job_5/step_0":                                             "",
+		"0::/../../user-1000.slice/slurmstepd.scope/job_5/step_0":                       "",
 		"0::/../x.service/slurmstepd.scope/job_5/step_0":                                "",
 		"0::/../x.slice/y/slurmstepd.scope/job_5/step_0":                                "",
 	} {

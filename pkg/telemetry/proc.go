@@ -153,7 +153,7 @@ func ParseSlurmCgroup(content string) string {
 			if climbed && len(seg) > 1 && slurmScopeRe.MatchString(seg[1]) {
 				seg = slices.Insert(seg, 1, "system.slice")
 			}
-			if len(seg) >= 5 && seg[0] == "" && strings.HasSuffix(seg[1], ".slice") && seg[1] != "user.slice" &&
+			if len(seg) >= 5 && seg[0] == "" && strings.HasSuffix(seg[1], ".slice") && seg[1] != "user.slice" && !strings.HasPrefix(seg[1], "user-") &&
 				slurmScopeRe.MatchString(seg[2]) && strings.HasPrefix(seg[4], "step_") {
 				if m := slurmJobRe.FindStringSubmatch(seg[3]); m != nil {
 					found = m[1] + m[2]

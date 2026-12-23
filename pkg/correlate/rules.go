@@ -67,10 +67,6 @@ func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 type outsideSubject struct {
 	wkey
 	Host bool // GPU use on the node outside every pod
-	// Only with scontrol input: a finding per job and node, whatever set of
-	// GPUs a round shows.
-	Slurm bool
-	Job   string // Slurm job id(s), empty outside every job
 }
 
 type outsideAcc struct {
@@ -83,10 +79,6 @@ type outsideAcc struct {
 	names       []string
 	pid         *int
 	gpu         string
-	tenant      string // of the Slurm job, only with scontrol input
-	gpus        map[int]bool
-	reason      func(gpus string) string
-	weak, mig   bool
 }
 
 func ruleOutsideJob(ix *index) ruleOut {
@@ -137,30 +129,8 @@ func ruleOutsideJob(ix *index) ruleOut {
 		k := ix.keys[i]
 		inPod := k.Pod != ""
 		if slurm != nil {
-			if v, ok := slurm.verdicts[i]; ok {
-				if v.covered {
-					continue
-				}
-				a := get(outsideSubject{wkey: wkey{Node: r.Node}, Host: true, Slurm: true, Job: v.job})
-				if a.reason == nil {
-					a.reason, a.schedRefs, a.schedFound = v.reason, v.refs, true
-					a.tenant, a.gpus = v.tenant, map[int]bool{}
-				}
-				for _, g := range v.gpus {
-					a.gpus[g] = true
-				}
-				a.weak, a.mig = a.weak || v.weak, a.mig || v.mig
-				a.times[r.Time.Unix()] = r.Time
-				if r.Type == telemetry.TypeGPUUsage {
-					a.gpuRefs = append(a.gpuRefs, r.Ref)
-					continue
-				}
-				a.hostRefs = append(a.hostRefs, r.Ref)
-				if name := procName(r); !contains(a.names, name) {
-					a.names = append(a.names, name)
-				}
-				a.pid = r.PID
-				continue
+			if _, judged := slurm.verdicts[i]; judged {
+				continue // part of an allocation, or of slurm.findings
 			}
 		}
 		switch r.Type {
@@ -198,7 +168,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 					noInventory++
 					continue
 				}
-				s = outsideSubject{wkey: wkey{Node: r.Node}, Host: true}
+				s = outsideSubject{wkey{Node: r.Node}, true}
 				reason = fmt.Sprintf("a process cgroup names a pod UID that the pod inventory of %s never lists", r.Node)
 				refs = []Ref{ix.nodes[r.Node].FirstPod}
 			default:
@@ -233,7 +203,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 					noCount++
 					continue
 				}
-				s = outsideSubject{wkey: wkey{Node: r.Node}, Host: true}
+				s = outsideSubject{wkey{Node: r.Node}, true}
 				switch {
 				case len(jobs) > 0:
 					reason = fmt.Sprintf("the Slurm job(s) that hold %s at that time (%s) were allocated no GPU", r.Node, jobIDs(jobs))
@@ -272,25 +242,10 @@ func ruleOutsideJob(ix *index) ruleOut {
 			continue
 		}
 		ts := sortedTimes(a.times)
-		if a.reason != nil {
-			a.gpu = intList(sortedKeys(a.gpus))
-			a.schedReason = a.reason(a.gpu)
-		}
 		f := Finding{
-			Entities:     Entities{Node: s.Node, Namespace: s.Namespace, Pod: s.Pod, Tenant: s.Namespace, GPU: a.gpu, Job: s.Job},
+			Entities:     Entities{Node: s.Node, Namespace: s.Namespace, Pod: s.Pod, Tenant: s.Namespace, GPU: a.gpu},
 			Window:       Window{ts[0], ts[len(ts)-1]},
 			DetectableAt: ts[ix.cfg.MinRounds-1],
-		}
-		if a.tenant != "" {
-			f.Entities.Tenant = a.tenant
-		}
-		if a.weak {
-			f.ambiguous = true
-			f.Notes = append(f.Notes, "the job of a process comes from scontrol listpids alone, which says nothing about when the PID was listed")
-		}
-		if a.mig {
-			f.ambiguous = true
-			f.Notes = append(f.Notes, "a process also holds a MIG capability, although scontrol gives whole GPUs: check whether the node is cut into MIG instances")
 		}
 		if len(a.names) == 1 {
 			f.Entities.Process, f.Entities.PID = a.names[0], a.pid
@@ -306,11 +261,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 			}
 		}
 		if len(a.gpuRefs) > 0 {
-			of := "GPU memory or utilization was attributed to the pod"
-			if s.Host {
-				of = "the GPU was utilized"
-			}
-			f.Evidence = append(f.Evidence, ix.evidence(GPU, fmt.Sprintf("%s in %d samples", of, len(a.gpuRefs)), a.gpuRefs))
+			f.Evidence = append(f.Evidence, ix.evidence(GPU, fmt.Sprintf("GPU memory or utilization was attributed to the pod in %d samples", len(a.gpuRefs)), a.gpuRefs))
 		}
 		if len(a.hostRefs) > 0 {
 			what := "process " + a.names[0]
@@ -323,6 +274,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 		out.findings = append(out.findings, f)
 	}
 	if slurm != nil {
+		out.findings = append(out.findings, slurm.findings()...)
 		notes, unjudged := slurm.report()
 		out.notes, out.unjudged = append(out.notes, notes...), append(out.unjudged, unjudged...)
 	} else if ix.ds.scontrol.given {

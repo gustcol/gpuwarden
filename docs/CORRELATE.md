@@ -129,12 +129,16 @@ whole record into one and have GPU use blamed on someone else, or hidden.
 
 `sacct` stays the timeline. `scontrol` only adds GPU indices to a run that
 `sacct` also shows, matched on job id, start time (within `--skew`), user,
-account, node list and GPU count. A job's GPUs do not change while it runs,
-so a snapshot taken at any time during the run is good for all of it. A job
-that no snapshot caught has unknown GPUs, and what depends on them is counted
-as not judged. Take snapshots often if jobs are short (from cron, or from a
-prolog), and give every file with its own `--scontrol-jobs`. Records of one
-run that disagree with each other are not used.
+account, node list and GPU count. A job usually keeps its GPUs for the whole run, so a snapshot taken at any
+time during it is good for all of it. Slurm can shrink a running job
+(`scontrol update NumNodes=`): snapshots from before and after then disagree
+and neither is used, and a single snapshot from after the change says nothing
+about the nodes the job gave back. A job that no snapshot caught has unknown
+GPUs, and what depends on them is counted as not judged. `slurmctld` sends no
+GPU detail for a job that has ended, so such a record adds nothing. Take
+snapshots often if jobs are short (from cron, or from a prolog), and give
+every file with its own `--scontrol-jobs`. Records of one run that disagree
+with each other are not used, and input with jobs of two clusters is refused.
 
 The job of a process comes from its cgroup, which the agent records as
 `slurmJob`, or from `scontrol listpids` for a record without it. The
@@ -153,14 +157,16 @@ With this input XLR-001 also reports:
 The third case is the finding for an exclusive GPU used by two jobs. It is
 part of XLR-001 and not a rule of its own: one of the two uses has no
 allocation behind it, which is what XLR-001 is about, and `scontrol` alone
-cannot say which one. There is one finding per node and job (or pair of jobs,
-or use outside every job), with the GPUs of all rounds, and `--min-rounds`
-counts rounds whatever GPUs they show.
+cannot say which one. There is one finding per node and run of a job (or pair of jobs, or use
+outside every job), with the GPUs of all its rounds, and each sentence of the
+reason names the GPUs it is true for. A condition has to last: `--min-rounds`
+rounds with no gap longer than four collection intervals (at least 3 minutes,
+at most an hour), whatever GPUs they show. Rounds further apart do not add up.
 
 Severity is medium: `sacct` with `scontrol`, and `/proc`. A finding about a
 job never has GPU layer evidence, because DCGM samples without a pod are not
-tied to a job. Use outside every job reaches high when `gpu_usage` records for
-a GPU no job holds fall into the same finding.
+tied to a job. Use outside every job reaches high when `gpu_usage` records
+show a GPU that the reported processes hold at that time.
 
 **`--gpu-constrained-nodes`.** Name a node here when Slurm runs with
 `ConstrainDevices=yes` there. Without it a job can open every GPU of the node,
@@ -187,7 +193,8 @@ Not judged, and counted in the reason of the rule:
 - a process whose job cannot be told, or a cgroup and `listpids` that disagree;
 - a node that no `sacct` row names, for example when the agent writes full
   host names and Slurm short ones;
-- `scontrol` records that could not be read;
+- `scontrol` records that could not be read, and all of them when they name two
+  clusters;
 - records of running jobs that match no `sacct` row. An older `sacct` file also
   silences the check of use outside every job on those nodes.
 
@@ -380,7 +387,7 @@ Read in the SchedMD/slurm source, tags `slurm-24-11-0-1` to
 
 - the JSON of `scontrol show job` (`src/plugins/data_parser`, v0.0.41 to
   v0.0.46): `job_id`, the array and heterogeneous job numbers,
-  `job_resources.nodes.allocation[].name` and `gres_detail`, one entry per
+  `cluster`, `job_resources.nodes.allocation[].name` and `gres_detail`, one entry per
   node of the allocation in the same order. Both are filled only with `-d`
   (`SHOW_DETAIL`, `src/slurmctld/job_mgr.c`);
 - strings are written through json-c (`src/plugins/serializer/json`), which
