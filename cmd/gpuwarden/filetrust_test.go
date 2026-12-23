@@ -397,8 +397,8 @@ func TestFilesThatAreNotObjectsAreIgnored(t *testing.T) {
 	}
 }
 
-// A chart next to manifests is ignored by its file name and its shape.
-func TestHelmChartFileIsIgnored(t *testing.T) {
+// Files of Helm and Kustomize next to manifests are ignored by name and shape.
+func TestToolFilesAreIgnored(t *testing.T) {
 	const chart = "apiVersion: v2\nname: web\nversion: 1.0.0\n"
 	for _, c := range []struct {
 		file, text string
@@ -409,6 +409,16 @@ func TestHelmChartFileIsIgnored(t *testing.T) {
 		{"Chart.yaml", chart + "Kind: Pod\n", 3},
 		{"Chart.yaml", chart + "spec: {hostPID: true}\n", 3},
 		{"pod.yaml", chart, 3},
+		{"index.yaml", "apiVersion: v1\nentries: {web: []}\n", 0},
+		{"index.yaml", "apiVersion: v1\nentries: {web: []}\nspec: {hostPID: true}\n", 3},
+		// Kustomize fills in the field that is missing. An API server has no
+		// such kind, so kubectl cannot apply the file.
+		{"kustomization.yaml", "kind: Kustomization\nresources: [a.yaml]\n", 0},
+		{"kustomization.yml", "kind: Component\nresources: [a.yaml]\n", 0},
+		{"kustomization.yaml", "apiVersion: kustomize.config.k8s.io/v1beta1\nresources: [a.yaml]\n", 0},
+		{"kustomization.yaml", "kind: Kustomization\nspec: {hostPID: true}\n", 3},
+		{"kustomization.yaml", "kind: Pod\nmetadata: {name: a}\n", 3},
+		{"other.yaml", "kind: Kustomization\nresources: [a.yaml]\n", 3},
 	} {
 		dir := t.TempDir()
 		writeFile(t, dir, "ok.yaml", okPod)
@@ -416,6 +426,17 @@ func TestHelmChartFileIsIgnored(t *testing.T) {
 		code, _, _ := capture(t, func() int { return scan([]string{"--dir", dir}) })
 		if code != c.code {
 			t.Errorf("%s %q: exit %d, want %d", c.file, c.text, code, c.code)
+		}
+	}
+}
+
+// A JSON patch changes what Kustomize applies, so a scan that leaves it out is
+// not complete.
+func TestJSONPatchIsNotIgnored(t *testing.T) {
+	for _, patch := range []string{"- op: add\n  path: /spec/hostPID\n  value: true\n", `[{"op": "add", "path": "/spec/hostPID", "value": true}]`} {
+		s := scanFiles(t, []string{okPod, patch})
+		if s.code != 3 || s.report.IgnoredFiles != nil || !strings.Contains(s.errOut, "JSON patch") {
+			t.Errorf("%q: exit %d, %q", patch, s.code, s.errOut)
 		}
 	}
 }

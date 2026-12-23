@@ -158,15 +158,18 @@ object with only one of `kind` and `apiVersion`. The reason is under
 `skippedInputs`.
 
 A document with neither `kind` nor `apiVersion`, such as a Helm `values.yaml` or a
-CI config, is ignored, because kubectl refuses to apply it. So is the `Chart.yaml`
-of a Helm chart, which has an `apiVersion` and no `kind`. The scan stays
+CI config, is ignored, because kubectl refuses to apply it. So are three files with
+only one of the two, known by name and content: a Helm `Chart.yaml`, the
+`index.yaml` of a Helm repository, and a `kustomization.yaml`. The scan stays
 complete, and it says on stderr and under `ignoredFiles` how many files that were
 and names a few. When a key only looks like one of the two (`Kind`, or `kind` with
 an invisible character in it), the scan exits 3.
 
 Scan rendered output, not sources: `helm template` or `kustomize build` into a
 folder, then `scan --dir` on that folder. A Kustomize patch without a kind is
-ignored here and still changes what is applied, and so do Helm values. A chart
+ignored here and still changes what is applied, and so do patches written inside
+a `kustomization.yaml` and Helm values. A JSON patch in a file of its own (a list
+with `op` and `path`) gives exit 3. A chart
 template is usually not valid YAML before it is rendered, which gives exit 3.
 
 ### Demos without a GPU

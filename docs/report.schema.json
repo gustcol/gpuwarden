@@ -107,7 +107,7 @@
     },
     "ignoredFiles": {
       "type": "object",
-      "description": "Optional, left out when there are none. Files of a --dir scan with a document that has neither a kind nor an apiVersion, such as a Helm values file, or with a Helm Chart.yaml. Information only: the scan is not incomplete because of them.",
+      "description": "Optional, left out when there are none. Files of a --dir scan with a document that has neither a kind nor an apiVersion, such as a Helm values file, or with a Helm Chart.yaml or index.yaml, or a kustomization.yaml with only one of the two. Information only: the scan is not incomplete because of them.",
       "required": ["count", "examples"],
       "properties": {
         "count": { "type": "integer", "minimum": 1 },

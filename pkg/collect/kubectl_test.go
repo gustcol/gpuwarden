@@ -22,7 +22,8 @@ import (
 // Each file must give the same objects, or not be clean. "reads" says which of
 // the two is expected here: "same" or "refused". "more" is a file where kubectl
 // gives up on an object that we read. "ignored" is a clean file with a document
-// that has neither kind nor apiVersion, or is a Helm Chart.yaml. That hides nothing, because kubectl
+// that has neither kind nor apiVersion, or is one of three
+// files of Helm and Kustomize. That hides nothing, because kubectl
 // refuses each of them: unstructuredJSONScheme.Decode in k8s.io/apimachinery
 // v0.38.0 (pkg/apis/meta/v1/unstructured/helpers.go) has
 //
@@ -61,8 +62,10 @@ func TestSameObjectsAsKubectl(t *testing.T) {
 		ignored := 0
 		for _, r := range res {
 			path := "a.yaml"
-			if strings.HasPrefix(c.Name, "chart") {
-				path = "Chart.yaml"
+			for prefix, file := range map[string]string{"chart": "Chart.yaml", "Helm index": "index.yaml", "kustomization": "kustomization.yaml"} {
+				if strings.HasPrefix(c.Name, prefix) {
+					path = file
+				}
 			}
 			if kubeyaml.NotAnObject(path, r) {
 				ignored++

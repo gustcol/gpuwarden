@@ -5,6 +5,7 @@ package kubeyaml
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -14,13 +15,24 @@ import (
 // NotAnObject reports whether a document in the file at path is no Kubernetes
 // object, so that leaving it out hides nothing. kubectl refuses to apply it. That
 // is a document with neither a kind nor an apiVersion, like a Helm values file
-// or a CI config, and the Chart.yaml of a Helm chart (see isChart).
+// or a CI config. Three files of Helm and Kustomize have only one of the two and
+// are known by their name and shape: Chart.yaml, index.yaml and
+// kustomization.yaml.
 //
 // A key that only looks like one of the two, say "Kind" or "kind" with a zero
 // width space, makes the answer no: somebody may have meant an object, or wants
 // it to look like one in review.
 func NotAnObject(path string, doc map[string]any) bool {
-	if filepath.Base(path) == "Chart.yaml" && isChart(doc) {
+	known := false
+	switch filepath.Base(path) {
+	case "Chart.yaml":
+		known = isChart(doc)
+	case "index.yaml":
+		known = isHelmIndex(doc)
+	case "kustomization.yaml", "kustomization.yml":
+		known = isKustomization(doc)
+	}
+	if known {
 		return true
 	}
 	for k := range doc {
@@ -47,14 +59,40 @@ func isChart(doc map[string]any) bool {
 			}
 		}
 	}
+	return noOtherObjectKeys(doc, "apiVersion")
+}
+
+// isHelmIndex knows the index of a Helm repository.
+func isHelmIndex(doc map[string]any) bool {
+	_, entries := doc["entries"].(map[string]any)
+	return entries && doc["apiVersion"] == "v1" && noOtherObjectKeys(doc, "apiVersion")
+}
+
+// isKustomization knows a kustomization with only one of kind and apiVersion.
+// Kustomize fills in the other one. No API server has these kinds.
+func isKustomization(doc map[string]any) bool {
+	kind, hasKind := doc["kind"]
+	version, hasVersion := doc["apiVersion"]
+	switch {
+	case hasKind && !hasVersion:
+		return (kind == "Kustomization" || kind == "Component") && noOtherObjectKeys(doc, "kind", "metadata")
+	case hasVersion && !hasKind:
+		v, _ := version.(string)
+		return strings.HasPrefix(v, "kustomize.config.k8s.io/") && noOtherObjectKeys(doc, "apiVersion", "metadata")
+	}
+	return false
+}
+
+// noOtherObjectKeys reports whether no key but the allowed ones looks like a
+// main field of an object.
+func noOtherObjectKeys(doc map[string]any, allowed ...string) bool {
 	for k := range doc {
+		if slices.Contains(allowed, k) {
+			continue
+		}
 		switch plain(k) {
-		case "kind", "metadata", "spec", "items":
+		case "kind", "apiversion", "metadata", "spec", "items":
 			return false
-		case "apiversion":
-			if k != "apiVersion" {
-				return false
-			}
 		}
 		if strings.HasPrefix(k, "---") {
 			return false

@@ -209,7 +209,10 @@ func yamlChunk(text []byte, line int, fn func(map[string]any) error) error {
 		if err != nil {
 			return moveLine(err, line-1)
 		}
+	} else if isJSONPatch(&node) {
+		return moveLine(&Refusal{node.Content[0].Line, patchRefusal}, line-1)
 	}
+
 	// "..." or a lone carriage return can end a document too. kubectl does not
 	// read what follows.
 	var more yaml.Node
