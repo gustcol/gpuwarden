@@ -19,6 +19,7 @@ SKIP_NAMES = re.compile(
     r"(\.bin|\.pem|\.der|\.crt|\.key|\.tar|\.tgz|\.deb|\.gz)$|^(token|nonce|other-nonce|jwks|kubeconfig|request)|\.hex$"
 )
 MAX_BYTES = 8 * 1024 * 1024
+GENERIC_USERS = {"admin", "azureuser", "cloud-user", "debian", "ec2-user", "lab", "ubuntu", "user"}
 
 PATTERNS = [
     (re.compile(r"-----BEGIN [A-Z0-9 ]+-----.*?-----END [A-Z0-9 ]+-----", re.S), "<pem>"),
@@ -64,7 +65,13 @@ def known_words(results, nvidia_smi):
     for host in (socket.gethostname(), run("hostname", "-f"), run("hostname", "-s")):
         add(host, "<host>")
     for user in (os.environ.get("SUDO_USER", ""), os.environ.get("USER", "")):
-        add(user, "<user>")
+        if user in ("", "root"):
+            continue
+        for form in ("/home/" + user, user + "@"):
+            words[form] = form.replace(user, "<user>")
+        # A name like "lab" is also an ordinary word: replace it only in the forms above.
+        if user not in GENERIC_USERS:
+            add(user, "<user>")
     for path in ("/etc/machine-id", "/sys/class/dmi/id/product_uuid", "/sys/class/dmi/id/product_serial"):
         add(read_file(path), "<id>")
     for line in run(nvidia_smi, "--query-gpu=uuid,serial", "--format=csv,noheader").splitlines():
@@ -89,10 +96,16 @@ def is_address(text):
     return text not in KEEP_ADDRESSES
 
 
+def bounded(value):
+    """value, but not as a part of a longer word."""
+    tail = r"(?![A-Za-z0-9])" if value[-1].isalnum() else ""
+    return re.compile(r"(?<![A-Za-z0-9])" + re.escape(value) + tail)
+
+
 def clean(text, words):
     for value in sorted(words, key=len, reverse=True):
         # A short host name must not eat part of another word.
-        text = re.sub(r"(?<![A-Za-z0-9])" + re.escape(value) + r"(?![A-Za-z0-9])", words[value], text)
+        text = bounded(value).sub(words[value], text)
     for pattern, repl in PATTERNS:
         text = pattern.sub(repl, text)
     text = IPV4.sub(lambda m: "<ip>" if is_address(m.group(0)) else m.group(0), text)
@@ -100,7 +113,7 @@ def clean(text, words):
 
 
 def leftovers(text, words):
-    found = [w for w in words if re.search(r"(?<![A-Za-z0-9])" + re.escape(w) + r"(?![A-Za-z0-9])", text)]
+    found = [w for w in words if bounded(w).search(text)]
     found += [m.group(0) for m in IPV4.finditer(text) if is_address(m.group(0))]
     found += [m.group(0) for m in re.finditer(r"\bGPU-[0-9a-f]{8}-", text)]
     return found

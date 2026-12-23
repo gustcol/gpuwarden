@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# A made-up nvidia-smi for trying the kit without a GPU. It keeps the MIG mode
+# and the ready state in FAKE_GPU_DIR. FAKE_MIG=denied refuses to enable MIG.
+dir="${FAKE_GPU_DIR:-/var/tmp/fake-gpu}"
+mkdir -p "$dir"
+get() { cat "$dir/$1" 2>/dev/null || echo "$2"; }
+uuid=GPU-11111111-2222-3333-4444-555555555555
+
+case "$*" in
+  -L) echo "GPU 0: Fake RTX PRO 6000 (UUID: $uuid)" ;;
+  --query-gpu=*)
+    q="${1#--query-gpu=}"
+    out=""
+    for f in $(printf '%s' "$q" | tr , ' '); do
+      case "$f" in
+        name) v="Fake A100 80GB" ;;
+        memory.total) v=81920 ;;
+        driver_version) v=595.00 ;;
+        vbios_version) v=96.00.00.00.01 ;;
+        uuid) v=$uuid ;;
+        serial) v=1650000000001 ;;
+        mig.mode.current | mig.mode.pending) v="$(get mig Disabled)" ;;
+        *) v="[N/A]" ;;
+      esac
+      out="${out:+$out, }$v"
+    done
+    echo "$out" ;;
+  "-i 0 -mig 1")
+    [ "${FAKE_MIG:-}" != denied ] || { echo "Insufficient Permissions" >&2; exit 4; }
+    echo Enabled >"$dir/mig" ;;
+  "-i 0 -mig 0") echo Disabled >"$dir/mig" ;;
+  "--gpu-reset -i 0") echo "GPU reset is not supported" >&2; exit 3 ;;
+  "conf-compute -q")
+    echo "==============NVSMI CONF-COMPUTE LOG=============="
+    echo
+    echo "    CC State                   : ON"
+    echo "    Multi-GPU Mode             : None"
+    echo "    CPU CC Capabilities        : AMD SEV-SNP"
+    echo "    GPU CC Capabilities        : CC Capable"
+    echo "    CC GPUs Ready State        : $(get ready 'Not Ready')" ;;
+  "conf-compute -d") echo "DevTools Mode: OFF" ;;
+  "conf-compute -f") echo "CC status: ON" ;;
+  "conf-compute -grs") echo "Confidential Compute GPUs Ready state: $(get ready 'Not Ready' )" ;;
+  "conf-compute -srs 1") echo Ready >"$dir/ready" ;;
+  *) echo "fake nvidia-smi: unknown arguments: $*" >&2; exit 2 ;;
+esac

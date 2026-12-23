@@ -36,12 +36,13 @@ pass() { [ $# -eq 0 ] || note "$*"; : >"$STEP_DIR/passed"; exit 0; }
 fail() { note "$*"; exit "$E_FAIL"; }
 cant() { note "$*"; exit "$E_CANT"; }
 
-# run CMD...: echo, then run. For the logs.
-run() { printf '+ %s\n' "$*"; "$@"; }
+# run CMD...: echo, then run. For the logs. The echo goes to stderr, so the
+# command's own output can be redirected to a file.
+run() { printf '+ %s\n' "$*" >&2; "$@"; }
 
 # rc_of CMD...: run it and set RC to its exit code, without stopping the step.
 RC=0
-rc_of() { RC=0; printf '+ %s\n' "$*"; "$@" || RC=$?; }
+rc_of() { RC=0; printf '+ %s\n' "$*" >&2; "$@" || RC=$?; }
 
 # fetch URL SHA256 DEST: keep a file that already has the right sum.
 fetch() {
@@ -131,6 +132,15 @@ delete_reminder() {
   #  provider's console, disks and public IP included.       #
   ############################################################
 MSG
+}
+
+# The scripts run under sudo: give the results back to the person who ran them.
+give_back() {
+  [ -n "${SUDO_USER:-}" ] || return 0
+  local d
+  for d in "$KIT_DIR/results" "$RESULTS" "$RESULTS-share"; do
+    [ ! -d "$d" ] || chown -R "$SUDO_USER" "$d"
+  done
 }
 
 # --- steps ---
@@ -319,6 +329,7 @@ run_session() {
       log "STOP: this machine is not usable for this session. Fix what the note says and run the"
       log "script again, or delete the VM now."
       sed 's/^/  /' "$(step_dir "$name")/notes"
+      give_back
       delete_reminder
       exit 3
     fi
@@ -329,6 +340,7 @@ run_session() {
   cat "$RESULTS/summary.md"
   time_line
   log "results: $RESULTS"
+  give_back
   delete_reminder
   [ "$n_fail" -eq 0 ] || exit 1
   [ "$n_cant" -eq 0 ] || exit 4

@@ -144,8 +144,8 @@ step_snp_negative() {
   expect_reject wrong-nonce nonce-mismatch --nonce "$t/other-nonce.json" --snp-report "$d/report.bin" --certs "$d/certs"
   flip_byte "$d/report.bin" "$t/changed.bin" 0x90
   expect_reject changed-byte bad-signature --nonce "$d/nonce.json" --snp-report "$t/changed.bin" --certs "$d/certs"
-  snp_policy "$t/wrong-policy.json" "$(printf '0%.0s' $(seq 1 96))"
-  expect_reject wrong-policy measurement-mismatch --nonce "$d/nonce.json" --snp-report "$d/report.bin" --certs "$d/certs" --policy "$t/wrong-policy.json"
+  snp_policy "$t/policy-bad.json" "$(printf '0%.0s' $(seq 1 96))"
+  expect_reject wrong-policy measurement-mismatch --nonce "$d/nonce.json" --snp-report "$d/report.bin" --certs "$d/certs" --policy "$t/policy-bad.json"
   rm -f "$t/changed.bin"
   [ "$NEG_BAD" = 0 ] || fail "a bad input was not refused the way it should be"
   pass "wrong nonce, one changed byte and wrong policy were all refused"

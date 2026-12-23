@@ -18,7 +18,7 @@ SESSION_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH
 . "$KIT_DIR/gpu.sh"
 export LAB_CC=1
 
-NRAS_JWKS=https://nras.attestation.nvidia.com/.well-known/jwks.json
+NRAS_JWKS="${NRAS_JWKS:-https://nras.attestation.nvidia.com/.well-known/jwks.json}"
 
 step preflight       110 -                        gate   "is this VM usable"
 step fetch           600 -                        -      "download snpguest, Go, nvattest"
@@ -111,9 +111,14 @@ c = {x["id"]: x["state"] for x in json.load(open(sys.argv[1]))["checks"]}
 print(c.get("cc-cpu-guest", "absent"), c.get("cc-gpu-state", "absent"))' "$1"
 }
 
+# node-check only trusts a saved file when no other user owns it or a folder on
+# the way, so it is written under /run and copied to the results.
 run_node_check() { # NAME
-  cc_snapshot "$STEP_DIR/$1-conf-compute.txt"
-  rc_of "$GPUWARDEN" node-check --expect-confidential --conf-compute-file "$STEP_DIR/$1-conf-compute.txt" --format json >"$STEP_DIR/$1.json"
+  local f="/run/gpuwarden-lab/$1-conf-compute.txt"
+  install -d -m 0755 /run/gpuwarden-lab
+  (umask 022; cc_snapshot "$f")
+  cp "$f" "$STEP_DIR/"
+  rc_of "$GPUWARDEN" node-check --expect-confidential --conf-compute-file "$f" --format json >"$STEP_DIR/$1.json"
   cat "$STEP_DIR/$1.json"
 }
 
@@ -208,8 +213,8 @@ d["detached_eat"][0][1] = ".".join(tok)
 json.dump(d, open(sys.argv[2], "w"))' "$d/token.json" "$t/changed-token.json"
   expect_reject changed-byte bad-signature --nonce "$d/nonce.json" --nras-token "$t/changed-token.json" \
     --nvidia-keys "$d/jwks.json" --nvidia-root "$d/nvidia-anchor.pem"
-  full_policy "$t/wrong-policy.json" "$(($(gpu_count) + 1))"
-  expect_reject wrong-policy wrong-gpu-count --nonce "$d/nonce.json" "${args[@]}" --policy "$t/wrong-policy.json"
+  full_policy "$t/policy-bad.json" "$(($(gpu_count) + 1))"
+  expect_reject wrong-policy wrong-gpu-count --nonce "$d/nonce.json" "${args[@]}" --policy "$t/policy-bad.json"
   [ "$NEG_BAD" = 0 ] || fail "a bad input was not refused the way it should be"
   pass "wrong nonce, one changed byte and wrong policy were all refused"
 }

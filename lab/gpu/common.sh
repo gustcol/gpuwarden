@@ -89,6 +89,11 @@ step_build() {
 }
 
 # --- versions ---
+# version_of CMD ARGS...: the first line it prints, or "not there".
+version_of() {
+  command -v "$1" >/dev/null 2>&1 || { echo "not there"; return 0; }
+  "$@" 2>&1 | grep -v '^[[:space:]]*$' | head -n 1 || echo "gave no version"
+}
 step_versions() {
   local f="$RESULTS/versions.txt" t
   {
@@ -98,13 +103,14 @@ step_versions() {
     echo "kernel: $(uname -r)"
     echo "vcpu: $(nproc)"
     free -g | sed -n 's/^Mem: *\([0-9]*\).*/memory_gib: \1/p'
-    echo "gpuwarden: $("$GPUWARDEN" version 2>&1 | head -n 1)"
-    echo "snpguest: $("$SNPGUEST" --version 2>&1 | head -n 1)"
-    echo "nvattest: $("$NVATTEST" version 2>&1 | grep -v '^\s*$' | head -n 1)"
-    echo "gpu: $("$NVIDIA_SMI" --query-gpu=name,driver_version,vbios_version --format=csv,noheader 2>&1 | head -n 1)"
-    for t in k3s helm; do have "$t" && echo "$t: $("$t" --version 2>/dev/null | head -n 1 || "$t" version 2>/dev/null | head -n 1)"; done
-    [ -x /opt/slurm/bin/sinfo ] && echo "slurm: $(/opt/slurm/bin/sinfo --version)"
-    have nvidia-ctk && echo "nvidia-ctk: $(nvidia-ctk --version 2>&1 | head -n 1)"
+    echo "gpuwarden: $(version_of "$GPUWARDEN" version)"
+    echo "snpguest: $(version_of "$SNPGUEST" --version)"
+    echo "nvattest: $(version_of "$NVATTEST" version)"
+    echo "gpu: $(version_of "$NVIDIA_SMI" --query-gpu=name,driver_version,vbios_version --format=csv,noheader)"
+    echo "k3s: $(version_of k3s --version)"
+    echo "helm: $(version_of "$BIN/helm" version --short)"
+    echo "slurm: $(version_of /opt/slurm/bin/sinfo --version)"
+    echo "nvidia-ctk: $(version_of nvidia-ctk --version)"
     true
   } >"$f"
   cat "$f"
@@ -118,6 +124,5 @@ step_sanitize() {
   rc_of python3 -I "$KIT_DIR/sanitize.py" "$RESULTS" "$out" --nvidia-smi "$NVIDIA_SMI"
   bad=$RC
   [ "$bad" = 0 ] || { rm -rf "$out"; fail "the shared copy still held an identifier and was removed"; }
-  if [ -n "${SUDO_USER:-}" ]; then chown -R "$SUDO_USER" "$RESULTS" "$out"; fi
   pass "shareable copy in $out (read it before you send it)"
 }
