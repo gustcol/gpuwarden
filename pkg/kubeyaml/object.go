@@ -88,29 +88,43 @@ func visible(r rune) rune {
 // mayBeObject reports whether a parsed document can be an object, or a list of
 // them, before any of it is decoded. It says no only to a map without a key
 // that could be read as kind or apiVersion, and to a list without such a map.
-func mayBeObject(n *yaml.Node) bool { return mayHoldObject(n, 0) }
+func mayBeObject(n *yaml.Node) bool { return objectSearch{}.holds(n, 0) }
 
-func mayHoldObject(n *yaml.Node, depth int) bool {
+// objectSearch holds the nodes that were looked at, so that each is read once
+// however many aliases point at it. False means the search is still inside the
+// node.
+type objectSearch map[*yaml.Node]bool
+
+func (s objectSearch) holds(n *yaml.Node, depth int) bool {
 	if n.Kind == yaml.AliasNode {
 		n = n.Alias
 	}
-	switch {
-	case depth > 8:
+	if depth > 8 {
 		return true
-	case n.Kind == yaml.DocumentNode, n.Kind == yaml.SequenceNode:
+	}
+	// The search ends at the first node that may be an object, so a node that
+	// was read to its end is none. A list inside itself is left to Decode, which
+	// refuses it.
+	if done, again := s[n]; again {
+		return !done
+	}
+	s[n] = false
+	defer func() { s[n] = true }()
+	switch n.Kind {
+	case yaml.DocumentNode, yaml.SequenceNode:
 		for _, c := range n.Content {
 			// Text in a list is no object. Text alone is left to Decode.
 			if n.Kind == yaml.SequenceNode && c.Kind == yaml.ScalarNode {
 				continue
 			}
-			if mayHoldObject(c, depth+1) {
+			if s.holds(c, depth+1) {
 				return true
 			}
 		}
 		return false
-	case n.Kind == yaml.MappingNode:
+	case yaml.MappingNode:
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			if mayNameObject(n.Content[i]) {
+			if s.names(n.Content[i]) {
 				return true
 			}
 		}
@@ -119,12 +133,18 @@ func mayHoldObject(n *yaml.Node, depth int) bool {
 	return true
 }
 
-// mayNameObject judges a key. A merge can bring in anything, and so can a key
-// with an encoded value.
-func mayNameObject(key *yaml.Node) bool {
-	if key.Kind == yaml.AliasNode {
+// names judges a key. A merge can bring in anything, and so can a key with an
+// encoded value.
+func (s objectSearch) names(key *yaml.Node) bool {
+	alias := key.Kind == yaml.AliasNode
+	if alias {
 		key = key.Alias
 	}
-	return key.Kind == yaml.ScalarNode &&
-		(key.Value == "<<" || key.ShortTag() == "!!binary" || namesObject(key.Value))
+	if key.Kind != yaml.ScalarNode || s[key] {
+		return false
+	}
+	if alias {
+		s[key] = true
+	}
+	return key.Value == "<<" || key.ShortTag() == "!!binary" || namesObject(key.Value)
 }
