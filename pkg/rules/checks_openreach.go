@@ -369,7 +369,7 @@ func ciliumExcludes(sel map[string]any, ns string, pod podView) bool {
 }
 
 // unevaluated says what policies that are not evaluated might do to a pod.
-type unevaluated struct{ might, opens, blocks bool }
+type unevaluated struct{ opens, blocks bool }
 
 func ciliumIngress(ns string, pod podView, ix *resIndex) (out unevaluated) {
 	for _, list := range [][]model.Resource{ix.byKindNS[kindCiliumPolicy][ns], ix.byKind[kindCiliumClusterPol]} {
@@ -386,7 +386,7 @@ func ciliumIngress(ns string, pod podView, ix *resIndex) (out unevaluated) {
 					continue
 				}
 				// A policy that selects a pod closes it to all it does not allow.
-				out.might, out.blocks = true, true
+				out.blocks = true
 				for _, rule := range allow {
 					out.opens = out.opens || ciliumRuleOpen(rule, "ingress", clusterWide)
 				}
@@ -429,12 +429,12 @@ func adminIngress(all []model.Resource, ns string, pod podView, isolated bool, s
 		for _, rule := range rules {
 			switch model.Str(rule, "action") {
 			case "Allow", "Accept":
-				out.opens, out.might = true, true
+				out.opens = true
 				out.blocks = out.blocks || other
 			case "Deny":
-				out.blocks, out.might = true, true
+				out.blocks = true
 			default:
-				out.blocks, out.might = out.blocks || other, out.might || other
+				out.blocks = out.blocks || other
 			}
 		}
 	}
@@ -675,7 +675,7 @@ func judgeNetwork(all []model.Resource, ns string, pod podView, spec map[string]
 		if !r.open {
 			continue
 		}
-		text := "a port that a variable sets"
+		text := "a port that is not read"
 		if l.port != 0 {
 			text = "port " + strconv.Itoa(l.port)
 		}

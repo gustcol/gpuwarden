@@ -92,7 +92,7 @@ func TestOpenServerAuth(t *testing.T) {
 		{"loopback", server(vllm, withArgs("--host, 127.0.0.1"), ""), quiet, ""},
 		{"pod address", server(vllm, withArgs("--host=$(IP)")+", env: [{name: IP, valueFrom: {fieldRef: {fieldPath: status.podIP}}}]", ""), fires, "vLLM"},
 		{"host from a ConfigMap", server(vllm, withArgs("--host, $(H)")+", env: [{name: H, valueFrom: {configMapKeyRef: {name: c, key: h}}}]", ""), noted, "address"},
-		{"port from an unset variable", server(vllm, shell("vllm serve m --port $PORT"), ""), fires, "a port that a variable sets"},
+		{"port from an unset variable", server(vllm, shell("vllm serve m --port $PORT"), ""), fires, "a port that is not read"},
 		{"model variable", server(vllm, withArgs("$(MODEL)")+", env: [{name: MODEL, value: m}]", ""), fires, "vLLM"},
 		{"extra arguments", server(vllm, shell("vllm serve m $EXTRA_ARGS"), ""), noted, "variable"},
 		{"arguments after a switch", server(vllm, shell("vllm serve m --trust-remote-code $EXTRA_ARGS"), ""), noted, "variable"},

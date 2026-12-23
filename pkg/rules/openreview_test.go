@@ -233,3 +233,37 @@ func TestInferenceSwitchNotesDevMode(t *testing.T) {
 		t.Errorf("another image: %q", got)
 	}
 }
+
+// Cases that a mutation of the code showed to be untested.
+func TestOpenServerEdges(t *testing.T) {
+	var many []string
+	for i := range 33 {
+		many = append(many, fmt.Sprintf("vllm serve m%d --api-key k", i))
+	}
+	deny := openPolicy("deny", "{podSelector: {}}")
+	only9090 := openPolicy("p", "{podSelector: {}, ingress: [{ports: [{port: 9090}]}]}")
+	cilium := "apiVersion: cilium.io/v2\nkind: CiliumNetworkPolicy\nmetadata: {name: c, namespace: tenant-a}\n" +
+		"spec: {endpointSelector: {}, ingress: [{fromEntities: [all]}, {fromEndpoints: [{matchLabels: {a: b}}]}]}\n---\n"
+	others := "apiVersion: policy.networking.k8s.io/v1alpha1\nkind: AdminNetworkPolicy\nmetadata: {name: a}\n" +
+		"spec: {subject: {namespaces: {matchExpressions: [{key: kubernetes.io/metadata.name, operator: In, values: [other]}]}}, ingress: [{action: Deny}]}\n---\n"
+	script := server(vllm, command("/start.sh"), "")
+	checkOpen(t, []openCase{
+		{"a wide IPv6 block", server(vllm, "", "") + openPolicy("p", "{podSelector: {}, ingress: [{from: [{ipBlock: {cidr: 'fd00::/48'}}]}]}"), "noted", "address block", ""},
+		{"admin policy by name expression", server(vllm, "", "") + others, "fires", "no NetworkPolicy", "Unconfirmed"},
+		{"one Cilium rule of two is open", server(vllm, "", "") + deny + cilium, "noted", "not evaluated", ""},
+		{"two ways in", server(vllm, shell("vllm serve a & vllm serve b --grpc --port 9000"), ""), "fires", "VLLM_API_KEY and no authentication (the gRPC server", ""},
+		{"more servers than are judged", server(vllm, shell(strings.Join(many, " & ")), ""), "noted", "more servers", ""},
+		{"script and a policy of the wrong type", script + openPolicy("p", "{podSelector: all}"), "noted", "spec.podSelector", ""},
+		{"arguments that may move the port", server(vllm, shell("vllm serve m $EXTRA_ARGS"), "") + only9090, "noted", "variable", ""},
+		{"a subcommand of the module", server(other, command("python3, -m, vllm.entrypoints.cli.main, bench"), ""), "quiet", "", ""},
+		{"help", server(vllm, command("vllm, serve, --help"), ""), "quiet", "", ""},
+		{"a wrapper program", server(vllm, command("python3, /app/wrap.py, vllm, serve, m"), ""), "noted", "script", ""},
+		{"all arguments as a value", server(vllm, shell(`vllm serve --model "$@"`), ""), "noted", "variable", ""},
+		{"key of two variables", server(vllm, shell(`vllm serve m --api-key "$A$B"`), ""), "noted", "built from a variable", ""},
+		{"key variable built from another", server(vllm, withArgs("--api-key, $(KEY)")+openEnvs("{name: KEY, value: $(X)}"), ""), "noted", "KEY is built", ""},
+		{"gRPC on loopback with a key", server(vllm, withArgs("--host, 127.0.0.1, --api-key, k, --grpc-port, '50051'"), ""), "quiet", "", ""},
+		{"SageMaker off", server(tritonImage, command("tritonserver, --allow-http=0, --allow-grpc=0, --allow-sagemaker=false"), ""), "quiet", "", ""},
+		{"Triton off with more arguments", server(tritonImage, shell("tritonserver --allow-http=0 --allow-grpc=0 $EXTRA_ARGS"), ""), "noted", "variable", ""},
+		{"a port out of range", server(vllm, withArgs("--port, '65536'"), ""), "fires", "a port that is not read", ""},
+	}, rules.Options{FromCluster: true})
+}

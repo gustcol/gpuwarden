@@ -753,11 +753,8 @@ func (cc *containerCommand) judgeOllama(l launched) verdict {
 			h = address
 		} else {
 			port = portNumber(setting{value: p, set: p != ""}, port)
-			// A port alone listens on every address.
-			if h == "" {
-				h = "0.0.0.0"
-			}
 		}
+		// A port alone listens on every address.
 		host.value, host.set = h, h != ""
 	}
 	return judged(setting{}, host, unread, listener{"", port, auth})
