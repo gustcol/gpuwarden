@@ -66,7 +66,8 @@ What `/proc` shows depends on the pod:
 - For a process in a Slurm job cgroup the agent also records the job
   (`slurmJob`), from the cgroup path only. `gpuwarden correlate` uses it with
   `--scontrol-jobs`, see [CORRELATE.md](CORRELATE.md#slurm-which-job-holds-which-gpu).
-  It has not run on a live Slurm node.
+  The agent has done this on the nodes of a Slurm 25.11.9 in containers, with
+  made-up GPU device files, not on a node with GPUs.
 
 ## DCGM metric names
 

@@ -11,8 +11,7 @@ the text of the GitHub release. The version rules are in
 - `deploy/slurm/gpuwarden-sacct-export.sh` writes one `sacct` export per day,
   with a systemd service and timer. `correlate` reads the period and the flags
   from the file, so it needs no `--sacct-span`, and refuses a file that was
-  cut, joined or edited. Given exports of two clusters it uses no job of
-  either. The report says when each export was saved. The script skips days that `slurmdbd` may have purged, waits
+  cut, joined or edited. The report says when each export was saved. The script skips days that `slurmdbd` may have purged, waits
   for the `slurmctld` queue to `slurmdbd` to drain, and takes only a directory
   that others cannot write to. It ran on a real Slurm (25.11.9 built from
   source, 24.11.5 from Debian) in a lab without GPUs, not under a real cron or
@@ -48,8 +47,13 @@ the text of the GitHub release. The version rules are in
 
 ### Changed
 
-- XLR-002 names the Slurm job and account of small flows at regular intervals
-  on a node without pods, on the same terms as flows on a pool list.
+- XLR-002 can name the Slurm job and account of a finding on a node without
+  pods that joins regular flows with a listed flow or process, or the account
+  alone for flows in jobs of one account that followed one another. Regular
+  flows alone name nobody, and a note says which job held the node.
+- Once `sacct` files or `scontrol` output name two clusters, or one `sacct`
+  file has a `Cluster` column and another does not, no job of any `sacct` file
+  is used.
 - With `--sacct-span`, or exports that state their period, the GPU share window
   of XLR-006 ends where the period ends. Over quiet days only the last share
   window is judged.
@@ -62,6 +66,8 @@ the text of the GitHub release. The version rules are in
 
 - `scontrol listpids` output with a `-1` PID on an `extern` step, or with only
   `No job steps exist on this node.`, is no longer counted as unreadable.
+- XLR-003 no longer says that no Slurm job held a node when a long flow record
+  starts before a job and runs into it.
 - The export script says that `slurmdbd` cannot be reached, with exit 3,
   instead of blaming the user's rights.
 - The Slurm Prolog, Epilog and health check hooks and the NHC check say when

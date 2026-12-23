@@ -88,14 +88,14 @@ footer .in{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:end}
 <div class="cols">
 <div><h3>Read the configuration</h3><p><code>gpuwarden scan</code> checks Kubernetes, OpenShift and Slurm for privileged pods, open network policies, weak admission webhooks and GPUs shared between tenants.</p><p>It is read only. Results come as text, versioned JSON or one offline HTML page.</p></div>
 <div><h3>Try to cross the boundary</h3><p><code>gpuwarden verify</code> acts as one tenant and checks what it can reach of another: GPU memory, shared memory, files, the network or a GPU it never asked for.</p><p>Each probe must first catch a leak made on purpose. If it can't, the result is inconclusive, never a pass.</p></div>
-<div><h3>Compare the records</h3><p><code>gpuwarden agent</code> records which pod uses each GPU, and <code>gpuwarden anomaly</code> flags use that nobody requested.</p><p><code>gpuwarden correlate</code> links all four layers. So far it has only run on synthetic records.</p></div>
+<div><h3>Compare the records</h3><p><code>gpuwarden agent</code> records which pod uses each GPU, and <code>gpuwarden anomaly</code> flags use that nobody requested.</p><p><code>gpuwarden correlate</code> links all four layers. So far it has run on synthetic records, and on job records from a Slurm lab without GPUs.</p></div>
 </div></div></section>
 <section class="band" id="threats"><div class="in"><h2>Seven attack scenarios, and where each should leave a trace</h2>
 <table class="stack"><thead><tr><th>Scenario</th><th>What gives it away</th><th>In GPUWarden</th></tr></thead><tbody id="map"></tbody></table>
 <p class="note">These are predictions to be tested in a lab, not measured detection results.</p></div></section>
 <section class="band up" id="evidence"><div class="in"><h2>What has been proven so far, and what has not</h2>
 <table class="stack"><thead><tr><th>Probe</th><th>Evidence</th><th>Result</th></tr></thead><tbody id="results"></tbody></table>
-<p>The Kubernetes and OpenShift rules have run live on lab clusters without GPUs, so the GPU rules still need a GPU cluster. The Slurm rules have only read saved command output, and the InfiniBand rules saved files, a simulator and synthetic UFM answers. Nothing has been validated in production.</p></div></section>
+<p>The Kubernetes and OpenShift rules have run live on lab clusters without GPUs, so the GPU rules still need a GPU cluster. The Slurm rules have run on a real Slurm only in a lab without GPUs, and the InfiniBand rules on saved files, a simulator and synthetic UFM answers. Nothing has been validated in production.</p></div></section>
 <section class="band paper" id="catalogue"><div class="in"><h2><span id="total"></span> configuration rules, each tested against a setup that breaks it</h2>
 <div class="row" id="filters" role="group" aria-label="Filter rules"></div><div class="row"><input id="q" type="search" placeholder="Search rules, such as webhook or MIG" aria-label="Search rules"></div>
 <p id="count" aria-live="polite"></p><ul id="rules"></ul></div></section>

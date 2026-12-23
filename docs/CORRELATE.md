@@ -50,7 +50,7 @@ By hand it is:
 
 ```
 sacct -a -D -X -P -S 2026-03-02T06:00:00 -E 2026-03-02T18:00:00 \
-  -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES > sacct.txt
+  -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES,Cluster > sacct.txt
 ```
 
 `-D` lists every record of a requeued job. Without it `sacct` shows only the
@@ -164,6 +164,8 @@ GPU detail for a job that has ended, so such a record adds nothing. Take
 snapshots often if jobs are short (from cron, or from a prolog), and give
 every file with its own `--scontrol-jobs`. Records of one run that disagree
 with each other are not used, and input with jobs of two clusters is refused.
+When the `sacct` files name a cluster and `scontrol` reports another, or two,
+no job of either input is used.
 
 On a node without job steps `scontrol listpids` prints only `No job steps
 exist on this node.`, on stderr, so keep that in the file. A `PID` of `-1` on an
@@ -285,12 +287,12 @@ XLR-004 can only draw on two layers, so it never rates above medium. When
 several tenants hold one end of a flow, its reason says `one of tenant a, c`
 and the finding names no tenant and no job for that end.
 
-A flow record can cover a long time, and jobs come and go on a node. XLR-002
-and XLR-003
+A flow record can cover a long time, and jobs come and go on a node. XLR-003
 names a Slurm job and tenant for a node only when every flow record behind the
-finding lies inside that one job from start to end. In XLR-002 that covers
-small flows at regular intervals as well as listed ones, and the whole finding
-has to lie inside the job. XLR-004 does the same for
+finding lies inside that one job from start to end. XLR-002 never names a job
+for small flows at regular intervals alone, since a daemon of the node makes
+the same pattern; a listed flow or process has to be part of the finding
+([the terms](GUIDE.md#what-a-match-gives)). XLR-004 does the same for
 an end of a flow that is a node. Both also need a node that runs no pods, since a
 pod on the host network looks the same, and a `--sacct-span` that covers the
 records, since a job may otherwise be missing from the file

@@ -428,13 +428,19 @@ nothing leaves room for another owner:
   node without pods (a pod on the host network looks the same), when
   the period of the `sacct` output covers them and every record lies inside one
   job that held the node alone. A job shown as running counts up to the stated end;
-- small flows at regular intervals are flow records like any other and are
-  named on the same terms, with or without a list. When a list match that
-  joins such a finding reaches outside the job, the finding as a whole names
-  nobody. It keeps its evidence and severity.
+- small flows at regular intervals name nobody on their own. A time daemon, a
+  monitoring agent or a license client on the node makes the same pattern, and
+  a flow record holds only a node and a time. The finding stays unnamed and a
+  note says which job held the node then. When a listed flow or a listed
+  process in a job cgroup is part of the same finding, it can be named, and
+  then every flow record in it, listed or regular, has to lie inside the job to
+  the end of its duration. Otherwise it names nobody and keeps its evidence and
+  severity.
 
 A process seen in several jobs of one tenant on a node names the tenant and no
-job.
+job. So do the flows of an XLR-002 finding that lie in jobs of one tenant that
+followed one another, when each record is inside one of them, no other tenant
+held the node in between and the finding has no GPU record.
 
 Otherwise job and tenant are left empty and the finding says why.
 
@@ -452,7 +458,8 @@ period, earlier runs of requeued jobs, jobs of other users. GPUWarden has to be
 told how the file was made. The export script says it in the file.
 
 **Install** it on a host where `sacct` works. It needs `bash`, GNU `date`,
-`sha256sum`, `awk`, `find`, `stat` and `realpath`, and `sdiag` next to `sacct`.
+`sha256sum`, `awk`, `find`, `stat`, `realpath` and `ln`, and `sdiag` next to
+`sacct`.
 
 ```
 install -m 0755 deploy/slurm/gpuwarden-sacct-export.sh /usr/local/sbin/
@@ -496,7 +503,9 @@ What the script does:
   and `Restarts` when this Slurm has them. It does not export job names.
 - The file starts with a line that states the period, the save time and the
   flags, and ends with a count and a sum of its rows. It is written under
-  another name first, with mode 0600, and never written again. To export a day
+  another name first, with mode 0600, then linked to its name, and never
+  written again. So the directory needs a file system with hard links, and of
+  two runs at once the first keeps its file. To export a day
   again, delete its file.
 - The directory and everything above it must belong to root or the user that
   runs the script, without write access for group or others. A sticky
@@ -506,8 +515,10 @@ What the script does:
 - `correlate` reads the times of such a file as UTC, whatever `--sacct-tz`
   says. A file that was cut, joined or edited is an error and the run is
   incomplete. The sum catches mistakes, not someone who means to forge a file.
-  Once a run is given exports of two clusters, no job of either is used and
-  nobody is named from `sacct`, whichever file came first.
+  Once a run sees two clusters, in the `Cluster` column of any `sacct` file or
+  in the `scontrol` output, no job of any `sacct` file is used, whichever file
+  came first. The same goes for a `sacct` file without the column next to one
+  with it, because nothing says both are of one cluster.
 - Before it exports, it reads `DBD Agent queue size` from `sdiag`
   ([manual](https://slurm.schedmd.com/sdiag.html)): what `slurmctld` has not
   sent to `slurmdbd` yet is not in `sacct`. It waits up to five minutes for the
@@ -552,7 +563,7 @@ exit 5 when the user is none of these. An operator account is enough:
 
 ```
 TZ=UTC sacct -a -D -X -P -S 2026-03-02T06:00:00 -E 2026-03-02T18:00:00 \
-  -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES > sacct.txt
+  -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES,Cluster > sacct.txt
 
 gpuwarden correlate --sacct sacct.txt \
   --sacct-span 2026-03-02T06:00:00/2026-03-02T18:00:00 ...
@@ -575,8 +586,9 @@ and was saved at or after `-E`. The report says that it rests on this.
 - A requeued job with one run, in a file where no job has two, means that `-D`
   may be missing: a warning is printed, no job is named from `sacct` alone and
   no tenant is judged to be within its share. A requeue is seen by the state
-  `REQUEUED` or the `Restarts` column (Slurm 25.05 or later). With `-L` or `-M`
-  add `Cluster` to `-o`.
+  `REQUEUED` or the `Restarts` column (Slurm 25.05 or later).
+- One run covers one cluster, so do not use `-L` or `-M` to list several. Keep
+  `Cluster` in `-o`: a file without it cannot be read next to an export.
 - A job may start after `-E`, because `sacct` selects on the time it became
   eligible. It draws a warning and nothing of it counts.
 

@@ -248,9 +248,10 @@ Steps:
 
 ## T9: Slurm on Nebius (documented only)
 
-Goal: the first scan of a real Slurm cluster. Until now the Slurm rules have run
-only on hand written fixtures, so the first live run will probably show format
-differences.
+Goal: the first scan of a Slurm cluster with real GPU nodes. So far the Slurm
+rules have run on hand written fixtures and on a Slurm in containers without
+GPUs ([what ran](GUIDE.md#what-has-run-on-a-real-slurm)), so a real cluster may
+still show differences.
 
 1. Deploy Soperator (Nebius's Slurm on Kubernetes) the way the Nebius
    documentation says, in a separate project or at least with a separate

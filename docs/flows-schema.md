@@ -22,7 +22,7 @@ of a conversation may be written, the rules merge them.
 | `schemaVersion` | string | `"1"`, required |
 | `type` | string | `"flow"`, required |
 | `time` | string | start of the interval, RFC 3339, required |
-| `durationSeconds` | number | length of the interval, 0 to 86400. XLR-003 spreads a record longer than an hour evenly over its duration, adds it to every window it overlaps, and counts it as not judged when it holds more than the limit in total. XLR-005 only counts a record that lies inside a silence as proof that the node was up |
+| `durationSeconds` | number | length of the interval, 0 to 86400. Left out means 0: the record is an instant at `time`. Which job or tenant had the node is then judged at that instant only, so a writer that sums an interval must give its length, or traffic that ran into the next job can be put on the one before. XLR-003 spreads a record longer than an hour evenly over its duration, adds it to every window it overlaps, and counts it as not judged when it holds more than the limit in total. XLR-005 only counts a record that lies inside a silence as proof that the node was up |
 | `node` | string | node of the source, required. Spell it as the agent and `sacct` do |
 | `namespace`, `pod` | string | the source pod. Both or neither |
 | `peer` | string | address or name of the other end. Needed for the beacon check of XLR-002 |
