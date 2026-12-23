@@ -127,7 +127,7 @@ production.
   report keeps it as it is.
 - `scan --dir --sarif` writes SARIF 2.1.0 for code scanning, with the file and
   line of each object, and `action.yml` runs it in GitHub Actions. An incomplete
-  scan says so in the file. No upload from a real repository has been tried yet.
+  scan says so in the file. The example workflow was tried in a pull request.
 
 ### What has been tested
 

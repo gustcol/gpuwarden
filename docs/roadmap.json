@@ -811,7 +811,7 @@
           "id": "int-sarif",
           "title": "Findings in pull requests",
           "summary": "Write SARIF, so a manifest that breaks isolation is flagged in code review before it reaches the cluster.",
-          "status": "active",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "GitHub code scanning shows a finding on the right line of a bad manifest."

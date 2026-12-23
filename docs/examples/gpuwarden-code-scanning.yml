@@ -1,8 +1,8 @@
 # Copy to .github/workflows/ in the repository that holds your manifests.
 #
-# Before you use it, replace the 40 zeros with the full commit id of the
-# GPUWarden version you reviewed, and set "directory". A full commit id cannot
-# be moved; a branch or tag can.
+# Before you use it, set "directory" and review the GPUWarden commit named below,
+# or put the full id of a later one there. A full commit id cannot be moved; a
+# branch or tag can.
 #
 # "directory" should hold manifests only. Any .yaml, .yml or .json file in it
 # that cannot be read (a tsconfig.json with comments, a JSON patch, an
@@ -34,7 +34,7 @@ jobs:
       # Fails when there are findings at or above fail-on, or when something
       # could not be checked.
       - id: scan
-        uses: gustcol/gpuwarden@0000000000000000000000000000000000000000
+        uses: gustcol/gpuwarden@ae0ae92f9f80ca45e6b2acf57f8fcf3815c83fb4
         with:
           directory: deploy
           fail-on: high
