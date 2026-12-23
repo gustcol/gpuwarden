@@ -63,6 +63,8 @@ func nodeCheck(args []string) (code int) {
 	ending := fs.String("ending-job", "", "ID of the job whose Epilog is running, so it no longer counts as running")
 	skip := fs.String("skip", "", "comma list of checks not to run: "+strings.Join(nodecheck.IDs(), ", "))
 	details := fs.Bool("details", false, "add process IDs, user IDs and file names (json format)")
+	expect := fs.Bool("expect-confidential", false, "this node should have a confidential computing setup, so a missing part is CRITICAL")
+	confCompute := fs.String("conf-compute-file", "", "file with saved output of nvidia-smi conf-compute -q and -d, at most 24 hours old")
 
 	usageError := func(msg string) int {
 		fmt.Fprintln(os.Stderr, "error:", msg)
@@ -71,7 +73,7 @@ func nodeCheck(args []string) (code int) {
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Println("Usage: gpuwarden node-check [options]\n\nChecks tenant isolation on this node. Reads local files only and changes nothing.\n\nA slurmd or slurmstepd in a container is not taken as this node's. Where Slurm\nitself runs in containers, gpu-fencing and the leftover checks show as not\napplicable, or as UNKNOWN where the node has job cgroups and no slurmd.\n\nExit codes: 0 OK, 1 WARNING, 2 CRITICAL, 3 UNKNOWN (npd and nhc: see docs/GUIDE.md).\n\nOptions:")
+			fmt.Println("Usage: gpuwarden node-check [options]\n\nChecks tenant isolation on this node. Reads local files only and changes nothing.\nThe cc checks show what the node reports about confidential computing. Root on\nthe node can fake it, so it is no proof.\n\nA slurmd or slurmstepd in a container is not taken as this node's. Where Slurm\nitself runs in containers, gpu-fencing and the leftover checks show as not\napplicable, or as UNKNOWN where the node has job cgroups and no slurmd.\n\nExit codes: 0 OK, 1 WARNING, 2 CRITICAL, 3 UNKNOWN (npd and nhc: see docs/GUIDE.md).\n\nOptions:")
 			fs.SetOutput(os.Stdout)
 			fs.PrintDefaults()
 			return 0
@@ -100,7 +102,8 @@ func nodeCheck(args []string) (code int) {
 		return usageError("--min-uid must be a user ID above 0")
 	}
 	opt := nodecheck.Options{Root: *root, Timeout: *timeout, SlurmConfDir: *confDir,
-		MinUID: uint32(*minUID), EndingJob: *ending, Details: *details}
+		MinUID: uint32(*minUID), EndingJob: *ending, Details: *details,
+		ExpectConfidential: *expect, ConfComputeFile: *confCompute}
 	if strings.Trim(*ending, "0123456789") != "" {
 		return usageError("--ending-job must be a job ID")
 	}

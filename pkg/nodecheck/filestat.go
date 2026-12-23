@@ -14,6 +14,7 @@ type fileStat struct {
 	mode  uint32 // type and permission bits, as in stat(2)
 	major uint32 // device major, for character devices
 	uid   uint32
+	gid   uint32
 	node  fileID // where the file itself is, as a mapping names it
 }
 
@@ -38,7 +39,7 @@ func fromInfo(info fs.FileInfo, err error) (fileStat, error) {
 	}
 	rdev, _ := devNumbers(uint64(st.Rdev))
 	major, minor := devNumbers(uint64(st.Dev))
-	return fileStat{mode: uint32(st.Mode), uid: st.Uid, major: rdev,
+	return fileStat{mode: uint32(st.Mode), uid: st.Uid, gid: st.Gid, major: rdev,
 		node: fileID{major, minor, uint64(st.Ino)}}, nil
 }
 

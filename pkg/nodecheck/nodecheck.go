@@ -61,11 +61,20 @@ type Options struct {
 	EndingJob    string        // job whose Epilog is running, so it no longer counts
 	Skip         []string      // check IDs not to run
 	Details      bool
+	// ExpectConfidential makes a missing part of a confidential computing
+	// setup critical.
+	ExpectConfidential bool
+	// ConfComputeFile holds saved output of nvidia-smi conf-compute. It is a
+	// path as given, not below Root.
+	ConfComputeFile string
 
 	// statFD follows the link of an open file and statEntry does not follow
 	// one. Tests replace them, to stall or to give files to other users.
 	statFD    func(path string) (fileStat, error)
 	statEntry func(path string) (fileStat, error)
+	// statOpen is about a file that is already open, so it cannot be about
+	// another one than the content came from.
+	statOpen func(f *os.File) (fileStat, error)
 	// readLink reads where an open file points, in the second look at a
 	// process.
 	readLink func(path string) (string, error)
@@ -81,6 +90,8 @@ type check struct {
 var checkIDs = []string{
 	"gpu-fencing", "bmc-device", "dpu-device", "ib-management-device", "imex-channel",
 	"driver-params", "monitoring-ports", "leftover-processes", "leftover-gpu", "leftover-shm",
+	"cc-cpu-host", "cc-cpu-guest", "cc-host-memory", "cc-iommu-mode", "cc-kata-config",
+	"cc-gpu-binding", "cc-gpu-state", "cc-swap", "cc-disk",
 }
 
 // IDs lists the checks in the order they are reported.
@@ -101,6 +112,15 @@ func Run(opt Options) Report {
 		"leftover-processes":   h.leftoverProcesses,
 		"leftover-gpu":         h.leftoverGPU,
 		"leftover-shm":         h.leftoverShm,
+		"cc-cpu-host":          h.ccCPUHost,
+		"cc-cpu-guest":         h.ccCPUGuest,
+		"cc-host-memory":       h.ccHostMemory,
+		"cc-iommu-mode":        h.ccIOMMUMode,
+		"cc-kata-config":       h.ccKataConfig,
+		"cc-gpu-binding":       h.ccGPUBinding,
+		"cc-gpu-state":         h.ccGPUState,
+		"cc-swap":              h.ccSwap,
+		"cc-disk":              h.ccDisk,
 	}
 	checks := make([]check, 0, len(checkIDs))
 	for _, id := range checkIDs {
@@ -128,9 +148,14 @@ func newHost(opt Options) *host {
 	if opt.statEntry == nil {
 		opt.statEntry = func(path string) (fileStat, error) { return statNoSync(path, false) }
 	}
+	if opt.statOpen == nil {
+		opt.statOpen = func(f *os.File) (fileStat, error) { return fromInfo(f.Stat()) }
+	}
 	h := &host{opt: opt, stopBy: time.Now().Add(opt.Timeout - opt.Timeout/10)}
 	h.procs = sync.OnceValues(h.readProcs)
 	h.node = sync.OnceValues(func() (slurmNode, error) { return h.readNode(h.procs) })
+	h.cc = sync.OnceValue(h.readCC)
+	h.kata = sync.OnceValue(h.readKata)
 	return h
 }
 

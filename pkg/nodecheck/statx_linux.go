@@ -57,6 +57,6 @@ func statNoSync(path string, follow bool) (fileStat, error) {
 	case errno != 0:
 		return fileStat{}, errno
 	}
-	return fileStat{mode: uint32(b.mode), major: b.rdevMajor, uid: b.uid,
+	return fileStat{mode: uint32(b.mode), major: b.rdevMajor, uid: b.uid, gid: b.gid,
 		node: fileID{b.devMajor, b.devMinor, b.ino}}, nil
 }

@@ -22,7 +22,10 @@ const (
 // resolve turns a path below the root into a real path. It follows symlinks
 // itself, so a link with an absolute target or with ".." stays inside the
 // root.
-func (h *host) resolve(rel string) (string, error) {
+func (h *host) resolve(rel string) (string, error) { return h.follow(rel, nil) }
+
+// follow is resolve with a look at every folder, link and file on the way.
+func (h *host) follow(rel string, visit func(full string, info fs.FileInfo) error) (string, error) {
 	todo := strings.Split(rel, "/")
 	done := ""
 	links := 0
@@ -43,6 +46,11 @@ func (h *host) resolve(rel string) (string, error) {
 		info, err := os.Lstat(full)
 		if err != nil {
 			return "", err
+		}
+		if visit != nil {
+			if err := visit(full, info); err != nil {
+				return "", err
+			}
 		}
 		if info.Mode()&fs.ModeSymlink == 0 {
 			done = next
@@ -105,11 +113,16 @@ func readFile(full string) ([]byte, fs.FileInfo, error) {
 		return nil, nil, err
 	}
 	defer f.Close()
+	data, err := readLimited(f)
+	return data, info, err
+}
+
+func readLimited(f io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
 	if err == nil && len(data) > maxFileSize {
 		err = errors.New("file too large")
 	}
-	return data, info, err
+	return data, err
 }
 
 var errTooMany = errors.New("too many entries")

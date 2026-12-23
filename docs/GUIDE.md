@@ -1139,8 +1139,9 @@ sudo gpuwarden node-check
 # GPUWARDEN CRITICAL - bmc-device: /dev/ipmi0 (mode 0666) is open to every user: any tenant can talk to the BMC
 ```
 
-It reads local files under `/proc`, `/sys`, `/dev` and the Slurm configuration
-folder. It opens no network connection, runs no command and reads no process
+It reads local files under `/proc`, `/sys`, `/dev`, the Slurm and Kata
+configuration folders, and a saved file you name with `--conf-compute-file`. It
+opens no network connection, runs no command and reads no process
 environment. It never drains, kills, resets or deletes anything. Run it as
 root, because another user's open files can't be read otherwise.
 
@@ -1215,6 +1216,110 @@ Some things are left out on purpose because a healthy node has them: GPU and
 `uverbs` device files with mode 0666 (NVIDIA's and RDMA's defaults, fencing is
 done with device cgroups) and ports bound to loopback.
 
+### Confidential computing checks
+
+The `cc-` checks look at the setup for AMD SEV-SNP, Intel TDX and the NVIDIA GPU
+confidential computing mode.
+
+**They are no proof.** Every one of them shows what the node reports about
+itself, or what its files say. Root on the node can fake all of it, and a tenant
+who doesn't trust the operator learns nothing from an OK. Only a report signed
+by the hardware, checked against the vendor's certificates with a fresh nonce,
+could show more, and `node-check` doesn't do that. An OK doesn't mean that any
+memory, disk or link is protected.
+
+On a node that reports no SEV-SNP or TDX, all of them are `not_applicable` and
+the node's state and exit code stay as they were. A node **claims** more than
+that when a Kata configuration in use has `confidential_guest = true`. Then:
+
+- `cc-cpu-host` gives a WARNING on a host with SEV or SEV-ES but no SEV-SNP.
+  Without a claim it is `not_applicable`, and its message still says what the
+  node reports: KVM turns SEV and SEV-ES on by itself on many AMD servers.
+- `cc-iommu-mode` looks at the IOMMU settings of an AMD host that could run SEV
+  guests, even with SEV-SNP off, since they can be the reason.
+
+`cc-gpu-state` judges a file whenever you give it one.
+
+"In use" leaves out what the release only ships: a `configuration-*.toml` file
+in one of the two `share/defaults/kata-containers` folders, or in its
+`runtime-rs` folder. `configuration.toml`, links into `runtimes/`, and files
+under `runtimes/`, `custom-runtimes/` or `/etc` are in use. If you point
+containerd at a shipped file by its own name, node-check does not count it, and
+with `--expect-confidential` that is CRITICAL.
+
+A Kata file that can't be read or trusted is UNKNOWN on a node with SEV-SNP or
+TDX, or when expected. Elsewhere it claims nothing, and the message of the
+`not_applicable` result names it.
+
+kata-deploy's TEE profile (`try-kata-tee.values.yaml`) sets up the SNP and TDX
+runtimes on every node it selects, so plain nodes in that cluster get the
+claim warnings. It also installs `coco-dev`, which needs no TEE, so
+`cc-kata-config` always warns on the confidential nodes.
+
+With `--expect-confidential` you say that the node should have such a setup,
+either as a host or as a guest. A missing part is then CRITICAL.
+
+| Check | Reads | Reports |
+|---|---|---|
+| `cc-cpu-host` | `kvm_amd` and `kvm_intel` module parameters | OK with SEV-SNP or TDX on. With only SEV or SEV-ES, WARNING when claimed and CRITICAL when expected. CRITICAL when expected and all are off |
+| `cc-cpu-guest` | `/proc/cpuinfo`, `/sys/devices/system/cpu/sev`, `/dev/sev-guest`, `/dev/tdx_guest` | OK in an SEV-SNP or TDX guest. CRITICAL when expected and a virtual machine is neither |
+| `cc-host-memory` | the `sme` and `tme` CPU flags, `mem_encrypt=` on the command line | Whether the `sme` or `tme` CPU flag is reported, which is not proof that it is in use. WARNING when `mem_encrypt=on` gave no SME, or an expected AMD node has none. Never CRITICAL: it only helps against somebody who takes the memory modules out |
+| `cc-iommu-mode` | `/proc/cmdline` on AMD hosts | With SEV-SNP on, claimed or expected: WARNING when the IOMMU is off, or with SEV-SNP off and in passthrough or set to `amd_iommu=pgtbl_v2` (kernels from 6.11 do not start SEV-SNP with either on some CPUs) |
+| `cc-kata-config` | `/etc/kata-containers`, `/opt/kata/share/defaults/kata-containers` and `/usr/share/defaults/kata-containers`, with their `config.d` drop-ins | For files in use with `confidential_guest = true`: CRITICAL for `enable_debug`, `debug_console_enabled`, `agent.debug_console` in `kernel_params`, a `guest_hook_path`, or a `shared_fs` other than `none`. WARNING when `enable_annotations` lets a pod choose the kernel, image, initrd, firmware or hooks, or when a `coco-dev` configuration is set up next to them. CRITICAL when expected and Kata files are there but none in use has `confidential_guest = true` |
+| `cc-gpu-binding` | `/sys/bus/pci/devices` on a host with such Kata files | WARNING when some NVIDIA GPUs are bound to `vfio-pci` and others to a host driver |
+| `cc-gpu-state` | the file given with `--conf-compute-file` | CRITICAL with DevTools mode on. WARNING with the CC state off (CRITICAL when expected) or not ready, with Protected PCIe mode judged on ready and DevTools. UNKNOWN for an expected guest with an NVIDIA GPU on the PCI bus and no `/dev/nvidia` device. OK with it on, ready and DevTools off |
+| `cc-swap` | `/proc/swaps`, `/sys/class/block` | WARNING for swap on a device that is not a dm-crypt mapping. zram stays in memory unless its `backing_dev` names such a device. Swap on a file or on a LUKS2 OPAL mapping is UNKNOWN |
+| `cc-disk` | `/proc/1/mountinfo`, `/sys/class/block`, and on Slurm `TmpFS` and `BasePath` | Whether `/`, the kubelet and container runtime folders and the job scratch folders are on dm-crypt mappings. A plain disk is only a WARNING when expected. UNKNOWN when `slurm.conf` or a scratch folder can't be told, as with `Include` lines |
+
+`node-check` runs no commands, so the GPU mode comes from a file that you save
+in the guest, where `nvidia-smi` sees it:
+
+```bash
+(umask 022; { nvidia-smi conf-compute -q; nvidia-smi conf-compute -d; } > /run/gpuwarden-conf-compute.txt)
+sudo gpuwarden node-check --expect-confidential --conf-compute-file /run/gpuwarden-conf-compute.txt
+```
+
+Kata files are only read when root alone can change them: the file, its
+`config.d` folder, every folder and link on the way belongs to root, and none
+is writable by everybody or by a group other than root's. Anything else is
+UNKNOWN. The saved `nvidia-smi` file may also belong to a system account or to
+the user running the check, with the same rule on who may write it.
+That holds for the folders and links on the way to it as well, so save it where
+only you and root can write.
+
+Kata Containers reads every file in `config.d`, whatever its name. Outside
+those folders node-check reads only `.toml` files, so a configuration that the
+runtime is pointed at under another name is not judged.
+
+Protected PCIe mode reports `CC State: OFF`. It is judged as a mode of its own,
+on the ready state and DevTools. NVIDIA's example of it shows
+the GPUs as `Not Ready`; that the line reads `Ready` once the mode is set up is
+not confirmed.
+
+One more limit: a mount made later over a parent folder hides the mounts below
+it, and node-check does not see that.
+
+The second command matters: `-q` doesn't show the DevTools mode, and without it
+the result is never OK. The file has to be at most 24 hours old and written
+since the node last started, which needs `btime` in `/proc/stat`. An older one can still raise a WARNING or CRITICAL
+but is never OK. It also has to belong to root, a system account or the user who
+runs the check, and must not be writable by everybody. The path is used as given,
+not below `--root`.
+
+What these checks can't see:
+
+- Firmware and microcode versions, and whether any of it works. Nothing is
+  attested.
+- An SEV or SEV-ES guest without SEV-SNP, or a guest behind a paravisor that
+  has no `/dev/sev-guest`, is not recognized as a guest.
+- Kata files that containerd or CRI-O point to outside the three folders, and
+  what pod annotations change.
+- A GPU without the CC mode: we haven't confirmed what `nvidia-smi` prints
+  there, so such output is UNKNOWN.
+- Where a dm-crypt mapping keeps its key, or which cipher it uses. Self-encrypting
+  drives and encryption below a network or storage service don't show. Disks
+  below network filesystems, overlay, ZFS and Btrfs are not judged.
+
 ### States and exit codes
 
 | State | Meaning | Exit code |
@@ -1250,12 +1355,14 @@ the node.
 `--format json` gives one object with `state` and a `checks` list of `id`,
 `state` and `message`. The one line formats are cut at 480 bytes (80 for
 `npd`, its default message limit). Counts are shown, not who: `--details` adds
-process IDs, user IDs and shared memory file names to the JSON. User names and
+process IDs, user IDs, shared memory file names and every `cc-kata-config`
+finding to the JSON. User names and
 command lines are never printed.
 
 Other options: `--root` for a container that has the node's `/` somewhere else,
 `--slurm-conf-dir` (relative to the root), `--skip` to turn checks off,
-`--ending-job` for the Epilog, and `--timeout` (default 2s).
+`--ending-job` for the Epilog, `--expect-confidential`, `--conf-compute-file`
+and `--timeout` (default 2s).
 
 ### Limits
 
@@ -1263,6 +1370,9 @@ Other options: `--root` for a container that has the node's `/` somewhere else,
   host without Slurm or a GPU, and as a normal user on one with an NVIDIA GPU.
   The leftover checks had nothing to do there. It has not run on a live Slurm
   cluster or inside NHC, NPD or GCM.
+- The `cc-` checks were tested on made up trees and run on two Linux servers
+  without SEV-SNP or TDX in use. They have not run on a host with SEV-SNP or TDX,
+  in a confidential guest or with a GPU in CC mode.
 - `gpu-fencing` reads the configuration. It does not prove the kernel filter is
   attached, and it does not read included files or `gres.conf`.
 - Finding jobs needs `slurmstepd` in the job cgroups: cgroup v2 with
