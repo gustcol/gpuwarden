@@ -16,7 +16,7 @@ import (
 )
 
 const verifyUsage = `Usage:
-  gpuwarden verify [b1|b2|b3|b4|b5 ...] [options]   run isolation probes (default: all)
+  gpuwarden verify [b1|b2|b3|b4|b5|b6 ...] [options]   run isolation probes (default: all)
   gpuwarden verify b1 --docker [--cap-mib N]     B1 on this host with docker, no cluster
 
 Each probe runs a positive control (a deliberately broken setup that must leak) and
@@ -30,7 +30,8 @@ Options:
   --context <name>   kubeconfig context to use. Required unless --yes is given
   --yes              create pods on the cluster your kubeconfig points at now, without --context
   --keep             do not delete the pods (or the node markers) afterwards
-  --timeout <dur>    wait per pod (default 3m; B1 waits five times longer)
+  --timeout <dur>    wait per pod (default 3m; B1 waits five times longer, and
+                     B6 longer with many exporter pods, up to 30m)
   --json <file>      also write the report as JSON (schema in docs/verify-schema.md)
   --image-base, --image-net, --image-cuda <image>   override the pinned images
   --gpu-resource <r> GPU resource to request and to find GPU nodes (default nvidia.com/gpu; for
@@ -40,6 +41,8 @@ Options:
                      DRA) apply. Tolerations come from the node's taints plus --toleration
   --toleration <t>   key[=value]:effect, repeatable, with --schedule
   --runtime-class <c>  B5: RuntimeClass for the third variant (default nvidia; "" skips it)
+  --metrics-target <host:port>  B6: the GPU metrics exporter to fetch (default: ready
+                     dcgm-exporter pods, found by their usual labels in any namespace)
   --reader-tries <n> B1: reruns of the reader when it lands on another GPU than the writer (default 3)
   --docker           B1 only: use the local docker and GPU instead of a cluster
   --cap-mib <n>      B1: GPU memory the probe may touch. Cluster default 8192, 0 is the whole GPU.
@@ -65,7 +68,7 @@ func verifyCmd(args []string) int {
 	jsonPath := fs.String("json", "", "write the JSON report to this file")
 	img := verify.DefaultImages()
 	fs.StringVar(&img.Base, "image-base", img.Base, "image for B2 and B3")
-	fs.StringVar(&img.Net, "image-net", img.Net, "image for B4")
+	fs.StringVar(&img.Net, "image-net", img.Net, "image for B4 and B6")
 	fs.StringVar(&img.CUDA, "image-cuda", img.CUDA, "image for B1")
 	docker := fs.Bool("docker", false, "B1 on this host with docker")
 	unconfined := fs.Bool("apparmor-unconfined", false, "with --docker: run without the AppArmor profile")
@@ -77,6 +80,7 @@ func verifyCmd(args []string) int {
 	runtimeClass := fs.String("runtime-class", verify.DefaultRuntimeClass, "B5: RuntimeClass for the third variant, empty to skip")
 	readerTries := fs.Int("reader-tries", verify.DefaultReaderTries, "B1: reader attempts when it lands on another GPU")
 	gpu := fs.String("gpu", "0", "GPU index or UUID with --docker")
+	metricsTarget := fs.String("metrics-target", "", "B6: exporter to fetch, as host:port")
 
 	// Probe names and flags may be mixed: parse, take one name, parse again.
 	var names []string
@@ -94,13 +98,19 @@ func verifyCmd(args []string) int {
 	for _, n := range names {
 		p, ok := verify.Lookup(n)
 		if !ok {
-			fmt.Fprintf(os.Stderr, "error: unknown probe %q (b1, b2, b3, b4, b5)\n", n)
+			fmt.Fprintf(os.Stderr, "error: unknown probe %q (b1, b2, b3, b4, b5, b6)\n", n)
 			return verify.ExitUsage
 		}
 		probes = append(probes, p)
 	}
 	if len(probes) == 0 {
 		probes = verify.All()
+	}
+	if *metricsTarget != "" {
+		if err := verify.CheckMetricsTarget(*metricsTarget); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return verify.ExitUsage
+		}
 	}
 	if *docker && (len(probes) != 1 || probes[0].ID != "B1") {
 		fmt.Fprintln(os.Stderr, asProg("error: --docker works with b1 only: gpuwarden verify b1 --docker"))
@@ -152,10 +162,14 @@ func verifyCmd(args []string) int {
 		}
 		cluster := verify.NewCluster(resolved)
 		cluster.Kubeconfig, cluster.Context = *kubeconfig, *kctx
+		fixed := false
+		fs.Visit(func(f *flag.Flag) { fixed = fixed || f.Name == "timeout" })
 		env, err := verify.NewEnv(ctx, cluster, verify.Options{
-			Node: *node, Keep: *keep, Timeout: *timeout, Images: img, Log: os.Stderr,
+			FixedTimeout: fixed,
+			Node:         *node, Keep: *keep, Timeout: *timeout, Images: img, Log: os.Stderr,
 			GPUResource: *gpuRes, CapMiB: *capMiB, ReaderTries: *readerTries,
 			Schedule: *schedule, Tolerations: tols.list, RuntimeClass: *runtimeClass,
+			MetricsTarget: *metricsTarget,
 		})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)

@@ -23,11 +23,22 @@ the text of the GitHub release. The version rules are in
   health check, with GCM's arguments, logs, sinks and exit codes. It was run
   inside GCM in a container with made-up node data, not on a GPU node or under
   Slurm.
+- GPW-067 reports a GPU metrics exporter (dcgm-exporter, AMD
+  device-metrics-exporter or Intel XPU Manager) whose metrics name the pods
+  that use each GPU, with no authentication and no NetworkPolicy that keeps
+  other namespaces away. A default NVIDIA GPU Operator install gets this
+  finding. It is judged in platform namespaces too.
+- `gpuwarden verify b6` fetches the exporter's `/metrics` from a tenant pod
+  and says whether it got them. It keeps no names from them. `gpuwarden
+  verify` without probe names now runs it too, and ends inconclusive when it
+  finds no exporter.
 
 ### Changed
 
 - The documented `sacct` command for `correlate` now has `-D`, so that the
   earlier runs of a requeued job are listed.
+- A live scan lists Services. Apply `deploy/scanner-rbac.yaml` again: with the
+  old role the scan says it is incomplete and exits 3.
 
 ### Fixed
 

@@ -13,6 +13,7 @@ import (
 	"io"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // SchemaVersion is the version of the JSON output, see docs/verify-schema.md.
@@ -197,16 +198,29 @@ func WriteText(w io.Writer, r Report) {
 			i = string(p.Isolated.Outcome)
 		}
 		fmt.Fprintf(w, "%-3s %-14s %-13s broken=%s isolated=%s\n", p.ID, p.Name, p.Verdict, b, i)
-		fmt.Fprintf(w, "    %s\n", p.Reason)
+		fmt.Fprintf(w, "    %s\n", printable(p.Reason))
 		for _, m := range []struct {
 			label string
 			r     *ModeResult
 		}{{"broken", p.Broken}, {"isolated", p.Isolated}} {
 			if m.r != nil && m.r.Detail != "" {
-				fmt.Fprintf(w, "    %s: %s\n", m.label, strings.ReplaceAll(strings.TrimSpace(m.r.Detail), "\n", "\n      "))
+				fmt.Fprintf(w, "    %s: %s\n", m.label, printable(strings.TrimSpace(m.r.Detail)))
 			}
 		}
 	}
 	fmt.Fprintf(w, "\npass=%d leak=%d inconclusive=%d  exit=%d\n",
 		r.Summary.Pass, r.Summary.Leak, r.Summary.Inconclusive, r.ExitCode)
+}
+
+// printable makes text that came from a pod or the API server safe for a
+// terminal, as the scan reports do: control, format and line separator
+// characters become spaces. Line breaks stay, indented.
+func printable(s string) string {
+	s = strings.Map(func(c rune) rune {
+		if c != '\n' && (unicode.IsControl(c) || unicode.In(c, unicode.Cf, unicode.Zl, unicode.Zp)) {
+			return ' '
+		}
+		return c
+	}, s)
+	return strings.ReplaceAll(s, "\n", "\n      ")
 }

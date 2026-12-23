@@ -23,7 +23,8 @@ failed, and it is reported as LEAK.
 Exit codes: `0` every probe passes, `1` at least one leak in isolated mode,
 `2` usage error or the cluster could not be reached, `4` at least one probe is
 inconclusive. When both a leak and an inconclusive probe occur, the exit code
-is 1.
+is 1. B6 is inconclusive on a cluster where it finds no exporter, so a run of
+all probes then exits 4.
 
 LAB ONLY. The broken modes run privileged pods with host paths. Use this only
 on a cluster you operate or may test. B2, B3 and B4 passed on k3s and on OKD
@@ -40,7 +41,8 @@ bin/gpuwarden verify b3 --context lab --node <worker>
 bin/gpuwarden verify b4 --context lab
 bin/gpuwarden verify b1 --context lab               # needs a node with nvidia.com/gpu
 bin/gpuwarden verify b5 --context lab               # same, GPU not requested by the tenant pods
-bin/gpuwarden verify --context lab                  # all five
+bin/gpuwarden verify b6 --context lab               # GPU metrics exporter, no GPU needed
+bin/gpuwarden verify --context lab                  # all six
 bin/gpuwarden verify b2 b3 --context lab --json verify.json    # JSON, see verify-schema.md
 ```
 
@@ -55,7 +57,7 @@ Scripts must pass `--context` or `--yes`.
 Flags: `--cli oc|kubectl` (default: the first that reaches the cluster, `oc`
 first; nothing depends on one of them), `--node` (pin every pod to that node),
 `--keep` (skip cleanup), `--timeout` (wait per pod, default 3m, B1 five times
-that), `--image-base`, `--image-net`, `--image-cuda`. GPU and scheduling flags are
+that; B6 longer with many exporter pods, up to 30m), `--image-base`, `--image-net`, `--image-cuda`. GPU and scheduling flags are
 described in [GPU flags](#gpu-flags-b1-and-b5) and [Scheduling](#scheduling-nodename-or-scheduler).
 
 Without `--node`, B2 and B3 let the scheduler place the writer and then pin the
@@ -73,6 +75,9 @@ lab platform.
 - Pods are named `sv-<probe>-<role>-<run id>` and carry
   `app.kubernetes.io/managed-by=gpuwarden-verify`,
   `gpuwarden.brainiacs/verify-run=<run id>` and `gpuwarden.brainiacs/probe`.
+- B6 also reads outside the three namespaces: it lists pods in all namespaces
+  with the labels of dcgm-exporter, to find the exporter. It writes nothing
+  there. With `--metrics-target` it lists nothing.
 - Cleanup deletes pods with the selector `managed-by=gpuwarden-verify,verify-run=<id>`
   and nothing else. It also never deletes the namespaces. Pods left by an
   earlier run that crashed are not touched: remove them with
@@ -275,6 +280,127 @@ What it proves: on this node, with these three pod shapes, an unrequested pod
 has no GPU. It does not cover other ways to get a GPU (DRA claims, a
 privileged pod, `hostPath` on `/dev`, a different RuntimeClass); the scanner
 flags those configurations.
+
+## B6, GPU metrics
+
+Question: can a tenant pod fetch `/metrics` from the GPU metrics exporter?
+The metrics name the namespace and pod that use each GPU. The scanner reports
+the same thing from the configuration as GPW-067.
+
+- Broken (control): a stub exporter (busybox httpd) and a client, both in
+  `gpuwarden-e4`. The client must get the metrics and see the made-up
+  namespace label of the stub.
+- Isolated: a client in `tenant-b` fetches `http://<pod IP>:<port>/metrics`
+  from the ready dcgm-exporter pods (labels `app=nvidia-dcgm-exporter` or
+  `app.kubernetes.io/name=dcgm-exporter`). On each address of a pod it tries
+  the port the exporter is set to listen on (`--address` or
+  `DCGM_EXPORTER_LISTEN`, 9400 when that is not known), then every declared TCP
+  port of every container, native sidecars included. Addresses are taken from
+  the namespaces in turn, at most 2000. For another exporter, or a Service or
+  node address, pass `--metrics-target host:port`.
+
+The client first tests the TCP connect with `nc`, 16 addresses at a time, then
+sends one request to each open one and keeps its sending side open until the
+answer starts: a Go server cancels a
+request whose sender closed, and dcgm-exporter 4.8.4 to 4.10.0 then answer
+with nothing. No redirect is followed. A connection that opens proves the port
+is reachable, whatever comes back. A port counts as dropped only when two
+connects time out, and that only means blocked when something shows that the
+exporter serves there. The probe takes the pod's `readinessProbe` (`httpGet`
+or `tcpSocket`) for that: the kubelet reaches the port and the pod is Ready.
+The exporter's container is the one whose image name ends in `dcgm-exporter`;
+in a pod with no such image no port counts as shown.
+
+| Isolated result | Meaning |
+| --- | --- |
+| FOUND (LEAK) | the pod got GPU metrics (`DCGM_FI_`, `gpu_` or `xpum_` names). The detail says whether pod labels of other namespaces were in them at that moment |
+| NOT_FOUND (PASS) | every condition below holds |
+| ERROR (INCONCLUSIVE) | anything else |
+
+PASS needs all of this. What is not known to hold counts as not holding.
+
+- The pods were found by their labels. A target you typed can never pass.
+- Every labeled pod that is not finished was ready, not being deleted, and
+  tested.
+- In each, a container has the exporter's image name, and the port it listens
+  on is certain. It is not when the command is a wrapper such as a shell, or
+  the address comes from a reference, `envFrom`, a config file or a systemd
+  socket.
+- Every other running container declares a TCP port. No container declares a
+  `hostPort` on a pod outside the host network, and there is no ephemeral
+  container.
+- Every address was tried.
+- Every one either timed out twice on a port the kubelet probes, or asked for a
+  password (401) in a pod where the exporter was identified.
+- After a timeout, the same client also reached a stub in `gpuwarden-e4`.
+- The pods, their addresses and their deletion marks were the same when the
+  list was read again.
+
+The detail names the pods that were tested. A PASS is about the pod network
+only: node ports and load balancers are not looked up. It also says nothing
+about a second port that a pod listens on without declaring it. Only the
+declared ports and the port the exporter is set to serve on are tried.
+
+**How long it takes.** In the probe image at its 100m CPU limit, a blocked
+address cost about half a second and an open one that answers at once about a
+quarter. An address that answers slowly or not at all can take 9 seconds.
+Without `--timeout` the probe waits up to the time the worst case needs, at
+least 3 minutes and at most 30, and says so when it starts. It ends as soon as
+it is done, or at the first address that shows other namespaces. With
+`--timeout` it keeps to your value. When the time runs out before every address
+was tried, the result is "could not tell", with the number tried and left and
+the `--timeout` that covers all. A leak found by then stands.
+
+**What B6 cannot call blocked.** These installs normally end in "could not
+tell" when the exporter is blocked:
+
+- **dcgm-exporter chart 4.9.0.** It sets `DCGM_EXPORTER_CONFIG_FILE`, so the
+  listen port is not certain. Set `DCGM_EXPORTER_LISTEN=:9400` on the exporter
+  container to settle it. The chart refuses that variable in `extraEnv` while
+  it writes the config file, so patch the DaemonSet, for example with
+  `kubectl set env`.
+- **dcgm-exporter chart 4.10.0, default setup included.** It sets the config
+  file too, and its readiness probe is on a health port, 9401. Setting the
+  variable settles the port, but still nothing shows that 9400 is live. It can
+  then pass only if the exporter asks for a password on 9400 and the network
+  drops 9401, which answers 404 to `/metrics` when it is reachable.
+- **The upstream plain YAML** has no readiness probe, so nothing shows that
+  9400 is live.
+
+The same goes for any pod that declares more ports than the one the kubelet
+probes. A network plugin that rejects a connection instead of dropping it gives
+a refused connection, which looks the same as nothing listening.
+
+The client reads the answer as a stream and keeps none of it. Only the address,
+a three digit status and the yes or no about other namespaces reach the logs,
+the output and the JSON. No name of another tenant does.
+
+Without an exporter pod with those labels B6 has nothing to test. It is
+inconclusive, and `gpuwarden verify` then exits 4.
+
+**Egress in the lab.** `lab/e2-tenants.yaml` denies `tenant-b` all egress, so
+there B6 says it could not tell: the pod cannot send anything, which shows
+nothing about the exporter. To test the exporter's own protection, allow
+egress from `tenant-b` for the run, and remove the policy afterwards:
+
+```
+kubectl --context lab -n tenant-b create -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: b6-egress, namespace: tenant-b}
+spec: {podSelector: {}, policyTypes: [Egress], egress: [{}]}
+YAML
+```
+
+A tenant that may write NetworkPolicies, or has none, can send from its own
+namespace, so egress rules in a tenant namespace do not protect the exporter.
+
+Limits: B6 tests one tenant namespace and the pod network only, not node
+ports or load balancers unless you name one with `--metrics-target`. A pod
+that listens on a port it does not declare, beside one it does, is not seen.
+The script is tested with GNU and BusyBox tools against stub servers. The
+probe ran on OKD 4.20 with OVN-Kubernetes against a stub exporter, not against
+a GPU exporter.
 
 ## GPU flags (B1 and B5)
 

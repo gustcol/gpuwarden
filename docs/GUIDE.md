@@ -28,7 +28,8 @@ rule details and known limits.
   NVIDIA UFM, see [below](#infiniband-through-nvidia-ufm). They have not run
   against a real UFM.
 - `gpuwarden verify` runs active probes for GPU memory (B1), shared memory
-  (B2), scratch (B3), network (B4) and GPU access without a request (B5). Each has a positive control that must
+  (B2), scratch (B3), network (B4), GPU access without a request (B5) and the
+  GPU metrics exporter (B6). Each has a positive control that must
   leak and an isolated run that must not; a probe whose control fails is
   inconclusive, never a pass. Lab only, see [docs/VERIFY.md](VERIFY.md).
 - `gpuwarden agent` is a read-only node agent (DaemonSet manifests in
@@ -216,7 +217,9 @@ kinds (GPW-059 to GPW-061 read NetworkAttachmentDefinitions and
 MultiNetworkPolicies), and with the old role a scan of a cluster that has them
 skips those rules and exits 3. GPW-066 reads the admin network policies of
 `policy.networking.k8s.io`. Without that permission, on a cluster that serves
-them, it runs, says it is incomplete and the scan exits 3.
+them, it runs, says it is incomplete and the scan exits 3. GPW-067 reads
+Services. With the old role the scan exits 3, and applying the current
+`deploy/scanner-rbac.yaml` again fixes it.
 
 ### SARIF for code scanning
 
@@ -907,6 +910,72 @@ each project documents it:
   resources that create these servers. It does not send a request to the
   server.
 
+### GPU metrics exporters (GPW-067)
+
+dcgm-exporter, AMD's device-metrics-exporter and Intel XPU Manager label their
+GPU metrics with the namespace, pod and container that use each GPU. A tenant
+pod that reaches the port can read the names of other tenants' workloads and
+how busy they are. No data of theirs leaks this way, so the rule is medium.
+The finding covers the whole cluster, whichever namespace the exporter is in,
+and platform namespaces are judged too.
+
+A default NVIDIA GPU Operator install gets this finding: it runs dcgm-exporter
+on port 9400 with the Kubernetes mapping on, sets no web config and creates no
+NetworkPolicy. The fix is a NetworkPolicy in the operator's namespace. Put the
+name of your own monitoring namespace in it, or Prometheus loses the metrics:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: dcgm-exporter-scrape, namespace: gpu-operator}
+spec:
+  podSelector: {matchLabels: {app: nvidia-dcgm-exporter}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+      ports: [{protocol: TCP, port: 9400}]
+```
+
+| Exporter | Recognized by | Listens on by default | Quiet when |
+| --- | --- | --- | --- |
+| dcgm-exporter | image whose name ends in `dcgm-exporter`, a variable that dcgm-exporter reads, such as `DCGM_EXPORTER_LISTEN`, or the command | every address, port 9400 | loopback `--address` or `DCGM_EXPORTER_LISTEN`, Kubernetes mapping off, no pod-resources mount |
+| AMD device-metrics-exporter | image whose name ends in `device-metrics-exporter` | every address, port 5000 | loopback `--bind`, `-enable-k8s-scl=false`, no pod-resources mount |
+| Intel XPU Manager 1.x | image whose name ends in `xpumanager`, or `xpum_rest_main` | where gunicorn's `--bind` says | `XPUM_EXPORTER_POD` not 1 (no pod names), no `XPUM_EXPORTER_NO_AUTH=1` (it then asks for a password), loopback |
+
+All three are also quiet when a NetworkPolicy lets no other namespace reach
+the port, or when nothing serves. Another container of the pod that serves on a
+port other namespaces reach may pass the metrics on, so then the exporter is
+listed as not judged instead. Limits:
+
+- Authentication is a second layer, not the first. The GPU Operator has no
+  field to mount a web config file into dcgm-exporter.
+
+- A web config file of dcgm-exporter (`--web-config-file`,
+  `DCGM_EXPORTER_WEB_CONFIG_FILE` or `web_config_file` in its config file) may
+  hold only TLS settings, which keep nobody out. The file is usually a Secret,
+  which is not read. With a web config and no NetworkPolicy the exporter is
+  listed as not judged, not as safe.
+- The config file is read when it comes from a ConfigMap. Only version 2 of its
+  format is read.
+- With `hostNetwork` the finding stands whatever the policies say. A
+  `hostPort`, or a Service of type `NodePort`, `LoadBalancer` or with
+  `externalIPs`, is named in the finding. When NetworkPolicy closes the pod
+  but one of these opens the port, the exporter is listed as not judged:
+  whether NetworkPolicy limits that traffic depends on the network plugin.
+- A kube-rbac-proxy beside the exporter counts as authentication, unless it
+  sets `--ignore-paths`.
+- In a `--namespace` scan, exporters in other namespaces are listed as not
+  judged, because their NetworkPolicies and Services were not read. In saved
+  files the rule needs the `Namespace` object or a NetworkPolicy of the
+  namespace, as GPW-066 does.
+- Only workloads are judged. A ClusterPolicy, DeviceConfig or Helm values file
+  that was not rendered is not. The xpumd of XPU Manager 2.x is not judged: its
+  metrics name no pods. NetworkPolicies of Cilium, Calico and admin kinds are
+  treated as for GPW-066.
+- The rule sends no request. `gpuwarden verify` does, see
+  [docs/VERIFY.md](VERIFY.md).
+
 Things worth knowing about these rules:
 
 - Findings are judged on structure and on what the platform runs, never on
@@ -1048,7 +1117,9 @@ The JSON report has a versioned schema, see
 see [docs/verify-schema.md](verify-schema.md).
 
 `gpuwarden verify` exit codes: 0 all probes pass, 1 a leak in isolated mode,
-2 usage or cluster error, 4 inconclusive.
+2 usage or cluster error, 4 inconclusive. On a cluster with no dcgm-exporter
+pod to find, B6 is inconclusive, so a run of all probes ends with 4. Name the
+probes you want to leave it out.
 
 ## Confidential computing checks
 
@@ -2223,7 +2294,7 @@ and `--timeout` (default 2s).
    tagging, the JSON schema (M1), the HTML report, the Slurm collector and the
    admission webhook, GPU sharing and node rules (GPW-030 to GPW-041) are in.
 2. Verifier: probes for GPU memory, shared memory, scratch, network and GPU
-   access without a request, with a positive control for each (`gpuwarden verify`). B2 to B4 passed on k3s
+   access without a request, and the GPU metrics exporter, with a positive control for each (`gpuwarden verify`). B2 to B4 passed on k3s
    and OKD, and B1 passed on an RTX A6000 in Docker mode. Still open: B1
    inside a cluster, on a datacenter GPU and with MIG, and B5 on a GPU node.
 3. Telemetry agent and anomaly model. A first version exists (`gpuwarden agent`,

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -32,15 +33,19 @@ type fake struct {
 	podStatus  func(ns, pod string) string // "Phase/Ready"
 	logs       func(ns, pod string) string
 	applyErr   error
-	applied    []map[string]any
-	appliedNS  []string
-	deletedSel []string
+	podList    string // JSON of "get pods -A"
+	podListErr error
+	// podListLater, when set, answers once the client ran.
+	podListLater string
+	applied      []map[string]any
+	appliedNS    []string
+	deletedSel   []string
 }
 
 func newFake() *fake {
 	f := &fake{missingNS: map[string]bool{}}
 	f.podStatus = func(ns, pod string) string {
-		if strings.Contains(pod, "-server-") {
+		if strings.Contains(pod, "-server-") || strings.Contains(pod, "-stub-") {
 			return "Running/True"
 		}
 		return "Succeeded/False"
@@ -75,6 +80,15 @@ func (f *fake) run(_ context.Context, stdin []byte, name string, args ...string)
 		}
 	case args[0] == "get" && args[1] == "nodes":
 		return []byte(f.nodesJSON), nil, nil
+	case args[0] == "get" && args[1] == "pods":
+		if f.podListErr != nil {
+			return nil, []byte(f.podListErr.Error()), f.podListErr
+		}
+		// The label selectors find the same pods twice.
+		if f.podListLater != "" && slices.ContainsFunc(f.calls, func(c call) bool { return c.args[0] == "logs" && c.args[3] == TenantB }) {
+			return []byte(f.podListLater), nil, nil
+		}
+		return []byte(f.podList), nil, nil
 	case args[0] == "get" && args[1] == "pod":
 		pod := args[2]
 		switch {

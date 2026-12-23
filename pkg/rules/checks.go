@@ -86,6 +86,7 @@ var checks = map[string]checkFunc{
 	"inline-network-volume":  checkInlineNetworkVolume,
 	"inference-admin-switch": checkInferenceSwitch,
 	"inference-open-server":  checkOpenServer,
+	"gpu-metrics-open":       checkGPUMetrics,
 	"gpu-share-tenants":      checkSharedFractions,
 }
 

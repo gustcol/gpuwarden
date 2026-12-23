@@ -1483,6 +1483,28 @@
               }
             },
             {
+              "id": "GPW-067",
+              "shortDescription": {
+                "text": "GPU metrics that name other tenants' pods are open to tenant pods"
+              },
+              "fullDescription": {
+                "text": "Add a NetworkPolicy in the exporter's namespace that selects its pods and allows the metrics port only from your monitoring namespace (use its real name), and do not publish the port with hostNetwork, hostPort, NodePort or LoadBalancer. Authentication is a second layer where you can mount a file. dcgm-exporter takes --web-config-file with basic_auth_users or client certificates, but the GPU Operator has no field to mount that file, and AMD's exporter can sit behind kube-rbac-proxy."
+              },
+              "help": {
+                "text": "Add a NetworkPolicy in the exporter's namespace that selects its pods and allows the metrics port only from your monitoring namespace (use its real name), and do not publish the port with hostNetwork, hostPort, NodePort or LoadBalancer. Authentication is a second layer where you can mount a file. dcgm-exporter takes --web-config-file with basic_auth_users or client certificates, but the GPU Operator has no field to mount that file, and AMD's exporter can sit behind kube-rbac-proxy."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "tenant-isolation/network"
+                ],
+                "security-severity": "5.5"
+              }
+            },
+            {
               "id": "GPW-300",
               "shortDescription": {
                 "text": "Pod in a confidential namespace does not use a confidential runtime class"
@@ -1905,6 +1927,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "127d73e2b2a9bb8a8f8bcde594d6dbd6b95eb967d8c4fa9d7ecb9fb01020d76b",
             "primaryLocationLineHash": "7990766aa69f23d0b12f7f0ad6e0e786:1"
+          }
+        },
+        {
+          "ruleId": "GPW-008",
+          "ruleIndex": 8,
+          "level": "error",
+          "message": {
+            "text": "DaemonSet gpu-operator/nvidia-dcgm-exporter: mounts GPU device path /var/lib/kubelet/pod-resources directly"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-metrics.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 8
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "8d4a255b93f38ec47a5093570a0f80944990c6e637b10760c6f6e17ac27a01e0",
+            "primaryLocationLineHash": "dd6992a97079a8117471e5c8ff26ce7e:1"
           }
         },
         {
@@ -2505,6 +2552,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "d785afd990a876ec97808f99c5f75a03471a9b0431080cc4864ae83f6d963179",
             "primaryLocationLineHash": "3569e0622b619aaecb2b0d1e5681ea84:1"
+          }
+        },
+        {
+          "ruleId": "GPW-010",
+          "ruleIndex": 10,
+          "level": "error",
+          "message": {
+            "text": "Namespace gpu-operator: namespace has no NetworkPolicy"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-metrics.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "3a92e0173fc3a5cfcab872c4fff2abc0398b1c24903155229ae5af0af83b2d8d",
+            "primaryLocationLineHash": "3243eb1d9e6d77a490ed6e267d8e4ada:1"
           }
         },
         {
@@ -4209,7 +4281,7 @@
         },
         {
           "ruleId": "GPW-302",
-          "ruleIndex": 69,
+          "ruleIndex": 70,
           "level": "error",
           "message": {
             "text": "Pod tenant-cc/cc-override: confidential pod sets these Kata options by annotation: kernel; whether the node accepts them depends on its Kata configuration, which was not read (evidence: configured)"
@@ -4234,7 +4306,7 @@
         },
         {
           "ruleId": "GPW-305",
-          "ruleIndex": 72,
+          "ruleIndex": 73,
           "level": "error",
           "message": {
             "text": "Pod tenant-cc/cc-gpu: confidential GPU pod runs on node \"cc-node-off\", which reports the confidential computing state \"off\" (evidence: reported by the node)"
@@ -4305,6 +4377,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "46653f672b43d3d0d557a4b82f0ab559516233f6cc917ca4056ed33c1a4783a0",
             "primaryLocationLineHash": "79a3e25f23106f983a769b931faabcac:1"
+          }
+        },
+        {
+          "ruleId": "GPW-006",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "DaemonSet gpu-operator/nvidia-dcgm-exporter: mounts host path /var/lib/kubelet/pod-resources"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-metrics.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 8
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "989c3701d9f6b52f6907c5ffc113b317768576940438a83c1a810c9d9a19268e",
+            "primaryLocationLineHash": "8147eff12ae7af65eb1d25ccaccf5f82:1"
           }
         },
         {
@@ -4580,6 +4677,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "3f90755628936f14257472fc2bda2a92f4ec2c773fe73c93e8509b07d9231191",
             "primaryLocationLineHash": "df30c767b4983e74314b5f071c6689ce:1"
+          }
+        },
+        {
+          "ruleId": "GPW-011",
+          "ruleIndex": 11,
+          "level": "warning",
+          "message": {
+            "text": "Namespace gpu-operator: namespace has no ResourceQuota"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-metrics.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "091ced7a95f76ed1cdd341550d7b6291d08637bd90b29c09daa075d003f2114b",
+            "primaryLocationLineHash": "2db19660157a0b9c323c64df64ac11fe:1"
           }
         },
         {
@@ -4955,6 +5077,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "091e35bc69dfbebfbb9a186836bc305d8d641220876926774b486e7b4224e95d",
             "primaryLocationLineHash": "41fa38af6480dfe5a130e3931ce9bbb5:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "DaemonSet gpu-operator/nvidia-dcgm-exporter: container nvidia-dcgm-exporter does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-metrics.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 8
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "ea3e777a3635fdd6f3e7fa64add264be67a19a5a7517ad15f368740f2da4e53c",
+            "primaryLocationLineHash": "863d35af2df48466f9522fb891afdfc5:1"
           }
         },
         {
@@ -5837,6 +5984,31 @@
           "ruleIndex": 13,
           "level": "warning",
           "message": {
+            "text": "DaemonSet gpu-operator/nvidia-dcgm-exporter: container nvidia-dcgm-exporter does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-metrics.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 8
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "130a82207a5f594d8008449367541478abefb783319705805cd28711d7854796",
+            "primaryLocationLineHash": "d62d4c2bdfc06116e72d7dd14cb41d73:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
             "text": "DaemonSet gpu-operator/nvidia-device-plugin-daemonset: container plugin does not set allowPrivilegeEscalation to false"
           },
           "locations": [
@@ -6605,6 +6777,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "b139f4815499bb924c581df8414368f7d5d50059137516c0c2f7dcc665b4191e",
             "primaryLocationLineHash": "532713675119825cc6126fcfb242b735:1"
+          }
+        },
+        {
+          "ruleId": "GPW-022",
+          "ruleIndex": 22,
+          "level": "warning",
+          "message": {
+            "text": "Namespace gpu-operator: namespace has no pod-security.kubernetes.io/enforce label"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-metrics.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "22f9b5282b73f3cee8f382ccf13bef219da5067b7d94fb3a26bc96d853f7b6ad",
+            "primaryLocationLineHash": "37f42da4be9b1ec839ae145487418305:1"
           }
         },
         {
@@ -8083,8 +8280,33 @@
           }
         },
         {
+          "ruleId": "GPW-067",
+          "ruleIndex": 67,
+          "level": "warning",
+          "message": {
+            "text": "DaemonSet gpu-operator/nvidia-dcgm-exporter: container nvidia-dcgm-exporter serves dcgm-exporter metrics with namespace, pod and container names on port 9400 with no authentication, and the namespace has no NetworkPolicy"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-metrics.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 8
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "d035ed1633830316559d37900964a11d2b4e79610a0ab9d2994e79646db2129e",
+            "primaryLocationLineHash": "163a5ce4b50c71e3d50126d5a6bdfdea:1"
+          }
+        },
+        {
           "ruleId": "GPW-301",
-          "ruleIndex": 68,
+          "ruleIndex": 69,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-dev: runtime class \"kata-qemu-coco-dev\" uses handler \"kata-qemu-coco-dev\", a development class that runs without a trusted execution environment (evidence: configured)"
@@ -8109,7 +8331,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 70,
+          "ruleIndex": 71,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-dev: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -8134,7 +8356,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 70,
+          "ruleIndex": 71,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-override: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -8159,7 +8381,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 70,
+          "ruleIndex": 71,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-gpu: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -8184,7 +8406,7 @@
         },
         {
           "ruleId": "GPW-304",
-          "ruleIndex": 71,
+          "ruleIndex": 72,
           "level": "warning",
           "message": {
             "text": "Node cc-node-failed: GPU node reports a failed confidential computing mode change (evidence: reported by the node)"
@@ -8209,7 +8431,7 @@
         },
         {
           "ruleId": "GPW-306",
-          "ruleIndex": 73,
+          "ruleIndex": 74,
           "level": "warning",
           "message": {
             "text": "ClusterPolicy cc-cluster-policy: Kata sandbox workloads are on and ccManager is not enabled, so the operator does not set the GPU confidential computing mode (evidence: configured)"
@@ -8234,7 +8456,7 @@
         },
         {
           "ruleId": "GPW-307",
-          "ruleIndex": 74,
+          "ruleIndex": 75,
           "level": "warning",
           "message": {
             "text": "Node cc-node-shared: GPU node reports confidential computing mode on together with 4 replicas per GPU (evidence: reported by the node)"
@@ -8259,7 +8481,7 @@
         },
         {
           "ruleId": "GPW-308",
-          "ruleIndex": 75,
+          "ruleIndex": 76,
           "level": "warning",
           "message": {
             "text": "KbsConfig trustee-operator-system/kbsconfig: a key broker runs in the cluster that also runs confidential workloads, so whoever administers this cluster controls which keys are released (evidence: configured)"
@@ -8284,7 +8506,7 @@
         },
         {
           "ruleId": "GPW-309",
-          "ruleIndex": 76,
+          "ruleIndex": 77,
           "level": "warning",
           "message": {
             "text": "Node cc-node-shared: node in confidential computing mode offers both nvidia.com/pgpu and nvidia.com/gpu (evidence: reported by the node)"
@@ -8309,7 +8531,7 @@
         },
         {
           "ruleId": "GPW-320",
-          "ruleIndex": 77,
+          "ruleIndex": 78,
           "level": "warning",
           "message": {
             "text": "APIServer cluster: the cluster stores Secrets in etcd without encryption (spec.encryption.type is not set or identity) (evidence: configured)"
@@ -8530,6 +8752,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "d234a3e77a74f904da3262ca71396a27bece79aef2256f340e3f3011acec626c",
             "primaryLocationLineHash": "83d70a86eb9409feda5c71a36b7c6631:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
+            "text": "DaemonSet gpu-operator/nvidia-dcgm-exporter: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-metrics.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 8
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "b64d35a1447fd4afa59925a50927aba044be2d6073f7f05d5310342fc649bab9",
+            "primaryLocationLineHash": "c9cdbec8cb7ac017e49d3102fb44b531:1"
           }
         },
         {
@@ -9234,7 +9481,7 @@
         },
         {
           "ruleId": "GPW-321",
-          "ruleIndex": 78,
+          "ruleIndex": 79,
           "level": "note",
           "message": {
             "text": "StorageClass longhorn-plain: tenant volumes use a StorageClass of provisioner \"driver.longhorn.io\" that does not turn on volume encryption; used by namespaces tenant-bad (evidence: configured)"
@@ -9259,7 +9506,7 @@
         },
         {
           "ruleId": "GPW-322",
-          "ruleIndex": 79,
+          "ruleIndex": 80,
           "level": "note",
           "message": {
             "text": "ConfigMap kube-system/cilium-config: Cilium transparent encryption is off (neither WireGuard nor IPsec is enabled), so pod traffic between nodes is not encrypted by the network plugin (evidence: configured)"

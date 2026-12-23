@@ -298,6 +298,9 @@ func evaluate(ctx context.Context, rs []Rule, resources []model.Resource, opts O
 		if secnetChecks[rule.Check] && !opts.IncludeSystem {
 			ts = append(append([]model.Resource(nil), targets...), secnetAnchors(resources, opts, sc)...)
 		}
+		if rule.Check == "gpu-metrics-open" && !opts.IncludeSystem {
+			ts = append(append([]model.Resource(nil), targets...), metricsAnchors(resources, opts)...)
+		}
 		if sc.secnet != nil {
 			clear(sc.secnet.reported) // one finding per network and rule
 		}
@@ -336,7 +339,8 @@ func evaluate(ctx context.Context, rs []Rule, resources []model.Resource, opts O
 						AffectedNamespace: ns,
 						Message:           msg + evidenceSuffix(rule.Evidence), Evidence: rule.Evidence,
 						Controls: rule.Controls, Remediation: rule.Remediation,
-						ClusterWide: rule.Check == "gpu-vulnerable-version" && !sc.local[msg], NoObject: rule.Check == "gpu-vulnerable-version",
+						// An exporter names the pods of every tenant, whoever runs it.
+						ClusterWide: rule.Check == "gpu-metrics-open" || rule.Check == "gpu-vulnerable-version" && !sc.local[msg], NoObject: rule.Check == "gpu-vulnerable-version",
 						Key: sc.keys[msg], Absent: sc.gone[msg],
 						Subject: res,
 					})

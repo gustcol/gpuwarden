@@ -1,0 +1,61 @@
+# A dcgm-exporter on loopback, in a namespace that only monitoring reaches.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: gpu-telemetry
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: gpu-telemetry}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-scrape, namespace: gpu-telemetry}
+spec:
+  podSelector: {matchLabels: {app: dcgm-exporter}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+      ports: [{protocol: TCP, port: 9400}]
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: quota, namespace: gpu-telemetry}
+spec:
+  hard:
+    limits.cpu: "4"
+    limits.memory: 8Gi
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: dcgm-exporter, namespace: gpu-telemetry}
+spec:
+  selector: {matchLabels: {app: dcgm-exporter}}
+  template:
+    metadata: {labels: {app: dcgm-exporter}}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: exporter
+          image: registry.example.com/nvidia/dcgm-exporter@sha256:2222222222222222222222222222222222222222222222222222222222222222
+          env:
+            # Only the node itself can scrape it.
+            - {name: DCGM_EXPORTER_LISTEN, value: "127.0.0.1:9400"}
+            - {name: DCGM_EXPORTER_KUBERNETES, value: "true"}
+          resources:
+            limits: {cpu: 500m, memory: 512Mi}
+            requests: {cpu: 100m, memory: 128Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: [ALL]}
