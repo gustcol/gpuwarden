@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -163,10 +164,15 @@ func (p *Policy) check() error {
 		}
 		if s.MinFirmware != "" {
 			parts, ok := version(s.MinFirmware, 10)
-			if !ok || len(parts) != 3 || slices.Max(parts) > 255 {
-				return errors.New("snp.minFirmware must be major.minor.build in decimal, such as 1.55.29")
+			wrong := errors.New("snp.minFirmware must be major.minor.build in decimal, such as 1.55.29")
+			if !ok || len(parts) != 3 {
+				return wrong
 			}
-			s.minFirmware = &firmware{major: uint8(min(parts[0], 255)), minor: uint8(min(parts[1], 255)), build: uint8(min(parts[2], 255))}
+			major, minor, build := parts[0], parts[1], parts[2]
+			if major > math.MaxUint8 || minor > math.MaxUint8 || build > math.MaxUint8 {
+				return wrong
+			}
+			s.minFirmware = &firmware{major: uint8(major), minor: uint8(minor), build: uint8(build)}
 		}
 		if s.VMPL != nil && (*s.VMPL < 0 || *s.VMPL > 3) {
 			return errors.New("snp.vmpl must be 0 to 3")
