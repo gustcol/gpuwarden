@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/gustcol/gpuwarden/pkg/model"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
@@ -44,6 +45,9 @@ const (
 type Location struct {
 	Path string
 	Line int
+	// Index is the position of the object among those of its file. It tells
+	// one object read twice from two objects that look the same.
+	Index int
 }
 
 // Unchecked is a file or object that was not checked. Path is like
@@ -64,6 +68,9 @@ type Input struct {
 	Unchecked []Unchecked
 	// NoObjects is set when the input held no Kubernetes object.
 	NoObjects bool
+	// NotChecked says what was left out for a reason that is not one file. Any
+	// entry makes the run incomplete.
+	NotChecked []string
 	// Notices say how the scan was narrowed, without making it incomplete.
 	Notices  []string
 	ExitCode int
@@ -244,20 +251,21 @@ func clip(s string, n int) string {
 
 // clean makes text that holds names from manifests safe for a plain text
 // message: control and format characters (newlines, bidi overrides) are shown
-// as escapes, and the characters SARIF reads as links or placeholders are
-// escaped.
+// as \uXXXX, and the characters SARIF reads as links or placeholders are
+// escaped. The backslash is SARIF's escape character, so it is escaped too:
+// left alone, one in a name would cancel the escape of the bracket after it.
 func clean(s string) string {
 	var b strings.Builder
 	for _, r := range clip(s, maxMessagePart) {
 		switch {
-		case r == '[' || r == ']':
+		case r == '\\' || r == '[' || r == ']':
 			b.WriteByte('\\')
 			b.WriteRune(r)
 		case r == '{' || r == '}':
 			b.WriteRune(r)
 			b.WriteRune(r)
 		case unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp):
-			fmt.Fprintf(&b, "\\u%04x", r)
+			fmt.Fprintf(&b, `\\u%04x`, r) // an escaped backslash, then uXXXX
 		default:
 			b.WriteRune(r)
 		}
@@ -273,13 +281,18 @@ func hash(parts ...string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
-var parserPlace = regexp.MustCompile(` \(line \d+(, column \d+)?\)`)
+// Parts of a reason that change when something is added above the problem.
+var (
+	parserPlace  = regexp.MustCompile(` \(line \d+(, column \d+)?\)`)
+	objectNumber = regexp.MustCompile(`^object \d+ `)
+)
 
 type entry struct {
 	result Result
 	rank   int
 	path   string
 	line   int
+	index  int
 	hash   string
 }
 
@@ -304,7 +317,7 @@ func Build(in Input) (Log, error) {
 			return fmt.Errorf("finding of unknown rule %s", ruleID)
 		}
 		level, _ := grade(severity)
-		entries = append(entries, entry{rank: rules.SeverityRank(severity), path: l.Path, line: l.Line, hash: id,
+		entries = append(entries, entry{rank: rules.SeverityRank(severity), path: l.Path, line: l.Line, index: l.Index, hash: id,
 			result: Result{RuleID: ruleID, RuleIndex: i, Level: level, Message: Message{text}, Locations: []Place{place(l)}}})
 		return nil
 	}
@@ -318,15 +331,19 @@ func Build(in Input) (Log, error) {
 		if !found {
 			group = ""
 		}
-		who := f.Kind + " " + f.Name
+		name := f.Name
+		if g := model.Str(f.Subject, "metadata", "generateName"); name == "" && g != "" {
+			name = g + "*"
+		}
+		who := f.Kind + " " + name
 		if f.Namespace != "" {
-			who = f.Kind + " " + f.Namespace + "/" + f.Name
+			who = f.Kind + " " + f.Namespace + "/" + name
 		}
 		text := clean(who) + ": " + clean(f.Message)
 		if f.AffectedNamespace != "" && f.AffectedNamespace != f.Namespace {
 			text += " (affects namespace " + clean(f.AffectedNamespace) + ")"
 		}
-		id := hash(f.RuleID, l.Path, group, f.Kind, f.Namespace, f.Name, f.AffectedNamespace, f.Message)
+		id := hash(f.RuleID, l.Path, group, f.Kind, f.Namespace, name, f.AffectedNamespace, f.Message)
 		if err := add(f.RuleID, f.Severity, text, l, id); err != nil {
 			return Log{}, err
 		}
@@ -346,12 +363,16 @@ func Build(in Input) (Log, error) {
 		}
 		return unchecked[i].Reason < unchecked[j].Reason
 	})
-	for _, u := range unchecked {
+	for i, u := range unchecked {
+		if i > 0 && u == unchecked[i-1] {
+			continue // one file reached twice, through a link
+		}
 		text := "not checked: " + clean(u.Path) + " " + clean(u.Reason)
-		l := Location{Path: u.Path}
+		l := Location{Path: u.Path, Index: i}
 		notify(Notification{Level: "error", Message: Message{text}, Locations: []Place{place(l)},
 			AssociatedRule: &RuleReference{uncheckedID}})
-		id := hash(uncheckedID, u.Path, parserPlace.ReplaceAllString(u.Reason, ""))
+		reason := objectNumber.ReplaceAllString(parserPlace.ReplaceAllString(u.Reason, ""), "object ")
+		id := hash(uncheckedID, u.Path, reason)
 		if err := add(uncheckedID, uncheckedRule.Severity, text, l, id); err != nil {
 			return Log{}, err
 		}
@@ -373,6 +394,9 @@ func Build(in Input) (Log, error) {
 			inv.ToolConfigurationNotifications = append(inv.ToolConfigurationNotifications, n)
 		}
 	}
+	for _, text := range in.NotChecked {
+		notify(Notification{Level: "error", Message: Message{clean(text)}})
+	}
 	for _, text := range in.Notices {
 		notify(Notification{Level: "warning", Message: Message{clean(text)}})
 	}
@@ -388,6 +412,8 @@ func Build(in Input) (Log, error) {
 			return a.path < b.path
 		case a.line != b.line:
 			return a.line < b.line
+		case a.index != b.index:
+			return a.index < b.index
 		}
 		return a.result.Message.Text < b.result.Message.Text
 	})
@@ -395,9 +421,10 @@ func Build(in Input) (Log, error) {
 	occurrence := map[string]int{}
 	seen := map[string]bool{}
 	for _, e := range entries {
-		// A file reached twice (through a link) gives the same result twice.
-		same := fmt.Sprintf("%s:%d", e.hash, e.line)
-		if e.line > 0 && seen[same] {
+		// A file reached twice (through a link) gives the same result twice:
+		// same hash, and the same position in the file.
+		same := fmt.Sprintf("%s:%d", e.hash, e.index)
+		if seen[same] {
 			continue
 		}
 		seen[same] = true

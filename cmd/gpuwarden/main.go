@@ -168,7 +168,8 @@ Scan options:
 `+exportUsage+`
   --sarif <file>     with --dir: also write SARIF 2.1.0 for code scanning (name ending in
                      .sarif or .sarif.json). Paths are relative to the root of the git
-                     repository of the working directory, which --dir must be inside
+                     repository that holds --dir. Skipped system namespaces mark the
+                     log incomplete
   --platform <name>  kubernetes, openshift or auto (default auto). Rules that name the
                      other platform are skipped (informational). auto on --live means
                      openshift when the cluster serves security.openshift.io, otherwise
@@ -593,14 +594,15 @@ func scan(args []string) (code int) {
 		code = 3
 	}
 	if *sarifPath != "" {
-		var notices []string
+		var notChecked, notices []string
 		if *namespace != "" {
 			notices = append(notices, "only findings for namespace "+*namespace+" were reported (--namespace)")
 		}
 		if n, ns := rules.SkippedSystem(inRequestedScope(resources, *namespace), opts); n > 0 {
-			notices = append(notices, fmt.Sprintf("%d resources in system namespaces were not checked: %s", n, strings.Join(ns, ", ")))
+			notChecked = append(notChecked, fmt.Sprintf("%d resources in system namespaces were not checked (use --include-system): %s", n, strings.Join(ns, ", ")))
 		}
-		in := sarif.Input{Rules: rs, Findings: findings, Skips: skips, Notices: notices, ExitCode: code}
+		in := sarif.Input{Rules: rs, Findings: findings, Skips: skips,
+			NotChecked: notChecked, Notices: notices, ExitCode: code}
 		if err := sarifOut.write(*dir, dirResult, in); err != nil {
 			fmt.Fprintln(os.Stderr, "error: sarif:", err)
 			return 2

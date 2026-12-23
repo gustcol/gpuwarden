@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -106,19 +107,87 @@ func TestScanSARIFPathsAreRelativeToTheRepository(t *testing.T) {
 	}
 }
 
-func TestScanSARIFDirOutsideTheRepositoryIsRefused(t *testing.T) {
-	other := t.TempDir()
-	if err := os.WriteFile(filepath.Join(other, "pod.yaml"), []byte(privilegedPod), 0o600); err != nil {
-		t.Fatal(err)
+// The repository is the one that holds the scanned directory, as after a
+// checkout with path: src, whatever the working directory is.
+func TestScanSARIFFindsTheRepositoryFromTheScannedDirectory(t *testing.T) {
+	ws := t.TempDir()
+	for _, d := range []string{"src/.git", "src/deploy", "plain"} {
+		if err := os.MkdirAll(filepath.Join(ws, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
-	repo(t, nil)
-	out := filepath.Join(t.TempDir(), "r.sarif")
-	code, _, errs := capture(t, func() int { return run([]string{"scan", "--dir", other, "--sarif", out}) })
-	if code != 2 || !strings.Contains(errs, "outside") {
+	for _, f := range []string{"src/deploy/p.yaml", "plain/p.yaml"} {
+		if err := os.WriteFile(filepath.Join(ws, f), []byte(privilegedPod), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chdir(t, ws)
+	code, _, errs := capture(t, func() int { return run([]string{"scan", "--dir", "src/deploy", "--sarif", "r.sarif"}) })
+	if code != 1 {
+		t.Fatalf("code=%d %s", code, errs)
+	}
+	s, _ := readSARIF(t, "r.sarif")
+	for _, r := range s.Runs[0].Results {
+		if uri := r.Locations[0].PhysicalLocation.ArtifactLocation.URI; uri != "deploy/p.yaml" {
+			t.Errorf("uri = %s", uri)
+		}
+	}
+	code, _, errs = capture(t, func() int { return run([]string{"scan", "--dir", "plain", "--sarif", "r.sarif"}) })
+	if code != 2 || !strings.Contains(errs, "no git repository") {
 		t.Errorf("code=%d %s", code, errs)
 	}
-	if _, err := os.Stat(out); err == nil {
-		t.Error("a log was written")
+}
+
+func TestScanSARIFSkippedSystemResourcesAreNotComplete(t *testing.T) {
+	repo(t, map[string]string{"m/p.yaml": strings.Replace(privilegedPod, "tenant-a", "kube-system", 1)})
+	for _, c := range []struct {
+		args     []string
+		code     int
+		complete bool
+	}{{nil, 0, false}, {[]string{"--include-system"}, 1, true}} {
+		code, _, errs := capture(t, func() int {
+			return run(append([]string{"scan", "--dir", "m", "--sarif", "r.sarif"}, c.args...))
+		})
+		s, _ := readSARIF(t, "r.sarif")
+		if code != c.code || s.Runs[0].Invocations[0].ExecutionSuccessful != c.complete {
+			t.Errorf("%v: code=%d invocation=%+v %s", c.args, code, s.Runs[0].Invocations[0], errs)
+		}
+	}
+}
+
+func TestScanSARIFSkippedFileBehindALinkIsReportedOnceByItsPath(t *testing.T) {
+	root := repo(t, map[string]string{"m/p.yaml": privilegedPod, "m/z/bad.yaml": "a: [\n"})
+	if err := os.Symlink("z/bad.yaml", filepath.Join(root, "m/a-link.yaml")); err != nil {
+		t.Skip(err)
+	}
+	capture(t, func() int { return run([]string{"scan", "--dir", "m", "--sarif", "r.sarif"}) })
+	s, _ := readSARIF(t, "r.sarif")
+	var got []string
+	for _, r := range s.Runs[0].Results {
+		if r.RuleID == "GPW-000" {
+			got = append(got, r.Locations[0].PhysicalLocation.ArtifactLocation.URI)
+		}
+	}
+	if strings.Join(got, ",") != "m/z/bad.yaml" {
+		t.Errorf("unchecked = %v", got)
+	}
+}
+
+func TestScanSARIFKeepsTheOldLogWhenDirIsWrongAndFollowsTheUmask(t *testing.T) {
+	repo(t, map[string]string{"m/p.yaml": privilegedPod, "old.sarif": "{}"})
+	code, _, _ := capture(t, func() int { return run([]string{"scan", "--dir", "nope", "--sarif", "old.sarif"}) })
+	if b, _ := os.ReadFile("old.sarif"); code != 2 || string(b) != "{}" {
+		t.Errorf("code=%d old log = %q", code, b)
+	}
+	old := syscall.Umask(0o077)
+	defer syscall.Umask(old)
+	capture(t, func() int { return run([]string{"scan", "--dir", "m", "--sarif", "r.sarif"}) })
+	st, err := os.Stat("r.sarif")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Mode().Perm() != 0o600 {
+		t.Errorf("mode = %v under umask 077", st.Mode().Perm())
 	}
 }
 
@@ -191,9 +260,10 @@ func TestSARIFNeedsManifestFiles(t *testing.T) {
 	}
 }
 
-// The script behind action.yml: it builds this source, takes its inputs as
-// data and reports whether the log is complete.
-func TestActionScript(t *testing.T) {
+// actionScript runs the script behind action.yml in a workspace and returns
+// its exit code, its log and the outputs it set.
+func actionScript(t *testing.T, ws, directory string) (int, string, string) {
+	t.Helper()
 	for _, tool := range []string{"bash", "go", "jq"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skipf("no %s here", tool)
@@ -203,33 +273,57 @@ func TestActionScript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ws, tmp := t.TempDir(), t.TempDir()
-	hostile := `m $(touch pwned); "x`
-	if err := os.MkdirAll(filepath.Join(ws, hostile), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(ws, hostile, "pod.yaml"), []byte(privilegedPod), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	tmp := t.TempDir()
 	output := filepath.Join(tmp, "output")
 	cmd := exec.Command("bash", filepath.Join(src, "tools/action-scan.sh"))
 	cmd.Dir = ws
 	cmd.Env = append(os.Environ(), "GITHUB_ACTION_PATH="+src, "RUNNER_TEMP="+tmp, "GITHUB_OUTPUT="+output,
-		"INPUT_DIRECTORY="+hostile, "INPUT_FAIL_ON=high")
+		"INPUT_DIRECTORY="+directory, "INPUT_FAIL_ON=high")
 	log, err := cmd.CombinedOutput()
-	if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 1 {
-		t.Fatalf("want exit 1, got %v\n%s", err, log)
+	code := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		code = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(output)
+	return code, string(log), string(got)
+}
+
+// It builds this source, takes its inputs as data, checks system namespaces
+// too and reports whether the log is complete.
+func TestActionScript(t *testing.T) {
+	ws := t.TempDir()
+	hostile := `src/m $(touch pwned); "x`
+	for _, d := range []string{"src/.git", hostile} {
+		if err := os.MkdirAll(filepath.Join(ws, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := strings.Replace(privilegedPod, "tenant-a", "kube-system", 1)
+	if err := os.WriteFile(filepath.Join(ws, hostile, "pod.yaml"), []byte(manifest), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, log, got := actionScript(t, ws, hostile)
+	if code != 1 {
+		t.Fatalf("code=%d\n%s", code, log)
 	}
 	if _, err := os.Stat(filepath.Join(ws, "pwned")); err == nil {
 		t.Error("an input was run as a command")
 	}
-	got, _ := os.ReadFile(output)
-	for _, want := range []string{"sarif-file=" + tmp, "complete=true\n", "exit-code=1\n"} {
-		if !strings.Contains(string(got), want) {
+	for _, want := range []string{"sarif-file=/", "complete=true\n", "exit-code=1\n"} {
+		if !strings.Contains(got, want) {
 			t.Errorf("outputs lack %q:\n%s", want, got)
 		}
 	}
-	if !strings.Contains(string(log), "::stop-commands::") {
+	if !strings.Contains(log, "::stop-commands::") {
 		t.Errorf("scan output is not fenced:\n%s", log)
+	}
+}
+
+func TestActionScriptNeedsADirectory(t *testing.T) {
+	code, log, got := actionScript(t, t.TempDir(), "")
+	if code != 2 || !strings.Contains(log, "directory") || strings.Contains(got, "sarif-file=/") {
+		t.Errorf("code=%d outputs=%q\n%s", code, got, log)
 	}
 }

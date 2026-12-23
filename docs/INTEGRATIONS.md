@@ -732,6 +732,14 @@ It uses the composite action in [action.yml](../action.yml), which builds
 GPUWarden from the source at the commit you pin. No upload from a real
 repository has been tried yet.
 
+The action needs Go on the runner, which GitHub hosted runners have. It does
+not install Go or change `PATH` or `GOTOOLCHAIN` for your other steps. If the
+runner's Go is older than `go.mod` asks for, Go downloads that toolchain and
+checks it against the Go checksum database. The `directory` input has no
+default, and should hold manifests only: a `tsconfig.json` with comments, a JSON
+list or an unrendered Helm template cannot be read, and each one makes the scan
+incomplete. The action scans system namespaces too (`--include-system`).
+
 The format follows GitHub's
 [SARIF support for code scanning](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)
 and is tested against the
@@ -763,15 +771,23 @@ job fails.
 If a file uses line breaks that Git does not count (a lone carriage return,
 U+0085, U+2028 or U+2029), its alerts name the file without a line.
 
-Paths are relative to the root of the git repository that holds the working
-directory (the working directory itself when there is no `.git`). The `--dir`
-directory must be inside it. A file reached through a symlink is reported under
-its real path. No absolute path is written.
+Paths are relative to the root of the git repository that holds the `--dir`
+directory, so a checkout into a subfolder of a workspace works. If no `.git` is
+found there or above, the scan stops with exit 2. With `actions/checkout` and
+`path:`, give `upload-sarif` the same folder as `checkout_path`. If `--dir` is
+inside a submodule, paths are relative to the submodule, which GitHub does not
+match against the outer repository: scan from the outer repository's own files.
+
+A file reached through a symlink inside `--dir` is reported under its real path,
+and once. No absolute path is written.
+
+Names from manifests are escaped in messages, so they cannot form links. An
+object with only `generateName` is shown as that prefix followed by `*`.
 
 ### Alert identity
 
 The fingerprint is made from the rule, the file, the object (API group, kind,
-namespace, name), the affected namespace and the message. It does not use line
+namespace, name or `generateName`), the affected namespace and the message. It does not use line
 numbers, so moving an object keeps its alert. The same object written twice in
 one file is told apart by order.
 
@@ -790,15 +806,17 @@ GitHub closes the alerts that are missing from a new upload, and it ignores the
 SARIF `invocations` object. So:
 
 - `invocations[0].executionSuccessful` is `false` when a file or object was not
-  checked, no Kubernetes object was found, or results were cut. This is also
-  true with `--allow-skipped`, which only changes the exit code.
+  checked, resources in system namespaces were skipped (add `--include-system`),
+  no Kubernetes object was found, or results were cut. This is also true with
+  `--allow-skipped`, which only changes the exit code. Skipped system resources
+  do not change the exit code either.
 - Each file or object that was not checked is also a result (GPW-000, medium),
   so it is visible in GitHub.
 - The example workflow uploads a branch scan only when it is complete. In a
   pull request it also uploads an incomplete one that has results.
 - When the scan cannot run (exit 2), no file is written. If the command line was
-  valid, an older file at the same path is removed first, but do not count on
-  that: check the exit code. A directory where every manifest fails to parse is
+  valid and `--dir` is a directory in a repository, an older file at the same
+  path is removed first, but do not count on that: check the exit code. A directory where every manifest fails to parse is
   such a case.
 
 `--namespace`, `--include-system` and `--fail-on` work as usual. A scan

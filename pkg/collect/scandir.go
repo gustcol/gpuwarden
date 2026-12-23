@@ -24,6 +24,9 @@ import (
 type SkippedInput struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+	// Real is the file with symlinks resolved, when it was inside the scanned
+	// directory. Path keeps the name the file was found under.
+	Real string `json:"-"`
 }
 
 // Origin is where an object was read from: the file, with symlinks resolved,
@@ -31,6 +34,8 @@ type SkippedInput struct {
 type Origin struct {
 	File string
 	Line int
+	// Index is the position of the object among those of the file, from 0.
+	Index int
 }
 
 // DirResult is what ScanDir read.
@@ -159,12 +164,17 @@ func (b *Budget) ScanDir(ctx context.Context, dir string) (DirResult, error) {
 				skip(shown, "is not a regular file", true)
 				continue
 			}
+			// The file is inside the directory, so a skip can name its real path.
+			skipFile := func(reason string, counts bool) {
+				skip(shown, reason, counts)
+				out.Skipped[len(out.Skipped)-1].Real = target
+			}
 			data, err := readVerified(target, fi, b)
 			if errors.Is(err, ErrLimit) {
 				return err
 			}
 			if err != nil {
-				skip(shown, "cannot be read: "+shortErr(err), true)
+				skipFile("cannot be read: "+shortErr(err), true)
 				continue
 			}
 			m, err := b.manifest(ctx, shown, data, true)
@@ -172,7 +182,7 @@ func (b *Budget) ScanDir(ctx context.Context, dir string) (DirResult, error) {
 				return err
 			}
 			for _, sk := range m.skipped {
-				skip(sk.Path, sk.Reason, !m.parsed)
+				skipFile(sk.Reason, !m.parsed)
 			}
 			if m.ignored {
 				out.Ignored = append(out.Ignored, shown)
@@ -187,7 +197,7 @@ func (b *Budget) ScanDir(ctx context.Context, dir string) (DirResult, error) {
 				// is noted.
 				for _, kept := range FilterConfigMaps([]model.Resource{r}) {
 					out.Resources = append(out.Resources, kept)
-					out.Origins = append(out.Origins, Origin{File: target, Line: m.lines[i]})
+					out.Origins = append(out.Origins, Origin{File: target, Line: m.lines[i], Index: i})
 				}
 			}
 		}

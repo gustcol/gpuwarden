@@ -56,7 +56,7 @@ func scan(t *testing.T, base, dir string) sarif.Input {
 		if err != nil {
 			t.Fatal(err)
 		}
-		places[reflect.ValueOf(res).Pointer()] = sarif.Location{Path: filepath.ToSlash(rel), Line: r.Origins[i].Line}
+		places[reflect.ValueOf(res).Pointer()] = sarif.Location{Path: filepath.ToSlash(rel), Line: r.Origins[i].Line, Index: r.Origins[i].Index}
 	}
 	rs := catalogue(t)
 	return sarif.Input{Version: "test", Rules: rs, Findings: rules.Evaluate(rs, r.Resources),
@@ -414,5 +414,12 @@ func TestTooManyResultsIsNotComplete(t *testing.T) {
 	}
 	if n := len(log.Runs[0].Results); n != sarif.MaxResults || log.Runs[0].Invocations[0].ExecutionSuccessful {
 		t.Errorf("results=%d successful=%v", n, log.Runs[0].Invocations[0].ExecutionSuccessful)
+	}
+}
+
+func link(t *testing.T, target, name string) {
+	t.Helper()
+	if err := os.Symlink(target, name); err != nil {
+		t.Skip(err)
 	}
 }

@@ -3,6 +3,13 @@
 # Before you use it, replace the 40 zeros with the full commit id of the
 # GPUWarden version you reviewed, and set "directory". A full commit id cannot
 # be moved; a branch or tag can.
+#
+# "directory" should hold manifests only. Any .yaml, .yml or .json file in it
+# that cannot be read (a tsconfig.json with comments, a JSON list, an
+# unrendered Helm template) makes the scan incomplete.
+#
+# If you check out with "path:", also give upload-sarif the same folder as
+# "checkout_path".
 name: gpuwarden
 on:
   push:
