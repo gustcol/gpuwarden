@@ -245,6 +245,8 @@ finding stays, a note says what was not counted, and the severity comes from
 the other layers. What the pod inventory or the job cgroup of a process shows
 counts either way. For XLR-001 one round inside the period is enough, even if
 the use began before it. XLR-003 needs the period to cover the whole transfer.
+A rule that held evidence back this way is `degraded`, with the reason, so the
+run exits 3.
 
 The severity is the number of layers that contribute evidence:
 
@@ -273,8 +275,8 @@ pod on the host network looks the same, and a `--sacct-span` that covers the
 records, since a job may otherwise be missing from the file
 ([why](GUIDE.md#the-period-of-the-sacct-output)). Otherwise, and when rows of
 the `sacct` output could not be read, the finding stays, leaves the job and
-tenant out, and says why. A job that was still running counts only up to the
-last time in its own `sacct` file.
+tenant out, and says why. A job that was still running counts up to the stated
+end of its `sacct` file, or without one up to the last time in that file.
 
 ### Rules that could not run, or not fully
 
