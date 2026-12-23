@@ -6,6 +6,7 @@ package correlate
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/telemetry"
@@ -44,8 +45,11 @@ func (ix *index) attribution(seen sacctSeen) *attribution {
 // time and so need a node without pods and a sacct output that is known to list
 // every job of that time. A time daemon or a monitoring agent of the node makes
 // the same regular flows as a miner, so those carry no name and take none away.
+// What a named finding shows next to the name comes from the records that carry
+// it.
 func (a *attribution) name(f *Finding, node string) {
-	jobs, why := a.owner(f, node)
+	jobs, unattributed, why := a.owner(f, node)
+	onFlows := f.flows && unattributed == ""
 	// Without a process in its cgroup, only the sacct row says the job is there.
 	if why == "" && len(f.procs) == 0 {
 		if note := restsOnRunning("the name rests on", jobs...); note != "" {
@@ -62,61 +66,98 @@ func (a *attribution) name(f *Finding, node string) {
 		f.Entities.Job = jobs[0].ID
 	} else {
 		what := "processes"
-		if f.flows {
+		if onFlows {
 			what = "records"
 		}
 		f.Notes = append(f.Notes, fmt.Sprintf("the matching %s are in different jobs of one tenant (%s), so no job is named", what, jobIDs(jobs)))
 	}
-	if f.regular {
-		f.besideRegular = true
-		on := "listed records"
-		switch {
-		case f.flows && len(f.procs) > 0:
-			on = "listed records and the matching process records"
-		case !f.flows:
-			on = "matching process records"
-		}
-		f.Notes = append(f.Notes, "the name rests on the "+on+"; the regular flows in this finding may come from the node itself")
+	// A peer of other flows may be another job's, or a daemon's.
+	f.Entities.Peer = ""
+	if onFlows {
+		f.Entities.Peer = f.listedPeer
 	}
+	if f.regular || unattributed != "" {
+		f.Notes = append(f.Notes, a.restsOnNote(f, onFlows, unattributed))
+		f.besideRegular = f.regular
+	}
+}
+
+// restsOnNote says which records of a finding its name rests on and what time
+// they span, which the window of the finding can exceed by days.
+func (a *attribution) restsOnNote(f *Finding, onFlows bool, unattributed string) string {
+	var on []string
+	var from, to time.Time
+	add := func(start, end time.Time) {
+		if from.IsZero() || start.Before(from) {
+			from = start
+		}
+		to = maxTime(to, end)
+	}
+	if onFlows {
+		on = append(on, "listed records")
+		for _, i := range f.recs {
+			add(a.ix.flows[i].Time, flowEnd(a.ix.flows[i]))
+		}
+	}
+	if len(f.procs) > 0 {
+		on = append(on, "matching process records")
+		for _, r := range f.procs {
+			add(r.Time, r.Time)
+		}
+	}
+	note := fmt.Sprintf("the name rests on the %s, from %s to %s", strings.Join(on, " and the "), stamp(from), stamp(to))
+	if unattributed != "" {
+		note += "; the listed flows are not attributed (" + unattributed + ")"
+	}
+	if f.regular {
+		note += "; the regular flows in this finding may come from the node itself or from another job"
+	}
+	return note
 }
 
 // owner returns the job that the records carrying the name of a finding belong
 // to, or several jobs when they are all of one tenant, or why neither can be
-// told.
-func (a *attribution) owner(f *Finding, node string) ([]*Job, string) {
+// told. unattributed says why the listed flows are not among those records,
+// when processes name the finding without them.
+func (a *attribution) owner(f *Finding, node string) (owners []*Job, unattributed, why string) {
 	if why := a.noSacct(node); why != "" {
-		return nil, why
+		return nil, "", why
 	}
 	var jobs []*Job
 	for _, r := range f.procs {
 		j, why := a.processJob(r)
 		if why != "" {
-			return nil, why
+			return nil, "", why
 		}
 		if !slices.Contains(jobs, j) {
 			jobs = append(jobs, j)
 		}
 	}
 	if len(jobs) > 1 && (len(tenantsOf(jobs)) != 1 || jobs[0].Tenant == "") {
-		return nil, fmt.Sprintf("the matching processes are in different jobs (%s)", jobIDs(jobs))
+		return nil, "", fmt.Sprintf("the matching processes are in different jobs (%s)", jobIDs(jobs))
 	}
 	if !f.flows {
 		switch {
 		case jobs != nil:
-			return jobs, ""
+			return jobs, "", ""
 		case f.regular:
-			return nil, a.regularOnly(f, node)
+			return nil, "", a.regularOnly(f, node)
 		}
-		return nil, "no record says which job this is"
+		return nil, "", "no record says which job this is"
 	}
 	listed, why := a.listedOwner(f, node)
 	switch {
-	case why != "" && len(jobs) > 1:
-		return nil, fmt.Sprintf("the matching processes are in different jobs (%s)", jobIDs(jobs))
+	case why != "" && jobs == nil:
+		return nil, "", why
 	case why != "":
-		return nil, why
+		// The cgroup proves the processes on its own. Flows that nothing can
+		// place do not contradict it; a flow that clearly is another job's does.
+		if other := a.elsewhere(f, node, jobs); other != nil {
+			return nil, "", fmt.Sprintf("the matching process records are in %s and a listed record in job %s", jobList(jobs), other.ID)
+		}
+		return jobs, why, ""
 	case jobs == nil:
-		return listed, ""
+		return listed, "", ""
 	}
 	// Both carry a name, so they have to agree on it.
 	all, common := slices.Clone(listed), false
@@ -128,9 +169,21 @@ func (a *attribution) owner(f *Finding, node string) ([]*Job, string) {
 		}
 	}
 	if !common || len(all) > 1 && (len(tenantsOf(all)) != 1 || all[0].Tenant == "") {
-		return nil, fmt.Sprintf("the matching process records are in %s and the listed records in %s", jobList(jobs), jobList(listed))
+		return nil, "", fmt.Sprintf("the matching process records are in %s and the listed records in %s", jobList(jobs), jobList(listed))
 	}
-	return all, ""
+	return all, "", ""
+}
+
+// elsewhere returns a job other than jobs that a listed flow record of a
+// finding, judged by itself, belongs to, or nil.
+func (a *attribution) elsewhere(f *Finding, node string, jobs []*Job) *Job {
+	for _, i := range f.recs {
+		r := a.ix.flows[i]
+		if j, why := a.flowJob(node, r.Time, flowEnd(r), "matching records"); why == "" && !slices.Contains(jobs, j) {
+			return j
+		}
+	}
+	return nil
 }
 
 func jobList(jobs []*Job) string {

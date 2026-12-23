@@ -120,8 +120,10 @@ type Finding struct {
 	flows   bool
 	regular bool
 	listed  bool
-	// The listed flow records, as indexes into the flows.
-	recs []int
+	// The listed flow records, as indexes into the flows, and the first peer
+	// they show.
+	recs       []int
+	listedPeer string
 	// The finding was named and also holds regular flows, which the name does
 	// not rest on.
 	besideRegular bool

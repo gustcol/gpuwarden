@@ -418,9 +418,9 @@ follows the usual rule:
 A list never removes or lowers a finding. `--known-peers` and `--host-allow`
 do not apply to the lists.
 
-A finding about a node, not a pod, names a Slurm job and its account only when
-the records that carry the name leave no room for another owner. Two kinds of
-record carry a name:
+A finding about a node, not a pod, names a Slurm job and its account only from
+records that carry a name, and only when nothing in them or in the `sacct`
+output leaves room for another owner. Two kinds of record carry a name:
 
 - a matching process, which is in the cgroup of one job (`slurmJob` of the agent
   record). A daemon, a login process or a process of no job leaves the finding
@@ -431,20 +431,34 @@ record carry a name:
   lies inside one job that held the node alone, to the end of its duration. A
   job shown as running counts up to the stated end.
 
-When a finding has both, they have to agree. A process of one job and listed
-flows of another name nobody.
+One limit: a listed flow does not say which process sent it. A process that
+outlives its job and reaches a listed pool during the next job puts the next
+job's name on the finding, when no record of the process itself is there.
+
+When a finding has both kinds and the listed flows can be placed, they have to
+agree. A process of one job and listed flows of another name nobody. When the
+listed flows cannot be placed at all (no stated period, pods on the node, two
+jobs on it at once, a record outside every job or running into the next one),
+the process names its job, and a note says that the listed flows are not
+attributed. That does not hold when one of those records, taken by itself,
+clearly belongs to another job: then nobody is named.
 
 Small flows at regular intervals to a peer that is not listed carry no name. A
 time daemon, a monitoring agent or a license client on the node makes the same
 pattern. A finding that has only these stays unnamed, and a note says which job
-held the node then. Next to a listed flow or a process they neither give a name
-nor take one away, so a tenant cannot hide by polling something all the time.
-They stay in the finding's evidence, window and severity, and a note says that
-the name does not rest on them and that they may come from the node itself. When
-the severity is higher only because of them, the note says that too.
+held the node then. Next to a listed flow or a process they are not judged at
+all. They stay in the finding's evidence, window and severity, and a note says
+that they may come from the node itself or from another job. When the severity
+is higher only because of them, the note says that too.
 
-The name covers the records it rests on and nothing else in the finding, so
-regular flows can run past the named job.
+A poll like that can still cost a name. It can join listed matches that are
+hours apart into one finding, and all of them are then judged together. Matches
+in different jobs of different accounts then name nobody.
+
+The name covers the records it rests on and nothing else in the finding. The
+window can be much longer, so when the finding holds other records the note
+gives the time those records span. A named finding shows a peer only when it is
+one of the listed flows the name rests on.
 
 Processes seen in several jobs of one tenant on a node name the tenant and no
 job. So do listed flows that lie in jobs of one tenant that followed one

@@ -207,7 +207,9 @@ func TestProcessesInSeveralJobsWithFlows(t *testing.T) {
 	w.job("2", "a", "s1", 0, 60)
 	w.span(0, 90)
 	f := listedRun(t, w)
-	if n := strings.Join(f.Notes, "; "); f.Entities.Job != "" || f.Entities.Tenant != "" || !strings.Contains(n, "different jobs") {
+	// The jobs run side by side, so the listed flow is not attributed, and the
+	// processes name what they prove alone: the tenant of both jobs.
+	if n := strings.Join(f.Notes, "; "); f.Entities.Job != "" || f.Entities.Tenant != "a" || !strings.Contains(n, "different jobs") {
 		t.Errorf("%+v %q", f.Entities, f.Notes)
 	}
 }

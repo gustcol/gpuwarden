@@ -49,8 +49,9 @@ the text of the GitHub release. The version rules are in
 
 - XLR-002 names the Slurm job and account of a finding about a node from the
   records that carry the name: listed flows, or a process in a job cgroup.
-  Small regular flows to unlisted peers in the same finding no longer count for
-  or against it, and a note says so. Listed flows in jobs of one account that
+  Small regular flows to unlisted peers in the same finding are not judged, and
+  a note says so. A process still names its job when the listed flows next to
+  it cannot be placed. A named finding shows no peer from other records. Listed flows in jobs of one account that
   followed one another name the account alone. Regular flows alone name nobody,
   and a note says which job held the node.
 - Once `sacct` files or `scontrol` output name two clusters, or one `sacct`

@@ -184,11 +184,20 @@ func TestRegularFlowsAloneNameNobody(t *testing.T) {
 	}
 }
 
-// The notes of a name given to a finding that also holds regular flows.
+// restsOn is the start of the note of a name given to a finding that holds more
+// than the records that carry it, with the time those records span.
+func restsOn(what string, from, to int) string {
+	return fmt.Sprintf("the name rests on the %s, from %s to %s", what, stamp(at(from)), stamp(at(to)))
+}
+
 const (
-	restsOnListed  = "the name rests on the listed records; the regular flows in this finding may come from the node itself"
-	restsOnProcess = "the name rests on the matching process records; the regular flows in this finding may come from the node itself"
-	restsOnBoth    = "the name rests on the listed records and the matching process records; the regular flows in this finding may come from the node itself"
+	onListed    = "listed records"
+	onProcess   = "matching process records"
+	onBoth      = "listed records and the matching process records"
+	besides     = "; the regular flows in this finding may come from the node itself or from another job"
+	notListed   = "; the listed flows are not attributed ("
+	listedPool  = "pool.example.com:443"
+	defaultPool = "203.0.113.9:443"
 )
 
 // A listed flow or a process in the job's cgroup carries a name on its own.
@@ -215,15 +224,15 @@ func TestRegularFlowsThatMeetAMatch(t *testing.T) {
 		want, note string
 	}{
 		"nothing":                          {func(*world) {}, "", "but a daemon of the node"},
-		"listed flows inside":              {listed(22, 23), "1", restsOnListed},
+		"listed flows inside":              {listed(22, 23), "1", restsOn(onListed, 22, 23) + besides},
 		"listed flows past the job":        {listed(31, 33, 50, 60), "", "a record runs on until " + stamp(at(60))},
-		"a process of the job":             {process, "1", restsOnProcess},
-		"a process and listed flows":       {both(process, listed(22, 23)), "1", restsOnBoth},
-		"a regular record reaches past":    {both(listed(22, 23), func(w *world) { w.flows[11].DurationSeconds = past }), "1", restsOnListed},
-		"a duplicate reaches past":         {both(listed(22, 23), lasting(31, past)), "1", restsOnListed},
-		"past the job, with a process":     {both(process, func(w *world) { w.flows[11].DurationSeconds = past }), "1", restsOnProcess},
+		"a process of the job":             {process, "1", restsOn(onProcess, 20, 30) + besides},
+		"a process and listed flows":       {both(process, listed(22, 23)), "1", restsOn(onBoth, 20, 30) + besides},
+		"a regular record reaches past":    {both(listed(22, 23), func(w *world) { w.flows[11].DurationSeconds = past }), "1", restsOn(onListed, 22, 23) + besides},
+		"a duplicate reaches past":         {both(listed(22, 23), lasting(31, past)), "1", restsOn(onListed, 22, 23) + besides},
+		"past the job, with a process":     {both(process, func(w *world) { w.flows[11].DurationSeconds = past }), "1", restsOn(onProcess, 20, 30) + besides},
 		"a listed record reaches past":     {both(listed(22, 23), func(w *world) { w.flows[13].DurationSeconds = past }), "", "a record runs on until " + stamp(at(23+20))},
-		"a listed record reaches, process": {both(process, both(listed(22), func(w *world) { w.flows[12].DurationSeconds = past + 8*60 })), "", "a record runs on until " + stamp(at(22+28))},
+		"a listed record reaches, process": {both(process, both(listed(22), func(w *world) { w.flows[12].DurationSeconds = past + 8*60 })), "1", restsOn(onProcess, 20, 30) + notListed},
 	} {
 		w := &world{}
 		for i := 20; i < 32; i++ {
@@ -273,8 +282,14 @@ func TestConstantPollDoesNotHideAListedName(t *testing.T) {
 		if f.Entities.Job != c.job || f.Entities.Tenant != account || !f.Window.Start.Equal(at(0)) || f.Window.End.Before(at(4320)) {
 			t.Errorf("%s: %+v window %v (%v)", name, f.Entities, f.Window, f.Notes)
 		}
-		if want := c.job != ""; strings.Contains(n, restsOnListed) != want || strings.Contains(n, unnamedNote) == want || strings.Contains(n, "severity") {
+		want := c.job != ""
+		if strings.Contains(n, restsOn(onListed, 1000, 1005)+besides) != want || strings.Contains(n, unnamedNote) == want || strings.Contains(n, "severity") {
 			t.Errorf("%s: notes %q", name, n)
+		}
+		// A name stands next to nothing of the flows it does not rest on. An
+		// unnamed finding shows the peer as before.
+		if peer := map[bool]string{true: listedPool, false: polled + ":443"}[want]; f.Entities.Peer != peer {
+			t.Errorf("%s: peer %q, want %q", name, f.Entities.Peer, peer)
 		}
 	}
 }
@@ -304,8 +319,71 @@ func TestConstantPollBesideAProcessNamesItAsAlone(t *testing.T) {
 			t.Errorf("%s: alone %+v, with a poll %+v (%v)", name, alone.Entities, polledToo.Entities, polledToo.Notes)
 		}
 		n := strings.Join(polledToo.Notes, "; ")
-		if !strings.Contains(n, restsOnProcess) || !strings.Contains(n, higher) || polledToo.Severity != anomaly.Medium || alone.Severity != anomaly.Low {
+		if polledToo.Entities.Peer != "" {
+			t.Errorf("%s: peer %q", name, polledToo.Entities.Peer)
+		}
+		if !strings.Contains(n, restsOn(onProcess, 1000, 1010)+besides) || !strings.Contains(n, higher) || polledToo.Severity != anomaly.Medium || alone.Severity != anomaly.Low {
 			t.Errorf("%s: severity %v and %v, notes %q", name, alone.Severity, polledToo.Severity, n)
+		}
+	}
+}
+
+// A listed flow that cannot be attributed at all does not take away what the
+// cgroup of a process proves. One that clearly belongs to another job does.
+func TestProcessNamesWhenListedFlowsCannotBeAttributed(t *testing.T) {
+	for name, c := range map[string]struct {
+		tick    int
+		lasts   float64
+		add     func(w *world)
+		noSpan  bool
+		want    string
+		because string
+	}{
+		"no stated period":          {1020, 0, nil, true, "1", "does not say which period"},
+		"no period, other's time":   {1300, 0, nil, true, "1", "does not say which period"},
+		"pods on the node":          {1020, 0, func(w *world) { w.pod(1020, 1021, "s1", "x", "p", 1) }, false, "1", "also runs pods"},
+		"a shared node":             {1090, 0, func(w *world) { w.job("3", "c", "s1", 1080, 1100) }, false, "1", "do not all fall inside one job"},
+		"a late packet":             {1150, 0, nil, false, "1", "no Slurm job in the sacct file holds s1"},
+		"a record into the next":    {1090, 200 * 60, nil, false, "1", "do not all fall inside one job"},
+		"clearly in another job":    {1300, 0, nil, false, "", ""},
+		"one of them clearly is":    {1300, 0, func(w *world) { w.flow(1150, "s1", "", "", 100, toPeer("pool.example.com")) }, false, "", ""},
+		"attributable and agreeing": {1020, 0, nil, false, "1", ""},
+	} {
+		w := &world{}
+		w.proc(1000, 1010, "s1", "", "", "listedminer")
+		inJob(w, "1", "", "")
+		w.flow(c.tick, "s1", "", "", 100, func(f *Flow) { f.Peer, f.DurationSeconds = "pool.example.com", c.lasts })
+		pollForDays(w)
+		w.job("1", "a", "s1", 900, 1100)
+		w.job("2", "b", "s1", 1200, 1500)
+		if c.add != nil {
+			c.add(w)
+		}
+		if !c.noSpan {
+			w.span(0, 4400)
+		}
+		slices.SortStableFunc(w.flows, func(a, b Flow) int { return a.Time.Compare(b.Time) })
+		slices.SortStableFunc(w.recs, func(a, b telemetry.Record) int { return a.Time.Compare(b.Time) })
+		f := minerFinding(t, withLists(t, w.ds(t), miningLists))
+		n := strings.Join(f.Notes, "; ")
+		account := map[string]string{"1": "a"}[c.want]
+		if f.Entities.Job != c.want || f.Entities.Tenant != account {
+			t.Errorf("%s: %+v (%v)", name, f.Entities, f.Notes)
+			continue
+		}
+		switch {
+		case c.want == "":
+			if !strings.Contains(n, "the matching process records are in job 1 and a listed record in job 2") && !strings.Contains(n, "the listed records in job 2") {
+				t.Errorf("%s: notes %q", name, n)
+			}
+		case c.because != "":
+			if !strings.Contains(n, restsOn(onProcess, 1000, 1010)+notListed) || !strings.Contains(n, c.because) || !strings.Contains(n, besides) || f.Entities.Peer != "" {
+				t.Errorf("%s: peer %q notes %q", name, f.Entities.Peer, n)
+			}
+		default:
+			if !strings.Contains(n, restsOn(onBoth, 1000, 1020)+besides) || f.Entities.Peer != listedPool {
+				t.Errorf("%s: peer %q notes %q", name, f.Entities.Peer, n)
+			}
 		}
 	}
 }
@@ -353,7 +431,7 @@ func TestListedRecordsAndAProcessThatDisagreeNameNobody(t *testing.T) {
 		if c.job == "" && (!strings.Contains(n, "the matching process records are in job 1 and the listed records in job 2") || !strings.Contains(n, unnamedNote)) {
 			t.Errorf("%s: notes %q", name, n)
 		}
-		if c.job != "" && !strings.Contains(n, restsOnBoth) {
+		if c.job != "" && (!strings.Contains(n, restsOn(onBoth, 1000, 1020)+besides) || f.Entities.Peer != listedPool) {
 			t.Errorf("%s: notes %q", name, n)
 		}
 	}
@@ -430,15 +508,47 @@ func TestNameStopsAtTheHorizonOfARunningJob(t *testing.T) {
 	}
 }
 
+// The last of consecutive jobs may be running. It holds a record only up to
+// what its own file shows.
+func TestConsecutiveJobsStopAtTheHorizonOfARunningJob(t *testing.T) {
+	for last, want := range map[int]string{50: "a", 200: ""} {
+		w := &world{}
+		w.flow(30, "s1", "", "", 100, nil)
+		w.flow(last, "s1", "", "", 100, nil)
+		w.job("1", "a", "s1", 10, 40)
+		w.job("2", "a", "s1", 45, -1)
+		w.span(0, 60)
+		d := w.ds(t)
+		later := &world{}
+		later.job("3", "b", "s2", 60, 90)
+		text := strings.ReplaceAll(SacctFormat, ",", "|") + "\n" + later.sacct[0] + "\n"
+		if err := d.AddSacct("later.txt", text, time.UTC); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.StateSacctSpan(Window{at(60), at(240)}); err != nil {
+			t.Fatal(err)
+		}
+		cfg := DefaultConfig()
+		cfg.Lists = opLists(t, miningLists)
+		cfg.SteadyWindow = 3 * time.Hour // one stretch
+		if f := minerFinding(t, Analyze(d, cfg)); f.Entities.Job != "" || f.Entities.Tenant != want {
+			t.Errorf("records to %d: job %q tenant %q, want tenant %q (%v)", last, f.Entities.Job, f.Entities.Tenant, want, f.Notes)
+		}
+	}
+}
+
 // Random jobs of three tenants on one node, some still running, with random
 // listed flows, listed processes in job cgroups and runs of regular flows. A
 // name is judged on the records that carry it: a listed flow has to lie in a
 // job of that tenant with no other tenant on the node at its time, and a
-// process has to be in the cgroup of such a job. Regular flows carry nothing.
+// process has to be in the cgroup of such a job. Regular flows carry nothing,
+// and no shown peer may be of another owner. Some timelines have no stated
+// period or a pod on the node, where only a process can name, and no listed
+// flow of a named finding may clearly belong to another job.
 func TestNoNameWhileAnotherOwnerWasPossible(t *testing.T) {
 	const rounds, horizon = 4000, 400
 	skew := DefaultConfig().Skew
-	var named, jobNamed, byProcess, beside, onRunning, unnamed, wrong int
+	var named, jobNamed, byProcess, beside, onRunning, processWins, peers, unnamed, wrong int
 	for seed := range rounds {
 		r := rand.New(rand.NewSource(int64(seed)))
 		w := &world{}
@@ -491,10 +601,20 @@ func TestNoNameWhileAnotherOwnerWasPossible(t *testing.T) {
 		if len(w.flows) == 0 && len(w.recs) == 0 {
 			continue
 		}
+		noSpan, pods := r.Intn(10) == 0, r.Intn(10) == 0
+		if pods {
+			w.pod(0, 1, "s1", "x", "p", 1)
+		}
 		slices.SortStableFunc(w.flows, func(a, b Flow) int { return a.Time.Compare(b.Time) })
 		slices.SortStableFunc(w.recs, func(a, b telemetry.Record) int { return a.Time.Compare(b.Time) })
-		w.span(0, horizon)
-		for _, f := range findings(withLists(t, w.ds(t), "pools: [pool.example.com]\nprocesses: [listedminer]\n"), IDHiddenMiner) {
+		if !noSpan {
+			w.span(0, horizon)
+		}
+		ds := w.ds(t)
+		for _, f := range findings(withLists(t, ds, "pools: [pool.example.com]\nprocesses: [listedminer]\n"), IDHiddenMiner) {
+			if f.Entities.Pod != "" {
+				continue
+			}
 			if f.Entities.Tenant == "" {
 				unnamed++
 				continue
@@ -519,6 +639,32 @@ func TestNoNameWhileAnotherOwnerWasPossible(t *testing.T) {
 			listed := strings.Contains(reasons(f), "pool list")
 			process := slices.ContainsFunc(f.Evidence, func(e Evidence) bool { return e.Layer == Host })
 			carried, bad := false, false
+			// A process won over listed flows that could not be attributed.
+			if strings.Contains(strings.Join(f.Notes, "; "), notListed) {
+				processWins++
+				listed = false
+				for _, i := range f.recs {
+					fl := w.flows[i]
+					var holding []job
+					touching := 0
+					for _, j := range jobs {
+						from, to := at(j.from).Add(-skew), end(j).Add(skew)
+						if (j.to < 0 || !fl.Time.After(to)) && !flowEnd(fl).Before(from) {
+							touching++
+						}
+						if !fl.Time.Before(from) && !flowEnd(fl).After(to) {
+							holding = append(holding, j)
+						}
+					}
+					clearly := !noSpan && !pods && touching == 1 && len(holding) == 1
+					bad = bad || !process || clearly && !ours(holding[0])
+				}
+			}
+			bad = bad || listed && (noSpan || pods)
+			if peer := f.Entities.Peer; peer != "" {
+				peers++
+				bad = bad || !listed || peer != listedPool
+			}
 			for _, fl := range w.flows {
 				if !listed || !in(fl.Time) || fl.Peer != "pool.example.com" {
 					continue
@@ -538,10 +684,9 @@ func TestNoNameWhileAnotherOwnerWasPossible(t *testing.T) {
 				}
 				bad = bad || !inside
 			}
-			for _, p := range w.recs {
-				if !process || !in(p.Time) {
-					continue
-				}
+			// The window can also hold processes of another finding, so the
+			// finding's own are judged.
+			for _, p := range f.procs {
 				carried = true
 				bad = bad || !slices.ContainsFunc(jobs, func(j job) bool {
 					return j.id == p.SlurmJob && ours(j) && !p.Time.Before(at(j.from).Add(-skew)) && !p.Time.After(end(j).Add(skew))
@@ -561,9 +706,9 @@ func TestNoNameWhileAnotherOwnerWasPossible(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d timelines: %d findings named (%d with a job, %d with a process, %d beside regular flows, %d listed records in running jobs), %d unnamed, %d named while another owner was possible",
-		rounds, named, jobNamed, byProcess, beside, onRunning, unnamed, wrong)
-	if wrong != 0 || named < 100 || named == jobNamed || byProcess < 50 || beside < 50 || onRunning == 0 {
-		t.Errorf("%d wrong, %d named, %d with a job, %d with a process, %d beside regular flows, %d on running jobs", wrong, named, jobNamed, byProcess, beside, onRunning)
+	t.Logf("%d timelines: %d findings named (%d with a job, %d with a process, %d beside regular flows, %d listed records in running jobs, %d by a process over unattributed flows, %d showing a peer), %d unnamed, %d named while another owner was possible",
+		rounds, named, jobNamed, byProcess, beside, onRunning, processWins, peers, unnamed, wrong)
+	if wrong != 0 || named < 100 || named == jobNamed || byProcess < 50 || beside < 50 || onRunning == 0 || processWins == 0 || peers == 0 {
+		t.Errorf("%d wrong, %d named, %d with a job, %d with a process, %d beside regular flows, %d on running jobs, %d process wins, %d peers", wrong, named, jobNamed, byProcess, beside, onRunning, processWins, peers)
 	}
 }

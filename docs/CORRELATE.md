@@ -294,9 +294,10 @@ for small flows at regular intervals to an unlisted peer alone, since a daemon
 of the node makes the same pattern. A listed flow or a process in a job cgroup
 carries the name, and is judged without them
 ([the terms](GUIDE.md#what-a-match-gives)). XLR-004 does the same for
-an end of a flow that is a node. Both also need a node that runs no pods, since a
-pod on the host network looks the same, and a `--sacct-span` that covers the
-records, since a job may otherwise be missing from the file
+an end of a flow that is a node. In each of these rules a name from flow records
+also needs a node that runs no pods, since a pod on the host network looks the
+same, and a `--sacct-span` that covers those records, since a job may otherwise
+be missing from the file
 ([why](GUIDE.md#the-sacct-file)). Otherwise, and when rows of
 the `sacct` output could not be read, the finding stays, leaves the job and
 tenant out, and says why. A job that was still running counts up to the stated

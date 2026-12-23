@@ -534,6 +534,9 @@ func (f *Finding) add(s signal) {
 	if s.peer != "" && f.Entities.Peer == "" {
 		f.Entities.Peer = s.peer
 	}
+	if s.flows && f.listedPeer == "" {
+		f.listedPeer = s.peer
+	}
 	if s.proc != "" {
 		f.Entities.Process = s.proc
 	}
