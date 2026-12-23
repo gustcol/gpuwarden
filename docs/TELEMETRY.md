@@ -85,8 +85,10 @@ What `/proc` shows depends on the pod:
   its own cgroup namespace and without the word `kubepods`. A path that climbs
   out like that and starts with `pod<uid>`, or with `besteffort` or `burstable`
   and then `pod<uid>`, is a pod. A `pod<uid>` anywhere else does not count, so
-  a cgroup made inside a pod cannot pass for another pod. Both drivers were
-  seen on kind. A path with `kubepods` but no
+  a cgroup made inside a pod cannot pass for another pod. A privileged
+  container can write the node's cgroups and so pass as another pod, but it
+  already controls the node. Both drivers were seen on kind. A path with
+  `kubepods` but no
   UID the inventory knows is an unknown pod (ANM-006). Other layouts count as
   host processes, which are reported at low severity unless allowlisted.
 - For a process in a Slurm job cgroup the agent also records the job
@@ -124,6 +126,11 @@ a finding by itself:
   that no process of a pod held a GPU, the text adds that not every process
   could be read. Findings and severities stay as they are, because a tenant
   must not lower them by being unreadable.
+
+A pod that is unread round after round, while others are read, deserves a look:
+a tenant can cause this on purpose. A script that relies on the exit code of
+`anomaly` will not notice it, because that code does not change. `correlate`
+exits 3, unless you pass `--allow-skipped`, or 1 when `--fail-on` is met.
 
 Both also note a node that has GPU process records and no state record at all,
 as in a recording from a 0.1.0 agent.
@@ -484,3 +491,4 @@ trade-off, and have not been tried here.
 - Alert routing is up to your Alertmanager. `anomaly --metrics` and the example
   rules ([INTEGRATIONS.md](INTEGRATIONS.md#prometheus-output)) have not run on a
   cluster.
+- An option for `anomaly` to exit 3 when its view of the host is incomplete.

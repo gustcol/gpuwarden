@@ -95,30 +95,25 @@ the text of the GitHub release. The version rules are in
 ### Fixed
 
 - The hostPID agent of 0.1.0 (`deploy/agent/optional/hostpid.yaml` and the
-  chart's `agent.hostPID`) could not see any process that did not run as root,
-  so a pod that used a GPU without asking stayed out of the process view by
-  running as another user. Only the gauge
-  `gpuwarden_agent_proc_unreadable_processes` showed it. If you use this
-  variant: apply the new manifest or upgrade the chart, upgrade the agent and
-  `anomaly` and `correlate` together, on OpenShift apply the SCC file again,
-  and do not read "no finding" from earlier recordings as clean. The variant
-  now also adds `CAP_DAC_READ_SEARCH`, which lets the pod read any file it can
-  reach on the node, so weigh that first. The default agent is not affected.
+  chart's `agent.hostPID`) could miss GPU use. It could not see processes that
+  did not run as root, missed some other ways a pod can hold a GPU, took other
+  pods for host processes with the cgroupfs driver on cgroup v2, and a tenant
+  could make it run out of memory, after which the node recorded nothing. The
+  default agent does not run this scan and is not affected.
+
+  If you use this variant: apply the new manifest or upgrade the chart, upgrade
+  the agent and `anomaly` and `correlate` together, on OpenShift apply the SCC
+  file again, and do not read "no finding" from earlier recordings as clean.
+  The variant now also adds `CAP_DAC_READ_SEARCH`, which lets the pod read any
+  file it can reach on the node, so weigh that first. Its CPU limit is now
+  500m. `helm upgrade --reuse-values` keeps the old limit of 100m, even if you
+  never set it, so add `--set agent.resources.limits.cpu=500m`, or use
+  `--reset-then-reuse-values`.
+  [Not every way is covered](docs/TELEMETRY.md#no-unreadable-process-is-not-a-complete-view).
 - On nodes with AppArmor the variant still cannot read host processes and
   unconfined or privileged pods. It now records that. Running it without a
   profile is a separate opt-in
   ([the risk](docs/TELEMETRY.md#nodes-with-apparmor)).
-- A pod could also hold a GPU out of the agent's view with a thread that
-  unshared its files, by exiting its main thread, or by closing the device
-  after mapping it. The agent now looks for these in pod processes.
-  [Not every way is covered](docs/TELEMETRY.md#no-unreadable-process-is-not-a-complete-view).
-- With the cgroupfs driver on cgroup v2, the hostPID agent took other pods for
-  host processes, which are only reported at low severity.
-- A tenant process with a very large number of open files or mappings could run
-  the agent out of memory, and the node then recorded nothing. The agent now
-  reads them a few at a time, keeps a bounded amount, and shares its time
-  between pods. The hostPID variant gets a CPU limit of 500m, in the manifest
-  and in the chart, where a limit you set yourself still counts.
 - The agent counted nothing when it could list a process's files but was
   refused the links. It now counts such a process as unreadable, and no longer
   counts a process that exited during the scan.

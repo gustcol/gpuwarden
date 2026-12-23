@@ -326,3 +326,101 @@ func TestAgentNamesTheUnreadPod(t *testing.T) {
 		t.Errorf("state records = %+v, %v", st, err)
 	}
 }
+
+// watched records how much each call for directory entries asked for.
+type watched struct {
+	Dir
+	asked *[]int
+}
+
+func (w watched) ReadDir(n int) ([]os.DirEntry, error) {
+	*w.asked = append(*w.asked, n)
+	return w.Dir.ReadDir(n)
+}
+
+// A directory is read in batches. All at once, a process with very many
+// descriptors would take the agent's memory.
+func TestScanProcReadsDirectoriesInBatches(t *testing.T) {
+	root := fakeProc(t, map[int][]string{100: many(1000)}, map[int]string{100: podCgroup("cri-containerd")})
+	for tid := 101; tid < 700; tid++ {
+		thread(t, root, 100, tid)
+	}
+	asked := map[string]*[]int{}
+	res, err := ScanProcWith(root, ScanOptions{SameFiles: func(int, int) bool { return true },
+		OpenDir: func(p string) (Dir, error) {
+			d, err := openDir(p)
+			if err != nil {
+				return nil, err
+			}
+			name := filepath.Base(p)
+			if asked[name] == nil {
+				asked[name] = new([]int)
+			}
+			return watched{d, asked[name]}, nil
+		}})
+	if err != nil || res.Unreadable != 0 {
+		t.Fatalf("scan = %+v, %v", res, err)
+	}
+	for _, name := range []string{"fd", "task"} {
+		calls := asked[name]
+		if calls == nil || len(*calls) < 3 {
+			t.Fatalf("%s was not read in batches: %v", name, calls)
+		}
+		for _, n := range *calls {
+			if n <= 0 || n > 1024 {
+				t.Fatalf("%s: asked for %d entries at once", name, n)
+			}
+		}
+	}
+}
+
+// The agent gives another pod the first turn in each round.
+func TestAgentTurnsBetweenRounds(t *testing.T) {
+	root := fakeProc(t, map[int][]string{100: {"/dev/null"}, 200: {"/dev/null"}},
+		map[int]string{100: podCgroup("cri-containerd"), 200: otherPod()})
+	a := NewAgent(Config{Node: "n", HostPID: true, ProcRoot: root})
+	var first []string
+	round := ""
+	a.scan = ScanOptions{Readlink: func(p string) (string, error) {
+		if round == "" {
+			round = strings.Split(strings.TrimPrefix(p, root+"/"), "/")[0]
+		}
+		return os.Readlink(p)
+	}}
+	for range 3 {
+		round = ""
+		if _, err := a.Collect(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		first = append(first, round)
+	}
+	if !slices.Equal(first, []string{"100", "200", "100"}) {
+		t.Errorf("rounds began with %v", first)
+	}
+}
+
+// The deadline is checked between the threads of one process.
+func TestScanProcDeadlineInsideTheThreads(t *testing.T) {
+	root := fakeProc(t, map[int][]string{100: {}}, map[int]string{100: podCgroup("cri-containerd")})
+	for tid := 101; tid < 600; tid++ {
+		thread(t, root, 100, tid)
+	}
+	c, asked := &clock{time.Unix(0, 0)}, 0
+	res, err := ScanProcWith(root, ScanOptions{Now: c.now, Budget: 50 * time.Millisecond,
+		SameFiles: func(int, int) bool { asked++; c.t = c.t.Add(time.Millisecond); return true }})
+	if err != nil || res.Skipped != 1 || res.Unreadable != 1 || asked > 120 {
+		t.Errorf("%d threads compared, %+v, %v", asked, res, err)
+	}
+}
+
+// The first device name of a process is kept when the room for names is used
+// up, so that a holder never goes without one.
+func TestKeepTheFirstName(t *testing.T) {
+	s := &scanner{names: maxNames}
+	p := &process{}
+	s.keep(p, "/dev/nvidia0", true)
+	s.keep(p, "/dev/nvidia1", true)
+	if len(p.seen) != 1 || !p.seen["/dev/nvidia0"] || !p.blind {
+		t.Errorf("kept %v, blind %v", p.seen, p.blind)
+	}
+}
