@@ -420,30 +420,42 @@ tenants cannot write it:
   Capsule v0.16.1. Capsule administrators can move a namespace between tenants,
   and the scan does not read who they are. Releases with other webhook names
   are not grouped.
-- With any other key, the scan reads RBAC. Nothing is grouped if a tenant may
-  create or change namespaces cluster wide. On OpenShift, creating a `Project`
-  counts too. Updating one does not, because the API server refuses a label
-  change there.
+- With any other key, the scan reads RBAC.
 
-With either kind of key, nothing is grouped when a tenant holds a power that can
-be turned into that write. Cluster wide these are: impersonate, escalate or
-bind; creating pods or workload controllers; exec, attach, ephemeral containers
-or `nodes/proxy`; reading Secrets or OAuth tokens; minting service account
-tokens; approving certificates; and changing APIServices, mutating webhooks or
-mutating admission policies (with Capsule, validating webhooks too). The same
-goes for those powers in a RoleBinding in a platform namespace such as
-`kube-system`. A "tenant" here is a service account outside the platform
-namespaces, a broad group, or a user or group the scan cannot place. Holders of
-`cluster-admin` or of every verb on every resource are taken to be
-administrators. The platform's own controllers are told apart by namespace, so
-name yours with `--platform-namespaces`.
+With either kind of key, the label is used only if no possible tenant can write
+it or get the power to. The scan does not keep a list of dangerous powers. It
+asks the opposite: everything such a subject may do outside its own namespaces
+must be on a short list of what is known to be harmless. Anything else counts,
+including a custom resource the scan has never heard of, a subresource, a
+wildcard or a role it can't read.
 
-With other keys than Capsule's, a RoleBinding in a tenant namespace keeps that
-namespace apart when it allows changing the namespace object, or `escalate` or
-`bind` on roles. The default `admin` and `edit` roles do not: writing roles and
-rolebindings without those two verbs can't grant more than the holder has. Their
-impersonation, tokens and pods reach only the service accounts of that
-namespace, and those are judged by their own grants.
+- A "possible tenant" is a service account outside the platform namespaces, a
+  broad group, or a user or group the scan can't place.
+- Harmless anywhere: reading a few objects that hold no credentials (such as
+  namespaces, nodes and storage classes), and what clusters give every user by
+  default, such as self subject reviews and OpenShift project requests.
+- A grant cluster wide or in a platform namespace such as `kube-system` that
+  goes further refuses the label.
+- A RoleBinding in a tenant namespace only reaches that namespace, so it keeps
+  that one apart. There the subject may read anything and change what the
+  default `admin` and `edit` roles change, including what cert-manager adds to
+  them. `escalate`, `bind`, changing the namespace object and resources the
+  scan doesn't know, such as other custom resources, keep it apart. A service
+  account of another namespace gets only the "harmless anywhere" list.
+- With Capsule's key, creating, changing and deleting namespaces is left to the
+  webhooks, and only cluster wide and platform grants are judged.
+
+The reason in the report names the subjects, up to ten, and what each may do.
+There are two ways out. Declare what belongs to the platform with
+`--platform-namespaces`; operators such as cert-manager, the GPU operator or
+the Prometheus operator need this. Or group the namespaces with `--tenant-map`,
+which does not depend on RBAC.
+
+Two kinds of names are trusted. Any user or group bound to `cluster-admin`, or
+to every verb on every resource, is an administrator everywhere, even if it is
+a group that tenants can join. And a user or group whose name starts with
+`system:` is taken to be part of Kubernetes, so your identity provider must not
+hand out such names.
 
 The scan can't see everything that writes a label. Access outside RBAC (cloud
 IAM, an authorization webhook) is invisible to it, and so is who wrote the label

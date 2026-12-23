@@ -478,11 +478,9 @@ func TestTenantLabelEscalationClusterWide(t *testing.T) {
 	// What cannot lead to a namespace write changes nothing. Changing or
 	// patching a project cannot change its labels.
 	for name, extra := range map[string]string{
-		"policies":         crb("networking.k8s.io", "networkpolicies", "'*'", blueSA),
-		"quotas":           crb("", "resourcequotas", "patch", blueSA),
 		"project update":   crb("project.openshift.io", "projects", "update, patch", blueSA),
 		"project requests": crb("project.openshift.io", "projectrequests", "create", "{kind: Group, name: 'system:authenticated:oauth'}"),
-		"reads":            crb("", "pods, namespaces", "get, list", "{kind: Group, name: 'system:authenticated'}"),
+		"reads":            crb("", "nodes, namespaces", "get, list", "{kind: Group, name: 'system:authenticated'}"),
 		"system pods":      grant("RoleBinding", "kube-system", "", "pods", "create", "{kind: User, name: 'system:kube-scheduler'}"),
 	} {
 		if g := groupingOf(t, labelCluster()+extra, byLabel()); g.JoinedNamespaces != 2 {
@@ -599,5 +597,125 @@ func TestGroupingSaysWhatItRemoved(t *testing.T) {
 	}
 	if len(plain.Findings)-len(got.Findings) != n {
 		t.Errorf("removed %v, but %d findings became %d", got.Grouping.Removed, len(plain.Findings), len(got.Findings))
+	}
+}
+
+// Whatever is not known to be harmless counts, whether or not the scan knows
+// what it could lead to.
+func TestTenantLabelAllowList(t *testing.T) {
+	const (
+		adm  = "admissionregistration.k8s.io"
+		cert = "certificates.k8s.io"
+	)
+	named := func(s string) string { return strings.Replace(s, "verbs: [", "resourceNames: [x], verbs: [", 1) }
+	crb := func(group, resources, verbs string) string {
+		return grant("ClusterRoleBinding", "", group, resources, verbs, blueSA)
+	}
+	sys := func(group, resources, verbs string) string {
+		return grant("RoleBinding", "kube-system", group, resources, verbs, blueSA)
+	}
+	for name, extra := range map[string]string{
+		"invented":                  crb("example.com", "widgets", "frobnicate"),
+		"invented read":             crb("example.com", "widgets", "get"),
+		"patch pods":                crb("", "pods", "patch"),
+		"capsule configuration":     crb("capsule.clastix.io", "capsuleconfigurations", "patch"),
+		"openshift groups":          crb("user.openshift.io", "groups", "patch"),
+		"cluster policy":            crb("nvidia.com", "clusterpolicies", "patch"),
+		"persistent volumes":        crb("", "persistentvolumes", "create"),
+		"named nodes proxy":         named(crb("", "nodes/proxy", "get")),
+		"named api services":        named(crb("apiregistration.k8s.io", "apiservices", "patch")),
+		"sign":                      crb(cert, "signers", "sign"),
+		"approve":                   crb(cert, "certificatesigningrequests/approval", "update"),
+		"crd":                       crb("apiextensions.k8s.io", "customresourcedefinitions", "patch"),
+		"nodes":                     crb("", "nodes", "patch"),
+		"attach":                    crb("", "pods/attach", "create"),
+		"ephemeral":                 crb("", "pods/ephemeralcontainers", "patch"),
+		"oauth tokens":              crb("oauth.openshift.io", "oauthaccesstokens", "list"),
+		"mutating policy bindings":  crb(adm, "mutatingadmissionpolicybindings", "create"),
+		"invented subresource":      crb("", "nodes/status", "get"),
+		"wildcard read":             crb("", "'*'", "get"),
+		"wildcard group":            crb("*", "namespaces", "get"),
+		"debug url":                 "---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata: {name: url}\nrules: [{nonResourceURLs: ['/debug/*'], verbs: [get]}]\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata: {name: url}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: url}\nsubjects: [" + blueSA + "]\n",
+		"configmaps in kube-system": sys("", "configmaps", "update"),
+		"services in kube-system":   sys("", "services, endpoints", "patch"),
+		"secrets in kube-system":    sys("", "secrets", "get"),
+	} {
+		g := groupingOf(t, labelCluster()+extra, byLabel())
+		if g.JoinedNamespaces != 0 || !strings.Contains(g.LabelNotUsed, "--platform-namespaces") || !strings.Contains(g.LabelNotUsed, "--tenant-map") {
+			t.Errorf("%s: %+v", name, g)
+		}
+	}
+	// In one tenant namespace, that one stays apart.
+	base := nodeCluster("", "red-1", "blue") + labelled("red-1", "red") + labelled("blue", "red") + adminRBAC
+	for name, extra := range map[string]string{
+		"invented resource": grant("RoleBinding", "blue", "example.com", "widgets", "create", userLee),
+		"invented verb":     grant("RoleBinding", "blue", "", "pods", "frobnicate", userLee),
+		"from elsewhere":    grant("RoleBinding", "blue", "", "secrets", "get", "{kind: ServiceAccount, name: ci, namespace: red-1}"),
+		"everyone":          grant("RoleBinding", "blue", "", "pods", "create", "{kind: Group, name: 'system:authenticated'}"),
+	} {
+		g := groupingOf(t, base+extra, byLabel())
+		if g.JoinedNamespaces != 0 || g.LabelNotUsed != "" || len(g.Apart) != 1 || g.Apart[0].Namespace != "blue" {
+			t.Errorf("%s: %+v", name, g)
+		}
+	}
+	// Every subject that counts is named, up to ten.
+	many := labelCluster()
+	for i := range 12 {
+		many += fmt.Sprintf("---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata: {name: b%d}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: relabel}\nsubjects: [{kind: User, name: u%02d}]\n", i, i)
+	}
+	many += "---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata: {name: relabel}\nrules: [{apiGroups: [''], resources: [pods], verbs: [patch]}]\n"
+	g := groupingOf(t, many, byLabel())
+	for _, want := range []string{"User u00 may patch pods", "User u09", "and 2 more"} {
+		if !strings.Contains(g.LabelNotUsed, want) {
+			t.Errorf("no %q in %q", want, g.LabelNotUsed)
+		}
+	}
+}
+
+// What clusters give every user by default, and a group that holds
+// cluster-admin, leave the label usable.
+func TestTenantLabelDefaultGrants(t *testing.T) {
+	everyone := "{kind: Group, name: 'system:authenticated'}"
+	crb := func(group, resources, verbs string) string {
+		return grant("ClusterRoleBinding", "", group, resources, verbs, everyone)
+	}
+	m := labelCluster() +
+		strings.ReplaceAll(crb("authorization.k8s.io", "selfsubjectaccessreviews, selfsubjectrulesreviews", "create"), "name: zz", "name: a") +
+		strings.ReplaceAll(crb("project.openshift.io", "projectrequests", "create, list"), "name: zz", "name: b") +
+		strings.ReplaceAll(crb("build.openshift.io", "builds/docker", "create"), "name: zz", "name: c") +
+		strings.ReplaceAll(crb("oauth.openshift.io", "oauthaccesstokens", "delete"), "name: zz", "name: d") +
+		strings.ReplaceAll(grant("RoleBinding", "kube-public", "", "configmaps", "get", "{kind: User, name: 'system:anonymous'}"), "verbs: [", "resourceNames: [cluster-info], verbs: [") +
+		"---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata: {name: scc}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: 'system:openshift:scc:restricted-v2'}\nsubjects: [" + everyone + "]\n" +
+		"---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata: {name: ops}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}\nsubjects: [{kind: Group, name: ops}]\n" +
+		grant("ClusterRoleBinding", "", "", "pods", "patch", "{kind: Group, name: ops}")
+	if g := groupingOf(t, m, byLabel()); g.JoinedNamespaces != 2 || len(g.Apart) != 0 {
+		t.Errorf("%+v", g)
+	}
+}
+
+// The webhooks have to see the status and finalize subresources too, and a
+// writer of them, or anything else not listed, refuses Capsule's label.
+func TestCapsuleGuardCoverage(t *testing.T) {
+	const closed = "failurePolicy: Fail"
+	base := nodeCluster("", "red-1", "red-2") + nsWriter("ClusterRoleBinding", "", "create, patch", "{kind: Group, name: projectcapsule.dev}") +
+		capsuleNS("red-1", "red", "red") + capsuleNS("red-2", "red", "red")
+	hooks := capsuleHooks(closed, closed)
+	for _, sub := range []string{"namespaces/status", "namespaces/finalize"} {
+		cut := strings.ReplaceAll(strings.ReplaceAll(hooks, ", "+sub, ""), "'"+sub+"', ", "")
+		if cut == hooks {
+			t.Fatalf("the fixture has no %s to take out", sub)
+		}
+		if g := groupingOf(t, base+cut, capsuleOptions()); g.JoinedNamespaces != 0 {
+			t.Errorf("without %s: %+v", sub, g)
+		}
+	}
+	for name, extra := range map[string]string{
+		"validating webhooks": grant("ClusterRoleBinding", "", "admissionregistration.k8s.io", "validatingwebhookconfigurations", "delete", blueSA),
+		"configuration":       grant("ClusterRoleBinding", "", "capsule.clastix.io", "capsuleconfigurations", "patch", blueSA),
+		"services of capsule": grant("RoleBinding", "capsule-system", "", "services", "patch", blueSA),
+	} {
+		if g := groupingOf(t, base+hooks+extra, capsuleOptions()); g.JoinedNamespaces != 0 {
+			t.Errorf("%s: %+v", name, g)
+		}
 	}
 }
