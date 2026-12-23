@@ -16,6 +16,13 @@ the text of the GitHub release. The version rules are in
   used only in a live scan, and only when tenants cannot write it. The report
   says what was grouped, what was kept apart and how many findings that took
   out, under `scope.tenantGrouping`.
+- A Grafana dashboard for the metrics, in
+  `deploy/prometheus/grafana/gpuwarden.json`. A missing, failed, incomplete or
+  old result shows as such and never as zero findings. The Helm chart can
+  install it as a ConfigMap for the Grafana sidecar
+  (`grafanaDashboard.enabled`, off by default).
+- The Helm chart has been run on plain Kubernetes, in a lab without GPUs
+  ([what was tested](docs/INTEGRATIONS.md#what-was-tested)).
 - `gpuwarden scan --policyreport <file>` writes the findings as
   `wgpolicyk8s.io/v1alpha2` `PolicyReport` and `ClusterPolicyReport` objects,
   for viewers that do not read OpenReports. It says the same as
