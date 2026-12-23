@@ -169,7 +169,11 @@ func TestParseOpenSMConf(t *testing.T) {
 	}
 	// Absent options mean the defaults.
 	s, err = ParseOpenSMConf([]byte("sm_priority 14\n"))
-	if err != nil || !reflect.DeepEqual(*s, want) {
+	if err != nil || len(s.Absent) != 4 {
+		t.Fatalf("minimal file: %+v %v", s, err)
+	}
+	s.Absent = nil
+	if !reflect.DeepEqual(*s, want) {
 		t.Errorf("minimal file: %+v %v", s, err)
 	}
 	for in, check := range map[string]func(*OpenSMSettings) bool{
@@ -302,4 +306,100 @@ func FuzzParseOpenSMConf(f *testing.F) {
 func FuzzParseTenants(f *testing.F) {
 	f.Add([]byte("tenants:\n  a:\n    - guid: 0x1\n      pkeys: smpquery-pkeys-a.txt\ninfrastructure:\n  - guid: 2\n"))
 	f.Fuzz(func(t *testing.T, data []byte) { _, _ = ParseTenants(data) })
+}
+
+const limitedDefault = "Default=0x7fff: ALL=limited, SELF=full;\n"
+
+// Cases where OpenSM's parser (osm_prtn_config.c) rejects a file, and so
+// gives every port full membership.
+func TestParsePartitionsConfRejectsLikeOpenSM(t *testing.T) {
+	for name, in := range map[string]string{
+		"semicolon first":       "; " + limitedDefault,
+		"semicolon on own line": limitedDefault + ";\nA=0x1: 0x10=full;\n",
+		"double semicolon":      limitedDefault + "A=1: 0x10;;\n",
+		"bad mgid with flags":   limitedDefault + "A=0x1: mgid=notagid,sl=3;\n",
+		"unicast mgid, flags":   limitedDefault + "A=0x1: mgid=fe80::1,sl=3;\n",
+		"mgid without value":    limitedDefault + "A=0x1: mgid;\n",
+		"binary P_Key":          limitedDefault + "A=0b101: 0x10=full;\n",
+		"0o GUID":               limitedDefault + "A=0x1: 0o17=full;\n",
+		"0b GUID":               limitedDefault + "A=0x1: 0b11=full;\n",
+	} {
+		if _, err := ParsePartitionsConf([]byte(in)); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	// What OpenSM does here depends on what its line buffer still holds, so
+	// these read, but never as clean.
+	for _, in := range []string{
+		"A=0x1: 0x10=full\n;\n",
+		"A=0x1: 0x10\n; B=0x2: 0x20=full;\n",
+		"A=0x1: mgid=ff12:401b::1;\nB=0x2: 0x20;\n",
+	} {
+		p, err := ParsePartitionsConf([]byte(limitedDefault + in))
+		if err != nil || len(p.Gaps) == 0 {
+			t.Errorf("%q: want a gap, got %v", in, err)
+		}
+	}
+	// OpenSM accepts a bad mgid with nothing after it, and drops the group.
+	for _, in := range []string{"A=0x1: mgid=notagid;\n", "A=0x1: mgid=224.0.0.1\n"} {
+		p, err := ParsePartitionsConf([]byte(limitedDefault + in))
+		if err != nil || len(p.Gaps) == 0 {
+			t.Errorf("%q: want a gap, got %v", in, err)
+		}
+	}
+}
+
+// OpenSM keeps 31 bytes of a partition name, so a longer one is never found
+// again.
+func TestLongPartitionNamesAreNotMerged(t *testing.T) {
+	const name = "an-extremely-long-partition-name-0001"
+	p, err := ParsePartitionsConf([]byte(limitedDefault + name + ": 0x10=full;\n" + name + ": 0x20=full;\n"))
+	if err != nil || len(p.List) != 3 {
+		t.Fatalf("%d partitions, %v; want Default and two others", len(p.List), err)
+	}
+}
+
+func TestParseOpenSMConfNeedsAKnownOption(t *testing.T) {
+	for _, in := range []string{"Host foo\nUser bar\n", "hello world\n"} {
+		if _, err := ParseOpenSMConf([]byte(in)); err == nil {
+			t.Errorf("%q: accepted as opensm.conf", in)
+		}
+	}
+}
+
+func TestPartitionConfigFileSetting(t *testing.T) {
+	for in, want := range map[string]string{
+		"sm_priority 1\n": "",
+		"partition_config_file /etc/opensm/partitions.conf\n": "",
+		"partition_config_file (null)\n":                      "",
+		"partition_config_file /etc/opensm/other.conf\n":      "/etc/opensm/other.conf",
+	} {
+		s, err := ParseOpenSMConf([]byte(in))
+		if err != nil || s.PartitionFile != want {
+			t.Errorf("%q: %+v %v", in, s, err)
+		}
+	}
+}
+
+// A file with more partitions than are judged must not read as clean.
+func TestManyPartitionsAreAGap(t *testing.T) {
+	var b strings.Builder
+	b.WriteString(limitedDefault)
+	for i := 1; i <= fabricMaxJudged+1; i++ {
+		fmt.Fprintf(&b, "%d: ALL;\n", i)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, FabricFilePartitions), []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := FabricFromDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Resources) > fabricMaxJudged {
+		t.Errorf("%d resources", len(res.Resources))
+	}
+	if !strings.Contains(fmt.Sprint(res.Details), "partitions were judged") {
+		t.Errorf("no gap: %v", res.Details)
+	}
 }

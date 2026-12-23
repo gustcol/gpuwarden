@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -93,8 +94,8 @@ func TestScanFabricFindings(t *testing.T) {
 		got[f.RuleID+" "+f.Severity]++
 	}
 	// 201: the listed GUID, the saved table, the shared partition.
-	// 202: m_key and enforcement high, sm_key and sa_key medium.
-	want := map[string]int{"GPW-201 high": 3, "GPW-202 high": 2, "GPW-202 medium": 2}
+	// 202: m_key high; enforcement, sm_key and sa_key medium.
+	want := map[string]int{"GPW-201 high": 3, "GPW-202 high": 1, "GPW-202 medium": 3}
 	if rep.Platform != "fabric" || len(got) != len(want) {
 		t.Fatalf("platform %q, findings %v", rep.Platform, got)
 	}
@@ -166,5 +167,169 @@ func TestScanFabricEscapesNames(t *testing.T) {
 	}
 	if !strings.Contains(out, "GPW-201") {
 		t.Error("the shared partition was not reported")
+	}
+}
+
+type fabricResult struct {
+	Findings     []struct{ RuleID, Severity, Message string }
+	SkippedRules []struct{ RuleID, Detail string }
+}
+
+// scanCase scans two tenants (a on port 0x10, b on 0x20) with the given files.
+// A table is the key list of one port, as smpquery prints it.
+func scanCase(t *testing.T, partitions, opensm string, tables map[string]string) fabricResult {
+	t.Helper()
+	dir := t.TempDir()
+	port := func(guid, name string) string {
+		if _, ok := tables[name]; ok {
+			return "{guid: \"" + guid + "\", pkeys: smpquery-pkeys-" + name + ".txt}"
+		}
+		return "{guid: \"" + guid + "\"}"
+	}
+	files := map[string]string{
+		"partitions.conf": partitions,
+		"opensm.conf":     opensm,
+		"tenants.yaml": "tenants:\n  a: [" + port("0x10", "a") + "]\n  b: [" + port("0x20", "b") + "]\n" +
+			"infrastructure: [" + port("0x1", "sm") + "]\n",
+	}
+	for name, keys := range tables {
+		row := strings.Fields(keys)
+		for len(row) < 8 {
+			row = append(row, "0x0000")
+		}
+		files["smpquery-pkeys-"+name+".txt"] = "   0: " + strings.Join(row, " ") + "\n8 pkeys capacity for this port\n"
+	}
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := filepath.Join(t.TempDir(), "r.json")
+	scan([]string{"--fabric-dir", dir, "--json", out})
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r fabricResult
+	if err := json.Unmarshal(data, &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func (r fabricResult) severities(rule string) string {
+	var s []string
+	for _, f := range r.Findings {
+		if f.RuleID == rule {
+			s = append(s, f.Severity)
+		}
+	}
+	return strings.Join(s, ",")
+}
+
+func (r fabricResult) text() string { return fmt.Sprint(r.Findings, r.SkippedRules) }
+
+const (
+	safeSM   = "m_key 0x5\nm_key_protection_level 2\nsm_key 5\nsa_key 5\n"
+	safeDef  = "Default=0x7fff: ALL=limited, SELF=full;\n"
+	mismatch = "does not match partitions.conf"
+)
+
+func TestScanFabricCombinesConfAndTables(t *testing.T) {
+	// b is full in 0x5 by the file, a's table holds it.
+	r := scanCase(t, safeDef+"B=0x5: 0x20=full;\n", safeSM, map[string]string{"a": "0x7fff 0x8005"})
+	if got := r.severities("GPW-201"); got != "high" || !strings.Contains(r.text(), "0x0005") {
+		t.Errorf("shared partition: %q %s", got, r.text())
+	}
+	if !strings.Contains(r.text(), mismatch) {
+		t.Errorf("no gap for the table: %s", r.text())
+	}
+	// A table that lacks a key the file gives.
+	r = scanCase(t, safeDef+"A=0xa: 0x10=full;\n", safeSM, map[string]string{"a": "0x7fff"})
+	if !strings.Contains(r.text(), mismatch) {
+		t.Errorf("missing key is not a gap: %s", r.text())
+	}
+	// The SM's own port: SELF is in the file, its GUID is not.
+	r = scanCase(t, safeDef+"A=0xa: 0x10=full, SELF=full;\n", safeSM,
+		map[string]string{"sm": "0xffff 0x800a", "a": "0x7fff 0x800a"})
+	if len(r.SkippedRules) != 0 || len(r.Findings) != 0 {
+		t.Errorf("subnet manager port: %s", r.text())
+	}
+}
+
+func TestScanFabricBlanketFullMembership(t *testing.T) {
+	r := scanCase(t, "Default=0x7fff: ALL=full, 0x10=limited, 0x20=limited;\n", safeSM, nil)
+	if got := r.severities("GPW-201"); got != "low" {
+		t.Errorf("every tenant port limited: %q", got)
+	}
+	r = scanCase(t, "Default=0x7fff: ALL=full, 0x10=limited;\n", safeSM, nil)
+	if got := r.severities("GPW-201"); got != "high" {
+		t.Errorf("one tenant port full: %q", got)
+	}
+}
+
+func TestScanFabricOpenSMSettings(t *testing.T) {
+	r := scanCase(t, safeDef, safeSM+"part_enforce off\n", nil)
+	if got := r.severities("GPW-202"); got != "medium" {
+		t.Errorf("enforcement off: %q", got)
+	}
+	r = scanCase(t, safeDef, safeSM+"partition_config_file /etc/opensm/other.conf\n", nil)
+	if !strings.Contains(r.text(), "/etc/opensm/other.conf") {
+		t.Errorf("other partition file: %s", r.text())
+	}
+	r = scanCase(t, safeDef, "sm_priority 3\n", nil)
+	if n := strings.Count(r.text(), "not set in the file"); n != 3 {
+		t.Errorf("absent options: %d say so: %s", n, r.text())
+	}
+}
+
+// Names that only differ past the point where output cuts them are still two
+// tenants, and two ports.
+func TestScanFabricLongNamesStayApart(t *testing.T) {
+	long := strings.Repeat("t", 90)
+	table := "smpquery-pkeys-" + strings.Repeat("n", 90)
+	dir := t.TempDir()
+	const row = "   0: 0xffff 0x0000 0x0000 0x0000 0x0000 0x0000 0x0000 0x0000\n8 pkeys capacity for this port\n"
+	for name, content := range map[string]string{
+		"partitions.conf": safeDef + "S=0x5: 0x10=full, 0x20=full;\n",
+		"opensm.conf":     safeSM,
+		"tenants.yaml": "tenants:\n  " + long + "-one: [{guid: \"0x10\", pkeys: " + table + "-one.txt}]\n" +
+			"  " + long + "-two: [{guid: \"0x20\", pkeys: " + table + "-two.txt}]\n",
+		table + "-one.txt": row,
+		table + "-two.txt": row,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := filepath.Join(t.TempDir(), "r.json")
+	scan([]string{"--fabric-dir", dir, "--json", out})
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r struct {
+		Findings []struct {
+			Message  string
+			Resource struct{ Kind, Name string }
+		}
+	}
+	if err := json.Unmarshal(data, &r); err != nil {
+		t.Fatal(err)
+	}
+	ports, shared := map[string]bool{}, ""
+	for _, f := range r.Findings {
+		if f.Resource.Kind == "InfiniBandPort" {
+			ports[f.Resource.Name] = true
+		}
+		if strings.Contains(f.Message, "partition 0x0005") {
+			shared = f.Message
+		}
+	}
+	if len(ports) != 2 {
+		t.Errorf("port names: %v", ports)
+	}
+	if !strings.Contains(shared, "#1") || !strings.Contains(shared, "#2") {
+		t.Errorf("shared partition does not name both tenants apart: %q", shared)
 	}
 }

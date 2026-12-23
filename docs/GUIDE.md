@@ -687,9 +687,10 @@ under `infrastructure`.
 
 | Rule | Severity | What it flags |
 | --- | --- | --- |
-| GPW-201 | high | `ALL` or `ALL_CAS` gives every port full membership of the default partition; a tenant port is listed as a full member of it, or its saved table holds `0xffff`; two tenants are in one other partition and at least one side is a full member |
-| GPW-202 | high | `m_key` is zero; `m_key` is set with `m_key_protection_level 0`, so the key can be read; partition enforcement is off |
-| GPW-202 | medium | `sm_key` or `sa_key` is zero or the public default 1 |
+| GPW-201 | high | a tenant port is a full member of the default partition: listed as one, taken in by `ALL` or `ALL_CAS`, or holding `0xffff` in its saved table; two tenants are in one other partition, by `partitions.conf` and the saved tables taken together, and at least one side is a full member |
+| GPW-201 | low | `ALL` or `ALL_CAS` gives full membership of the default partition, but every listed tenant port is set back to limited |
+| GPW-202 | high | `m_key` is zero; `m_key` is set with `m_key_protection_level 0`, so the key can be read |
+| GPW-202 | medium | `sm_key` or `sa_key` is zero or the public default 1; partition enforcement is off on the switches (the receiving adapter still checks the P_Key, so it is one of two layers) |
 | GPW-202 | low | `m_key_protection_level 1`; `part_enforce` is `in` or `out` only |
 
 GPW-201 is high and not critical because a full member can send packets to
@@ -715,6 +716,23 @@ file, and GPUWarden can't see them.
   default partition.
 - Keywords and flags may be shortened (`AL=lim` is `ALL=limited`), and `guid=`
   with nothing after it means full.
+- OpenSM keeps 31 bytes of a partition name, so two definitions with a longer
+  name and no P_Key are two partitions.
+- A `;` at the start of a line (or two in a row) and a `;` right after an
+  `mgid` with no flags make OpenSM read leftover bytes from its line buffer.
+  Whether it then accepts the file depends on the lines before, so the scan is
+  marked incomplete. Put the `;` at the end of a line that has something on it,
+  and give the `mgid` line a flag.
+
+Membership in a partition is judged from `partitions.conf` and the saved
+tables together. Names too long to print in full, or that print alike, get a
+number (`#1`, `#2`).
+
+A `partition_config_file` in `opensm.conf` that is neither
+`/etc/opensm/partitions.conf` nor `/etc/rdma/partitions.conf` also leaves the
+scan incomplete, because the file saved here may not be the one in use. So does
+a saved table that doesn't match `partitions.conf`, and a file with more than
+4096 partitions (only the first 4096 are judged).
 
 A scan is incomplete (exit 3 without findings at or above `--fail-on`) when a
 file is missing, too large or not understood, when `partitions.conf` names a

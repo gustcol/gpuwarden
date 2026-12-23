@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -33,6 +34,9 @@ const (
 	fabricMaxFile       = 1 << 20 // opensm.conf, tenants.yaml, one P_Key table
 	fabricMaxTables     = 4096
 	fabricMaxGaps       = 5 // reasons quoted in a skip detail
+	// fabricMaxJudged bounds the work: rules compare each partition with each
+	// port. A real HCA holds 128 P_Keys.
+	fabricMaxJudged = 4096
 )
 
 // Printable returns a name fit for a terminal or a report. Tenant, partition
@@ -48,6 +52,34 @@ func Printable(s string) string {
 		}
 	}
 	return s
+}
+
+// labels gives each name its printable form. Names are identities and stay
+// apart even when their printable forms are cut or quoted to the same text:
+// those get a number.
+func labels(names []string) map[string]string {
+	names = slices.Compact(slices.Sorted(slices.Values(names)))
+	count := map[string]int{}
+	for _, n := range names {
+		count[Printable(n)]++
+	}
+	out := make(map[string]string, len(names))
+	used := map[string]bool{}
+	next := map[string]int{}
+	for _, n := range names {
+		base := Printable(n)
+		label := base
+		for count[base] > 1 || used[label] {
+			next[base]++
+			label = fmt.Sprintf("%s #%d", base, next[base])
+			if !used[label] {
+				break
+			}
+		}
+		used[label] = true
+		out[n] = label
+	}
+	return out
 }
 
 func isTableName(name string) bool {
@@ -104,8 +136,25 @@ func FabricFromDir(dir string) (*Result, error) {
 	}
 	var partGaps gaps
 
+	// opensm.conf is read first: it can say that OpenSM uses another
+	// partitions.conf.
+	var sm *OpenSMSettings
+	data, smErr := readFabricFile(dir, FabricFileOpenSM, fabricMaxFile)
+	if smErr == nil {
+		if sm, smErr = ParseOpenSMConf(data); smErr != nil {
+			smErr = fmt.Errorf("%s: %w", FabricFileOpenSM, smErr)
+		}
+	}
+	if sm != nil && sm.PartitionFile != "" {
+		path := "a value that is not an absolute path"
+		if strings.HasPrefix(sm.PartitionFile, "/") {
+			path = Printable(sm.PartitionFile)
+		}
+		partGaps.add("%s sets partition_config_file to %s, so check that %s here is a copy of that file", FabricFileOpenSM, path, FabricFilePartitions)
+	}
+
 	tenants := &Tenants{}
-	data, err := readFabricFile(dir, FabricFileTenants, fabricMaxFile)
+	data, err = readFabricFile(dir, FabricFileTenants, fabricMaxFile)
 	if err == nil {
 		var t *Tenants
 		if t, err = ParseTenants(data); err == nil {
@@ -120,6 +169,7 @@ func FabricFromDir(dir string) (*Result, error) {
 		known[p.GUID] = true
 	}
 
+	var judged []*Partition
 	havePartitions := false
 	data, err = readFabricFile(dir, FabricFilePartitions, fabricMaxPartitions)
 	if err == nil {
@@ -143,7 +193,12 @@ func FabricFromDir(dir string) (*Result, error) {
 			if unknown > 0 {
 				partGaps.add("%s names %d port GUIDs that %s does not list", FabricFilePartitions, unknown, FabricFileTenants)
 			}
-			for _, part := range p.List {
+			judged = p.List
+			if len(judged) > fabricMaxJudged {
+				judged = judged[:fabricMaxJudged]
+				partGaps.add("%s has %d partitions and only the first %d partitions were judged", FabricFilePartitions, len(p.List), fabricMaxJudged)
+			}
+			for _, part := range judged {
 				res.Resources = append(res.Resources, partitionResource(part, p.Empty))
 			}
 		}
@@ -174,15 +229,17 @@ func FabricFromDir(dir string) (*Result, error) {
 			partGaps.add("%s is not listed in %s", Printable(f), FabricFileTenants)
 		}
 	}
+	var tenantNames, portNames []string
+	for _, p := range tenants.Ports {
+		tenantNames = append(tenantNames, p.Tenant)
+		portNames = append(portNames, portName(p))
+	}
+	tenantLabels, portLabels := labels(tenantNames), labels(portNames)
 	tables := 0
 	for _, p := range tenants.Ports {
-		spec := map[string]any{"tenant": "", "guid": fmt.Sprintf("0x%016x", p.GUID), "table": Printable(p.Table)}
-		if p.Tenant != "" {
-			spec["tenant"] = Printable(p.Tenant)
-		}
-		name := fmt.Sprintf("0x%016x", p.GUID)
+		spec := map[string]any{"tenant": p.Tenant, "label": tenantLabels[p.Tenant], "guid": fmt.Sprintf("0x%016x", p.GUID)}
+		name := portLabels[portName(p)]
 		if p.Table != "" {
-			name = Printable(strings.TrimSuffix(strings.TrimPrefix(p.Table, fabricTablePrefix), fabricTableSuffix))
 			data, err := readFabricFile(dir, p.Table, fabricMaxFile)
 			var keys []uint16
 			if err == nil {
@@ -201,6 +258,9 @@ func FabricFromDir(dir string) (*Result, error) {
 				}
 				spec["pkeys"] = held
 				tables++
+				if havePartitions && !tableMatches(judged, p, keys) {
+					partGaps.add("%s does not match %s, so the subnet manager may run with other settings", Printable(p.Table), FabricFilePartitions)
+				}
 			}
 		}
 		res.Resources = append(res.Resources, model.NewFabric(model.KindFabricPort, name, spec))
@@ -215,15 +275,8 @@ func FabricFromDir(dir string) (*Result, error) {
 	}
 
 	var smGaps gaps
-	data, err = readFabricFile(dir, FabricFileOpenSM, fabricMaxFile)
-	var sm *OpenSMSettings
-	if err == nil {
-		if sm, err = ParseOpenSMConf(data); err != nil {
-			err = fmt.Errorf("%s: %w", FabricFileOpenSM, err)
-		}
-	}
-	if err != nil {
-		smGaps.add("%v", err)
+	if smErr != nil {
+		smGaps.add("%v", smErr)
 		missing(model.KindFabricSM, smGaps)
 		return res, nil
 	}
@@ -234,9 +287,44 @@ func FabricFromDir(dir string) (*Result, error) {
 	// Only the state of each key goes on: the values are dropped by the parser.
 	res.Resources = append(res.Resources, model.NewFabric(model.KindFabricSM, FabricFileOpenSM, map[string]any{
 		"mkey": string(sm.MKey), "smkey": string(sm.SMKey), "sakey": string(sm.SAKey),
-		"protection": sm.Protection, "enforce": sm.Enforce,
+		"protection": sm.Protection, "enforce": sm.Enforce, "absent": sm.Absent,
 	}))
 	return res, nil
+}
+
+// portName is what a port is called in findings: its table's label, or its
+// GUID.
+func portName(p FabricPort) string {
+	if p.Table == "" {
+		return fmt.Sprintf("0x%016x", p.GUID)
+	}
+	return strings.TrimSuffix(strings.TrimPrefix(p.Table, fabricTablePrefix), fabricTableSuffix)
+}
+
+// tableMatches says whether a saved P_Key table holds what partitions.conf
+// gives the port. An infrastructure port may be the subnet manager's own,
+// which SELF names without a GUID and which OpenSM keeps in the default
+// partition.
+func tableMatches(partitions []*Partition, port FabricPort, keys []uint16) bool {
+	held := map[uint16]Membership{}
+	for _, k := range keys {
+		base, m := k&0x7fff, LimitedMember
+		if k&0x8000 != 0 {
+			m = FullMember
+		}
+		if base != 0 {
+			held[base] = max(held[base], m)
+		}
+	}
+	for _, p := range partitions {
+		want, got := p.Membership(port.GUID), held[p.PKey]
+		delete(held, p.PKey)
+		sm := port.Tenant == "" && got != NotMember && (got == p.Self || p.PKey == defaultPKey)
+		if got != want && !sm {
+			return false
+		}
+	}
+	return len(held) == 0
 }
 
 func partitionResource(p *Partition, empty bool) model.Resource {

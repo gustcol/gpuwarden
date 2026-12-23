@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -37,8 +38,16 @@ type OpenSMSettings struct {
 	MKey, SMKey, SAKey KeyState
 	Protection         int    // m_key_protection_level
 	Enforce            string // both, in, out or off
-	Gaps               []string
+	// Absent names the protection options the file does not set.
+	Absent []string
+	// PartitionFile is partition_config_file when it is not a default path.
+	PartitionFile string
+	Gaps          []string
 }
+
+// The default of partition_config_file: upstream's, and the one RHEL and
+// Fedora build in.
+var partitionFileDefaults = []string{"", "(null)", "/etc/opensm/partitions.conf", "/etc/rdma/partitions.conf"}
 
 // maxOpenSMLine is below the 1023 bytes OpenSM reads at a time.
 const maxOpenSMLine = 1022
@@ -64,7 +73,8 @@ func ParseOpenSMConf(data []byte) (*OpenSMSettings, error) {
 	s := &OpenSMSettings{MKey: KeyZero, SMKey: KeyDefault, SAKey: KeyDefault, Enforce: "both"}
 	bad := map[string]bool{} // options with a value OpenSM rejects
 	enforce, noEnforce := "both", false
-	options := 0
+	known := 0
+	seen := map[string]bool{}
 	for i, line := range strings.Split(string(data), "\n") {
 		if len(line) > maxOpenSMLine {
 			return nil, fmt.Errorf("line %d is too long", i+1)
@@ -81,7 +91,10 @@ func ParseOpenSMConf(data []byte) (*OpenSMSettings, error) {
 		if !openSMKey.MatchString(name) {
 			return nil, fmt.Errorf("line %d is not a \"name value\" line, so this is not an opensm.conf", i+1)
 		}
-		options++
+		if openSMOptions[name] {
+			known++
+		}
+		seen[name] = true
 		if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
 			value = value[1 : len(value)-1]
 		}
@@ -100,6 +113,8 @@ func ParseOpenSMConf(data []byte) (*OpenSMSettings, error) {
 			}
 		}
 		switch name {
+		case "partition_config_file":
+			s.PartitionFile = value
 		case "m_key":
 			key(&s.MKey)
 		case "sm_key":
@@ -129,8 +144,16 @@ func ParseOpenSMConf(data []byte) (*OpenSMSettings, error) {
 			}
 		}
 	}
-	if options == 0 {
-		return nil, errors.New("the file sets no option")
+	if known == 0 {
+		return nil, errors.New("the file sets no option OpenSM knows, so it is not an opensm.conf")
+	}
+	if slices.Contains(partitionFileDefaults, s.PartitionFile) {
+		s.PartitionFile = ""
+	}
+	for _, name := range []string{"m_key", "m_key_protection_level", "sm_key", "sa_key"} {
+		if !seen[name] {
+			s.Absent = append(s.Absent, name)
+		}
 	}
 	s.Enforce = enforce
 	if noEnforce {
