@@ -81,6 +81,10 @@ func TestFlowsUsageErrors(t *testing.T) {
 		append(ok, "--skew", "-1s"),
 		append(ok, "--max-records", "0"),
 		append(ok, "--service-limit-gib", "-1"),
+		append(ok, "--known-backend", "0.0.0.0/0"),
+		append(ok, "--known-backend", "::/0"),
+		append(ok, "--known-backend", "10.0.0.1/0"),
+		append(ok, "--known-backend", "storage"),
 		append(ok, "extra"),
 		append(ok, "--unknown"),
 	} {

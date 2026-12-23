@@ -119,7 +119,7 @@ against the IPFIX agent.
 | `peerScope` | `cluster` when the peer is a pod, node or service. Otherwise the narrower of `--cluster-cidr` and `--external-cidr` that holds the address. No match, or the same width in both: not judged |
 | Services | A service address is a cluster peer without a pod, so XLR-004 reports it as not resolved. See below for what is behind it |
 | Copies | See below |
-| Conversation records | `_RecordType` other than `flowLog` is ignored: those records add up the bytes of the flow logs. One whose connection has no flow log covering its time is not judged, because its bytes are nowhere else. A gap in the middle of that time is not noticed |
+| Conversation records | `_RecordType` other than `flowLog` is ignored: those records add up the bytes of the flow logs. One is not judged when its connection has no flow log covering its start and end, or fewer flow logs than its `numFlowLogs` names, because bytes are then missing. A conversation that began before the export window is therefore not judged: export from before it started. Without `numFlowLogs` a gap in the middle is not noticed |
 | ICMP | `IcmpType` and `IcmpCode` are part of what identifies a flow when copies are looked for, not when a request and its reply are joined |
 | Nothing counted | A record with neither `Bytes` nor `Packets`, such as one that only holds packet drops, is ignored |
 | Names | DNS names, MAC addresses, labels and everything else the format has no field for are dropped |
@@ -171,9 +171,30 @@ the limit if you accept the gap. **The gap:** below the limit, an upload that
 leads outside is written as cluster traffic and nothing says so beyond the note
 in the summary.
 
-A DNS cache on a link-local address (port 53), such as NodeLocal DNSCache, is
-written as a cluster peer. Other link-local, multicast and loopback peers are
-not judged.
+**Hosts you know.** `--known-backend 192.168.10.50/32` (repeatable) names hosts
+in the cluster ranges with no Kubernetes object, such as storage servers, that
+you know the data stays on. Uploads to them have no limit and get their own
+line in the summary, with the ranges. It does not apply to anything with a
+Kubernetes object, to a destination a translation names or contradicts itself
+about, or to link-local addresses, and `/0` is refused. You are vouching for
+the host: the converter cannot check that it does not forward the data.
+`correlate` does not know the flag. There XLR-004 counts the address as an end
+it could not resolve, and the run exits 3, unless the same address is in its
+`--known-peers` (single addresses, not ranges).
+
+**Node ports.** A node address has a node object, so traffic to it counts as
+cluster traffic. A service on a port of a node can still lead outside. When a
+pod or node sends `--service-limit-gib` or more to node addresses without a
+translation to an outside backend, the summary says so. The result stays
+complete.
+
+**DNS cache.** A DNS cache on the node, such as NodeLocal DNSCache, is written
+as a cluster peer: an IPv4 link-local address on port 53, never the metadata
+service 169.254.169.254. Data can leave in DNS names, so one pod or node may
+send 256 MiB to it over the whole input before the output is marked `partial`
+(or `--service-limit-gib`, if lower). A query is around 100 bytes, which makes
+that over two million queries. A slow leak under the limit is not noticed.
+Other link-local, multicast and loopback peers are not judged.
 
 **Node addresses.** NetObserv names host network pods after their node
 ([informers.go](https://github.com/netobserv/flowlogs-pipeline/blob/main/pkg/pipeline/transform/kubernetes/informers/informers.go)).

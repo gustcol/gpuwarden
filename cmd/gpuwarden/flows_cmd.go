@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"time"
 
@@ -21,7 +22,7 @@ import (
 const flowsUsage = `usage: gpuwarden flows --from netobserv --in <export.jsonl>... --out <flows.jsonl>
                        [--cluster-cidr list]... [--external-cidr list]... [--sampling n]
                        [--node-traffic report|ignore|include] [--skew 30s] [--service-limit-gib 1]
-                       [--max-records n] [--allow-skipped]
+                       [--known-backend cidr,cidr] [--max-records n] [--allow-skipped]
 
 Converts flow logs of the Network Observability operator (NetObserv) into the
 flow records gpuwarden correlate reads (docs/flows-schema.md). It reads the
@@ -47,6 +48,9 @@ files it is given and contacts nothing. It has not run on a live export.
                   how much one pod or node may send to Services, or to cluster addresses with no
                   object, whose backend is not known before the output counts as partial. The
                   NetObserv feature PacketTranslation names backends.
+  --known-backend hosts in --cluster-cidr with no Kubernetes object, such as storage servers,
+                  that you know the data stays on. Uploads to them have no limit and are
+                  reported on their own line. May be repeated. /0 is refused.
   --skew          clock difference allowed between two nodes that saw the same packets
 
 Byte counts are never scaled up. A summary goes to stderr. One run of 2,000,000 records
@@ -85,6 +89,8 @@ func runFlows(args []string) int {
 	var cluster, external prefixFlag
 	fs.Var(&cluster, "cluster-cidr", "")
 	fs.Var(&external, "external-cidr", "")
+	var known prefixFlag
+	fs.Var(&known, "known-backend", "")
 	sampling := fs.Int64("sampling", 0, "")
 	nodeTraffic := fs.String("node-traffic", netobserv.NodeReport, "")
 	skew := fs.Duration("skew", 30*time.Second, "")
@@ -115,7 +121,11 @@ func runFlows(args []string) int {
 		return 2
 	}
 	c := netobserv.New(netobserv.Options{ClusterCIDRs: cluster, ExternalCIDRs: external, Sampling: *sampling,
-		NodeTraffic: node, Slack: *skew, MaxRecords: *maxRecords, ServiceLimit: int64(*serviceGiB * (1 << 30))})
+		NodeTraffic: node, Slack: *skew, MaxRecords: *maxRecords, KnownBackends: known, ServiceLimit: int64(*serviceGiB * (1 << 30))})
+	if slices.ContainsFunc(known, func(p netip.Prefix) bool { return p.Bits() == 0 }) {
+		fmt.Fprintln(os.Stderr, "--known-backend must name hosts you know, not every address")
+		return 2
+	}
 	if err := checkOutput(*out); err != nil {
 		return fail(*out, err)
 	}
@@ -131,7 +141,7 @@ func runFlows(args []string) int {
 	if err := writeFlows(*out, flows); err != nil {
 		return fail(*out, err)
 	}
-	printFlowStats(os.Stderr, st)
+	printFlowStats(os.Stderr, st, known)
 	switch {
 	case st.Written == 0:
 		fmt.Fprintln(os.Stderr, "error: no flow record was written, so there is no network layer; exit 3 (incomplete)")
@@ -197,7 +207,7 @@ func writeFlows(path string, flows []correlate.Flow) error {
 	return os.Rename(f.Name(), path)
 }
 
-func printFlowStats(w io.Writer, st netobserv.Stats) {
+func printFlowStats(w io.Writer, st netobserv.Stats, known []netip.Prefix) {
 	fmt.Fprintf(w, "gpuwarden flows: read %d, written %d, merged %d\n", st.Read, st.Written, st.Merged)
 	group := func(title string, m map[string]int) {
 		if len(m) == 0 {
@@ -222,6 +232,18 @@ func printFlowStats(w io.Writer, st netobserv.Stats) {
 	if st.UnknownRecords > 0 {
 		fmt.Fprintf(w, "note: %d record(s), %d MiB, were sent to Services or cluster addresses with no object, whose backend is not known; %d pod(s) or node(s) reached the limit\n",
 			st.UnknownRecords, st.UnknownBytes>>20, st.UnknownAbove)
+	}
+	if st.KnownRecords > 0 {
+		fmt.Fprintf(w, "note: %d record(s), %d MiB, were sent to --known-backend %v and do not count toward the limit\n",
+			st.KnownRecords, st.KnownBytes>>20, known)
+	}
+	if st.DNSAbove > 0 {
+		fmt.Fprintf(w, "warning: %d pod(s) or node(s) sent more than %d MiB to a DNS cache on the node; data can leave that way\n",
+			st.DNSAbove, netobserv.DNSLimit>>20)
+	}
+	if st.NodePortAbove > 0 {
+		fmt.Fprintf(w, "note: %d pod(s) or node(s) sent %d MiB to node addresses; what is behind a port of a node is not checked\n",
+			st.NodePortAbove, st.NodePortBytes>>20)
 	}
 	if st.AtLogcliLimit > 0 {
 		fmt.Fprintf(w, "warning: %d input(s) hold exactly 30 lines, what logcli returns unless --limit says otherwise; the export may be cut short\n", st.AtLogcliLimit)

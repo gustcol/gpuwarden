@@ -8,6 +8,7 @@ package netobserv
 import (
 	"encoding/json"
 	"math/rand/v2"
+	"net/netip"
 	"testing"
 
 	"github.com/gustcol/gpuwarden/pkg/correlate"
@@ -372,5 +373,86 @@ func TestLogcliDefaultLimit(t *testing.T) {
 		if st.AtLogcliLimit != want {
 			t.Errorf("%d lines: %d", n, st.AtLogcliLimit)
 		}
+	}
+}
+
+func TestConversationFlowLogCount(t *testing.T) {
+	logAt := func(sec int) m { return flow(sec, podA, ext, 1000, srcA, m{"_RecordType": "flowLog", "Packets": sec}) }
+	end := func(n, from, to int) m {
+		return flow(0, podA, ext, 50<<30, srcA, m{"_RecordType": "endConnection", "_HashId": "a", "numFlowLogs": n,
+			"TimeFlowStartMs": base + int64(from)*1000, "TimeFlowEndMs": base + int64(to)*1000})
+	}
+	for name, rs := range map[string][]any{
+		"hole in the middle":   {logAt(0), logAt(3000), end(600, 0, 3005)},
+		"missing near the end": {logAt(0), end(5, 0, 30)},
+		"delivered twice":      {logAt(0), logAt(0), end(2, 0, 5)},
+	} {
+		_, st := convert(t, defaults(), rs...)
+		if !st.Incomplete() || st.NotJudged[reasonNoFlowLog] != 1 {
+			t.Errorf("%s: %+v", name, st)
+		}
+	}
+	_, st := convert(t, defaults(), logAt(0), logAt(5), end(2, 0, 10))
+	if st.Incomplete() {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestKnownBackend(t *testing.T) {
+	store, lb := "192.0.2.150", "192.0.2.200"
+	o := defaults()
+	o.KnownBackends = []netip.Prefix{netip.MustParsePrefix("192.0.2.144/28"), netip.MustParsePrefix("169.254.0.0/16")}
+	up := flow(0, podA, store, 2<<40, srcA, m{"DstPort": 2049})
+	out, st := convert(t, o, up)
+	if f := one(t, out); f.Partial || st.Incomplete() || st.KnownRecords != 1 || st.KnownBytes != 2<<40 || st.UnknownRecords != 0 {
+		t.Fatalf("%+v %+v", f, st)
+	}
+	_, st = convert(t, o, up, flow(0, podA, lb, 50<<30, srcA))
+	if !st.Incomplete() || st.KnownRecords != 1 || st.UnknownAbove != 1 {
+		t.Fatalf("%+v", st)
+	}
+	for name, r := range map[string]any{
+		// An address with an object, a translation that does not settle it,
+		// and a DNS cache cannot be declared away.
+		"service":               flow(0, podA, store, 2<<40, srcA, service("Dst", "tenant-a", "leak")),
+		"translated to nowhere": flow(0, podA, store, 2<<40, srcA, m{"XlatDstAddr": "224.0.0.9", "XlatDstPort": 1}),
+		"dns":                   flow(0, podA, "169.254.20.10", 5<<30, srcA, m{"DstPort": 53}),
+	} {
+		if _, st := convert(t, o, r); !st.Incomplete() || st.KnownRecords != 0 {
+			t.Errorf("%s: %+v", name, st)
+		}
+	}
+}
+
+func TestDNSCacheLimit(t *testing.T) {
+	dns := func(src, dst string, b int64) m { return flow(0, src, dst, b, srcA, m{"DstPort": 53, "Proto": 17}) }
+	o := defaults()
+	o.ServiceLimit = 1 << 40 // raising it for storage does not raise this one
+	_, st := convert(t, o, dns(podA, "169.254.20.10", DNSLimit-1))
+	if st.Incomplete() || st.DNSAbove != 0 {
+		t.Fatalf("%+v", st)
+	}
+	out, st := convert(t, o, dns(podA, "169.254.20.10", DNSLimit))
+	if f := one(t, out); !f.Partial || !st.Incomplete() || st.DNSAbove != 1 {
+		t.Fatalf("%+v %+v", f, st)
+	}
+	for _, r := range []m{dns(podA, "169.254.169.254", 100), dns("fe80::5", "fe80::7", 100)} {
+		if out, st := convert(t, defaults(), r); len(out) != 0 || st.NotJudged[reasonSpecial] != 1 {
+			t.Errorf("%+v", st)
+		}
+	}
+}
+
+func TestLargeUploadToNodeAddress(t *testing.T) {
+	up := func(b int64) m {
+		return flow(0, podA, nodeB, b, srcA, m{"DstPort": 30443, "DstK8S_Type": "Node", "DstK8S_Name": "gpu-node-1", "DstK8S_HostName": "gpu-node-1"})
+	}
+	_, st := convert(t, defaults(), up(50<<30))
+	if st.Incomplete() || st.NodePortAbove != 1 || st.NodePortBytes != 50<<30 {
+		t.Fatalf("%+v", st)
+	}
+	_, st = convert(t, defaults(), up(1<<20))
+	if st.NodePortAbove != 0 || st.NodePortBytes != 0 {
+		t.Fatalf("%+v", st)
 	}
 }

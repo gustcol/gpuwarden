@@ -211,6 +211,7 @@ type parsed struct {
 	srcEnd, dstEnd end
 	cluster        string
 	backend        *backend
+	flowLogs       int64 // numFlowLogs of a conversation record
 	// ignored: there is nothing in the line to judge. bad: there may be.
 	ignored, bad string
 }
@@ -279,6 +280,7 @@ func (f fields) conversation(r *parsed) {
 	}
 	r.srcAddr, r.dstAddr, r.proto = src, dst, uint8(proto)
 	r.srcPort, r.dstPort = uint16(srcPort), uint16(dstPort)
+	r.flowLogs, _, _ = f.number("numFlowLogs")
 	start, _, ok6 := f.number("TimeFlowStartMs")
 	stop, _, ok7 := f.number("TimeFlowEndMs")
 	if ok6 && ok7 && start >= minTimeMs && stop <= maxTimeMs && start <= stop {

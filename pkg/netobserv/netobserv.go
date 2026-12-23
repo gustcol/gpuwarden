@@ -81,10 +81,17 @@ const (
 	// DefaultServiceLimit is how much one pod may send to Services with an
 	// unknown backend before the output counts as partial.
 	DefaultServiceLimit = 1 << 30
-	logcliLimit         = 30   // what logcli query returns unless told otherwise
-	maxObservers        = 16   // observers reconciled for one stretch of time
-	maxLookBack         = 1000 // records searched for the copy of one record
+	logcliLimit         = 30 // what logcli query returns unless told otherwise
+	// DNSLimit is how much one pod or node may send to a DNS cache on its
+	// node before the output counts as partial. Data can leave in DNS names.
+	// A query is around 100 bytes, so this is over two million of them.
+	DNSLimit     = 256 << 20
+	maxObservers = 16   // observers reconciled for one stretch of time
+	maxLookBack  = 1000 // records searched for the copy of one record
 )
+
+// metadataAddr is the metadata service of the large clouds.
+var metadataAddr = netip.AddrFrom4([4]byte{169, 254, 169, 254})
 
 // Options tune a conversion.
 type Options struct {
@@ -98,6 +105,9 @@ type Options struct {
 	MaxRecords  int
 	// ServiceLimit is in bytes; 0 makes any byte to an unknown backend count.
 	ServiceLimit int64
+	// KnownBackends are hosts in the cluster ranges, such as storage
+	// servers, that the operator says the data does not travel on from.
+	KnownBackends []netip.Prefix
 }
 
 // Stats says what happened to the records that were read. Read is always
@@ -116,6 +126,15 @@ type Stats struct {
 	UnknownRecords int
 	UnknownBytes   int64
 	UnknownAbove   int
+	// Written records sent to KnownBackends, which have no limit.
+	KnownRecords int
+	KnownBytes   int64
+	// Pods and nodes that sent more than DNSLimit to a node-local DNS cache.
+	DNSAbove int
+	// Pods and nodes that sent more than ServiceLimit to node addresses, and
+	// those bytes. What is behind a port of a node is not looked into.
+	NodePortAbove int
+	NodePortBytes int64
 	// Inputs of exactly as many lines as logcli returns by default.
 	AtLogcliLimit int
 }
@@ -128,7 +147,7 @@ func (s Stats) Incomplete() bool {
 
 // Partial reports whether traffic may be missing from the output.
 func (s Stats) Partial() bool {
-	return len(s.NotJudged) > 0 || s.Unreconciled > 0 || s.UnknownAbove > 0
+	return len(s.NotJudged) > 0 || s.Unreconciled > 0 || s.UnknownAbove > 0 || s.DNSAbove > 0
 }
 
 // Converter collects records and turns them into flow records.
@@ -163,13 +182,14 @@ func connectionOf(src netip.Addr, srcPort uint16, dst netip.Addr, dstPort uint16
 type talk struct {
 	startMs, endMs int64
 	records        int
+	said           int64 // most flow logs one conversation record says it adds up
 }
 
 func (t talk) add(start, end int64) talk {
 	if t.records == 0 {
 		t.startMs, t.endMs = start, end
 	}
-	return talk{min(t.startMs, start), max(t.endMs, end), t.records + 1}
+	return talk{min(t.startMs, start), max(t.endMs, end), t.records + 1, t.said}
 }
 
 // New returns an empty converter.
@@ -254,7 +274,9 @@ func (c *Converter) add(line []byte, long bool) error {
 		if _, ok := c.talks[k]; !ok && len(c.talks) >= c.opts.MaxRecords {
 			return fmt.Errorf("more than %d conversations; split the input by time or raise --max-records", c.opts.MaxRecords)
 		}
-		c.talks[k] = c.talks[k].add(p.startMs, p.endMs)
+		t := c.talks[k].add(p.startMs, p.endMs)
+		t.said = max(t.said, p.flowLogs)
+		c.talks[k] = t
 	}
 	switch {
 	case p.bad != "":
@@ -313,7 +335,8 @@ func (c *Converter) Finish() ([]correlate.Flow, Stats) {
 	slices.SortFunc(c.recs, order)
 
 	all := make([]directed, 0, len(c.recs))
-	service := map[[3]string]int64{} // bytes to unknown backends by source
+	// Bytes by source: to unknown backends, to DNS caches, to node addresses.
+	service, dns, nodes := map[[3]string]int64{}, map[[3]string]int64{}, map[[3]string]int64{}
 	for from := 0; from < len(c.recs); {
 		to := from + 1
 		for to < len(c.recs) && c.recs[to].tuple() == c.recs[from].tuple() {
@@ -325,20 +348,44 @@ func (c *Converter) Finish() ([]correlate.Flow, Stats) {
 			if !ok {
 				continue
 			}
-			if unknown[k] && d.out > 0 {
-				c.stats.UnknownRecords++
-				c.stats.UnknownBytes = addBytes(c.stats.UnknownBytes, d.out)
+			if d.out > 0 && d.scope == correlate.ScopeCluster {
 				who := [3]string{d.source.node, d.source.ns, d.source.name}
-				service[who] = addBytes(service[who], d.out)
+				declarable, open := unknown[k]
+				switch {
+				case d.peerEnd.kind == "" && d.peer.IsLinkLocalUnicast():
+					dns[who] = addBytes(dns[who], d.out)
+				case open && declarable && d.peerEnd.kind == "" && slices.ContainsFunc(c.opts.KnownBackends,
+					func(p netip.Prefix) bool { return p.Contains(d.peer) }):
+					c.stats.KnownRecords++
+					c.stats.KnownBytes = addBytes(c.stats.KnownBytes, d.out)
+				case open:
+					c.stats.UnknownRecords++
+					c.stats.UnknownBytes = addBytes(c.stats.UnknownBytes, d.out)
+					service[who] = addBytes(service[who], d.out)
+				case d.peerEnd.kind == kindNode:
+					nodes[who] = addBytes(nodes[who], d.out)
+				}
 			}
 			all = append(all, d)
 		}
 		from = to
 	}
 	c.recs, c.names, c.ends, c.backends = nil, nil, nil, nil
+	limit := max(c.opts.ServiceLimit, 1)
 	for _, n := range service {
-		if n >= max(c.opts.ServiceLimit, 1) {
+		if n >= limit {
 			c.stats.UnknownAbove++
+		}
+	}
+	for _, n := range dns {
+		if n >= min(limit, DNSLimit) {
+			c.stats.DNSAbove++
+		}
+	}
+	for _, n := range nodes {
+		if n >= limit {
+			c.stats.NodePortAbove++
+			c.stats.NodePortBytes = addBytes(c.stats.NodePortBytes, n)
 		}
 	}
 	all = c.pair(all)
@@ -375,22 +422,25 @@ func (c *Converter) Finish() ([]correlate.Flow, Stats) {
 }
 
 // conversations counts the conversation records whose bytes are in no flow
-// log: those of a connection that has none, or none for part of its time.
+// log: those of a connection that has none, fewer than the record names, or
+// none for part of its time.
 func (c *Converter) conversations() {
 	if len(c.talks) == 0 {
 		return
 	}
 	logged := map[connection]talk{}
+	seen := map[[16]byte]bool{} // a flow log delivered twice counts once
 	for _, r := range c.recs {
 		k := connectionOf(r.srcAddr, r.srcPort, r.dstAddr, r.dstPort, r.proto)
-		if _, ok := c.talks[k]; ok {
+		if _, ok := c.talks[k]; ok && !seen[r.hash] {
+			seen[r.hash] = true
 			logged[k] = logged[k].add(r.startMs, r.endMs)
 		}
 	}
 	slack := c.opts.Slack.Milliseconds()
 	for k, t := range c.talks {
 		l := logged[k]
-		if l.records == 0 || (t.startMs > 0 && (l.startMs > t.startMs+slack || l.endMs < t.endMs-slack)) {
+		if l.records == 0 || int64(l.records) < t.said || (t.startMs > 0 && (l.startMs > t.startMs+slack || l.endMs < t.endMs-slack)) {
 			c.stats.NotJudged[reasonNoFlowLog] += t.records
 			if c.stats.Ignored[reasonConversation] -= t.records; c.stats.Ignored[reasonConversation] == 0 {
 				delete(c.stats.Ignored, reasonConversation)
@@ -403,7 +453,8 @@ func (c *Converter) conversations() {
 // packets went: a Service, a load balancer or a node address. When packet
 // translation names a backend outside the cluster, the record is rewritten to
 // it. It returns the connections, as they are then, whose backend is not
-// known: to a Service or to a cluster address with no object.
+// known: to a Service or to a cluster address with no object. The value is
+// true where no translation says anything about the destination.
 func (c *Converter) translate() map[tuple]bool {
 	unknown := map[tuple]bool{}
 	for i := range c.recs {
@@ -421,7 +472,8 @@ func (c *Converter) translate() map[tuple]bool {
 		b, ok := c.backends[r.tuple()]
 		if !ok || !b.addr.IsValid() || b.addr == r.dstAddr {
 			if open {
-				unknown[r.tuple()] = true
+				// An invalid address means two different answers.
+				unknown[r.tuple()] = !ok || b.addr == r.dstAddr
 			}
 			continue
 		}
@@ -437,7 +489,7 @@ func (c *Converter) translate() map[tuple]bool {
 			r.observer = c.name(r.observer + "|translated")
 		default:
 			if open {
-				unknown[r.tuple()] = true
+				unknown[r.tuple()] = false
 			}
 		}
 	}
@@ -722,7 +774,7 @@ func (c *Converter) scope(peer *end, a netip.Addr, port uint16) (scope, why stri
 		return correlate.ScopeCluster, ""
 	}
 	// A DNS cache on the node, part of the cluster like the DNS Service.
-	if a.IsLinkLocalUnicast() && port == 53 {
+	if a.Is4() && a.IsLinkLocalUnicast() && a != metadataAddr && port == 53 {
 		return correlate.ScopeCluster, ""
 	}
 	if a.IsMulticast() || a.IsLinkLocalUnicast() || a.IsLoopback() || a.IsUnspecified() || a == netip.AddrFrom4([4]byte{255, 255, 255, 255}) {

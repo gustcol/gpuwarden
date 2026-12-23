@@ -491,6 +491,8 @@ func FuzzRead(f *testing.F) {
 	f.Add([]byte(lines(flow(0, podA, svc, 5<<30, srcA, service("Dst", "tenant-a", "leak"), m{"XlatDstAddr": ext, "XlatDstPort": 8443}),
 		flow(0, podA, ext, 5<<30, srcA, m{"DstPort": 8443, "AgentIP": nodeB}),
 		flow(40, podA, ext, 9, srcA, m{"Proto": 1, "IcmpType": 8, "AgentIP": nil}), flow(41, ext, podA, 9, dstA, reply))))
+	f.Add([]byte(lines(flow(0, podA, ext, 1, srcA, m{"_RecordType": "flowLog"}), flow(0, podA, "169.254.20.10", 1<<30, srcA, m{"DstPort": 53}),
+		flow(0, podA, ext, 9, srcA, m{"_RecordType": "endConnection", "numFlowLogs": 3}))))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		c := New(defaults())
 		if err := c.Read(bytes.NewReader(data)); err != nil {

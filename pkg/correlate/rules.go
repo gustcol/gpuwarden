@@ -369,7 +369,7 @@ func ruleHiddenMiner(ix *index) ruleOut {
 		if f.PeerScope != ScopeExternal || f.Peer == "" || f.BytesOut+f.BytesIn > small {
 			continue
 		}
-		if contains(ix.cfg.KnownPeers, f.Peer) || contains(ix.cfg.KnownPeers, fmt.Sprintf("%s:%d", f.Peer, f.PeerPort)) {
+		if ix.knownPeer(f) {
 			known++
 			continue
 		}
@@ -935,6 +935,11 @@ func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, f
 	return f
 }
 
+// knownPeer reports whether the operator declared the peer of f.
+func (ix *index) knownPeer(f Flow) bool {
+	return contains(ix.cfg.KnownPeers, f.Peer) || contains(ix.cfg.KnownPeers, fmt.Sprintf("%s:%d", f.Peer, f.PeerPort))
+}
+
 // ---- XLR-004: traffic between jobs of unrelated tenants (S5) ----
 
 // owners returns the jobs behind one end of a flow at time t.
@@ -984,7 +989,8 @@ func ruleCrossTenant(ix *index) ruleOut {
 	var order []pair
 	unresolved, noTenant, shared, disputed := 0, 0, 0, 0
 	for _, f := range ix.flows {
-		if f.PeerScope != ScopeCluster {
+		// A declared address with no pod or node has no tenant to cross to.
+		if f.PeerScope != ScopeCluster || (f.PeerPod == "" && f.PeerNode == "" && ix.knownPeer(f)) {
 			continue
 		}
 		src := ix.owners(f.Node, f.Namespace, f.Pod, f.Time)
