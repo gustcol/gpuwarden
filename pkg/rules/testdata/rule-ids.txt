@@ -68,6 +68,11 @@ GPW-064 inference-admin-switch
 GPW-065 gpu-share-tenants
 GPW-066 inference-open-server
 GPW-067 gpu-metrics-open
+GPW-068 shared-volume-dir
+GPW-069 inline-fs-driver
+GPW-070 weka-nfs-mount
+GPW-071 scale-gui-unverify
+GPW-072 kubelet-volumes
 GPW-100 slurm-constrain-devices
 GPW-101 slurm-proctrack
 GPW-102 slurm-task-cgroup
@@ -100,3 +105,8 @@ GPW-320 enc-secrets
 GPW-321 enc-volumes
 GPW-322 enc-pod-network
 GPW-323 cc-unprotected-nets
+GPW-073 nfs-root-squash
+GPW-074 nfs-wide-export
+GPW-075 nfs-insecure-port
+GPW-076 nfs-sec-sys
+GPW-077 nfs-nested

@@ -120,6 +120,37 @@ func TestEveryMappedIDExists(t *testing.T) {
 	}
 }
 
+// The NFS rules are settings of shared storage, as GPW-069 to 071 are, so they
+// sit on the same configuration controls, and each on the access control its
+// argument is about, even where that keeps a scan of another platform from the
+// best result.
+func TestNFSRulesAreDecided(t *testing.T) {
+	known, err := KnownIDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings := []string{"SP 800-53 CM-6", "NIS2 (EU) 2024/2690 Annex 6.3", "BSI C5:2026 OPS-26"}
+	want := map[string][]string{"GPW-069": settings, "GPW-071": settings,
+		"GPW-070": append([]string{"SP 800-53 AC-6"}, settings...),
+		"GPW-073": append([]string{"SP 800-53 AC-6"}, settings...)}
+	for _, id := range []string{"GPW-074", "GPW-075", "GPW-076", "GPW-077"} {
+		want[id] = append([]string{"SP 800-53 AC-3"}, settings...)
+	}
+	for id, controls := range want {
+		var in []string
+		for _, c := range load(t).Controls {
+			if slices.Contains(c.IDs(), id) {
+				in = append(in, c.Name())
+			}
+		}
+		slices.Sort(in)
+		controls = slices.Sorted(slices.Values(controls))
+		if !slices.Contains(known, id) || !slices.Equal(in, controls) {
+			t.Errorf("%s: mapped to %q, want %q", id, in, controls)
+		}
+	}
+}
+
 // The table of docs/CONTROLS.md names the same rules and probes as the map.
 func TestDocsTableMatchesTheMap(t *testing.T) {
 	doc, err := os.ReadFile("../../docs/CONTROLS.md")
@@ -430,6 +461,9 @@ func TestParseVerify(t *testing.T) {
 func ac6(t *testing.T, f func(*report.Report)) (Assessment, string) {
 	t.Helper()
 	r := scanReport(t, nil)
+	// AC-6 maps a rule on NFS export lists, which a Kubernetes scan does not
+	// run. It is added here so that each case shows its own gap.
+	r.Catalogue.Rules = append(r.Catalogue.Rules, report.RuleInfo{ID: "GPW-073", Check: "nfs-root-squash", Applied: true})
 	f(&r)
 	res := Assess(load(t), r, nil)
 	return find(t, res, "SP 800-53 AC-6"), text(t, res)
@@ -571,6 +605,9 @@ func TestPlatformNamespacesLeaveOnlyTheirRulesOpen(t *testing.T) {
 		"SP 800-53 AC-3":  {"GPW-009", "GPW-047", "GPW-053", "GPW-066"},
 		"SP 800-53 AC-6":  {"GPW-042", "GPW-051", "GPW-054"},
 		"SP 800-53 SC-39": nil,
+		// Volumes and pods of a declared namespace are no tenant's.
+		"SP 800-53 SC-4": {"GPW-035", "GPW-036", "GPW-048", "GPW-065", "GPW-068", "GPW-072"},
+		"SP 800-53 CM-6": {"GPW-039"},
 	} {
 		var open []string
 		for _, g := range find(t, res, control).Gaps {
@@ -599,7 +636,8 @@ func TestPlatformRulesMatchTheSchema(t *testing.T) {
 		t.Error("docs/report.schema.json leaves out the rules a sharing config changes")
 	}
 	for id, want := range map[string]bool{"GPW-033": false, "GPW-034": true, "GPW-039": true, "GPW-040": false,
-		"GPW-042": true, "GPW-047": false, "GPW-055": false, "GPW-056": true, "GPW-066": true, "GPW-067": false} {
+		"GPW-042": true, "GPW-047": false, "GPW-055": false, "GPW-056": true, "GPW-066": true, "GPW-067": false,
+		"GPW-068": true, "GPW-069": false, "GPW-070": false, "GPW-071": false, "GPW-072": true} {
 		if skipsPlatformNamespaces(id) != want {
 			t.Errorf("%s: %v", id, !want)
 		}
@@ -712,6 +750,55 @@ func TestIncompleteScanIsSaid(t *testing.T) {
 	}
 }
 
+// A storage rule that could not judge something keeps its control from the
+// best result.
+func TestStorageNotesLeaveControlsOpen(t *testing.T) {
+	m := load(t)
+	data := []string{"SP 800-53 SC-4", "BSI C5:2026 OPS-31"}
+	settings := []string{"SP 800-53 CM-6", "NIS2 (EU) 2024/2690 Annex 6.3", "BSI C5:2026 OPS-26"}
+	for id, controls := range map[string][]string{"GPW-068": data, "GPW-069": settings,
+		"GPW-070": settings, "GPW-071": settings, "GPW-072": data} {
+		skips := []rules.Skip{{RuleID: id, Reason: rules.SkipNotJudged, Partial: true, Detail: "d"}}
+		for _, control := range controls {
+			a := find(t, Assess(m, scanReport(t, skips), allProbes(verify.Pass, verify.NotFound)), control)
+			if slices.Contains(a.Clean, id) || !slices.ContainsFunc(a.Gaps, func(g Gap) bool { return g.ID == id }) || a.Rank() == RankNothing {
+				t.Errorf("%s: %s %+v", id, control, a)
+			}
+		}
+	}
+}
+
+// A declared Slurm namespace leaves open the rules that do not judge it as a
+// tenant, like a declared platform namespace.
+func TestSlurmNamespacesLeaveOnlyTheirRulesOpen(t *testing.T) {
+	r := scanReport(t, nil)
+	r.Scope.SlurmNamespaces = []string{"slurm"}
+	res := Assess(load(t), r, allProbes(verify.Pass, verify.NotFound))
+	open := map[string]bool{}
+	for _, c := range res.Controls {
+		for _, g := range c.Gaps {
+			if strings.Contains(g.Why, "Slurm namespaces") {
+				open[g.ID] = true
+			}
+		}
+	}
+	for id := range open {
+		if !skipsSlurmNamespaces(id) {
+			t.Errorf("%s is left open", id)
+		}
+	}
+	if len(open) == 0 {
+		t.Error("no rule is left open")
+	}
+	doc, err := os.ReadFile("../../docs/report.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(doc), "not judged in them by "+slurmRules+".") {
+		t.Error("docs/report.schema.json names other rules than " + slurmRules)
+	}
+}
+
 // A tenant label or a tenant map takes findings between namespaces out, on the
 // operator's word. The rules that compare tenants are then not fully judged.
 func TestTenantGroupingLeavesItsRulesOpen(t *testing.T) {
@@ -735,7 +822,7 @@ func TestTenantGroupingLeavesItsRulesOpen(t *testing.T) {
 			aiAccess:             nil,
 			"SP 800-53 AC-6":     nil,
 			"SP 800-53 AC-4(21)": {"GPW-058", "GPW-059"},
-			"SP 800-53 SC-4":     {"GPW-035", "GPW-036", "GPW-048", "GPW-065"},
+			"SP 800-53 SC-4":     {"GPW-035", "GPW-036", "GPW-048", "GPW-065", "GPW-068"},
 		} {
 			a := find(t, res, control)
 			var open []string
@@ -790,5 +877,25 @@ func TestNoOtherRuleDropsGroupedFindings(t *testing.T) {
 		if !comparesTenants(id) {
 			t.Errorf("%s loses findings to grouping and is not in the list", id)
 		}
+	}
+}
+
+// A scan of input that contradicts itself is incomplete, and no rule it left
+// open has a clean result.
+func TestContradictionIsAGap(t *testing.T) {
+	r := scanReport(t, []rules.Skip{{RuleID: "GPW-047", Reason: rules.SkipSetting, Partial: true,
+		Detail: "Slurm cluster slurm/slurm not judged: the input contradicts itself"}})
+	res := Assess(load(t), r, allProbes(verify.Pass, verify.NotFound))
+	if !strings.Contains(text(t, res), "The scan is incomplete") {
+		t.Error("not called incomplete")
+	}
+	found := false
+	for _, c := range res.Controls {
+		for _, g := range c.Gaps {
+			found = found || g.ID == "GPW-047"
+		}
+	}
+	if !found {
+		t.Error("GPW-047 is no gap")
 	}
 }

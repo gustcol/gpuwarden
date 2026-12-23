@@ -4,10 +4,15 @@
 # --profile and --platform-namespaces.
 
 # Namespaces that hold platform components (policy engine, cert-manager).
-# They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066.
+# They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068 and 072.
 platformNamespaces:
   - cert-manager
   - kyverno
+
+# Namespaces that hold a Slurm cluster and no Kubernetes tenant. GPW-011, 034,
+# 039 and 045 do not judge them, nor GPW-012 and 013 their privileged containers.
+slurmNamespaces:
+  - slurm
 
 # When set, only these namespaces count as tenants. Names or globs.
 tenantNamespaces:

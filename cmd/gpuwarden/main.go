@@ -134,6 +134,7 @@ Usage:
                                            save InfiniBand partitions, ports, switches and SM settings from UFM
                                            (GET only, see gpuwarden collect-ufm -h; not tried on a real UFM)
   gpuwarden scan --ufm-dir <dir>            scan what collect-ufm saved, with your tenants.yaml
+  gpuwarden scan --nfs-dir <saved>          scan the saved output of exportfs -v from an NFS server
   gpuwarden report --from <json> [--verify <json>] --html <file>  render a saved JSON report as HTML
   gpuwarden verify [b1|b2|b3|b4|b5|b6] [--cli oc|kubectl] [--node n] [--keep] [--json f]
                                            active isolation probes (lab only, see gpuwarden verify -h)
@@ -276,6 +277,11 @@ func listRules(args []string) int {
 			ufm, err = rules.DefaultUFM()
 			rs = addUnlisted(rs, ufm)
 		}
+		var nfs []rules.Rule
+		if err == nil {
+			nfs, err = rules.DefaultNFS()
+			rs = append(rs, nfs...)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -286,6 +292,29 @@ func listRules(args []string) int {
 		fmt.Printf("%-8s %-9s %-11s %s\n", r.ID, r.Severity, r.PlatformLabel(), r.Title)
 	}
 	return 0
+}
+
+// printSlurmQuieted says what --slurm-namespaces did, so that nothing it keeps
+// out of the report goes unseen.
+func printSlurmQuieted(out, warn io.Writer, o rules.Options, resources []model.Resource, quieted []rules.Finding) {
+	if len(o.SlurmNamespaces) == 0 {
+		return
+	}
+	fmt.Fprintf(warn, "namespaces declared with --slurm-namespaces: %s\n", quotedList(o.SlurmNamespaces))
+	for _, ns := range o.SlurmNamespacesWithoutCluster() {
+		why := "holds no Slurm cluster, so nothing is quieted there"
+		if !slices.ContainsFunc(resources, func(r model.Resource) bool {
+			return r.Namespace() == ns || r.Kind() == "Namespace" && r.Name() == ns
+		}) {
+			why = "matches no namespace in the input (names, not patterns)"
+		}
+		fmt.Fprintf(warn, "warning: --slurm-namespaces %s %s\n", collect.Quoted(ns), why)
+	}
+	fmt.Fprintf(out, "\nDeclared with --slurm-namespaces: %s. That no Kubernetes tenant can create objects there was not verified.\n", quotedList(o.SlurmNamespaces))
+	fmt.Fprintf(out, "Findings quieted by the declaration: %d\n", len(quieted))
+	for _, f := range quieted {
+		fmt.Fprintf(out, "  %s  %s %s/%s: %s\n", f.RuleID, collect.Quoted(f.Kind), collect.Quoted(f.Namespace), collect.Quoted(f.Name), collect.Escaped(f.Message))
+	}
 }
 
 func scan(args []string) (code int) {
@@ -304,7 +333,9 @@ func scan(args []string) (code int) {
 	platformFlag := fs.String("platform", "auto", "kubernetes, openshift or auto")
 	openshift := fs.Bool("openshift", false, "alias for --platform openshift")
 	var platformNS nameList
-	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047 and 052; comma list, repeatable")
+	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068 and 072, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047 and 052; comma list, repeatable")
+	var slurmNS nameList
+	fs.Var(&slurmNS, "slurm-namespaces", "namespaces you declare to hold a Slurm cluster and no Kubernetes tenant: GPW-011, 034, 039 and 045 do not judge them, nor GPW-012 and 013 their privileged containers; comma list, repeatable")
 	tenantLabel := fs.String("tenant-label", "", "namespace label key that names the tenant, such as capsule.clastix.io/tenant: the rules that compare tenants count tenants, not namespaces (--live only)")
 	tenantMapFile := fs.String("tenant-map", "", "YAML file that names the tenant of each namespace under \"namespaces\" (docs/GUIDE.md)")
 	var systemNS nameList
@@ -313,6 +344,7 @@ func scan(args []string) (code int) {
 	slurmDir := fs.String("slurm-dir", "", "directory with saved scontrol output and cgroup.conf/gres.conf")
 	fabricDir := fs.String("fabric-dir", "", "directory with saved InfiniBand files: partitions.conf, opensm.conf, tenants.yaml and smpquery-pkeys-*.txt")
 	ufmDir := fs.String("ufm-dir", "", "folder saved by gpuwarden collect-ufm, with tenants.yaml")
+	nfsDir := fs.String("nfs-dir", "", "directory with a saved "+collect.NFSFileExports+" from an NFS server and, optionally, "+collect.NFSFileAdminHosts)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file for --live (passed to the CLI as --kubeconfig)")
 	kctx := fs.String("context", "", "kubeconfig context for --live (passed to the CLI as --context)")
 	configPath := fs.String("config", "", "scan config file (YAML, see docs/gpuwarden.example.yaml); flags override it")
@@ -352,6 +384,7 @@ func scan(args []string) (code int) {
 		return 2
 	}
 	platformNS = eff.PlatformNamespaces
+	slurmNS = uniqueSorted(append(slurmNS.list(), eff.SlurmNamespaces...))
 	*failOn = eff.FailOn
 	if (*tenantLabel != "" || *tenantMapFile != "") && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "") {
 		fmt.Fprintln(os.Stderr, "error: --tenant-label and --tenant-map group Kubernetes namespaces and do not apply to a Slurm or InfiniBand scan")
@@ -377,8 +410,8 @@ func scan(args []string) (code int) {
 		return 2
 	}
 
-	if *sarifPath != "" && (*live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "") {
-		fmt.Fprintln(os.Stderr, "error: --sarif works with --dir only: a finding from a live cluster, Slurm or InfiniBand has no file and line to point at")
+	if *sarifPath != "" && (*live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "") {
+		fmt.Fprintln(os.Stderr, "error: --sarif works with --dir only: a finding from a live cluster, Slurm, InfiniBand or an NFS server has no file and line to point at")
 		return 2
 	}
 	// A catalogue of the user's own may hold nothing for this source. Which of
@@ -391,6 +424,8 @@ func scan(args []string) (code int) {
 		}
 		platforms := []string{rules.PlatformKubernetes, rules.PlatformOpenShift}
 		switch {
+		case *nfsDir != "":
+			platforms = []string{rules.PlatformNFS}
 		case *fabricDir != "" || *ufmDir != "":
 			platforms = []string{rules.PlatformFabric}
 		case *slurmLive || *slurmDir != "":
@@ -411,6 +446,11 @@ func scan(args []string) (code int) {
 		}
 	}
 
+	if *nfsDir != "" {
+		return scanNFS(nfsScan{dir: *nfsDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "",
+			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
+			metrics: metrics, exports: exp})
+	}
 	if *fabricDir != "" {
 		return scanFabric(fabricScan{dir: *fabricDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *ufmDir != "",
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
@@ -494,7 +534,8 @@ func scan(args []string) (code int) {
 		TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
 		ConfidentialNamespaces: eff.ConfidentialNamespaces, ConfidentialHandlers: eff.ConfidentialHandlers,
 		OrdinaryHandlers: eff.OrdinaryHandlers,
-		TenantLabel:      eff.TenantLabel, TenantMap: tenantMap.Namespaces}
+		TenantLabel:      eff.TenantLabel, TenantMap: tenantMap.Namespaces,
+		SlurmNamespaces: slurmNS.list()}
 	opts.FromCluster = *live
 	opts.SystemNamespaces = systemNS.list()
 	if *namespace != "" {
@@ -504,7 +545,7 @@ func scan(args []string) (code int) {
 	var skippedInputs []collect.SkippedInput
 	var ignored *report.IgnoredFiles
 	if len(opts.PlatformNamespaces) > 0 {
-		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066: %s\n",
+		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068 and 072: %s\n",
 			strings.Join(opts.PlatformNamespaces, ", "))
 	}
 	source, sourceType, sourceLoc := "dir:"+*dir, "dir", *dir
@@ -574,6 +615,14 @@ func scan(args []string) (code int) {
 			Reason: "no object in the files is in this namespace, so nothing in it was checked"})
 		fmt.Fprintf(os.Stderr, "warning: no object in the files is in namespace %s, so nothing in it was checked; exit 3 (incomplete) unless a cluster scoped finding fails the scan\n", *namespace)
 	}
+	// Slurm on Kubernetes. A catalogue of your own is run as it is.
+	opts.SlurmClusters = collect.SlurmClusters(resources)
+	if *rulesPath == "" {
+		if rs, err = rules.WithSlurmClusters(rs, opts); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+	}
 	ran, err := rules.Run(context.Background(), rs, resources, opts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -608,6 +657,7 @@ func scan(args []string) (code int) {
 
 	rep.OrdinaryHandlers = eff.OrdinaryHandlers
 	printText(rep)
+	printSlurmQuieted(os.Stdout, os.Stderr, opts, resources, ran.Quieted)
 	metrics.set(scanRun(rs, findings, skips, len(skippedInputs) == 0 && !emptyNamespace))
 	refused := false
 	if *jsonPath != "" || *htmlPath != "" || exp.wanted() {
@@ -617,6 +667,7 @@ func scan(args []string) (code int) {
 			Started: started, Finished: time.Now(),
 			Rules: rs, Resources: scanned, Findings: findings,
 			PlatformNamespaces: opts.PlatformNamespaces, SystemNamespaces: opts.SystemNamespaces,
+			SlurmNamespaces: opts.SlurmNamespaces, SlurmQuieted: ran.Quieted,
 			SkippedResources: ran.SkippedResources, SkippedNamespaces: ran.SkippedNamespaces,
 			TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
 			TenantGrouping:         ran.Grouping,

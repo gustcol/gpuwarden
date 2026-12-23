@@ -718,10 +718,10 @@
                 "text": "Validating webhook on pods can be skipped by pod labels or match conditions"
               },
               "fullDescription": {
-                "text": "Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip."
+                "text": "Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip. A webhook that serves one scheduler or one integration, such as slurm-bridge's, needs its condition. There, check that nothing it enforces is meant to hold for other pods, and enforce what is with a policy that every pod passes."
               },
               "help": {
-                "text": "Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip."
+                "text": "Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip. A webhook that serves one scheduler or one integration, such as slurm-bridge's, needs its condition. There, check that nothing it enforces is meant to hold for other pods, and enforce what is with a policy that every pod passes."
               },
               "defaultConfiguration": {
                 "level": "error"
@@ -1502,6 +1502,116 @@
                   "tenant-isolation/network"
                 ],
                 "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "GPW-068",
+              "shortDescription": {
+                "text": "Volumes of two tenants reach the same directory of shared storage"
+              },
+              "fullDescription": {
+                "text": "Give each tenant a directory of its own that is not inside another tenant's, or a file system of its own, and remove or repoint the PersistentVolume that reaches too far. A dataset meant for several tenants should be read only in every PersistentVolume, which is reported at medium severity; record it as an exception. A provisioner that keeps one PersistentVolume on the parent directory of every volume, such as nfs-subdir-external-provisioner, belongs to the platform, so name its namespace with --platform-namespaces."
+              },
+              "help": {
+                "text": "Give each tenant a directory of its own that is not inside another tenant's, or a file system of its own, and remove or repoint the PersistentVolume that reaches too far. A dataset meant for several tenants should be read only in every PersistentVolume, which is reported at medium severity; record it as an exception. A provisioner that keeps one PersistentVolume on the parent directory of every volume, such as nfs-subdir-external-provisioner, belongs to the platform, so name its namespace with --platform-namespaces."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "tenant-isolation/storage"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "GPW-069",
+              "shortDescription": {
+                "text": "Shared file system driver allows inline volumes"
+              },
+              "fullDescription": {
+                "text": "Remove Ephemeral from the volumeLifecycleModes of the CSIDriver object, or turn inline volumes off in the driver's chart, or reject CSI volumes of this driver in tenant pods with an admission policy."
+              },
+              "help": {
+                "text": "Remove Ephemeral from the volumeLifecycleModes of the CSIDriver object, or turn inline volumes off in the driver's chart, or reject CSI volumes of this driver in tenant pods with an admission policy."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "tenant-isolation/storage"
+                ],
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "GPW-070",
+              "shortDescription": {
+                "text": "WEKA CSI plugin mounts over NFS"
+              },
+              "fullDescription": {
+                "text": "Use the native WEKA client (pluginConfig.mountProtocol.useNfs and allowNfsFailback set to false). If NFS is needed, limit the client group and the export paths by hand and block NFS from tenant pods to the storage servers. Fallback alone is reported at medium severity."
+              },
+              "help": {
+                "text": "Use the native WEKA client (pluginConfig.mountProtocol.useNfs and allowNfsFailback set to false). If NFS is needed, limit the client group and the export paths by hand and block NFS from tenant pods to the storage servers. Fallback alone is reported at medium severity."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "tenant-isolation/storage"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "GPW-071",
+              "shortDescription": {
+                "text": "Storage Scale CSI driver does not verify the management API certificate"
+              },
+              "fullDescription": {
+                "text": "Set secureSslMode to true for each cluster in the CSIScaleOperator object and give it the CA certificate with cacert."
+              },
+              "help": {
+                "text": "Set secureSslMode to true for each cluster in the CSIScaleOperator object and give it the CA certificate with cacert."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "tenant-isolation/storage"
+                ],
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "GPW-072",
+              "shortDescription": {
+                "text": "Tenant pod or volume reaches the host directories that hold other pods' volumes"
+              },
+              "fullDescription": {
+                "text": "Remove the host path and use a PersistentVolumeClaim, or remove the PersistentVolume that names it. These directories hold the mounted volumes and tokens of every pod on the node. A CSI node plugin in its own namespace needs --platform-namespaces. A kubelet with another root directory is not recognized."
+              },
+              "help": {
+                "text": "Remove the host path and use a PersistentVolumeClaim, or remove the PersistentVolume that names it. These directories hold the mounted volumes and tokens of every pod on the node. A CSI node plugin in its own namespace needs --platform-namespaces. A kubelet with another root directory is not recognized."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "tenant-isolation/storage"
+                ],
+                "security-severity": "9.5"
               }
             },
             {
@@ -2352,6 +2462,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "83f2840f4c3152901f1ce09a82f5682673e9a4ff3d63a8d7d23ae7038ad5287b",
             "primaryLocationLineHash": "07eb3ae52c7d9b76f60e23408ab2252d:1"
+          }
+        },
+        {
+          "ruleId": "GPW-072",
+          "ruleIndex": 72,
+          "level": "error",
+          "message": {
+            "text": "Pod tenant-bad/kubelet-volumes: mounts host path /var/lib/kubelet/pods, which reaches the volumes that other pods of the node have mounted"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/shared-storage.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 42
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "44cab1c0a72d9c4f782e6b922cc8f54b26a3beb566cff291318738c95679f1e5",
+            "primaryLocationLineHash": "c9863b98711d4af9fee7078543c25df9:1"
           }
         },
         {
@@ -4280,8 +4415,58 @@
           }
         },
         {
-          "ruleId": "GPW-302",
+          "ruleId": "GPW-068",
+          "ruleIndex": 68,
+          "level": "error",
+          "message": {
+            "text": "PersistentVolume team-b-data: the volume of namespace tenant-other is on a directory of nfs storage that another tenant's volume names too, itself or a parent of it: team-a-everything of namespace tenant-bad (affects namespace tenant-other)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/shared-storage.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 9
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "18efb60abe2f0b9a4cb1f2614872970ea8adaf23f30e116749698f0dc9c49747",
+            "primaryLocationLineHash": "f6a8fc559bed7acc3eb97102f098d0f8:1"
+          }
+        },
+        {
+          "ruleId": "GPW-070",
           "ruleIndex": 70,
+          "level": "error",
+          "message": {
+            "text": "DaemonSet csi-wekafs/csi-wekafs-node: container wekafs of the WEKA CSI plugin mounts over NFS (--usenfs); for this it exports the root of a file system to the node addresses, read and write, with no root squash, unless --manage-nfs-permissions is false and the permissions were made by hand"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/shared-storage.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 25
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "1ba030d63ec2c67132dac96f244147e2f54ab9391d2e36c2b6f28faceacf4964",
+            "primaryLocationLineHash": "aa245dd40a82211c1f58c856aa22a1b3:1"
+          }
+        },
+        {
+          "ruleId": "GPW-302",
+          "ruleIndex": 75,
           "level": "error",
           "message": {
             "text": "Pod tenant-cc/cc-override: confidential pod sets these Kata options by annotation: kernel; whether the node accepts them depends on its Kata configuration, which was not read (evidence: configured)"
@@ -4306,7 +4491,7 @@
         },
         {
           "ruleId": "GPW-305",
-          "ruleIndex": 73,
+          "ruleIndex": 78,
           "level": "error",
           "message": {
             "text": "Pod tenant-cc/cc-gpu: confidential GPU pod runs on node \"cc-node-off\", which reports the confidential computing state \"off\" (evidence: reported by the node)"
@@ -4577,6 +4762,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "629c7e51901c24405a83d929d69c675db426448dce83492d23ef252770ed43ee",
             "primaryLocationLineHash": "1f7940d1d41c33330627e904e0b2de4f:1"
+          }
+        },
+        {
+          "ruleId": "GPW-006",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-bad/kubelet-volumes: mounts host path /var/lib/kubelet/pods"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/shared-storage.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 42
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "5f5bebe9cdf7afd895434e79871f658c6c2c005ef3db6ea9bcae548a602f9632",
+            "primaryLocationLineHash": "0153d3c771784b7172a21d0cbcd3060b:1"
           }
         },
         {
@@ -5659,6 +5869,56 @@
           "ruleIndex": 12,
           "level": "warning",
           "message": {
+            "text": "DaemonSet csi-wekafs/csi-wekafs-node: container wekafs does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/shared-storage.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 25
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "69c5fff24207a9698d1efaa7c3a97d30da8fe741d04ea72d2706b849f7dac0dc",
+            "primaryLocationLineHash": "db6c3cd7870f4afc1917a53edc4025c6:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-bad/kubelet-volumes: container c does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/shared-storage.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 42
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "b468169dbda2728dcf8ad1d12c7e7e52476fd9bc184ab3a81ff51332145fa6ae",
+            "primaryLocationLineHash": "58406e30cd796fc7f801e06acc56a568:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
             "text": "Pod tenant-bad/host-namespaces: container c does not set runAsNonRoot or a non-zero runAsUser"
           },
           "locations": [
@@ -6527,6 +6787,56 @@
           "partialFingerprints": {
             "gpuwarden/v1": "859b6584aad90b0448fe3999aeaab9d8ea1174ec48138c2325185fef040b01ad",
             "primaryLocationLineHash": "6089b1f786f0f1fcc5871cb517b24923:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "DaemonSet csi-wekafs/csi-wekafs-node: container wekafs does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/shared-storage.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 25
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "c14872e422f46c71d3fdb4953f5520bb9f3e828b29bd57944b172014d18555c3",
+            "primaryLocationLineHash": "4cef82fb5ff6724207e04643eb6a77f7:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-bad/kubelet-volumes: container c does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/shared-storage.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 42
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "a6f0e7eafcb2261baf9dacf23a03301c56952b4ceec116741d37b25bb36db7eb",
+            "primaryLocationLineHash": "24a01a13ea108c9d2b5ddad4b6abb568:1"
           }
         },
         {
@@ -8305,8 +8615,58 @@
           }
         },
         {
-          "ruleId": "GPW-301",
+          "ruleId": "GPW-069",
           "ruleIndex": 69,
+          "level": "warning",
+          "message": {
+            "text": "CSIDriver csi.vastdata.com: CSIDriver csi.vastdata.com of a shared file system allows inline volumes, so whoever writes a pod can set the volume attributes, past the PersistentVolume where the platform decides who mounts what"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/shared-storage.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 19
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "fbc51a6a3ad698838df90283ce4a7c75e6a23b02900700f1bab0e9812ea9e093",
+            "primaryLocationLineHash": "9abb50228dcc9e4c2103eecc890ebc64:1"
+          }
+        },
+        {
+          "ruleId": "GPW-071",
+          "ruleIndex": 71,
+          "level": "warning",
+          "message": {
+            "text": "ConfigMap ibm-spectrum-scale-csi/spectrum-scale-config: the Storage Scale CSI driver does not verify the certificate of the management API of cluster 1234 (secureSslMode is not true), where it sends its credentials"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/shared-storage.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 36
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "3485658676bbbf03b120b1cee4cf3a4560574a0bce6e86c7847305f5e55dc7a2",
+            "primaryLocationLineHash": "f780c31ff1d3e5ee54b0682818faa811:1"
+          }
+        },
+        {
+          "ruleId": "GPW-301",
+          "ruleIndex": 74,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-dev: runtime class \"kata-qemu-coco-dev\" uses handler \"kata-qemu-coco-dev\", a development class that runs without a trusted execution environment (evidence: configured)"
@@ -8331,7 +8691,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 71,
+          "ruleIndex": 76,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-dev: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -8356,7 +8716,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 71,
+          "ruleIndex": 76,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-override: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -8381,7 +8741,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 71,
+          "ruleIndex": 76,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-gpu: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -8406,7 +8766,7 @@
         },
         {
           "ruleId": "GPW-304",
-          "ruleIndex": 72,
+          "ruleIndex": 77,
           "level": "warning",
           "message": {
             "text": "Node cc-node-failed: GPU node reports a failed confidential computing mode change (evidence: reported by the node)"
@@ -8431,7 +8791,7 @@
         },
         {
           "ruleId": "GPW-306",
-          "ruleIndex": 74,
+          "ruleIndex": 79,
           "level": "warning",
           "message": {
             "text": "ClusterPolicy cc-cluster-policy: Kata sandbox workloads are on and ccManager is not enabled, so the operator does not set the GPU confidential computing mode (evidence: configured)"
@@ -8456,7 +8816,7 @@
         },
         {
           "ruleId": "GPW-307",
-          "ruleIndex": 75,
+          "ruleIndex": 80,
           "level": "warning",
           "message": {
             "text": "Node cc-node-shared: GPU node reports confidential computing mode on together with 4 replicas per GPU (evidence: reported by the node)"
@@ -8481,7 +8841,7 @@
         },
         {
           "ruleId": "GPW-308",
-          "ruleIndex": 76,
+          "ruleIndex": 81,
           "level": "warning",
           "message": {
             "text": "KbsConfig trustee-operator-system/kbsconfig: a key broker runs in the cluster that also runs confidential workloads, so whoever administers this cluster controls which keys are released (evidence: configured)"
@@ -8506,7 +8866,7 @@
         },
         {
           "ruleId": "GPW-309",
-          "ruleIndex": 77,
+          "ruleIndex": 82,
           "level": "warning",
           "message": {
             "text": "Node cc-node-shared: node in confidential computing mode offers both nvidia.com/pgpu and nvidia.com/gpu (evidence: reported by the node)"
@@ -8531,7 +8891,7 @@
         },
         {
           "ruleId": "GPW-320",
-          "ruleIndex": 78,
+          "ruleIndex": 83,
           "level": "warning",
           "message": {
             "text": "APIServer cluster: the cluster stores Secrets in etcd without encryption (spec.encryption.type is not set or identity) (evidence: configured)"
@@ -9309,6 +9669,56 @@
           "ruleIndex": 17,
           "level": "note",
           "message": {
+            "text": "DaemonSet csi-wekafs/csi-wekafs-node: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/shared-storage.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 25
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "8af501c7e2edf8634b7c04d751707d8ab8679ec07e12b7762f74433941de767d",
+            "primaryLocationLineHash": "9655dfeaf76b4d0525f2e9ed6f3ddffa:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
+            "text": "Pod tenant-bad/kubelet-volumes: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/shared-storage.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 42
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "80835e55d0c879d9fb77271f7327d5c0787c0a882465e71088362e74996e250b",
+            "primaryLocationLineHash": "e2067c885090d60ea6e0033728f7a7b3:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
             "text": "Pod tenant-bad/host-namespaces: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
           },
           "locations": [
@@ -9481,7 +9891,7 @@
         },
         {
           "ruleId": "GPW-321",
-          "ruleIndex": 79,
+          "ruleIndex": 84,
           "level": "note",
           "message": {
             "text": "StorageClass longhorn-plain: tenant volumes use a StorageClass of provisioner \"driver.longhorn.io\" that does not turn on volume encryption; used by namespaces tenant-bad (evidence: configured)"
@@ -9506,7 +9916,7 @@
         },
         {
           "ruleId": "GPW-322",
-          "ruleIndex": 80,
+          "ruleIndex": 85,
           "level": "note",
           "message": {
             "text": "ConfigMap kube-system/cilium-config: Cilium transparent encryption is off (neither WireGuard nor IPsec is enabled), so pod traffic between nodes is not encrypted by the network plugin (evidence: configured)"

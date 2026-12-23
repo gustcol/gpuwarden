@@ -231,7 +231,7 @@ rules:
     severity: high
     check: webhook-object-sel
     controls: ["tenant-isolation/admission"]
-    remediation: Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip.
+    remediation: Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip. A webhook that serves one scheduler or one integration, such as slurm-bridge's, needs its condition. There, check that nothing it enforces is meant to hold for other pods, and enforce what is with a policy that every pod passes.
 
   - id: GPW-033
     title: Validating webhook on pods skips namespaces by label
@@ -477,6 +477,41 @@ rules:
     check: secnet-no-policy
     controls: ["tenant-isolation/network"]
     remediation: Add a default deny MultiNetworkPolicy in the pod's namespace with the annotation k8s.v1.cni.cncf.io/policy-for naming the network, and make sure something enforces it (useMultiNetworkPolicy on OpenShift). This is a gap in coverage, not proof of a leak.
+
+  - id: GPW-068
+    title: Volumes of two tenants reach the same directory of shared storage
+    severity: high
+    check: shared-volume-dir
+    controls: ["tenant-isolation/storage"]
+    remediation: Give each tenant a directory of its own that is not inside another tenant's, or a file system of its own, and remove or repoint the PersistentVolume that reaches too far. A dataset meant for several tenants should be read only in every PersistentVolume, which is reported at medium severity; record it as an exception. A provisioner that keeps one PersistentVolume on the parent directory of every volume, such as nfs-subdir-external-provisioner, belongs to the platform, so name its namespace with --platform-namespaces.
+
+  - id: GPW-069
+    title: Shared file system driver allows inline volumes
+    severity: medium
+    check: inline-fs-driver
+    controls: ["tenant-isolation/storage"]
+    remediation: Remove Ephemeral from the volumeLifecycleModes of the CSIDriver object, or turn inline volumes off in the driver's chart, or reject CSI volumes of this driver in tenant pods with an admission policy.
+
+  - id: GPW-070
+    title: WEKA CSI plugin mounts over NFS
+    severity: high
+    check: weka-nfs-mount
+    controls: ["tenant-isolation/storage"]
+    remediation: Use the native WEKA client (pluginConfig.mountProtocol.useNfs and allowNfsFailback set to false). If NFS is needed, limit the client group and the export paths by hand and block NFS from tenant pods to the storage servers. Fallback alone is reported at medium severity.
+
+  - id: GPW-071
+    title: Storage Scale CSI driver does not verify the management API certificate
+    severity: medium
+    check: scale-gui-unverify
+    controls: ["tenant-isolation/storage"]
+    remediation: Set secureSslMode to true for each cluster in the CSIScaleOperator object and give it the CA certificate with cacert.
+
+  - id: GPW-072
+    title: Tenant pod or volume reaches the host directories that hold other pods' volumes
+    severity: critical
+    check: kubelet-volumes
+    controls: ["tenant-isolation/storage"]
+    remediation: Remove the host path and use a PersistentVolumeClaim, or remove the PersistentVolume that names it. These directories hold the mounted volumes and tokens of every pod on the node. A CSI node plugin in its own namespace needs --platform-namespaces. A kubelet with another root directory is not recognized.
 
   - id: GPW-300
     title: Pod in a confidential namespace does not use a confidential runtime class

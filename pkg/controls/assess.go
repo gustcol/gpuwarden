@@ -179,11 +179,19 @@ func otherPlatform(scan, probes string) bool {
 
 // platformRules are the rules that do not judge a declared platform namespace
 // as a tenant, in the words of docs/report.schema.json.
-const platformRules = "GPW-034 to 039, 042, 048 to 054 and 056 to 066"
+const platformRules = "GPW-034 to 039, 042, 048 to 054, 056 to 066, 068 and 072"
 
 func skipsPlatformNamespaces(id string) bool {
 	n, err := strconv.Atoi(strings.TrimPrefix(id, "GPW-"))
-	return err == nil && (n >= 34 && n <= 39 || n == 42 || n >= 48 && n <= 54 || n >= 56 && n <= 66)
+	return err == nil && (n >= 34 && n <= 39 || n == 42 || n >= 48 && n <= 54 || n >= 56 && n <= 66 || n == 68 || n == 72)
+}
+
+// slurmRules are the rules that do not judge a declared Slurm namespace as a
+// tenant, in the words of docs/report.schema.json.
+const slurmRules = "GPW-011 to 013, 034, 039, 041 and 045"
+
+func skipsSlurmNamespaces(id string) bool {
+	return slices.Contains([]string{"GPW-011", "GPW-012", "GPW-013", "GPW-034", "GPW-039", "GPW-041", "GPW-045"}, id)
 }
 
 // readsSharingNames lists the rules that fire on a missing GPU request, or per
@@ -197,7 +205,7 @@ func readsSharingNames(id string) bool {
 // tenant map lets several namespaces count as one, which takes findings out.
 func comparesTenants(id string) bool {
 	switch id {
-	case "GPW-035", "GPW-036", "GPW-037", "GPW-038", "GPW-048", "GPW-058", "GPW-059", "GPW-065":
+	case "GPW-035", "GPW-036", "GPW-037", "GPW-038", "GPW-048", "GPW-058", "GPW-059", "GPW-065", "GPW-068":
 		return true
 	}
 	return false
@@ -260,6 +268,9 @@ func scanStates(r report.Report) map[string]state {
 		if s.gap == "" && r.Scope != nil && len(r.Scope.PlatformNamespaces) > 0 && readsSharingNames(rule.ID) {
 			s.gap = "platform namespaces were declared, and a GPU sharing config in one changes what counts as a GPU request"
 		}
+		if s.gap == "" && r.Scope != nil && len(r.Scope.SlurmNamespaces) > 0 && skipsSlurmNamespaces(rule.ID) {
+			s.gap = "Slurm namespaces were declared, which this rule does not judge as tenants"
+		}
 		// What was grouped rests on the operator's word, like a declared
 		// platform namespace.
 		if s.gap == "" && r.Scope != nil && r.Scope.TenantGrouping != nil && comparesTenants(rule.ID) {
@@ -284,7 +295,7 @@ const noNamespaceNote = "This file does not say whether the scan was limited wit
 
 // hasNamespaces says whether a scan of this kind can be limited by namespace.
 func hasNamespaces(r report.Report) bool {
-	return r.Platform != rules.PlatformSlurm && r.Platform != rules.PlatformFabric
+	return r.Platform != rules.PlatformSlurm && r.Platform != rules.PlatformFabric && r.Platform != rules.PlatformNFS
 }
 
 // narrowed says why the scan did not judge all it could have, when the
@@ -361,6 +372,9 @@ func notes(r report.Report, v *verify.Report) []string {
 	}
 	if n := len(s.PlatformNamespaces); n > 0 {
 		out = append(out, fmt.Sprintf("%d namespaces were declared as platform namespaces, which some rules do not judge as tenants.", n))
+	}
+	if n := len(s.SlurmNamespaces); n > 0 {
+		out = append(out, fmt.Sprintf("%d namespaces were declared as Slurm namespaces, which some rules do not judge as tenants.", n))
 	}
 	if g := s.TenantGrouping; g != nil {
 		out = append(out, fmt.Sprintf("The operator asked for namespaces to be grouped into tenants (%d counted with others), which the rules that compare tenants rely on.", g.JoinedNamespaces))

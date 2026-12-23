@@ -18,6 +18,9 @@ var ErrTooManyFindings = errors.New("too many findings")
 // Outcome is what Run found and what it could not judge.
 type Outcome struct {
 	Findings []Finding
+	// Quieted holds the findings that Options.SlurmNamespaces keeps out of
+	// Findings.
+	Quieted []Finding
 	// Skips holds the rules that did not run and the notes of those that ran
 	// but did not judge everything. See Incomplete.
 	Skips []Skip
@@ -46,6 +49,9 @@ func Run(ctx context.Context, rs []Rule, resources []model.Resource, o Options) 
 	}
 	covered := requestedScope(resources, o.Namespaces)
 	out := Outcome{Findings: findings, Resources: len(covered), Grouping: TenantGrouping(resources, o)}
+	if out.Quieted, err = quietedBySlurm(ctx, rs, resources, o, findings); err != nil {
+		return Outcome{}, err
+	}
 	if out.Grouping != nil {
 		if out.Grouping.Removed, err = removedByGrouping(ctx, rs, resources, o, out.Grouping, findings); err != nil {
 			return Outcome{}, err
@@ -156,6 +162,7 @@ func allSkips(ctx context.Context, rs []Rule, resources []model.Resource, o Opti
 	out = append(out, VersionNotes(rs, resources, o)...)
 	out = append(out, secondaryNetworkNotes(ctx, rs, resources, o)...)
 	out = append(out, SettingNotes(rs, resources, o)...)
+	out = append(out, ClusterSlurmNotes(rs, resources, o)...)
 	out = append(out, VGPUNotes(rs, resources, o)...)
 	out = append(out, VolumeNotes(rs, resources, o)...)
 	out = append(out, InferenceNotes(rs, resources, o)...)
