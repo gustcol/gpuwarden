@@ -25,6 +25,11 @@ production.
   check slots of Slurm, Node Health Check and Node Problem Detector.
   Experimental: it ran on one host with an NVIDIA GPU, as a normal user, and
   has not run on a live Slurm cluster.
+- Nine `cc-` checks in `gpuwarden node-check` for the setup of AMD SEV-SNP, Intel
+  TDX and the NVIDIA GPU CC mode, with `--expect-confidential` and
+  `--conf-compute-file`. They show what the node reports, which its root can
+  fake, and are no attestation. Experimental: they have not been tried on a host
+  with SEV-SNP, TDX or a confidential GPU.
 - `gpuwarden flows --from netobserv`: converts NetObserv flow logs for
   `correlate --flows`. It has not been tried on a live NetObserv.
 - `gpuwarden aicr`: the live scan as an external validator for NVIDIA AI Cluster

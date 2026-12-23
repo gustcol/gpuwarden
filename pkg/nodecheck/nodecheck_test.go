@@ -31,6 +31,9 @@ func newNode(t *testing.T) *node {
 		n.mkdir(d)
 	}
 	n.proc(1, 0, "systemd", "0::/init.scope")
+	n.cpu("AuthenticAMD", "svm")
+	n.mkdir("sys/module")
+	n.file("proc/cmdline", "root=/dev/sda1\n", 0o444)
 	n.file("proc/1/net/tcp", tcpHeader, 0o444)
 	n.file("proc/1/net/tcp6", tcpHeader, 0o444)
 	n.file("proc/sysvipc/shm", "       key      shmid perms   size  cpid  lpid nattch   uid   gid\n", 0o444)

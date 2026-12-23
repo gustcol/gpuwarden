@@ -34,6 +34,7 @@ func TestNodeCheckExitCodes(t *testing.T) {
 		"help":                   {[]string{"-h"}, 0},
 		"npd unknown":            {[]string{"--root", missing, "--format", "npd"}, 3},
 		"nhc unknown":            {[]string{"--root", missing, "--format", "nhc"}, 0},
+		"confidential flags":     {[]string{"--root", missing, "--expect-confidential", "--conf-compute-file", missing}, 3},
 	} {
 		if got := run(append([]string{"node-check"}, tc.args...)); got != tc.code {
 			t.Errorf("%s: exit %d, want %d", name, got, tc.code)

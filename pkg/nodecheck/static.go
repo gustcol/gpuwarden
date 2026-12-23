@@ -26,6 +26,8 @@ type host struct {
 	stopBy time.Time
 	procs  func() ([]process, error)
 	node   func() (slurmNode, error)
+	cc     func() ccFacts
+	kata   func() kataScan
 }
 
 var (

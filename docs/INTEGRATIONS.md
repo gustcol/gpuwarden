@@ -498,6 +498,14 @@ and open files of other processes can't be read, and the result is UNKNOWN. For 
 arguments. The condition is `GPUIsolationProblem`, and by default only
 CRITICAL sets it.
 
+### Confidential computing nodes
+
+The hooks and examples need no change. On the nodes that should have SEV-SNP or
+TDX, add `--expect-confidential`, for example
+`* || check_gpuwarden_node --expect-confidential` in `nhc.conf`. Read
+[what these checks can and can't show](GUIDE.md#confidential-computing-checks)
+first, and don't let a tool drain nodes on them before the output is quiet.
+
 ### Next to Meta GCM
 
 [GCM](https://github.com/facebookresearch/gcm) health checks use the same exit
