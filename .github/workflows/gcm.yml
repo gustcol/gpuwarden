@@ -1,5 +1,5 @@
 # Tests deploy/gcm inside Meta GCM, built from its source at a pinned commit.
-# It only runs when those files change, so don't make it a required check: a
+# It only runs when those files or the node check change, so don't make it a required check: a
 # pull request that does not touch them would wait for it forever.
 name: gcm
 on:
@@ -8,11 +8,15 @@ on:
     paths:
       - deploy/gcm/**
       - tools/gcm-test.sh
+      - pkg/nodecheck/**
+      - cmd/gpuwarden/nodecheck_cmd.go
       - .github/workflows/gcm.yml
   pull_request:
     paths:
       - deploy/gcm/**
       - tools/gcm-test.sh
+      - pkg/nodecheck/**
+      - cmd/gpuwarden/nodecheck_cmd.go
       - .github/workflows/gcm.yml
 
 permissions:

@@ -278,6 +278,76 @@ def test_a_setting_that_would_be_ignored_is_unknown(tmp_path, toml, name):
     assert not (tmp_path / "args").exists()
 
 
+@pytest.mark.parametrize(
+    "toml,name",
+    [
+        ("[health_checks]\nexpect_confidential = true\n", "expect_confidential"),
+        ('[health_checks]\ngpuwarden = "/bin/true"\n', "gpuwarden"),
+        ('[health_checks]\nskip = "imex-channel"\n', "skip"),
+        ("expect_confidential = true\n[health_checks]\n", "expect_confidential"),
+        ('[health_checks]\n[check-gpuwarden]\nskip = "x"\n', "check-gpuwarden"),
+        ('[health_checks.gpuwarden]\nskip = "x"\n', "health_checks.gpuwarden"),
+        ('[health_checks.check-GPUWarden]\nskip = "x"\n', "check-GPUWarden"),
+        ('[health_checks.check-gpu-warden]\nskip = "x"\n', "check-gpu-warden"),
+        ('[health_checks.check-process.check-gpuwarden]\nskip = "x"\n', "check-process.check-gpuwarden"),
+        ('[health_checks]\n[gcm.GPU-Warden]\nskip = "x"\n', "gcm.GPU-Warden"),
+        ('[health_checks]\n[[gpuwarden]]\nskip = "x"\n', "gpuwarden"),
+    ],
+)
+def test_settings_in_the_wrong_table_are_unknown(tmp_path, toml, name):
+    binary = fake(tmp_path, OK, 0)
+    got = with_config(tmp_path, toml, binary, f"--gpuwarden={binary}")
+    assert got.returncode == 3, got.stdout + got.stderr
+    assert got.stdout.startswith("UNKNOWN - ") and name in got.stdout, got.stdout
+    assert not (tmp_path / "args").exists()
+
+
+def test_other_checks_keep_their_tables(tmp_path):
+    binary = fake(tmp_path, OK, 0)
+    toml = (
+        '[health_checks]\nlog_level = "INFO"\nsink = "do_nothing"\ncluster = "c"\n'
+        '[health_checks.check-process.check-zombie]\nskip = "x"\nroot = "/"\n'
+        '[gcm]\nskip = "x"\n'
+    )
+    got = with_config(tmp_path, toml, binary, f"--gpuwarden={binary}")
+    assert got.returncode == 0, got.stdout + got.stderr
+
+
+def test_the_config_file_gcm_ships_passes(tmp_path):
+    shipped = Path("/opt/gcm-src/gcm/health_checks/config/config.toml")
+    binary = fake(tmp_path, OK, 0)
+    got = with_config(
+        tmp_path, "", binary, f"--gpuwarden={binary}", group=[f"--config={shipped}"]
+    )
+    assert shipped.is_file() and got.returncode == 0, got.stdout + got.stderr
+
+
+def test_the_default_config_file_is_read_too(tmp_path):
+    default = Path("/etc/fb-healthchecks/config.toml")
+    assert not default.exists()
+    default.parent.mkdir(exist_ok=True)
+    binary = fake(tmp_path, OK, 0)
+    try:
+        default.write_text("[health_checks]\nexpect_confidential = true\n")
+        got = run(tmp_path, binary)
+    finally:
+        default.unlink()
+    assert got.returncode == 3, got.stdout + got.stderr
+    assert "expect_confidential" in got.stdout
+
+
+@pytest.mark.parametrize(
+    "line", ["min_uid = 500.9", "min_uid = true", "slurm_conf_dir = false"]
+)
+def test_a_value_of_the_wrong_type_is_unknown(tmp_path, line):
+    binary = fake(tmp_path, OK, 0)
+    toml = f"[health_checks.check-gpuwarden]\n{line}\n"
+    got = with_config(tmp_path, toml, binary, f"--gpuwarden={binary}")
+    assert got.returncode == 3, got.stdout + got.stderr
+    assert line.split()[0] in got.stdout, got.stdout
+    assert not (tmp_path / "args").exists()
+
+
 @pytest.mark.parametrize("form", [["--config={}"], ["--config", "{}"]])
 def test_a_named_config_file_that_is_missing_is_unknown(tmp_path, form):
     """GCM reads a missing file as an empty one."""

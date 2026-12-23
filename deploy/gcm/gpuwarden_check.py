@@ -17,13 +17,14 @@ CRITICAL. Everything else is UNKNOWN.
 
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
 import tempfile
 from enum import Enum
 from functools import partial
-from typing import cast, Collection, List, NoReturn, Optional, Tuple
+from typing import cast, Collection, Iterator, List, NoReturn, Optional, Tuple
 
 TITLE = "gpuwarden node check"
 MAX_MESSAGE = 480
@@ -52,9 +53,11 @@ def no_gcm(e: Exception) -> NoReturn:
 
 try:
     import click
+    import tomli
     from gcm.health_checks.check_utils.runtime import HealthCheckRuntime
     from gcm.health_checks.click import (
         common_arguments,
+        DEFAULT_CONFIG_PATH,
         telemetry_argument,
         timeout_argument,
     )
@@ -80,6 +83,19 @@ STATES = {
 # Worst last, as node-check orders them.
 RANKS = {"not_applicable": 0, "skipped": 0, "ok": 0, "unknown": 1, "warning": 2, "critical": 3}
 MAX_REPORT = 1 << 20
+# The settings that only this check has. The rest are shared by GCM's checks.
+OWN_SETTINGS = {
+    "gpuwarden",
+    "root",
+    "slurm_conf_dir",
+    "min_uid",
+    "allow_uid",
+    "skip",
+    "conf_compute_file",
+    "expect_confidential",
+    "node_timeout",
+}
+OUR_TABLE = ("health_checks", "check-gpuwarden")
 
 
 def parse_report(data: bytes, returncode: int) -> Tuple[ExitCode, str]:
@@ -140,27 +156,70 @@ def node_check(argv: List[str], timeout: int) -> Tuple[ExitCode, str]:
         return parse_report(out.read(MAX_REPORT + 1), returncode)
 
 
+def config_path(args: List[str]) -> Optional[str]:
+    """The last --config on the command line, as click reads it."""
+    path = None
+    for i, arg in enumerate(args):
+        flag, equals, value = arg.partition("=")
+        if flag == "--config":
+            path = value if equals else "".join(args[i + 1 : i + 2])
+    return path
+
+
+def table_names(value: object, path: Tuple[str, ...] = ()) -> Iterator[Tuple[str, ...]]:
+    """The full name of every table in a TOML document."""
+    if isinstance(value, list):
+        for item in value:
+            yield from table_names(item, path)
+    elif isinstance(value, dict):
+        if path:
+            yield path
+        for key, item in value.items():
+            yield from table_names(item, (*path, key))
+
+
+def misplaced_settings(path: str) -> List[str]:
+    """What the config file sets for this check outside its table."""
+    if not os.path.isfile(path):
+        return []
+    with open(path, "rb") as f:
+        conf = tomli.load(f)
+    shared = conf.get("health_checks")
+    wrong = [k for k in OWN_SETTINGS & set(conf)]
+    if isinstance(shared, dict):
+        wrong += [f"health_checks.{k}" for k in OWN_SETTINGS & set(shared)]
+    wrong += [
+        "table " + ".".join(name)
+        for name in set(table_names(conf))
+        if name != OUR_TABLE and re.search("gpu-?warden", name[-1], re.IGNORECASE)
+    ]
+    return wrong
+
+
 def reject_ignored_settings() -> None:
-    """GCM's config file drops a key it does not know without a word."""
+    """GCM's config file drops what it does not know without a word."""
     ctx = click.get_current_context()
-    wrong = set(ctx.default_map or {}) - {p.name for p in ctx.command.params}
-    group = ctx.parent.default_map if ctx.parent else None
-    wrong |= {"table check_gpuwarden"} if "check_gpuwarden" in (group or {}) else set()
+    table = ctx.default_map or {}
+    params = {p.name: p for p in ctx.command.params}
+    wrong = sorted(set(table) - set(params))
+    wrong += sorted(misplaced_settings(config_path(sys.argv[1:]) or DEFAULT_CONFIG_PATH))
     if wrong:
-        names = ", ".join(sorted(wrong))
-        raise click.UsageError(f"the config file sets what this check does not know: {names}")
+        raise click.UsageError(f"the config file sets what would be ignored: {', '.join(wrong)}")
+    # click would read 500.9 as 500, true as 1 and false as a folder name.
+    wrong = sorted(
+        key
+        for key in OWN_SETTINGS & set(table)
+        if not getattr(params[key], "is_flag", False) and isinstance(table[key], (bool, float))
+    )
+    if wrong:
+        raise click.UsageError(f"the config file has a value of the wrong type: {', '.join(wrong)}")
 
 
 def reject_missing_config(args: List[str]) -> None:
     """GCM reads a --config file that is not there as an empty one."""
-    for i, arg in enumerate(args):
-        flag, equals, path = arg.partition("=")
-        if flag != "--config":
-            continue
-        if not equals:
-            path = args[i + 1] if i + 1 < len(args) else ""
-        if path != os.devnull and not os.path.isfile(path):
-            unknown(f"no config file at {path}")
+    path = config_path(args)
+    if path is not None and path != os.devnull and not os.path.isfile(path):
+        unknown(f"no config file at {path}")
 
 
 @click.command()

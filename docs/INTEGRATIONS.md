@@ -717,14 +717,15 @@ endorsed it.
 GCM from source. Only commit `c8c4588` was tried. The released package on PyPI,
 `gpucm` 0.0.2, is too old: it has no `gcm.health_checks.check_utils.runtime`,
 and the check answers UNKNOWN and says so. Install it in its own Python
-environment, here `/opt/gcm`:
+environment, here `/opt/gcm`. You need `git`, Python's `venv` module (the
+`python3-venv` package on Debian and Ubuntu) and root to write `/opt/gcm`:
 
 ```bash
 git clone https://github.com/facebookresearch/gcm.git && cd gcm
 git checkout c8c45884bc7b7d4ad120bd6ce42a1c3f07e6b261
-python3 -m venv /opt/gcm
-/opt/gcm/bin/pip install -r requirements.txt
-/opt/gcm/bin/pip install --no-deps .
+sudo python3 -m venv /opt/gcm
+sudo /opt/gcm/bin/pip install -r requirements.txt
+sudo /opt/gcm/bin/pip install --no-deps .
 ```
 
 Use both `pip` commands. A plain `pip install .` takes a newer OpenTelemetry
@@ -778,14 +779,21 @@ underscores:
 [health_checks.check-gpuwarden]
 log_folder = "/var/log/gpuwarden-gcm"
 gpuwarden = "/usr/local/bin/gpuwarden"
-expect_confidential = true   # only on nodes that should have SEV-SNP or TDX
+# expect_confidential = true   # only on nodes that should have SEV-SNP or TDX
 node_timeout = "10s"
 ```
 
-GCM drops a key it doesn't know without a word, so this check answers UNKNOWN
-for one in its table, for a table written `check_gpuwarden`, and for a
-`--config` file that is not there. A default config file that is missing is
-fine.
+GCM drops what it doesn't know without a word, so this check answers UNKNOWN
+for:
+
+- a key it doesn't have in its table;
+- one of its own settings (`gpuwarden`, `skip`, `expect_confidential` and the
+  others it passes on) directly under `[health_checks]` or above all tables;
+- any other table with `gpuwarden` or `gpu-warden` in its name;
+- a decimal number, or `true` or `false`, where a text or a whole number
+  belongs;
+- a `--config` file that is not there. A default config file that is missing is
+  fine.
 
 | Result | Exit code | When |
 |---|---|---|
@@ -805,6 +813,8 @@ Know this before you wire it up:
   can cause one: any user's program that listens on port 9400 on every address
   makes the result WARNING, and a tenant can make it UNKNOWN too. With
   `|| true` the result still reaches the log and the sink, so alert from there.
+  A refused setting, or a GCM that can't be imported, shows up only on stdout,
+  with no record in the sink. So alert on missing records too.
 - There is no GCM kill switch for it. Those are generated inside GCM.
 - GCM's `--detach` is ignored here, also from the config file. In GCM it
   returns 0 before the check has run.
