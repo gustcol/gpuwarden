@@ -294,25 +294,45 @@ func checkGPUEnvBypass(res model.Resource, all []model.Resource, sc *scope) []st
 		if dra.ContainerUsesGPU(res.Namespace(), spec, c) {
 			continue
 		}
-		requested, rejected := sc.nvidiaRequest(spec, c, all)
+		var msgs []string
+		for _, e := range model.Slice(c, "env") {
+			if model.Str(e, "name") == model.VisibleDevicesEnv {
+				val := model.Str(e, "value")
+				if !model.VisibleDevicesGPU(val) {
+					continue
+				}
+				msgs = append(msgs, fmt.Sprintf(
+					"container %s sets NVIDIA_VISIBLE_DEVICES=%s without requesting a GPU resource",
+					model.Str(c, "name"), val))
+			}
+		}
+		from, unread, _ := sc.referencedDevices(res, c, all)
+		if from != "" {
+			msgs = append(msgs, fmt.Sprintf(
+				"container %s takes NVIDIA_VISIBLE_DEVICES from %s, which asks for GPUs, without requesting a GPU resource",
+				model.Str(c, "name"), from))
+		}
+		// An explicit reference is worth a note. An envFrom source that cannot
+		// be read needs another sign that this is a GPU container.
+		unread = unread && (slices.ContainsFunc(model.Slice(c, "env"), func(e map[string]any) bool {
+			return model.Str(e, "name") == model.VisibleDevicesEnv
+		}) || sc.nvidiaSigns(spec, c, all))
+		if len(msgs) == 0 && !unread {
+			continue
+		}
+		requested, rejected := sc.nvidiaRequest(res, spec, c, all)
 		if requested {
 			continue
 		}
-		for _, e := range model.Slice(c, "env") {
-			if model.Str(e, "name") == "NVIDIA_VISIBLE_DEVICES" {
-				val := model.Str(e, "value")
-				if val == "" || val == "none" || val == "void" {
-					continue
-				}
-				msg := fmt.Sprintf(
-					"container %s sets NVIDIA_VISIBLE_DEVICES=%s without requesting a GPU resource",
-					model.Str(c, "name"), val)
-				kinds := gpuNameKinds
-				if len(model.Slice(c, "resources", "claims")) > 0 {
-					kinds = slices.Concat(kinds, draKinds)
-				}
-				out = append(out, sc.absent(sc.rejectedRequest(msg, rejected), kinds...))
-			}
+		if unread {
+			sc.notJudged(unreadVariable)
+		}
+		kinds := gpuNameKinds
+		if len(model.Slice(c, "resources", "claims")) > 0 {
+			kinds = slices.Concat(kinds, draKinds)
+		}
+		for _, msg := range msgs {
+			out = append(out, sc.absent(sc.rejectedRequest(msg, rejected), kinds...))
 		}
 	}
 	return out

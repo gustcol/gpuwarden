@@ -321,6 +321,10 @@ type scope struct {
 	tenantPatterns []string
 	// gpuNames caches the resource names the sharing configs advertise.
 	gpuNames map[string]bool
+	// trusted caches trustedResources, and unjudged holds what the running
+	// check could not judge, see GPURequestNotes.
+	trusted  map[string]bool
+	unjudged []string
 	// nodeOffers and offered cache what the nodes have allocatable, see
 	// scope.allocatable.
 	nodeOffers map[string]map[string]any

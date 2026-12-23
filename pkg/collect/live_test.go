@@ -6,6 +6,7 @@ package collect
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os/exec"
 	"strings"
 	"testing"
@@ -466,5 +467,27 @@ func TestOpenShiftWithoutSCCsIsIncomplete(t *testing.T) {
 	}}
 	if res, _, err := live(t, f, ""); err != nil || res.NotCollected["SecurityContextConstraints"] {
 		t.Fatalf("with SCCs: %v %v", res.NotCollected, err)
+	}
+}
+
+func TestLiveReducesReferencedConfigMaps(t *testing.T) {
+	f := &fakeCluster{answers: map[string]string{
+		"pods": `{"kind":"List","items":[{"kind":"Pod","metadata":{"name":"a","namespace":"t"},"spec":{"containers":[{"name":"c","envFrom":[{"configMapRef":{"name":"x"}}]}]}}]}`,
+		"configmaps": `{"kind":"List","items":[
+ {"kind":"ConfigMap","metadata":{"name":"x","namespace":"t"},"data":{"NVIDIA_VISIBLE_DEVICES":"GPU-secret","password":"hunter2"}},
+ {"kind":"ConfigMap","metadata":{"name":"unused","namespace":"t"},"data":{"NVIDIA_VISIBLE_DEVICES":"all"}}]}`,
+	}}
+	res, _, err := live(t, f, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var kept []string
+	for _, r := range res.Resources {
+		if r.Kind() == "ConfigMap" {
+			kept = append(kept, fmt.Sprint(r))
+		}
+	}
+	if len(kept) != 1 || !strings.Contains(kept[0], "NVIDIA_VISIBLE_DEVICES:all") || strings.Contains(kept[0], "hunter2") || strings.Contains(kept[0], "secret") {
+		t.Errorf("kept = %v", kept)
 	}
 }

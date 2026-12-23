@@ -9,26 +9,87 @@
 package rules
 
 import (
+	"context"
 	"fmt"
-	"path"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
 )
 
-// pluginResourceName matches what NVIDIA's device plugin publishes without a
-// rename: nvidia.com/gpu, a MIG profile, and either with .shared
-// (k8s-device-plugin v0.17.4 and v0.20.2; renaming is switched off there
-// except for that suffix). Renamed resources come from a sharing config in the
-// input or from what a node offers.
-var pluginResourceName = regexp.MustCompile(`^nvidia\.com/(gpu|mig-([0-9]+c\.)?[0-9]+g\.[0-9]+gb(\.me(\.all)?|-me|\.gfx)?)(\.shared)?$`)
-
 // deviceListRoot is where NVIDIA's container toolkit looks for devices asked
 // for as mounts (DeviceListAsVolumeMountsRoot, v1.17.8 and v1.20.3). It
 // compares the path as written, so /run/nvidia-container-devices is not read.
 const deviceListRoot = "/var/run/nvidia-container-devices"
+
+// draClassPrefix starts the extended resource every DeviceClass can be asked
+// for under (resource.k8s.io, Kubernetes v1.34).
+const draClassPrefix = "deviceclass.resource.kubernetes.io/"
+
+// gpuDriverClasses are the classes NVIDIA's DRA driver ships.
+var gpuDriverClasses = []string{"gpu.nvidia.com", "mig.nvidia.com", "vfio.gpu.nvidia.com"}
+
+// extendedName matches a name Kubernetes takes as an extended resource: a
+// domain that is not one of its own, then the name.
+var extendedName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$`)
+
+func validExtendedResource(name string) bool {
+	return extendedName.MatchString(name) && !strings.HasPrefix(name, "requests.") &&
+		!strings.Contains(strings.SplitN(name, "/", 2)[0], "kubernetes.io")
+}
+
+// platformNamespace says whether a sharing config found there may excuse
+// anything. A tenant can run a DaemonSet with the device plugin's name in its
+// own namespace, with whatever config it likes.
+func (sc *scope) platformNamespace(ns string) bool {
+	return sc.declared[ns] || sc.system(ns) || model.IsGPUOperatorNamespace(ns)
+}
+
+// trustedResources returns the resource names the sharing configs of platform
+// namespaces advertise GPUs under. It is narrower than gpuResources, which the
+// rules that raise findings use: this one silences them.
+func (sc *scope) trustedResources(all []model.Resource) map[string]bool {
+	if sc.trusted != nil {
+		return sc.trusted
+	}
+	sc.trusted = map[string]bool{}
+	add := func(names ...string) {
+		for _, n := range names {
+			if validExtendedResource(n) {
+				sc.trusted[n] = true
+			}
+		}
+	}
+	seen := map[pluginConfig]bool{}
+	for _, res := range all {
+		at, want, _ := pluginConfigOf(res)
+		if len(want) == 0 || !at.platform && !sc.platformNamespace(at.namespace) || seen[at] {
+			continue
+		}
+		if sc.stopped() {
+			break
+		}
+		seen[at] = true
+		for _, cm := range sc.ofKind(all, "ConfigMap") {
+			if !want[cm.Name()] || at.platform && !sc.platformNamespace(cm.Namespace()) || !at.platform && cm.Namespace() != at.namespace {
+				continue
+			}
+			only, _ := configKeysInForce(cm, at.defaultKey, sc.nodeConfigKeys(all))
+			for _, e := range configMapSharing(cm, only) {
+				if e.unparsed {
+					for _, n := range e.names {
+						add(n, n+".shared")
+					}
+					continue
+				}
+				add(e.advertised, e.resource+".shared")
+			}
+		}
+	}
+	return sc.trusted
+}
 
 // allocatable returns status.allocatable of every node that reports it, and
 // every resource name any of them offers. A node without it, as in most
@@ -50,45 +111,97 @@ func (sc *scope) allocatable(all []model.Resource) (map[string]map[string]any, m
 	return sc.nodeOffers, sc.offered
 }
 
-// handedOut says whether a pod on the named node ("" when not set) can really
-// get the resource. This matters because the kubelet drops an extended
-// resource its node does not have and admits the pod (removeMissingExtendedResources,
-// Kubernetes v1.34.0), so with nodeName a made-up name costs nothing.
-//
-// Presence in allocatable counts, not the quantity: that is what the kubelet
-// looks at before it enforces the request. A node in a file can rule a name
-// out but cannot make one up.
-func (sc *scope) handedOut(name, node string, all []model.Resource) bool {
-	published := pluginResourceName.MatchString(name) || sc.gpuResources(all)[name]
-	// DRA can serve an extended resource that no node lists. As with a node, a
-	// class in a file cannot make a name up.
+// draBacked says whether DRA can serve name as an extended resource. A class in
+// a file cannot make a name up.
+func (sc *scope) draBacked(name string, published bool, all []model.Resource) bool {
 	gpuClasses := sc.draIndex(all).GPUClasses()
+	if class, ok := strings.CutPrefix(name, draClassPrefix); ok {
+		return slices.Contains(gpuDriverClasses, class) || sc.fromCluster && slices.Contains(gpuClasses, class)
+	}
 	for _, c := range sc.ofKind(all, "DeviceClass") {
 		if model.Str(c, "spec", "extendedResourceName") == name && slices.Contains(gpuClasses, c.Name()) {
 			return published || sc.fromCluster
 		}
 	}
+	return false
+}
+
+// claimed says whether the scheduler made a DRA claim for this container and
+// resource. In a file a status says nothing.
+func (sc *scope) claimed(pod model.Resource, container, name string) bool {
+	return sc.fromCluster && slices.ContainsFunc(model.Slice(pod, "status", "extendedResourceClaimStatus", "requestMappings"), func(m map[string]any) bool {
+		return model.Str(m, "containerName") == container && model.Str(m, "resourceName") == name
+	})
+}
+
+// handedOut says whether the container can really get the resource. unjudged
+// means that it may, but the node the pod names was not read.
+//
+// Without nodeName a name the plugin can publish is enough: the scheduler
+// places the pod only once a node offers it, so a GPU pool that is scaled to
+// zero is no finding. With nodeName the node has to list it, because the
+// kubelet drops an extended resource its node does not have and admits the pod
+// (removeMissingExtendedResources, Kubernetes v1.34.0). Presence in
+// allocatable counts, not the quantity, as that is what the kubelet looks at.
+// A node in a file can rule a name out but cannot make one up.
+func (sc *scope) handedOut(name string, pod model.Resource, node, container string, all []model.Resource) (ok, unjudged bool) {
+	published := model.PluginResourceName(name) || sc.trustedResources(all)[name]
 	byNode, anyNode := sc.allocatable(all)
-	if len(byNode) == 0 {
-		return published
+	offeredLive := sc.fromCluster && anyNode[name] && (published || model.NvidiaGPUName(name))
+	named, read := byNode[node]
+	if _, has := named[name]; node != "" && has {
+		return published || offeredLive, false
 	}
-	_, offered := anyNode[name]
-	if a, ok := byNode[node]; ok {
-		_, offered = a[name]
+	// DRA serves it on the nodes that do not offer it, through a claim the
+	// scheduler makes. With nodeName the scheduler is skipped, so only a claim
+	// in the status counts.
+	dra := sc.draBacked(name, published, all)
+	ok = published || offeredLive || dra
+	switch {
+	case node == "":
+		return ok, false
+	case dra && sc.claimed(pod, container, name):
+		return true, false
+	case read:
+		return false, false
 	}
-	return offered && (published || sc.fromCluster)
+	return ok, ok
 }
 
 // nvidiaRequest reports whether a container asks for more than zero of an
 // NVIDIA GPU resource that can be handed out. rejected names the GPU
 // resources it asks for that do not count.
-func (sc *scope) nvidiaRequest(spec, container map[string]any, all []model.Resource) (ok bool, rejected []string) {
-	extra := sc.gpuResources(all)
-	for _, name := range model.ContainerGPUResources(container, extra) {
-		if (strings.HasPrefix(name, "nvidia.com/") || extra[name]) && sc.handedOut(name, model.Str(spec, "nodeName"), all) {
-			return true, nil
+func (sc *scope) nvidiaRequest(pod model.Resource, spec, container map[string]any, all []model.Resource) (ok bool, rejected []string) {
+	trusted := sc.trustedResources(all)
+	var names []string
+	for _, section := range []string{"limits", "requests"} {
+		for name, v := range model.Map(container, "resources", section) {
+			if model.QuantityPositive(v) {
+				names = append(names, name)
+			}
 		}
-		rejected = append(rejected, name)
+	}
+	sort.Strings(names)
+	unjudged := false
+	for _, name := range slices.Compact(names) {
+		dra := strings.HasPrefix(name, draClassPrefix)
+		if strings.HasPrefix(name, "nvidia.com/") || trusted[name] || dra {
+			given, unsure := sc.handedOut(name, pod, model.Str(spec, "nodeName"), cname(container), all)
+			if given && !unsure {
+				return true, nil
+			}
+			if given {
+				unjudged = true
+				continue
+			}
+		}
+		if dra || model.IsGPUResource(name, nil) || trusted[name] {
+			rejected = append(rejected, name)
+		}
+	}
+	if unjudged {
+		sc.notJudged(unreadNode)
+		return true, nil
 	}
 	return false, rejected
 }
@@ -105,51 +218,46 @@ func (sc *scope) rejectedRequest(msg string, names []string) string {
 		msg, strings.Join(slices.Compact(names), ", ")), msg)
 }
 
-// deviceListMounts reports the volume mounts of a container that ask NVIDIA's
-// container toolkit for devices. A GPU request does not excuse them: the
-// toolkit takes the mounts over NVIDIA_VISIBLE_DEVICES, and the device plugin
-// adds its own at the runtime, never in the pod spec.
-//
-// A mount with a subPath comes from a kubelet directory and an emptyDir or
-// ConfigMap from its own, so neither has /dev/null as its source. Any other
-// host path can be a link to it, which containerd and CRI-O resolve.
-func deviceListMounts(spec, container map[string]any) []string {
-	hostPaths := map[string]string{}
-	for _, v := range model.Slice(spec, "volumes") {
-		if p := model.Str(v, "hostPath", "path"); p != "" {
-			hostPaths[model.Str(v, "name")] = path.Clean(p)
-		}
-	}
-	var out []string
-	for _, m := range model.Slice(container, "volumeMounts") {
-		source, ok := hostPaths[model.Str(m, "name")]
-		if !ok || model.Str(m, "subPath") != "" || model.Str(m, "subPathExpr") != "" {
+// Why GPW-009 or GPW-047 could not judge a pod.
+const (
+	unreadNode     = "a GPU request was not judged, the node the pod names was not read"
+	unreadVariable = "NVIDIA_VISIBLE_DEVICES was not judged, it comes from a Secret, from a ConfigMap that is not in the input or from a field that is not known here"
+)
+
+// notJudged records that the running check could not judge the object.
+func (sc *scope) notJudged(why string) { sc.unjudged = append(sc.unjudged, why) }
+
+// GPURequestNotes lists what GPW-009 and GPW-047 could not judge.
+func GPURequestNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
+	return gpuRequestNotes(context.Background(), rs, resources, o)
+}
+
+func gpuRequestNotes(ctx context.Context, rs []Rule, resources []model.Resource, o Options) []Skip {
+	var out []Skip
+	for _, check := range []string{"gpu-env-bypass", "gpu-nvidia-runtime"} {
+		id := o.noteRule(rs, check)
+		if id == "" {
 			continue
 		}
-		// The kubelet makes a relative mountPath absolute.
-		target := path.Clean("/" + model.Str(m, "mountPath"))
-		// A plain prefix, as in the toolkit: no separator is needed.
-		rest, under := strings.CutPrefix(target, deviceListRoot)
-		device := strings.Trim(rest, "/")
-		if !under || device == "" {
-			continue
+		sc := newScope(resources, o)
+		sc.ctx = ctx
+		places := map[string][]string{}
+		o.tenantPods(resources, func(res model.Resource, _ map[string]any, place string) {
+			if sc.stopped() {
+				return
+			}
+			sc.unjudged, sc.keys, sc.gone, sc.sevs = nil, nil, nil, nil
+			checks[check](res, resources, sc)
+			for _, why := range sc.unjudged {
+				places[why] = append(places[why], place)
+			}
+		})
+		for _, why := range []string{unreadNode, unreadVariable} {
+			if len(places[why]) > 0 {
+				out = append(out, Skip{RuleID: id, Reason: SkipNotJudged, Partial: true,
+					Detail: fmt.Sprintf("%s (%s)", why, shortList(places[why]))})
+			}
 		}
-		what := "device " + device
-		if device == "all" {
-			what = "every GPU on the node"
-		} else if d, ok := strings.CutPrefix(device, "cdi/"); ok {
-			what = "CDI device " + d
-		} else if d, ok := strings.CutPrefix(device, "imex/"); ok {
-			what = "IMEX channel " + d
-		}
-		name := model.Str(container, "name")
-		if source == "/dev/null" {
-			out = append(out, fmt.Sprintf("container %s mounts /dev/null at %s: where NVIDIA's container toolkit accepts device lists from volume mounts, this gives it %s past the scheduler and the GPU quota",
-				name, target, what))
-			continue
-		}
-		out = append(out, fmt.Sprintf("container %s mounts host path %s at %s: if that path is a link to /dev/null on the node, NVIDIA's container toolkit reads this as a request for %s where it accepts volume mounts",
-			name, source, target, what))
 	}
 	return out
 }

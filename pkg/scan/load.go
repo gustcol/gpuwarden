@@ -88,7 +88,7 @@ func load(ctx context.Context, in Input, opts Options) ([]model.Resource, []Gap,
 	if len(l.all) == 0 {
 		l.gap("", "no Kubernetes objects in the input, so nothing was checked", GapEmpty)
 	}
-	return collect.FilterConfigMaps(l.all), l.gaps, nil
+	return collect.FilterConfigMaps(l.all, l.all...), l.gaps, nil
 }
 
 func (l *loader) gap(input, detail string, reason GapReason) {

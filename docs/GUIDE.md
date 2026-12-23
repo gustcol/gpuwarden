@@ -837,7 +837,10 @@ GPUs past the scheduler. Both are high.
 
 - `NVIDIA_VISIBLE_DEVICES` set in a container that does not request an NVIDIA
   GPU (`amd.com/gpu` and `gpu.intel.com/*` requests do not excuse it). A
-  container that holds a GPU through DRA is left out.
+  container that holds a GPU through DRA is left out. The value can be written
+  in the spec, or come from a ConfigMap (`configMapKeyRef`, or `envFrom` with
+  its `prefix`, applied in the order Kubernetes uses) or from an annotation,
+  label, name or namespace of the pod.
 - A hostPath volume mounted below `/var/run/nvidia-container-devices`, with or
   without a GPU request. The toolkit reads a `/dev/null` mounted there as the
   name of a device (also the `cdi/` and `imex/` forms) when
@@ -849,27 +852,52 @@ GPUs past the scheduler. Both are high.
   `volume-mounts` strategy adds its own mounts at the runtime, not in the pod
   spec.
 
-For GPW-009 and GPW-047 a request silences the finding only when it can be
-handed out. This matters with `nodeName`: the kubelet drops a resource its node
-does not have and starts the pod. The quantity must be above zero, and:
+A scan never reads a Secret. A variable set by a `secretKeyRef`, a
+`resourceFieldRef`, a field filled in at run time, or a ConfigMap that is not in
+the input is listed under skipped rules as not judged. An `envFrom` source that
+cannot be read is only listed when something else points at a GPU container:
+the image name contains `cuda` or `nvidia/`, the pod uses an NVIDIA runtime
+class, or its node offers an NVIDIA GPU. Variables built into an image are not
+seen at all. Of a ConfigMap read for this, the report and the scan keep only
+whether the referenced key asks for GPUs, not its value.
 
-- With Node objects that report `status.allocatable`, the named node has to
-  list the resource, or, without `nodeName` or when that node was not read, some
-  node has to. A GPU node pool that is scaled to zero therefore offers nothing.
-- Without such Node objects, and always for files, the name has to be
-  `nvidia.com/gpu`, a MIG profile such as `nvidia.com/mig-1g.5gb`, either with
-  `.shared`, or a name a sharing config in the input publishes. A live node can
-  also offer any other `nvidia.com/gpu.*` name; a node written in a file
-  cannot.
-- A resource a GPU DeviceClass names in `extendedResourceName` counts without a
-  node.
+For GPW-009 and GPW-047 a request silences the finding only when it can be
+handed out. The quantity must be above zero, and the name has to be one of:
+
+- `nvidia.com/gpu` or a MIG profile such as `nvidia.com/mig-1g.5gb`, either
+  with `.shared`.
+- A name published by a sharing config of a platform namespace (`kube-*`, the
+  GPU operator namespaces, `openshift-*` on OpenShift, and those you name with
+  `--platform-namespaces`). A config in any other namespace does not count here,
+  so name the namespace of a device plugin you installed yourself.
+- In a live scan, a name a node offers that is an NVIDIA GPU:
+  `nvidia.com/gpu.*`, `nvidia.com/mig-*`, `vgpu`, `pgpu`, a GPU model such as
+  `a100` or `GA102GL_A10`, or `GRID_*`. NIC names such as `nvidia.com/rdma_*`
+  do not count.
+- `deviceclass.resource.kubernetes.io/gpu.nvidia.com` (also `mig.nvidia.com`
+  and `vfio.gpu.nvidia.com`), or a resource a GPU DeviceClass names in
+  `extendedResourceName`.
+
+Then `nodeName` decides how strict the check is. Without it the scheduler
+places the pod only once a node offers the resource, so a GPU node pool that is
+scaled to zero gives no finding. With it the scheduler is skipped, and the
+kubelet drops a resource the node does not have and starts the pod anyway. So
+the named node has to list the resource in `status.allocatable`. For a DRA
+backed resource on a node that does not list it, a live pod needs a claim in
+`status.extendedResourceClaimStatus`. A running pod always has `nodeName`, so
+it is judged this way. When the named node was not read, a publishable name is
+accepted and the pod is listed as not judged.
+
+GPW-047 also reports, as low, the containers without a request in a pod where
+another container has one, when they set `NVIDIA_VISIBLE_DEVICES` or run a CUDA
+or NVIDIA image.
 
 Rules GPW-046, GPW-047 and GPW-052 cover GPU access outside the device plugin and batch queues:
 
 | Rule | Severity | What it reports |
 | --- | --- | --- |
 | GPW-046 | high | GPU operator ClusterPolicy with the container toolkit enabled and a volume-mounts or CDI device list strategy (toolkit or device plugin env `DEVICE_LIST_STRATEGY`, or `cdi.enabled`) that does not set toolkit env `ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false`: an unprivileged pod with `NVIDIA_VISIBLE_DEVICES=all` gets every GPU without requesting one |
-| GPW-047 | high | workload with a `runtimeClassName` whose RuntimeClass handler starts with `nvidia` and no NVIDIA GPU resource request that can be handed out (see above) |
+| GPW-047 | high | workload with a `runtimeClassName` whose RuntimeClass handler starts with `nvidia` and no NVIDIA GPU resource request that can be handed out (see above); low for single containers without one that may still get GPUs |
 | GPW-052 | high | Kueue or Volcano is installed (a ClusterQueue, LocalQueue or Volcano Queue exists) and a GPU workload in a tenant namespace has no `kueue.x-k8s.io/queue-name` label (Volcano: `schedulerName` is not `volcano`) while the namespace has no GPU ResourceQuota. A Kueue ClusterQueue with an empty `namespaceSelector` (`{}` matches every namespace) is reported at medium severity under the same rule |
 
 Notes on GPW-046, GPW-047 and GPW-052:

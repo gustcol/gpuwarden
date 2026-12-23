@@ -36,7 +36,7 @@ var extraReads = []struct {
 		[][]string{workloadKinds, {"ConfigMap"}}},
 	{[]string{"vgpu-limits-off", "inline-network-volume", "inference-admin-switch", "inference-open-server", "gpu-metrics-open", "gpu-share-tenants", "gpu-vulnerable-version"},
 		[][]string{workloadKinds}},
-	{[]string{"gpu-env-bypass"}, [][]string{workloadKinds, gpuNameKinds, draKinds, {"Node"}}},
+	{[]string{"gpu-env-bypass"}, [][]string{workloadKinds, gpuNameKinds, draKinds, {"Node", "RuntimeClass"}}},
 	{[]string{"gpu-nvidia-runtime"}, [][]string{workloadKinds, gpuNameKinds, {"DeviceClass", "Node"}}},
 	{[]string{"mig-capability"}, [][]string{workloadKinds}},
 	{[]string{"gpu-queue-bypass"}, [][]string{workloadKinds, gpuNameKinds, {"Namespace"}}},

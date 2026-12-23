@@ -35,9 +35,18 @@ resource. See [RBAC scope](#rbac-scope).
 
 | Source | Needs | Gives |
 |---|---|---|
-| Pod inventory | in-cluster service account, or `--pods-file` | pods on the node and their GPU request (`nvidia.com/gpu`, `nvidia.com/mig-*`) |
+| Pod inventory | in-cluster service account, or `--pods-file` | pods on the node and their GPU request (see below) |
 | DCGM exporter | `--dcgm-url` | GPU memory and utilization per pod, container and GPU |
 | `/proc` | `--host-pid`, and `hostPID: true` on the pod | processes that hold an NVIDIA device open, mapped to a pod by cgroup path |
+
+A GPU request counts `nvidia.com/gpu` and MIG profiles (either with `.shared`),
+AMD and Intel GPUs, and resources the scheduler backed with a DRA claim. A pod
+with `nodeName` can ask for a resource its node does not have, so a made-up
+name must not count. If the agent may read its Node, it counts what the node
+offers instead, including `nvidia.com/vgpu`, `pgpu` and renamed GPUs. The
+shipped RBAC has no `nodes` rule: the agent asks once, logs that it was refused
+and uses the names above. With a renamed resource or vGPU, add `get` on
+`nodes` to the ClusterRole, or the pods read as having no GPU.
 
 What `/proc` shows depends on the pod:
 

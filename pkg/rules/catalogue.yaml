@@ -64,7 +64,7 @@ rules:
     severity: high
     check: gpu-env-bypass
     controls: ["tenant-isolation/gpu"]
-    remediation: Remove the variable, and any hostPath mount under /var/run/nvidia-container-devices, and request the GPU as a resource, so the scheduler and quotas see it. A request counts only under a name the NVIDIA device plugin publishes or a node offers. The mounts need a hostPath volume, so keep tenants from using one (the Pod Security baseline level does). Where volume mounts are accepted, turning the variable off for unprivileged pods does not stop them.
+    remediation: Remove the variable, and any hostPath mount under /var/run/nvidia-container-devices, and request the GPU as a resource, so the scheduler and quotas see it. A request counts only under a name that can be handed out on the pod's node. The mounts need a hostPath volume, so keep tenants from using one (the Pod Security baseline level does). Where volume mounts are accepted, turning the variable off for unprivileged pods does not stop them.
 
   - id: GPW-010
     title: Tenant namespace without NetworkPolicy
@@ -336,7 +336,7 @@ rules:
     severity: high
     check: gpu-nvidia-runtime
     controls: ["tenant-isolation/gpu"]
-    remediation: Remove runtimeClassName from the workload, or request a GPU resource so the scheduler accounts for it. Enforce this with an admission policy that rejects the NVIDIA RuntimeClass on pods without a GPU request. Under that runtime NVIDIA_VISIBLE_DEVICES decides which GPUs the container sees, not the device plugin.
+    remediation: Remove runtimeClassName from the workload, or request a GPU resource so the scheduler accounts for it. Enforce this with an admission policy that rejects the NVIDIA RuntimeClass on pods without a GPU request. Under that runtime NVIDIA_VISIBLE_DEVICES decides which GPUs the container sees, not the device plugin. In a pod where one container requests a GPU, set NVIDIA_VISIBLE_DEVICES=void on the others that do not need one.
 
   - id: GPW-052
     title: GPU workload outside the Kueue or Volcano queue and without a GPU quota

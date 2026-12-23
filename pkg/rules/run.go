@@ -119,5 +119,6 @@ func allSkips(ctx context.Context, rs []Rule, resources []model.Resource, o Opti
 	out = append(out, InferenceNotes(rs, resources, o)...)
 	out = append(out, OpenServerNotes(rs, resources, o)...)
 	out = append(out, GPUMetricsNotes(rs, resources, o)...)
+	out = append(out, gpuRequestNotes(ctx, rs, resources, o)...)
 	return withSettingNotes(ctx, out, rs, resources, o)
 }

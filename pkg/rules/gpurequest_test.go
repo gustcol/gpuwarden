@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gustcol/gpuwarden/pkg/collect"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
@@ -63,7 +64,19 @@ func TestMadeUpGPUResourceIsNotARequest(t *testing.T) {
 		{name: "named node does not offer it", node: "n1", res: "nvidia.com/mig-1g.5gb", input: gpu + other, live: true, want: 1},
 		{name: "named node does not offer it, files", node: "n1", res: "nvidia.com/mig-1g.5gb", input: gpu + other, want: 1},
 		{name: "no nodeName, some node offers it", res: "nvidia.com/mig-1g.5gb", input: gpu + other, live: true},
-		{name: "no nodeName, no node offers it", res: "nvidia.com/mig-2g.10gb", input: gpu + other, live: true, want: 1},
+		// The scheduler places it only once a node offers it, for example when
+		// a pool that is scaled to zero grows.
+		{name: "no nodeName, no node offers it", res: "nvidia.com/mig-2g.10gb", input: gpu + other, live: true},
+		{name: "scaled to zero", res: "nvidia.com/gpu", input: offering("cpu1", `pods: "10"`), live: true},
+		{name: "made-up name, no nodeName, live", res: "nvidia.com/mig-none", input: gpu, live: true, want: 1},
+		{name: "live node offers AMD", node: "n1", res: "amd.com/gpu", input: offering("n1", `amd.com/gpu: "8"`), live: true, want: 1},
+		{name: "vgpu offered by a live node", node: "n1", res: "nvidia.com/vgpu", input: offering("n1", `nvidia.com/vgpu: "8"`), live: true},
+		{name: "pgpu offered by a live node", node: "n1", res: "nvidia.com/pgpu", input: offering("n1", `nvidia.com/pgpu: "1"`), live: true},
+		{name: "a100 offered by a live node", res: "nvidia.com/a100", input: offering("n1", `nvidia.com/a100: "8"`), live: true},
+		{name: "passthrough model offered by a live node", node: "n1", res: "nvidia.com/GA102GL_A10", input: offering("n1", `nvidia.com/GA102GL_A10: "1"`), live: true},
+		{name: "a NIC is not a GPU", node: "n1", res: "nvidia.com/rdma_shared_device_a", input: offering("n1", `nvidia.com/rdma_shared_device_a: "8"`), live: true, want: 1},
+		{name: "vgpu in a file proves nothing", node: "n1", res: "nvidia.com/vgpu", input: offering("n1", `nvidia.com/vgpu: "8"`), want: 1},
+		{name: "DRA class resource", res: "deviceclass.resource.kubernetes.io/gpu.nvidia.com"},
 		{name: "named node was not read", node: "n3", res: "nvidia.com/mig-1g.5gb", input: gpu + other, live: true},
 		{name: "node without status says nothing", node: "n1", res: "nvidia.com/gpu", input: "apiVersion: v1\nkind: Node\nmetadata: {name: n1}\n---\n"},
 		{name: "renamed, offered by a live node", node: "n1", res: "nvidia.com/gpu.a100", input: offering("n1", `nvidia.com/gpu.a100: "8"`), live: true},
@@ -74,7 +87,10 @@ func TestMadeUpGPUResourceIsNotARequest(t *testing.T) {
 		{name: "renamed, node offers it", node: "n1", res: "example.com/slice", input: config(", rename: example.com/slice") + offering("n1", `example.com/slice: "8"`), live: true},
 		{name: "renamed, node does not offer it", node: "n1", res: "example.com/slice", input: config(", rename: example.com/slice") + gpu, live: true, want: 1},
 		{name: "a class in a file cannot make a name up", node: "n1", res: "nvidia.com/mig-none", input: strings.Replace(dra, "nvidia.com/gpu}", "nvidia.com/mig-none}", 1), want: 1},
-		{name: "extended resource backed by DRA", node: "n1", res: "nvidia.com/gpu", input: dra + offering("n1", `pods: "10"`), live: true},
+		{name: "extended resource backed by DRA", res: "nvidia.com/gpu", input: dra + offering("n1", `pods: "10"`), live: true},
+		// With nodeName the scheduler, which makes the claim, is skipped.
+		{name: "DRA, bound without a claim", node: "n1", res: "nvidia.com/gpu", input: dra + offering("n1", `pods: "10"`), live: true, want: 1},
+		{name: "DRA class resource, bound without a claim", node: "n1", res: "deviceclass.resource.kubernetes.io/gpu.nvidia.com", input: offering("n1", `pods: "10"`), live: true, want: 1},
 		{name: "HAMi", node: "n1", res: `nvidia.com/gpumem: "3000", nvidia.com/gpu`, input: gpu, live: true},
 	}
 	rc := "apiVersion: node.k8s.io/v1\nkind: RuntimeClass\nmetadata: {name: nvidia}\nhandler: nvidia\n---\n"
@@ -182,5 +198,157 @@ func TestDeviceListMountAndVariable(t *testing.T) {
 		if got := run(t, "GPW-009", "apiVersion: v1\nkind: Pod\nmetadata: {name: a, namespace: t}\nspec: "+spec+"\n", rules.Options{}); len(got) != 0 {
 			t.Errorf("%s: %+v", spec, got)
 		}
+	}
+}
+
+// A tenant can run a DaemonSet with the plugin's name and mount its own config.
+// What it names must not excuse anything.
+func TestPlantedSharingConfigDoesNotSilence(t *testing.T) {
+	plugin := func(ns, rename string) string {
+		return "apiVersion: apps/v1\nkind: DaemonSet\nmetadata: {name: nvidia-device-plugin, namespace: " + ns + "}\n" +
+			"spec: {template: {spec: {containers: [{name: c}], volumes: [{name: v, configMap: {name: c}}]}}}\n---\n" +
+			"apiVersion: v1\nkind: ConfigMap\nmetadata: {name: c, namespace: " + ns + "}\ndata:\n  any: |\n    version: v1\n    sharing:\n      timeSlicing:\n        resources:\n        - {name: nvidia.com/gpu, replicas: 4, rename: " + rename + "}\n---\n"
+	}
+	rc := "apiVersion: node.k8s.io/v1\nkind: RuntimeClass\nmetadata: {name: nvidia}\nhandler: nvidia\n---\n"
+	node := offering("n1", `example.com/slice: "8"`)
+	for _, tc := range []struct {
+		name, res, input string
+		want             int
+	}{
+		{"tenant, rename cpu", "cpu", plugin("tenant-a", "cpu") + node, 1},
+		{"platform, rename cpu", "cpu", plugin("kube-system", "cpu") + node, 1},
+		{"tenant, extended name", "example.com/slice", plugin("tenant-a", "example.com/slice") + node, 1},
+		{"platform, extended name", "example.com/slice", plugin("kube-system", "example.com/slice") + node, 0},
+	} {
+		for _, id := range []string{"GPW-009", "GPW-047"} {
+			for _, live := range []bool{false, true} {
+				got := run(t, id, reqPod("n1", tc.res, "1")+rc+tc.input, rules.Options{FromCluster: live})
+				if len(got) != tc.want {
+					t.Errorf("%s %s live=%v: want %d, got %+v", id, tc.name, live, tc.want, got)
+				}
+			}
+		}
+	}
+}
+
+func notes(t *testing.T, id, manifest string, o rules.Options) string {
+	t.Helper()
+	rs, err := rules.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := collect.Decode([]byte(manifest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, s := range rules.AllSkips(rs, res, o) {
+		if s.RuleID == id && s.Reason == rules.SkipNotJudged {
+			out = append(out, s.Detail)
+		}
+	}
+	return strings.Join(out, "; ")
+}
+
+func TestUnreadNodeIsNotJudged(t *testing.T) {
+	for _, id := range []string{"GPW-009", "GPW-047"} {
+		rc := "apiVersion: node.k8s.io/v1\nkind: RuntimeClass\nmetadata: {name: nvidia}\nhandler: nvidia\n---\n"
+		unread := reqPod("n3", "nvidia.com/gpu", "1") + rc + offering("n1", `nvidia.com/gpu: "8"`)
+		if got := notes(t, id, unread, rules.Options{FromCluster: true}); !strings.Contains(got, "tenant-a/Pod/a") {
+			t.Errorf("%s: want a not-judged note naming the pod, got %q", id, got)
+		}
+		read := reqPod("n1", "nvidia.com/gpu", "1") + rc + offering("n1", `nvidia.com/gpu: "8"`)
+		if got := notes(t, id, read, rules.Options{FromCluster: true}); got != "" {
+			t.Errorf("%s: note for a node that was read: %q", id, got)
+		}
+	}
+}
+
+// NVIDIA_VISIBLE_DEVICES can come from a ConfigMap or from the pod itself.
+func TestVisibleDevicesByReference(t *testing.T) {
+	cm := func(name, data string) string {
+		return "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: " + name + ", namespace: tenant-a}\ndata: {" + data + "}\n---\n"
+	}
+	pod := func(meta, container string) string {
+		return "apiVersion: v1\nkind: Pod\nmetadata: {name: a, namespace: tenant-a" + meta + "}\nspec:\n  containers:\n  - {name: c, " + container + "}\n---\n"
+	}
+	ref := func(from string) string { return "env: [{name: NVIDIA_VISIBLE_DEVICES, valueFrom: " + from + "}]" }
+	key := func(k string) string { return ref("{configMapKeyRef: {name: x, key: " + k + "}}") }
+	all := cm("x", `gpus: secretvalue, none: none, NVIDIA_VISIBLE_DEVICES: secretvalue, VISIBLE_DEVICES: "0"`)
+	off := cm("y", "NVIDIA_VISIBLE_DEVICES: void")
+	tests := []struct {
+		name, manifest string
+		want           int
+		note           bool
+	}{
+		{name: "configMapKeyRef", manifest: pod("", key("gpus")) + all, want: 1},
+		{name: "configMapKeyRef says none", manifest: pod("", key("none")) + all},
+		{name: "key missing", manifest: pod("", key("absent")) + all},
+		{name: "ConfigMap not in the input", manifest: pod("", key("gpus")), note: true},
+		{name: "secretKeyRef", manifest: pod("", ref("{secretKeyRef: {name: s, key: k}}")), note: true},
+		{name: "resourceFieldRef", manifest: pod("", ref("{resourceFieldRef: {resource: limits.cpu}}")), note: true},
+		{name: "annotation", manifest: pod(`, annotations: {g: all}`, ref(`{fieldRef: {fieldPath: "metadata.annotations['g']"}}`)), want: 1},
+		{name: "label says none", manifest: pod(`, labels: {g: none}`, ref(`{fieldRef: {fieldPath: "metadata.labels['g']"}}`))},
+		{name: "missing annotation", manifest: pod("", ref(`{fieldRef: {fieldPath: "metadata.annotations['g']"}}`))},
+		{name: "pod IP", manifest: pod("", ref("{fieldRef: {fieldPath: status.podIP}}")), note: true},
+		{name: "envFrom", manifest: pod("", "envFrom: [{configMapRef: {name: x}}]") + all, want: 1},
+		{name: "envFrom with prefix", manifest: pod("", "envFrom: [{prefix: NVIDIA_, configMapRef: {name: x}}]") + all, want: 1},
+		{name: "envFrom with another prefix", manifest: pod("", "envFrom: [{prefix: APP_, configMapRef: {name: x}}]") + all},
+		{name: "the later envFrom wins", manifest: pod("", "envFrom: [{configMapRef: {name: x}}, {configMapRef: {name: y}}]") + all + off},
+		{name: "the later envFrom wins, other way", manifest: pod("", "envFrom: [{configMapRef: {name: y}}, {configMapRef: {name: x}}]") + all + off, want: 1},
+		{name: "env wins over envFrom", manifest: pod("", "envFrom: [{configMapRef: {name: x}}], env: [{name: NVIDIA_VISIBLE_DEVICES, value: none}]") + all},
+		{name: "a secret after it cannot be seen", manifest: pod("", "envFrom: [{configMapRef: {name: x}}, {secretRef: {name: s}}]") + all, want: 1},
+		{name: "envFrom secret, ordinary pod", manifest: pod("", "image: nginx, envFrom: [{secretRef: {name: s}}]")},
+		{name: "envFrom secret, CUDA image", manifest: pod("", "image: nvcr.io/nvidia/cuda:12, envFrom: [{secretRef: {name: s}}]"), note: true},
+		{name: "envFrom ConfigMap not in the input, CUDA image", manifest: pod("", "image: nvcr.io/nvidia/cuda:12, envFrom: [{configMapRef: {name: z}}]"), note: true},
+		{name: "with a GPU request", manifest: pod("", key("gpus")+", resources: {limits: {nvidia.com/gpu: 1}}") + all},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := run(t, "GPW-009", tt.manifest, rules.Options{})
+			if len(got) != tt.want {
+				t.Fatalf("want %d findings, got %+v", tt.want, got)
+			}
+			for _, f := range got {
+				if strings.Contains(f.Message, "secretvalue") {
+					t.Errorf("ConfigMap content in the output: %s", f.Message)
+				}
+			}
+			if n := notes(t, "GPW-009", tt.manifest, rules.Options{}); (n != "") != tt.note {
+				t.Errorf("note = %q, want one: %v", n, tt.note)
+			}
+		})
+	}
+}
+
+// One container with a GPU used to excuse the whole pod.
+func TestRuntimeClassContainersWithoutARequest(t *testing.T) {
+	pod := func(sidecar string) string {
+		return "apiVersion: v1\nkind: Pod\nmetadata: {name: a, namespace: tenant-a}\nspec:\n  runtimeClassName: nvidia\n  containers:\n" +
+			"  - {name: train, resources: {limits: {nvidia.com/gpu: 1}}}\n  - {name: side, " + sidecar + "}\n---\n" +
+			"apiVersion: node.k8s.io/v1\nkind: RuntimeClass\nmetadata: {name: nvidia}\nhandler: nvidia\n---\n"
+	}
+	for _, quiet := range []string{"image: nginx", "image: docker.io/istio/proxyv2:1", "image: nvcr.io/nvidia/cuda:12, env: [{name: NVIDIA_VISIBLE_DEVICES, value: void}]"} {
+		if got := run(t, "GPW-047", pod(quiet), rules.Options{}); len(got) != 0 {
+			t.Errorf("%s: %+v", quiet, got)
+		}
+	}
+	for _, loud := range []string{"image: nvcr.io/nvidia/cuda:12", "image: nginx, env: [{name: NVIDIA_VISIBLE_DEVICES, value: all}]"} {
+		got := run(t, "GPW-047", pod(loud), rules.Options{})
+		if len(got) != 1 || got[0].Severity != "low" || !strings.Contains(got[0].Message, "side") {
+			t.Errorf("%s: want one low finding naming the container, got %+v", loud, got)
+		}
+	}
+}
+
+// A live pod the scheduler gave a DRA claim for the resource.
+func TestDRAClaimStatusCounts(t *testing.T) {
+	m := reqPod("n1", "deviceclass.resource.kubernetes.io/gpu.nvidia.com", "1") + offering("n1", `pods: "10"`)
+	m = strings.Replace(m, "---\n", "status: {extendedResourceClaimStatus: {resourceClaimName: x, requestMappings: [{containerName: c, resourceName: deviceclass.resource.kubernetes.io/gpu.nvidia.com, requestName: r}]}}\n---\n", 1)
+	if got := run(t, "GPW-009", m, rules.Options{FromCluster: true}); len(got) != 0 {
+		t.Errorf("with a claim: %+v", got)
+	}
+	if got := run(t, "GPW-009", m, rules.Options{}); len(got) != 1 {
+		t.Errorf("a status in a file says nothing: %+v", got)
 	}
 }

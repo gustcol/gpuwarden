@@ -195,15 +195,23 @@ func (b *Budget) ScanDir(ctx context.Context, dir string) (DirResult, error) {
 				// Same filter as a live scan, so both input paths see the same
 				// ConfigMaps. It can return a copy, so it runs before the origin
 				// is noted.
-				for _, kept := range FilterConfigMaps([]model.Resource{r}) {
-					out.Resources = append(out.Resources, kept)
+				kept := FilterConfigMaps([]model.Resource{r})
+				if len(kept) == 0 && r.Kind() == "ConfigMap" {
+					// Whether a workload needs it is known after the last
+					// file. Until then only the verdicts stay.
+					kept = []model.Resource{pendingVerdicts(r)}
+				}
+				for _, k := range kept {
+					out.Resources = append(out.Resources, k)
 					out.Origins = append(out.Origins, Origin{File: target, Line: m.lines[i], Index: i})
 				}
 			}
 		}
 		return nil
 	}
-	if err := walk(root, ""); err != nil {
+	err = walk(root, "")
+	settleVerdicts(&out)
+	if err != nil {
 		return out, err
 	}
 	if out.Files > 0 && unreadable >= out.Files {
