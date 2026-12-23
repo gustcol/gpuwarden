@@ -178,6 +178,13 @@ repo_commit() {
   fi
 }
 
+# One sum over the files the steps run, to tell edited copies apart.
+kit_hash() {
+  (cd "$REPO_ROOT" && find lab/gpu lab/nebius lab/e2-tenants.yaml -type f \
+    ! -path 'lab/gpu/results/*' ! -path '*/results/*' ! -path '*/state/*' ! -path '*/__pycache__/*' -print0 |
+    LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-64)
+}
+
 step_index() {
   local i
   for i in "${!STEP_NAMES[@]}"; do
@@ -228,6 +235,7 @@ write_summary() {
     echo "# $SESSION_TITLE"
     echo
     echo "- gpuwarden commit: $(repo_commit)"
+    echo "- kit files sha256: $(kit_hash)"
     echo "- written: $(date -u +%FT%TZ)"
     echo
     echo "| Step | What | Verdict | Exit | Seconds | Notes |"
@@ -258,6 +266,20 @@ set_status() { # NAME VERDICT EXIT SECONDS
   printf 'verdict=%s\nexit=%s\nseconds=%s\nended=%s\n' "$2" "$3" "$4" "$(date -u +%FT%TZ)" >"$dir/status"
 }
 
+boot_id() { cat "${BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}" 2>/dev/null || echo unknown; }
+preflight_ok() {
+  [ "$(step_verdict preflight)" = PASS ] && [ "$(cat "$RESULTS/preflight-boot" 2>/dev/null)" = "$(boot_id)" ]
+}
+
+# H: the folder gets owner and mode changes, so it must be the kit's own.
+MARKER=.gpuwarden-lab-results
+claim_folder() { # DIR
+  if [ -e "$1" ] && [ ! -d "$1" ]; then die "$1 is not a folder"; fi
+  if [ -d "$1" ] && [ ! -e "$1/$MARKER" ] && [ -n "$(ls -A "$1")" ]; then
+    die "$1 is not empty and is not a results folder of this kit: name a new or empty one"
+  fi
+}
+
 run_one() {
   local i="$1" name limit needs flag dir need t0 rc=0 verdict missing=""
   name="${STEP_NAMES[$i]}"; limit="${STEP_LIMITS[$i]}"; needs="${STEP_NEEDS[$i]}"; flag="${STEP_FLAGS[$i]}"
@@ -277,6 +299,12 @@ run_one() {
       [ "$(step_verdict "$need")" = PASS ] || missing="$missing $need"
     done
   fi
+  # Nothing changes a machine that no preflight has looked at since it booted.
+  if [ "$name" != preflight ] && [ "$flag" != always ] && ! preflight_ok; then
+    STEP_DIR="$dir" note "not run: needs a PASS from preflight since this boot (run it with --only preflight)"
+    set_status "$name" "COULD NOT TELL" - 0
+    return 0
+  fi
   if [ -n "$missing" ]; then
     STEP_DIR="$dir" note "not run: needs a PASS from$missing"
     set_status "$name" "COULD NOT TELL" - 0
@@ -295,6 +323,7 @@ run_one() {
     *) verdict=FAIL; STEP_DIR="$dir" note "a command failed, exit $rc (see output.log)" ;;
   esac
   set_status "$name" "$verdict" "$rc" $((SECONDS - t0))
+  if [ "$name" = preflight ] && [ "$verdict" = PASS ]; then boot_id >"$RESULTS/preflight-boot"; fi
   log "-- $name: $verdict in $((SECONDS - t0))s"
 }
 
@@ -342,7 +371,10 @@ run_session() {
 
   RESULTS="${RESULTS:-$KIT_DIR/results/$SESSION}"
   umask 077
+  claim_folder "$RESULTS"
+  claim_folder "$RESULTS-share"
   mkdir -p "$RESULTS/steps" "$LAB_HOME"
+  : >"$RESULTS/$MARKER"
   RESULTS="$(cd "$RESULTS" && pwd)"
   chmod 700 "$RESULTS"
   export RESULTS LAB_HOME

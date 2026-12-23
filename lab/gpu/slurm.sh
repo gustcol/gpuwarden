@@ -28,7 +28,7 @@ step_slurm_install() {
   local cpus mem hw dev="${SLURM_GPU_DEV:-/dev/nvidia0}"
   if [ ! -e "$dev" ] && [ "${LAB_ALLOW_NO_GPU:-0}" = 1 ]; then
     # Test machines only: a device node with NVIDIA's major number and no driver.
-    mknod -m 0666 "$dev" c 195 0
+    mknod -m 0666 "$dev" c 1 7
     note "LAB_ALLOW_NO_GPU=1: made a $dev without a driver behind it"
   fi
   [ -e "$dev" ] || cant "no $dev: the driver step must work first"
@@ -93,14 +93,17 @@ EPILOG
   pass "Slurm $SLURM_VERSION, one node, one GPU in gres.conf"
 }
 
-# Opening the device file tells what the cgroup allows: "Operation not permitted"
-# means fenced off. Any other answer means the job got past the device filter.
+# Opening the device file tells what the cgroup allows. dd's "records out" line
+# means it opened, "Operation not permitted" means fenced off. Anything else
+# shows neither.
 job_can_open() { # srun options...
   local out
   out="$(srun -t 2 "$@" sh -c "nvidia-smi -L 2>&1 | head -n 3; dd if=${SLURM_GPU_DEV:-/dev/nvidia0} of=/dev/null count=0 2>&1 || true")" \
     || fail "srun $* did not run"
   printf '%s\n' "$out"
-  ! printf '%s' "$out" | grep 'Operation not permitted' >/dev/null
+  if printf '%s' "$out" | grep 'records out' >/dev/null; then return 0; fi
+  if printf '%s' "$out" | grep 'Operation not permitted' >/dev/null; then return 1; fi
+  cant "dd neither opened the GPU device nor was refused, so the job shows nothing"
 }
 gpu_fencing_state() { # JSON
   python3 -I -c 'import json,sys

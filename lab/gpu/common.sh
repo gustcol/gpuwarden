@@ -118,8 +118,10 @@ step_versions() {
 # --- shared copy ---
 step_sanitize() {
   local out="$RESULTS-share" bad
+  claim_folder "$out"
   rm -rf "$out"
   install -d -m 0700 "$out"
+  : >"$out/$MARKER"
   rc_of python3 -I "$KIT_DIR/sanitize.py" "$RESULTS" "$out" --nvidia-smi "$NVIDIA_SMI"
   bad=$RC
   [ "$bad" = 0 ] || { rm -rf "$out"; fail "the shared copy still held an identifier and was removed"; }

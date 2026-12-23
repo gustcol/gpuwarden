@@ -53,4 +53,4 @@ SLURM_SHA=d238138c6c029045f3764b75f142171266992d07f47970e089fae386b1031cdb
 
 # The image of B1, B5 and the GPU workloads, by digest.
 IMAGE_CUDA_PINNED="nvcr.io/nvidia/cuda:12.6.3-devel-ubuntu22.04@sha256:d49bb8a4ff97fb5fe477947a3f02aa8c0a53eae77e11f00ec28618a0bcaa2ad1"
-IMAGE_BUSYBOX=docker.io/library/busybox:1.37.0
+IMAGE_BUSYBOX=docker.io/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
