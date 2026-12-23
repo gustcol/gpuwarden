@@ -14,11 +14,15 @@ the text of the GitHub release. The version rules are in
   agreed. Nothing is shipped or downloaded. Tried on synthetic recordings
   only.
 - `gpuwarden correlate --sacct-span <start>/<end>` states what `sacct -S` and
-  `-E` were given. A file cannot show which jobs it leaves out, so without it
-  no job is named from `sacct` alone and no tenant is judged to be within its
-  GPU share from `sacct`.
+  `-E` were given, that the export used `-D` and that it was saved at or after
+  the end. A file cannot show which jobs it leaves out, so without it no job is
+  named from `sacct` alone and no tenant is judged to be within its GPU share
+  from `sacct`.
 
 ### Changed
+
+- The documented `sacct` command for `correlate` now has `-D`, so that the
+  earlier runs of a requeued job are listed.
 
 ### Fixed
 

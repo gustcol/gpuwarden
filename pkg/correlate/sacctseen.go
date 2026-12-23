@@ -14,13 +14,20 @@ import (
 //
 // A file was saved at some time after every time it holds, and says nothing
 // about what came later. So a job it shows as running is known to run only up
-// to the last time in that file. Which jobs a file leaves out cannot be read
+// to the last time in that file, or up to the stated end: the operator states
+// that the file was saved at or after it. Which jobs a file leaves out cannot be read
 // from the file at all: sacct -S also lists older jobs that were still
 // running, with their real start, while jobs that ended before it are missing
 // without a trace. Only the operator can say which period was asked for.
 type sacctSeen struct {
 	stated  []Window             // periods the operator stated, merged and in order
 	running map[runKey]time.Time // last time of the files that show a run as running
+}
+
+// statedSpan is the period stated for one sacct file.
+type statedSpan struct {
+	Window
+	src int
 }
 
 type runKey struct {
@@ -43,12 +50,16 @@ func (ix *index) sacctSeen() sacctSeen {
 			}
 		}
 	}
+	var all []Window
+	for _, w := range ix.ds.spans {
+		all = append(all, w.Window)
+		known[w.src] = maxTime(known[w.src], w.End)
+	}
 	for _, j := range ix.ds.Jobs {
 		if k := (runKey{j.ID, j.Start.Unix()}); j.End.IsZero() {
 			s.running[k] = maxTime(s.running[k], known[j.Ref.Src])
 		}
 	}
-	all := slices.Clone(ix.ds.spans)
 	slices.SortFunc(all, func(a, b Window) int { return a.Start.Compare(b.Start) })
 	for _, w := range all {
 		if n := len(s.stated); n > 0 && !w.Start.After(s.stated[n-1].End) {
@@ -68,25 +79,32 @@ func (s sacctSeen) until(j *Job) time.Time {
 	return s.running[runKey{j.ID, j.Start.Unix()}]
 }
 
-// covers reports whether the stated periods together reach over from to to,
-// with no hole longer than slack.
+// covers reports whether the stated periods together reach over from to to.
+// The holes between them may add up to slack at most.
 func (s sacctSeen) covers(from, to time.Time, slack time.Duration) bool {
-	at, reached := from, false
+	at, reached, holes := from, false, time.Duration(0)
 	for _, w := range s.stated {
-		if w.End.Before(at.Add(-slack)) {
+		if w.End.Before(from.Add(-slack)) {
 			continue
 		}
-		if w.Start.After(at.Add(slack)) {
+		if w.Start.After(to.Add(slack)) {
 			break
+		}
+		if w.Start.After(at) {
+			holes += minTime(w.Start, maxTime(to, at)).Sub(at)
 		}
 		at, reached = maxTime(at, w.End), true
 	}
-	return reached && !at.Before(to.Add(-slack))
+	if to.After(at) {
+		holes += to.Sub(at)
+	}
+	return reached && holes <= slack
 }
 
 // StateSacctSpan records which period the sacct file read last was asked for:
-// the values given to sacct -S and -E. The file then lists every job that ran
-// in that period.
+// the values given to sacct -S and -E. The statement is that the file is
+// complete from the one to the other, was exported with -D and was saved at or
+// after the end.
 func (d *Dataset) StateSacctSpan(w Window) error {
 	if !d.sacctRead {
 		return errors.New("no sacct file was read")
@@ -94,7 +112,7 @@ func (d *Dataset) StateSacctSpan(w Window) error {
 	if !w.End.After(w.Start) {
 		return errors.New("the end is not after the start")
 	}
-	d.spans = append(d.spans, w)
+	d.spans = append(d.spans, statedSpan{w, d.lastSacct})
 	return nil
 }
 
@@ -112,6 +130,12 @@ func (d *Dataset) LateStart(w Window) string {
 	}
 	return ""
 }
+
+// HiddenRuns notes jobs of the sacct file read last that were requeued and
+// have one row only, or returns "". Without -D sacct prints only the latest
+// record of a job ID, so the earlier runs are missing. With -D this shows
+// when the earlier runs ended before the period.
+func (d *Dataset) HiddenRuns() string { return d.hidden[d.lastSacct] }
 
 // statedEnd is the latest end of the stated periods. Nothing the sacct files
 // say about later times is complete, so nothing later is judged from them.

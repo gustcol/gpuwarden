@@ -423,7 +423,10 @@ nothing leaves room for another owner:
 - matching flow records have only a node and a time. They name a job only on a
   node without pods (a pod on the host network looks the same), when
   `--sacct-span` covers them and every record lies inside one job that held the
-  node alone. A job shown as running counts up to the last time in its file.
+  node alone. A job shown as running counts up to the stated end.
+
+A process seen in several jobs of one tenant on a node names the tenant and no
+job.
 
 Otherwise job and tenant are left empty and the finding says why.
 
@@ -442,7 +445,7 @@ the earliest time in the file says nothing about the jobs that ended before
 `-S`. State the period yourself:
 
 ```
-TZ=UTC sacct -a -X -P -S 2026-03-02T06:00:00 -E 2026-03-02T18:00:00 \
+TZ=UTC sacct -a -D -X -P -S 2026-03-02T06:00:00 -E 2026-03-02T18:00:00 \
   -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES > sacct.txt
 
 gpuwarden correlate --sacct sacct.txt \
@@ -455,14 +458,26 @@ gpuwarden correlate --sacct sacct.txt \
   zone `sacct` reads them. Running it with `TZ=UTC`, as above, avoids the
   question. Relative forms such as `now-1days` are not accepted. Without `-E`,
   `sacct` uses the time it runs, so give that time.
-- The statement is that the file lists every job of every user, account,
-  partition and cluster in the period. Do not make it for a filtered export.
+- The statement has three parts. The file is complete from `-S` to `-E`: it
+  lists every job of every user, account, partition and cluster in the period,
+  so do not make it for a filtered export. It was exported with `-D`. And it
+  was saved at or after `-E`.
+- `-D` (`--duplicates`) matters. Without it `sacct` shows only the latest
+  record of a job ID, so a user can hide what a job did by requeueing it. On
+  Slurm 25.05 or later you can add `Restarts` to `-o`. A job that was requeued
+  and has one row only, by that column or by the state `REQUEUED`, draws a
+  warning. It also shows for a job whose earlier runs ended before `-S`.
+- A file whose modification time is before the stated end is refused. A copy
+  or a download can set that time anew, so it only catches mistakes: that the
+  file was saved after `-E` remains your statement.
 - With several `--sacct` files give one `--sacct-span` for each, in the same
   order. The window counts as covered by all of them together, so split an
-  export by time, not by account.
+  export by time, not by account. The holes between the periods may add up to
+  1% of the window.
 - Everything is judged up to `-E` and cut off there. A nightly export with
   `-E` at midnight, run a few minutes later, holds jobs that ended after
-  midnight, and that is fine. An end in the future is refused.
+  midnight, and that is fine. A job still running when the file was saved ran
+  through `-E` and counts up to it. An end in the future is refused.
 - A job may even start after `-E`. Without `-s`, `sacct` selects on the time a
   job became eligible to run ([the query in
   slurmdbd](https://github.com/SchedMD/slurm/blob/master/src/plugins/accounting_storage/mysql/as_mysql_jobacct_process.c)),
@@ -480,8 +495,10 @@ is rated low, and it runs only when the lists hold `gpuShares`.
 **What is measured.** The average number of GPUs allocated to a tenant over
 the window: GPU-hours divided by the length of the window. The window ends at
 the last pod round, `sacct` time or stated `-E`, and no `sacct` time counts
-past the stated `-E`. A job shown as still running counts up to the last time
-in its file, so one that ran through `-E` can leave a tenant not judged. A pod counts its GPU request for as long as
+past the stated `-E`. A job shown as still running counts up to the stated
+`-E` of its file, or without `--sacct-span` up to the last time in the file. The
+report says which window was judged; check it, because a mistyped year moves
+it. A pod counts its GPU request for as long as
 the inventory lists it. A Slurm job counts the GPUs of `AllocTRES` from start
 to end. This is what was allocated, not what was computed on. A tenant is over
 its share when the average is above the number, with no margin.
@@ -501,6 +518,8 @@ judged, the rule is `degraded` and the run exits 3. It is not judged when:
   even if Slurm jobs ran on it;
 - flow records show a pod, outside `--platform-tenants`, on a node without a
   pod inventory;
+- flow records without a pod come from a node that no other record names and
+  that is not in `--slurm-nodes`;
 - `sacct` input is given without `--sacct-span`, or the stated periods do not
   cover the window or leave a hole in it;
 - pod records of one round give one pod two different GPU requests. The

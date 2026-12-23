@@ -693,7 +693,7 @@ func (g *gen) finish(T int) {
 	sort.SliceStable(g.out.Telemetry, func(i, j int) bool { return g.out.Telemetry[i].Time.Before(g.out.Telemetry[j].Time) })
 	sort.SliceStable(g.out.Flows, func(i, j int) bool { return g.out.Flows[i].Time.Before(g.out.Flows[j].Time) })
 
-	// sacct -a -X -P, with the scheduler's clock taken as the reference.
+	// sacct -a -D -X -P, with the scheduler's clock taken as the reference.
 	var b strings.Builder
 	b.WriteString(strings.ReplaceAll(correlate.SacctFormat, ",", "|") + "\n")
 	for _, j := range g.jobs {

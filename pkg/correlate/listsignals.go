@@ -241,10 +241,18 @@ func (ix *index) processSignals(l *lists.Lists, sigs map[wkey][]signal, out *rul
 				refs = append(refs, hits[i].Rec.Ref)
 				rounds[hits[i].T.Unix()] = true
 				recs = append(recs, hits[i].Rec)
-				names.add(procName(hits[i].Rec))
-				entries.add(found[i].Text + ", " + found[i].Where)
 				cut = cut || found[i].CommCut
 				onlyInterpreters = onlyInterpreters && found[i].Interpreter
+			}
+			// Only a few names are shown. Interpreters come last, so that
+			// they cannot push a telling name out of the text.
+			for _, interpreters := range []bool{false, true} {
+				for i := from; i < to; i++ {
+					if found[i].Interpreter == interpreters {
+						names.add(procName(hits[i].Rec))
+						entries.add(found[i].Text + ", " + found[i].Where)
+					}
+				}
 			}
 			what := "process " + names.first[0]
 			s := signal{layer: Host, start: hits[from].T, end: hits[to-1].T, proc: names.first[0], procs: recs, uncounted: onlyInterpreters}

@@ -116,7 +116,7 @@ func TestReadSacctJobNameWithDelimiter(t *testing.T) {
 	last := strings.ReplaceAll(SacctFormat, ",", "|") + "|JobName\n" +
 		"100|alice|acct-a|gpu|COMPLETED|2026-03-01T00:00:00|Unknown|n1|gres/gpu=2|a|b||c\n" +
 		"101|alice|acct-a|gpu|COMPLETED|2026-03-01T00:00:00|Unknown|n2|gres/gpu=1|\n"
-	jobs, skipped, named, err := readSacct(strings.NewReader(last), 0, time.UTC)
+	jobs, skipped, named, _, err := readSacct(strings.NewReader(last), 0, time.UTC)
 	if err != nil || len(skipped) != 0 || len(jobs) != 2 || !named {
 		t.Fatalf("%v skipped %v jobs %+v", err, skipped, jobs)
 	}
@@ -129,14 +129,14 @@ func TestReadSacctJobNameWithDelimiter(t *testing.T) {
 	// --parsable: every line ends with the delimiter, also after a name
 	// that ends with one. The name keeps what cannot be told apart.
 	p := strings.ReplaceAll(SacctFormat, ",", "|") + "|JobName|\n100|alice|acct-a|gpu|COMPLETED|2026-03-01T00:00:00|Unknown|n1|gres/gpu=2|x|y|\n"
-	jobs, skipped, _, err = readSacct(strings.NewReader(p), 0, time.UTC)
+	jobs, skipped, _, _, err = readSacct(strings.NewReader(p), 0, time.UTC)
 	if err != nil || len(skipped) != 0 || len(jobs) != 1 || jobs[0].Name != "x|y" || jobs[0].GPUs != 2 {
 		t.Fatalf("%v %v %+v", err, skipped, jobs)
 	}
 	old := "JobID|JobName|User|Account|Partition|State|Start|End|NodeList|AllocTRES\n" +
 		"100|a|b|alice|acct-a|gpu|COMPLETED|2026-03-01T00:00:00|Unknown|n1|gres/gpu=2\n" +
 		"101|plain|alice|acct-a|gpu|COMPLETED|2026-03-01T00:00:00|Unknown|n2|gres/gpu=1\n"
-	jobs, skipped, _, err = readSacct(strings.NewReader(old), 0, time.UTC)
+	jobs, skipped, _, _, err = readSacct(strings.NewReader(old), 0, time.UTC)
 	if err != nil || len(skipped) != 1 || skipped[0] != 2 || len(jobs) != 1 || jobs[0].ID != "101" {
 		t.Fatalf("%v %v %+v", err, skipped, jobs)
 	}

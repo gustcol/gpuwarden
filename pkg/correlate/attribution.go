@@ -5,6 +5,7 @@ package correlate
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/telemetry"
@@ -42,15 +43,21 @@ func (ix *index) attribution(seen sacctSeen) *attribution {
 // node and time, so it needs a node without pods and a sacct output that is
 // known to list every job of that time.
 func (a *attribution) name(f *Finding, node string) {
-	j, why := a.owner(f, node)
-	if why != "" {
+	jobs, why := a.owner(f, node)
+	switch {
+	case why != "":
 		f.Notes = append(f.Notes, why+", so no job or tenant is named")
-		return
+	case len(jobs) == 1:
+		f.Entities.Job, f.Entities.Tenant = jobs[0].ID, jobs[0].Tenant
+	default:
+		f.Entities.Tenant = jobs[0].Tenant
+		f.Notes = append(f.Notes, fmt.Sprintf("the matching processes are in different jobs of one tenant (%s), so no job is named", jobIDs(jobs)))
 	}
-	f.Entities.Job, f.Entities.Tenant = j.ID, j.Tenant
 }
 
-func (a *attribution) owner(f *Finding, node string) (*Job, string) {
+// owner returns the job that the records of a finding belong to, or several
+// jobs when they are all of one tenant, or why neither can be told.
+func (a *attribution) owner(f *Finding, node string) ([]*Job, string) {
 	ix := a.ix
 	switch {
 	case !ix.hasSacct:
@@ -58,31 +65,32 @@ func (a *attribution) owner(f *Finding, node string) (*Job, string) {
 	case ix.ds.sacctSkipped > 0:
 		return nil, "rows of the sacct output could not be read, so another job may have held " + node
 	}
-	var job *Job
+	var jobs []*Job
 	for _, r := range f.procs {
 		j, why := a.processJob(r)
 		if why != "" {
 			return nil, why
 		}
-		if job != nil && job != j {
-			return nil, fmt.Sprintf("the matching processes are in different jobs (%s)", jobIDs([]*Job{job, j}))
+		if !slices.Contains(jobs, j) {
+			jobs = append(jobs, j)
 		}
-		job = j
+	}
+	if len(jobs) > 1 && (len(tenantsOf(jobs)) != 1 || jobs[0].Tenant == "" || f.flows) {
+		return nil, fmt.Sprintf("the matching processes are in different jobs (%s)", jobIDs(jobs))
 	}
 	if !f.flows {
-		if job == nil {
+		if jobs == nil {
 			return nil, "no record says which job this is"
 		}
-		return job, ""
+		return jobs, ""
 	}
+	// The one job that holds all the flow records also held the node when the
+	// processes ran, so it is the job of the processes too.
 	j, why := a.flowJob(node, f.Window.Start, f.Window.End, "matching records")
-	switch {
-	case why != "":
+	if why != "" {
 		return nil, why
-	case job != nil && job != j:
-		return nil, fmt.Sprintf("the matching processes and flows point to different jobs (%s)", jobIDs([]*Job{job, j}))
 	}
-	return j, ""
+	return []*Job{j}, ""
 }
 
 func (a *attribution) processJob(r *TRec) (*Job, string) {

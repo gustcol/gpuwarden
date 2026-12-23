@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -40,11 +41,13 @@ required. Every input flag may be repeated.
 
   --telemetry  agent telemetry (JSON lines of gpuwarden agent): pod inventory (scheduler
                layer), gpu_usage (gpu layer), gpu_process (host layer)
-  --sacct      saved output of: sacct -a -X -P -o ` + correlate.SacctFormat + `
+  --sacct      saved output of: sacct -a -D -X -P -o ` + correlate.SacctFormat + `
   --sacct-span <start>/<end>, the values given to sacct -S and -E, once for each --sacct file
-               and in the same order. A sacct file cannot show which jobs it leaves out, so
-               without it no job is named from sacct alone and no tenant is judged to be
-               within its GPU share from sacct.
+               and in the same order. It states that the file is complete from start to end,
+               was exported with -D and was saved at or after end. A file whose modification
+               time is before end is refused. A sacct file cannot show which jobs it leaves
+               out, so without this no job is named from sacct alone and no tenant is judged
+               to be within its GPU share from sacct.
   --flows      flow records, JSON lines (docs/flows-schema.md). gpuwarden flows converts NetObserv exports.
   --scontrol-jobs saved output of: scontrol -d show job --json (Slurm 24.11 or later; the
                text form is refused). With --sacct, XLR-001 then judges GPU use per job on Slurm.
@@ -218,12 +221,19 @@ func runCorrelate(args []string) (code int) {
 		err := ds.LoadSacct(p, loc)
 		warn(err)
 		if err == nil && len(spans) > 0 {
+			if fi, err := os.Stat(p); err == nil && fi.ModTime().Before(spans[i].End) {
+				fmt.Fprintf(os.Stderr, "error: --sacct-span: %s was saved at %s, before the stated end %s, so it cannot be complete up to it (a copy that does not keep the modification time changes this)\n",
+					correlate.SafeText(filepath.Base(p)), fi.ModTime().UTC().Format(time.RFC3339), spans[i].End.Format(time.RFC3339))
+				return 2
+			}
 			if err := ds.StateSacctSpan(spans[i]); err != nil {
 				fmt.Fprintln(os.Stderr, "error: --sacct-span:", err)
 				return 2
 			}
-			if note := ds.LateStart(spans[i]); note != "" {
-				fmt.Fprintln(os.Stderr, "warning: --sacct-span:", correlate.SafeText(note))
+			for _, note := range []string{ds.LateStart(spans[i]), ds.HiddenRuns()} {
+				if note != "" {
+					fmt.Fprintln(os.Stderr, "warning: --sacct-span:", correlate.SafeText(note))
+				}
 			}
 		}
 	}

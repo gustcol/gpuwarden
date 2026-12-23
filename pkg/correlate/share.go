@@ -250,10 +250,18 @@ func (ix *index) addFlowPods(a *allocation) {
 	for _, t := range ix.cfg.PlatformTenants {
 		platform[t] = true
 	}
-	var nodes uniq
+	var nodes, unknown uniq
+	declared := map[string]bool{}
+	for _, name := range ix.cfg.SlurmNodes {
+		declared[name] = true
+	}
 	see := func(node, ns, pod string) {
 		if n := ix.nodes[node]; pod != "" && !platform[ns] && (n == nil || n.PodRounds == 0) {
 			nodes.add(node)
+		}
+		if n := ix.nodes[node]; pod == "" && node != "" && !declared[node] &&
+			(n == nil || len(n.Rounds) == 0 && n.PodRounds == 0 && len(n.slurm) == 0) {
+			unknown.add(node)
 		}
 	}
 	for _, f := range ix.flows {
@@ -265,6 +273,9 @@ func (ix *index) addFlowPods(a *allocation) {
 	}
 	if nodes.n > 0 {
 		a.gaps = append(a.gaps, fmt.Sprintf("flow records show pods on %d node(s) without a pod inventory (%s)", nodes.n, nodes.list(", ")))
+	}
+	if unknown.n > 0 {
+		a.gaps = append(a.gaps, fmt.Sprintf("flow records come from %d node(s) that no other record names (%s); declare them with --slurm-nodes if only Slurm jobs run there", unknown.n, unknown.list(", ")))
 	}
 }
 
@@ -335,6 +346,16 @@ func ruleOverShare(ix *index) ruleOut {
 		// window that includes it is reported too.
 		if end.raw.After(end.at) {
 			ends = append(ends, ix.allocated(end.raw, seen, reqs, claims))
+		}
+	}
+
+	// The window is in the report, so that a mistyped time shows.
+	for _, e := range ends {
+		out.notes = append(out.notes, fmt.Sprintf("judged the window from %s to %s", stamp(e.t0), stamp(e.t1)))
+	}
+	for _, w := range ix.ds.spans {
+		if note := ix.ds.hidden[w.src]; note != "" {
+			out.notes = append(out.notes, note)
 		}
 	}
 

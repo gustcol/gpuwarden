@@ -70,12 +70,12 @@ func TestShareDoubts(t *testing.T) {
 	if st.Status != StatusDegraded || !strings.Contains(st.Reason, "has no GPU request") {
 		t.Errorf("no request: %+v", st)
 	}
-	// A running job is known only up to the last time in its file.
+	// Without a stated period a running job is known only up to the last
+	// time in its file.
 	w = &world{}
 	w.job("1", "a", "s1", 0, -1)
 	w.job("2", "b", "s2", 0, 120)
 	w.pod(0, 240, "n1", "c", "q", 0)
-	w.span(0, 240)
 	if _, st = shareRun(t, w, body); st.Status != StatusDegraded || !strings.Contains(st.Reason, "known to run only up to") {
 		t.Errorf("running: %+v", st)
 	}

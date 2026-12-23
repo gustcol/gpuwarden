@@ -97,3 +97,59 @@ func TestCorrelateSacctSpan(t *testing.T) {
 		}
 	}
 }
+
+// A file saved before E cannot be complete up to E.
+func TestCorrelateSacctFileSavedBeforeTheStatedEnd(t *testing.T) {
+	_, sacct, _ := writeScenarioFiles(t, "share-over-under")
+	args := []string{"--sacct", sacct, "--allow-skipped", "--sacct-span", "2026-03-02T06:00:00/2026-03-02T18:00:00"}
+	saved := time.Date(2026, 3, 2, 17, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(sacct, saved, saved); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := correlateCode(t, args...)
+	if code != 2 || !strings.Contains(errOut, "saved at 2026-03-02T17:00:00Z, before the stated end") {
+		t.Errorf("before: exit %d\n%s%s", code, out, errOut)
+	}
+	saved = saved.Add(time.Hour)
+	if err := os.Chtimes(sacct, saved, saved); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, errOut := correlateCode(t, args...); code != 0 {
+		t.Errorf("at the end: exit %d\n%s%s", code, out, errOut)
+	}
+}
+
+func TestCorrelateRequeuedJobIsWarnedAbout(t *testing.T) {
+	sacct := filepath.Join(t.TempDir(), "sacct.txt")
+	text := "JobID|User|Account|Partition|State|Start|End|NodeList|AllocTRES|Restarts\n" +
+		"5|u|a|gpu|COMPLETED|2026-03-02T07:00:00|2026-03-02T08:00:00|n1|gres/gpu=1|0\n" +
+		"7|u|a|gpu|PENDING|Unknown|Unknown|None assigned||1\n"
+	if err := os.WriteFile(sacct, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, out, errOut := correlateCode(t, "--sacct", sacct, "--allow-skipped", "--sacct-span", "2026-03-02T06:00:00/2026-03-02T18:00:00")
+	if !strings.Contains(errOut, "warning:") || !strings.Contains(errOut, "without -D") {
+		t.Errorf("%s%s", out, errOut)
+	}
+}
+
+func TestDocumentedSacctCommandsAskForDuplicates(t *testing.T) {
+	for _, path := range []string{"correlate_cmd.go", "../../docs/GUIDE.md", "../../docs/CORRELATE.md", "../../pkg/correlate/input.go"} {
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, line := range strings.Split(string(b), "\n") {
+			if strings.Contains(line, "sacct -a ") {
+				n++
+				if !strings.Contains(line, " -D ") {
+					t.Errorf("%s: %s", path, line)
+				}
+			}
+		}
+		if n == 0 {
+			t.Errorf("%s: no sacct command found", path)
+		}
+	}
+}

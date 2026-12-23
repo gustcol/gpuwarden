@@ -125,14 +125,15 @@ type Dataset struct {
 	Jobs      []Job // from sacct only; pods are derived from Telemetry
 	Flows     []Flow
 
-	sacctRead    bool     // a sacct file was read, even if it held no job
-	sacctSkipped int      // sacct rows that could not be read and were left out
-	sacctName    bool     // a sacct file has a JobName column
-	mergedJobs   []*Job   // Jobs after mergeJobs, made on first use
-	mergedFrom   int      // len(Jobs) when mergedJobs was made
-	conflicts    int      // job ids whose rows contradict each other
-	lastSacct    int      // source of the sacct file read last
-	spans        []Window // periods stated for the sacct files
+	sacctRead    bool           // a sacct file was read, even if it held no job
+	sacctSkipped int            // sacct rows that could not be read and were left out
+	sacctName    bool           // a sacct file has a JobName column
+	mergedJobs   []*Job         // Jobs after mergeJobs, made on first use
+	mergedFrom   int            // len(Jobs) when mergedJobs was made
+	conflicts    int            // job ids whose rows contradict each other
+	lastSacct    int            // source of the sacct file read last
+	spans        []statedSpan   // periods stated for the sacct files
+	hidden       map[int]string // by source: requeued jobs with one row
 	skippedAt    []string
 	truncated    int // gpu_process records with a comm, exe or device path that was cut
 	problems     map[Layer]string
@@ -253,13 +254,26 @@ func (d *Dataset) LoadSacct(path string, loc *time.Location) error {
 	}
 	defer f.Close()
 	src := d.source(path)
-	jobs, skipped, named, err := readSacct(f, src, loc)
+	jobs, skipped, named, requeued, err := readSacct(f, src, loc)
 	if err != nil {
 		d.fail(d.Sources[src], []Layer{Scheduler}, err)
 		return fmt.Errorf("%s: %w", SafeText(path), err)
 	}
 	d.addJobs(src, jobs, skipped, named)
+	d.addRequeued(src, requeued)
 	return nil
+}
+
+// addRequeued keeps the note on the requeued jobs of one file.
+func (d *Dataset) addRequeued(src int, ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	if d.hidden == nil {
+		d.hidden = map[int]string{}
+	}
+	d.hidden[src] = fmt.Sprintf("%d requeued job(s) in %s have one row only (job %s first); if sacct was run without -D, their earlier runs are missing",
+		len(ids), d.Sources[src], ids[0])
 }
 
 func (d *Dataset) addJobs(src int, jobs []Job, skipped []int, named bool) {
@@ -318,12 +332,13 @@ func (d *Dataset) AddFlows(label string, flows []Flow) {
 func (d *Dataset) AddSacct(label, text string, loc *time.Location) error {
 	d.given["sacct"] = true
 	src := d.source(label)
-	jobs, skipped, named, err := readSacct(strings.NewReader(text), src, loc)
+	jobs, skipped, named, requeued, err := readSacct(strings.NewReader(text), src, loc)
 	if err != nil {
 		d.fail(d.Sources[src], []Layer{Scheduler}, err)
 		return err
 	}
 	d.addJobs(src, jobs, skipped, named)
+	d.addRequeued(src, requeued)
 	return nil
 }
 
@@ -352,7 +367,7 @@ func (d *Dataset) Without(l Layer) *Dataset {
 		drop[telemetry.TypeGPUProcess] = true
 	}
 	if l != Scheduler {
-		c.Jobs, c.spans = d.Jobs, d.spans
+		c.Jobs, c.spans, c.hidden = d.Jobs, d.spans, d.hidden
 	}
 	if l != Network {
 		c.Flows = d.Flows
@@ -688,7 +703,7 @@ func checkFlow(f Flow) error {
 
 // SacctFormat is the field list the sacct reader is written for:
 //
-//	sacct -a -X -P -S <start> -E <end> -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES
+//	sacct -a -D -X -P -S <start> -E <end> -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES
 //
 // JobName is left out on purpose. It is the one column a user chooses
 // freely, no rule reads it, and sacct escapes neither the delimiter nor a
@@ -700,14 +715,14 @@ const sacctTime = "2006-01-02T15:04:05"
 // ReadSacct reads `sacct --parsable2` (or --parsable) output with a header
 // line. See readSacct; rows that are skipped there are skipped silently here.
 func ReadSacct(r io.Reader, src int, loc *time.Location) ([]Job, error) {
-	jobs, _, _, err := readSacct(r, src, loc)
+	jobs, _, _, _, err := readSacct(r, src, loc)
 	return jobs, err
 }
 
 // readSacct reads sacct output with a header line. Columns are found by
 // name, in any order and any case. JobID, State, Start, End and NodeList are
-// required; JobName, User, Account, Partition and AllocTRES are used when
-// present.
+// required; JobName, User, Account, Partition, AllocTRES and Restarts are used
+// when present.
 //
 // Job steps (a JobID with a dot, such as 12.batch) are skipped, so output
 // without -X also works. Jobs that never started (Start is Unknown or None,
@@ -725,7 +740,9 @@ func ReadSacct(r io.Reader, src int, loc *time.Location) ([]Job, error) {
 // skipped, because one job name must not cost every other job. The caller
 // has to treat the result as incomplete then. A missing header, a line that
 // is too long and too many node entries fail the file.
-func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []int, named bool, err error) {
+func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []int, named bool, requeued []string, err error) {
+	rows := map[string]int{}
+	var again []string // ids of rows that say the job was requeued
 	if loc == nil {
 		loc = time.UTC
 	}
@@ -741,7 +758,7 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 		}
 		if col == nil {
 			if !utf8.ValidString(line) {
-				return nil, nil, false, fmt.Errorf("line %d: the header is not valid UTF-8", n)
+				return nil, nil, false, nil, fmt.Errorf("line %d: the header is not valid UTF-8", n)
 			}
 			trailing = strings.HasSuffix(line, "|") // --parsable ends every line with the delimiter
 			if trailing {
@@ -755,7 +772,7 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 			}
 			for _, need := range []string{"jobid", "state", "start", "end", "nodelist"} {
 				if _, ok := col[need]; !ok {
-					return nil, nil, false, fmt.Errorf("line %d: the header has no %s column (expected the header of sacct -P -o %s)", n, need, SacctFormat)
+					return nil, nil, false, nil, fmt.Errorf("line %d: the header has no %s column (expected the header of sacct -P -o %s)", n, need, SacctFormat)
 				}
 			}
 			if i, ok := col["jobname"]; ok {
@@ -764,7 +781,7 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 			continue
 		}
 		if len(skipped) >= maxRecords {
-			return nil, nil, false, fmt.Errorf("line %d: too many rows that cannot be read", n)
+			return nil, nil, false, nil, fmt.Errorf("line %d: too many rows that cannot be read", n)
 		}
 		if !utf8.ValidString(line) {
 			skipped = append(skipped, n)
@@ -799,6 +816,11 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 		if isStep {
 			continue // a step: the allocation line carries what is needed
 		}
+		rows[id]++
+		state, _, _ := strings.Cut(get("state"), " ") // "CANCELLED by 1000"
+		if n, _ := strconv.Atoi(get("restarts")); n > 0 || strings.EqualFold(state, "REQUEUED") {
+			again = append(again, id)
+		}
 		start, started, err1 := parseSacctTime(get("start"), loc)
 		end, _, err2 := parseSacctTime(get("end"), loc)
 		if err1 != nil || err2 != nil {
@@ -810,7 +832,6 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 			continue
 		}
 		names, err := expandNodes(nodelist)
-		state, _, _ := strings.Cut(get("state"), " ") // "CANCELLED by 1000"
 		name := get("jobname")
 		if len(name) > maxNameBytes {
 			name = name[:maxNameBytes] // the name is not used by any rule
@@ -827,20 +848,25 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 			continue
 		}
 		if nodes += len(names); nodes > maxTotalNodes {
-			return nil, nil, false, fmt.Errorf("line %d: more than %d node entries in the file", n, maxTotalNodes)
+			return nil, nil, false, nil, fmt.Errorf("line %d: more than %d node entries in the file", n, maxTotalNodes)
 		}
 		if len(out) >= maxRecords {
-			return nil, nil, false, fmt.Errorf("line %d: more than %d jobs", n, maxRecords)
+			return nil, nil, false, nil, fmt.Errorf("line %d: more than %d jobs", n, maxRecords)
 		}
 		out = append(out, j)
 	}
 	if err := sc.Err(); err != nil {
-		return nil, nil, false, scanErr(err, n)
+		return nil, nil, false, nil, scanErr(err, n)
 	}
 	if col == nil {
-		return nil, nil, false, errors.New("no header line")
+		return nil, nil, false, nil, errors.New("no header line")
 	}
-	return out, skipped, named, nil
+	for _, id := range again {
+		if rows[id] == 1 {
+			requeued = append(requeued, id)
+		}
+	}
+	return out, skipped, named, requeued, nil
 }
 
 // parseSacctTime reads a sacct time. ok is false for Unknown, None and the
