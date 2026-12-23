@@ -99,3 +99,16 @@ func TestGPUMetricsAlwaysAnswers(t *testing.T) {
 		}
 	}
 }
+
+// The check and the notes read one exporter's command once.
+func TestGPUMetricsReadsOnce(t *testing.T) {
+	c := map[string]any{"name": "c", "image": "x/dcgm-exporter:4", "args": []any{"--address=:9400"}}
+	spec := map[string]any{"containers": []any{c}}
+	o := Options{judged: map[[2]uintptr]judgedExporter{}}
+	_, first, _ := judgeExporter(nil, "a", spec, c, newScope(nil, o))
+	c["args"] = []any{"--address=127.0.0.1:9400"}
+	_, again, _ := judgeExporter(nil, "a", spec, c, newScope(nil, o))
+	if len(o.judged) != 1 || first.host != again.host {
+		t.Errorf("read twice: %d %+v %+v", len(o.judged), first, again)
+	}
+}

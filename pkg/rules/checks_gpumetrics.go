@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"path"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -561,6 +562,15 @@ func (cc *containerCommand) judgeXPU(spec map[string]any, l launched) exporterVe
 // judgeExporter reads what one container serves. ok is false for a container
 // that is no exporter.
 func judgeExporter(all []model.Resource, ns string, spec, c map[string]any, sc *scope) (exporter string, v exporterVerdict, ok bool) {
+	// The check and the notes ask the same of each container, and reading a
+	// long command is the costly part. The answer is small, so keep it.
+	key := [2]uintptr{reflect.ValueOf(spec).Pointer(), reflect.ValueOf(c).Pointer()}
+	if sc.judged != nil {
+		if j, seen := sc.judged[key]; seen {
+			return j.exporter, j.verdict, j.ok
+		}
+		defer func() { sc.judged[key] = judgedExporter{exporter, v, ok} }()
+	}
 	image := exporterImage(model.Str(c, "image"))
 	if commandBytes(c) > maxCommandBytes {
 		known := first(image, dcgmVariables(c))
@@ -886,6 +896,13 @@ func checkGPUMetrics(res model.Resource, all []model.Resource, sc *scope) []stri
 		out = append(out, msg)
 	}
 	return out
+}
+
+// judgedExporter is one answer of judgeExporter.
+type judgedExporter struct {
+	exporter string
+	verdict  exporterVerdict
+	ok       bool
 }
 
 // metricsAnchors are the exporters in platform namespaces, which no other

@@ -34,6 +34,7 @@ type Outcome struct {
 // and the public scan package both go through it, so they cannot disagree. It
 // only reads the resources. On an error the outcome is empty.
 func Run(ctx context.Context, rs []Rule, resources []model.Resource, o Options) (Outcome, error) {
+	o.judged = map[[2]uintptr]judgedExporter{}
 	findings, err := evaluate(ctx, rs, resources, o)
 	if err != nil {
 		return Outcome{}, err
