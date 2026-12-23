@@ -526,8 +526,8 @@ codes, so the node check fits beside them without any change in GCM.
 
 `scan --defectdojo <file>` writes DefectDojo's
 [Generic Findings Import](https://docs.defectdojo.com/supported_tools/parsers/file/generic/)
-JSON. It was tested with DefectDojo 3.6.200. It works for Kubernetes, OpenShift
-and Slurm scans. The test type in DefectDojo is
+JSON. It was tested with DefectDojo 3.6.200. It works for Kubernetes, OpenShift,
+Slurm and InfiniBand scans. The test type in DefectDojo is
 `GPUWarden Scan (Generic Findings Import)`.
 
 The file name must end in `.json`. A path that is a symlink or anything else
@@ -589,6 +589,27 @@ and the scan exits 3 (or 1 when there are findings), if:
   Cilium policies, or a GPU node without a driver version label;
 - a manifest file was skipped, or no objects were read.
 
+Rules that don't apply (another platform, or `no-claim`) don't count.
+
+### Accepting what a rule did not judge
+
+A `not-judged` or `not-covered` note leaves the scan complete, but it stops the
+DefectDojo file too: a tenant can turn a finding into "not judged" with an odd
+value, and the next reimport would close it. Some of these notes never go away,
+GPW-320 on a managed control plane for example. The refusal names the rules and
+prints the flag that accepts them:
+
+```bash
+gpuwarden scan --live --defectdojo gpuwarden.json --accept-not-judged GPW-320,GPW-321
+```
+
+Accepting a rule means that a finding of that rule can be closed on reimport
+without being fixed. List only rules you have looked at, not whatever the last
+refusal printed. A rule that is not in the list still stops the file, an unknown
+rule id is a usage error, and the file's description names what was accepted.
+The other way out is `--defectdojo-partial` with `close_old_findings=false`,
+which closes nothing.
+
 `--allow-skipped` does not change this. A file left by an earlier scan at the
 same path is removed, so a script can't upload it again.
 
@@ -616,7 +637,7 @@ findings by hand.
 | `impact` | The finding's message, and for the whole cluster the object it was seen on |
 | `severity` | `Critical`, `High`, `Medium` or `Low`, as the rule says |
 | `mitigation` | The rule's remediation |
-| `severity_justification` | Rule title and controls |
+| `severity_justification` | Rule title and controls, the evidence level when the rule states one, and whether the finding is unconfirmed |
 | `unique_id_from_tool` | The finding fingerprint |
 | `vuln_id_from_tool` | Rule id |
 | `date` | Day of the scan |
@@ -677,7 +698,7 @@ every other namespace.
 | --- | --- |
 | `fail` | A finding. `policy` is the rule id, `resources` the object |
 | `pass` | The rule ran on everything it reads and found nothing. Not written with `--namespace`, when manifest files were skipped or when no objects were read |
-| `skip` | The rule does not apply to this platform, or did not judge some namespaces or versions |
+| `skip` | The rule does not apply (another platform, or no claim), did not judge everything, or says what a passing setting does not cover |
 | `error` | The rule could not run, or files or objects were not read |
 
 The objects are named `gpuwarden`, and `gpuwarden-2` and so on when one would
