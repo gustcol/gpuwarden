@@ -22,11 +22,12 @@ type node struct {
 	t      *testing.T
 	root   string
 	owners map[string]uint32
+	groups map[string]uint32
 }
 
 func newNode(t *testing.T) *node {
 	t.Helper()
-	n := &node{t: t, root: t.TempDir(), owners: map[string]uint32{}}
+	n := &node{t: t, root: t.TempDir(), owners: map[string]uint32{}, groups: map[string]uint32{}}
 	for _, d := range []string{"dev/shm", "proc/1/net", "sys/fs/cgroup", "proc/sysvipc"} {
 		n.mkdir(d)
 	}
@@ -34,6 +35,7 @@ func newNode(t *testing.T) *node {
 	n.cpu("AuthenticAMD", "svm")
 	n.mkdir("sys/module")
 	n.file("proc/cmdline", "root=/dev/sda1\n", 0o444)
+	n.file("proc/stat", "cpu 1\nbtime 1\n", 0o444)
 	n.file("proc/1/net/tcp", tcpHeader, 0o444)
 	n.file("proc/1/net/tcp6", tcpHeader, 0o444)
 	n.file("proc/sysvipc/shm", "       key      shmid perms   size  cpid  lpid nattch   uid   gid\n", 0o444)
@@ -129,7 +131,7 @@ func (n *node) options() Options {
 	return Options{Root: n.root, Timeout: 10 * time.Second, MinUID: 1000,
 		statEntry: func(path string) (fileStat, error) {
 			st, err := statPortable(path, false)
-			st.uid = n.owners[path]
+			st.uid, st.gid = n.owners[path], n.groups[path]
 			return st, err
 		}}
 }

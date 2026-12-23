@@ -22,6 +22,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/gustcol/gpuwarden/pkg/collect"
 )
@@ -35,6 +36,7 @@ const (
 	maxKataFiles = 500
 	maxKataDepth = 4
 	maxMountData = 32 << 20
+	maxStatData  = 16 << 20
 )
 
 // ccFacts is what the node reports about its CPU.
@@ -73,6 +75,19 @@ func (h *host) ccRelevant() (ccFacts, *Result) {
 		early = &Result{State: NotApplicable}
 	}
 	return f, early
+}
+
+// claimed says that a Kata configuration in use asks for a confidential guest.
+func (h *host) claimed() (bool, *Result) {
+	s := h.kata()
+	switch {
+	case s.confidential() > 0:
+		return true, nil
+	case len(s.unread) > 0:
+		r := unknown("whether the node claims a TEE is not known: " + s.unread[0])
+		return false, &r
+	}
+	return false, nil
 }
 
 // missingState is the state of something that a setup of this kind needs.
@@ -202,8 +217,23 @@ func (h *host) ccCPUHost() Result {
 		if f.sevES {
 			kind = "SEV-ES"
 		}
-		return Result{State: h.missingState(), Message: "node reports " + kind +
+		// KVM turns both on by itself, so they only matter where somebody
+		// expects or claims more.
+		r := Result{State: Critical, Message: "node reports " + kind +
 			" host support without SEV-SNP: no integrity protection and no attestation report"}
+		if h.opt.ExpectConfidential {
+			return r
+		}
+		claimed, early := h.claimed()
+		switch {
+		case early != nil:
+			return *early
+		case claimed:
+			r.State = Warning
+			return r
+		}
+		return Result{State: NotApplicable, Message: "node reports " + kind +
+			" host support without SEV-SNP, and no Kata configuration in use sets confidential_guest = true"}
 	case !h.opt.ExpectConfidential:
 		return Result{State: NotApplicable}
 	case f.flags["hypervisor"] && !f.kvmAMD && !f.kvmIntel:
@@ -238,7 +268,7 @@ func (h *host) cmdline() ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	words := strings.Fields(string(data))
+	words := cmdlineWords(string(data))
 	if i := slices.Index(words, "--"); i >= 0 {
 		words = words[:i]
 	}
@@ -253,12 +283,13 @@ func (h *host) ccHostMemory() Result {
 	if f.guest() {
 		return Result{State: NotApplicable}
 	}
-	// The kernel drops these flags when the feature is not on.
+	// A flag says what the CPU and firmware offer. The sme flag does not show
+	// that the kernel uses it.
 	switch {
 	case f.flags["sme"]:
-		return Result{State: OK, Message: "node reports AMD SME active"}
+		return Result{State: OK, Message: "node reports the sme CPU flag, which does not show that SME is in use"}
 	case f.flags["tme"]:
-		return Result{State: OK, Message: "node reports Intel TME turned on by the firmware"}
+		return Result{State: OK, Message: "node reports the tme CPU flag, which the firmware sets for Intel TME"}
 	case f.vendor != "AuthenticAMD":
 		return Result{State: NotApplicable, Message: "node does not report Intel TME; not judged"}
 	}
@@ -281,9 +312,32 @@ func (h *host) ccHostMemory() Result {
 	return Result{State: NotApplicable, Message: "node reports no SME"}
 }
 
+// cmdlineWords splits a kernel command line as the kernel does: spaces inside
+// quotes do not end a word, and the quotes around a word or a value are
+// dropped.
+func cmdlineWords(line string) []string {
+	quoted := false
+	words := strings.FieldsFunc(line, func(r rune) bool {
+		if r == '"' {
+			quoted = !quoted
+		}
+		return !quoted && unicode.IsSpace(r)
+	})
+	for i, w := range words {
+		if inner, ok := strings.CutPrefix(w, `"`); ok {
+			w = strings.TrimSuffix(inner, `"`)
+		}
+		if key, value, ok := strings.Cut(w, `="`); ok {
+			w = key + "=" + strings.TrimSuffix(value, `"`)
+		}
+		words[i] = w
+	}
+	return words
+}
+
 // iommuSettings reads what the command line asks of the IOMMU. Later words
 // win.
-func iommuSettings(words []string) (off, passthrough bool) {
+func iommuSettings(words []string) (off, passthrough, v2 bool) {
 	for _, w := range words {
 		key, value, _ := strings.Cut(w, "=")
 		switch strings.ReplaceAll(key, "-", "_") {
@@ -301,6 +355,12 @@ func iommuSettings(words []string) (off, passthrough bool) {
 		case "amd_iommu":
 			for _, o := range strings.Split(value, ",") {
 				off = off || strings.HasPrefix(o, "off")
+				switch {
+				case strings.HasPrefix(o, "pgtbl_v1"):
+					v2 = false
+				case strings.HasPrefix(o, "pgtbl_v2"):
+					v2 = true
+				}
 			}
 		case "iommu.passthrough":
 			switch strings.ToLower(value) {
@@ -311,7 +371,7 @@ func iommuSettings(words []string) (off, passthrough bool) {
 			}
 		}
 	}
-	return off, passthrough
+	return off, passthrough, v2
 }
 
 func (h *host) ccIOMMUMode() Result {
@@ -319,21 +379,36 @@ func (h *host) ccIOMMUMode() Result {
 	if early != nil {
 		return *early
 	}
-	if f.vendor != "AuthenticAMD" || f.guest() ||
-		!(f.flags["sev_snp"] || f.snp || h.opt.ExpectConfidential) {
+	if f.vendor != "AuthenticAMD" || f.guest() {
 		return Result{State: NotApplicable}
+	}
+	// A CPU that only could do SEV-SNP is left alone unless somebody asks.
+	if !f.snp && !h.opt.ExpectConfidential {
+		if !f.flags["sev_snp"] && !f.sev && !f.sevES {
+			return Result{State: NotApplicable}
+		}
+		claimed, early := h.claimed()
+		switch {
+		case early != nil:
+			return *early
+		case !claimed:
+			return Result{State: NotApplicable}
+		}
 	}
 	words, err := h.cmdline()
 	if err != nil {
 		return unknown("/proc/cmdline could not be read")
 	}
-	off, passthrough := iommuSettings(words)
+	off, passthrough, v2 := iommuSettings(words)
 	switch {
 	case off:
 		return Result{State: Warning, Message: "node reports the IOMMU turned off on the command line; SEV-SNP needs it"}
 	case passthrough && !f.snp:
 		return Result{State: Warning, Message: "node reports IOMMU passthrough on the command line; " +
 			"SEV-SNP does not start with it on some CPUs"}
+	case v2 && !f.snp:
+		return Result{State: Warning, Message: "node reports amd_iommu=pgtbl_v2 on the command line; " +
+			"kernels from 6.11 do not start SEV-SNP with it on some CPUs"}
 	case passthrough:
 		return Result{State: OK, Message: "node reports SEV-SNP host support on with IOMMU passthrough, which some CPUs allow"}
 	}
@@ -357,12 +432,55 @@ type kataConfig struct {
 
 type kataScan struct {
 	files  []kataConfig
-	unread []string // paths that could not be read or parsed
+	unread []string // why a path was not judged
 }
 
+var errUntrusted = errors.New("another user can change it")
+
+func (s *kataScan) cannot(p string, err error) {
+	why := " could not be read or parsed"
+	if errors.Is(err, errUntrusted) {
+		why = " is not used: it, or a folder on the way, belongs to a user other than root or can be changed by others"
+	}
+	s.unread = append(s.unread, "/"+collect.Quoted(p)+why)
+}
+
+// othersWrite says whether users outside root's group, or a group other than
+// root's, can write by the permission bits.
+func othersWrite(st fileStat) bool {
+	return st.mode&0o002 != 0 || (st.mode&0o020 != 0 && st.gid != 0)
+}
+
+// rootOnly checks that only root can change what a path leads to: every
+// folder, link and file on the way belongs to root, and no file, and no folder
+// without the sticky bit, is writable by another group or by everybody.
+func (h *host) rootOnly(rel string) error {
+	visit := func(full string, info fs.FileInfo) error {
+		st, err := h.opt.statEntry(full)
+		if err != nil {
+			return err
+		}
+		link := info.Mode()&fs.ModeSymlink != 0
+		sticky := info.IsDir() && st.mode&syscall.S_ISVTX != 0
+		if st.uid != 0 || (!link && !sticky && othersWrite(st)) {
+			return errUntrusted
+		}
+		return nil
+	}
+	info, err := os.Stat(h.opt.Root)
+	if err == nil {
+		err = visit(h.opt.Root, info)
+	}
+	if err == nil {
+		_, err = h.follow(rel, visit)
+	}
+	return err
+}
+
+// confidential counts the files in use that have confidential_guest = true.
 func (s kataScan) confidential() (n int) {
 	for _, f := range s.files {
-		if len(f.confidential) > 0 {
+		if f.installed && len(f.confidential) > 0 {
 			n++
 		}
 	}
@@ -376,10 +494,14 @@ func (h *host) readKata() kataScan {
 	entries := 0
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
-		names, err := h.names(dir)
+		err := h.rootOnly(dir)
+		var names []string
+		if err == nil {
+			names, err = h.names(dir)
+		}
 		if err != nil {
 			if !missing(err) {
-				s.unread = append(s.unread, dir)
+				s.cannot(dir, err)
 			}
 			return
 		}
@@ -390,7 +512,7 @@ func (h *host) readKata() kataScan {
 			}
 			p := path.Join(dir, name)
 			if entries++; entries > maxKataFiles || time.Now().After(h.stopBy) {
-				s.unread = append(s.unread, dir)
+				s.cannot(dir, errTooMany)
 				return
 			}
 			isTOML := strings.HasSuffix(name, ".toml")
@@ -400,8 +522,8 @@ func (h *host) readKata() kataScan {
 				info, err = os.Lstat(full)
 			}
 			if err != nil {
-				if isTOML {
-					s.unread = append(s.unread, p)
+				if isTOML || !missing(err) {
+					s.cannot(p, err)
 				}
 				continue
 			}
@@ -411,7 +533,7 @@ func (h *host) readKata() kataScan {
 			seen[full] = true
 			if info.IsDir() {
 				if depth >= maxKataDepth {
-					s.unread = append(s.unread, p)
+					s.cannot(p, errTooMany)
 					continue
 				}
 				walk(p, depth+1)
@@ -427,7 +549,7 @@ func (h *host) readKata() kataScan {
 				walk(root, 0)
 			}
 		} else if !missing(err) {
-			s.unread = append(s.unread, root)
+			s.cannot(root, err)
 		}
 	}
 	return s
@@ -437,19 +559,32 @@ func (s *kataScan) add(h *host, listed, full string) {
 	c := kataConfig{path: listed, installed: true}
 	rel, err := filepath.Rel(h.opt.Root, full)
 	if err == nil {
+		err = h.rootOnly(listed)
+	}
+	if err == nil {
 		c.conf, err = h.kataMerged(rel)
 	}
 	if err == nil {
 		c.confidential, err = confidentialTables(c.conf)
 	}
-	if err != nil {
-		s.unread = append(s.unread, listed)
-		return
+	var dir string
+	if err == nil {
+		dir, err = h.resolve(path.Dir(listed))
 	}
-	if dir, err := h.resolve(path.Dir(listed)); err == nil && full == filepath.Join(dir, path.Base(listed)) {
-		if info, err := h.stat(path.Join(path.Dir(listed), "runtimes")); err == nil && info.IsDir() {
-			c.installed = false
+	// A file that is not a link, next to a runtimes folder, is one that
+	// kata-deploy ships and has not set up.
+	if err == nil && full == filepath.Join(dir, path.Base(listed)) {
+		info, statErr := h.stat(path.Join(path.Dir(listed), "runtimes"))
+		switch {
+		case statErr == nil:
+			c.installed = !info.IsDir()
+		case !missing(statErr):
+			err = statErr
 		}
+	}
+	if err != nil {
+		s.cannot(listed, err)
+		return
 	}
 	c.cocoDev = strings.Contains(path.Base(listed), "coco-dev") || strings.Contains(path.Base(rel), "coco-dev")
 	s.files = append(s.files, c)
@@ -459,6 +594,9 @@ func (s *kataScan) add(h *host, listed, full string) {
 // in the order of their names, as both Kata runtimes read them.
 func (h *host) kataMerged(rel string) (tomlTable, error) {
 	read := func(rel string) (tomlTable, error) {
+		if err := h.rootOnly(rel); err != nil {
+			return nil, err
+		}
 		data, _, err := h.read(rel)
 		if err != nil {
 			return nil, err
@@ -474,7 +612,11 @@ func (h *host) kataMerged(rel string) (tomlTable, error) {
 		return nil, err
 	}
 	dir := path.Join(path.Dir(rel), "config.d")
-	names, err := h.names(dir)
+	err = h.rootOnly(dir)
+	var names []string
+	if err == nil {
+		names, err = h.names(dir)
+	}
 	if errors.Is(err, fs.ErrNotExist) {
 		return conf, nil
 	}
@@ -688,31 +830,27 @@ func (h *host) ccKataConfig() Result {
 	}
 	s := h.kata()
 	var found []finding
-	cannot := func(p string) {
-		found = append(found, finding{Unknown, "/" + collect.Quoted(p) + " could not be read or parsed"})
+	for _, text := range s.unread {
+		found = append(found, finding{Unknown, text})
 	}
-	for _, p := range s.unread {
-		cannot(p)
-	}
-	withSetup := 0 // files in use with confidential_guest
 	var dev string
 	for _, c := range s.files {
-		if c.cocoDev && c.installed && len(c.confidential) == 0 {
-			dev = c.path
-		}
-		if len(c.confidential) == 0 {
+		if !c.installed {
 			continue
 		}
-		if c.installed {
-			withSetup++
+		if len(c.confidential) == 0 {
+			if c.cocoDev {
+				dev = c.path
+			}
+			continue
 		}
 		more, err := judgeKata(c)
 		if err != nil {
-			cannot(c.path)
+			found = append(found, finding{Unknown, "/" + collect.Quoted(c.path) + " could not be read or parsed"})
 		}
 		found = append(found, more...)
 	}
-	if dev != "" && withSetup > 0 {
+	if dev != "" && s.confidential() > 0 {
 		found = append(found, finding{Warning, "node reports that /" + collect.Quoted(dev) +
 			", which needs no TEE, is installed next to files with confidential_guest = true"})
 	}
@@ -746,14 +884,18 @@ func (h *host) ccGPUBinding() Result {
 	if missing(err) {
 		return Result{State: NotApplicable}
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, errTooMany) {
 		return unknown("/" + dir + " could not be read")
 	}
-	var vfio, other, unbound int
+	var vfio, other, unbound, unread int
+	if err != nil {
+		unread++
+	}
 	for _, name := range names {
 		full, err := h.resolve(dir + "/" + name)
 		if err != nil {
-			return unknown("a PCI device could not be read")
+			unread++
+			continue
 		}
 		read := func(file string) (string, error) {
 			data, _, err := readFile(filepath.Join(full, file))
@@ -761,14 +903,16 @@ func (h *host) ccGPUBinding() Result {
 		}
 		vendor, err := read("vendor")
 		if err != nil {
-			return unknown("a PCI device could not be read")
+			unread++
+			continue
 		}
 		if vendor != "0x10de" {
 			continue
 		}
 		class, err := read("class")
 		if err != nil {
-			return unknown("a PCI device could not be read")
+			unread++
+			continue
 		}
 		if !strings.HasPrefix(class, "0x03") { // display controllers
 			continue
@@ -778,7 +922,7 @@ func (h *host) ccGPUBinding() Result {
 		case missing(err):
 			unbound++
 		case err != nil:
-			return unknown("a PCI device could not be read")
+			unread++
 		case strings.HasSuffix(filepath.Base(driver), "vfio-pci"):
 			vfio++
 		default:
@@ -789,6 +933,8 @@ func (h *host) ccGPUBinding() Result {
 	case vfio > 0 && other > 0:
 		return Result{State: Warning, Message: fmt.Sprintf(
 			"node reports %d NVIDIA GPUs bound to vfio-pci and %d to a driver of the host", vfio, other)}
+	case unread > 0:
+		return unknown("a PCI device could not be read")
 	case unbound > 0:
 		return unknown(fmt.Sprintf("%d NVIDIA GPUs have no driver", unbound))
 	case vfio > 0:
@@ -803,6 +949,32 @@ const addDevTools = "add the output of nvidia-smi conf-compute -d"
 
 // judgeConfCompute reads saved output of nvidia-smi conf-compute -q, with that
 // of -d after it. A value that is there twice counts when any copy is bad.
+// nvidiaPCI says whether an NVIDIA display device is on the PCI bus.
+func (h *host) nvidiaPCI() (bool, error) {
+	const dir = "sys/bus/pci/devices"
+	names, err := h.names(dir)
+	if missing(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	var failed error
+	for _, name := range names {
+		vendor, _, err := h.read(dir + "/" + name + "/vendor")
+		var class []byte
+		if err == nil {
+			class, _, err = h.read(dir + "/" + name + "/class")
+		}
+		if err != nil {
+			failed = err
+		} else if strings.TrimSpace(string(vendor)) == "0x10de" && strings.HasPrefix(string(class), "0x03") {
+			return true, nil
+		}
+	}
+	return false, failed
+}
+
 func judgeConfCompute(data []byte, expect bool) Result {
 	values := map[string][]string{}
 	header := false
@@ -815,12 +987,20 @@ func judgeConfCompute(data []byte, expect bool) Result {
 	}
 	state, ready, devtools := values["cc state"], values["cc gpus ready state"], values["devtools mode"]
 	states := slices.Concat(state, values["cc status"]) // -f prints "CC status"
+	multi := values["multi-gpu mode"]
 	only := func(list []string, v string) bool {
 		return len(list) > 0 && !slices.ContainsFunc(list, func(s string) bool { return s != v })
 	}
 	switch {
 	case slices.Contains(devtools, "ON") || slices.ContainsFunc(states, func(s string) bool { return strings.Contains(s, "DEVTOOLS") }):
 		return Result{State: Critical, Message: "node reports the GPU DevTools mode on"}
+	// Protected PCIe is a mode of its own, and nvidia-smi reports the CC state
+	// as off in it.
+	case header && only(multi, "PROTECTED PCIE") && len(state) > 0:
+		if !only(states, "OFF") {
+			return unknown("the file reports Protected PCIe mode and a CC state other than OFF")
+		}
+		return judgeReady("Protected PCIe mode on", ready, devtools)
 	case slices.Contains(states, "OFF"):
 		r := Result{State: Warning, Message: "node reports the GPU CC state off"}
 		if expect {
@@ -832,14 +1012,24 @@ func judgeConfCompute(data []byte, expect bool) Result {
 		return r
 	case !header || !only(states, "ON") || len(state) == 0:
 		return unknown("the file does not read as nvidia-smi conf-compute -q output with a CC state; a GPU without the mode may print that")
+	}
+	return judgeReady("CC state on", ready, devtools)
+}
+
+// judgeReady looks at the rest once the mode of the GPUs is on.
+func judgeReady(mode string, ready, devtools []string) Result {
+	only := func(list []string, v string) bool {
+		return len(list) > 0 && !slices.ContainsFunc(list, func(s string) bool { return s != v })
+	}
+	switch {
 	case slices.Contains(ready, "NOT READY"):
-		return Result{State: Warning, Message: "node reports the GPU CC state on but not ready"}
+		return Result{State: Warning, Message: "node reports the GPU " + mode + " but not ready"}
 	case !only(ready, "READY"):
 		return unknown("the file does not say whether the GPUs are ready")
 	case !only(devtools, "OFF"):
 		return unknown("the file does not say whether DevTools mode is on; " + addDevTools)
 	}
-	return Result{State: OK, Message: "node reports the GPU CC state on and ready, DevTools off"}
+	return Result{State: OK, Message: "node reports the GPU " + mode + " and ready, DevTools off"}
 }
 
 func (h *host) ccGPUState() Result {
@@ -860,6 +1050,13 @@ func (h *host) ccGPUState() Result {
 		case err != nil:
 			return unknown("/dev could not be read")
 		case len(gpus) == 0:
+			there, err := h.nvidiaPCI()
+			switch {
+			case err != nil:
+				return unknown("a PCI device could not be read")
+			case there:
+				return unknown("node reports an NVIDIA GPU on the PCI bus and no /dev/nvidia device, so no driver shows it")
+			}
 			return Result{State: NotApplicable}
 		}
 		return unknown("the GPU mode was not looked at: no --conf-compute-file")
@@ -870,10 +1067,17 @@ func (h *host) ccGPUState() Result {
 	if err != nil {
 		return unknown(name + " could not be read")
 	}
-	if info.Mode().Perm()&0o002 != 0 {
-		return unknown(name + " is not used: any user can change it")
+	real, err := filepath.EvalSymlinks(file)
+	if err != nil {
+		return unknown(name + " could not be read")
 	}
-	if st, ok := info.Sys().(*syscall.Stat_t); !ok || (st.Uid >= h.opt.MinUID && int(st.Uid) != os.Geteuid()) {
+	st, err := h.opt.statEntry(real)
+	switch {
+	case err != nil:
+		return unknown(name + " could not be read")
+	case othersWrite(st):
+		return unknown(name + " is not used: a user other than its owner and root can change it")
+	case st.uid >= h.opt.MinUID && int(st.uid) != os.Geteuid():
 		return unknown(name + " is not used: it belongs to another user")
 	}
 	r := judgeConfCompute(data, h.opt.ExpectConfidential)
@@ -897,18 +1101,39 @@ func (h *host) staleness(written time.Time) string {
 	case age > confComputeMaxAge:
 		return "is older than 24 hours"
 	}
-	data, _, err := h.read("proc/stat")
-	if err != nil {
-		return ""
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		if v, ok := strings.CutPrefix(line, "btime "); ok {
-			if boot, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil && written.Unix() < boot {
-				return "was written before the node's last start"
-			}
-		}
+	boot, err := h.bootTime()
+	switch {
+	case err != nil:
+		return "can't be dated against the node's last start: /proc/stat gives no boot time"
+	case written.Unix() < boot:
+		return "was written before the node's last start"
 	}
 	return ""
+}
+
+// bootTime reads btime from /proc/stat. The lines before it grow with the
+// number of CPUs and interrupts, so the file is read line by line.
+func (h *host) bootTime() (int64, error) {
+	full, err := h.resolve("proc/stat")
+	if err != nil {
+		return 0, err
+	}
+	f, _, err := openRegular(full)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	lines := bufio.NewScanner(io.LimitReader(f, maxStatData))
+	lines.Buffer(make([]byte, 0, 4<<10), maxStatData)
+	for lines.Scan() {
+		if v, ok := strings.CutPrefix(lines.Text(), "btime "); ok {
+			return strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+		}
+	}
+	if err := lines.Err(); err != nil {
+		return 0, err
+	}
+	return 0, errors.New("no btime")
 }
 
 // dm-crypt mappings that cryptsetup makes for encryption. Its verity and
@@ -930,6 +1155,10 @@ func (h *host) onDmCrypt(name string, budget *int) (bool, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return false, err
 	}
+	// An OPAL mapping may leave all of the work to the drive.
+	if strings.HasPrefix(string(uuid), "CRYPT-LUKS2-OPAL-") {
+		return false, errors.New("OPAL")
+	}
 	if rest, ok := strings.CutPrefix(string(uuid), "CRYPT-"); ok {
 		kind, _, _ := strings.Cut(rest, "-")
 		if slices.Contains(cryptTypes, kind) {
@@ -942,7 +1171,10 @@ func (h *host) onDmCrypt(name string, budget *int) (bool, error) {
 	}
 	if len(below) == 0 {
 		if _, err := h.stat(dir + "/partition"); err != nil {
-			return false, nil
+			if missing(err) {
+				return false, nil
+			}
+			return false, err
 		}
 		return h.onDmCrypt(filepath.Base(filepath.Dir(full)), budget)
 	}
@@ -1003,16 +1235,20 @@ func (h *host) ccSwap() Result {
 	}
 	data, _, err := h.read("proc/swaps")
 	text := string(data)
-	if err != nil || !strings.HasPrefix(text, "Filename") || !strings.HasSuffix(text, "\n") {
+	if err != nil || !strings.HasPrefix(text, "Filename") {
 		return unknown("/proc/swaps could not be read")
 	}
 	var found []finding
+	if !strings.HasSuffix(text, "\n") {
+		found = append(found, finding{Unknown, "/proc/swaps is cut off"})
+	}
 	areas := strings.Split(strings.TrimSuffix(text, "\n"), "\n")[1:]
 	budget := maxEntries
 	for _, line := range areas {
 		f := strings.Fields(line)
 		if len(f) != 5 || (f[1] != "partition" && f[1] != "file") {
-			return unknown("/proc/swaps has a line that can't be parsed")
+			found = append(found, finding{Unknown, "/proc/swaps has a line that can't be parsed"})
+			continue
 		}
 		name := octal(f[0])
 		shown := collect.Quoted(name)
@@ -1022,6 +1258,19 @@ func (h *host) ccSwap() Result {
 		}
 		on := false
 		dev, err := h.blockName(strings.TrimPrefix(name, "/"))
+		if err == nil && strings.HasPrefix(dev, "zram") {
+			// zram stays in memory unless it was given a disk to write to.
+			var data []byte
+			data, _, err = h.read("sys/class/block/" + dev + "/backing_dev")
+			backing := strings.TrimSpace(string(data))
+			if errors.Is(err, fs.ErrNotExist) || (err == nil && backing == "none") {
+				continue
+			}
+			if err == nil {
+				shown += ", which can write to " + collect.Quoted(backing) + ","
+				dev, err = h.blockName(strings.TrimPrefix(backing, "/"))
+			}
+		}
 		if err == nil {
 			on, err = h.onDmCrypt(dev, &budget)
 		}
@@ -1038,12 +1287,13 @@ func (h *host) ccSwap() Result {
 	case len(areas) == 0:
 		return Result{State: OK, Message: "node reports no swap"}
 	}
-	return Result{State: OK, Message: "node reports swap on dm-crypt mappings only"}
+	return Result{State: OK, Message: "node reports swap in memory or on dm-crypt mappings only"}
 }
 
 // Folders that hold what workloads write and pull.
 var runtimeFolders = []string{
 	"/var/lib/kubelet", "/var/lib/containerd", "/var/lib/containers", "/var/lib/docker",
+	"/var/lib/rancher",
 }
 
 type mount struct{ at, devno, fstype string }
@@ -1051,6 +1301,9 @@ type mount struct{ at, devno, fstype string }
 type target struct {
 	label, at string // as configured, and with links followed
 	mount     mount  // the one the path is on
+	// varies is set when the folder below label has the node's name in it,
+	// and below when something is mounted there.
+	varies, below bool
 }
 
 // existing follows the links of an absolute path. ok is false when it is not
@@ -1070,41 +1323,63 @@ func (h *host) existing(p string) (string, bool, error) {
 	return path.Join("/", rel), true, nil
 }
 
-// slurmFolders returns TmpFS and the BasePath values of job_container/tmpfs.
-func (h *host) slurmFolders() ([]string, error) {
+// slurmFolders returns TmpFS and the BasePath values of job_container/tmpfs,
+// and why some folder may be missing from them.
+func (h *host) slurmFolders() (folders, unsure []string) {
 	dirs := slurmConfDirs
 	if h.opt.SlurmConfDir != "" {
 		dirs = []string{strings.Trim(h.opt.SlurmConfDir, "/")}
 	}
+	const included = " may be set in a file that %s includes, which node-check does not read"
 	for _, dir := range dirs {
-		slurm, _, err := h.config(dir + "/slurm.conf")
+		slurm, includes, err := h.config(dir + "/slurm.conf")
 		if missing(err) {
 			continue
 		}
 		if err != nil {
-			return nil, fmt.Errorf("/%s/slurm.conf cannot be read or any user can change it", dir)
+			return nil, []string{"/" + dir + "/slurm.conf cannot be read or any user can change it"}
 		}
-		out := []string{"/tmp"}
-		if v := slurm["tmpfs"]; v != "" {
-			out = []string{v}
+		switch v := slurm["tmpfs"]; {
+		case v != "":
+			folders = []string{v}
+		case includes:
+			unsure = append(unsure, "TmpFS"+fmt.Sprintf(included, "slurm.conf"))
+		default:
+			folders = []string{"/tmp"}
 		}
 		data, info, err := h.read(dir + "/job_container.conf")
 		if missing(err) {
-			return out, nil
+			return folders, unsure
 		}
 		if err != nil || info.Mode().Perm()&0o002 != 0 {
-			return nil, fmt.Errorf("/%s/job_container.conf cannot be read or any user can change it", dir)
+			return folders, append(unsure, "/"+dir+"/job_container.conf cannot be read or any user can change it")
 		}
 		// Every line can name another folder, one per group of nodes.
+		includes = false
 		for _, line := range slurmLines(string(data)) {
+			if f := strings.Fields(line); len(f) > 1 && strings.EqualFold(f[0], "include") {
+				includes = true
+				continue
+			}
 			for m := slurmPairRe.FindStringSubmatch(line); m != nil; m = slurmPairRe.FindStringSubmatch(line) {
 				if strings.EqualFold(m[1], "basepath") {
-					out = append(out, m[2]+m[3])
+					folders = append(folders, m[2]+m[3])
 				}
 				line = line[len(m[0]):]
 			}
 		}
-		return out, nil
+		if includes {
+			unsure = append(unsure, "BasePath"+fmt.Sprintf(included, "job_container.conf"))
+		}
+		return folders, unsure
+	}
+	const unfound = "the job scratch folder is not known: no slurm.conf found (see --slurm-conf-dir)"
+	node, err := h.node()
+	switch {
+	case node.isSlurm || h.opt.SlurmConfDir != "":
+		return nil, []string{unfound}
+	case err != nil:
+		return nil, []string{"no slurm.conf found, and whether this is a Slurm node could not be told"}
 	}
 	return nil, nil
 }
@@ -1115,32 +1390,39 @@ func (h *host) diskTargets() ([]*target, []finding) {
 	var problems []finding
 	// A path is looked at both where its links lead and as it is written, so a
 	// link that somebody else can make only adds to what is judged.
-	add := func(label, at string) {
+	add := func(label, at string, varies bool) {
 		for _, at := range []string{at, label} {
-			if !slices.ContainsFunc(out, func(t *target) bool { return t.label == label && t.at == at }) {
-				out = append(out, &target{label: label, at: at})
+			i := slices.IndexFunc(out, func(t *target) bool { return t.label == label && t.at == at })
+			if i < 0 {
+				i, out = len(out), append(out, &target{label: label, at: at})
 			}
+			out[i].varies = out[i].varies || varies
 		}
 	}
-	add("/", "/")
+	add("/", "/", false)
 	for _, p := range runtimeFolders {
 		at, ok, err := h.existing(p)
 		if err != nil {
 			problems = append(problems, finding{Unknown, p + " could not be read"})
 		} else if ok {
-			add(p, at)
+			add(p, at, false)
 		}
 	}
-	slurm, err := h.slurmFolders()
-	if err != nil {
-		problems = append(problems, finding{Unknown, err.Error()})
+	slurm, unsure := h.slurmFolders()
+	for _, why := range unsure {
+		problems = append(problems, finding{Unknown, why})
 	}
 	for _, p := range slurm {
+		if strings.EqualFold(p, "none") { // turns the plugin off
+			continue
+		}
 		if !path.IsAbs(p) {
-			continue // "none" turns the plugin off
+			problems = append(problems, finding{Unknown, "the folder " + collect.Quoted(p) + " is not an absolute path"})
+			continue
 		}
 		// %h and %n stand for the node's name, so look at the folder above.
-		if i := strings.IndexByte(p, '%'); i >= 0 {
+		i := strings.IndexByte(p, '%')
+		if i >= 0 {
 			p = path.Dir(p[:i] + "x")
 		}
 		// A folder that is not there yet will be made on the one above it.
@@ -1151,7 +1433,7 @@ func (h *host) diskTargets() ([]*target, []finding) {
 				break
 			}
 			if ok || p == "/" {
-				add(p, at)
+				add(p, at, i >= 0)
 				break
 			}
 		}
@@ -1186,6 +1468,7 @@ func (h *host) mountsOf(targets []*target) error {
 		m := mount{at: octal(fields[4]), devno: fields[2], fstype: fields[sep+1]}
 		for _, t := range targets {
 			under := m.at == "/" || t.at == m.at || strings.HasPrefix(t.at, m.at+"/")
+			t.below = t.below || (t.varies && m.at != t.at && strings.HasPrefix(m.at, strings.TrimSuffix(t.at, "/")+"/"))
 			// A later mount on the same place hides the one before.
 			if under && len(m.at) >= len(t.mount.at) {
 				t.mount = m
@@ -1212,6 +1495,9 @@ func (h *host) ccDisk() Result {
 	for _, t := range targets {
 		label := collect.Quoted(t.label)
 		major, _, _ := strings.Cut(t.mount.devno, ":")
+		if t.below {
+			found = append(found, finding{Unknown, "a mount lies below " + label + ", where the folder name varies by node"})
+		}
 		switch {
 		case t.mount.at == "":
 			found = append(found, finding{Unknown, "no mount is listed for " + label})
