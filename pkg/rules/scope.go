@@ -345,13 +345,13 @@ type scope struct {
 	gpuNames map[string]bool
 	// trusted caches trustedResources, and unjudged holds what the running
 	// check could not judge, see GPURequestNotes.
-	trusted  map[string]bool
+	trusted map[string]bool
 	// namedPlatform tells the platform namespaces that need no look at the
 	// objects, and configMapsKnown that a ConfigMap not in the input does not
 	// exist.
 	namedPlatform   func(string) bool
 	configMapsKnown bool
-	unjudged []string
+	unjudged        []string
 	// nodeOffers and offered cache what the nodes have allocatable, see
 	// scope.allocatable.
 	nodeOffers map[string]map[string]any
