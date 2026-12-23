@@ -526,7 +526,8 @@ codes, so the node check fits beside them without any change in GCM.
 
 `scan --defectdojo <file>` writes DefectDojo's
 [Generic Findings Import](https://docs.defectdojo.com/supported_tools/parsers/file/generic/)
-JSON. An earlier build was tested with DefectDojo 3.6.200. It works for Kubernetes, OpenShift,
+JSON. Import and reimport were tested with
+DefectDojo 3.6.200, using a Kubernetes manifest scan. It works for Kubernetes, OpenShift,
 Slurm and InfiniBand scans. The test type in DefectDojo is
 `GPUWarden Scan (Generic Findings Import)`.
 
