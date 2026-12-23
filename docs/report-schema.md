@@ -43,7 +43,7 @@ use the schema in this repository, or open the objects in your copy.
 | `platform` | string | `kubernetes`, `openshift`, `slurm` or `unknown` |
 | `platformSource` | string | `flag`, `api-discovery`, `scc-objects`, `no-scc-api` or `undetermined`. Always `flag` for Slurm |
 | `skippedRules` | array | Rules that did not run, sorted by id. Each has `ruleId`, `reason` (`platform` or `not-collected`) and `detail`. `platform` also covers GPW-114 on a Slurm release older than 25.11. A rule that ran but did not judge some namespaces is not listed here, see `notes` |
-| `notes` | array | Optional, left out when empty. Rules that ran but did not judge some namespaces, a component version or a setting. Each has `ruleId`, `reason` (`cilium-not-evaluated`: a Cilium policy guards the namespaces and GPUWarden does not evaluate it), `namespaces` (sorted) and `detail`; `version-unknown`: GPW-056 or GPW-113 could not read or judge a version, `namespaces` is empty and `detail` names the component; `setting-unknown`: GPW-114 did not find a value it needs, `namespaces` is empty and `detail` names it. Not skips: the scan is not incomplete because of them |
+| `notes` | array | Optional, left out when empty. Rules that ran but did not judge some namespaces, a component version or a setting. Each has `ruleId`, `reason` (`cilium-not-evaluated`: a Cilium policy guards the namespaces and GPUWarden does not evaluate it), `namespaces` (sorted) and `detail`; `version-unknown`: GPW-056 or GPW-113 could not read or judge a version, `namespaces` is empty and `detail` names the component; `setting-unknown`: a Slurm rule did not find a value it needs, or found one in a form it does not know, `namespaces` is empty and `detail` names it. `release-unchecked`: the Slurm release is not one the rules were checked against, `namespaces` is empty. Not skips. Only `setting-unknown` makes the scan incomplete |
 | `skippedInputs` | array | Optional, left out when empty. Manifest files of a `--dir` scan that were not read (dangling symlink, symlink out of the scanned directory, unreadable, not valid YAML). Each has `path` (relative to the directory) and `reason`. Any entry makes the scan incomplete (exit 3) |
 | `startedAt`, `finishedAt` | string | RFC 3339, UTC |
 | `catalogue` | object | `ruleCount`, `bySeverity`, and `rules`: id, severity, platforms and `applied` for each rule |
@@ -52,6 +52,11 @@ use the schema in this repository, or open the objects in your copy.
 | `findings` | array | Always an array, `[]` when clean |
 | `cluster` | object | Optional, see below |
 | `inventory` | object | Optional, see below |
+
+A `notes` entry with reason `setting-unknown` means a Slurm rule could not
+judge a setting, and the scan is incomplete (exit 3). `release-unchecked` means
+the rule ran on a Slurm release it was not checked against. See
+[the guide](GUIDE.md#slurm).
 
 `catalogue.rules[].title` is the rule title. It was added without a version
 change, so a report written by an older build has none.

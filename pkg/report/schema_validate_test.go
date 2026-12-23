@@ -209,6 +209,29 @@ func TestSettingNoteValidatesAgainstSchema(t *testing.T) {
 	checkAgainstSchema(t, "setting-unknown", data)
 }
 
+// A release the Slurm rules were not checked against is a note with its own
+// reason, so it can be told apart from a setting that was not judged.
+func TestReleaseNoteValidatesAgainstSchema(t *testing.T) {
+	rs, _ := rules.DefaultSlurm()
+	res := collect.BuildSlurm(map[string][]byte{"config": []byte(
+		"SLURM_VERSION = 27.05.0\nProctrackType = proctrack/cgroup\n")})
+	opts := rules.Options{Platform: rules.PlatformSlurm, NotCollected: res.NotCollected}
+	rep := report.Build(report.Input{Version: "test", SourceType: "dir", SourceLoc: "x",
+		Platform: rules.PlatformSlurm, PlatformSource: "flag", Rules: rs,
+		Skips: rules.SettingNotes(rs, res.Resources, opts)})
+	released := 0
+	for _, n := range rep.Notes {
+		if n.Reason == rules.SkipRelease {
+			released++
+		}
+	}
+	if released == 0 || len(rep.SkippedRules) != 0 {
+		t.Fatalf("skipped=%v notes=%v", rep.SkippedRules, rep.Notes)
+	}
+	data, _ := report.Marshal(rep)
+	checkAgainstSchema(t, "release-unchecked", data)
+}
+
 func TestValidatorRejectsBadReportsAndAllowsUnknownFields(t *testing.T) {
 	schema := loadSchema(t)
 	for name, doc := range map[string]string{

@@ -259,7 +259,7 @@ differences.
    first.
 2. Log into a login node as a normal user. Copy `lab/slurm/collect.sh` there.
 3. Run `collect.sh <dir>`. It runs `scontrol show config`, `scontrol show
-   partition -o` and `scontrol show node -o`, and copies `cgroup.conf` and
+   partition -a -o` and `scontrol show node -a -o`, and copies `cgroup.conf` and
    `gres.conf` from the directory the config reports. It is read only and
    writes only into `<dir>`. If the two conf files are not readable by a normal
    user, the script says so and exits 3; the scanner falls back to the cgroup

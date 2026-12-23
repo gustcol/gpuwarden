@@ -65,6 +65,7 @@ func scanSlurm(s slurmScan) int {
 	opts := rules.Options{Platform: rules.PlatformSlurm, NotCollected: res.NotCollected, Details: res.Details}
 	findings := rules.EvaluateWith(rs, res.Resources, opts)
 	skips := append(rules.Skips(rs, opts), rules.VersionNotes(rs, res.Resources, opts)...)
+	skips = append(skips, rules.SettingNotes(rs, res.Resources, opts)...)
 	rep := textReport{
 		Version: version, Source: source, Resources: len(res.Resources), Rules: len(rs),
 		Counts: map[string]int{}, Findings: findings, Platform: rules.PlatformSlurm, Skips: skips,
@@ -92,7 +93,7 @@ func scanSlurm(s slurmScan) int {
 	}
 	code := exitCode(worst, threshold, rules.Incomplete(skips), s.allowSkipped)
 	if code == 3 {
-		fmt.Fprintln(os.Stderr, "error: some rules could not run because their input was not readable, so a clean result proves nothing (use --allow-skipped to accept that)")
+		fmt.Fprintln(os.Stderr, "error: some rules could not run or could not judge a setting, so a clean result proves nothing (use --allow-skipped to accept that)")
 	}
 	return code
 }

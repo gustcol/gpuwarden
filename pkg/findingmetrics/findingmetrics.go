@@ -228,7 +228,7 @@ func Render(r Run) []byte {
 	if r.Complete {
 		complete = 1
 	}
-	family(&b, "gpuwarden_run_complete", "1 when the last run read all its input and evaluated every rule that applies, else 0.",
+	family(&b, "gpuwarden_run_complete", "1 when the last run read all its input, evaluated every rule that applies and judged every setting, else 0.",
 		r.Command, []series{{n: complete}})
 	family(&b, "gpuwarden_last_run_timestamp_seconds", "Unix time the last run wrote this file, whether or not it succeeded.",
 		r.Command, []series{{n: int(r.Time.Unix())}})

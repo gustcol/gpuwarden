@@ -90,6 +90,7 @@ type view struct {
 	Groups    []nsGroup
 	Skipped   []SkippedRule
 	Missing   int
+	Unjudged  int
 	Inputs    []SkippedInput // files that were not read
 	Catalogue []catRow
 	Exit      []exitRow
@@ -221,7 +222,7 @@ func buildView(r Report) view {
 	}
 	v.NSChart = layout(nsc)
 
-	// Not-collected first: those make the scan incomplete.
+	// Not-collected and unjudged first: those make the scan incomplete.
 	sk := append([]SkippedRule(nil), r.SkippedRules...)
 	// Notes (rules that ran but did not judge some namespaces) are shown
 	// with the skipped rules, under their own tag.
@@ -229,7 +230,8 @@ func buildView(r Report) view {
 		sk = append(sk, SkippedRule{RuleID: n.RuleID, Reason: n.Reason, Detail: n.Detail})
 	}
 	sort.SliceStable(sk, func(i, j int) bool {
-		a, b := sk[i].Reason == rules.SkipNotCollected, sk[j].Reason == rules.SkipNotCollected
+		a := sk[i].Reason == rules.SkipNotCollected || sk[i].Reason == rules.SkipSetting
+		b := sk[j].Reason == rules.SkipNotCollected || sk[j].Reason == rules.SkipSetting
 		if a != b {
 			return a
 		}
@@ -238,8 +240,11 @@ func buildView(r Report) view {
 	v.Skipped = sk
 	v.Inputs = r.SkippedInputs
 	for _, s := range sk {
-		if s.Reason == rules.SkipNotCollected {
+		switch s.Reason {
+		case rules.SkipNotCollected:
 			v.Missing++
+		case rules.SkipSetting:
+			v.Unjudged++
 		}
 	}
 
@@ -261,10 +266,10 @@ func buildView(r Report) view {
 	}
 
 	v.Exit = []exitRow{
-		{"0", "No finding at or above the --fail-on severity, and no rule was skipped for lack of input."},
+		{"0", "No finding at or above the --fail-on severity, and no rule was skipped for lack of input or left a setting unjudged."},
 		{"1", "At least one finding at or above the --fail-on severity."},
 		{"2", "Usage error, or the scan could not run."},
-		{"3", "No failing finding, but the scan is incomplete: some rules were skipped because their input could not be read, some manifest files were not read, or the input held no Kubernetes objects."},
+		{"3", "No failing finding, but the scan is incomplete: some rules were skipped because their input could not be read, some manifest files were not read, the input held no Kubernetes objects, or a rule could not judge a Slurm setting."},
 	}
 	return v
 }

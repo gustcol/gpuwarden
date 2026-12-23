@@ -32,7 +32,7 @@ rules:
     check: slurm-oversubscribe
     platforms: [slurm]
     controls: ["tenant-isolation/gpu"]
-    remediation: With select/cons_tres, jobs of different users share a node by default, even with OverSubscribe=NO (YES and FORCE only change how cores are shared, and GRES such as gpu are never oversubscribed). Set OverSubscribe=EXCLUSIVE or ExclusiveUser=YES on partitions with GPU nodes so each node runs the jobs of one user at a time. This follows the Slurm documentation; confirm it on the Soperator lab. The finding is high; it is reported as medium when ConstrainDevices=yes and task/cgroup are in place, because each job then only sees its own GPUs.
+    remediation: With select/cons_tres, jobs of different users share a node by default, even with OverSubscribe=NO (YES and FORCE only change how cores are shared, and GRES such as gpu are never oversubscribed). On partitions with GPU nodes set OverSubscribe=EXCLUSIVE or ExclusiveUser=YES (Exclusive=NODE or Exclusive=USER from 26.05) so each node runs the jobs of one user at a time. This follows the Slurm documentation; confirm it on the Soperator lab. The finding is high; it is reported as medium when ConstrainDevices=yes and task/cgroup are in place, because each job then only sees its own GPUs.
 
   - id: GPW-104
     title: Memory is not a consumable resource on GPU partitions
@@ -64,7 +64,7 @@ rules:
     check: slurm-job-container
     platforms: [slurm]
     controls: ["tenant-isolation/storage"]
-    remediation: Set JobContainerType=job_container/tmpfs (or the equivalent plugin of your Slurm version) and configure it in job_container.conf, so each job gets a private /tmp and /dev/shm. It needs PrologFlags=Contain.
+    remediation: Set NamespaceType=namespace/tmpfs (JobContainerType=job_container/tmpfs before 25.11) and configure it in job_container.conf, so each job gets a private /tmp and /dev/shm. It needs PrologFlags=Contain.
 
   - id: GPW-108
     title: PrologFlags does not include Contain
@@ -104,7 +104,7 @@ rules:
     check: slurm-partition-access
     platforms: [slurm]
     controls: ["tenant-isolation/access"]
-    remediation: Limit who can submit with AllowAccounts or AllowGroups on the partition (or with a partition QOS), or make the partition exclusive per user with OverSubscribe=EXCLUSIVE or ExclusiveUser=YES.
+    remediation: Limit who can submit with AllowAccounts or AllowGroups on the partition (or with a partition QOS), or make the partition exclusive per user with OverSubscribe=EXCLUSIVE or ExclusiveUser=YES (Exclusive=NODE or Exclusive=USER from 26.05).
 
   - id: GPW-113
     title: Slurm version has known security flaws

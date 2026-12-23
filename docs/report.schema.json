@@ -60,7 +60,7 @@
     },
     "skippedRules": {
       "type": "array",
-      "description": "Rules that did not run, sorted by rule id. Always an array. A scan with any reason 'not-collected' is incomplete. A rule that ran but did not judge some namespaces is in notes, not here.",
+      "description": "Rules that did not run, sorted by rule id. Always an array. A scan with any reason 'not-collected' here, or 'setting-unknown' in notes, is incomplete. A rule that ran but did not judge some namespaces is in notes, not here.",
       "items": {
         "type": "object",
         "required": ["ruleId", "reason", "detail"],
@@ -76,13 +76,13 @@
     },
     "notes": {
       "type": "array",
-      "description": "Optional, sorted by rule id. Rules that ran but did not judge some namespaces, versions or settings, for example namespaces guarded by Cilium policies, which GPUWarden does not evaluate. These are not skips and do not make the scan incomplete.",
+      "description": "Optional, sorted by rule id. Rules that ran but did not judge some namespaces, versions or settings, for example namespaces guarded by Cilium policies, which GPUWarden does not evaluate. These are not skips. Only setting-unknown makes the scan incomplete.",
       "items": {
         "type": "object",
         "required": ["ruleId", "reason", "namespaces", "detail"],
         "properties": {
           "ruleId": { "type": "string" },
-          "reason": { "enum": ["cilium-not-evaluated", "version-unknown", "setting-unknown"], "description": "cilium-not-evaluated: a Cilium policy guards these namespaces and was not evaluated. version-unknown: the version of a component could not be read or judged (namespaces is empty, detail says which). setting-unknown: the collected configuration lacks a value the rule needs (namespaces is empty, detail names it). New reasons may be added." },
+          "reason": { "enum": ["cilium-not-evaluated", "version-unknown", "setting-unknown", "release-unchecked"], "description": "cilium-not-evaluated: a Cilium policy guards these namespaces and was not evaluated. version-unknown: the version of a component could not be read or judged (namespaces is empty, detail says which). setting-unknown: the collected configuration lacks a value the rule needs (namespaces is empty, detail names it); the scan is incomplete. release-unchecked: the Slurm release is not one the rules were checked against (namespaces is empty, detail names it); informational. New reasons may be added." },
           "namespaces": { "type": "array", "items": { "type": "string" }, "description": "Sorted namespaces the rule did not judge." },
           "detail": { "type": "string" }
         }

@@ -1,0 +1,73 @@
+Synthetic fixture for Slurm 26.11.1, written from the source of that release. Not captured from a live cluster.
+Configuration data as of 2026-01-15T10:22:41
+AccountingStorageBackupHost = (null)
+AccountingStorageEnforce = none
+AccountingStorageHost   = slurmdb01
+AccountingStoragePort   = 6819
+AccountingStorageType   = accounting_storage/slurmdbd
+AccountingStorageTRES   = cpu,mem,energy,node,billing,fs/disk,vmem,pages,gres/gpu
+AllowSpecResourcesUsage = No
+AuthType                = auth/munge
+BatchStartTimeout       = 10 sec
+ClusterName             = gpucluster
+CommunicationParameters = (null)
+CpuFreqDef              = Unknown
+DefMemPerNode           = UNLIMITED
+EpilogMsgTime           = 2000 usec
+EpilogSlurmctld         = (null)
+FirstJobId              = 1
+GresTypes               = gpu
+InactiveLimit           = 0 sec
+JobAcctGatherType       = jobacct_gather/cgroup
+JobCompType             = jobcomp/none
+KillWait                = 30 sec
+MaxJobCount             = 10000
+MetricsAuthUsers        = (null)
+MetricsParameters       = (null)
+MetricsType             = metrics/openmetrics
+MpiDefault              = none
+NamespaceType           = (null)
+NodeFeaturesPlugins     = (null)
+PluginDir               = /usr/lib64/slurm
+PrologFlags             = (null)
+PrivateData             = none
+PropagateResourceLimits = ALL
+ProctrackType           = proctrack/linuxproc
+ResumeTimeout           = 60 sec
+SchedulerParameters     = bf_continue,bf_interval=60,bf_max_job_test=1000,max_rpc_cnt=150
+SchedulerType           = sched/backfill
+SelectType              = select/cons_tres
+SelectTypeParameters    = CR_CORE
+SLURM_CONF              = /etc/slurm/slurm.conf
+SlurmUser               = slurm(995)
+SlurmctldHost[0]        = slurmctl01
+SlurmctldPort           = 6817
+SlurmdUser              = root(0)
+SlurmdSpoolDir          = /var/spool/slurmd
+SLURM_VERSION           = 26.11.1
+StateSaveLocation       = /var/spool/slurmctld
+SwitchType              = (null)
+TaskEpilog              = (null)
+TaskPlugin              = task/affinity
+TaskPluginParam         = (null type)
+TmpFS                   = /tmp
+TreeWidth               = 16
+
+Cgroup Support Configuration:
+AllowedDevicesFile      = /etc/slurm/cgroup_allowed_devices_file.conf
+AllowedKmemSpace        = (null)
+AllowedRAMSpace         = 100.0%
+AllowedSwapSpace        = 0.0%
+CgroupMountpoint        = /sys/fs/cgroup
+CgroupPlugin            = autodetect
+ConstrainCores          = no
+ConstrainDevices        = no
+ConstrainDeviceMemory   = no
+ConstrainKmemSpace      = no
+ConstrainRAMSpace       = no
+ConstrainSwapSpace      = no
+IgnoreSystemd           = no
+MaxRAMPercent           = 100.0%
+MinRAMSpace             = 30MB
+
+Slurmctld(primary) at slurmctl01 is UP

@@ -12,8 +12,8 @@ import (
 )
 
 // SkipSetting marks a rule that ran but could not judge because the collected
-// configuration does not hold a value it needs. The entries are Partial: the
-// scan is not incomplete for them.
+// configuration does not hold a value it needs. The entries are Partial, and
+// they make the scan incomplete.
 const SkipSetting = "setting-unknown"
 
 // metricsVerdict is what GPW-114 concludes from `scontrol show config`.

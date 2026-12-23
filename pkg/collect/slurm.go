@@ -4,6 +4,7 @@
 package collect
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -23,8 +24,8 @@ import (
 // could not be read.
 const (
 	SlurmFileConfig    = "scontrol-show-config.txt"    // scontrol show config
-	SlurmFilePartition = "scontrol-show-partition.txt" // scontrol show partition -o
-	SlurmFileNode      = "scontrol-show-node.txt"      // scontrol show node -o
+	SlurmFilePartition = "scontrol-show-partition.txt" // scontrol show partition -a -o
+	SlurmFileNode      = "scontrol-show-node.txt"      // scontrol show node -a -o
 	SlurmFileCgroup    = "cgroup.conf"
 	SlurmFileGres      = "gres.conf"
 )
@@ -124,8 +125,10 @@ func Slurm(o SlurmOptions) (*Result, error) {
 		args []string
 	}{
 		{"config", []string{"show", "config"}},
-		{"partition", []string{"show", "partition", "-o"}},
-		{"node", []string{"show", "node", "-o"}},
+		// -a: without it, hidden partitions and those closed to the caller's
+		// groups are left out for anyone who is not a Slurm operator.
+		{"partition", []string{"show", "partition", "-a", "-o"}},
+		{"node", []string{"show", "node", "-a", "-o"}},
 	}
 	failed := 0
 	for _, c := range cmds {
@@ -195,6 +198,12 @@ func quoteFirst(data []byte) string {
 // not collected: an empty file or an error message must never read as "the
 // cluster has no partitions or nodes".
 func buildSlurm(in map[string][]byte, problems map[string]string) *Result {
+	// Some editors and shells put a byte order mark at the start of a file.
+	text := make(map[string][]byte, len(in))
+	for key, data := range in {
+		text[key] = bytes.TrimPrefix(data, []byte("\ufeff"))
+	}
+	in = text
 	res := &Result{NotCollected: map[string]bool{}, Details: map[string]string{}}
 	missing := func(kind, key, why string) {
 		res.NotCollected[kind] = true
@@ -226,11 +235,19 @@ func buildSlurm(in map[string][]byte, problems map[string]string) *Result {
 			return
 		}
 		n := 0
+		var headerless []model.Resource
 		for _, rec := range ParseSlurmRecords(string(data)) {
 			if name := rec[nameKey]; name != "" {
 				res.Resources = append(res.Resources, model.NewSlurm(kind, name, asAny(rec)))
 				n++
+			} else if _, ok := rec["nodes"]; ok && kind == model.KindSlurmPartition {
+				// Kept without a name, so the rules can say they could not
+				// judge it.
+				headerless = append(headerless, model.NewSlurm(kind, HeaderlessPartition, asAny(rec)))
 			}
+		}
+		if n > 0 {
+			res.Resources = append(res.Resources, headerless...)
 		}
 		if n == 0 {
 			missing(kind, key, "no records in the output; "+quoteFirst(data))
@@ -320,22 +337,36 @@ func parseSlurmConfig(data []byte) *slurmConfig {
 
 var pairKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// HeaderlessPartition is the name given to a partition line that lost its
+// PartitionName= header. It has no partitionname key.
+const HeaderlessPartition = "(no PartitionName)"
+
 // ParseSlurmPairs reads one line of space separated Key=Value pairs, the
 // format of `scontrol show ... -o` and of gres.conf. A word that is not a
 // Key=Value pair belongs to the value before it, because some values hold
 // spaces (OS=Linux 5.14.0 #1 SMP). Keys are lowercased.
 //
 // Free text must not be able to rewrite real fields. The first occurrence of a
-// key wins, and Reason= (the last field of a node record) swallows the rest of
-// the line, so text in it such as "Gres=(null)" is never read as a key. If a
+// key wins, and Reason=, Comment=, Extra= and KV= (all printed after the fields
+// the rules read) swallow the rest of the line, so text in them such as
+// "Gres=(null)" is never read as a key. If a
 // key still repeats, a Gres value that lists a GPU is kept: the more severe
 // reading.
 func ParseSlurmPairs(line string) map[string]string {
 	out := map[string]string{}
 	last := ""
-	free := false // inside Reason=, everything is text
+	free := false // inside a free text field, everything is text
+	// The value of last is built here: adding to the map entry word by word
+	// takes quadratic time on a long reason.
+	var value strings.Builder
+	flush := func() {
+		if last != "" {
+			out[last] = value.String()
+		}
+	}
 	for _, tok := range strings.Fields(line) {
-		if k, v, ok := strings.Cut(tok, "="); ok && pairKey.MatchString(k) && !free {
+		if k, v, ok := strings.Cut(tok, "="); ok && !free && pairKey.MatchString(k) {
+			flush()
 			k = strings.ToLower(k)
 			if old, seen := out[k]; seen {
 				if k == "gres" && !strings.Contains(old, "gpu") && strings.Contains(v, "gpu") {
@@ -346,25 +377,56 @@ func ParseSlurmPairs(line string) map[string]string {
 			}
 			last = k
 			out[k] = v
-			free = k == "reason"
+			value.Reset()
+			value.WriteString(v)
+			free = k == "reason" || k == "comment" || k == "extra" || k == "kv"
 			continue
 		}
 		if last != "" {
-			out[last] += " " + tok
+			value.WriteByte(' ')
+			value.WriteString(tok)
 		}
 	}
+	flush()
 	return out
 }
 
-// ParseSlurmRecords reads `scontrol show partition|node -o` output: one
-// record per non-empty line.
+// ParseSlurmRecords reads `scontrol show partition|node` output, saved with or
+// without -o. A record starts with a line that begins with PartitionName= or
+// NodeName=, however far it is indented, and every other line belongs to the
+// record above it, after all its real fields. Text a user wrote can then add a
+// record, but never hide one.
+//
+// A line with Nodes= that no header can own, before the first one or after a
+// partition that already has its Nodes, is a partition that lost its header.
+// It is returned without a name.
 func ParseSlurmRecords(text string) []map[string]string {
 	var out []map[string]string
-	for _, line := range strings.Split(text, "\n") {
-		if rec := ParseSlurmPairs(line); len(rec) > 0 {
+	var record []string
+	open := false                       // inside a record
+	partition, hasNodes := false, false // about that record
+	flush := func() {
+		if rec := ParseSlurmPairs(strings.Join(record, " ")); len(rec) > 0 {
 			out = append(out, rec)
 		}
+		record = record[:0]
 	}
+	for _, line := range strings.Split(text, "\n") {
+		key, _, _ := strings.Cut(strings.TrimLeft(line, " \t"), "=")
+		isPartition := strings.EqualFold(key, "PartitionName")
+		header := isPartition || strings.EqualFold(key, "NodeName")
+		_, nodes := ParseSlurmPairs(line)["nodes"]
+		if header || (nodes && (!open || (partition && hasNodes))) {
+			flush()
+			open, partition, hasNodes = true, isPartition || !header, false
+		}
+		hasNodes = hasNodes || nodes
+		record = append(record, line)
+		if !open {
+			flush() // nothing to belong to
+		}
+	}
+	flush()
 	return out
 }
 

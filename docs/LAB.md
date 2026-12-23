@@ -343,8 +343,8 @@ node with several GPUs is enough for a first check), `slurmdbd` for accounting
 enforcement, cgroup v2 on the nodes, and two Unix users that act as tenants.
 When it exists:
 
-1. Run `scontrol show config`, `scontrol show partition -o` and
-   `scontrol show node -o` on the controller, save them with the file names in
+1. Run `scontrol show config`, `scontrol show partition -a -o` and
+   `scontrol show node -a -o` on the controller, save them with the file names in
    the README, and copy `cgroup.conf` and `gres.conf` next to them. Keep the
    real output out of git if it holds real host names.
 2. Run `gpuwarden scan --slurm` on the controller as a normal user. Compare it

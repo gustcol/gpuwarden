@@ -71,7 +71,7 @@ thead{display:table-header-group}
 <dt>Exit codes</dt><dd>
 <table aria-label="Exit code meaning" style="width:auto">
 <thead><tr><th scope="col">Code</th><th scope="col">Meaning</th></tr></thead>
-<tbody><tr><th scope="row">0</th><td>No finding at or above the --fail-on severity, and no rule was skipped for lack of input.</td></tr><tr><th scope="row">1</th><td>At least one finding at or above the --fail-on severity.</td></tr><tr><th scope="row">2</th><td>Usage error, or the scan could not run.</td></tr><tr><th scope="row">3</th><td>No failing finding, but the scan is incomplete: some rules were skipped because their input could not be read, some manifest files were not read, or the input held no Kubernetes objects.</td></tr></tbody>
+<tbody><tr><th scope="row">0</th><td>No finding at or above the --fail-on severity, and no rule was skipped for lack of input or left a setting unjudged.</td></tr><tr><th scope="row">1</th><td>At least one finding at or above the --fail-on severity.</td></tr><tr><th scope="row">2</th><td>Usage error, or the scan could not run.</td></tr><tr><th scope="row">3</th><td>No failing finding, but the scan is incomplete: some rules were skipped because their input could not be read, some manifest files were not read, the input held no Kubernetes objects, or a rule could not judge a Slurm setting.</td></tr></tbody>
 </table>
 </dd>
 </dl>

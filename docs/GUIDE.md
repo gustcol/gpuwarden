@@ -60,7 +60,7 @@ usage goes to stderr and the exit code is 2.
 Scan exit codes: 0 clean, 1 a finding is `high` or worse (change with `--fail-on`),
 2 the scan could not run (or, with `--dir`, every manifest file failed), 3 the
 scan is incomplete: some rules did not run because their input could not be
-read, or `--dir` skipped files it could not read (a dangling symlink, a symlink
+read, a Slurm rule could not judge a setting it needs, or `--dir` skipped files it could not read (a dangling symlink, a symlink
 that leaves the scanned directory, a malformed file, an object that is not a readable Kubernetes resource such as a `kind` that is not a string or a container list that is not a list, each reported on stderr and
 under `skippedInputs` in the JSON), or the input held no Kubernetes objects at
 all. `--allow-skipped` accepts skipped rules and skipped files, but an empty input
@@ -453,8 +453,8 @@ bin/gpuwarden scan --slurm                                  # live, run on a hos
 bin/gpuwarden scan --slurm-dir test/fixtures/slurm/bad      # saved output, offline
 ```
 
-`--slurm` runs `scontrol show config`, `scontrol show partition -o` and
-`scontrol show node -o` (each with a 30 second timeout), then reads
+`--slurm` runs `scontrol show config`, `scontrol show partition -a -o` and
+`scontrol show node -a -o` (each with a 30 second timeout), then reads
 `cgroup.conf` and `gres.conf` from the directory of the `SLURM_CONF` path the
 config reports (`/etc/slurm` if it prints none), only if they are readable. It
 never writes and never submits a job. If the files cannot be read, the cgroup
@@ -465,10 +465,15 @@ section of `scontrol show config` stands in for `cgroup.conf`.
 | File | Content |
 | --- | --- |
 | `scontrol-show-config.txt` | `scontrol show config` |
-| `scontrol-show-partition.txt` | `scontrol show partition -o` |
-| `scontrol-show-node.txt` | `scontrol show node -o` |
+| `scontrol-show-partition.txt` | `scontrol show partition -a -o` |
+| `scontrol-show-node.txt` | `scontrol show node -a -o` |
 | `cgroup.conf` | the file (optional if the config shows the cgroup section) |
 | `gres.conf` | the file (optional, an extra hint about which nodes have GPUs) |
+
+Save with `-a`. Without it, `scontrol` leaves out hidden partitions, and those
+closed to your groups, unless you are a Slurm operator or administrator, and a
+partition that is not in the file cannot be checked. Files saved without `-o`,
+with a record over several lines, are read too.
 
 A source that is missing or fails skips only the rules that need it. The scan
 then exits 3 unless you pass `--allow-skipped`, as on Kubernetes. Exit codes,
@@ -482,11 +487,11 @@ The Slurm rules live in `pkg/rules/slurm.yaml` and are numbered from GPW-100:
 | GPW-100 | critical | `ConstrainDevices` is not yes in cgroup.conf and GPUs exist |
 | GPW-101 | medium | `ProctrackType` is not `proctrack/cgroup` |
 | GPW-102 | high | `TaskPlugin` has no `task/cgroup` |
-| GPW-103 | high, medium when `ConstrainDevices=yes` and `task/cgroup` are in place | a partition with GPU nodes has neither `OverSubscribe=EXCLUSIVE` nor `ExclusiveUser=YES`, so users share nodes. With devices still fenced per job each job sees only its own GPUs, which is why it drops to medium. GPW-112 is about who may submit, GPW-103 about sharing the node |
+| GPW-103 | high, medium when `ConstrainDevices=yes` and `task/cgroup` are in place | a partition with GPU nodes has neither `OverSubscribe=EXCLUSIVE` nor `ExclusiveUser=YES` (from 26.05: `Exclusive` is `NO`), so users share nodes. With devices still fenced per job each job sees only its own GPUs, which is why it drops to medium. GPW-112 is about who may submit, GPW-103 about sharing the node |
 | GPW-104 | medium | no `CR_*_MEMORY` in `SelectTypeParameters` with GPU partitions |
-| GPW-105 | low | no `Epilog` with GPU partitions |
+| GPW-105 | low | no `Epilog` (or `Epilog[0]`, `Epilog[1]`, ...) with GPU partitions |
 | GPW-106 | medium | `AccountingStorageEnforce` has neither `limits` nor `all` |
-| GPW-107 | medium | `JobContainerType` has no isolating plugin such as `job_container/tmpfs` (shared /tmp) |
+| GPW-107 | medium | `NamespaceType` (`JobContainerType` before 25.11) has no isolating plugin such as `namespace/tmpfs`, `namespace/linux` or `job_container/tmpfs` (shared /tmp) |
 | GPW-108 | medium | `PrologFlags` has no `Contain` (ssh sessions escape the job cgroup) |
 | GPW-109 | medium | `PrivateData` lacks `jobs`, `usage` or `users` |
 | GPW-110 | high | GPU nodes expose `shard` or `mps` GRES (a GPU shared between jobs) |
@@ -500,6 +505,62 @@ different users share a node by default, even with `OverSubscribe=NO`.
 `YES` and `FORCE` are about cores, and GRES such as GPUs are not
 oversubscribed. This is still to be confirmed on the Soperator lab.
 
+The keys and values the rules read were checked in the
+[SchedMD/slurm](https://github.com/SchedMD/slurm) source at the release tags
+24.05.0 and 24.05.8, 24.11.0 and 24.11.7, 25.05.0 and 25.05.9, 25.11.0 and
+25.11.9, 26.05.0 and 26.05.6, and 26.11.0 and 26.11.1. The differences that
+matter:
+
+| Output | Releases | Form |
+| --- | --- | --- |
+| `Epilog`, `Prolog` | 23.11 and older | one line, `Epilog = (null)` when unset |
+| | 24.05 and newer | `Epilog[0]`, `Epilog[1]`, ..., no line when unset |
+| job isolation plugin | up to 25.05 | `JobContainerType` |
+| | 25.11 and newer | `NamespaceType`, plugins `namespace/tmpfs` and `namespace/linux`; the old names still load and are printed as written |
+| partition exclusivity | up to 25.11 | `ExclusiveUser=YES` or `NO`, `OverSubscribe=EXCLUSIVE` |
+| | 24.05 and 24.11 | `ExclusiveTopo=YES` counts as exclusive with `TopologyPlugin=topology/block` only; no other topology plugin acts on it |
+| | 25.05 to 25.11 | `ExclusiveTopo=YES` is not judged: a `topology.yaml` replaces `TopologyPlugin`, which is still printed |
+| | 26.05 and newer | `Exclusive=NO`, `NODE`, `USER` or `TOPO`; `OverSubscribe` no longer says `EXCLUSIVE` |
+| `SelectTypeParameters` | all checked | no line when unset |
+| cgroup settings in `scontrol show config` | all checked | `yes` or `no`, always printed; `ConstrainDeviceMemory` is new in 26.11 and no rule reads it |
+
+The other values the rules read (`ProctrackType`, `TaskPlugin`, `PrologFlags`,
+`PrivateData`, `AccountingStorageEnforce`, `SLURM_CONF`, `SLURM_VERSION`, the
+node `Gres` and the partition `Nodes`, `AllowAccounts` and `AllowGroups`) have
+the same names and format across those tags.
+
+A setting that cannot be judged is neither a finding nor a clean result. That
+happens when:
+
+- a line a release always prints is missing from the config, or a node record
+  has no `Gres` or a partition record no `Nodes` (both are `(null)` when empty);
+- a partition says nothing known about exclusivity, `Exclusive` and an older
+  key disagree (`Exclusive=TOPO` with `OverSubscribe=YES` or `FORCE` too), or
+  `ExclusiveTopo=YES` comes with a topology that is not known (release 25.05 or
+  newer or unreadable, no or an unknown `TopologyPlugin`, or a partition with
+  its own `Topology`);
+- the partition output has a `Nodes=` line without a `PartitionName=` header;
+- the isolation plugin is not one the rules know (`tmpfs`, `linux`, `none`,
+  `cncu`);
+- the meaning of a line left out when unset depends on the release, and the
+  release is unreadable, newer than 26.11 or, for `Epilog`, older than 24.05;
+- a setting left out of `cgroup.conf` is on a release newer than 26.11. On an
+  unreadable release the default, `no` on every checked release, still applies.
+
+These cases are printed
+under "Settings not judged" and appear in `notes` with reason
+`setting-unknown`. They make the scan incomplete: it exits 3 unless you pass
+`--allow-skipped` (a finding at or above `--fail-on` still exits 1).
+
+On a release outside 24.05 to 26.11, or an unreadable one, every rule that
+reads a setting is also listed under "Slurm release not checked", with reason
+`release-unchecked`. That is information only and does not change the exit
+code. Values printed in a known form are still judged.
+
+The `test/fixtures/slurm/current-good` and `current-bad` directories are
+synthetic, written from the 26.11.1 source. None of this has been run against a
+live cluster of any of these releases.
+
 `bin/gpuwarden rules` lists them with the Kubernetes rules. A Slurm scan only
 runs the Slurm rules, and Kubernetes scans do not run them.
 
@@ -511,7 +572,7 @@ makes the partition count as a GPU partition whenever the cluster has any GPU
 node. The rule still produces a finding, and GPW-103 says the Nodes value could
 not be fully read. It never reads "unknown" as "no GPU". Unset or `(null)`
 values and unrecognized yes/no values count as not set, so the rules that
-check them fire.
+check them fire. A line that is missing altogether is different, see above.
 
 A partition or node source that is present but holds no records (an empty
 file, or an error message such as `slurm_load_node error: ...`) counts as not
@@ -521,7 +582,8 @@ file or command output over its limit (64 MiB for `scontrol` output, 4 MiB for
 
 What it does not do: it reads configuration only. It does not look at job
 scripts, what an Epilog does (GPW-105 only checks that one is set), PAM setup
-such as `pam_slurm_adopt`, containers or enroot settings, GPU driver state, or
+such as `pam_slurm_adopt`, containers or enroot settings, which directories
+`namespace.yaml` or `job_container.conf` make private, GPU driver state, or
 whether `ConstrainDevices` really holds on a node. Settings a node overrides
 locally (a node specific `cgroup.conf`) are not seen. It has not been run on
 a real Slurm cluster, and the lab has none running yet (see [docs/LAB.md](LAB.md)).
@@ -563,8 +625,9 @@ so `MetricsAuthUsers` or `PrivateData` closes the endpoints to everyone. With
 An empty `MetricsAuthUsers=""` counts as set.
 
 "Not judged" is printed under "Settings not judged" and appears in `notes` with
-reason `setting-unknown`. "Not applicable" appears in `skippedRules` with
-reason `platform`. Neither makes the scan incomplete.
+reason `setting-unknown`, and makes the scan incomplete (exit 3 unless
+`--allow-skipped`). "Not applicable" appears in `skippedRules` with reason
+`platform` and does not.
 
 The sources are the [metrics guide](https://slurm.schedmd.com/metrics.html),
 [slurm.conf](https://slurm.schedmd.com/slurm.conf.html) and the slurmctld

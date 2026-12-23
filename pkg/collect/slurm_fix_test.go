@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
 	"github.com/gustcol/gpuwarden/pkg/rules"
@@ -16,7 +17,7 @@ import (
 
 const (
 	fixCfg  = "ProctrackType = proctrack/cgroup\nTaskPlugin = task/cgroup\nEpilog = (null)\nSLURM_CONF = /etc/slurm/slurm.conf\n"
-	fixPart = "PartitionName=gpu Nodes=gpu[01-02] OverSubscribe=YES:4\n"
+	fixPart = "PartitionName=gpu Nodes=gpu[01-02] ExclusiveUser=NO OverSubscribe=YES:4\n"
 	fixNode = "NodeName=gpu01 Gres=gpu:4 State=IDLE\n"
 )
 
@@ -107,7 +108,7 @@ func TestSlurmEmptyFilesInDirAreNotCollected(t *testing.T) {
 
 func TestSlurmLiveEmptyNodeOutputIsNotCollected(t *testing.T) {
 	f := liveFixture(t)
-	f.out["show node -o"] = "slurm_load_node error: Unable to contact slurm controller\n"
+	f.out["show node -a -o"] = "slurm_load_node error: Unable to contact slurm controller\n"
 	res, err := Slurm(SlurmOptions{Run: f.run, Warn: io.Discard,
 		ReadFile: func(string) ([]byte, error) { return nil, os.ErrPermission }})
 	if err != nil {
@@ -174,9 +175,16 @@ func TestParseSlurmPairsFreeTextCannotOverwriteKeys(t *testing.T) {
 	if got["gres"] != "gpu:2" {
 		t.Errorf("repeated Gres should keep the GPU: %q", got["gres"])
 	}
-	got = ParseSlurmPairs("NodeName=n Comment=none Gres=gpu:2 Reason=a b")
+	got = ParseSlurmPairs("NodeName=n Gres=gpu:2 Comment=none")
 	if got["nodename"] != "n" || got["comment"] != "none" || got["gres"] != "gpu:2" {
 		t.Errorf("plain record: %v", got)
+	}
+	// The other free text fields take the rest of the line too.
+	for _, free := range []string{"Comment", "Extra", "KV"} {
+		got = ParseSlurmPairs("PartitionName=p " + free + "=x ExclusiveUser=YES")
+		if got["exclusiveuser"] != "" {
+			t.Errorf("text after %s= leaked into keys: %v", free, got)
+		}
 	}
 }
 
@@ -232,7 +240,7 @@ func TestSlurmOversizedSourcesAreNotCollected(t *testing.T) {
 
 func TestSlurmLiveOversizedOutputIsNotCollected(t *testing.T) {
 	f := liveFixture(t)
-	f.out["show node -o"] = fixNode + strings.Repeat("#", slurmMaxOutput)
+	f.out["show node -a -o"] = fixNode + strings.Repeat("#", slurmMaxOutput)
 	res, err := Slurm(SlurmOptions{Run: f.run, Warn: io.Discard,
 		ReadFile: func(string) ([]byte, error) { return nil, os.ErrPermission }})
 	if err != nil {
@@ -245,5 +253,18 @@ func TestSlurmLiveOversizedOutputIsNotCollected(t *testing.T) {
 		if r.Kind() == model.KindSlurmNode {
 			t.Errorf("a node from an oversized output was parsed")
 		}
+	}
+}
+
+// A long free text field must not take quadratic time.
+func TestParseSlurmPairsLongTextIsFast(t *testing.T) {
+	line := "NodeName=n Gres=gpu:1 Reason=x" + strings.Repeat(" y", 400_000)
+	start := time.Now()
+	got := ParseSlurmPairs(line)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("parsing took %v", d)
+	}
+	if len(got["reason"]) != 1+2*400_000 {
+		t.Errorf("reason is %d bytes", len(got["reason"]))
 	}
 }

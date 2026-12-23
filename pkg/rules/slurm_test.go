@@ -145,7 +145,7 @@ func TestSlurmRuleVariants(t *testing.T) {
 		{"shard in gres.conf", replaceIn("gres.conf", "NodeName=gpu[01-04]", "NodeName=gpu[01-04]\nName=shard Count=32 NodeName=gpu[01-02]"), "GPW-110"},
 		{"constrain cores no", replaceIn("cgroup.conf", "ConstrainCores=yes", "ConstrainCores=no"), "GPW-111"},
 		{"constrain ram no", replaceIn("cgroup.conf", "ConstrainRAMSpace=yes", "ConstrainRAMSpace=no"), "GPW-111"},
-		{"job container newer plugin", replaceIn("scontrol-show-config.txt", "job_container/tmpfs", "job_container/private"), ""},
+		{"job container newer plugin", replaceIn("scontrol-show-config.txt", "job_container/tmpfs", "job_container/private"), ""}, // not judged, see TestSlurmExclusivityForms
 		{"job container cncu does not isolate", replaceIn("scontrol-show-config.txt", "job_container/tmpfs", "job_container/cncu"), "GPW-107"},
 		{"memory not consumable", replaceIn("scontrol-show-config.txt", "CR_CORE_MEMORY", "CR_CORE"), "GPW-104"},
 		{"socket memory is fine", replaceIn("scontrol-show-config.txt", "CR_CORE_MEMORY", "CR_Socket_Memory"), ""},
