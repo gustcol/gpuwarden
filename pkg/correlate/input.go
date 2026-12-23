@@ -278,7 +278,7 @@ func (d *Dataset) addHint(src int, hint dupHint) {
 		if d.hidden == nil {
 			d.hidden = map[int]string{}
 		}
-		d.hidden[src] = fmt.Sprintf("%d requeued job(s) in %s have one row only (job %s first) and nothing shows that sacct was run with -D, so earlier runs may be missing",
+		d.hidden[src] = fmt.Sprintf("%d requeued job(s) in %s have one run only (job %s first) and nothing shows that sacct was run with -D, so earlier runs may be missing",
 			len(hint.single), d.Sources[src], hint.single[0])
 	}
 }
@@ -737,14 +737,14 @@ func ReadSacct(r io.Reader, src int, loc *time.Location) ([]Job, error) {
 // dupHint is what a sacct file says about -D, which lists every record of a
 // job ID.
 type dupHint struct {
-	single []string // requeued jobs with one row only
+	single []string // requeued jobs with one run only
 	proof  bool     // a job with two runs
 }
 
 // readSacct reads sacct output with a header line. Columns are found by
 // name, in any order and any case. JobID, State, Start, End and NodeList are
-// required; JobName, User, Account, Partition, AllocTRES and Restarts are used
-// when present.
+// required; JobName, User, Account, Partition, AllocTRES, Restarts and Cluster
+// are used when present.
 //
 // Job steps (a JobID with a dot, such as 12.batch) are skipped, so output
 // without -X also works. Jobs that never started (Start is Unknown or None,
@@ -763,9 +763,10 @@ type dupHint struct {
 // has to treat the result as incomplete then. A missing header, a line that
 // is too long and too many node entries fail the file.
 func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []int, named bool, hint dupHint, err error) {
-	rows := map[string]int{}
-	var again []string // ids of rows that say the job was requeued
-	starts := map[[3]string]string{}
+	// A job is told apart by its number, user, account and cluster.
+	type jobKey struct{ id, user, account, cluster string }
+	var again []jobKey // rows that say the job was requeued
+	first, twice := map[jobKey]time.Time{}, map[jobKey]bool{}
 	if loc == nil {
 		loc = time.UTC
 	}
@@ -839,27 +840,25 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 		if isStep {
 			continue // a step: the allocation line carries what is needed
 		}
-		rows[id]++
-		state, _, _ := strings.Cut(get("state"), " ") // "CANCELLED by 1000"
-		if n, _ := strconv.Atoi(get("restarts")); n > 0 || strings.EqualFold(state, "REQUEUED") {
-			again = append(again, id)
-		}
-		// Without -D one JobID has one row, apart from the earlier sizes of
-		// a resized job. Two runs of one job show that -D was used. The user
-		// and account are compared too: clusters number jobs on their own.
-		if !strings.EqualFold(state, "RESIZING") {
-			k := [3]string{id, get("user"), get("account")}
-			if other, ok := starts[k]; !ok {
-				starts[k] = get("start")
-			} else if other != get("start") {
-				hint.proof = true
-			}
-		}
 		start, started, err1 := parseSacctTime(get("start"), loc)
 		end, _, err2 := parseSacctTime(get("end"), loc)
 		if err1 != nil || err2 != nil {
 			skipped = append(skipped, n)
 			continue
+		}
+		state, _, _ := strings.Cut(get("state"), " ") // "CANCELLED by 1000"
+		k := jobKey{id, get("user"), get("account"), get("cluster")}
+		if r, _ := strconv.Atoi(get("restarts")); r > 0 || strings.EqualFold(state, "REQUEUED") {
+			again = append(again, k)
+		}
+		// Without -D one job has one row, apart from the earlier sizes of a
+		// resized job. Two runs of one job show that -D was used.
+		if !strings.EqualFold(state, "RESIZING") && k.user != "" && k.account != "" {
+			if s, ok := first[k]; !ok {
+				first[k] = start
+			} else if !s.Equal(start) {
+				twice[k], hint.proof = true, true
+			}
 		}
 		nodelist := get("nodelist")
 		if !started || nodelist == "" || strings.EqualFold(nodelist, "None assigned") {
@@ -895,9 +894,10 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 	if col == nil {
 		return nil, nil, false, dupHint{}, errors.New("no header line")
 	}
-	for _, id := range again {
-		if rows[id] == 1 {
-			hint.single = append(hint.single, id)
+	for _, k := range again {
+		if !twice[k] {
+			hint.single = append(hint.single, k.id)
+			twice[k] = true // counted once
 		}
 	}
 	return out, skipped, named, hint, nil

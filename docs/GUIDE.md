@@ -464,14 +464,15 @@ gpuwarden correlate --sacct sacct.txt \
   was saved at or after `-E`.
 - `-D` (`--duplicates`) matters. Without it `sacct` shows only the latest
   record of a job ID, so a user can hide what a job did by requeueing it.
-  Without `-D` a job ID has two rows only while a job is resized ([the same
-  query](https://github.com/SchedMD/slurm/blob/master/src/plugins/accounting_storage/mysql/as_mysql_jobacct_process.c)
+  Without `-D` a job has two rows only while it is resized ([the query in
+  slurmdbd](https://github.com/SchedMD/slurm/blob/master/src/plugins/accounting_storage/mysql/as_mysql_jobacct_process.c)
   skips every other repeat), so a file in which some job has two runs shows
-  that `-D` was used. When a requeued job has one row only and nothing shows
-  `-D`, a warning is printed, no job is named from `sacct` alone and no tenant
-  is judged to be within its share from `sacct`. A requeue is seen by the
-  state `REQUEUED`, or by the `Restarts` column, which you can add to `-o` on
-  Slurm 25.05 or later.
+  that `-D` was used, for that file only. A job is told apart by job ID, user,
+  account and cluster; with `-L` or `-M` add `Cluster` to `-o`. When a
+  requeued job has one run and nothing in its file shows `-D`, a warning is
+  printed, no job is named from `sacct` alone and no tenant is judged to be
+  within its share from `sacct`. A requeue is seen by the state `REQUEUED`, or
+  by the `Restarts` column, which you can add to `-o` on Slurm 25.05 or later.
 - A file that shows neither is taken on your word, and the report says so.
 - Before the export, run `sacctmgr show runawayjobs`
   ([manual](https://slurm.schedmd.com/sacctmgr.html#OPT_RunawayJobs)). A job

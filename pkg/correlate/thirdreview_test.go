@@ -234,3 +234,67 @@ func TestLoneRoundDoesNotMoveTheWindow(t *testing.T) {
 		t.Errorf("alone: %q %q", n, st.Reason)
 	}
 }
+
+// The warning and the proof look at the same rows: one user, account and
+// cluster, no resized job, and times that can be read.
+func TestDuplicatesHint(t *testing.T) {
+	const head = "JobID|Cluster|User|Account|State|Start|End|NodeList|Restarts"
+	row := func(id, cluster, user, account, state, start string, restarts int) string {
+		return fmt.Sprintf("%s|%s|%s|%s|%s|%s|Unknown|s1|%d", id, cluster, user, account, state, start, restarts)
+	}
+	const t1, t2 = "2026-03-01T01:00:00", "2026-03-01T02:00:00"
+	requeued := row("7", "x", "u", "a", "RUNNING", t2, 1)
+	pair := func(c1, u1, a1, s1, c2, u2, a2, s2 string) []string {
+		return []string{row("5", c1, u1, a1, "FAILED", s1, 0), row("5", c2, u2, a2, "FAILED", s2, 0)}
+	}
+	for name, c := range map[string]struct {
+		rows []string
+		warn bool
+	}{
+		"its own second run":          {[]string{row("7", "x", "u", "a", "FAILED", t1, 0)}, false},
+		"another job's two runs":      {pair("x", "u", "a", t1, "x", "u", "a", t2), false},
+		"a resized row of its own":    {[]string{row("7", "x", "u", "a", "RESIZING", t1, 1)}, true},
+		"its number, another user":    {[]string{row("7", "x", "v", "a", "FAILED", t1, 0)}, true},
+		"its number, another account": {[]string{row("7", "x", "u", "b", "FAILED", t1, 0)}, true},
+		"two clusters":                {pair("x", "u", "a", t1, "y", "u", "a", t2), true},
+		"no user":                     {pair("x", "", "a", t1, "x", "", "a", t2), true},
+		"no account":                  {pair("x", "u", "", t1, "x", "u", "", t2), true},
+		"an end that cannot be read": {[]string{
+			row("5", "x", "u", "a", "FAILED", t1, 0),
+			strings.Replace(row("5", "x", "u", "a", "FAILED", t2, 0), "Unknown", "soon", 1),
+		}, true},
+	} {
+		d := NewDataset()
+		text := head + "\n" + strings.Join(append(c.rows, requeued), "\n") + "\n"
+		if err := d.AddSacct("sacct.txt", text, time.UTC); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := d.HiddenRuns() != ""; got != c.warn {
+			t.Errorf("%s: %q", name, d.HiddenRuns())
+		}
+	}
+}
+
+// -D is an option of one run of sacct, so what one file shows says nothing
+// about another.
+func TestProofOfDuplicatesIsPerFile(t *testing.T) {
+	const head = "JobID|User|Account|State|Start|End|NodeList\n"
+	d := NewDataset()
+	for name, rows := range map[string]string{
+		"proven.txt":  "5|u|a|FAILED|2026-03-01T01:00:00|Unknown|s1\n5|u|a|FAILED|2026-03-01T02:00:00|Unknown|s1\n",
+		"suspect.txt": "7|u|a|REQUEUED|2026-03-01T01:00:00|Unknown|s2\n",
+	} {
+		if err := d.AddSacct(name, head+rows, time.UTC); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.StateSacctSpan(Window{at(0), at(600)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := DefaultConfig()
+	cfg.Lists = opLists(t, dayShares)
+	st, _ := ruleStatus(Analyze(d, cfg), IDOverShare)
+	if !strings.Contains(st.Reason, "run with -D") {
+		t.Errorf("%+v", st)
+	}
+}
