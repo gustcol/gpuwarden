@@ -6,6 +6,12 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Fixed
+
+- `gpuwarden verify b1` on a MIG GPU could PASS without writer and reader
+  having used the same slice, because every slice reports the whole GPU's UUID.
+  It now compares the MIG device UUIDs and is INCONCLUSIVE without a match.
+
 ### Added
 
 - `deploy/slurm/gpuwarden-sacct-export.sh` writes one `sacct` export per day,

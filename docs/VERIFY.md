@@ -420,6 +420,13 @@ the pod also runs `nvidia-smi --query-gpu=name,driver_version,uuid,mig.mode.curr
 when the image has it. These end up in the text output and in the JSON
 (`gpu`, see verify-schema.md). The `RESULT` line did not change.
 
+**MIG.** CUDA and `nvidia-smi --query-gpu=uuid` report the UUID of the whole
+GPU for every slice, so equal UUIDs say nothing there. The pod also reads the
+MIG device from `nvidia-smi -L`. Writer and reader must each see exactly one
+MIG device and it must be the same, or the reader is rerun like on a multi GPU
+node, and without a match B1 is INCONCLUSIVE, never PASS. This needs
+`nvidia-smi` in the probe image.
+
 **Multi-GPU nodes.** The writer and the reader are separate pods, and the
 device plugin may give them different GPUs. Both UUIDs are recorded. If they
 differ, the reader is rerun, up to `--reader-tries` times in total. If it
@@ -427,7 +434,8 @@ never lands on the writer's GPU the result is ERROR and the probe is
 INCONCLUSIVE with that reason: the reader did not look at the writer's memory,
 so a clean scan would prove nothing. A reader that finds the random marker is
 a LEAK on whatever GPU it ran. A node with a single GPU (or a single MIG
-slice) is recommended and avoids all of this.
+slice) is recommended and avoids all of this. A PASS on one slice says nothing
+about reading across two slices.
 
 ## Scheduling: nodeName or scheduler
 
