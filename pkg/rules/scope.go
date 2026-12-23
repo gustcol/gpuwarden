@@ -5,6 +5,7 @@ package rules
 
 import (
 	"path"
+	"slices"
 	"sort"
 	"strings"
 
@@ -26,6 +27,9 @@ type Options struct {
 	// need one of them are skipped, because "I could not look" must not turn
 	// into "there is no NetworkPolicy".
 	NotCollected map[string]bool
+	// PartlyRead holds the kinds of which only some objects could be read.
+	// The rules that use one run on what there is and are partial.
+	PartlyRead map[string]bool
 	// Details optionally says why a kind is in NotCollected; it only adds
 	// text to the skip detail.
 	Details map[string]string
@@ -168,9 +172,24 @@ func (o Options) skip(r Rule) (Skip, bool) {
 			missing = append(missing, kind)
 		}
 	}
+	var partly []string
+	for _, kind := range slices.Concat(checkNeeds[r.Check], checkPartial[r.Check]) {
+		if o.PartlyRead[kind] {
+			if d := o.Details[kind]; d != "" {
+				kind += " (" + d + ")"
+			}
+			partly = append(partly, kind)
+		}
+	}
+	var detail []string
 	if len(missing) > 0 {
-		return Skip{RuleID: r.ID, Reason: SkipNotCollected, Partial: true,
-			Detail: "could not read " + strings.Join(missing, ", ") + "; the rule ran without them"}, true
+		detail = append(detail, "could not read "+strings.Join(missing, ", ")+"; the rule ran without them")
+	}
+	if len(partly) > 0 {
+		detail = append(detail, "read only part of "+strings.Join(partly, ", "))
+	}
+	if len(detail) > 0 {
+		return Skip{RuleID: r.ID, Reason: SkipNotCollected, Partial: true, Detail: strings.Join(detail, "; ")}, true
 	}
 	return Skip{}, false
 }

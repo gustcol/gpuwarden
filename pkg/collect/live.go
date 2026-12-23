@@ -78,6 +78,8 @@ type Result struct {
 	// NotCollected holds the kinds that could not be read. Rules that need
 	// them must be skipped instead of reporting "none found".
 	NotCollected map[string]bool
+	// PartlyRead holds the kinds of which only some objects could be listed.
+	PartlyRead map[string]bool
 	// Details says why a kind is in NotCollected, when the collector knows
 	// (Slurm: an empty or oversized source, the first line of an error).
 	Details map[string]string
@@ -263,12 +265,16 @@ func Live(o Options) (*Result, error) {
 	out.OpenShift = openShift
 	out.ServerVersion = o.serverVersion(ctx)
 
-	namespaces, err := o.namespaces(ctx)
+	namespaces, partly, err := o.namespaces(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if namespaces == nil {
 		out.NotCollected["Namespace"] = true
+	}
+	if partly {
+		out.PartlyRead = map[string]bool{"Namespace": true}
+		out.Details = map[string]string{"Namespace": "only the projects this login can see"}
 	}
 	out.Resources = append(out.Resources, namespaces...)
 
@@ -356,11 +362,10 @@ func MissingSCCs(res []model.Resource) bool {
 	return true
 }
 
-// namespaces reads namespaces, or projects when namespaces are off limits
-// (an OpenShift user without cluster-wide rights). It returns nil, nil when
-// neither can be read. With a namespace set it fetches only that object and
-// fails when it does not exist.
-func (o Options) namespaces(ctx context.Context) ([]model.Resource, error) {
+// namespaces reads namespaces, or projects when namespaces are off limits.
+// `get projects` lists only what this login can see, so without --namespace
+// partly is true: there may be namespaces the scan never saw.
+func (o Options) namespaces(ctx context.Context) (out []model.Resource, partly bool, err error) {
 	var nsErr string
 	for _, arg := range []string{"namespaces", "projects"} {
 		res, msg, err := o.get(ctx, arg, o.Namespace, true)
@@ -368,17 +373,36 @@ func (o Options) namespaces(ctx context.Context) ([]model.Resource, error) {
 			if res == nil {
 				res = []model.Resource{}
 			}
-			return res, nil
+			if arg != "projects" {
+				return res, false, nil
+			}
+			asNamespaces(res)
+			if o.Namespace != "" {
+				return res, false, nil
+			}
+			fmt.Fprintf(o.Warn, "warning: could not list namespaces (%s); read the projects this login can see instead, which may not be all of them. A complete scan needs permission to list namespaces in the whole cluster (list on namespaces)\n", nsErr)
+			return res, true, nil
 		}
 		if o.Namespace != "" && notFound(msg) {
-			return nil, fmt.Errorf("namespace %q not found (checked with: %s get %s %s)", o.Namespace, o.CLI, arg, o.Namespace)
+			return nil, false, fmt.Errorf("namespace %q not found (checked with: %s get %s %s)", o.Namespace, o.CLI, arg, o.Namespace)
 		}
 		if nsErr == "" {
 			nsErr = firstLine(msg)
 		}
 	}
 	fmt.Fprintf(o.Warn, "warning: could not read namespaces or projects (%s); rules that need them are skipped\n", nsErr)
-	return nil, nil
+	return nil, false, nil
+}
+
+// asNamespaces turns Project objects, which carry the labels and annotations of
+// their namespace, into Namespace objects, so that a finding keeps its kind and
+// identity whichever API it was read from.
+func asNamespaces(res []model.Resource) {
+	for _, r := range res {
+		if r.Kind() == "Project" {
+			r["kind"], r["apiVersion"] = "Namespace", "v1"
+		}
+	}
 }
 
 func firstLine(s string) string {

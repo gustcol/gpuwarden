@@ -129,3 +129,31 @@ func TestRulesArePartialWithoutTheKindsTheyRead(t *testing.T) {
 		}
 	}
 }
+
+// A kind read only in part leaves the rules that use it partial, never clean.
+func TestAKindReadInPartMakesRulesPartial(t *testing.T) {
+	rs, err := rules.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := func(o rules.Options) []string {
+		var out []string
+		for _, s := range rules.Skips(rs, o) {
+			if s.Reason == rules.SkipNotCollected {
+				out = append(out, s.RuleID)
+			}
+		}
+		return out
+	}
+	o := rules.Options{Platform: rules.PlatformOpenShift, PartlyRead: map[string]bool{"Namespace": true}}
+	got := ids(o)
+	want := ids(rules.Options{Platform: rules.PlatformOpenShift, NotCollected: map[string]bool{"Namespace": true}})
+	if len(got) == 0 || !slices.Equal(got, want) {
+		t.Errorf("partly read: %v, not read: %v", got, want)
+	}
+	for _, s := range rules.Skips(rs, o) {
+		if s.Reason == rules.SkipNotCollected && !s.Partial {
+			t.Errorf("%s did not run although there is input", s.RuleID)
+		}
+	}
+}

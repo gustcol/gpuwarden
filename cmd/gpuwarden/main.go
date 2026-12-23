@@ -302,6 +302,7 @@ func scan(args []string) (code int) {
 			return 2
 		}
 		resources, opts.NotCollected = res.Resources, res.NotCollected
+		opts.PartlyRead, opts.Details = res.PartlyRead, res.Details
 		discovered, platformUnknown = res.OpenShift, res.OpenShiftUnknown
 		serverVersion = res.ServerVersion
 	} else {

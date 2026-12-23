@@ -28,6 +28,8 @@ case "$*" in
   exit 1 ;;
 "get $FAKE_DENY "*) echo 'Error from server (Forbidden): forbidden' >&2; exit 1 ;;
 "get securitycontextconstraints"*) echo 'error: the server doesn'"'"'t have a resource type "securitycontextconstraints"' >&2; exit 1 ;;
+"get projects team-a "*) echo '{"apiVersion":"project.openshift.io/v1","kind":"Project","metadata":{"name":"team-a"}}' ;;
+"get projects "*) echo '{"kind":"List","items":[{"apiVersion":"project.openshift.io/v1","kind":"Project","metadata":{"name":"team-a"}}]}' ;;
 "get namespaces "*) echo '{"kind":"List","items":[{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"team-a","labels":{"pod-security.kubernetes.io/enforce":"restricted"}}}]}' ;;
 *) echo '{"kind":"List","items":[]}' ;;
 esac
@@ -76,5 +78,29 @@ func TestUnreadInputShowsEverywhere(t *testing.T) {
 	fakeKubectl(t)
 	if code := scan([]string{"--live", "--cli", "kubectl", "--fail-on", "critical"}); code != 0 {
 		t.Errorf("clean cluster: exit %d", code)
+	}
+}
+
+func TestProjectsInPlaceOfNamespaces(t *testing.T) {
+	fakeKubectl(t)
+	t.Setenv("FAKE_DENY", "namespaces")
+	out := t.TempDir()
+	js, prom := filepath.Join(out, "r.json"), filepath.Join(out, "r.prom")
+	args := []string{"--live", "--cli", "kubectl", "--fail-on", "critical", "--json", js, "--metrics", prom}
+	if code := scan(args); code != 3 {
+		t.Fatalf("exit %d, want 3", code)
+	}
+	b, _ := os.ReadFile(js)
+	report := string(b)
+	if !strings.Contains(report, `"reason": "not-collected"`) || !strings.Contains(report, `"kind": "Namespace"`) ||
+		strings.Contains(report, `"kind": "Project"`) {
+		t.Errorf("JSON:\n%s", report)
+	}
+	p, _ := os.ReadFile(prom)
+	if !regexp.MustCompile(`(?m)^gpuwarden_run_complete(\{.*\})? 0$`).Match(p) {
+		t.Error("metrics call the scan complete")
+	}
+	if code := scan(append(args, "--namespace", "team-a")); code != 0 {
+		t.Errorf("--namespace: exit %d", code)
 	}
 }
