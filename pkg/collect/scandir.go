@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/gustcol/gpuwarden/pkg/kubeyaml"
 	"github.com/gustcol/gpuwarden/pkg/model"
 )
 
@@ -217,8 +218,12 @@ var lineCol = regexp.MustCompile(`line (\d+)(?:, column (\d+))?`)
 
 // parseLocation keeps only the line (and column) from a YAML parser error.
 // The parser's text can quote the offending value, which for a file that was
-// never meant to be a manifest could be anything.
+// never meant to be a manifest could be anything. A kubeyaml.Refusal quotes
+// nothing, so its reason is kept.
 func parseLocation(err error) string {
+	if why := kubeyaml.Reason(err); why != "" {
+		return err.Error()[len("yaml: "):]
+	}
 	m := lineCol.FindStringSubmatch(err.Error())
 	switch {
 	case m == nil:

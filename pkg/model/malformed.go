@@ -3,7 +3,10 @@
 
 package model
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // podSpecPath is where each workload kind keeps its pod spec.
 var podSpecPath = map[string][]string{
@@ -28,8 +31,14 @@ var podSpecPath = map[string][]string{
 // apiVersion that is not a string, metadata (and metadata.name and
 // metadata.namespace) of the wrong type, and for a workload kind the path to
 // its pod spec and the three container lists (a container list that is not a
-// list of maps would hide its containers from every check).
+// list of maps would hide its containers from every check). The security fields the
+// rules read as a boolean, a number, a map or a list must have that type (see
+// wrongField): the API server refuses "privileged: 'true'", and a rule would
+// take it for "not set".
 func Malformed(r Resource) string {
+	if why, ok := r[""].(notRead); ok {
+		return string(why)
+	}
 	if v, ok := r["kind"]; ok {
 		if _, isStr := v.(string); !isStr {
 			return "kind is not a string"
@@ -53,6 +62,11 @@ func Malformed(r Resource) string {
 			}
 		}
 	}
+	for _, f := range objectFields[r.Kind()] {
+		if why := wrongField(r, f, ""); why != "" {
+			return why
+		}
+	}
 	path, ok := podSpecPath[r.Kind()]
 	if !ok {
 		return ""
@@ -71,6 +85,12 @@ func Malformed(r Resource) string {
 		}
 		cur = next
 	}
+	where := strings.Join(path, ".") + "."
+	for _, f := range podFields {
+		if why := wrongField(cur, f, where); why != "" {
+			return why
+		}
+	}
 	for _, k := range []string{"containers", "initContainers", "ephemeralContainers"} {
 		v, ok := cur[k]
 		if !ok || v == nil {
@@ -78,13 +98,93 @@ func Malformed(r Resource) string {
 		}
 		list, isList := v.([]any)
 		if !isList {
-			return strings.Join(path, ".") + "." + k + " is not a list"
+			return where + k + " is not a list"
 		}
 		for _, item := range list {
-			if _, isMap := item.(map[string]any); !isMap {
-				return strings.Join(path, ".") + "." + k + " has an entry that is not a map"
+			c, isMap := item.(map[string]any)
+			if !isMap {
+				return where + k + " has an entry that is not a map"
+			}
+			for _, f := range containerFields {
+				if why := wrongField(c, f, where+k+"[]."); why != "" {
+					return why
+				}
 			}
 		}
 	}
 	return ""
+}
+
+// notRead is a type no YAML or JSON decoder returns, so a file cannot fake it.
+type notRead string
+
+// NotRead stands for a part of the input that holds no object. Malformed
+// returns the reason, so the reader reports it like any unreadable object.
+func NotRead(reason string) Resource { return Resource{"": notRead(reason)} }
+
+// field is a dotted path in an object and the type its value must have. A
+// missing or null value is fine, and so is a missing parent.
+type field struct{ path, want string }
+
+const (
+	aBool   = "true or false"
+	aNumber = "a number"
+	aMap    = "a map"
+	aList   = "a list"
+)
+
+// The fields rules read to decide that an object is safe.
+var (
+	podFields = []field{
+		{"hostPID", aBool}, {"hostIPC", aBool}, {"hostNetwork", aBool}, {"automountServiceAccountToken", aBool},
+		{"volumes", aList}, {"securityContext", aMap}, {"securityContext.runAsNonRoot", aBool},
+		{"securityContext.runAsUser", aNumber}, {"securityContext.seccompProfile", aMap},
+	}
+	containerFields = []field{
+		{"securityContext", aMap}, {"securityContext.privileged", aBool}, {"securityContext.allowPrivilegeEscalation", aBool},
+		{"securityContext.runAsNonRoot", aBool}, {"securityContext.runAsUser", aNumber},
+		{"securityContext.capabilities", aMap}, {"securityContext.capabilities.add", aList},
+		{"securityContext.seccompProfile", aMap}, {"ports", aList}, {"env", aList}, {"volumeMounts", aList},
+	}
+	ciliumFields = []field{
+		{"spec.enableDefaultDeny", aMap}, {"spec.enableDefaultDeny.ingress", aBool}, {"spec.enableDefaultDeny.egress", aBool},
+	}
+	objectFields = map[string][]field{
+		"ServiceAccount": {{"automountServiceAccountToken", aBool}},
+		"SecurityContextConstraints": {
+			{"allowPrivilegedContainer", aBool}, {"allowPrivilegeEscalation", aBool}, {"allowHostIPC", aBool},
+			{"allowHostPID", aBool}, {"allowHostNetwork", aBool}, {"allowHostPorts", aBool}, {"allowHostDirVolumePlugin", aBool},
+			{"allowedCapabilities", aList}, {"defaultAddCapabilities", aList}, {"volumes", aList}, {"users", aList},
+			{"groups", aList}, {"runAsUser", aMap},
+		},
+		"ClusterPolicy": {
+			{"spec", aMap}, {"spec.toolkit", aMap}, {"spec.toolkit.enabled", aBool}, {"spec.driver", aMap},
+			{"spec.driver.enabled", aBool}, {"spec.cdi", aMap}, {"spec.cdi.enabled", aBool},
+		},
+		"CiliumNetworkPolicy":            ciliumFields,
+		"CiliumClusterwideNetworkPolicy": ciliumFields,
+	}
+)
+
+// wrongField says that a field holds another type than the rules expect, or "".
+func wrongField(m map[string]any, f field, where string) string {
+	keys := strings.Split(f.path, ".")
+	v := Map(m, keys[:len(keys)-1]...)[keys[len(keys)-1]]
+	got := ""
+	switch v.(type) {
+	case nil:
+		return ""
+	case bool:
+		got = aBool
+	case int, int64, uint64, float64:
+		got = aNumber
+	case map[string]any:
+		got = aMap
+	case []any:
+		got = aList
+	}
+	if got == f.want {
+		return ""
+	}
+	return fmt.Sprintf("%s%s is not %s", where, f.path, f.want)
 }
