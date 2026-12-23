@@ -24,7 +24,7 @@ import (
 )
 
 var (
-	forbidden = regexp.MustCompile(`(?i)compliant|meets|satisf|passes`)
+	forbidden = regexp.MustCompile(`(?i)compliant|meets|\bmet\b|satisf|passes|fulfil`)
 	// These may only appear in a sentence that denies them.
 	deniable = regexp.MustCompile(`(?i)compliance|complies|certified`)
 	denial   = regexp.MustCompile(`(?i)\b(not|never|no|nothing)\b`)
@@ -157,7 +157,7 @@ func TestDocsTableMatchesTheMap(t *testing.T) {
 }
 
 func TestLoadRefusesABadMap(t *testing.T) {
-	ok := "sources: [{key: s, name: S, url: u}]\ncontrols: [{source: s, id: X-1, title: T, entries: [{ids: [B1], why: w, not: n}]}]\n"
+	ok := "sources: [{key: s, framework: f, name: S, url: u}]\ncontrols: [{source: s, id: X-1, title: T, entries: [{ids: [B1], why: w, not: n}]}]\n"
 	if _, err := Load([]byte(ok)); err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +333,7 @@ func TestForbiddenWordsAreNeverPrinted(t *testing.T) {
 }
 
 func TestOverclaimAllowsOnlyADenial(t *testing.T) {
-	for _, s := range []string{"It complies.", "Certified today.", "For compliance."} {
+	for _, s := range []string{"It complies.", "Certified today.", "For compliance.", "The criterion is met.", "It is fulfilled."} {
 		if overclaim(s) == "" {
 			t.Errorf("%q accepted", s)
 		}
@@ -708,6 +708,87 @@ func TestIncompleteScanIsSaid(t *testing.T) {
 	} {
 		if !strings.Contains(text(t, Assess(m, r, nil)), say) {
 			t.Errorf("%s: not said", name)
+		}
+	}
+}
+
+// A tenant label or a tenant map takes findings between namespaces out, on the
+// operator's word. The rules that compare tenants are then not fully judged.
+func TestTenantGroupingLeavesItsRulesOpen(t *testing.T) {
+	plain := Assess(load(t), scanReport(t, nil), allProbes(verify.Pass, verify.NotFound))
+	for name, g := range map[string]*rules.Grouping{
+		"map":            {Map: true, JoinedNamespaces: 2},
+		"label":          {Label: "example.com/tenant", JoinedNamespaces: 2},
+		"label not used": {Label: "example.com/tenant", LabelNotUsed: "x"},
+	} {
+		r := scanReport(t, nil)
+		r.Scope.TenantGrouping = g
+		data, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, err = ParseScan(data); err != nil {
+			t.Fatal(err)
+		}
+		res := Assess(load(t), r, allProbes(verify.Pass, verify.NotFound))
+		for control, want := range map[string][]string{
+			aiAccess:             nil,
+			"SP 800-53 AC-6":     nil,
+			"SP 800-53 AC-4(21)": {"GPW-058", "GPW-059"},
+			"SP 800-53 SC-4":     {"GPW-035", "GPW-036", "GPW-048", "GPW-065"},
+		} {
+			a := find(t, res, control)
+			var open []string
+			for _, gap := range a.Gaps {
+				if strings.Contains(gap.Why, "grouped") {
+					open = append(open, gap.ID)
+				}
+			}
+			slices.Sort(open)
+			if !slices.Equal(open, want) {
+				t.Errorf("%s, %s open: %v, want %v", name, control, open, want)
+			}
+			if want == nil && a.Rank() != find(t, plain, control).Rank() {
+				t.Errorf("%s: %s does not depend on grouping and changed rank", name, control)
+			}
+			if want != nil && a.Rank() == RankNothing {
+				t.Errorf("%s: %s has the best result", name, control)
+			}
+		}
+		if out := text(t, res); !strings.Contains(out, "grouped into tenants") {
+			t.Errorf("%s: no note in\n%s", name, out)
+		}
+	}
+	if out := text(t, plain); strings.Contains(out, "grouped") {
+		t.Errorf("an ungrouped scan speaks of grouping:\n%s", out)
+	}
+}
+
+// Every rule that can lose a finding to grouping is in the list.
+func TestNoOtherRuleDropsGroupedFindings(t *testing.T) {
+	dr, err := collect.ScanDir("../../test/fixtures/bad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	one := map[string]string{}
+	for _, r := range dr.Resources {
+		if ns := r.Namespace(); ns != "" {
+			one[ns] = "one"
+		}
+		if r.Kind() == "Namespace" || r.Kind() == "Project" {
+			one[r.Name()] = "one"
+		}
+	}
+	ran, err := rules.Run(context.Background(), catalogue(t), dr.Resources, rules.Options{TenantMap: one})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ran.Grouping.Removed) == 0 {
+		t.Fatal("the fixtures lose nothing to grouping, so this test shows nothing")
+	}
+	for id := range ran.Grouping.Removed {
+		if !comparesTenants(id) {
+			t.Errorf("%s loses findings to grouping and is not in the list", id)
 		}
 	}
 }

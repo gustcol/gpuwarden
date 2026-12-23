@@ -270,3 +270,21 @@ spec:
 		t.Errorf("looks clean with the config in a declared namespace:\n%s", out)
 	}
 }
+
+func TestControlsFramework(t *testing.T) {
+	_, plain, _ := capture(t, func() int { return run([]string{"controls"}) })
+	code, chosen, _ := capture(t, func() int { return run([]string{"controls", "--framework", "nist,ai-conformance"}) })
+	if code != 0 || chosen != plain {
+		t.Errorf("exit %d, the default is another output", code)
+	}
+	code, out, errOut := capture(t, func() int { return run([]string{"controls", "--framework", "nis2", "--framework=c5"}) })
+	if code != 0 || !strings.Contains(out, "Annex 6.8.1") || !strings.Contains(out, "OPS-31") || strings.Contains(out, "SP 800-53 SC-4") {
+		t.Errorf("exit %d\n%s%s", code, out, errOut)
+	}
+	for _, bad := range []string{"", ",", "soc2", "nis2,pci"} {
+		code, out, errOut := capture(t, func() int { return run([]string{"controls", "--framework", bad}) })
+		if code != 2 || out != "" || !strings.Contains(errOut, "framework") {
+			t.Errorf("%q: exit %d %s", bad, code, errOut)
+		}
+	}
+}

@@ -329,7 +329,12 @@ bin/gpuwarden controls --results report.json --verify verify.json
 For each published control in the map, this lists the findings that speak
 against it, the rules and probes that ran and found nothing, and those that
 were skipped, partial or not run. It is evidence for the objects scanned on one
-day, not a statement about the control. See [CONTROLS.md](CONTROLS.md).
+day, not a statement about the control.
+
+`--framework nis2,c5` shows points of the NIS2 Implementing Regulation and
+criteria of BSI C5:2026 in place of NIST. `--framework iso27001` adds the
+ISO/IEC 27001:2022 identifiers that NIST's crosswalk lists, and `all` shows
+everything. See [CONTROLS.md](CONTROLS.md).
 
 ### Prometheus metrics and alerts
 
@@ -370,6 +375,8 @@ run. See [docs/gpuwarden.example.yaml](gpuwarden.example.yaml).
 platformNamespaces: [cert-manager, kyverno]   # not tenants
 tenantNamespaces: ["team-*", ml-prod]         # when set, only these are tenants
 gpuDrivers: [gpu.nvidia.com]                  # extra DRA drivers that count as GPUs
+tenantLabel: capsule.clastix.io/tenant        # namespaces with one value are one tenant
+tenantMap: tenants.yaml                       # the same by name, next to this file
 confidentialNamespaces: [medical-records]     # meant to run confidential workloads
 confidentialHandlers: [my-tee-handler]        # extra confidential RuntimeClass handlers
 ordinaryHandlers: [my-sandbox]                # handlers of yours that are not confidential
@@ -384,6 +391,134 @@ until the first lab scan). The effective values are written to `scope` in the
 JSON report.
 
 See [docs/LAB.md](LAB.md) for the first run in a lab cluster.
+
+### Tenants with several namespaces
+
+The scan takes every namespace for a tenant of its own. Capsule, Kubeflow,
+Rancher projects and the like give one tenant several namespaces, and the rules
+then report a team for sharing with itself. You can say how namespaces group,
+with a label key, a tenant map, or both. The scan never does it on its own.
+
+```
+gpuwarden scan --live --tenant-label capsule.clastix.io/tenant \
+  --platform-namespaces capsule-system
+gpuwarden scan --dir manifests --tenant-map tenants.yaml
+```
+
+A tenant map lists namespaces by name:
+
+```
+namespaces:
+  red-training: red
+  red-serving: red
+platform: [monitoring]     # counted like --platform-namespaces
+accounts: {}               # Slurm accounts, not used by scan
+```
+
+Grouping changes who counts as "another tenant" for GPW-035 to 038, 048, 058,
+059 and 065. A finding that is still reported reads the same as without
+grouping and keeps its fingerprint. Every other rule stays per namespace. For
+example, a service account of `red-training` with power over `red-serving` is
+still reported.
+
+A label removes findings, so the scan uses it only when it can tell that
+tenants cannot write it:
+
+- Only with `--live`. Anyone who writes a manifest can write its labels, so a
+  `--dir` scan takes no notice of them. Use a tenant map there.
+- Not with `--namespace`, and not when the Namespace objects could not be read.
+- With `capsule.clastix.io/tenant`, Capsule's webhooks
+  `namespaces.validating.projectcapsule.dev` and
+  `namespaces.mutating.projectcapsule.dev` must both be there, with
+  `failurePolicy: Fail`, no selector, no match condition, rules for creating
+  and updating namespaces, and a service in a platform namespace. Name
+  Capsule's own namespace with `--platform-namespaces`. A namespace also needs
+  the ownerReference to its Capsule Tenant, with the same name. This follows
+  Capsule v0.16.1. Capsule administrators can move a namespace between tenants,
+  and the scan does not read who they are. Releases with other webhook names
+  are not grouped.
+- With any other key, the scan reads RBAC.
+
+With either kind of key, the label is used only if no possible tenant can write
+it or get the power to. The scan does not keep a list of dangerous powers. It
+asks the opposite: everything such a subject may do outside its own namespaces
+must be on a short list of what is known to be harmless. Anything else counts,
+including a custom resource the scan has never heard of, a subresource, a
+wildcard or a role it can't read.
+
+- A "possible tenant" is a service account outside the platform namespaces, a
+  broad group, or a user or group the scan can't place.
+- Harmless anywhere: reading a few objects that hold no credentials (such as
+  namespaces, nodes and storage classes), and what clusters give every user by
+  default, such as self subject reviews and OpenShift project requests. On
+  OpenShift, so is what every user may read in the `openshift` namespace.
+- A grant cluster wide or in a platform namespace such as `kube-system` that
+  goes further refuses the label.
+- A RoleBinding in a tenant namespace only reaches that namespace, so it keeps
+  that one apart. There the subject may read anything and change what the
+  default `admin` and `edit` roles change, including what cert-manager adds to
+  them. `escalate`, `bind`, changing the namespace object and resources the
+  scan doesn't know, such as other custom resources, keep it apart. A service
+  account of another namespace gets only the "harmless anywhere" list.
+- With Capsule's key, creating, changing and deleting namespaces is left to the
+  webhooks, and only cluster wide and platform grants are judged.
+
+The reason in the report names the subjects, up to ten, and what each may do.
+There are two ways out. Declare what belongs to the platform with
+`--platform-namespaces`; operators such as cert-manager, the GPU operator or
+the Prometheus operator need this. It only helps with service accounts. A grant
+to every user needs the other way out: group the namespaces with
+`--tenant-map`, which does not depend on RBAC.
+
+What to expect with a key of your own and `admin` or `edit` bound in the tenant
+namespaces, once the operator's namespace is declared. This comes from the
+published manifests of each project, not from running clusters. Versions and
+install options change their roles.
+
+| Installed | Plain label |
+| --- | --- |
+| Kubernetes defaults, cert-manager, GPU Operator, Prometheus Operator, Kueue, Argo CD | groups |
+| OpenShift's bootstrap roles and default project bindings | groups |
+| Argo Workflows, External Secrets, Knative, OLM, kube-prometheus-stack with role aggregation on | every namespace is kept apart |
+| Tekton | refused |
+
+The "kept apart" rows add their custom resources to `admin` and `edit`. A real
+OpenShift cluster usually runs OLM, so expect that row there. Tekton lets every
+user read ConfigMaps in its own namespace. For all of these, use
+`--tenant-map`, or Capsule's key if Capsule manages the tenants; with Capsule
+only the Tekton kind of grant still refuses it.
+
+Two kinds of names are trusted. Any user or group bound to `cluster-admin`, or
+to every verb on every resource, is an administrator everywhere, even if it is
+a group that tenants can join. And a user or group whose name starts with
+`system:` is taken to be part of Kubernetes, so your identity provider must not
+hand out such names.
+
+Two limits come with trusting what the default roles allow. Where Pod Security
+does not stop privileged pods, `edit` in one namespace is enough to take over a
+node and read the tokens of platform pods on it, and the label with them. And a
+cert-manager `Certificate` can name a `ClusterIssuer`, which matters if the
+cluster accepts that CA for logins. Check both before you rely on a label.
+
+This feature has not run on a live cluster or against a real Capsule.
+
+The scan can't see everything that writes a label. Access outside RBAC (cloud
+IAM, an authorization webhook) is invisible to it, and so is who wrote the label
+in the past, before a grant was removed. Nor does it see what a controller or an
+admission policy copies into the label from something a tenant writes. Check
+that yourself before you choose a key.
+
+A tenant map trusts names. If a listed namespace is deleted and someone else
+creates one with the same name, it is grouped as before.
+
+A namespace without the label, or not in the map, is a tenant of its own. So is
+one where the label and the map disagree. The text output and
+`scope.tenantGrouping` in the JSON report say which namespaces were grouped,
+which were kept apart and why, and why a label was not used. They also list map
+entries that match no tenant namespace, and count by rule the findings that
+grouping removed. A comparison with a baseline shows those as gone, so read the
+counts before you take them for fixed. `correlate` does not read the tenant map
+yet.
 
 ## Operator lists
 
