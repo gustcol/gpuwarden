@@ -57,7 +57,7 @@ Scripts must pass `--context` or `--yes`.
 Flags: `--cli oc|kubectl` (default: the first that reaches the cluster, `oc`
 first; nothing depends on one of them), `--node` (pin every pod to that node),
 `--keep` (skip cleanup), `--timeout` (wait per pod, default 3m, B1 five times
-that), `--image-base`, `--image-net`, `--image-cuda`. GPU and scheduling flags are
+that; B6 longer with many exporter pods, up to 30m), `--image-base`, `--image-net`, `--image-cuda`. GPU and scheduling flags are
 described in [GPU flags](#gpu-flags-b1-and-b5) and [Scheduling](#scheduling-nodename-or-scheduler).
 
 Without `--node`, B2 and B3 let the scheduler place the writer and then pin the
