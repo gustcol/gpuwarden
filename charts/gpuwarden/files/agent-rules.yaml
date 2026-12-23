@@ -1,0 +1,15 @@
+# Kept equal to the ClusterRole in deploy/agent/02-rbac.yaml. A test checks it.
+# Used today: GET /api/v1/pods?fieldSelector=spec.nodeName=<node>
+- apiGroups: [""]
+  resources: ["pods"]
+  verbs: ["get", "list"]
+# Note: this grant is cluster-wide. Kubernetes RBAC cannot limit it to the
+# pods of one node, the agent only asks for its own node with a fieldSelector.
+# See "RBAC scope" in docs/TELEMETRY.md.
+# Used only when a pod on the node has spec.resourceClaims: GET on the DRA
+# kinds, to tell a GPU claim from another one. The API is optional; without
+# it (or without this rule) the agent still runs and the pod's claims are
+# reported as unresolved.
+- apiGroups: ["resource.k8s.io"]
+  resources: ["deviceclasses", "resourceclaims", "resourceclaimtemplates"]
+  verbs: ["get", "list"]

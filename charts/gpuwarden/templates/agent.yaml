@@ -1,0 +1,136 @@
+{{- if .Values.agent.enabled }}
+{{- $c := dict "root" . "component" "agent" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "gpuwarden.fullname" . }}-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gpuwarden.labels" $c | nindent 4 }}
+# Only the agent pod mounts the token, to list the pods of its node.
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "gpuwarden.clusterName" $c }}
+  labels:
+    {{- include "gpuwarden.labels" $c | nindent 4 }}
+rules:
+  {{- .Files.Get "files/agent-rules.yaml" | trim | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "gpuwarden.clusterName" $c }}
+  labels:
+    {{- include "gpuwarden.labels" $c | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "gpuwarden.clusterName" $c }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "gpuwarden.fullname" . }}-agent
+    namespace: {{ .Release.Namespace }}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "gpuwarden.fullname" . }}-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gpuwarden.labels" $c | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "gpuwarden.selectorLabels" $c | nindent 6 }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+  template:
+    metadata:
+      labels:
+        {{- include "gpuwarden.labels" $c | nindent 8 }}
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "9402"
+        prometheus.io/path: /metrics
+    spec:
+      serviceAccountName: {{ include "gpuwarden.fullname" . }}-agent
+      automountServiceAccountToken: true
+      {{- if .Values.agent.hostPID }}
+      hostPID: true
+      {{- end }}
+      {{- with include "gpuwarden.pullSecrets" . }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      {{- with .Values.agent.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.agent.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if not .Values.agent.hostPID }}
+      # No runAsUser, so OpenShift can assign one from the namespace range.
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      {{- end }}
+      containers:
+        - name: agent
+          image: {{ include "gpuwarden.image" (dict "image" .Values.image "key" "image") | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - agent
+            - {{ printf "--interval=%s" .Values.agent.interval | quote }}
+            - --listen=:9402
+            {{- if .Values.agent.hostPID }}
+            - --host-pid
+            {{- end }}
+            {{- with .Values.agent.dcgmURL }}
+            - {{ printf "--dcgm-url=%s" . | quote }}
+            {{- end }}
+          env:
+            - name: NODE_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: NODE_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+          ports:
+            - name: metrics
+              containerPort: 9402
+              protocol: TCP
+          securityContext:
+            {{- if .Values.agent.hostPID }}
+            # Reading /proc/<pid>/fd of other users needs root and SYS_PTRACE.
+            runAsUser: 0
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+              add: ["SYS_PTRACE"]
+            seLinuxOptions:
+              type: spc_t
+            seccompProfile:
+              type: RuntimeDefault
+            {{- else }}
+            {{- include "gpuwarden.containerSecurity" . | nindent 12 }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.agent.resources | nindent 12 }}
+          {{- if not .Values.agent.hostPID }}
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: metrics
+            periodSeconds: 30
+          {{- end }}
+{{- end }}

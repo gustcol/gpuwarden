@@ -1,0 +1,11 @@
+{{- if .Values.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "gpuwarden.fullname" . }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- merge (deepCopy .Values.prometheusRule.labels) (include "gpuwarden.labels" (dict "root" . "component" "exporter") | fromYaml) | toYaml | nindent 4 }}
+spec:
+  {{- .Files.Get "files/prometheus-rules.yaml" | nindent 2 }}
+{{- end }}

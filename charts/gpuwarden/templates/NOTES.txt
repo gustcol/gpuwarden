@@ -1,0 +1,44 @@
+GPUWarden is installed in namespace {{ .Release.Namespace }}.
+{{- if .Values.scan.enabled }}
+
+Scan: runs on schedule {{ .Values.scan.schedule | quote }}. Its account can get and list cluster
+objects, without Secrets. Run the first scan now:
+
+  kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ include "gpuwarden.fullname" . }}-scan first-scan
+  kubectl -n {{ .Release.Namespace }} logs job/first-scan
+
+The Job shows as Failed when there are findings or the scan is incomplete.
+{{- if include "gpuwarden.openshift" . }}
+Rendered for OpenShift. It runs under restricted-v2 and needs no SCC change.
+{{- end }}
+{{- end }}
+{{- if .Values.agent.enabled }}
+
+Agent: one pod per matching node. Its token can get and list ALL pods in the
+cluster, with their full specs, and three Dynamic Resource Allocation kinds.
+{{- if .Values.agent.hostPID }}
+
+WARNING: agent.hostPID is on. The agent runs as root in the host PID namespace
+with CAP_SYS_PTRACE and the spc_t SELinux type. It can inspect and attach to
+every process on the node.
+
+Its pods are refused until the namespace allows the privileged level:
+
+  kubectl label ns {{ .Release.Namespace }} pod-security.kubernetes.io/enforce=privileged --overwrite
+{{- if include "gpuwarden.openshift" . }}
+
+On OpenShift a cluster admin also has to allow it. This chart creates no SCC.
+Review deploy/agent/optional/openshift-scc.yaml, change its users entry to
+
+  system:serviceaccount:{{ .Release.Namespace }}:{{ include "gpuwarden.fullname" . }}-agent
+
+and apply it. Delete it after helm uninstall.
+{{- end }}
+{{- else }}
+It runs without root or host access. On OpenShift, restricted-v2 admits it.
+{{- end }}
+{{- end }}
+{{- if not (or .Values.scan.enabled .Values.agent.enabled) }}
+
+Nothing is enabled, so nothing was created.
+{{- end }}

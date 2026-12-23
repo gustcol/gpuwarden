@@ -1,0 +1,85 @@
+# Kept equal to the ClusterRole in deploy/scanner-rbac.yaml. A test checks it.
+# Core
+- apiGroups: [""]
+  resources:
+    - namespaces
+    - nodes
+    - pods
+    - serviceaccounts
+    - resourcequotas
+    - replicationcontrollers
+    - configmaps
+    - persistentvolumeclaims
+  verbs: ["get", "list"]
+- apiGroups: ["apps"]
+  resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+  verbs: ["get", "list"]
+- apiGroups: ["batch"]
+  resources: ["jobs", "cronjobs"]
+  verbs: ["get", "list"]
+- apiGroups: ["networking.k8s.io"]
+  resources: ["networkpolicies"]
+  verbs: ["get", "list"]
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: ["roles", "rolebindings", "clusterroles", "clusterrolebindings"]
+  verbs: ["get", "list"]
+- apiGroups: ["admissionregistration.k8s.io"]
+  resources: ["validatingwebhookconfigurations", "mutatingwebhookconfigurations"]
+  verbs: ["get", "list"]
+- apiGroups: ["node.k8s.io"]
+  resources: ["runtimeclasses"]
+  verbs: ["get", "list"]
+- apiGroups: ["storage.k8s.io"]
+  resources: ["storageclasses"]
+  verbs: ["get", "list"]
+# OpenShift (optional)
+- apiGroups: ["apps.openshift.io"]
+  resources: ["deploymentconfigs"]
+  verbs: ["get", "list"]
+- apiGroups: ["security.openshift.io"]
+  resources: ["securitycontextconstraints"]
+  verbs: ["get", "list"]
+- apiGroups: ["project.openshift.io"]
+  resources: ["projects"]
+  verbs: ["get", "list"]
+- apiGroups: ["config.openshift.io"]
+  resources: ["apiservers"]
+  verbs: ["get", "list"]
+- apiGroups: ["operator.openshift.io"]
+  resources: ["networks"]
+  verbs: ["get", "list"]
+# NVIDIA GPU Operator (optional)
+- apiGroups: ["nvidia.com"]
+  resources: ["clusterpolicies"]
+  verbs: ["get", "list"]
+# Multus and MultiNetworkPolicy (optional)
+- apiGroups: ["k8s.cni.cncf.io"]
+  resources: ["network-attachment-definitions", "multi-networkpolicies"]
+  verbs: ["get", "list"]
+# Cilium (optional)
+- apiGroups: ["cilium.io"]
+  resources: ["ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies"]
+  verbs: ["get", "list"]
+# Calico (optional)
+- apiGroups: ["crd.projectcalico.org"]
+  resources: ["felixconfigurations"]
+  verbs: ["get", "list"]
+# Trustee operator (optional)
+- apiGroups: ["confidentialcontainers.org"]
+  resources: ["kbsconfigs", "trusteeconfigs"]
+  verbs: ["get", "list"]
+# Dynamic Resource Allocation (optional)
+- apiGroups: ["resource.k8s.io"]
+  resources: ["deviceclasses", "resourceslices", "resourceclaims", "resourceclaimtemplates"]
+  verbs: ["get", "list"]
+# KubeRay (optional)
+- apiGroups: ["ray.io"]
+  resources: ["rayclusters"]
+  verbs: ["get", "list"]
+# Batch schedulers (optional)
+- apiGroups: ["kueue.x-k8s.io"]
+  resources: ["clusterqueues", "localqueues"]
+  verbs: ["get", "list"]
+- apiGroups: ["scheduling.volcano.sh"]
+  resources: ["queues"]
+  verbs: ["get", "list"]

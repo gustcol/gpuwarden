@@ -1,0 +1,88 @@
+{{- if .Values.scan.enabled }}
+{{- $c := dict "root" . "component" "exporter" }}
+# Serves the latest result. It has no service account token, so the part that
+# listens on the network can't read the cluster.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "gpuwarden.fullname" . }}-exporter
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gpuwarden.labels" $c | nindent 4 }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "gpuwarden.selectorLabels" $c | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "gpuwarden.labels" $c | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with include "gpuwarden.pullSecrets" . }}
+      {{- . | nindent 6 }}
+      {{- end }}
+      {{- with .Values.scan.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.scan.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        {{- if not (include "gpuwarden.openshift" .) }}
+        fsGroup: 65532
+        {{- end }}
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: exporter
+          image: {{ include "gpuwarden.image" (dict "image" .Values.image "key" "image") | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - exporter
+            - --file=/metrics/scan.prom
+            - --listen=:9403
+          ports:
+            - name: metrics
+              containerPort: 9403
+              protocol: TCP
+          securityContext:
+            {{- include "gpuwarden.containerSecurity" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.scan.exporter.resources | nindent 12 }}
+          # Not an HTTP probe: /metrics answers 503 until the first scan.
+          readinessProbe:
+            tcpSocket:
+              port: metrics
+            periodSeconds: 30
+          volumeMounts:
+            - name: metrics
+              mountPath: /metrics
+              readOnly: true
+      volumes:
+        - name: metrics
+          persistentVolumeClaim:
+            claimName: {{ include "gpuwarden.fullname" . }}-metrics
+            readOnly: true
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "gpuwarden.fullname" . }}-exporter
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gpuwarden.labels" $c | nindent 4 }}
+spec:
+  selector:
+    {{- include "gpuwarden.selectorLabels" $c | nindent 4 }}
+  ports:
+    - name: metrics
+      port: 9403
+      targetPort: metrics
+{{- end }}

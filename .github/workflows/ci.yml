@@ -32,6 +32,41 @@ jobs:
             echo "bad fixtures produced no failing findings"; exit 1
           fi
 
+  chart:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Downloaded and checked against a pinned checksum. Change the version
+      # and the checksum together.
+      - name: Install helm and kubeconform
+        env:
+          HELM_VERSION: v3.20.1
+          HELM_SHA256: 0165ee4a2db012cc657381001e593e981f42aa5707acdd50658326790c9d0dc3
+          KUBECONFORM_VERSION: v0.7.0
+          KUBECONFORM_SHA256: c31518ddd122663b3f3aa874cfe8178cb0988de944f29c74a0b9260920d115d3
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/chart-tools"
+          cd "$RUNNER_TEMP/chart-tools"
+          curl -fsSLo helm.tar.gz "https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
+          curl -fsSLo kubeconform.tar.gz "https://github.com/yannh/kubeconform/releases/download/$KUBECONFORM_VERSION/kubeconform-linux-amd64.tar.gz"
+          printf '%s  %s\n' "$HELM_SHA256" helm.tar.gz "$KUBECONFORM_SHA256" kubeconform.tar.gz | sha256sum --check
+          tar -xzf helm.tar.gz --strip-components=1 linux-amd64/helm
+          tar -xzf kubeconform.tar.gz kubeconform
+      - name: Test the chart
+        env:
+          HELM: ${{ runner.temp }}/chart-tools/helm
+          KUBECONFORM: ${{ runner.temp }}/chart-tools/kubeconform
+        run: |
+          shellcheck -x tools/chart-test.sh
+          tools/chart-test.sh
+
   govulncheck:
     runs-on: ubuntu-latest
     timeout-minutes: 15
