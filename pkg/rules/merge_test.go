@@ -131,11 +131,11 @@ func TestEveryMergedFindingSurvivesOnAnOwner(t *testing.T) {
 			refs := ""
 			switch {
 			case owner[i] >= 0:
-				refs = ref("Deployment", fmt.Sprint("d", owner[i]), fmt.Sprint("u", owner[i]))
+				refs = ref("ReplicaSet", fmt.Sprint("d", owner[i]), fmt.Sprint("u", owner[i]))
 			case owner[i] < -2:
 				refs = ref("Custom", "gone", "gone")
 			}
-			docs = append(docs, object("Deployment", fmt.Sprint("d", i), fmt.Sprint("u", i), refs))
+			docs = append(docs, object("ReplicaSet", fmt.Sprint("d", i), fmt.Sprint("u", i), refs))
 		}
 		kept := map[string]bool{}
 		for _, name := range mergedNames(t, docs...) {
@@ -143,10 +143,10 @@ func TestEveryMergedFindingSurvivesOnAnOwner(t *testing.T) {
 		}
 		for i := range n {
 			j := i
-			for step := 0; step <= n && j >= 0 && !kept[fmt.Sprint("Deployment/d", j)]; step++ {
+			for step := 0; step <= n && j >= 0 && !kept[fmt.Sprint("ReplicaSet/d", j)]; step++ {
 				j = owner[j]
 			}
-			if j < 0 || !kept[fmt.Sprint("Deployment/d", j)] {
+			if j < 0 || !kept[fmt.Sprint("ReplicaSet/d", j)] {
 				t.Fatalf("round %d: the finding of d%d is gone: owners %v, kept %v", round, i, owner, kept)
 			}
 		}
@@ -281,11 +281,11 @@ func TestOwnerChainDepth(t *testing.T) {
 		for i := range n {
 			above := ""
 			if i+1 < n {
-				above = ref("Deployment", fmt.Sprint("d", i+1), fmt.Sprint("u", i+1))
+				above = ref("ReplicaSet", fmt.Sprint("d", i+1), fmt.Sprint("u", i+1))
 			}
-			docs = append(docs, object("Deployment", fmt.Sprint("d", i), fmt.Sprint("u", i), above))
+			docs = append(docs, object("ReplicaSet", fmt.Sprint("d", i), fmt.Sprint("u", i), above))
 		}
-		docs = append(docs, object("Pod", "p", "p", ref("Deployment", "d0", "u0")))
+		docs = append(docs, object("Pod", "p", "p", ref("ReplicaSet", "d0", "u0")))
 		if got := mergedNames(t, docs...); len(got) != want {
 			t.Errorf("%d owners: %v, want %d findings", n, got, want)
 		}
@@ -327,7 +327,7 @@ func TestEveryDroppedFindingIsOnAnOwnerThatNamesThePod(t *testing.T) {
 		claim := func(i int) string {
 			switch {
 			case i >= 0:
-				return ref("Deployment", fmt.Sprint("d", i), fmt.Sprint("u", i))
+				return ref("ReplicaSet", fmt.Sprint("d", i), fmt.Sprint("u", i))
 			case i < -2:
 				return ref("Custom", "gone", "gone")
 			}
@@ -336,7 +336,7 @@ func TestEveryDroppedFindingIsOnAnOwnerThatNamesThePod(t *testing.T) {
 		for i := range n {
 			owner[i] = r.IntN(n+4) - 4
 			spec[i] = []int{0, 0, 0, 1, 6}[r.IntN(5)]
-			docs = append(docs, with(object("Deployment", fmt.Sprint("d", i), fmt.Sprint("u", i), claim(owner[i])), variants[spec[i]].spec))
+			docs = append(docs, with(object("ReplicaSet", fmt.Sprint("d", i), fmt.Sprint("u", i), claim(owner[i])), variants[spec[i]].spec))
 		}
 		podOwner, podSpec := make([]int, pods), make([]int, pods)
 		for p := range pods {
