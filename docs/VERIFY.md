@@ -389,7 +389,7 @@ The same goes for any pod that declares more ports than the one the kubelet
 probes. A network plugin that rejects a connection instead of dropping it gives
 a refused connection, which looks the same as nothing listening. The built-in
 network policy controller of k3s does that (seen on v1.35.3), so B6 cannot
-pass there: with an ingress policy on the exporter it says it could not tell.
+pass there on a network policy alone: with an ingress policy on the exporter it says it could not tell.
 
 The client reads the answer as a stream and keeps none of it. Only the address,
 a three digit status and the yes or no about other namespaces reach the logs,

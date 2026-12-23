@@ -1,6 +1,7 @@
 # Cross-layer rules (`gpuwarden correlate`)
 
-This is a first version. It has only run on synthetic recordings. No rule and
+This is a first version. It has run on synthetic recordings, and on job records
+of a real Slurm next to made-up GPU and network records. No rule and
 no threshold in it was checked against a real cluster, and there is no
 collector for network flows. `gpuwarden flows` converts NetObserv exports,
 and it has not run on a live one. Read the numbers below as a test that the

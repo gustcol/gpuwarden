@@ -36,12 +36,13 @@ rule details and known limits.
 - `gpuwarden agent` is a read-only node agent (DaemonSet manifests in
   `deploy/agent/`) that records GPU use per pod as JSON lines, and
   `gpuwarden anomaly` runs a rule and median/MAD model over a recording. See
-  [docs/TELEMETRY.md](TELEMETRY.md); tried on one GPU host so far.
+  [docs/TELEMETRY.md](TELEMETRY.md); tried on one GPU host and on one
+  Kubernetes node with a GPU so far.
 - `gpuwarden correlate` joins saved scheduler, GPU, network and host records
-  offline and runs five cross-layer rules (XLR-001 to XLR-005). A finding
+  offline and runs six cross-layer rules (XLR-001 to XLR-006). A finding
   lists its evidence per layer, and a rule that lacks a layer is reported as
-  not evaluated. It has only run on synthetic recordings, and there is no
-  flow collector yet. On Slurm, saved `scontrol -d show job --json` output
+  not evaluated. It has run on synthetic recordings and on job records of a
+  real Slurm, and there is no flow collector yet. On Slurm, saved `scontrol -d show job --json` output
   (`--scontrol-jobs`) lets XLR-001 tell which job was given which GPU. That
   has run on a real Slurm with made-up GPU devices. See
   [docs/CORRELATE.md](CORRELATE.md). With your own lists it also matches
@@ -49,8 +50,8 @@ rule details and known limits.
   with the agreed share, see [Operator lists](#operator-lists).
 - `gpuwarden attest` checks an AMD SEV-SNP report and an NVIDIA attestation
   token offline against your own nonce, see
-  [Attestation evidence](#attestation-evidence). It has not been tried on real
-  hardware of our own.
+  [Attestation evidence](#attestation-evidence). It has checked a real
+  SEV-SNP report, and no real NVIDIA token yet.
 - `gpuwarden flows --from netobserv` converts flow logs of the Network
   Observability operator (Kafka or Loki JSON) for `correlate --flows`. Offline
   and read only. It has not run on a live NetObserv export. Sampled data is
@@ -97,7 +98,7 @@ uses 3 when records could not be judged or are sampled (`--allow-skipped`
 accepts that), and when it wrote nothing (always). With `--dir`, symlinks to files and directories are followed only
 when they stay inside the scanned directory (a directory already walked is not walked twice), and the directory argument itself may be a symlink.
 
-Version: `make build` stamps `0.0.2-dev+<short commit>` (with `.dirty` when
+Version: `make build` stamps `0.2.0-dev+<short commit>` (with `.dirty` when
 the tree has local changes), or the tag itself on an exact tag. That string is
 what `gpuwarden version` and `tool.version` in the JSON report show.
 
@@ -1473,9 +1474,9 @@ by attestation": it leads to an AMD root built into the program. An item from
 the NVIDIA token says "signed under the anchor you gave": no NVIDIA root is
 built in, so it is worth what your `--nvidia-root` file is worth.
 
-It has been tested on made-up evidence, on one published SEV-SNP report and on
-the format of one published NVIDIA token. It has not been tried on real
-hardware of our own.
+It has been tested on made-up evidence, on a report from a rented SEV-SNP VM, on
+one published SEV-SNP report and on the format of one published NVIDIA token. It
+has not been tried on a token from a real confidential GPU.
 
 ### A complete example
 
