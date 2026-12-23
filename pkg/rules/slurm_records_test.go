@@ -5,6 +5,7 @@ package rules_test
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -94,6 +95,62 @@ func TestSlurmFreeTextCannotRewriteRecords(t *testing.T) {
 	}
 }
 
+// Every header starts a record, however far it is indented: a record must not
+// disappear into the one above it.
+func TestSlurmIndentedHeaderKeepsThePartition(t *testing.T) {
+	share := rewrite(partFile, "Exclusive=NODE", "Exclusive=NO")
+	cpuFirst := func(f, text string) string {
+		if f != partFile {
+			return text
+		}
+		var gpu, rest []string
+		for _, line := range strings.Split(strings.TrimRight(text, "\n"), "\n") {
+			if strings.HasPrefix(line, "PartitionName=gpu") {
+				gpu = append(gpu, "    "+line)
+			} else {
+				rest = append(rest, line)
+			}
+		}
+		return strings.Join(append(rest, gpu...), "\n") + "\n"
+	}
+	bom := func(f, text string) string { return "\ufeff" + text }
+	headerFirst := rewrite(partFile, `\A.*Synthetic.*\n`, "")
+	want, _, _ := slurmVerdict(t, copyFixture(t, "current-good", share))
+	for name, edit := range map[string]func(string, string) string{
+		"gpu partition indented after another": cpuFirst,
+		"byte order mark":                      allOf(headerFirst, bom),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, u, _ := slurmVerdict(t, copyFixture(t, "current-good", allOf(share, edit)))
+			if f != want || f == "" || u != "" {
+				t.Errorf("want findings %q, got %q, unjudged %q", want, f, u)
+			}
+		})
+	}
+}
+
+// A line with Nodes= and no PartitionName header is a partition that cannot be
+// judged, not text to ignore.
+func TestSlurmHeaderlessNodesLineIsReported(t *testing.T) {
+	const partitions = "GPW-103,GPW-104,GPW-105,GPW-112"
+	for name, edit := range map[string]func(string, string) string{
+		"header lost in the middle":       rewrite(partFile, `^PartitionName=cpu `, ""),
+		"header lost on the first":        allOf(rewrite(partFile, `\A.*Synthetic.*\n`, ""), rewrite(partFile, `^PartitionName=gpu `, "")),
+		"header lost, over several lines": allOf(multiLine(partFile), rewrite(partFile, `^PartitionName=cpu\n?`, "")),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, u, _ := slurmVerdict(t, copyFixture(t, "current-good", edit))
+			if u != partitions {
+				t.Errorf("want unjudged %q, got %q", partitions, u)
+			}
+		})
+	}
+	_, u, _ := slurmVerdict(t, copyFixture(t, "current-good", rewrite(partFile, `^(PartitionName=cpu .*)$`, "$1\n   KV=x Nodes=y")))
+	if u != "" {
+		t.Errorf("Nodes= inside free text: unjudged %q", u)
+	}
+}
+
 // Slurm prints Nodes and Gres even when they are empty, so a record without
 // them is not read as having none.
 func TestSlurmAbsentNodesOrGresIsUnknown(t *testing.T) {
@@ -139,11 +196,19 @@ func TestSlurmExclusivityForms(t *testing.T) {
 		{"USER against ExclusiveUser=NO", gpu("Exclusive=USER ExclusiveUser=NO"), "", "GPW-103,GPW-112"},
 		{"NODE with ExclusiveUser=NO", gpu("Exclusive=NODE ExclusiveUser=NO"), "", ""},
 		// Up to 25.11 only the block topology acts on ExclusiveTopo.
-		{"ExclusiveTopo with blocks on 25.11", topo("topology/block", "25.11.9"), "", ""},
 		{"ExclusiveTopo with blocks on 24.05", topo("topology/block", "24.05.8"), "", ""},
-		{"ExclusiveTopo with a tree", topo("topology/tree", "25.11.9"), "GPW-103,GPW-112", ""},
-		{"ExclusiveTopo with flat", topo("topology/flat", "25.11.9"), "GPW-103,GPW-112", ""},
-		{"ExclusiveTopo with an unknown plugin", topo("topology/ring", "25.11.9"), "", "GPW-103,GPW-112"},
+		{"ExclusiveTopo with blocks on 24.11", topo("topology/block", "24.11.7"), "", ""},
+		{"ExclusiveTopo with a tree", topo("topology/tree", "24.11.7"), "GPW-103,GPW-112", ""},
+		{"ExclusiveTopo with flat", topo("topology/flat", "24.05.8"), "GPW-103,GPW-112", ""},
+		{"ExclusiveTopo with an unknown plugin", topo("topology/ring", "24.11.7"), "", "GPW-103,GPW-112"},
+		// From 25.05 a topology.yaml overrides the plugin that is printed.
+		{"ExclusiveTopo with blocks on 25.05", topo("topology/block", "25.05.9"), "", "GPW-103,GPW-112"},
+		{"ExclusiveTopo with blocks on 25.11", topo("topology/block", "25.11.9"), "", "GPW-103,GPW-112"},
+		{"ExclusiveTopo with a tree on 25.11", topo("topology/tree", "25.11.9"), "", "GPW-103,GPW-112"},
+		{"ExclusiveTopo on an unreadable release", topo("topology/block", "unknown"), "", "GPW-103,GPW-112"},
+		{"TOPO with OverSubscribe=YES", allOf(gpu("Exclusive=TOPO"), rewrite(partFile, `^(PartitionName=gpu.*?) OverSubscribe=NO`, "$1 OverSubscribe=YES:4")), "", "GPW-103,GPW-112"},
+		{"TOPO with OverSubscribe=FORCE", allOf(gpu("Exclusive=TOPO"), rewrite(partFile, `^(PartitionName=gpu.*?) OverSubscribe=NO`, "$1 OverSubscribe=FORCE:2")), "", "GPW-103,GPW-112"},
+		{"TOPO with OverSubscribe=NO", gpu("Exclusive=TOPO"), "", ""},
 		{"ExclusiveTopo without TopologyPlugin", allOf(gpu("ExclusiveUser=NO ExclusiveTopo=YES"), rewrite(cfgFile, "= 26\\.11\\.1", "= 25.11.9")), "", "GPW-103,GPW-112"},
 		{"ExclusiveTopo with a named topology", allOf(topo("topology/block", "25.11.9"), rewrite(partFile, "ExclusiveTopo=YES", "ExclusiveTopo=YES Topology=rack")), "", "GPW-103,GPW-112"},
 		{"ExclusiveTopo=NO", gpu("ExclusiveUser=NO ExclusiveTopo=NO"), "GPW-103,GPW-112", ""},

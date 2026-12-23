@@ -211,8 +211,12 @@ func slurmExclusivity(p model.Resource, all []model.Resource) (exclusive, known 
 	topo := slurmBool(p.Setting("exclusivetopo"))
 	if s := slurmLookup(p, "exclusive"); s.present {
 		switch strings.ToUpper(s.value()) {
-		case "NODE", "TOPO":
+		case "NODE":
 			return true, true
+		case "TOPO":
+			// A TOPO partition prints OverSubscribe=NO, never YES or FORCE.
+			agrees := mode != "YES" && mode != "FORCE"
+			return agrees, agrees
 		case "USER":
 			agrees := user || !slurmLookup(p, "exclusiveuser").present
 			return agrees, agrees
@@ -233,12 +237,17 @@ func slurmExclusivity(p model.Resource, all []model.Resource) (exclusive, known 
 	return false, slurmLookup(p, "exclusiveuser").present
 }
 
+// slurmTopologyFile is the first release that reads topology.yaml.
+var slurmTopologyFile = [2]int{25, 5}
+
 // slurmTopoActs reports whether ExclusiveTopo=YES has an effect. Up to 25.11
 // only the block topology plugin acts on it: it then keeps other jobs off the
-// blocks, and so off the nodes, of a job in the partition. A partition that
-// names a topology of its own (topology.yaml) cannot be judged.
+// blocks, and so off the nodes, of a job in the partition. From 25.05 a
+// topology.yaml replaces TopologyPlugin, which scontrol still prints, so the
+// plugin in use is only known on older releases.
 func slurmTopoActs(p model.Resource, all []model.Resource) (acts, known bool) {
-	if p.Setting("topology") != "" {
+	rel := slurmReleaseOf(all)
+	if !rel.known || slices.Compare(rel.parts[:], slurmTopologyFile[:]) >= 0 || p.Setting("topology") != "" {
 		return false, false
 	}
 	for _, r := range all {
@@ -266,7 +275,7 @@ func slurmPartitionGap(all []model.Resource) string {
 	if len(names) == 0 {
 		return ""
 	}
-	return "scontrol show partition does not say in a known form whether these partitions are exclusive (unknown value, keys that disagree, or ExclusiveTopo with an unknown topology): " + slurmFew(names)
+	return "scontrol show partition does not say in a known form whether these partitions are exclusive (unknown value, keys that disagree, or ExclusiveTopo where the topology in use is not known): " + slurmFew(names)
 }
 
 // slurmFew lists a few names, for details that could otherwise be very long.
@@ -284,8 +293,11 @@ func slurmFew(names []string) string {
 func withGPUFacts(partitions bool, gap slurmGap) slurmGap {
 	return func(all []model.Resource) string {
 		var nodes, parts []string
+		headerless := false
 		for _, r := range all {
 			switch {
+			case partitions && r.Kind() == model.KindSlurmPartition && r.Setting("partitionname") == "":
+				headerless = true
 			case r.Kind() == model.KindSlurmNode && !slurmLookup(r, "gres").present:
 				nodes = append(nodes, r.Name())
 			case partitions && r.Kind() == model.KindSlurmPartition && !slurmLookup(r, "nodes").present:
@@ -298,6 +310,9 @@ func withGPUFacts(partitions bool, gap slurmGap) slurmGap {
 		}
 		if len(parts) > 0 {
 			why = append(why, "scontrol show partition has no Nodes for "+slurmFew(parts))
+		}
+		if headerless {
+			why = append(why, "scontrol show partition output has a Nodes= line without a PartitionName= header")
 		}
 		if g := gap(all); g != "" {
 			why = append(why, g)

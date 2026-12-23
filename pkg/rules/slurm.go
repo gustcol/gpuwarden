@@ -160,7 +160,8 @@ func gpuPartitions(all []model.Resource) (ps []model.Resource, undetermined map[
 	anyGPU := len(gpu) > 0 || unnamed
 	undetermined = map[string]bool{}
 	for _, r := range all {
-		if r.Kind() != model.KindSlurmPartition {
+		// A line that lost its header is only noted, see withGPUFacts.
+		if r.Kind() != model.KindSlurmPartition || r.Setting("partitionname") == "" {
 			continue
 		}
 		list := r.Setting("nodes")
@@ -270,7 +271,7 @@ func checkSlurmOversubscribe(res model.Resource, all []model.Resource, sc *scope
 				"%s, OverSubscribe is %s and %s is %s, so jobs of different users can run on the same node at the same time and share the host: memory bandwidth, /dev/shm if not contained, PCIe and NVLink peers",
 				gpuPartitionNote(p, undetermined), shown(res.Setting("oversubscribe")), key, shown(value))
 			if slurmBool(res.Setting("exclusivetopo")) {
-				msg += ". ExclusiveTopo=YES does not change that: up to 25.11 only the block topology plugin acts on it"
+				msg += ". ExclusiveTopo=YES does not change that: only the block topology plugin acts on it"
 			}
 			if slurmDevicesFenced(all) {
 				msg += ". ConstrainDevices=yes and task/cgroup are in place, so each job only sees its own GPUs; this is medium instead of high"

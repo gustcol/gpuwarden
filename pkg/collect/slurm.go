@@ -4,6 +4,7 @@
 package collect
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -197,6 +198,12 @@ func quoteFirst(data []byte) string {
 // not collected: an empty file or an error message must never read as "the
 // cluster has no partitions or nodes".
 func buildSlurm(in map[string][]byte, problems map[string]string) *Result {
+	// Some editors and shells put a byte order mark at the start of a file.
+	text := make(map[string][]byte, len(in))
+	for key, data := range in {
+		text[key] = bytes.TrimPrefix(data, []byte("\ufeff"))
+	}
+	in = text
 	res := &Result{NotCollected: map[string]bool{}, Details: map[string]string{}}
 	missing := func(kind, key, why string) {
 		res.NotCollected[kind] = true
@@ -228,11 +235,19 @@ func buildSlurm(in map[string][]byte, problems map[string]string) *Result {
 			return
 		}
 		n := 0
+		var headerless []model.Resource
 		for _, rec := range ParseSlurmRecords(string(data)) {
 			if name := rec[nameKey]; name != "" {
 				res.Resources = append(res.Resources, model.NewSlurm(kind, name, asAny(rec)))
 				n++
+			} else if _, ok := rec["nodes"]; ok && kind == model.KindSlurmPartition {
+				// Kept without a name, so the rules can say they could not
+				// judge it.
+				headerless = append(headerless, model.NewSlurm(kind, HeaderlessPartition, asAny(rec)))
 			}
+		}
+		if n > 0 {
+			res.Resources = append(res.Resources, headerless...)
 		}
 		if n == 0 {
 			missing(kind, key, "no records in the output; "+quoteFirst(data))
@@ -322,6 +337,10 @@ func parseSlurmConfig(data []byte) *slurmConfig {
 
 var pairKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
+// HeaderlessPartition is the name given to a partition line that lost its
+// PartitionName= header. It has no partitionname key.
+const HeaderlessPartition = "(no PartitionName)"
+
 // ParseSlurmPairs reads one line of space separated Key=Value pairs, the
 // format of `scontrol show ... -o` and of gres.conf. A word that is not a
 // Key=Value pair belongs to the value before it, because some values hold
@@ -337,8 +356,17 @@ func ParseSlurmPairs(line string) map[string]string {
 	out := map[string]string{}
 	last := ""
 	free := false // inside a free text field, everything is text
+	// The value of last is built here: adding to the map entry word by word
+	// takes quadratic time on a long reason.
+	var value strings.Builder
+	flush := func() {
+		if last != "" {
+			out[last] = value.String()
+		}
+	}
 	for _, tok := range strings.Fields(line) {
-		if k, v, ok := strings.Cut(tok, "="); ok && pairKey.MatchString(k) && !free {
+		if k, v, ok := strings.Cut(tok, "="); ok && !free && pairKey.MatchString(k) {
+			flush()
 			k = strings.ToLower(k)
 			if old, seen := out[k]; seen {
 				if k == "gres" && !strings.Contains(old, "gpu") && strings.Contains(v, "gpu") {
@@ -349,25 +377,34 @@ func ParseSlurmPairs(line string) map[string]string {
 			}
 			last = k
 			out[k] = v
+			value.Reset()
+			value.WriteString(v)
 			free = k == "reason" || k == "comment" || k == "extra" || k == "kv"
 			continue
 		}
 		if last != "" {
-			out[last] += " " + tok
+			value.WriteByte(' ')
+			value.WriteString(tok)
 		}
 	}
+	flush()
 	return out
 }
 
 // ParseSlurmRecords reads `scontrol show partition|node` output, saved with or
 // without -o. A record starts with a line that begins with PartitionName= or
-// NodeName=, and every other line belongs to the record above it, after all its
-// real fields. A header indented more than the first one is such a line too:
-// it can only be text a user wrote, in a reason for instance.
+// NodeName=, however far it is indented, and every other line belongs to the
+// record above it, after all its real fields. Text a user wrote can then add a
+// record, but never hide one.
+//
+// A line with Nodes= that no header can own, before the first one or after a
+// partition that already has its Nodes, is a partition that lost its header.
+// It is returned without a name.
 func ParseSlurmRecords(text string) []map[string]string {
 	var out []map[string]string
 	var record []string
-	indent := -1 // of the first header
+	open := false                       // inside a record
+	partition, hasNodes := false, false // about that record
 	flush := func() {
 		if rec := ParseSlurmPairs(strings.Join(record, " ")); len(rec) > 0 {
 			out = append(out, rec)
@@ -375,17 +412,18 @@ func ParseSlurmRecords(text string) []map[string]string {
 		record = record[:0]
 	}
 	for _, line := range strings.Split(text, "\n") {
-		body := strings.TrimLeft(line, " \t")
-		depth := len(line) - len(body)
-		key, _, _ := strings.Cut(body, "=")
-		header := strings.EqualFold(key, "PartitionName") || strings.EqualFold(key, "NodeName")
-		if header && (indent < 0 || depth <= indent) {
+		key, _, _ := strings.Cut(strings.TrimLeft(line, " \t"), "=")
+		isPartition := strings.EqualFold(key, "PartitionName")
+		header := isPartition || strings.EqualFold(key, "NodeName")
+		_, nodes := ParseSlurmPairs(line)["nodes"]
+		if header || (nodes && (!open || (partition && hasNodes))) {
 			flush()
-			indent = depth
+			open, partition, hasNodes = true, isPartition || !header, false
 		}
+		hasNodes = hasNodes || nodes
 		record = append(record, line)
-		if indent < 0 {
-			flush() // nothing to belong to yet
+		if !open {
+			flush() // nothing to belong to
 		}
 	}
 	flush()

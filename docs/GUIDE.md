@@ -518,7 +518,8 @@ matter:
 | job isolation plugin | up to 25.05 | `JobContainerType` |
 | | 25.11 and newer | `NamespaceType`, plugins `namespace/tmpfs` and `namespace/linux`; the old names still load and are printed as written |
 | partition exclusivity | up to 25.11 | `ExclusiveUser=YES` or `NO`, `OverSubscribe=EXCLUSIVE` |
-| | 24.05 to 25.11 | `ExclusiveTopo=YES` counts as exclusive with `TopologyPlugin=topology/block` only; no other topology plugin acts on it |
+| | 24.05 and 24.11 | `ExclusiveTopo=YES` counts as exclusive with `TopologyPlugin=topology/block` only; no other topology plugin acts on it |
+| | 25.05 to 25.11 | `ExclusiveTopo=YES` is not judged: a `topology.yaml` replaces `TopologyPlugin`, which is still printed |
 | | 26.05 and newer | `Exclusive=NO`, `NODE`, `USER` or `TOPO`; `OverSubscribe` no longer says `EXCLUSIVE` |
 | `SelectTypeParameters` | all checked | no line when unset |
 | cgroup settings in `scontrol show config` | all checked | `yes` or `no`, always printed; `ConstrainDeviceMemory` is new in 26.11 and no rule reads it |
@@ -534,8 +535,11 @@ happens when:
 - a line a release always prints is missing from the config, or a node record
   has no `Gres` or a partition record no `Nodes` (both are `(null)` when empty);
 - a partition says nothing known about exclusivity, `Exclusive` and an older
-  key disagree, or `ExclusiveTopo=YES` comes with a topology that is not known
-  (no or an unknown `TopologyPlugin`, or a partition with its own `Topology`);
+  key disagree (`Exclusive=TOPO` with `OverSubscribe=YES` or `FORCE` too), or
+  `ExclusiveTopo=YES` comes with a topology that is not known (release 25.05 or
+  newer or unreadable, no or an unknown `TopologyPlugin`, or a partition with
+  its own `Topology`);
+- the partition output has a `Nodes=` line without a `PartitionName=` header;
 - the isolation plugin is not one the rules know (`tmpfs`, `linux`, `none`,
   `cncu`);
 - the meaning of a line left out when unset depends on the release, and the

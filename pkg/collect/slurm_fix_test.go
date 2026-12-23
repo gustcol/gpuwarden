@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
 	"github.com/gustcol/gpuwarden/pkg/rules"
@@ -252,5 +253,18 @@ func TestSlurmLiveOversizedOutputIsNotCollected(t *testing.T) {
 		if r.Kind() == model.KindSlurmNode {
 			t.Errorf("a node from an oversized output was parsed")
 		}
+	}
+}
+
+// A long free text field must not take quadratic time.
+func TestParseSlurmPairsLongTextIsFast(t *testing.T) {
+	line := "NodeName=n Gres=gpu:1 Reason=x" + strings.Repeat(" y", 400_000)
+	start := time.Now()
+	got := ParseSlurmPairs(line)
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("parsing took %v", d)
+	}
+	if len(got["reason"]) != 1+2*400_000 {
+		t.Errorf("reason is %d bytes", len(got["reason"]))
 	}
 }
