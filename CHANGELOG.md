@@ -65,7 +65,7 @@ production.
 
 - A Helm chart in `charts/gpuwarden` for the scheduled scan with its Prometheus
   exporter and, as an option, the node agent. You build the images yourself. The
-  chart has not been installed on a cluster yet.
+  chart was installed on OKD 4.20, not on plain Kubernetes yet.
 - `gpuwarden attest nonce` and `gpuwarden attest verify`: check an AMD SEV-SNP
   report and an NVIDIA attestation token offline against your own nonce. Tested
   on made-up evidence with test keys, on one published SEV-SNP report (from
