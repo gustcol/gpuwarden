@@ -83,7 +83,9 @@ type snpReport struct {
 	reportData, measurement, hostData []byte
 	idKeyDigest, authorKeyDigest      []byte
 	chipID                            []byte
-	cpuFamily                         uint8 // 0 before version 3
+	cpuFamily, cpuModel               uint8 // version 3 and later
+	guestSVN                          uint32
+	launchMitigations, mitigations    uint64 // version 5 and later
 	current, committed                firmware
 	signed, signature                 []byte
 }
@@ -99,6 +101,7 @@ func parseReport(data []byte) (r snpReport, reason, detail string) {
 	if !slices.Contains(reportVersions, r.version) {
 		return r, "unknown-version", fmt.Sprintf("report version %d is not one of %v", r.version, reportVersions)
 	}
+	r.guestSVN = le.Uint32(data[0x04:])
 	r.policy = le.Uint64(data[0x08:])
 	r.vmpl = le.Uint32(data[0x30:])
 	r.sigAlgo = le.Uint32(data[0x34:])
@@ -120,7 +123,7 @@ func parseReport(data []byte) (r snpReport, reason, detail string) {
 	r.reportedTCB = le.Uint64(data[0x180:])
 	reserved := [][]byte{data[0x4C:0x50], data[0x1EB:0x1EC], data[0x1EF:0x1F0]}
 	if r.version >= 3 {
-		r.cpuFamily = data[0x188]
+		r.cpuFamily, r.cpuModel = data[0x188], data[0x189]
 		reserved = append(reserved, data[0x18B:0x1A0])
 	} else {
 		reserved = append(reserved, data[0x188:0x1A0])
@@ -138,6 +141,9 @@ func parseReport(data []byte) (r snpReport, reason, detail string) {
 		reserved = append(reserved, data[0x208:signedSize])
 	default:
 		reserved = append(reserved, data[0x1F8:signedSize])
+	}
+	if r.version >= 5 {
+		r.launchMitigations, r.mitigations = le.Uint64(data[0x1F8:]), le.Uint64(data[0x200:])
 	}
 	r.signed = data[:signedSize]
 	r.signature = data[signedSize : signedSize+2*sigPartSize]
@@ -274,53 +280,60 @@ func parseKeyCert(c *x509.Certificate, turin, vlek bool) (out keyCert, err error
 	return out, nil
 }
 
-// productFamily says which names and CPU families belong to a root.
-func productFamily(product, name string, cpuFamily uint8) bool {
+// productNames are the product names in certificates under each root.
+var productNames = map[string][]string{"Milan": {"Milan"}, "Genoa": {"Genoa", "Siena", "Bergamo"}, "Turin": {"Turin"}}
+
+func namedByRoot(product, name string) bool {
 	prefix, _, _ := strings.Cut(name, "-")
-	names := map[string][]string{"Milan": {"Milan"}, "Genoa": {"Genoa", "Siena", "Bergamo"}, "Turin": {"Turin"}}
-	family := uint8(0x19)
-	if product == "Turin" {
-		family = 0x1A
-	}
-	return slices.Contains(names[product], prefix) && (cpuFamily == 0 || cpuFamily == family)
+	return slices.Contains(productNames[product], prefix)
 }
 
-// amdChain finds the pinned root that the certificate leads to.
-func amdChain(run runContext, c *checks, leaf *x509.Certificate, roots []AMDRoot, supplied []*x509.Certificate, vlek bool) (AMDRoot, bool) {
+// cpuProduct says whose root a CPU belongs under, or "" when that is not known.
+// The families and extended models are those of publication 57230, table 4.
+// Its extended model Ah, which it calls Siena, is also what
+// github.com/confidential-containers/trustee reads as Genoa.
+func cpuProduct(family, model uint8) string {
+	switch ext := model >> 4; {
+	case family == 0x19 && ext == 0:
+		return "Milan"
+	case family == 0x19 && (ext == 1 || ext == 0xA):
+		return "Genoa"
+	case family == 0x1A && ext <= 1:
+		return "Turin"
+	}
+	return ""
+}
+
+// amdChain finds the pinned root that the certificate leads to. Only the pinned
+// signing key certificate counts: another one that the root also signed may be
+// one that AMD revoked.
+func amdChain(run runContext, c *checks, leaf *x509.Certificate, roots []AMDRoot, vlek bool) (AMDRoot, bool) {
 	for _, r := range roots {
-		if r.VLEK != vlek {
+		if r.VLEK != vlek || !signedBy(leaf, r.Intermediate) || !signedBy(r.Intermediate, r.Root) {
 			continue
 		}
-		wantName := "SEV-" + r.Product
-		if vlek {
-			wantName = "SEV-VLEK-" + r.Product
-		}
-		for _, ica := range append([]*x509.Certificate{r.Intermediate}, supplied...) {
-			if ica.Subject.CommonName != wantName || !signedBy(leaf, ica) || !signedBy(ica, r.Root) {
-				continue
+		for _, cert := range []*x509.Certificate{leaf, r.Intermediate, r.Root} {
+			if !validAt(cert, run.now) {
+				c.fail("chain", "certificate-expired", "the certificate %s is valid from %s to %s", value(cert.Subject.CommonName),
+					cert.NotBefore.UTC().Format("2006-01-02"), cert.NotAfter.UTC().Format("2006-01-02"))
+				return r, true
 			}
-			for _, cert := range []*x509.Certificate{leaf, ica, r.Root} {
-				if !validAt(cert, run.now) {
-					c.fail("chain", "certificate-expired", "the certificate %s is valid from %s to %s", value(cert.Subject.CommonName),
-						cert.NotBefore.UTC().Format("2006-01-02"), cert.NotAfter.UTC().Format("2006-01-02"))
-					return r, true
-				}
-			}
-			c.proven("chain", "the signing key certificate leads to AMD's %s root (SHA-256 %s)", r.Product, fingerprint(r.Root))
-			return r, true
 		}
+		c.proven("chain", "the signing key certificate leads to AMD's %s root (SHA-256 %s)", r.Product, fingerprint(r.Root))
+		return r, true
 	}
 	c.fail("chain", "not-signed-by-amd", "the signing key certificate does not lead to any AMD root this program knows")
 	return AMDRoot{}, false
 }
 
+// signedBy also pins the algorithm AMD uses, RSASSA-PSS with SHA-384.
 func signedBy(cert, parent *x509.Certificate) bool {
 	return bytes.Equal(cert.RawIssuer, parent.RawSubject) && len(cert.UnhandledCriticalExtensions) == 0 &&
-		cert.CheckSignatureFrom(parent) == nil
+		cert.SignatureAlgorithm == x509.SHA384WithRSAPSS && cert.CheckSignatureFrom(parent) == nil
 }
 
 func verifySNPFiles(run runContext, in Input) Section {
-	data, err := readFile(in.SNPReport, reportSize)
+	data, err := run.read("snp-report", in.SNPReport, reportSize)
 	if err != nil {
 		c := &checks{Section{Kind: "sev-snp"}}
 		c.unjudged("report", "unreadable", "%s", printable(err.Error()))
@@ -337,7 +350,7 @@ func verifySNPFiles(run runContext, in Input) Section {
 	var certs []*x509.Certificate
 	var certErr error
 	if len(in.CertPaths) > 0 {
-		certs, certErr = loadCerts(in.CertPaths)
+		certs, certErr = loadCerts(in.CertPaths, run.files)
 	}
 	return verifySNP(run, data, certs, certErr, roots, in.Policy.SNP)
 }
@@ -373,6 +386,8 @@ func verifySNP(run runContext, data []byte, certs []*x509.Certificate, certErr e
 	turin := false
 	var kc keyCert
 	var leaf *x509.Certificate
+	rootProduct := "" // of the pinned root the certificate leads to
+	fieldsRead := false
 	blocked := func(reason, detail string) {
 		c.unjudged("signature", reason, "%s", detail)
 		c.unjudged("chain", reason, "%s", detail)
@@ -420,55 +435,102 @@ func verifySNP(run runContext, data []byte, certs []*x509.Certificate, certErr e
 		default:
 			c.proven("signature", "the report is signed by the key in the certificate")
 		}
-		root, found := amdChain(run, c, leaf, roots, certs, vlek)
+		root, found := amdChain(run, c, leaf, roots, vlek)
 		if !found {
 			c.unjudged("chip", "no-chain", "the certificate is not AMD's, so its fields mean nothing")
 			c.unjudged("tcb", "no-chain", "the certificate is not AMD's, so its fields mean nothing")
 		} else {
-			turin = root.Product == "Turin"
-			var err error
-			if kc, err = parseKeyCert(leaf, turin, vlek); err != nil {
-				c.unjudged("chip", "bad-certificate-fields", "%s", printable(err.Error()))
-				c.unjudged("tcb", "bad-certificate-fields", "%s", printable(err.Error()))
-			} else if !productFamily(root.Product, kc.productName, r.cpuFamily) {
-				c.fail("chip", "product-mismatch", "the certificate names %s and the report CPU family 0x%x, under the %s root", value(kc.productName), r.cpuFamily, root.Product)
-				c.unjudged("tcb", "product-mismatch", "the product is not certain")
-			} else {
-				snpChip(c, r, kc, vlek, policy)
-				reported, clean := decodeTCB(r.reportedTCB, turin)
-				switch {
-				case !clean:
-					c.unjudged("tcb", "unknown-tcb-format", "reserved bytes of the reported TCB are set")
-				case reported != kc.tcb:
-					c.fail("tcb", "tcb-mismatch", "the certificate is for %s, the report says %s", kc.tcb.text(turin), reported.text(turin))
-				default:
-					c.proven("tcb", "the certificate and the report agree on %s", reported.text(turin))
-				}
-			}
-			if policy.Product != "" && policy.Product != root.Product {
-				c.fail("product", "wrong-product", "the policy wants %s, this is %s", value(policy.Product), root.Product)
-			} else if policy.Product != "" {
-				c.proven("product", "%s, as the policy wants", root.Product)
-			}
+			rootProduct, turin = root.Product, root.Product == "Turin"
+			fieldsRead = snpCertificate(c, r, leaf, root.Product, vlek, &kc)
 		}
-	} else if policy.Product != "" {
-		c.unjudged("product", "no-certificate", "the product is known from the certificate chain")
 	}
 
-	snpGuest(c, r, policy, vlek)
-	snpFloors(c, r, policy, turin, leaf != nil && kc.productName != "")
+	switch {
+	case policy.Product == "":
+	case rootProduct == "":
+		c.unjudged("product", "no-certificate", "the product is known from the certificate chain")
+	case policy.Product != rootProduct:
+		c.fail("product", "wrong-product", "the policy wants %s, this is %s", value(policy.Product), rootProduct)
+	default:
+		c.proven("product", "%s, as the policy wants", rootProduct)
+	}
+	snpProvider(c, r, kc.cspID, fieldsRead, policy.CSPIDs)
+	snpSigningKey(c, r, policy)
+	snpGuest(c, r, policy)
+	snpFloors(c, r, policy, turin, fieldsRead)
 	snpValues(c, r, policy)
+	snpUnnamed(c, r)
 	return c.finish(snpGates...)
 }
 
-func snpChip(c *checks, r snpReport, kc keyCert, vlek bool, policy *SNPPolicy) {
+// snpCertificate reads what AMD wrote into the certificate and compares it with
+// the report. It reports true when the fields belong to this product.
+func snpCertificate(c *checks, r snpReport, leaf *x509.Certificate, product string, vlek bool, out *keyCert) bool {
+	unknown := func(reason, detail string) bool {
+		c.unjudged("chip", reason, "%s", detail)
+		c.unjudged("tcb", reason, "%s", detail)
+		return false
+	}
+	turin := product == "Turin"
+	kc, err := parseKeyCert(leaf, turin, vlek)
+	if err != nil {
+		return unknown("bad-certificate-fields", printable(err.Error()))
+	}
+	cpu := cpuProduct(r.cpuFamily, r.cpuModel)
+	if !namedByRoot(product, kc.productName) || (r.version >= 3 && cpu != "" && cpu != product) {
+		c.fail("chip", "product-mismatch", "the certificate names %s and the report CPU family 0x%x model 0x%x, under the %s root",
+			value(kc.productName), r.cpuFamily, r.cpuModel, product)
+		c.unjudged("tcb", "product-mismatch", "the product is not certain")
+		return false
+	}
+	if r.version >= 3 && cpu == "" {
+		return unknown("unknown-cpu", fmt.Sprintf("CPU family 0x%x model 0x%x is not one this version knows", r.cpuFamily, r.cpuModel))
+	}
+	*out = kc
+	snpChip(c, r, kc, vlek)
+	reported, clean := decodeTCB(r.reportedTCB, turin)
+	switch {
+	case !clean:
+		c.unjudged("tcb", "unknown-tcb-format", "reserved bytes of the reported TCB are set")
+	case reported != kc.tcb:
+		c.fail("tcb", "tcb-mismatch", "the certificate is for %s, the report says %s", kc.tcb.text(turin), reported.text(turin))
+	default:
+		c.proven("tcb", "the certificate and the report agree on %s", reported.text(turin))
+	}
+	return true
+}
+
+// snpProvider checks the provider the policy names. Only a VLEK belongs to one.
+func snpProvider(c *checks, r snpReport, cspID string, known bool, wanted []string) {
+	switch {
+	case len(wanted) == 0:
+	case r.signer == signerVCEK:
+		c.fail("provider", "wrong-provider", "the report is signed with a VCEK, which belongs to no provider")
+	case r.signer != signerVLEK || !known:
+		c.unjudged("provider", "no-certificate", "the provider is known from a VLEK certificate")
+	case !slices.Contains(wanted, cspID):
+		c.fail("provider", "wrong-provider", "the VLEK belongs to provider %s, which the policy does not list", value(cspID))
+	default:
+		c.proven("provider", "provider %s, which the policy lists", value(cspID))
+	}
+}
+
+func snpSigningKey(c *checks, r snpReport, p *SNPPolicy) {
+	switch {
+	case r.signer == signerVCEK:
+		c.proven("signing-key", "signed with a VCEK, the key of one chip")
+	case r.signer != signerVLEK:
+		c.unjudged("signing-key", "unsupported-signing-key", "signing key type %d is not VCEK or VLEK", r.signer)
+	case !p.AllowVLEK:
+		c.fail("signing-key", "vlek-not-allowed", "signed with a VLEK, whose secret the cloud provider handles; set allowVlek to accept it")
+	default:
+		c.proven("signing-key", "signed with a VLEK, which the policy allows")
+	}
+}
+
+func snpChip(c *checks, r snpReport, kc keyCert, vlek bool) {
 	if vlek {
-		switch {
-		case len(policy.CSPIDs) > 0 && !slices.Contains(policy.CSPIDs, kc.cspID):
-			c.fail("chip", "wrong-provider", "the VLEK belongs to provider %s, which the policy does not list", value(kc.cspID))
-		default:
-			c.proven("chip", "VLEK of provider %s. A VLEK names no chip, so which machine signed is not shown", value(kc.cspID))
-		}
+		c.proven("chip", "VLEK of provider %s. A VLEK names no chip, so which machine signed is not shown", value(kc.cspID))
 		return
 	}
 	switch {
@@ -482,7 +544,7 @@ func snpChip(c *checks, r snpReport, kc keyCert, vlek bool, policy *SNPPolicy) {
 }
 
 // snpGuest checks what the guest was launched with and who asked.
-func snpGuest(c *checks, r snpReport, p *SNPPolicy, vlek bool) {
+func snpGuest(c *checks, r snpReport, p *SNPPolicy) {
 	bit := func(n int) bool { return r.policy>>n&1 == 1 }
 	switch {
 	case r.vmpl == vmplFromHost:
@@ -513,10 +575,6 @@ func snpGuest(c *checks, r snpReport, p *SNPPolicy, vlek bool) {
 	default:
 		c.proven("guest-policy", "%s", facts)
 	}
-	if vlek && !p.AllowVLEK {
-		c.fail("signing-key", "vlek-not-allowed", "signed with a VLEK, whose secret the cloud provider handles; set allowVlek to accept it")
-	}
-
 	var absent []string
 	for _, name := range p.RequirePlatform {
 		if r.platform>>platformBits[name]&1 == 0 {
@@ -615,10 +673,26 @@ func snpValues(c *checks, r snpReport, p *SNPPolicy) {
 		case len(v.want) == 0 && v.id == "measurement":
 			c.skip(v.id, "no-policy", "no expected launch measurement was given, so what booted is not checked (it is %s)", have)
 		case len(v.want) == 0:
+			if !allZero(v.have) {
+				c.skip(v.id, "no-policy", "the %s is %s; the policy does not name one", v.what, have)
+			}
 		case slices.ContainsFunc(v.want, func(w string) bool { return strings.EqualFold(w, have) }):
 			c.proven(v.id, "the %s is one the policy lists", v.what)
 		default:
 			c.fail(v.id, v.id+"-mismatch", "the %s is %s, which the policy does not list", v.what, have)
 		}
+	}
+}
+
+// snpUnnamed lists what is set in the report and no policy field can name.
+func snpUnnamed(c *checks, r snpReport) {
+	if r.guestSVN != 0 {
+		c.skip("guest-svn", "no-policy", "the guest SVN is %d", r.guestSVN)
+	}
+	if r.launchMitigations != 0 {
+		c.skip("launch-mitigations", "no-policy", "the mitigation vector at launch is 0x%x", r.launchMitigations)
+	}
+	if r.mitigations != 0 {
+		c.skip("current-mitigations", "no-policy", "the current mitigation vector is 0x%x", r.mitigations)
 	}
 }

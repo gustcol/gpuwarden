@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -17,6 +18,11 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/collect"
 )
 
+// createOutput makes the --json file, never over an old one. Tests replace it.
+var createOutput = func(path string) (io.WriteCloser, error) {
+	return os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+}
+
 // attestRoots replaces the pinned AMD roots in tests. There is no flag for it.
 var attestRoots []attest.AMDRoot
 
@@ -28,16 +34,28 @@ func attestCmd(args []string) int {
 		case "verify":
 			return attestVerify(args[1:])
 		case "help", "-h", "--help", "-help":
-			attestUsage(os.Stdout)
-			return 0
+			return help()
 		}
 	}
 	attestUsage(os.Stderr)
 	return 2
 }
 
-func attestUsage(w io.Writer) {
-	fmt.Fprintln(w, asProg(`Usage:
+// writeFailed reports output that did not get out: never exit 0 after that.
+func writeFailed(err error) int {
+	fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
+	return 2
+}
+
+func help() int {
+	if err := attestUsage(os.Stdout); err != nil {
+		return writeFailed(err)
+	}
+	return 0
+}
+
+func attestUsage(w io.Writer) error {
+	_, err := fmt.Fprintln(w, asProg(`Usage:
   gpuwarden attest nonce --out <nonce.json> [--report-data <file>]
   gpuwarden attest verify --nonce <nonce.json> [--snp-report <file> --certs <file or folder>]
                  [--nras-token <file> --nvidia-keys <jwks.json> --nvidia-root <pem>]
@@ -51,6 +69,7 @@ Exit codes of verify:
   1  the evidence fails a check
   2  usage error, or the policy or the output file cannot be used
   3  something needed is missing, unreadable or not judged`))
+	return err
 }
 
 // parseAttestFlags refuses a flag given twice: only one of the two files would
@@ -76,8 +95,7 @@ func parseAttestFlags(fs *flag.FlagSet, args []string, repeatable ...string) (co
 	err := fs.Parse(args)
 	switch {
 	case errors.Is(err, flag.ErrHelp):
-		attestUsage(os.Stdout)
-		return 0, false
+		return help(), false
 	case err != nil:
 		fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
 		return 2, false
@@ -114,7 +132,9 @@ func attestNonce(args []string) int {
 		fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
 		return 2
 	}
-	fmt.Printf("%x\n", n.Value)
+	if _, err := fmt.Printf("%x\n", n.Value); err != nil {
+		return writeFailed(err)
+	}
 	return 0
 }
 
@@ -134,7 +154,7 @@ func attestVerify(args []string) int {
 	fs.StringVar(&in.NVIDIAKeys, "nvidia-keys", "", "saved NRAS JWKS")
 	fs.StringVar(&in.NVIDIARoot, "nvidia-root", "", "CA certificate you trust for NRAS signing keys")
 	policyPath := fs.String("policy", "", "JSON policy")
-	maxAge := fs.Duration("max-age", 0, "oldest accepted nonce (default 1h)")
+	maxAge := fs.Duration("max-age", 0, "oldest accepted nonce (default 1h; cannot loosen the policy's maxAge)")
 	jsonPath := fs.String("json", "", "also write the result as JSON to this new file")
 	if code, ok := parseAttestFlags(fs, args, "certs"); !ok {
 		return code
@@ -171,18 +191,26 @@ func attestVerify(args []string) int {
 	}
 	// The JSON file is created before the checks, and never over an old one: a
 	// stale "verified" must not survive a run that could not write.
-	var jsonFile *os.File
+	var jsonFile io.WriteCloser
 	if *jsonPath != "" {
-		f, err := os.OpenFile(*jsonPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		f, err := createOutput(*jsonPath)
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
-			return 2
+			return writeFailed(err)
 		}
 		jsonFile = f
 	}
 	in.MaxAge, in.Now = *maxAge, time.Now()
 	res := attest.Verify(in)
-	printAttest(os.Stdout, res)
+	// The JSON goes first: the text must not say "verified" when the run then
+	// ends with 2. A result file that says more than the exit code is removed.
+	discard := func(err error) int {
+		if jsonFile != nil {
+			if rmErr := os.Remove(*jsonPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+				err = errors.Join(err, rmErr)
+			}
+		}
+		return writeFailed(err)
+	}
 	if jsonFile != nil {
 		enc := json.NewEncoder(jsonFile)
 		enc.SetIndent("", "  ")
@@ -191,9 +219,13 @@ func attestVerify(args []string) int {
 			attest.Result
 		}{version, res})
 		if err = errors.Join(err, jsonFile.Close()); err != nil {
-			fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
-			return 2
+			return discard(err)
 		}
+	}
+	var text bytes.Buffer
+	printAttest(&text, res)
+	if _, err := os.Stdout.Write(text.Bytes()); err != nil {
+		return discard(err)
 	}
 	return res.ExitCode
 }

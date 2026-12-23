@@ -24,7 +24,9 @@ import (
 	"encoding/pem"
 	"math/big"
 	"slices"
+	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,7 +46,7 @@ func Cert(t testing.TB, tmpl, parent *x509.Certificate, pub crypto.PublicKey, si
 	if parent == nil {
 		parent = tmpl
 	}
-	if _, ok := signer.(*rsa.PrivateKey); ok {
+	if _, ok := signer.(*rsa.PrivateKey); ok && tmpl.SignatureAlgorithm == 0 {
 		tmpl.SignatureAlgorithm = x509.SHA384WithRSAPSS
 	}
 	der, err := x509.CreateCertificate(rand.Reader, tmpl, parent, pub, signer)
@@ -100,9 +102,9 @@ func ecKey(t testing.TB) *ecdsa.PrivateKey {
 
 // AMD is a test stand-in for one product's chain, with its signing key.
 type AMD struct {
-	Root attest.AMDRoot
-	Key  *ecdsa.PrivateKey
-	ask  *rsa.PrivateKey
+	Root     attest.AMDRoot
+	Key      *ecdsa.PrivateKey
+	ark, ask *rsa.PrivateKey
 }
 
 // NewAMD makes an ARK and an ASK (or ASVK) named like AMD's.
@@ -128,7 +130,46 @@ func newAMD(t testing.TB, now time.Time, product string, vlek bool, arkKey, askK
 		name = "SEV-VLEK-" + product
 	}
 	ask := Cert(t, ca(name, org, now), ark, askKey.Public(), arkKey)
-	return AMD{Root: attest.AMDRoot{Product: product, VLEK: vlek, Intermediate: ask, Root: ark}, Key: ecKey(t), ask: askKey}
+	return AMD{Root: attest.AMDRoot{Product: product, VLEK: vlek, Intermediate: ask, Root: ark}, Key: ecKey(t), ark: arkKey, ask: askKey}
+}
+
+// AltASK is a second signing key certificate under the same root, with the
+// same name: it stands for one that AMD revoked.
+func (a AMD) AltASK(t testing.TB, now time.Time) AMD {
+	t.Helper()
+	a.ask = rsaKeys()[3]
+	a.Root.Intermediate = Cert(t, ca(a.Root.Intermediate.Subject.CommonName, a.Root.Intermediate.Subject.Organization, now), a.Root.Root, a.ask.Public(), a.ark)
+	return a
+}
+
+// Valid makes the root (ARK) or the signing key certificate again with other
+// validity times.
+func (a AMD) Valid(t testing.TB, now time.Time, root bool, notBefore, notAfter time.Time) AMD {
+	t.Helper()
+	old := a.Root.Intermediate
+	if root {
+		old = a.Root.Root
+	}
+	tmpl := ca(old.Subject.CommonName, old.Subject.Organization, now)
+	tmpl.NotBefore, tmpl.NotAfter = notBefore, notAfter
+	if root {
+		a.Root.Root = Cert(t, tmpl, nil, a.ark.Public(), a.ark)
+	} else {
+		a.Root.Intermediate = Cert(t, tmpl, a.Root.Root, a.ask.Public(), a.ark)
+	}
+	return a
+}
+
+// HugeRSA is a certificate of parent's subject name with an RSA key of the
+// given size, which nobody has the private half of.
+func HugeRSA(t testing.TB, now time.Time, bits int, signer crypto.Signer) *x509.Certificate {
+	t.Helper()
+	n, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), uint(bits-1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n.SetBit(n, bits-1, 1).SetBit(n, 0, 1)
+	return Cert(t, ca("Huge", []string{"Test"}, now), nil, &rsa.PublicKey{N: n, E: 65537}, signer)
 }
 
 // TCB is the version set of a test report and certificate.
@@ -160,11 +201,15 @@ func der(t testing.TB, v any, params string) []byte {
 
 // Leaf describes a VCEK or VLEK certificate.
 type Leaf struct {
-	Product  string // productName, such as "Milan-B0"
-	TCB      TCB
-	HWID     []byte
-	CSPID    string
-	NotAfter time.Time
+	Product             string // productName, such as "Milan-B0"
+	TCB                 TCB
+	HWID                []byte
+	CSPID               string
+	NotBefore, NotAfter time.Time
+	CA                  bool
+	Name                string // subject common name, SEV-VCEK or SEV-VLEK if empty
+	SigAlgorithm        x509.SignatureAlgorithm
+	Extensions          func([]pkix.Extension) []pkix.Extension
 }
 
 // Leaf signs the certificate of a's key.
@@ -178,6 +223,12 @@ func (a AMD) Leaf(t testing.TB, now time.Time, l Leaf) *x509.Certificate {
 	name := "SEV-VCEK"
 	if a.Root.VLEK {
 		name = "SEV-VLEK"
+	}
+	if l.Name != "" {
+		name = l.Name
+	}
+	if l.NotBefore.IsZero() {
+		l.NotBefore = now.Add(-time.Hour)
 	}
 	if l.NotAfter.IsZero() {
 		l.NotAfter = now.Add(24 * time.Hour)
@@ -200,10 +251,17 @@ func (a AMD) Leaf(t testing.TB, now time.Time, l Leaf) *x509.Certificate {
 		ext = append(ext, pkix.Extension{Id: oid(5), Value: der(t, l.CSPID, "ia5")})
 	}
 	tmpl := &x509.Certificate{
-		Subject:         pkix.Name{CommonName: name, Organization: []string{"Advanced Micro Devices"}},
-		NotBefore:       now.Add(-time.Hour),
-		NotAfter:        l.NotAfter,
-		ExtraExtensions: ext,
+		Subject:            pkix.Name{CommonName: name, Organization: []string{"Advanced Micro Devices"}},
+		NotBefore:          l.NotBefore,
+		NotAfter:           l.NotAfter,
+		ExtraExtensions:    ext,
+		SignatureAlgorithm: l.SigAlgorithm,
+	}
+	if l.CA {
+		tmpl.IsCA, tmpl.BasicConstraintsValid = true, true
+	}
+	if l.Extensions != nil {
+		tmpl.ExtraExtensions = l.Extensions(ext)
 	}
 	return Cert(t, tmpl, a.Root.Intermediate, a.Key.Public(), a.ask)
 }
@@ -216,7 +274,7 @@ type Report struct {
 	Committed, Launch            TCB
 	ReportData, Measurement      []byte
 	ChipID                       []byte
-	CPUFamily                    uint8
+	CPUFamily, CPUModel          uint8
 	Firmware, CommittedFirmware  [3]uint8 // major, minor, build
 }
 
@@ -236,7 +294,7 @@ func (r Report) Sign(t testing.TB, key *ecdsa.PrivateKey, turin bool) []byte {
 	copy(out[0x90:0xC0], r.Measurement)
 	le.PutUint64(out[0x180:], r.Reported.Encode(turin))
 	if r.Version >= 3 {
-		out[0x188] = r.CPUFamily
+		out[0x188], out[0x189] = r.CPUFamily, r.CPUModel
 	}
 	copy(out[0x1A0:0x1E0], r.ChipID)
 	le.PutUint64(out[0x1E0:], r.Committed.Encode(turin))
@@ -269,21 +327,44 @@ type NVIDIA struct {
 	Key                      *ecdsa.PrivateKey
 }
 
+// NVIDIAOptions changes the signing certificate of a test chain.
+type NVIDIAOptions struct {
+	Leaf  func(*x509.Certificate)
+	Curve elliptic.Curve // P-384 if nil
+}
+
 // NewNVIDIA makes a root, an intermediate and a signing certificate. leafName
 // is the common name of the last, and notAfter its end.
 func NewNVIDIA(t testing.TB, now time.Time, leafName string, notAfter time.Time) NVIDIA {
 	t.Helper()
+	return NewNVIDIAWith(t, now, leafName, notAfter, NVIDIAOptions{})
+}
+
+// NewNVIDIAWith is NewNVIDIA with changes.
+func NewNVIDIAWith(t testing.TB, now time.Time, leafName string, notAfter time.Time, o NVIDIAOptions) NVIDIA {
+	t.Helper()
 	org := []string{"NVIDIA Corporation"}
-	rootKey, key := ecKey(t), ecKey(t)
+	if o.Curve == nil {
+		o.Curve = elliptic.P384()
+	}
+	rootKey := ecKey(t)
+	key, err := ecdsa.GenerateKey(o.Curve, rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
 	interKey := rsaKeys()[1]
 	root := Cert(t, ca("Test Attestation Service CA", org, now), nil, rootKey.Public(), rootKey)
 	inter := Cert(t, ca("Test Attestation Service Intermediate", org, now), root, interKey.Public(), rootKey)
-	leaf := Cert(t, &x509.Certificate{
+	tmpl := &x509.Certificate{
 		Subject:   pkix.Name{CommonName: leafName, Organization: org},
 		NotBefore: now.Add(-time.Hour),
 		NotAfter:  notAfter,
 		KeyUsage:  x509.KeyUsageDigitalSignature,
-	}, inter, key.Public(), interKey)
+	}
+	if o.Leaf != nil {
+		o.Leaf(tmpl)
+	}
+	leaf := Cert(t, tmpl, inter, key.Public(), interKey)
 	return NVIDIA{Root: root, Intermediate: inter, Leaf: leaf, Key: key}
 }
 
@@ -293,11 +374,25 @@ const KeyID = "test-key-1"
 // JWKS is the saved key set.
 func (n NVIDIA) JWKS(t testing.TB) []byte {
 	t.Helper()
+	return JSON(t, map[string]any{"keys": []any{n.JWK(t)}})
+}
+
+// JWK is one entry of the key set.
+func (n NVIDIA) JWK(t testing.TB) map[string]any {
+	t.Helper()
 	enc := base64.StdEncoding.EncodeToString
-	return JSON(t, map[string]any{"keys": []any{map[string]any{
-		"kid": KeyID, "kty": "EC", "crv": "P-384",
+	public, err := n.Key.PublicKey.ECDH()
+	if err != nil {
+		t.Fatal(err)
+	}
+	point := public.Bytes()
+	size := (len(point) - 1) / 2
+	url := base64.RawURLEncoding.EncodeToString
+	return map[string]any{
+		"kid": KeyID, "kty": "EC", "crv": n.Key.Curve.Params().Name,
+		"x": url(point[1 : 1+size]), "y": url(point[1+size:]),
 		"x5c": []string{enc(n.Leaf.Raw), enc(n.Intermediate.Raw)},
-	}}})
+	}
 }
 
 // JSON marshals v.
@@ -320,6 +415,7 @@ func (n NVIDIA) Token(t testing.TB, header, payload []byte) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// 96 bytes also for a P-256 key, so a test can reach the curve check.
 	sig := append(r.FillBytes(make([]byte, 48)), s.FillBytes(make([]byte, 48))...)
 	return input + "." + b64(sig)
 }
@@ -357,11 +453,17 @@ func DeviceClaims(now time.Time, nonce []byte) map[string]any {
 	}
 	c["secboot"], c["dbgstat"], c["measres"] = true, "disabled", "success"
 	c["x-nvidia-attestation-warning"] = nil
+	c["ueid"] = newUEID()
 	c["hwmodel"] = "GH100 A01 GSP BROM"
 	c["x-nvidia-gpu-driver-version"] = "550.90.07"
 	c["x-nvidia-gpu-vbios-version"] = "96.00.9F.00.01"
 	return c
 }
+
+var ueids atomic.Int64
+
+// newUEID gives each set of claims its own GPU.
+func newUEID() string { return "test-ueid-" + strconv.FormatInt(ueids.Add(1), 10) }
 
 // Bundle signs the device tokens and an overall token that holds their
 // digests. edit may change the overall claims before they are signed.

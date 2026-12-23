@@ -726,7 +726,7 @@ and the JSON report has it in `evidence`.
 | --- | --- | --- |
 | configured | a setting somebody wrote, which may not be what runs | yes |
 | reported by the node (`node-reported`) | a component on the node wrote it, so a compromised node can write anything | yes |
-| proven by attestation | signed evidence from the hardware was checked | not by these rules. See [Attestation evidence](#attestation-evidence) |
+| proven by attestation | evidence that the hardware signed was checked against its maker's root | not by these rules. See [Attestation evidence](#attestation-evidence) |
 
 A passing rule means the settings it reads do not contradict the claim. It does
 not mean the workload is confidential.
@@ -850,8 +850,12 @@ Secret or a key.
 
 `gpuwarden attest` checks evidence that hardware signed: an AMD SEV-SNP report
 and an NVIDIA attestation token. It runs offline. It does not collect evidence
-and it calls neither AMD nor NVIDIA. This is the only part of GPUWarden that
-says "proven by attestation".
+and it calls neither AMD nor NVIDIA.
+
+Results carry one of two levels. An item from the SEV-SNP report says "proven
+by attestation": it leads to an AMD root built into the program. An item from
+the NVIDIA token says "signed under the anchor you gave": no NVIDIA root is
+built in, so it is worth what your `--nvidia-root` file is worth.
 
 It has been tested on made-up evidence, on one published SEV-SNP report and on
 the format of one published NVIDIA token. It has not been tried on real
@@ -868,10 +872,9 @@ the guest you want to check.
 NONCE=$(gpuwarden attest nonce --out nonce.json --report-data request.bin)
 
 # 2. In the guest, with virtee snpguest: a report over your 64 bytes, then the
-#    certificates. The fetch commands ask AMD's key service, which learns the
+#    certificate. The fetch command asks AMD's key service, which learns the
 #    chip ID.
 snpguest report report.bin request.bin
-snpguest fetch ca pem certs -r report.bin
 snpguest fetch vcek pem certs report.bin
 
 # 3. In the guest, with NVIDIA's nvattest and the remote verifier, using the
@@ -894,7 +897,13 @@ They have not been run by us.
 
 `--nras-token` also takes the plain NRAS response
 (`[["JWT","..."],{"GPU-0":"..."}]`). `--certs` takes files or folders, and may
-be repeated. `--json` writes a new file and never replaces one.
+be repeated. Only the signing key certificate (VCEK or VLEK) is taken from
+them: the ASK and ARK are the built-in ones, so that a revoked ASK cannot be
+brought back.
+
+`--json` writes a new file and never replaces one. It records when the check
+ran and the SHA-256 of every file that was read. If the result cannot be
+written out, the exit code is 2 and the file is removed.
 
 ### The NVIDIA trust anchor
 
@@ -926,7 +935,7 @@ sign tokens.
 
 A JSON file. Without one, no firmware floor, measurement, model or GPU count is
 checked, and the output says so for each. An unknown or repeated field, `null`,
-an empty text or an empty list is an error.
+an empty text, an empty list or a number such as `-0` or `1e0` is an error.
 
 ```json
 {
@@ -960,12 +969,17 @@ bulletins.
 | `allowSmt` | `false` refuses a guest that allows SMT |
 | `requireSingleSocket` | the guest may run on one socket only |
 | `allowMigrationAgent`, `allowVlek` | accept what is refused by default |
-| `cspIds` | with `allowVlek`: accepted cloud providers |
+| `cspIds` | with `allowVlek`: accepted cloud providers, each the exact string in the VLEK certificate. A VCEK report fails, as it belongs to no provider |
 | `requirePlatform` | `tsme`, `ecc`, `rapl-disabled`, `ciphertext-hiding`, `alias-check-complete` |
 
-`maxAge` (or `--max-age`, which wins) is the oldest nonce accepted, one hour by
-default. A report carries no time of its own, so this is its only age. A nonce
-file is not marked as used: make a new one for every check.
+`maxAge` is the oldest nonce accepted, one hour by default. `--max-age` can
+make the policy's `maxAge` shorter and never longer. A report carries no time
+of its own, so this is its only age. A nonce file is not marked as used: make a
+new one for every check.
+
+Some things set in a report cannot be named in the policy, or were not. Host
+data, the ID and author key digests, the guest SVN and the mitigation vectors
+are then listed as `not checked` with their value.
 
 A debug guest and a GPU with debugging enabled or `secboot` false always fail.
 No policy field changes that.
@@ -993,14 +1007,16 @@ A policy with an `snp` or `nvidia` section needs that evidence.
 | `report` | size, version 2 to 5 or 7, reserved fields zero | `bad-size`, `unknown-version`, `reserved-not-zero`, `unreadable` |
 | `signature` (SNP) | ECDSA P-384 with the VCEK or VLEK | `bad-signature`, `report-not-signed`, `unsupported-signing-key`, `unknown-signature-algorithm`, `no-certificate`, `several-certificates`, `certificate-unreadable` |
 | `chain` (SNP) | to the built-in AMD root, certificates in date | `not-signed-by-amd`, `certificate-expired`, `pinned-roots-unreadable` |
-| `chip` | the VCEK's chip ID, product and family | `chip-mismatch`, `chip-id-masked`, `product-mismatch`, `bad-certificate-fields`, `wrong-provider`, `no-chain` |
+| `chip` | the VCEK's chip ID, the product name and, from report version 3, the CPU family and model | `chip-mismatch`, `chip-id-masked`, `product-mismatch`, `unknown-cpu`, `bad-certificate-fields`, `no-chain` |
 | `tcb` | the certificate's TCB is the reported TCB | `tcb-mismatch`, `unknown-tcb-format` |
 | `nonce` (SNP) | report data is the nonce and 32 zero bytes | `nonce-mismatch`, `nonce-unreadable` |
 | `age` | time since the nonce | `too-old`, `nonce-from-the-future`, `nonce-unreadable` |
 | `requester` | the guest asked, not the host | `requested-by-host`, `unknown-vmpl`, `wrong-vmpl` |
 | `debug` (SNP) | the debug policy bit is clear | `debug-allowed` |
 | `guest-policy` | migration agent, SMT, sockets | `migration-agent-allowed`, `smt-allowed`, `not-single-socket`, `unknown-policy-bits` |
-| `signing-key` | VLEK only with `allowVlek` | `vlek-not-allowed` |
+| `signing-key` | VCEK, or VLEK with `allowVlek` | `vlek-not-allowed`, `unsupported-signing-key` |
+| `provider` | the policy's `cspIds` | `wrong-provider`, `no-certificate` |
+| `guest-svn`, `launch-mitigations`, `current-mitigations` | listed when set | `no-policy` |
 | `product`, `platform`, `tcb-floor`, `firmware-floor`, `measurement`, `host-data`, `id-key`, `author-key` | the policy | `wrong-product`, `platform-feature-missing`, `unknown-platform-info`, `old-tcb`, `floor-for-another-product`, `old-firmware`, `<item>-mismatch`, `no-policy` |
 | `token` | an NRAS bundle or nvattest output, strict JSON | `unreadable` |
 | `signature` (token) | ES384 on every token, whatever the header asks | `alg-not-es384`, `bad-signature`, `unknown-header`, `unknown-key-id`, `no-keys` |
@@ -1015,14 +1031,24 @@ A policy with an `snp` or `nvidia` section needs that evidence.
 | `<gpu> debug`, `secboot`, `measurements` | `dbgstat`, `secboot`, `measres` | `bad-claim`, `claim-false`, `missing-or-unknown-claim` |
 | `<gpu> evidence`, `reference-values` | the service's parse, signature, nonce, certificate and RIM claims | `claim-false`, `missing-or-unknown-claim` |
 | `<gpu> certificates` | certificate and OCSP status of the three chains | `bad-claim`, `certificate-revoked`, `claim-false`, `missing-or-unknown-claim` |
-| `<gpu> ocsp-freshness` | listed when the token omits the two freshness fields | `not-in-token` |
+| `<gpu> ocsp-freshness` | listed when the token omits the two freshness fields, which NVIDIA's service does not send today | `not-in-token` |
 | `<gpu> warnings` | no warning, error or mismatch claim | `problem-reported` |
-| `<gpu> hwmodel`, `driver-floor`, `vbios-floor`, `gpu-count` | the policy | `wrong-hwmodel`, `old-driver`, `old-vbios`, `unreadable-version`, `wrong-gpu-count`, `no-policy` |
+| `gpu-identity` | every GPU token has its own `ueid` | `repeated-gpu`, `missing-or-unknown-claim` |
+| `<gpu> hwmodel`, `driver-floor`, `vbios-floor`, `gpu-count` | the policy | `wrong-hwmodel`, `old-driver`, `old-vbios`, `unreadable-version`, `missing-or-unknown-claim`, `wrong-gpu-count`, `no-policy` |
 | `<gpu> device` | a token that is not for a GPU | `not-a-gpu-token` |
 | `evidence` | the policy asks for evidence that was not given | `missing` |
 
 A claim or signature that could not be counted shows
 `rests-on-unverified-evidence`.
+
+The two OCSP freshness claims are the one thing that can be missing from a
+result with exit code 0. They are `not checked` because the service does not
+send them, not because nobody asked. If they are there and false, the result
+fails.
+
+Claims version 4.0 has never been tried on a real token. The SDK's own 4.0
+writer leaves out the two `rim-schema-validated` claims, so a token made that
+way ends with exit code 3.
 
 ### What a verified result does not show
 
@@ -1030,6 +1056,8 @@ A claim or signature that could not be counted shows
 - That the GPU in the token belongs to that guest. Nothing in either piece of
   evidence ties them together.
 - That the evidence was not relayed from another genuine machine.
+- Whether the GPU's confidential computing mode is on. NVIDIA's claims guide
+  lists no claim that says so.
 - Protection against known physical attacks on this hardware.
 - That no certificate was revoked. No revocation list is read. For the GPU you
   have NVIDIA's service's word at the time it issued the token.

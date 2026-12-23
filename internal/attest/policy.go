@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -26,6 +27,7 @@ type Policy struct {
 	NVIDIA  *NVIDIAPolicy `json:"nvidia"`
 
 	maxAge time.Duration
+	file   *File
 }
 
 // SNPPolicy is the snp section.
@@ -59,7 +61,7 @@ type TCBFloor struct {
 
 // NVIDIAPolicy is the nvidia section.
 type NVIDIAPolicy struct {
-	GPUs             int      `json:"gpus"`
+	GPUs             *int     `json:"gpus"`
 	HWModels         []string `json:"hwModels"`
 	MinDriverVersion string   `json:"minDriverVersion"`
 	MinVBIOSVersion  string   `json:"minVbiosVersion"`
@@ -88,6 +90,9 @@ func LoadPolicy(path string) (Policy, error) {
 	if err := p.check(); err != nil {
 		return Policy{}, fmt.Errorf("policy: %w", err)
 	}
+	var seen []File
+	record(&seen, "policy", path, data)
+	p.file = &seen[0]
 	return p, nil
 }
 
@@ -99,18 +104,17 @@ var policyKeys = []string{
 	"gpus", "hwModels", "minDriverVersion", "minVbiosVersion",
 }
 
+var plainNumber = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
+
 // exactKeys refuses a key written in another case, which encoding/json would
-// accept, and values that would read as "no requirement": null, an empty text,
-// an empty list and zero GPUs.
+// accept, values that would read as "no requirement" (null, an empty text and
+// an empty list) and numbers such as -0 or 1e0.
 func exactKeys(v any) error {
 	switch v := v.(type) {
 	case map[string]any:
 		for k, inner := range v {
 			if !slices.Contains(policyKeys, k) {
 				return fmt.Errorf("unknown field %s", value(k))
-			}
-			if k == "gpus" && inner == json.Number("0") {
-				return errors.New("nvidia.gpus must be at least 1")
 			}
 			if err := exactKeys(inner); err != nil {
 				return err
@@ -124,6 +128,10 @@ func exactKeys(v any) error {
 			if err := exactKeys(inner); err != nil {
 				return err
 			}
+		}
+	case json.Number:
+		if !plainNumber.MatchString(v.String()) {
+			return fmt.Errorf("the number %s is not a plain whole number", value(v.String()))
 		}
 	case nil:
 		return errors.New("a value is null: leave the field out instead")
@@ -183,7 +191,7 @@ func (p *Policy) check() error {
 		}
 	}
 	if n := p.NVIDIA; n != nil {
-		if n.GPUs < 0 || n.GPUs > maxDevices {
+		if n.GPUs != nil && (*n.GPUs < 1 || *n.GPUs > maxDevices) {
 			return fmt.Errorf("nvidia.gpus must be 1 to %d", maxDevices)
 		}
 		if _, ok := version(n.MinDriverVersion, 10); n.MinDriverVersion != "" && !ok {

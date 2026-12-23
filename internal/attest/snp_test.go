@@ -77,19 +77,22 @@ func newSNPCase(t testing.TB, product string, vlek bool) *snpCase {
 	c := &snpCase{amd: attesttest.NewAMD(t, now, product, vlek), nonce: nonceFile}
 	c.leaf = attesttest.Leaf{Product: product + "-B0", TCB: goodTCB, HWID: bytes.Repeat([]byte{7}, 64)}
 	chip := bytes.Repeat([]byte{7}, 64)
-	family := uint8(0x19)
+	family, model := uint8(0x19), uint8(0x01)
 	if product == "Turin" {
 		c.leaf.TCB.FMC = 1
 		c.leaf.HWID = bytes.Repeat([]byte{7}, 8)
 		chip = append(bytes.Repeat([]byte{7}, 8), make([]byte, 56)...)
-		family = 0x1A
+		family, model = 0x1A, 0x02
+	}
+	if product == "Genoa" {
+		model = 0x11
 	}
 	info := uint32(0)
 	if vlek {
 		c.leaf.HWID, c.leaf.CSPID, info = nil, "test-cloud", 1<<2
 	}
 	c.report = attesttest.Report{
-		Version: 3, SigAlgo: 1, VMPL: 1, Info: info, Policy: 0x30000, ChipID: chip, CPUFamily: family,
+		Version: 3, SigAlgo: 1, VMPL: 1, Info: info, Policy: 0x30000, ChipID: chip, CPUFamily: family, CPUModel: model,
 		Reported: c.leaf.TCB, Current: c.leaf.TCB, Committed: c.leaf.TCB, Launch: c.leaf.TCB,
 		ReportData: n.Value[:], Measurement: bytes.Repeat([]byte{0xab}, 48),
 		Firmware: [3]uint8{1, 55, 29}, CommittedFirmware: [3]uint8{1, 55, 29},
@@ -332,7 +335,7 @@ func TestSNPVLEK(t *testing.T) {
 	res := c.run(t, nil)
 	expect(t, res, 0, "chip", attest.Verified, "ok")
 	c.in.Policy = policy(t, `{"version":1,"snp":{"allowVlek":true,"cspIds":["other"]}}`)
-	expect(t, c.run(t, nil), 1, "chip", attest.Failed, "wrong-provider")
+	expect(t, c.run(t, nil), 1, "provider", attest.Failed, "wrong-provider")
 }
 
 func TestSNPPolicyWithoutReport(t *testing.T) {

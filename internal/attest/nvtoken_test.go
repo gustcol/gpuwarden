@@ -217,10 +217,23 @@ func TestTokenSignature(t *testing.T) {
 	}
 	t.Run("changed payload", func(t *testing.T) {
 		c := newNVCase(t)
-		other := newNVCase(t)
-		other.nv.Root, other.nv.Intermediate, other.nv.Leaf = c.nv.Root, c.nv.Intermediate, c.nv.Leaf
+		data := tokenParts(t, c, func(h, p, sig string) string {
+			payload, err := base64.RawURLEncoding.DecodeString(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := bytes.Replace(payload, []byte(`"x-nvidia-ver":"3.0"`), []byte(`"x-nvidia-ver":"4.0"`), 1)
+			if bytes.Equal(changed, payload) {
+				t.Fatal("nothing changed")
+			}
+			return h + "." + base64.RawURLEncoding.EncodeToString(changed) + "." + sig
+		})
+		expect(t, c.runToken(t, data), 1, "signature", attest.Failed, "bad-signature")
+	})
+	t.Run("another key", func(t *testing.T) {
+		c := newNVCase(t)
 		c.in.NVIDIAKeys = write(t, "jwks.json", c.nv.JWKS(t))
-		c.nv.Key = other.nv.Key
+		c.nv.Key = newNVCase(t).nv.Key
 		expect(t, c.run(t, nil), 1, "signature", attest.Failed, "bad-signature")
 	})
 }
@@ -266,23 +279,28 @@ func TestTokenUnreadable(t *testing.T) {
 	c := newNVCase(t)
 	good := c.nv.Bundle(t, c.now, c.nonce.Value[:], c.devices, nil)
 	deep := strings.Repeat("[", 100) + strings.Repeat("]", 100)
-	for name, data := range map[string][]byte{
-		"empty":           nil,
-		"truncated":       good[:len(good)/2],
-		"two bundles":     append(bytes.Clone(good), good...),
-		"oversized":       append(bytes.Clone(good), bytes.Repeat([]byte(" "), 1<<20)...),
-		"deep":            []byte(deep),
-		"one token":       []byte(`"a.b.c"`),
-		"duplicate GPU":   []byte(`[["JWT","a.b.c"],{"GPU-0":"a.b.c","GPU-0":"a.b.c"}]`),
-		"no devices":      []byte(`[["JWT","a.b.c"],{}]`),
-		"not UTF-8":       {'[', '"', 0xff, '"', ']'},
-		"unrelated":       []byte(`{"token":"x"}`),
-		"three elements":  []byte(`[["JWT","a.b.c"],{},{}]`),
-		"duplicate claim": c.withPayload(t, `{"dbgstat":"enabled","dbgstat":"disabled"}`),
-		"duplicate alg":   c.withHeader(t, `{"alg":"none","alg":"ES384"}`),
+	badName := bytes.Replace(good, []byte("GPU-0"), []byte("GPU-\xff"), 1)
+	for name, tc := range map[string]struct {
+		data   []byte
+		detail string
+	}{
+		"empty":           {nil, "complete JSON"},
+		"truncated":       {good[:len(good)/2], "complete JSON"},
+		"two bundles":     {append(bytes.Clone(good), good...), "data after"},
+		"oversized":       {append(bytes.Clone(good), bytes.Repeat([]byte(" "), 1<<20)...), "larger than"},
+		"deep":            {[]byte(deep), "nested deeper"},
+		"one token":       {[]byte(`"a.b.c"`), "two elements"},
+		"duplicate GPU":   {[]byte(`[["JWT","a.b.c"],{"GPU-0":"a.b.c","GPU-0":"a.b.c"}]`), "appears twice"},
+		"no devices":      {bytes.Join([][]byte{good[:bytes.Index(good, []byte(",{"))], []byte(",{}]")}, nil), "device tokens"},
+		"not UTF-8":       {badName, "UTF-8"},
+		"unrelated":       {[]byte(`{"token":"x"}`), "result_code"},
+		"three elements":  {append(bytes.TrimSuffix(bytes.Clone(good), []byte("]")), ",{}]"...), "two elements"},
+		"duplicate claim": {c.withPayload(t, `{"dbgstat":"enabled","dbgstat":"disabled"}`), "appears twice"},
+		"duplicate alg":   {c.withHeader(t, `{"alg":"none","alg":"ES384"}`), "appears twice"},
 	} {
-		res := c.runToken(t, data)
-		if it := item(t, res, "token"); res.ExitCode != 3 || it.Status != attest.NotJudged || it.Reason != "unreadable" {
+		res := c.runToken(t, tc.data)
+		it := item(t, res, "token")
+		if res.ExitCode != 3 || it.Status != attest.NotJudged || it.Reason != "unreadable" || !strings.Contains(it.Detail, tc.detail) {
 			t.Errorf("%s: exit %d %+v", name, res.ExitCode, it)
 		}
 	}

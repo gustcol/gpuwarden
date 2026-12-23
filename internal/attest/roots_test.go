@@ -4,6 +4,7 @@
 package attest
 
 import (
+	"encoding/base64"
 	"testing"
 	"time"
 )
@@ -41,5 +42,18 @@ func TestPinnedAMDRoots(t *testing.T) {
 		if !signedBy(r.Intermediate, r.Root) || !signedBy(r.Root, r.Root) || !validAt(r.Root, time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC)) {
 			t.Errorf("%s %s: the chain does not verify", r.Product, kind)
 		}
+	}
+}
+
+// A key without a key ID is never found.
+func TestKeyWithoutID(t *testing.T) {
+	roots, err := pinnedAMDRoots()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := base64.StdEncoding.EncodeToString(roots[0].Root.Raw)
+	keys, err := parseKeys([]byte(`{"keys":[{"x5c":["` + cert + `"]},{"kid":"a","x5c":["` + cert + `"]}]}`))
+	if err != nil || len(keys[""]) != 0 || len(keys["a"]) != 1 {
+		t.Errorf("%v %v", keys, err)
 	}
 }

@@ -53,7 +53,7 @@ func TestAttestCommand(t *testing.T) {
 	good := []string{"verify", "--nonce", nonceFile, "--nras-token", token, "--nvidia-keys", keys, "--nvidia-root", root}
 
 	out := exit(0, append(good, "--json", at("result.json"))...)
-	for _, want := range []string{"Result: verified (exit 0)", "that the GPU in the token belongs to the guest", "[proven by attestation]", "not checked"} {
+	for _, want := range []string{"Result: verified (exit 0)", "that the GPU in the token belongs to the guest", "[signed under the anchor you gave]", "not checked"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
 		}

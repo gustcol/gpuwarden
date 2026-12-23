@@ -16,7 +16,7 @@ func FuzzSNPReport(f *testing.F) {
 	if err != nil {
 		f.Fatal(err)
 	}
-	certs, err := loadCerts([]string{"testdata/go-sev-guest/vcek.testcer"})
+	certs, err := loadCerts([]string{"testdata/go-sev-guest/vcek.testcer"}, nil)
 	if err != nil {
 		f.Fatal(err)
 	}

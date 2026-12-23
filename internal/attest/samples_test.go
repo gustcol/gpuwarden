@@ -17,7 +17,7 @@ func TestRealMilanReport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	certs, err := loadCerts([]string{"testdata/go-sev-guest/vcek.testcer"})
+	certs, err := loadCerts([]string{"testdata/go-sev-guest/vcek.testcer"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

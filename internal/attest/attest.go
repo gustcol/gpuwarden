@@ -7,14 +7,18 @@
 //
 // Everything in the evidence is untrusted data. An item is verified only when
 // the check ran and passed. Anything missing, unknown or unreadable ends as
-// failed or not judged.
+// failed or not judged. The one exception is the two OCSP freshness claims,
+// which NVIDIA's service does not send: they are listed as not checked.
 package attest
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"time"
 
@@ -33,6 +37,17 @@ const (
 
 // Level is the evidence level of an item that rests on signed evidence.
 const Level = "proven by attestation"
+
+// AnchorLevel is the level of a token item: it rests on the certificate the
+// operator named, which this program cannot tell from a home-made one.
+const AnchorLevel = "signed under the anchor you gave"
+
+// File is one file that was read, so a saved result can be tied to its input.
+type File struct {
+	Role   string `json:"role"`
+	Name   string `json:"name"`
+	SHA256 string `json:"sha256"`
+}
 
 // Item is one check.
 type Item struct {
@@ -53,7 +68,9 @@ type Section struct {
 type Result struct {
 	Result      string    `json:"result"` // "verified", "failed" or "incomplete"
 	ExitCode    int       `json:"exitCode"`
+	CheckedAt   string    `json:"checkedAt"`
 	NonceIssued string    `json:"nonceIssued,omitempty"`
+	Files       []File    `json:"files"`
 	Evidence    []Section `json:"evidence"`
 	NotShown    []string  `json:"notShown"`
 }
@@ -77,7 +94,7 @@ type Input struct {
 	NVIDIAKeys string // saved JWKS
 	NVIDIARoot string // the trust anchor the operator chose
 	Policy     Policy
-	MaxAge     time.Duration // overrides the policy when not 0
+	MaxAge     time.Duration // when not 0, can only tighten the policy
 	Now        time.Time
 	// AMDRoots replaces the pinned AMD roots. Only tests set it.
 	AMDRoots []AMDRoot
@@ -90,19 +107,24 @@ const (
 
 // Verify runs every check that the input asks for.
 func Verify(in Input) Result {
-	res := Result{Evidence: []Section{}, NotShown: NotShown}
-	nonce, nonceErr := LoadNonce(in.NonceFile)
+	res := Result{Evidence: []Section{}, NotShown: NotShown, CheckedAt: in.Now.UTC().Format(time.RFC3339), Files: []File{}}
+	nonce, nonceErr := loadNonce(in.NonceFile, &res.Files)
+	if in.Policy.file != nil {
+		res.Files = append(res.Files, *in.Policy.file)
+	}
 	if nonceErr == nil {
 		res.NonceIssued = nonce.Issued.UTC().Format(time.RFC3339)
 	}
 	maxAge := defaultMaxAge
-	if in.Policy.maxAge > 0 {
-		maxAge = in.Policy.maxAge
-	}
-	if in.MaxAge > 0 {
+	switch limit := in.Policy.maxAge; {
+	case limit > 0 && in.MaxAge > 0:
+		maxAge = min(limit, in.MaxAge)
+	case limit > 0:
+		maxAge = limit
+	case in.MaxAge > 0:
 		maxAge = in.MaxAge
 	}
-	run := runContext{now: in.Now, nonce: nonce, nonceErr: nonceErr, maxAge: maxAge}
+	run := runContext{now: in.Now, nonce: nonce, nonceErr: nonceErr, maxAge: maxAge, files: &res.Files}
 
 	switch {
 	case in.SNPReport != "":
@@ -113,7 +135,9 @@ func Verify(in Input) Result {
 	switch {
 	case in.Token != "":
 		res.Evidence = append(res.Evidence, verifyTokenFiles(run, in))
-		res.NotShown = append(slices.Clone(NotShown), "that the certificate given with --nvidia-root is NVIDIA's: no NVIDIA root is built in")
+		res.NotShown = append(slices.Clone(NotShown),
+			"that the certificate given with --nvidia-root is NVIDIA's: no NVIDIA root is built in",
+			"whether the GPU's confidential computing mode is on: no claim in NVIDIA's guide says so")
 	case in.Policy.NVIDIA != nil:
 		res.Evidence = append(res.Evidence, missing("nvidia-token", "the policy has an nvidia section and no token was given"))
 	}
@@ -157,6 +181,23 @@ type runContext struct {
 	nonce    Nonce
 	nonceErr error
 	maxAge   time.Duration
+	files    *[]File // what was read, may be nil
+}
+
+// read is readFile that records what it read.
+func (run runContext) read(role, path string, limit int) ([]byte, error) {
+	data, err := readFile(path, limit)
+	if err == nil {
+		record(run.files, role, path, data)
+	}
+	return data, err
+}
+
+func record(files *[]File, role, path string, data []byte) {
+	if files != nil {
+		sum := sha256.Sum256(data)
+		*files = append(*files, File{Role: role, Name: filepath.Base(path), SHA256: hex.EncodeToString(sum[:])})
+	}
 }
 
 // checks collects the items of one section.
@@ -166,10 +207,17 @@ func (c *checks) add(id string, st Status, reason, format string, args ...any) {
 	c.Items = append(c.Items, Item{ID: id, Status: st, Reason: reason, Detail: fmt.Sprintf(format, args...)})
 }
 
+// kindToken is the Kind of the token section.
+const kindToken = "nvidia-token"
+
 // proven records a check that passed on a statement in the signed evidence.
 func (c *checks) proven(id, format string, args ...any) {
 	c.add(id, Verified, "ok", format, args...)
-	c.Items[len(c.Items)-1].Level = Level
+	level := Level
+	if c.Kind == kindToken {
+		level = AnchorLevel
+	}
+	c.Items[len(c.Items)-1].Level = level
 }
 
 func (c *checks) fail(id, reason, format string, args ...any) {

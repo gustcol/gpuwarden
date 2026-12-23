@@ -5,6 +5,7 @@ package attest
 
 import (
 	"bytes"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/hex"
@@ -21,7 +22,22 @@ import (
 const (
 	maxCertFile = 64 << 10
 	maxCerts    = 8
+	maxRSABits  = 8192 // AMD uses 4096
 )
+
+var pemStart = []byte("-----BEGIN ")
+
+// parseCert refuses a key so large that using it would take long.
+func parseCert(der []byte) (*x509.Certificate, error) {
+	c, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
+	if key, ok := c.PublicKey.(*rsa.PublicKey); ok && key.N.BitLen() > maxRSABits {
+		return nil, fmt.Errorf("an RSA key of more than %d bits", maxRSABits)
+	}
+	return c, nil
+}
 
 func lower(s string) string { return strings.ToLower(s) }
 
@@ -37,21 +53,25 @@ func validAt(c *x509.Certificate, t time.Time) bool {
 // parseCerts reads PEM certificates, or one DER certificate.
 func parseCerts(data []byte) ([]*x509.Certificate, error) {
 	if !bytes.HasPrefix(bytes.TrimSpace(data), []byte("-----BEGIN")) {
-		c, err := x509.ParseCertificate(data)
+		c, err := parseCert(data)
 		if err != nil {
-			return nil, errors.New("not a PEM or DER certificate")
+			return nil, errors.New("not a usable PEM or DER certificate")
 		}
 		return []*x509.Certificate{c}, nil
 	}
 	var out []*x509.Certificate
 	for rest := data; len(bytes.TrimSpace(rest)) > 0; {
+		rest = bytes.TrimSpace(rest)
 		block, next := pem.Decode(rest)
-		if block == nil || block.Type != "CERTIFICATE" {
+		// Decode skips what it cannot read, so what it used must start
+		// here and hold one block.
+		if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) > 0 ||
+			!bytes.HasPrefix(rest, pemStart) || bytes.Count(rest[:len(rest)-len(next)], pemStart) != 1 {
 			return nil, errors.New("there is something other than PEM certificates in it")
 		}
-		c, err := x509.ParseCertificate(block.Bytes)
+		c, err := parseCert(block.Bytes)
 		if err != nil {
-			return nil, errors.New("a certificate in it cannot be parsed")
+			return nil, errors.New("a certificate in it cannot be used")
 		}
 		if len(out) == maxCerts {
 			return nil, fmt.Errorf("more than %d certificates", maxCerts)
@@ -65,7 +85,7 @@ func parseCerts(data []byte) ([]*x509.Certificate, error) {
 }
 
 // loadCerts reads certificate files and folders of them.
-func loadCerts(paths []string) ([]*x509.Certificate, error) {
+func loadCerts(paths []string, seen *[]File) ([]*x509.Certificate, error) {
 	var files []string
 	for _, p := range paths {
 		info, err := os.Stat(p)
@@ -92,6 +112,7 @@ func loadCerts(paths []string) ([]*x509.Certificate, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)
 		}
+		record(seen, "certificate", f, data)
 		certs, err := parseCerts(data)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", f, err)

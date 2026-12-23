@@ -73,11 +73,14 @@ func writeNew(path string, data []byte) error {
 }
 
 // LoadNonce reads what NewNonce wrote.
-func LoadNonce(path string) (Nonce, error) {
+func LoadNonce(path string) (Nonce, error) { return loadNonce(path, nil) }
+
+func loadNonce(path string, seen *[]File) (Nonce, error) {
 	data, err := readFile(path, maxNonceFile)
 	if err != nil {
 		return Nonce{}, fmt.Errorf("nonce file: %w", err)
 	}
+	record(seen, "nonce", path, data)
 	doc, err := parseObject(data)
 	if err != nil {
 		return Nonce{}, fmt.Errorf("nonce file: %w", err)
@@ -91,6 +94,9 @@ func LoadNonce(path string) (Nonce, error) {
 		return Nonce{}, errors.New("nonce file: not a version 1 nonce file")
 	}
 	copy(n.Value[:], raw)
+	if n.Value == [NonceSize]byte{} {
+		return Nonce{}, errors.New("nonce file: the nonce is all zeros, which attest nonce never writes")
+	}
 	if n.Issued, err = time.Parse(time.RFC3339, issued); err != nil {
 		return Nonce{}, errors.New("nonce file: the issue time cannot be read")
 	}

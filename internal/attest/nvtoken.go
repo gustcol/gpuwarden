@@ -159,17 +159,41 @@ func parseKeys(data []byte) (map[string][]*x509.Certificate, error) {
 			if err != nil {
 				break
 			}
-			cert, err := x509.ParseCertificate(der)
+			cert, err := parseCert(der)
 			if err != nil {
 				break
 			}
 			chain = append(chain, cert)
 		}
-		if len(chain) == len(x5c) {
+		if len(chain) == len(x5c) && keyFits(key, chain[0]) {
 			out[kid] = chain
 		}
 	}
 	return out, nil
+}
+
+// keyFits reports whether what a JWK says about its key agrees with the
+// certificate, so two readers of the key set cannot see different keys.
+func keyFits(jwk map[string]any, leaf *x509.Certificate) bool {
+	says := func(name, want string) bool {
+		v, ok := jwk[name]
+		return !ok || v == want
+	}
+	if !says("kty", "EC") || !says("use", "sig") || !says("alg", "ES384") {
+		return false
+	}
+	key, ok := leaf.PublicKey.(*ecdsa.PublicKey)
+	if !ok {
+		return true // checkSignature refuses it
+	}
+	public, err := key.ECDH()
+	if err != nil {
+		return false
+	}
+	point := public.Bytes() // 4, x, y
+	size := (len(point) - 1) / 2
+	coordinate := base64.RawURLEncoding.EncodeToString
+	return says("crv", key.Curve.Params().Name) && says("x", coordinate(point[1:1+size])) && says("y", coordinate(point[1+size:]))
 }
 
 // finding is the outcome of a check that runs over several tokens.
@@ -211,9 +235,9 @@ type signing struct {
 }
 
 func verifyTokenFiles(run runContext, in Input) Section {
-	data, err := readFile(in.Token, maxTokenFile)
+	data, err := run.read("nras-token", in.Token, maxTokenFile)
 	if err != nil {
-		c := &checks{Section{Kind: "nvidia-token"}}
+		c := &checks{Section{Kind: kindToken}}
 		c.unjudged("token", "unreadable", "%s", printable(err.Error()))
 		return c.Section
 	}
@@ -223,7 +247,7 @@ func verifyTokenFiles(run runContext, in Input) Section {
 		s.keysErr = errors.New("no saved JWKS was given with --nvidia-keys")
 	default:
 		var raw []byte
-		if raw, s.keysErr = readFile(in.NVIDIAKeys, maxKeysFile); s.keysErr == nil {
+		if raw, s.keysErr = run.read("nvidia-keys", in.NVIDIAKeys, maxKeysFile); s.keysErr == nil {
 			s.keys, s.keysErr = parseKeys(raw)
 		}
 	}
@@ -231,13 +255,13 @@ func verifyTokenFiles(run runContext, in Input) Section {
 	case in.NVIDIARoot == "":
 		s.rootErr = errors.New("no trust anchor was given with --nvidia-root, and none is built in")
 	default:
-		s.root, s.rootErr = loadAnchor(in.NVIDIARoot)
+		s.root, s.rootErr = loadAnchor(run, in.NVIDIARoot)
 	}
 	return verifyToken(run, data, s, in.Policy.NVIDIA)
 }
 
-func loadAnchor(path string) (*x509.Certificate, error) {
-	data, err := readFile(path, maxCertFile)
+func loadAnchor(run runContext, path string) (*x509.Certificate, error) {
+	data, err := run.read("nvidia-root", path, maxCertFile)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +278,7 @@ func loadAnchor(path string) (*x509.Certificate, error) {
 var tokenGates = []string{"token", "signature", "chain", "issuer", "version", "binding", "validity", "nonce", "age"}
 
 func verifyToken(run runContext, data []byte, s signing, policy *NVIDIAPolicy) Section {
-	c := &checks{Section{Kind: "nvidia-token"}}
+	c := &checks{Section{Kind: kindToken}}
 	b, err := parseBundle(data)
 	if err != nil {
 		c.unjudged("token", "unreadable", "%s", printable(err.Error()))
@@ -289,6 +313,8 @@ func verifyToken(run runContext, data []byte, s signing, policy *NVIDIAPolicy) S
 	default:
 		c.report("chain", chain, "the signing certificates lead to the anchor you gave (%s, SHA-256 %s). This program cannot tell whether that certificate is NVIDIA's",
 			value(s.root.Subject.CommonName), fingerprint(s.root))
+		// The chain is what the level of the others rests on.
+		c.Items[len(c.Items)-1].Level = ""
 	}
 	c.report("issuer", issuer, "issued by %s", nrasIssuer)
 	c.report("validity", validity, "every token is within its validity times")
@@ -302,8 +328,13 @@ func verifyToken(run runContext, data []byte, s signing, policy *NVIDIAPolicy) S
 		version = unjudged("unknown-claims-version", "claims version %s is not 3.0 or 4.0", value(ver))
 	}
 	for _, name := range b.names {
-		if v, ok := b.devices[name].claims["x-nvidia-gpu-claims-version"]; ok && v != ver {
+		claims := b.devices[name].claims
+		v, ok := claims["x-nvidia-gpu-claims-version"]
+		switch {
+		case ok && v != ver:
 			version = worst(version, unjudged("unknown-claims-version", "a device token has another claims version than the overall token"))
+		case !ok && ver == "4.0" && isGPU(claims):
+			version = worst(version, unjudged("unknown-claims-version", "a GPU token of claims 4.0 has no x-nvidia-gpu-claims-version"))
 		}
 	}
 	c.report("version", version, "claims version %s", ver)
@@ -327,14 +358,7 @@ func verifyToken(run runContext, data []byte, s signing, policy *NVIDIAPolicy) S
 	} else {
 		c.unjudged("devices", "unknown-claims-version", "the claims of this version are not judged")
 	}
-	switch {
-	case policy.GPUs == 0:
-		c.skip("gpu-count", "no-policy", "%d GPU token(s); how many GPUs to expect was not given", len(b.names))
-	case policy.GPUs != len(b.names):
-		c.fail("gpu-count", "wrong-gpu-count", "%d GPU token(s), the policy wants %d", len(b.names), policy.GPUs)
-	default:
-		c.proven("gpu-count", "%d GPU token(s), as the policy wants", len(b.names))
-	}
+	gpuCount(c, b, known, policy.GPUs)
 	return c.finish(tokenGates...)
 }
 
@@ -383,7 +407,7 @@ func checkChain(run runContext, certs []*x509.Certificate, s signing) *finding {
 	leaf := certs[0]
 	// The anchor may also issue other things, such as device certificates, so
 	// the signer must be named as an attestation service.
-	if leaf.IsCA || leaf.Equal(s.root) || leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 ||
+	if leaf.IsCA || leaf.KeyUsage&x509.KeyUsageDigitalSignature == 0 ||
 		!slices.Equal(leaf.Subject.Organization, []string{"NVIDIA Corporation"}) ||
 		!strings.HasPrefix(leaf.Subject.CommonName, "NVIDIA Attestation Service ") {
 		return failed("not-an-attestation-service-certificate", "the signing certificate %s is not an NVIDIA Attestation Service signing certificate", value(leaf.Subject.CommonName))
@@ -521,6 +545,50 @@ var (
 	}
 )
 
+// isGPU tells a GPU token from a switch token and other kinds.
+func isGPU(claims map[string]any) bool {
+	_, ok := claims["x-nvidia-gpu-attestation-report-cert-chain"]
+	return ok
+}
+
+// gpuCount counts the GPUs, which each token names with its ueid: one GPU sent
+// eight times is not eight.
+func gpuCount(c *checks, b bundle, known bool, want *int) {
+	var identity *finding
+	seen := map[string]bool{}
+	gpus := 0
+	for _, name := range b.names {
+		claims := b.devices[name].claims
+		if !isGPU(claims) {
+			continue
+		}
+		gpus++
+		switch ueid, _ := claims["ueid"].(string); {
+		case ueid == "":
+			identity = worst(identity, unjudged("missing-or-unknown-claim", "a GPU token has no ueid"))
+		case seen[ueid]:
+			identity = worst(identity, failed("repeated-gpu", "two device tokens have the same ueid: they are one GPU"))
+		default:
+			seen[ueid] = true
+		}
+	}
+	if known && gpus > 0 {
+		c.report("gpu-identity", identity, "every GPU token names another GPU (ueid)")
+	}
+	switch {
+	case want == nil:
+		c.skip("gpu-count", "no-policy", "%d GPU token(s); how many GPUs to expect was not given", gpus)
+	case !known:
+		c.unjudged("gpu-count", "unknown-claims-version", "the claims of this version are not judged")
+	case identity != nil:
+		c.unjudged("gpu-count", identity.reason, "the tokens do not show how many GPUs there are")
+	case *want != gpus:
+		c.fail("gpu-count", "wrong-gpu-count", "%d GPU token(s), the policy wants %d", gpus, *want)
+	default:
+		c.proven("gpu-count", "%d GPU token(s), as the policy wants", gpus)
+	}
+}
+
 func mustBeTrue(claims map[string]any, name string) *finding {
 	switch v := claims[name].(type) {
 	case bool:
@@ -548,7 +616,7 @@ func mustBe(claims map[string]any, name, good string, bad ...string) *finding {
 
 func checkDevice(c *checks, name string, claims map[string]any, policy *NVIDIAPolicy) {
 	id := func(what string) string { return name + " " + what }
-	if _, ok := claims["x-nvidia-gpu-attestation-report-cert-chain"]; !ok {
+	if !isGPU(claims) {
 		c.unjudged(id("device"), "not-a-gpu-token", "this device token has no GPU claims; switch tokens and other kinds are not judged")
 		return
 	}
@@ -598,7 +666,8 @@ func checkDevice(c *checks, name string, claims map[string]any, policy *NVIDIAPo
 
 	f = nil
 	for _, claim := range problemClaims {
-		if claims[claim] != nil {
+		// NVIDIA's claims guide gives the warning as true or false.
+		if v := claims[claim]; v != nil && (claim != "x-nvidia-attestation-warning" || v != false) {
 			f = worst(f, failed("problem-reported", "the token has %s", claim))
 		}
 	}
@@ -607,7 +676,7 @@ func checkDevice(c *checks, name string, claims map[string]any, policy *NVIDIAPo
 	model, _ := claims["hwmodel"].(string)
 	switch {
 	case len(policy.HWModels) == 0:
-		c.skip(id("hwmodel"), "no-policy", "hwmodel is %s; no model was required", value(model))
+		c.skip(id("hwmodel"), "no-policy", "hwmodel is %s; no model was required", present(model))
 	case model == "":
 		c.unjudged(id("hwmodel"), "missing-or-unknown-claim", "hwmodel is missing")
 	case !slices.Contains(policy.HWModels, model):
@@ -622,7 +691,11 @@ func checkDevice(c *checks, name string, claims map[string]any, policy *NVIDIAPo
 func versionFloor(c *checks, id string, claims map[string]any, claim, floor string, base int, reason string) {
 	text, _ := claims[claim].(string)
 	if floor == "" {
-		c.skip(id, "no-policy", "%s is %s; no minimum was given", claim, value(text))
+		c.skip(id, "no-policy", "%s is %s; no minimum was given", claim, present(text))
+		return
+	}
+	if text == "" {
+		c.unjudged(id, "missing-or-unknown-claim", "%s is missing", claim)
 		return
 	}
 	have, ok := version(text, base)
@@ -635,4 +708,12 @@ func versionFloor(c *checks, id string, claims map[string]any, claim, floor stri
 	default:
 		c.proven(id, "%s is %s, at least %s", claim, value(text), floor)
 	}
+}
+
+// present quotes a claim, or says that there is none.
+func present(text string) string {
+	if text == "" {
+		return "missing"
+	}
+	return value(text)
 }
