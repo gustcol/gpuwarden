@@ -92,22 +92,30 @@ tested on real output. A non-zero utilization, the odd cases below and exporter
 The records keep MiB and percent whatever the source was. How odd input is
 treated:
 
-- A GPU with a metric under both names: the new name wins. The old one is used
+- A GPU or MIG instance with a metric under both names: the new name wins. The old one is used
   only if the new one is unusable.
 - A negative value under a new name, or NaN or infinity under any name, is
   dropped and counted in `gpuwarden_agent_dcgm_invalid_samples`.
-- A ratio above 1 becomes 100 percent. From 4.9.0 the exporter adds up the
-  processes of a pod, so a pod's ratio can pass 1.
-- Values under the old names are passed through as before. `gpuwarden
-  correlate` leaves out a value above 100 percent and calls the run
-  incomplete, see [CORRELATE.md](CORRELATE.md#input-handling).
+- Utilization above fully busy (a ratio above 1, or above 100 under the old
+  name) becomes 100 percent. The exporter adds up the processes of a pod, in
+  4.8.4 as in 4.9.0, so such a value means a very busy pod. A pod that stays
+  there reads as a flat 100.
+- Apart from that cap, values under the old names are passed through as
+  served.
+- MIG: one record per pod, container and GPU. Memory is the sum over the
+  instances (`GPU_I_ID`) the container holds. Utilization is that of the
+  busiest one, not of the whole GPU, because instances differ in size. Rows
+  that differ only in `vgpu` (a shared GPU) are not added up.
 - Only memory or only utilization: the record holds the one that is there and
-  leaves the other field out. The agent logs it once, not every round, and
+  leaves the other field out. The agent logs it when it changes, and
   `gpuwarden_agent_dcgm_missing_metrics` is 1.
 - Neither: the scrape fails. The agent logs that GPU coverage is missing,
   counts a `dcgm` source error and sets
-  `gpuwarden_agent_dcgm_missing_metrics` to 2. With `--once` and no other
-  source, it exits 1.
+  `gpuwarden_agent_dcgm_missing_metrics` to 2. The error is logged when it
+  starts, not on every round. With `--once` and no other source, it exits 1.
+- The exporter cannot be reached or answers with an error: a source error,
+  logged every round, with `gpuwarden_agent_dcgm_missing_metrics` at 2 and the
+  other two DCGM gauges at 0.
 
 The recording itself has no field for missing coverage. `gpuwarden anomaly`
 over a recording made while the exporter served nothing usable finds no GPU
@@ -126,9 +134,7 @@ its baselines.
 - Time slicing and MPS: several pods share one GPU, DCGM reports per process
   differently depending on the setup. Attribution can be missing or merged.
 - MIG: counted in the GPU request, but per-instance DCGM labels differ between
-  versions. Not tested. The agent joins samples by GPU index, not by instance
-  (`GPU_I_ID`), so two instances of one GPU held by one container end up in
-  one record with the values of only one of them.
+  versions. Not tested on real output.
 - An exporter started with the old Kubernetes label names (`pod_name`,
   `pod_namespace`, `container_name`): the agent does not read those, so all
   usage shows up unattributed.

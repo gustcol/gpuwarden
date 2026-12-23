@@ -236,12 +236,14 @@ All input is treated as untrusted.
 - Like `gpuwarden anomaly`, a malformed telemetry or flow line fails its
   whole file, with an error that names the file and the line and does not
   quote it. The run continues without that file and is incomplete (exit 3).
-- A `gpuUtilPercent` outside 0 to 100, or an `fbUsedMiB` outside 0 to 1e9,
-  does not fail the file. That value is left out, the rest of the record and
-  the file are read, the values are counted with their line numbers, the gpu
-  layer is `degraded` and the run is incomplete. A rule does not see what was
-  left out, so it can miss use. The agent can write such a value from the old
-  `DCGM_FI_DEV_GPU_UTIL` name, which it passes through as served.
+- A `gpuUtilPercent` above 100 is read as 100 and counted in the notes of the
+  gpu layer. The exporter adds up the processes of a pod, so such a value in an
+  older recording means a very busy pod. It does not make the run incomplete.
+- A negative `gpuUtilPercent`, or an `fbUsedMiB` outside 0 to 1e9, does not
+  fail the file either. That value is left out, the rest of the record and the
+  file are read, the values are counted with their line numbers, the gpu layer
+  is `degraded` and the run is incomplete. A rule does not see what was left
+  out, so it can miss use.
 - `comm`, `exe` and device paths come from the tenant's process. A value
   longer than 4096 bytes does not fail the file: it is cut, marked with
   `...[truncated]`, and counted in the notes of the host layer.

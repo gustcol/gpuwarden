@@ -53,6 +53,8 @@ type TRec struct {
 	// dropped counts the GPU values of a gpu_usage record that were out of
 	// range and left out.
 	dropped int
+	// capped is set when a utilization above 100 was read as 100.
+	capped bool
 }
 
 // Flow is one network flow record (docs/flows-schema.md). It says that the
@@ -439,6 +441,15 @@ func (d *Dataset) Status(l Layer) LayerStatus {
 				degrade(note)
 				st.Notes = append(st.Notes, note)
 			}
+			n := 0
+			for _, r := range d.Telemetry {
+				if r.capped {
+					n++
+				}
+			}
+			if n > 0 {
+				st.Notes = append(st.Notes, fmt.Sprintf("%d utilization value(s) above 100 were read as 100", n))
+			}
 		}
 		if l == Host && d.truncated > 0 {
 			st.Notes = append(st.Notes, fmt.Sprintf("%d record(s) had a comm, exe or device path longer than %d bytes; the value was cut and ends in %q", d.truncated, maxPathBytes, truncMark))
@@ -495,9 +506,9 @@ func tooLong(vs ...string) bool {
 // bytes is an error that names the line and does not quote it. Records of a
 // type this version does not know are skipped.
 //
-// A gpuUtilPercent outside 0 to 100, or an fbUsedMiB outside 0 to 1e9, does
-// not fail the file: the value is left out and counted, and the gpu layer is
-// degraded.
+// A gpuUtilPercent above 100 is read as 100 and counted in a note of the gpu
+// layer. A negative one, or an fbUsedMiB outside 0 to 1e9, is left out and
+// counted, and the gpu layer is degraded. Neither fails the file.
 //
 // comm, exe and device paths come from the tenant's process. A value longer
 // than 4096 bytes does not fail the file: it is cut and marked.
@@ -543,8 +554,10 @@ func readTelemetry(r io.Reader, src int) (out []TRec, truncated int, err error) 
 		if tooLong(rec.Node, rec.Namespace, rec.Pod, rec.PodUID, rec.Container, rec.GPU, rec.GPUUUID, rec.ContainerID) {
 			return nil, 0, fmt.Errorf("line %d: a field is too long", n)
 		}
-		dropped := 0
-		if u := rec.GPUUtilPercent; u != nil && !(*u >= 0 && *u <= 100) {
+		dropped, capped := 0, false
+		if u := rec.GPUUtilPercent; u != nil && *u > 100 {
+			*u, capped = 100, true
+		} else if u != nil && !(*u >= 0) {
 			rec.GPUUtilPercent = nil
 			dropped++
 		}
@@ -553,7 +566,7 @@ func readTelemetry(r io.Reader, src int) (out []TRec, truncated int, err error) 
 			dropped++
 		}
 		if rec.Type != telemetry.TypeGPUUsage {
-			dropped = 0
+			dropped, capped = 0, false
 		}
 		switch rec.Type {
 		case telemetry.TypePod, telemetry.TypeGPUUsage, telemetry.TypeGPUProcess:
@@ -581,7 +594,7 @@ func readTelemetry(r io.Reader, src int) (out []TRec, truncated int, err error) 
 			return nil, 0, fmt.Errorf("line %d: more than %d records", n, maxRecords)
 		}
 		rec.Time = rec.Time.UTC()
-		out = append(out, TRec{Record: rec, Ref: Ref{src, n}, dropped: dropped})
+		out = append(out, TRec{Record: rec, Ref: Ref{src, n}, dropped: dropped, capped: capped})
 	}
 	if err := sc.Err(); err != nil {
 		return nil, 0, scanErr(err, n)

@@ -34,8 +34,9 @@ type Agent struct {
 	Metrics *Metrics
 	mu      sync.Mutex // serializes writes to Out
 	w       *Writer
-	// dcgmMissing is the metric the last DCGM scrape lacked, "" for none.
-	dcgmMissing string
+	// dcgmLacked is what the last DCGM scrape lacked, "" for nothing or for a
+	// scrape that failed for another reason.
+	dcgmLacked string
 }
 
 // NewAgent returns an Agent.
@@ -100,12 +101,9 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 	if a.cfg.DCGMURL != "" {
 		enabled++
 		sc, err := FetchDCGM(ctx, a.cfg.Client, a.cfg.DCGMURL)
-		if err == nil || errors.Is(err, ErrNoGPUMetrics) {
-			a.dcgmCoverage(sc)
-		}
+		a.dcgmCoverage(sc, err)
 		if err != nil {
 			failed++
-			a.fail(SourceDCGM, err)
 		} else {
 			for _, u := range sc.Usage {
 				r := base
@@ -156,31 +154,45 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 	return recs, nil
 }
 
-// dcgmCoverage reports how much of what the agent reads the exporter served.
-// A missing metric is logged when it changes, not on every round. A scrape
-// with neither metric is a source error, logged by the caller.
-func (a *Agent) dcgmCoverage(sc DCGMScrape) {
-	missing, count := "", 0
+// dcgmCoverage reports how much of what the agent reads the last scrape held,
+// and the error if it failed. A failed scrape held nothing. What is missing is
+// logged when it changes, not on every round. Other errors are logged as they
+// come.
+func (a *Agent) dcgmCoverage(sc DCGMScrape, err error) {
+	count, lacked := 0, ""
 	if !sc.HasFB {
-		missing, count = "GPU memory", count+1
+		count, lacked = count+1, "GPU memory"
 	}
 	if !sc.HasUtil {
-		missing, count = "GPU utilization", count+1
+		count, lacked = count+1, "GPU utilization"
 	}
 	a.Metrics.SetGauge("gpuwarden_agent_dcgm_unattributed_samples", float64(sc.Unattributed))
 	a.Metrics.SetGauge("gpuwarden_agent_dcgm_invalid_samples", float64(sc.Invalid))
 	a.Metrics.SetGauge("gpuwarden_agent_dcgm_missing_metrics", float64(count))
-	if count != 1 {
-		missing = ""
+	switch {
+	case errors.Is(err, ErrNoGPUMetrics):
+		lacked = "both"
+	case err != nil:
+		lacked = ""
 	}
-	if missing != "" && missing != a.dcgmMissing {
-		a.cfg.Logf("source %s: the exporter served no usable %s metric, so it is left out of the records; this is not zero use", SourceDCGM, missing)
+	changed := lacked != a.dcgmLacked
+	a.dcgmLacked = lacked
+	switch {
+	case lacked == "both" && !changed:
+		a.countFailure(SourceDCGM)
+	case err != nil:
+		a.fail(SourceDCGM, err)
+	case lacked != "" && changed:
+		a.cfg.Logf("source %s: the exporter served no usable %s metric, so it is left out of the records; this is not zero use", SourceDCGM, lacked)
 	}
-	a.dcgmMissing = missing
+}
+
+func (a *Agent) countFailure(source string) {
+	a.Metrics.Inc("gpuwarden_agent_source_errors_total", map[string]string{"source": source})
 }
 
 func (a *Agent) fail(source string, err error) {
-	a.Metrics.Inc("gpuwarden_agent_source_errors_total", map[string]string{"source": source})
+	a.countFailure(source)
 	a.cfg.Logf("source %s: %v", source, err)
 }
 

@@ -82,10 +82,10 @@ func FetchDCGM(ctx context.Context, c *http.Client, url string) (DCGMScrape, err
 // known is false for a metric the agent does not read. ok is false when the
 // value cannot be used.
 //
-// The old names are passed through as they always were. Under the new names a
-// negative value is unusable. A ratio above 1 is real: from 4.9.0 the exporter
-// adds up the processes of a pod under DCGM_FI_DEV_GPU_UTIL_RATIO. One GPU
-// cannot be more than fully busy, so it becomes 100.
+// The exporter adds up the processes of a pod under both utilization names, so
+// a value above fully busy is real. One GPU cannot be more than that, so it
+// becomes 100. Apart from this, the old names are passed through as served.
+// Under the new names a negative value is unusable.
 func dcgmValue(name string, v float64) (out float64, isFB, known, ok bool) {
 	switch name {
 	case metricFBUsed, metricFBUsedBytes:
@@ -97,8 +97,11 @@ func dcgmValue(name string, v float64) (out float64, isFB, known, ok bool) {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0, isFB, true, false
 	}
-	if name == metricFBUsed || name == metricGPUUtil {
-		return v, isFB, true, true
+	switch name {
+	case metricFBUsed:
+		return v, true, true, true
+	case metricGPUUtil:
+		return math.Min(v, 100), false, true, true
 	}
 	if v < 0 {
 		return 0, isFB, true, false
@@ -110,16 +113,69 @@ func dcgmValue(name string, v float64) (out float64, isFB, known, ok bool) {
 	return math.Round(math.Min(v, 1)*1e8) / 1e6, false, true, true
 }
 
-// UsageFromSamples joins the memory and utilization samples by pod, container
-// and GPU. When a GPU has a metric under both its old and its new name, the
-// new one wins. The old one counts only if the new one is unusable.
-func UsageFromSamples(samples []Sample) DCGMScrape {
+// dcgmSlot is the usage of one GPU, or one MIG instance of it, by one pod
+// container.
+type dcgmSlot struct {
+	u                 DCGMUsage
+	instance          string // GPU_I_ID, "" for a whole GPU
+	newFB, newUtilPct bool   // the value came from a new name
+}
+
+// mergeInstances makes one usage per pod, container and GPU. Memory is the sum
+// over the MIG instances. A row without GPU_I_ID counts for memory only when
+// no instance has a value, so the whole GPU is not added to its parts.
+// Utilization is that of the busiest row: instances differ in size, so their
+// percentages cannot be added or averaged.
+func mergeInstances(slots []*dcgmSlot) []DCGMUsage {
 	type key struct{ gpu, ns, pod, ctr string }
-	type entry struct {
-		u                 DCGMUsage
-		newFB, newUtilPct bool // the value came from a new name
+	type total struct {
+		u            DCGMUsage
+		whole, parts *float64 // memory without and with GPU_I_ID
 	}
-	m := map[key]*entry{}
+	m := map[key]*total{}
+	for _, s := range slots {
+		k := key{s.u.GPU, s.u.Namespace, s.u.Pod, s.u.Container}
+		t := m[k]
+		if t == nil {
+			t = &total{u: s.u}
+			t.u.FBUsedMiB, t.u.UtilPercent = nil, nil
+			m[k] = t
+		}
+		if v := s.u.UtilPercent; v != nil && (t.u.UtilPercent == nil || *v > *t.u.UtilPercent) {
+			t.u.UtilPercent = v
+		}
+		switch v := s.u.FBUsedMiB; {
+		case v == nil:
+		case s.instance == "":
+			t.whole = v
+		case t.parts == nil:
+			sum := *v
+			t.parts = &sum
+		default:
+			*t.parts += *v
+		}
+	}
+	out := make([]DCGMUsage, 0, len(m))
+	for _, t := range m {
+		t.u.FBUsedMiB = t.whole
+		if t.parts != nil {
+			t.u.FBUsedMiB = t.parts
+		}
+		out = append(out, t.u)
+	}
+	return out
+}
+
+// UsageFromSamples joins the memory and utilization samples by pod, container
+// and GPU. When a GPU or MIG instance has a metric under both its old and its
+// new name, the new one wins. The old one counts only if the new one is
+// unusable. See mergeInstances for MIG.
+func UsageFromSamples(samples []Sample) DCGMScrape {
+	// Rows that differ only in other labels, such as vgpu, share a slot and
+	// are not added up.
+	type key struct{ gpu, instance, ns, pod, ctr string }
+	m := map[key]*dcgmSlot{}
+	var slots []*dcgmSlot // in the order first seen
 	var sc DCGMScrape
 	for _, s := range samples {
 		v, isFB, known, ok := dcgmValue(s.Name, s.Value)
@@ -142,11 +198,12 @@ func UsageFromSamples(samples []Sample) DCGMScrape {
 			sc.Unattributed++
 			continue
 		}
-		k := key{s.Labels["gpu"], ns, pod, ctr}
+		k := key{s.Labels["gpu"], s.Labels["GPU_I_ID"], ns, pod, ctr}
 		e := m[k]
 		if e == nil {
-			e = &entry{u: DCGMUsage{GPU: k.gpu, UUID: s.Labels["UUID"], Namespace: ns, Pod: pod, Container: ctr}}
+			e = &dcgmSlot{instance: k.instance, u: DCGMUsage{GPU: k.gpu, UUID: s.Labels["UUID"], Namespace: ns, Pod: pod, Container: ctr}}
 			m[k] = e
+			slots = append(slots, e)
 		}
 		isNew := s.Name == metricFBUsedBytes || s.Name == metricGPUUtilRatio
 		dst, fromNew := &e.u.UtilPercent, &e.newUtilPct
@@ -158,10 +215,7 @@ func UsageFromSamples(samples []Sample) DCGMScrape {
 		}
 		*dst, *fromNew = &v, isNew
 	}
-	out := make([]DCGMUsage, 0, len(m))
-	for _, e := range m {
-		out = append(out, e.u)
-	}
+	out := mergeInstances(slots)
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		if a.Namespace != b.Namespace {

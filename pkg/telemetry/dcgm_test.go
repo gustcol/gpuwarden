@@ -83,11 +83,12 @@ func TestDCGMNewNamesAreConverted(t *testing.T) {
 }
 
 // The name decides the unit, never the size of the value.
-func TestDCGMOldNamesAreUnchanged(t *testing.T) {
+func TestDCGMOldNames(t *testing.T) {
 	wantValues(t, "small percent",
 		line("DCGM_FI_DEV_FB_USED", "3")+line("DCGM_FI_DEV_GPU_UTIL", "1"), "3", "1")
+	// 4.8.4 adds up the processes of a pod too: above 100 means very busy.
 	wantValues(t, "percent above 100",
-		line("DCGM_FI_DEV_FB_USED", "20480")+line("DCGM_FI_DEV_GPU_UTIL", "150"), "20480", "150")
+		line("DCGM_FI_DEV_FB_USED", "20480")+line("DCGM_FI_DEV_GPU_UTIL", "150"), "20480", "100")
 }
 
 func TestDCGMBothNames(t *testing.T) {
@@ -223,5 +224,98 @@ func TestDCGMRecordedOldAndNewAgree(t *testing.T) {
 	}
 	if *old.GPUUtilPercent != 0 || *cur.GPUUtilPercent != 0 {
 		t.Errorf("utilization: old %v, new %v", *old.GPUUtilPercent, *cur.GPUUtilPercent)
+	}
+}
+
+// migLine is one sample of one MIG instance, or of a vGPU replica.
+func migLine(name, extra, value string) string {
+	return name + "{" + podLabels + "," + extra + "} " + value + "\n"
+}
+
+func TestDCGMMIGInstancesAreSummed(t *testing.T) {
+	// 20 GiB on one instance and nothing on the other, in either order.
+	busy := migLine("DCGM_FI_DEV_FB_USED_BYTES", `GPU_I_ID="1",GPU_I_PROFILE="3g.20gb"`, "21474836480") +
+		migLine("DCGM_FI_DEV_GPU_UTIL_RATIO", `GPU_I_ID="1"`, "0.8")
+	idle := migLine("DCGM_FI_DEV_FB_USED_BYTES", `GPU_I_ID="2",GPU_I_PROFILE="3g.20gb"`, "0") +
+		migLine("DCGM_FI_DEV_GPU_UTIL_RATIO", `GPU_I_ID="2"`, "0.1")
+	wantValues(t, "busy first", busy+idle, "20480", "80")
+	wantValues(t, "idle first", idle+busy, "20480", "80")
+	wantValues(t, "old names",
+		migLine("DCGM_FI_DEV_FB_USED", `GPU_I_ID="1"`, "100")+migLine("DCGM_FI_DEV_FB_USED", `GPU_I_ID="2"`, "50"), "150", "none")
+	// Each instance picks its name on its own.
+	wantValues(t, "mixed names",
+		migLine("DCGM_FI_DEV_FB_USED", `GPU_I_ID="1"`, "100")+migLine("DCGM_FI_DEV_FB_USED_BYTES", `GPU_I_ID="1"`, "104857600")+
+			migLine("DCGM_FI_DEV_FB_USED", `GPU_I_ID="2"`, "50"), "150", "none")
+	// A row for the whole GPU next to instance rows is not added on top.
+	wantValues(t, "whole GPU row",
+		line("DCGM_FI_DEV_FB_USED", "150")+line("DCGM_FI_DEV_GPU_UTIL", "90")+
+			migLine("DCGM_FI_DEV_FB_USED", `GPU_I_ID="1"`, "100")+migLine("DCGM_FI_DEV_FB_USED", `GPU_I_ID="2"`, "50"), "150", "90")
+}
+
+// Replicas of a shared GPU repeat the same numbers under a vgpu label.
+func TestDCGMVGPURowsAreNotSummed(t *testing.T) {
+	wantValues(t, "vgpu",
+		migLine("DCGM_FI_DEV_FB_USED", `vgpu="0"`, "100")+migLine("DCGM_FI_DEV_FB_USED", `vgpu="1"`, "100"), "100", "none")
+	wantValues(t, "vgpu on MIG",
+		migLine("DCGM_FI_DEV_FB_USED", `GPU_I_ID="1",vgpu="0"`, "100")+migLine("DCGM_FI_DEV_FB_USED", `GPU_I_ID="1",vgpu="1"`, "100")+
+			migLine("DCGM_FI_DEV_FB_USED", `GPU_I_ID="2",vgpu="0"`, "7"), "107", "none")
+}
+
+// swap serves whatever *body holds. An empty status means 200.
+func swapAgent(t *testing.T, body *string, status *int) (*Agent, *[]string) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(*status)
+		fmt.Fprint(w, *body)
+	}))
+	t.Cleanup(srv.Close)
+	logs := &[]string{}
+	return NewAgent(Config{Node: "n", DCGMURL: srv.URL, Logf: func(f string, v ...any) {
+		*logs = append(*logs, fmt.Sprintf(f, v...))
+	}}), logs
+}
+
+func TestDCGMFailedScrapeResetsGauges(t *testing.T) {
+	body, status := `DCGM_FI_DEV_FB_USED{gpu="0"} 1
+DCGM_FI_DEV_GPU_UTIL{gpu="0"} NaN
+`, http.StatusOK
+	a, _ := swapAgent(t, &body, &status)
+	_, _ = a.Collect(context.Background())
+	status = http.StatusInternalServerError
+	_, _ = a.Collect(context.Background())
+	m := a.Metrics.Render()
+	for _, want := range []string{
+		"gpuwarden_agent_dcgm_missing_metrics 2\n",
+		"gpuwarden_agent_dcgm_unattributed_samples 0\n",
+		"gpuwarden_agent_dcgm_invalid_samples 0\n",
+	} {
+		if !strings.Contains(m, want) {
+			t.Errorf("metrics miss %q:\n%s", want, m)
+		}
+	}
+}
+
+func TestDCGMMissingCoverageIsLoggedOnChange(t *testing.T) {
+	good := line("DCGM_FI_DEV_FB_USED", "1") + line("DCGM_FI_DEV_GPU_UTIL", "1")
+	body, status := "", http.StatusOK
+	a, logs := swapAgent(t, &body, &status)
+	rounds := func(n int) {
+		for i := 0; i < n; i++ {
+			_, _ = a.Collect(context.Background())
+		}
+	}
+	rounds(3)
+	if len(*logs) != 1 {
+		t.Errorf("logs = %q", *logs)
+	}
+	body = good
+	rounds(1)
+	body = ""
+	rounds(2)
+	if len(*logs) != 2 {
+		t.Errorf("after it came back and went again, logs = %q", *logs)
+	}
+	if want := `gpuwarden_agent_source_errors_total{source="dcgm"} 5`; !strings.Contains(a.Metrics.Render(), want) {
+		t.Errorf("every failed round must be counted:\n%s", a.Metrics.Render())
 	}
 }
