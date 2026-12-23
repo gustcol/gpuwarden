@@ -72,6 +72,9 @@ func checkRunAsRoot(res model.Resource, all []model.Resource, sc *scope) []strin
 		if unset && sc.templateRunsNonRoot(res, all) {
 			return nil
 		}
+		if unset && sc.platform == PlatformOpenShift && res.Kind() != "Pod" {
+			sc.absent(msg, append([]string{"Namespace"}, kindsForSCCProof...)...) // what templateRunsNonRoot reads
+		}
 		return []string{msg}
 	})
 }
@@ -105,12 +108,26 @@ func (sc *scope) templateRunsNonRoot(res model.Resource, all []model.Resource) b
 	if saName == "" {
 		saName = "default"
 	}
-	usable, certain := sccsUsableBy(res.Namespace(), saName, sc.index(all))
+	// Many templates share one ServiceAccount.
+	who := [2]string{res.Namespace(), saName}
+	answer, known := sc.nonRoot[who]
+	if !known {
+		if sc.nonRoot == nil {
+			sc.nonRoot = map[[2]string]bool{}
+		}
+		answer = accountRunsNonRoot(who[0], who[1], sc.index(all))
+		sc.nonRoot[who] = answer
+	}
+	return answer
+}
+
+func accountRunsNonRoot(ns, saName string, ix *resIndex) bool {
+	usable, certain := sccsUsableBy(ns, saName, ix)
 	if !certain || len(usable) == 0 {
 		return false
 	}
 	for _, scc := range usable {
-		if sccMayRunAsRoot(scc, res.Namespace(), sc.index(all)) {
+		if sccMayRunAsRoot(scc, ns, ix) {
 			return false
 		}
 	}
@@ -178,12 +195,6 @@ func checkAutomountToken(res model.Resource, all []model.Resource, sc *scope) []
 	if !ok || res.Namespace() == "" {
 		return nil
 	}
-	if v, ok := spec["automountServiceAccountToken"].(bool); ok {
-		if v {
-			return []string{"pod sets automountServiceAccountToken to true"}
-		}
-		return nil
-	}
 	saName, _ := spec["serviceAccountName"].(string)
 	if saName == "" {
 		saName, _ = spec["serviceAccount"].(string) // deprecated alias
@@ -191,8 +202,16 @@ func checkAutomountToken(res model.Resource, all []model.Resource, sc *scope) []
 	if saName == "" {
 		saName = "default"
 	}
+	// The problem is the token of this account. Why it is mounted can change.
+	key := "token of ServiceAccount " + saName
+	if v, ok := spec["automountServiceAccountToken"].(bool); ok {
+		if v {
+			return []string{sc.key("pod sets automountServiceAccountToken to true", key)}
+		}
+		return nil
+	}
 	if sc.notCollected["ServiceAccount"] {
-		return []string{fmt.Sprintf("pod does not set automountServiceAccountToken and ServiceAccount %s could not be read", saName)}
+		return []string{sc.absent(sc.key(fmt.Sprintf("pod does not set automountServiceAccountToken and ServiceAccount %s could not be read", saName), key), "ServiceAccount")}
 	}
 	matched, allFalse, anyTrue := 0, true, false
 	for _, sa := range sc.ofKindIn(all, "ServiceAccount", res.Namespace()) {
@@ -212,9 +231,13 @@ func checkAutomountToken(res model.Resource, all []model.Resource, sc *scope) []
 	case matched > 0 && allFalse:
 		return nil
 	case anyTrue:
-		return []string{fmt.Sprintf("ServiceAccount %s sets automountServiceAccountToken to true", saName)}
+		return []string{sc.key(fmt.Sprintf("ServiceAccount %s sets automountServiceAccountToken to true", saName), key)}
 	}
-	return []string{fmt.Sprintf("neither the pod nor ServiceAccount %s sets automountServiceAccountToken to false", saName)}
+	msg := sc.key(fmt.Sprintf("neither the pod nor ServiceAccount %s sets automountServiceAccountToken to false", saName), key)
+	if matched > 0 {
+		return []string{msg}
+	}
+	return []string{sc.absent(msg, "ServiceAccount")}
 }
 
 var runtimeSockets = []string{

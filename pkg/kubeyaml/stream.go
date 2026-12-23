@@ -5,6 +5,7 @@ package kubeyaml
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,6 +32,20 @@ const jsonPeek = 4096
 // YAMLReader of k8s.io/apimachinery v0.38.0. Where kubectl stops with an error
 // or leaves text out without a word, Documents returns an error.
 func Documents(data []byte, fn func(map[string]any) error) error {
+	return Read(context.Background(), data, nil, fn)
+}
+
+// Read is Documents with limits. It stops when ctx ends. check, when it is set,
+// sees every parsed YAML document that may be an object, before the step that
+// copies what aliases point at, with the number of lines before the document.
+// Its error is returned as it is. JSON has no aliases and is not checked.
+func Read(ctx context.Context, data []byte, check func(doc *yaml.Node, linesBefore int) error, fn func(map[string]any) error) error {
+	r := reader{ctx: ctx, check: check, fn: func(doc map[string]any) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return fn(doc)
+	}}
 	switch {
 	case bytes.HasPrefix(data, []byte("\xff\xfe")), bytes.HasPrefix(data, []byte("\xfe\xff")):
 		return &Refusal{1, "UTF-16 text, save it as UTF-8"}
@@ -42,11 +57,11 @@ func Documents(data []byte, fn func(map[string]any) error) error {
 	start := bytes.TrimLeftFunc(data[:min(len(data), jsonPeek)], unicode.IsSpace)
 	if bytes.HasPrefix(start, []byte("{")) {
 		var err error
-		if data, line, err = jsonValues(data, fn); err != nil {
+		if data, line, err = jsonValues(data, r.fn); err != nil {
 			return err
 		}
 	}
-	return yamlChunks(data, line, fn)
+	return r.yamlChunks(data, line)
 }
 
 // jsonValues reads JSON values one after the other. When that fails at the
@@ -157,9 +172,28 @@ func jsonValue(dec *json.Decoder) (any, error) {
 	return tok, nil // string, bool or nil
 }
 
+type reader struct {
+	ctx   context.Context
+	check func(*yaml.Node, int) error
+	fn    func(map[string]any) error
+}
+
+// text fails when ctx ends, so parsing one large document can be stopped.
+type text struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (t text) Read(p []byte) (int, error) {
+	if err := t.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return t.r.Read(p)
+}
+
 // yamlChunks cuts the text at every line that starts with "---". line is the
 // number of its first line.
-func yamlChunks(data []byte, line int, fn func(map[string]any) error) error {
+func (r *reader) yamlChunks(data []byte, line int) error {
 	var chunk bytes.Buffer
 	first := line // of the chunk
 	for ; len(data) > 0; line++ {
@@ -173,7 +207,7 @@ func yamlChunks(data []byte, line int, fn func(map[string]any) error) error {
 				return &Refusal{line, "text after a document separator, which kubectl does not accept"}
 			}
 			if chunk.Len() > 0 {
-				if err := yamlChunk(chunk.Bytes(), first, fn); err != nil {
+				if err := r.yamlChunk(chunk.Bytes(), first); err != nil {
 					return err
 				}
 				chunk.Reset()
@@ -186,11 +220,14 @@ func yamlChunks(data []byte, line int, fn func(map[string]any) error) error {
 		chunk.Write(text)
 		chunk.WriteByte('\n')
 	}
-	return yamlChunk(chunk.Bytes(), first, fn)
+	return r.yamlChunk(chunk.Bytes(), first)
 }
 
-func yamlChunk(text []byte, line int, fn func(map[string]any) error) error {
-	dec := yaml.NewDecoder(bytes.NewReader(text))
+func (r *reader) yamlChunk(data []byte, line int) error {
+	if err := r.ctx.Err(); err != nil {
+		return err
+	}
+	dec := yaml.NewDecoder(text{r.ctx, bytes.NewReader(data)})
 	var node yaml.Node
 	if err := dec.Decode(&node); err != nil {
 		if errors.Is(err, io.EOF) {
@@ -202,7 +239,12 @@ func yamlChunk(text []byte, line int, fn func(map[string]any) error) error {
 	// one here, whatever tags or keys it uses.
 	doc := map[string]any{}
 	if mayBeObject(&node) {
-		err := checkTags(text, &node)
+		if r.check != nil {
+			if err := r.check(&node, line-1); err != nil {
+				return err
+			}
+		}
+		err := checkTags(data, &node)
 		if err == nil {
 			doc, err = Decode(&node)
 		}
@@ -222,7 +264,7 @@ func yamlChunk(text []byte, line int, fn func(map[string]any) error) error {
 	if doc == nil {
 		return nil
 	}
-	return fn(doc)
+	return r.fn(doc)
 }
 
 var lineNumber = regexp.MustCompile(`line (\d+)`)

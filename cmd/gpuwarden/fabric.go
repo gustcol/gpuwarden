@@ -43,7 +43,7 @@ func scanFabric(s fabricScan) int {
 		rs, err = loadRules(s.rulesPath)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
 		return 2
 	}
 
@@ -52,7 +52,7 @@ func scanFabric(s fabricScan) int {
 	started := time.Now()
 	res, err := collect.FabricFromDir(s.dir)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
 		return 2
 	}
 	opts := rules.Options{Platform: rules.PlatformFabric, NotCollected: res.NotCollected, Details: res.Details}
@@ -79,7 +79,7 @@ func scanFabric(s fabricScan) int {
 			Rules: rs, Resources: len(res.Resources), Findings: findings,
 		})
 		if err := writeReports(out, s.jsonPath, s.htmlPath); err != nil {
-			fmt.Fprintln(os.Stderr, "error:", err)
+			fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
 			return 2
 		}
 	}

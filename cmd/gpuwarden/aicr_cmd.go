@@ -223,7 +223,11 @@ func aicrScan(args []string, w io.Writer) int {
 	if len(o.TenantNamespaces) > 0 && runNS != "" {
 		judged.TenantNamespaces = append(slices.Clone(o.TenantNamespaces), runNS)
 	}
-	findings := rules.EvaluateWith(rs, resources, judged)
+	ran, err := rules.Run(context.Background(), rs, resources, judged)
+	if err != nil {
+		return incomplete("the rules could not run")
+	}
+	findings := ran.Findings
 	var notCounted []string
 	if runNS == aicrDefaultNamespace {
 		findings = slices.DeleteFunc(findings, func(f rules.Finding) bool {
@@ -234,7 +238,7 @@ func aicrScan(args []string, w io.Writer) int {
 			return own
 		})
 	}
-	skips := allSkips(rs, resources, o)
+	skips := rules.AllSkips(rs, resources, o)
 
 	tenants, system, unmatched := countTenants(resources, o, runNS)
 

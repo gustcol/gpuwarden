@@ -199,6 +199,20 @@ var namespacedKinds = []kindSpec{
 	{arg: "replicationcontrollers", kind: "ReplicationController", ownerOnly: true},
 }
 
+// KindOf returns the kind the rules know under a name, which can be the kind or
+// the resource, with or without a group and in any case: NetworkPolicy,
+// networkpolicies, networkpolicies.networking.k8s.io. ok is false for a kind
+// that no rule reads.
+func KindOf(name string) (kind string, ok bool) {
+	name, _, _ = strings.Cut(strings.ToLower(name), ".")
+	for _, k := range append([]kindSpec{{arg: "namespaces", kind: "Namespace"}, {arg: "projects", kind: "Project"}}, namespacedKinds...) {
+		if arg, _, _ := strings.Cut(k.arg, "."); name == arg || name == strings.ToLower(k.kind) {
+			return k.kind, true
+		}
+	}
+	return "", false
+}
+
 func (o Options) get(ctx context.Context, arg string, name string, clusterScoped bool) ([]model.Resource, string, error) {
 	args := []string{"get", arg}
 	if name != "" {

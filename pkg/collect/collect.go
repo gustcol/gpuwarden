@@ -6,12 +6,12 @@
 package collect
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"maps"
 	"strings"
 
-	"github.com/gustcol/gpuwarden/pkg/kubeyaml"
 	"github.com/gustcol/gpuwarden/pkg/model"
 )
 
@@ -40,29 +40,33 @@ func DecodeJSON(data []byte) ([]model.Resource, error) {
 	if doc == nil {
 		return nil, nil
 	}
-	return flatten(doc), nil
+	return (&Budget{}).flatten(context.Background(), doc, 0)
 }
 
 // Decode parses one or more YAML or JSON documents and flattens List objects.
 // Documents and values are the ones kubectl would send, see pkg/kubeyaml.
 func Decode(data []byte) ([]model.Resource, error) {
-	var out []model.Resource
-	err := kubeyaml.Documents(data, func(doc map[string]any) error {
-		out = append(out, flatten(doc)...)
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return (&Budget{}).Decode(context.Background(), data)
 }
+
+// maxListDepth is how deep Lists may hold Lists. Nothing real has more than one
+// or two levels, and a List in memory can hold itself.
+const maxListDepth = 100
 
 // flatten opens a List the way kubectl does. For kubectl every object with
 // items is a list, whatever its kind, so an object of another kind is returned
 // next to what it holds. An item whose kind and apiVersion are both missing or
-// empty gets those of the list (a PodList holds Pods). An item that is not an object is returned as
-// model.NotRead: it must not disappear.
-func flatten(doc map[string]any) []model.Resource {
+// empty gets those of the list (a PodList holds Pods). An item that is not an
+// object is returned as model.NotRead: it must not disappear. It shares the maps
+// with doc and never writes to them. Lists from memory can share their items, so
+// every List counts as an object, or a few could stand for millions.
+func (b *Budget) flatten(ctx context.Context, doc map[string]any, depth int) ([]model.Resource, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if err := b.addObject(); err != nil {
+		return nil, err
+	}
 	kind, _ := doc["kind"].(string)
 	rawItems, hasItems := doc["items"]
 	items, isArray := rawItems.([]any)
@@ -70,11 +74,14 @@ func flatten(doc map[string]any) []model.Resource {
 	var out []model.Resource
 	switch {
 	case !hasItems || kind == "":
-		return []model.Resource{doc}
+		return []model.Resource{doc}, nil
 	case !isList:
 		out = append(out, doc)
 	case !isArray && rawItems != nil:
-		return []model.Resource{model.NotRead("the items of a list are not an array")}
+		return []model.Resource{model.NotRead("the items of a list are not an array")}, nil
+	}
+	if depth == maxListDepth && len(items) > 0 {
+		return append(out, model.NotRead("lists are nested too deep")), nil
 	}
 	for i, item := range items {
 		m, ok := item.(map[string]any)
@@ -84,11 +91,18 @@ func flatten(doc map[string]any) []model.Resource {
 		}
 		if unset(m["kind"]) && unset(m["apiVersion"]) {
 			m = maps.Clone(m)
+			if m == nil {
+				m = map[string]any{}
+			}
 			m["kind"], m["apiVersion"] = strings.TrimSuffix(kind, "List"), doc["apiVersion"]
 		}
-		out = append(out, flatten(m)...)
+		res, err := b.flatten(ctx, m, depth+1)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, res...)
 	}
-	return out
+	return out, nil
 }
 
 func unset(v any) bool { return v == nil || v == "" }

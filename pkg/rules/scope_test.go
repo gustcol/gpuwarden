@@ -349,10 +349,10 @@ spec: {template: {spec: {containers: [{name: c}]}}}
 }
 
 func TestExplicitNamespaceIsEvaluatedEvenIfSystem(t *testing.T) {
-	if f := evalOpts(t, systemPod, rules.Options{FromCluster: true, Explicit: "kube-system"}); len(f) == 0 {
+	if f := evalOpts(t, systemPod, rules.Options{FromCluster: true, Namespaces: []string{"kube-system"}}); len(f) == 0 {
 		t.Fatal("an explicitly named namespace must be scanned")
 	}
-	if f := evalOpts(t, systemPod, rules.Options{FromCluster: true, Explicit: "other"}); len(f) != 0 {
+	if f := evalOpts(t, systemPod, rules.Options{FromCluster: true, Namespaces: []string{"other"}}); len(f) != 0 {
 		t.Fatal("other system namespaces stay skipped")
 	}
 }

@@ -73,8 +73,8 @@ func checkNodeGPUReplicas(res model.Resource, all []model.Resource, sc *scope) [
 	if strategy != "" {
 		how += fmt.Sprintf(", %s=%s", model.LabelGPUSharingStrategy, strategy)
 	}
-	return []string{sc.affects(fmt.Sprintf("node shares each GPU between pods (%s) and runs GPU pods of %d tenant namespaces (%s)",
-		how, len(tenants), strings.Join(tenants, ", ")), tenants...)}
+	return []string{sc.affects(sc.key(fmt.Sprintf("node shares each GPU between pods (%s) and runs GPU pods of %d tenant namespaces (%s)",
+		how, len(tenants), strings.Join(tenants, ", ")), "GPUs shared between pods, strategy "+strategy), tenants...)}
 }
 
 // checkNodeMIGState (GPW-049) flags a node whose MIG layout is not applied
@@ -98,8 +98,8 @@ func checkNodeMIGState(res model.Resource, all []model.Resource, sc *scope) []st
 	if cfg == "" {
 		cfg = "not set"
 	}
-	return []string{sc.affects(fmt.Sprintf("MIG configuration of the node is %q (%s=%s) while GPU pods of %d tenant namespaces run on it (%s)",
-		state, model.LabelMIGConfig, cfg, len(tenants), strings.Join(tenants, ", ")), tenants...)}
+	return []string{sc.affects(sc.key(fmt.Sprintf("MIG configuration of the node is %q (%s=%s) while GPU pods of %d tenant namespaces run on it (%s)",
+		state, model.LabelMIGConfig, cfg, len(tenants), strings.Join(tenants, ", ")), fmt.Sprintf("MIG configuration %q is %q", cfg, state)), tenants...)}
 }
 
 // hasDRAQuota reports whether a ResourceQuota caps DRA devices: the devices of
@@ -142,8 +142,9 @@ func checkDRANoQuota(res model.Resource, all []model.Resource, sc *scope) []stri
 	if !uses || hasDRAQuota(sc.index(all), ns) {
 		return nil
 	}
-	return []string{sc.affects(fmt.Sprintf("namespace uses GPUs and a GPU DeviceClass exists (%s), but no ResourceQuota has a DRA entry (<class>%s or %s), so DRA claims are not capped",
-		strings.Join(classes, ", "), model.DRAQuotaDevicesSuffix, model.DRAQuotaClaimsKey), ns)}
+	msg := fmt.Sprintf("namespace uses GPUs and a GPU DeviceClass exists (%s), but no ResourceQuota has a DRA entry (<class>%s or %s), so DRA claims are not capped",
+		strings.Join(classes, ", "), model.DRAQuotaDevicesSuffix, model.DRAQuotaClaimsKey)
+	return []string{sc.affects(sc.absent(sc.key(msg, "no DRA quota"), "ResourceQuota"), ns)}
 }
 
 // checkDRAAdminAccess (GPW-051) flags adminAccess in a tenant namespace. A

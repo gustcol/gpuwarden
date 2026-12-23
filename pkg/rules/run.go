@@ -1,0 +1,112 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package rules
+
+import (
+	"context"
+	"errors"
+	"slices"
+
+	"github.com/gustcol/gpuwarden/pkg/model"
+)
+
+// ErrTooManyFindings is returned by Run when Options.MaxFindings or
+// Options.MaxMessageBytes is reached.
+var ErrTooManyFindings = errors.New("too many findings")
+
+// Outcome is what Run found and what it could not judge.
+type Outcome struct {
+	Findings []Finding
+	// Skips holds the rules that did not run and the notes of those that ran
+	// but did not judge everything. See Incomplete.
+	Skips []Skip
+	// Resources is how many objects the scan covers. With Options.Namespaces
+	// it leaves out what was only read to compare tenants.
+	Resources int
+	// SkippedResources is how many of them are in SkippedNamespaces, the
+	// system namespaces that were left out.
+	SkippedResources  int
+	SkippedNamespaces []string
+}
+
+// Run evaluates the rules and collects everything a report needs. The command
+// and the public scan package both go through it, so they cannot disagree. It
+// only reads the resources. On an error the outcome is empty.
+func Run(ctx context.Context, rs []Rule, resources []model.Resource, o Options) (Outcome, error) {
+	findings, err := evaluate(ctx, rs, resources, o)
+	if err != nil {
+		return Outcome{}, err
+	}
+	if len(o.Namespaces) > 0 {
+		kept := findings[:0]
+		for _, f := range findings {
+			if inNamespaces(f, o.Namespaces) {
+				kept = append(kept, f)
+			}
+		}
+		findings = kept
+	}
+	for i, f := range findings {
+		findings[i].Unconfirmed = len(f.Absent) > 0 &&
+			(o.Unread || slices.ContainsFunc(f.Absent, func(kind string) bool { return o.NotCollected[kind] || o.PartlyRead[kind] }))
+	}
+	covered := requestedScope(resources, o.Namespaces)
+	out := Outcome{Findings: findings, Resources: len(covered)}
+	// The cluster-wide reads that a namespace scan needs for the GPU rules are
+	// not part of what the report covers, so they are not counted as skipped.
+	out.SkippedResources, out.SkippedNamespaces = SkippedSystem(covered, o)
+	out.Skips = allSkips(ctx, rs, resources, o)
+	if err := ctx.Err(); err != nil {
+		return Outcome{}, err
+	}
+	return out, nil
+}
+
+// requestedScope returns the resources a scan limited to namespaces covers: the
+// objects in them, the Namespace or Project objects themselves, and the cluster
+// scoped objects (bindings, roles, SCCs), which are read in full because a
+// grant anywhere can reach a namespace. A scan reads more than that (pods and
+// DaemonSets of every namespace, so the GPU rules can compare tenants), and
+// only this part is counted or reported as skipped. No namespaces means
+// everything.
+func requestedScope(resources []model.Resource, namespaces []string) []model.Resource {
+	if len(namespaces) == 0 {
+		return resources
+	}
+	var out []model.Resource
+	for _, r := range resources {
+		if ns := systemNamespaceOf(r); slices.Contains(namespaces, ns) || (ns == "" && !isNamespaceKind(r)) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// inNamespaces says whether a finding belongs in a report limited to
+// namespaces: it is in one of them, it affects one, it is about that Namespace
+// or Project object, or it is a cluster scoped finding tied to no single tenant
+// (a grant to system:authenticated, say), which reaches every namespace.
+func inNamespaces(f Finding, namespaces []string) bool {
+	if f.ClusterWide || slices.Contains(namespaces, f.Namespace) || slices.Contains(namespaces, f.AffectedNamespace) {
+		return true
+	}
+	if f.Kind == "Namespace" || f.Kind == "Project" {
+		return slices.Contains(namespaces, f.Name)
+	}
+	return f.Namespace == "" && f.AffectedNamespace == ""
+}
+
+// AllSkips lists what did not run or did not judge everything, as Run does. It
+// is for a caller that evaluates with other options than it reports with.
+func AllSkips(rs []Rule, resources []model.Resource, o Options) []Skip {
+	return allSkips(context.Background(), rs, resources, o)
+}
+
+func allSkips(ctx context.Context, rs []Rule, resources []model.Resource, o Options) []Skip {
+	out := append(Skips(rs, o), ciliumNotes(ctx, rs, resources, o)...)
+	out = append(out, VersionNotes(rs, resources, o)...)
+	out = append(out, secondaryNetworkNotes(ctx, rs, resources, o)...)
+	out = append(out, SettingNotes(rs, resources, o)...)
+	return withSettingNotes(ctx, out, rs, resources, o)
+}

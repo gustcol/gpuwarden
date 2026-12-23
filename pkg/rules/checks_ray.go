@@ -147,12 +147,14 @@ func checkRayAuth(res model.Resource, all []model.Resource, sc *scope) []string 
 	groups = append(groups, model.Slice(spec, "workerGroupSpecs")...)
 
 	var off, unsure string // the first reason of each kind
+	disabled := false      // somebody turned it off
 	note := func(dst *string, reason string) {
 		if *dst == "" {
 			*dst = reason
 		}
 	}
 	if rayPodsDisabled(res, all, sc) {
+		disabled = true
 		note(&off, "the running pods of the cluster have RAY_AUTH_MODE=disabled")
 	}
 	for _, g := range groups {
@@ -168,6 +170,7 @@ func checkRayAuth(res model.Resource, all []model.Resource, sc *scope) []string 
 		}
 		switch {
 		case mode == rayModeDisabled:
+			disabled = true
 			note(&off, from)
 		case known && version.before(2, 52) && (mode == rayModeToken || mode == ""):
 			note(&off, fmt.Sprintf("Ray %d.%d.%d (from %s) has no token authentication", version.major, version.minor, version.patch, source))
@@ -196,11 +199,19 @@ func checkRayAuth(res model.Resource, all []model.Resource, sc *scope) []string 
 	default:
 		return nil
 	}
+	// The version changes with every upgrade and is not in the key. A login that
+	// somebody turned off is another problem than one that may be missing, and so
+	// is a head that becomes reachable from outside.
+	key := "no token authentication"
+	if disabled {
+		key += ", disabled on purpose"
+	}
 	if t := rayExposure(res); t != "" {
+		key += ", reachable from outside the cluster"
 		msg += fmt.Sprintf("; the head Service is %s, reachable from outside the cluster", t)
 		if sev = "critical"; off == "" {
 			sev = "high"
 		}
 	}
-	return []string{sc.affects(sc.severity(msg, sev), ns)}
+	return []string{sc.affects(sc.severity(sc.key(msg, key), sev), ns)}
 }

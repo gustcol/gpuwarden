@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
@@ -291,9 +292,14 @@ func checkGPUEnvBypass(res model.Resource, all []model.Resource, sc *scope) []st
 				if val == "" || val == "none" || val == "void" {
 					continue
 				}
-				out = append(out, fmt.Sprintf(
+				msg := fmt.Sprintf(
 					"container %s sets NVIDIA_VISIBLE_DEVICES=%s without requesting a GPU resource",
-					model.Str(c, "name"), val))
+					model.Str(c, "name"), val)
+				kinds := gpuNameKinds
+				if len(model.Slice(c, "resources", "claims")) > 0 {
+					kinds = slices.Concat(kinds, draKinds)
+				}
+				out = append(out, sc.absent(msg, kinds...))
 			}
 		}
 	}
@@ -327,6 +333,6 @@ func checkNamespaceHas(kind, msg string) checkFunc {
 		if len(sc.ofKindIn(all, kind, name)) > 0 {
 			return nil
 		}
-		return []string{msg}
+		return []string{sc.absent(msg, kind)}
 	}
 }

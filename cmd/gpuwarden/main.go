@@ -6,6 +6,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -413,12 +414,15 @@ func scan(args []string) (code int) {
 
 	started := time.Now()
 	var resources []model.Resource
-	opts := rules.Options{IncludeSystem: *includeSystem, Explicit: *namespace, PlatformNamespaces: platformNS.list(),
+	opts := rules.Options{IncludeSystem: *includeSystem, PlatformNamespaces: platformNS.list(),
 		TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
 		ConfidentialNamespaces: eff.ConfidentialNamespaces, ConfidentialHandlers: eff.ConfidentialHandlers,
 		OrdinaryHandlers: eff.OrdinaryHandlers}
 	opts.FromCluster = *live
 	opts.SystemNamespaces = systemNS.list()
+	if *namespace != "" {
+		opts.Namespaces = []string{*namespace}
+	}
 	var clusterInfo collect.ClusterInfo
 	var skippedInputs []collect.SkippedInput
 	var ignored *report.IgnoredFiles
@@ -464,7 +468,6 @@ func scan(args []string) (code int) {
 				ignored.Count, quotedList(ignored.Examples), more)
 		}
 		resources, skippedInputs = dr.Resources, dr.Skipped
-		opts.InputsSkipped = len(skippedInputs) > 0
 		if countObjects(resources) == 0 {
 			fmt.Fprintf(os.Stderr, "warning: no Kubernetes objects were found under %s (%d manifest files), so nothing was checked; exit 3 (incomplete)\n", *dir, dr.Files)
 			return 3
@@ -481,29 +484,23 @@ func scan(args []string) (code int) {
 	if !*live && platform == "" && rules.DetectPlatform(resources) == rules.PlatformOpenShift {
 		fmt.Fprintln(os.Stderr, "note: the files hold SecurityContextConstraints, but files do not choose the platform, so every rule runs; pass --platform openshift if they are for OpenShift")
 	}
+	opts.Unread = len(skippedInputs) > 0
 	emptyNamespace := !*live && *namespace != "" && !hasNamespace(resources, *namespace)
 	if emptyNamespace {
 		skippedInputs = append(skippedInputs, collect.SkippedInput{Path: "--namespace " + *namespace,
 			Reason: "no object in the files is in this namespace, so nothing in it was checked"})
 		fmt.Fprintf(os.Stderr, "warning: no object in the files is in namespace %s, so nothing in it was checked; exit 3 (incomplete) unless a cluster scoped finding fails the scan\n", *namespace)
 	}
-	// The cluster-wide reads that --namespace needs for the GPU rules are not
-	// part of what the report covers, so they are not counted as skipped.
-	skippedResources, skippedNamespaces := rules.SkippedSystem(inRequestedScope(resources, *namespace), opts)
-	if skippedResources > 0 {
+	ran, err := rules.Run(context.Background(), rs, resources, opts)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+	if ran.SkippedResources > 0 {
 		fmt.Fprintf(os.Stderr, "skipped %d resources in %d system namespaces: %s (use --include-system)\n",
-			skippedResources, len(skippedNamespaces), quotedList(skippedNamespaces))
+			ran.SkippedResources, len(ran.SkippedNamespaces), quotedList(ran.SkippedNamespaces))
 	}
-	findings := rules.EvaluateWith(rs, resources, opts)
-	if *namespace != "" {
-		kept := findings[:0]
-		for _, f := range findings {
-			if keepForNamespace(f, *namespace) {
-				kept = append(kept, f)
-			}
-		}
-		findings = kept
-	}
+	findings, skips, scanned := ran.Findings, ran.Skips, ran.Resources
 	if !*live && *namespace == "" {
 		for _, f := range findings {
 			if model.IsSystemNamespace(f.Namespace) {
@@ -512,13 +509,10 @@ func scan(args []string) (code int) {
 			}
 		}
 	}
-
-	skips := allSkips(rs, resources, opts)
-	scanned := countInScope(resources, *namespace)
 	rep := textReport{
 		Version: version, Source: source, Resources: scanned, Rules: len(rs),
 		Counts: map[string]int{}, Findings: findings, Platform: platform, Skips: skips,
-		SystemNamespaces: opts.SystemNamespaces, SkippedResources: skippedResources, SkippedNamespaces: skippedNamespaces,
+		SystemNamespaces: opts.SystemNamespaces, SkippedResources: ran.SkippedResources, SkippedNamespaces: ran.SkippedNamespaces,
 	}
 	worst := 0
 	for _, f := range findings {
@@ -538,7 +532,7 @@ func scan(args []string) (code int) {
 			Started: started, Finished: time.Now(),
 			Rules: rs, Resources: scanned, Findings: findings,
 			PlatformNamespaces: opts.PlatformNamespaces, SystemNamespaces: opts.SystemNamespaces,
-			SkippedResources: skippedResources, SkippedNamespaces: skippedNamespaces,
+			SkippedResources: ran.SkippedResources, SkippedNamespaces: ran.SkippedNamespaces,
 			TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
 			ConfidentialNamespaces: eff.ConfidentialNamespaces, ConfidentialHandlers: eff.ConfidentialHandlers,
 			OrdinaryHandlers: eff.OrdinaryHandlers,
@@ -585,17 +579,9 @@ func collectedOptions(o *rules.Options, res *collect.Result, platformFlag string
 	return platformSource
 }
 
-// allSkips lists what did not run or did not judge everything.
-func allSkips(rs []rules.Rule, resources []model.Resource, o rules.Options) []rules.Skip {
-	skips := append(rules.Skips(rs, o), rules.CiliumNotes(rs, resources, o)...)
-	skips = append(skips, rules.VersionNotes(rs, resources, o)...)
-	skips = append(skips, rules.SecondaryNetworkNotes(rs, resources, o)...)
-	return rules.WithSettingNotes(skips, rs, resources, o)
-}
-
 // hasNamespace reports whether any object is in ns, or is the Namespace itself.
 func hasNamespace(resources []model.Resource, ns string) bool {
-	for _, r := range inRequestedScope(resources, ns) {
+	for _, r := range resources {
 		if r.Namespace() == ns || r.Name() == ns && (r.Kind() == "Namespace" || r.Kind() == "Project") {
 			return true
 		}
@@ -686,55 +672,6 @@ func renderReport(args []string) int {
 	return 0
 }
 
-// countInScope is the number of resources the report says it covered. Without
-// --namespace that is everything collected. With it, it is the objects in that
-// namespace, the Namespace or Project object itself, and the cluster scoped
-// objects (bindings, roles, SCCs), which are read in full because a grant
-// anywhere can reach the namespace.
-func countInScope(resources []model.Resource, ns string) int {
-	return len(inRequestedScope(resources, ns))
-}
-
-// inRequestedScope returns the resources a --namespace report covers. A scan
-// reads more than that (pods and DaemonSets of every namespace, so the GPU
-// rules can compare tenants), and only this part is counted or reported as
-// skipped.
-func inRequestedScope(resources []model.Resource, ns string) []model.Resource {
-	if ns == "" {
-		return resources
-	}
-	var out []model.Resource
-	for _, r := range resources {
-		switch {
-		case r.Kind() == "Namespace" || r.Kind() == "Project":
-			if r.Name() == ns {
-				out = append(out, r)
-			}
-		case r.Namespace() == "" || r.Namespace() == ns:
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
-// keepForNamespace says whether a finding belongs in a --namespace report: it
-// is in that namespace, it affects it, it is about that Namespace or Project
-// object, or it is a cluster scoped finding tied to no single tenant (a grant
-// to system:authenticated, say), which reaches every namespace.
-func keepForNamespace(f rules.Finding, ns string) bool {
-	if f.ClusterWide {
-		return true
-	}
-	isNS := f.Kind == "Namespace" || f.Kind == "Project"
-	switch {
-	case f.Namespace == ns, f.AffectedNamespace == ns:
-		return true
-	case isNS:
-		return f.Name == ns
-	}
-	return f.Namespace == "" && f.AffectedNamespace == ""
-}
-
 // exitCode: 1 when a finding reaches the threshold, 3 when rules did not run
 // for lack of input and the caller did not accept that, 0 otherwise. Rules
 // skipped because they name the other platform are not a gap and do not count.
@@ -777,12 +714,22 @@ func printText(rep textReport) {
 		fmt.Println("No findings.")
 		return
 	}
-	for _, f := range rep.Findings {
+	unconfirmed := false
+	for _, f := range rules.GroupNodes(rep.Findings, 10,
+		func(f rules.Finding) (string, string) { return f.RuleID, f.Message },
+		func(f rules.Finding, msg string) rules.Finding { f.Message = msg; return f }) {
 		target := collect.Quoted(f.Name)
 		if f.Namespace != "" {
 			target = collect.Quoted(f.Namespace) + "/" + target
 		}
-		fmt.Printf("%-8s %-8s %s %s: %s\n", strings.ToUpper(f.Severity), f.RuleID, collect.Quoted(f.Kind), target, collect.Escaped(f.Message))
+		mark := ""
+		if f.Unconfirmed {
+			mark, unconfirmed = " [unconfirmed]", true
+		}
+		fmt.Printf("%-8s %-8s %s %s: %s%s\n", strings.ToUpper(f.Severity), f.RuleID, collect.Quoted(f.Kind), target, collect.Escaped(f.Message), mark)
+	}
+	if unconfirmed {
+		fmt.Println("\n[unconfirmed]: what is missing may be in input that was not read.")
 	}
 	fmt.Printf("\ncritical=%d high=%d medium=%d low=%d\n",
 		rep.Counts["critical"], rep.Counts["high"], rep.Counts["medium"], rep.Counts["low"])

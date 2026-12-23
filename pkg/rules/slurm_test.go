@@ -142,7 +142,7 @@ func TestSlurmRuleVariants(t *testing.T) {
 		{"private data with extras", replaceIn("scontrol-show-config.txt", "jobs,usage,users", "accounts,jobs,partitions,usage,users"), ""},
 		{"shard on a GPU node", replaceIn("scontrol-show-node.txt", "NodeName=gpu01 Arch=x86_64 CoresPerSocket=32 CPUAlloc=0 CPUEfctv=64 CPUTot=64 CPULoad=0.08 AvailableFeatures=(null) ActiveFeatures=(null) Gres=gpu:a100:4(S:0-1)", "NodeName=gpu01 Arch=x86_64 CoresPerSocket=32 CPUAlloc=0 CPUEfctv=64 CPUTot=64 CPULoad=0.08 AvailableFeatures=(null) ActiveFeatures=(null) Gres=gpu:a100:4(S:0-1),shard:32"), "GPW-110"},
 		{"mps on a GPU node", replaceIn("scontrol-show-node.txt", "Gres=gpu:a100:4(S:0-1) NodeAddr=gpu02", "Gres=gpu:a100:4(S:0-1),mps:400 NodeAddr=gpu02"), "GPW-110"},
-		{"shard in gres.conf", replaceIn("gres.conf", "NodeName=gpu[01-04]", "NodeName=gpu[01-04]\nName=shard Count=32 NodeName=gpu[01-02]"), "GPW-110"},
+		{"shard in gres.conf", replaceIn("gres.conf", "NodeName=gpu[01-04]", "NodeName=gpu[01-04]\nName=shard Count=32 NodeName=gpu[01-02]"), "GPW-110,GPW-110"},
 		{"constrain cores no", replaceIn("cgroup.conf", "ConstrainCores=yes", "ConstrainCores=no"), "GPW-111"},
 		{"constrain ram no", replaceIn("cgroup.conf", "ConstrainRAMSpace=yes", "ConstrainRAMSpace=no"), "GPW-111"},
 		{"job container newer plugin", replaceIn("scontrol-show-config.txt", "job_container/tmpfs", "job_container/private"), ""}, // not judged, see TestSlurmExclusivityForms

@@ -148,11 +148,11 @@ func TestConfidentialEvasions(t *testing.T) {
 			t.Errorf("%s: %+v", name, got.skips)
 		}
 	}
-	got := judge(t, pod("team", "a", "", "", ""), rules.Options{InputsSkipped: true})
+	got := judge(t, pod("team", "a", "", "", ""), rules.Options{Unread: true})
 	if got.said("GPW-303", rules.SkipNoClaim) != "" || got.said("GPW-303", rules.SkipNotCollected) == "" {
 		t.Errorf("skipped files: %+v", got.skips)
 	}
-	got = judge(t, docs(cocoD, pod("kube-system", "a", "kata-qemu-coco-dev", "", "")), rules.Options{Explicit: "kube-system"})
+	got = judge(t, docs(cocoD, pod("kube-system", "a", "kata-qemu-coco-dev", "", "")), rules.Options{Namespaces: []string{"kube-system"}})
 	if len(got.of("GPW-301")) != 1 {
 		t.Errorf("a system namespace named with --namespace is judged: %+v", got.findings)
 	}
@@ -178,7 +178,7 @@ func TestNotJudgedAndCompleteness(t *testing.T) {
 	if got := judge(t, odd, declared); !rules.Incomplete(got.skips) {
 		t.Errorf("declared: %+v", got.skips)
 	}
-	got := judge(t, pod("team", "a", "", "", ""), rules.Options{ConfidentialNamespaces: []string{"cc"}, Explicit: "team"})
+	got := judge(t, pod("team", "a", "", "", ""), rules.Options{ConfidentialNamespaces: []string{"cc"}, Namespaces: []string{"team"}})
 	if rules.Incomplete(got.skips) {
 		t.Errorf("a --namespace scan of another namespace: %+v", got.skips)
 	}
@@ -287,14 +287,14 @@ func TestUnknownHandlersOutOfScope(t *testing.T) {
 	}{
 		"system namespace":  {docs(mine, claimPod, pod("kube-system", "a", "x", "", "")), rules.Options{FromCluster: true}},
 		"declared system":   {docs(mine, claimPod, pod("infra", "a", "x", "", "")), rules.Options{SystemNamespaces: []string{"infra"}}},
-		"another namespace": {docs(mine, claimPod, pod("other", "a", "x", "", "")), rules.Options{Explicit: "team"}},
+		"another namespace": {docs(mine, claimPod, pod("other", "a", "x", "", "")), rules.Options{Namespaces: []string{"team"}}},
 	} {
 		got := judge(t, c.manifest, c.opts)
 		if rules.Incomplete(got.skips) {
 			t.Errorf("%s: %+v", name, got.skips)
 		}
 	}
-	got := judge(t, pod("team", "a", "", "", ""), rules.Options{ConfidentialNamespaces: []string{"cc"}, Explicit: "team"})
+	got := judge(t, pod("team", "a", "", "", ""), rules.Options{ConfidentialNamespaces: []string{"cc"}, Namespaces: []string{"team"}})
 	if got.said("GPW-300", rules.SkipNotCovered) == "" || rules.Incomplete(got.skips) {
 		t.Errorf("undeclared namespace: %+v", got.skips)
 	}
@@ -310,7 +310,7 @@ func TestBrokerUnderAnyClaim(t *testing.T) {
 			t.Errorf("%s: %+v", name, got.skips)
 		}
 	}
-	got := judge(t, pod("team", "a", "", "", ""), rules.Options{ConfidentialNamespaces: []string{"team"}, Explicit: "team"})
+	got := judge(t, pod("team", "a", "", "", ""), rules.Options{ConfidentialNamespaces: []string{"team"}, Namespaces: []string{"team"}})
 	if !strings.Contains(got.said("GPW-308", rules.SkipNotCovered), "other namespaces") {
 		t.Errorf("--namespace: %+v", got.skips)
 	}

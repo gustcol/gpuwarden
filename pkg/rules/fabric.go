@@ -80,6 +80,17 @@ func (s *sharing) names() string {
 	return strings.Join(names, ", ")
 }
 
+// key names a partition shared by exactly these tenants, whatever the partition
+// is called and wherever the membership was read.
+func (s *sharing) key(pkey int) string {
+	names := make([]string, 0, len(s.tenants))
+	for name := range s.tenants {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return fmt.Sprintf("partition 0x%04x shared by %q", pkey, names)
+}
+
 func specInt(r model.Resource, key string) int {
 	n, _ := model.Map(r, "spec")[key].(int)
 	return n
@@ -163,15 +174,21 @@ func checkFabricPartitions(res model.Resource, all []model.Resource, sc *scope) 
 		}
 		for _, k := range specPkeys(res) {
 			if k == 0x8000|defaultPartition {
-				return []string{fmt.Sprintf(
+				return []string{sc.key(fmt.Sprintf(
 					"the saved smpquery P_Key table of this port of tenant %s holds 0xffff, full membership of the default partition, so it can exchange packets with every port in that partition",
-					model.Str(res, "spec", "label"))}
+					model.Str(res, "spec", "label")), fullMember(model.Str(res, "spec", "guid"), model.Str(res, "spec", "tenant")))}
 			}
 		}
 	case model.KindFabricTables:
-		return fabricTables(sc.fabricPorts(all))
+		return fabricTables(sc.fabricPorts(all), sc)
 	}
 	return nil
+}
+
+// fullMember is the key of a tenant port that is a full member of the default
+// partition.
+func fullMember(guid, tenant string) string {
+	return fmt.Sprintf("port %s of tenant %q is a full member of the default partition", guid, tenant)
 }
 
 func fabricPartition(res model.Resource, f *fabricPorts, sc *scope) []string {
@@ -191,9 +208,9 @@ func fabricPartition(res model.Resource, f *fabricPorts, sc *scope) []string {
 		var out []string
 		for _, p := range f.list {
 			if membership(p) == "full" {
-				out = append(out, fmt.Sprintf(
+				out = append(out, sc.key(fmt.Sprintf(
 					"partitions.conf makes port %s of tenant %s a full member of the default partition, so it can exchange packets with every port in that partition",
-					p.guid, p.label))
+					p.guid, p.label), fullMember(p.guid, p.tenant)))
 			}
 		}
 		return out
@@ -204,16 +221,16 @@ func fabricPartition(res model.Resource, f *fabricPorts, sc *scope) []string {
 		label = "unnamed"
 	}
 	if conf.open() {
-		return []string{fmt.Sprintf(
+		return []string{sc.key(fmt.Sprintf(
 			"partitions.conf puts ports of tenants %s in partition %s (%s) with at least one of them a full member, so these tenants can reach each other",
-			conf.names(), res.Name(), label)}
+			conf.names(), res.Name(), label), conf.key(pkey))}
 	}
 	if !ports.open() {
 		return nil
 	}
-	return []string{fmt.Sprintf(
+	return []string{sc.key(fmt.Sprintf(
 		"going by the saved P_Key tables, and partitions.conf for ports without one, tenants %s are in partition %s (%s) with at least one of them a full member, so these tenants can reach each other",
-		ports.names(), res.Name(), label)}
+		ports.names(), res.Name(), label), ports.key(pkey))}
 }
 
 // partitionViews gives who holds a partition other than the default one, two
@@ -254,23 +271,24 @@ func fabricBlanket(res model.Resource, f *fabricPorts, membership func(tenantPor
 	if empty, _ := model.Map(res, "spec")["empty"].(bool); empty {
 		return []string{"partitions.conf holds no partition definition, and OpenSM then makes every port a full member of the default partition, tenant ports included, so every port on the fabric can reach every other"}
 	}
+	const everyPort = "every port is a full member of the default partition"
 	for _, p := range f.list {
 		if membership(p) == "full" {
-			return []string{fmt.Sprintf(
+			return []string{sc.key(fmt.Sprintf(
 				"partitions.conf uses ALL or ALL_CAS to give full membership of the default partition to every channel adapter port it does not set otherwise afterwards, tenant %s among them, so those ports can reach every port on the fabric",
-				p.label)}
+				p.label), everyPort)}
 		}
 	}
 	msg := "partitions.conf uses ALL or ALL_CAS to give full membership of the default partition to every channel adapter port it does not set otherwise afterwards"
 	if len(f.list) == 0 {
-		return []string{msg + ", so those ports can reach every port on the fabric"}
+		return []string{sc.key(msg+", so those ports can reach every port on the fabric", everyPort)}
 	}
 	return []string{sc.severity(msg+"; every listed tenant port is set otherwise, but a port that is not listed, such as a new node, becomes a full member", "low")}
 }
 
 // fabricTables looks for tenants that share a partition partitions.conf does
 // not have, going by what the ports hold.
-func fabricTables(f *fabricPorts) []string {
+func fabricTables(f *fabricPorts, sc *scope) []string {
 	keys := make([]int, 0, len(f.held))
 	for k, s := range f.held {
 		if k != defaultPartition && !f.judged[k] && s.open() {
@@ -280,9 +298,9 @@ func fabricTables(f *fabricPorts) []string {
 	sort.Ints(keys)
 	var out []string
 	for _, k := range keys {
-		out = append(out, fmt.Sprintf(
+		out = append(out, sc.key(fmt.Sprintf(
 			"the saved P_Key tables show tenants %s in partition 0x%04x with at least one of them a full member, so these tenants can reach each other",
-			f.held[k].names(), k))
+			f.held[k].names(), k), f.held[k].key(k)))
 	}
 	return out
 }
@@ -294,7 +312,10 @@ func checkFabricOpenSM(res model.Resource, _ []model.Resource, sc *scope) []stri
 		return nil
 	}
 	var out []string
-	add := func(severity, msg string) {
+	// The key leaves out whether the value is written in the file or is the
+	// default.
+	add := func(severity, key, msg string) {
+		sc.key(msg, key)
 		if severity != "" {
 			msg = sc.severity(msg, severity)
 		}
@@ -310,13 +331,13 @@ func checkFabricOpenSM(res model.Resource, _ []model.Resource, sc *scope) []stri
 	}
 	switch model.Str(res, "spec", "mkey") {
 	case "zero":
-		add("", is("m_key", "zero")+": M_Key protection is off, so any host that can send subnet management packets can rewrite port settings, P_Key tables included")
+		add("", "m_key zero", is("m_key", "zero")+": M_Key protection is off, so any host that can send subnet management packets can rewrite port settings, P_Key tables included")
 	case "set":
 		switch specInt(res, "protection") {
 		case 0:
-			add("", "m_key is set, but "+is("m_key_protection_level", "0")+": queries return the M_Key, so a host that can query a port can learn it and then change the port")
+			add("", "m_key_protection_level 0", "m_key is set, but "+is("m_key_protection_level", "0")+": queries return the M_Key, so a host that can query a port can learn it and then change the port")
 		case 1:
-			add("low", "m_key_protection_level is 1: changes need the M_Key, but any host can still read port settings and P_Key tables")
+			add("low", "m_key_protection_level 1", "m_key_protection_level is 1: changes need the M_Key, but any host can still read port settings and P_Key tables")
 		}
 	}
 	for _, k := range []struct{ spec, name, harm string }{
@@ -325,20 +346,20 @@ func checkFabricOpenSM(res model.Resource, _ []model.Resource, sc *scope) []stri
 	} {
 		switch model.Str(res, "spec", k.spec) {
 		case "default":
-			add("medium", is(k.name, "the public value 1")+", so "+k.harm)
+			add("medium", k.name+" default", is(k.name, "the public value 1")+", so "+k.harm)
 		case "zero":
 			if k.spec == "smkey" {
-				add("medium", "sm_key is zero, so OpenSM does not check the SM_Key of other subnet managers")
+				add("medium", "sm_key zero", "sm_key is zero, so OpenSM does not check the SM_Key of other subnet managers")
 			} else {
-				add("medium", "sa_key is zero, so a request with no key at all is treated as trusted for P_Key table records")
+				add("medium", "sa_key zero", "sa_key is zero, so a request with no key at all is treated as trusted for P_Key table records")
 			}
 		}
 	}
 	switch model.Str(res, "spec", "enforce") {
 	case "off":
-		add("medium", "partition enforcement is off (part_enforce off or no_partition_enforcement TRUE), so switches do not filter by partition and only the receiving adapter still checks the P_Key: one of two layers is gone")
+		add("medium", "part_enforce off", "partition enforcement is off (part_enforce off or no_partition_enforcement TRUE), so switches do not filter by partition and only the receiving adapter still checks the P_Key: one of two layers is gone")
 	case "in", "out":
-		add("low", fmt.Sprintf("part_enforce is %s, so switches filter partitions in one direction only", model.Str(res, "spec", "enforce")))
+		add("low", "part_enforce "+model.Str(res, "spec", "enforce"), fmt.Sprintf("part_enforce is %s, so switches filter partitions in one direction only", model.Str(res, "spec", "enforce")))
 	}
 	return out
 }

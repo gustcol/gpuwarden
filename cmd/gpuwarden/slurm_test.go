@@ -5,7 +5,6 @@ package main
 
 import (
 	"encoding/json"
-	"github.com/gustcol/gpuwarden/pkg/rules"
 	"os"
 	"path/filepath"
 	"testing"
@@ -57,12 +56,5 @@ func TestScanSlurmWritesSchemaV1Report(t *testing.T) {
 	if rep.SchemaVersion != "1" || rep.Platform != "slurm" || rep.PlatformSource != "flag" ||
 		rep.Source.Type != "dir" || rep.Summary.Findings != 16 {
 		t.Errorf("unexpected report: %+v", rep)
-	}
-}
-
-func TestKeepForNamespaceKeepsClusterWide(t *testing.T) {
-	f := rules.Finding{Namespace: "gpu-operator", Kind: "DaemonSet", ClusterWide: true}
-	if !keepForNamespace(f, "team-a") {
-		t.Error("a cluster wide finding was dropped by --namespace")
 	}
 }

@@ -135,8 +135,8 @@ func checkNvidiaRuntimeNoGPU(res model.Resource, all []model.Resource, sc *scope
 	for _, rc := range sc.index(all).byKindName["RuntimeClass"][name] {
 		handler := model.Str(rc, "handler")
 		if strings.HasPrefix(strings.ToLower(handler), runtimeHandlerPrefix) {
-			return []string{fmt.Sprintf("runtimeClassName %s (handler %s) starts the NVIDIA runtime but no container requests an NVIDIA GPU (a quantity above zero): the runtime can hand out GPUs the scheduler never assigned",
-				name, handler)}
+			return []string{sc.absent(fmt.Sprintf("runtimeClassName %s (handler %s) starts the NVIDIA runtime but no container requests an NVIDIA GPU (a quantity above zero): the runtime can hand out GPUs the scheduler never assigned",
+				name, handler), gpuNameKinds...)}
 		}
 	}
 	return nil
@@ -395,6 +395,9 @@ func kueueCapsResource(ns, resource string, all []model.Resource, sc *scope) boo
 	names := sc.gpuResources(all)
 	ix := sc.index(all)
 	for _, r := range ix.inNS[ns] {
+		if sc.stopped() {
+			return false
+		}
 		spec, ok := model.PodSpec(r)
 		if !ok {
 			continue
@@ -462,6 +465,11 @@ func kueueSelectsAll(spec map[string]any, key string) bool {
 	return len(model.Map(sel, "matchLabels")) == 0 && len(model.Slice(sel, "matchExpressions")) == 0
 }
 
+// gpuLimitKinds can hold what limits the GPUs of a workload: a quota, or a
+// queue, whose name can also come from an owner such as a Job.
+var gpuLimitKinds = []string{"ResourceQuota", kindKueueLocal, kindKueueCluster, "Namespace",
+	"Job", "ReplicaSet", "Deployment", "StatefulSet"}
+
 // checkQueueBypass covers the Kueue and Volcano admission systems.
 //
 //   - A GPU workload in a tenant namespace that carries no queue label (Kueue)
@@ -514,5 +522,5 @@ func checkQueueBypass(res model.Resource, all []model.Resource, sc *scope) []str
 	if why != "" {
 		msg += " (the queue label does not count: " + why + ")"
 	}
-	return []string{msg}
+	return []string{sc.absent(sc.key(msg, "no queue and no GPU quota"), gpuLimitKinds...)}
 }

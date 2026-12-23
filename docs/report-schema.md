@@ -25,6 +25,9 @@ and is refreshed by the same `-update` flag.
 `schemaVersion` is `"1"`. Within a version we only add optional fields and new
 rule ids. Renaming or removing a field, or changing what one means, gets a new
 version. Read the version first and refuse versions you do not know.
+[EMBEDDING.md](EMBEDDING.md) has the full contract for programs that read the
+report: exit codes, what can change, how to recognize a finding again, and how
+rules are retired.
 
 Consumers of `schemaVersion` `"1"` must ignore fields they do not know. Later
 builds add optional fields (`cluster`, `inventory`, `notes`, `title` in the
@@ -42,7 +45,7 @@ use the schema in this repository, or open the objects in your copy.
 | `source` | object | `type` is `dir` or `live`. `location` is the directory, or the CLI used (`oc`, `kubectl`, or `scontrol` for a Slurm scan) |
 | `platform` | string | `kubernetes`, `openshift`, `slurm` or `unknown` |
 | `platformSource` | string | `flag`, `api-discovery`, `scc-objects`, `no-scc-api` or `undetermined`. Always `flag` for Slurm |
-| `skippedRules` | array | Rules that did not run, sorted by id. Each has `ruleId`, `reason` (`platform` or `not-collected`) and `detail`. `platform` also covers GPW-114 on a Slurm release older than 25.11. A rule that ran but did not judge some namespaces is not listed here, see `notes` |
+| `skippedRules` | array | Rules that did not run, sorted by id. Each has `ruleId`, `reason` (`platform`, `not-collected` or `no-claim`) and `detail`. `platform` also covers GPW-114 on a Slurm release older than 25.11. A rule that ran but did not judge some namespaces is not listed here, see `notes` |
 | `notes` | array | Optional, left out when empty. Rules that ran but did not judge some namespaces, a component version or a setting. Each has `ruleId`, `reason` (`cilium-not-evaluated`: a Cilium policy guards the namespaces and GPUWarden does not evaluate it), `namespaces` (sorted) and `detail`; `version-unknown`: GPW-056 or GPW-113 could not read or judge a version, `namespaces` is empty and `detail` names the component; `setting-unknown`: a Slurm rule, or a confidential computing rule under a claim, did not find a value it needs or does not know it, `namespaces` is empty and `detail` names it; `not-judged`: an encryption or secondary network rule could not judge something, or it is not known whether confidential computing is claimed, which does not make the scan incomplete. `not-covered`: a setting is on and `detail` says what it does not cover. `release-unchecked`: the Slurm release is not one the rules were checked against, `namespaces` is empty. Not skips. Only `setting-unknown` makes the scan incomplete; `partition-file`: an InfiniBand scan found `partition_config_file` in `opensm.conf`, and `detail` names the path `partitions.conf` was read as a copy of |
 | `skippedInputs` | array | Optional, left out when empty. Manifest files of a `--dir` scan that were not read (dangling symlink, symlink out of the scanned directory, unreadable, not valid YAML or YAML with more than one meaning), list items and objects that could not be read or have only one of `kind` and `apiVersion`, and a `--namespace` that no object is in. Each has `path` (relative to the directory, or the `--namespace` option) and `reason`. Any entry makes the scan incomplete (exit 3) |
 | `ignoredFiles` | object | Optional, left out when there are none. Files of a `--dir` scan with a document that has neither `kind` nor `apiVersion`, such as a Helm `values.yaml`, or with a Helm `Chart.yaml` or `index.yaml`, or a `kustomization.yaml` with only one of the two: `count` and `examples` (at most 5 paths). Information only, the scan stays complete |
@@ -121,7 +124,14 @@ and each message lists only the grantees in that namespace plus any broad
 ones. A grant that also reaches everyone (for example `system:authenticated`)
 gets one more finding with an empty `namespace` and only the broad grantees in
 its message. `--namespace` keeps those, since they reach every tenant. `remediation` and
-`controls` are always present, possibly empty. Findings of GPW-300 to GPW-309, GPW-320 to GPW-323 and GPW-130 also have `evidence`: `configured` for a setting somebody wrote, `node-reported` for something a component on the node wrote. Neither is attestation, and the message ends with the same words.
+`controls` are always present, possibly empty. `fingerprint` names the same
+finding in every scan, see
+[EMBEDDING.md](EMBEDDING.md#the-same-finding-in-two-scans). Reports written
+before the field was added don't have it. `unconfirmed` is only there, and true,
+when the finding says that something is missing and it may be in input that was
+not read.
+
+Findings of GPW-300 to GPW-309, GPW-320 to GPW-323 and GPW-130 also have `evidence`: `configured` for a setting somebody wrote, `node-reported` for something a component on the node wrote. Neither is attestation, and the message ends with the same words.
 
 Webhook rules report one finding per webhook configuration, not per webhook:
 webhooks of one configuration that trip GPW-030 to GPW-033, GPW-040 and GPW-041 the same
@@ -193,6 +203,8 @@ used, since tenants write them.
 is one of `SlurmConfig`, `SlurmPartition`, `SlurmNode`, `SlurmCgroupConf` or
 `SlurmGresConf`, `resource.name` is the partition or node name (`slurm` for the
 cluster wide config, `cgroup.conf` for that file), and `namespace` is empty.
+GPW-110 has one finding for each node. From six nodes on, the text output and the
+HTML page show them as one line, while the counts stay those of the JSON report.
 `skippedRules` uses `not-collected` when a source could not be read. The
 `slurm` platform value and `slurm` in a rule's `platforms` were added without
 changing `schemaVersion`: reports written before stay valid. The frozen output
@@ -214,9 +226,11 @@ subnet manager settings UFM reports).
 
 ## Skipped rules
 
-`skippedRules` has two kinds of entries. It means "did not run".
+`skippedRules` has three kinds of entries. It means "did not run".
 
 - `platform`: the rule is for the other platform. The scan is not incomplete.
+- `no-claim`: the rule checks confidential computing and nothing in the input
+  claims it. The scan is not incomplete.
 - `not-collected`: the rule needs a kind the collector could not read, for
   example NetworkPolicy, ResourceQuota, Roles or SCCs when the login may not
   list them. The rule did not run, so a clean result says nothing about it.
@@ -266,7 +280,8 @@ rule that ran on partial input (GPW-017 without ServiceAccounts) is listed in
       "resource": { "kind": "Pod", "namespace": "tenant-bad", "name": "host-namespaces", "apiVersion": "v1" },
       "message": "pod shares the host IPC namespace",
       "remediation": "Remove hostIPC. Tenants that share host IPC can read each other's shared memory segments.",
-      "controls": ["tenant-isolation/ipc"]
+      "controls": ["tenant-isolation/ipc"],
+      "fingerprint": "v1:8c0cbd141b51582c02041d223157f7a9d9fb6793d59b8e6fe674b3db66a4dc81"
     }
   ]
 }

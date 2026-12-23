@@ -48,8 +48,8 @@ func init() {
 	checks["slurm-proctrack"] = slurmConfigCheck(checkSlurmProctrack)
 	checks["slurm-task-cgroup"] = slurmConfigCheck(checkSlurmTaskCgroup)
 	checks["slurm-oversubscribe"] = checkSlurmOversubscribe
-	checks["slurm-select-memory"] = slurmConfigCheck(checkSlurmSelectMemory)
-	checks["slurm-no-epilog"] = slurmConfigCheck(checkSlurmNoEpilog)
+	checks["slurm-select-memory"] = slurmScopedCheck(checkSlurmSelectMemory)
+	checks["slurm-no-epilog"] = slurmScopedCheck(checkSlurmNoEpilog)
 	checks["slurm-accounting"] = slurmConfigCheck(checkSlurmAccounting)
 	checks["slurm-job-container"] = slurmConfigCheck(checkSlurmJobContainer)
 	checks["slurm-prolog-contain"] = slurmConfigCheck(checkSlurmPrologContain)
@@ -57,7 +57,7 @@ func init() {
 	checks["slurm-shared-gpu"] = slurmConfigCheck(checkSlurmSharedGPU)
 	checks["slurm-constrain-cores"] = checkSlurmConstrainCoresRAM
 	checks["slurm-partition-access"] = checkSlurmPartitionAccess
-	checks["slurm-tls"] = slurmConfigCheck(checkSlurmTLS)
+	checks["slurm-tls"] = slurmScopedCheck(checkSlurmTLS)
 	for k, v := range slurmNeeds {
 		checkNeeds[k] = v
 	}
@@ -65,11 +65,16 @@ func init() {
 
 // slurmConfigCheck runs fn on the SlurmConfig resource only.
 func slurmConfigCheck(fn func(cfg model.Resource, all []model.Resource) []string) checkFunc {
-	return func(res model.Resource, all []model.Resource, _ *scope) []string {
+	return slurmScopedCheck(func(cfg model.Resource, all []model.Resource, _ *scope) []string { return fn(cfg, all) })
+}
+
+// slurmScopedCheck is slurmConfigCheck for a rule that needs the scope.
+func slurmScopedCheck(fn checkFunc) checkFunc {
+	return func(res model.Resource, all []model.Resource, sc *scope) []string {
 		if res.Kind() != model.KindSlurmConfig {
 			return nil
 		}
-		return fn(res, all)
+		return fn(res, all, sc)
 	}
 }
 
@@ -333,7 +338,7 @@ func restricts(v string) bool {
 	return v != "" && !strings.EqualFold(v, "all")
 }
 
-func checkSlurmSelectMemory(cfg model.Resource, all []model.Resource) []string {
+func checkSlurmSelectMemory(cfg model.Resource, all []model.Resource, sc *scope) []string {
 	ps, _ := gpuPartitions(all)
 	if len(ps) == 0 || slurmGaps["slurm-select-memory"](all) != "" {
 		return nil
@@ -345,20 +350,20 @@ func checkSlurmSelectMemory(cfg model.Resource, all []model.Resource) []string {
 			return nil
 		}
 	}
-	return []string{fmt.Sprintf(
+	return []string{sc.key(fmt.Sprintf(
 		"SelectTypeParameters is %s without a CR_*_MEMORY option, so memory is not a consumable resource on the GPU partitions (%s) and one job can use the host memory of its neighbors",
-		shown(v), partitionNames(ps))}
+		shown(v), partitionNames(ps)), "SelectTypeParameters is "+shown(v))}
 }
 
-func checkSlurmNoEpilog(cfg model.Resource, all []model.Resource) []string {
+func checkSlurmNoEpilog(cfg model.Resource, all []model.Resource, sc *scope) []string {
 	ps, _ := gpuPartitions(all)
 	// Since 24.05 it is a list, printed as Epilog[0], Epilog[1] and so on.
 	if len(ps) == 0 || len(slurmLookup(cfg, "Epilog").values) > 0 || slurmGaps["slurm-no-epilog"](all) != "" {
 		return nil
 	}
-	return []string{fmt.Sprintf(
+	return []string{sc.key(fmt.Sprintf(
 		"no Epilog is set and there are GPU partitions (%s), so nothing cleans up GPU state, temp files or stray processes between jobs of different users",
-		partitionNames(ps))}
+		partitionNames(ps)), "no Epilog")}
 }
 
 func checkSlurmAccounting(cfg model.Resource, all []model.Resource) []string {
@@ -449,22 +454,28 @@ func gresNames(gres string) map[string]bool {
 }
 
 // checkSlurmSharedGPU (GPW-110): shard and mps let several jobs, possibly of
-// different tenants, use one physical GPU.
+// different tenants, use one physical GPU. There is one finding for each node,
+// so one that was accepted stays accepted when another node starts sharing.
 func checkSlurmSharedGPU(_ model.Resource, all []model.Resource) []string {
 	gpu, unnamed := slurmGPUNodes(all)
 	if len(gpu) == 0 && !unnamed {
 		return nil
 	}
-	shared := map[string]bool{}
-	kinds := map[string]bool{}
+	shared := map[string]map[string]bool{} // by node, which kinds
+	note := func(node, kind string) {
+		if shared[node] == nil {
+			shared[node] = map[string]bool{}
+		}
+		shared[node][kind] = true
+	}
+	const everyNode = "" // sorts first
 	for _, r := range all {
 		switch r.Kind() {
 		case model.KindSlurmNode:
 			g := gresNames(r.Setting("gres"))
 			for _, k := range []string{"shard", "mps"} {
 				if g[k] {
-					shared[r.Name()] = true
-					kinds[k] = true
+					note(r.Name(), k)
 				}
 			}
 		case model.KindSlurmGres:
@@ -476,40 +487,88 @@ func checkSlurmSharedGPU(_ model.Resource, all []model.Resource) []string {
 				if name != "shard" && name != "mps" {
 					continue
 				}
-				kinds[name] = true
 				list, _ := m["nodename"].(string)
 				names, ok := model.ExpandHostlistChecked(list)
 				if list == "" || !ok || hostlistHasAll(list) {
-					shared["(gres.conf, all nodes)"] = true
+					note(everyNode, name)
 				}
 				for _, n := range names {
-					shared[n] = true
+					note(n, name)
 				}
 			}
 		}
 	}
-	if len(shared) == 0 {
-		return nil
-	}
-	names := make([]string, 0, len(shared))
+	nodes := make([]string, 0, len(shared))
 	for n := range shared {
-		names = append(names, n)
+		nodes = append(nodes, n)
 	}
-	sort.Strings(names)
-	const maxNames = 8
-	list := strings.Join(names, ", ")
-	if len(names) > maxNames {
-		list = strings.Join(names[:maxNames], ", ") + fmt.Sprintf(" and %d more", len(names)-maxNames)
+	sort.Strings(nodes)
+	var out []string
+	for _, n := range nodes {
+		who := sharedNode + n + sharedVerb
+		if n == everyNode {
+			who = "gres.conf gives all GPU nodes "
+		}
+		ks := make([]string, 0, 2)
+		for _, k := range []string{"shard", "mps"} {
+			if shared[n][k] {
+				ks = append(ks, k)
+			}
+		}
+		out = append(out, fmt.Sprintf(
+			"%s%s GRES, so several jobs can run on one physical GPU with no memory or fault isolation between them",
+			who, strings.Join(ks, " and ")))
 	}
-	ks := make([]string, 0, 2)
-	for _, k := range []string{"shard", "mps"} {
-		if kinds[k] {
-			ks = append(ks, k)
+	return out
+}
+
+const (
+	sharedNode = "GPU node "
+	sharedVerb = " exposes "
+)
+
+// groupFrom is how many findings that differ in the node only make one line.
+const groupFrom = 6
+
+// GroupNodes joins the findings of GPW-110 that differ in the node only, when
+// there are many. It is for output that people read: a cluster that shares every
+// GPU has one for each node. message reads the rule id and the message of a
+// finding, and with returns it with another message, which names at most
+// maxNames nodes. Zero means all.
+func GroupNodes[F any](findings []F, maxNames int, message func(F) (ruleID, msg string), with func(F, string) F) []F {
+	split := func(f F) (node, rest string) {
+		id, msg := message(f)
+		if after, ok := strings.CutPrefix(msg, sharedNode); ok && id == "GPW-110" {
+			node, rest, _ = strings.Cut(after, sharedVerb)
+		}
+		return node, rest
+	}
+	nodes := map[string][]string{} // by the rest of the message
+	for _, f := range findings {
+		if node, rest := split(f); rest != "" {
+			nodes[rest] = append(nodes[rest], node)
 		}
 	}
-	return []string{fmt.Sprintf(
-		"GPU nodes expose %s GRES (%s), so several jobs can run on one physical GPU with no memory or fault isolation between them",
-		strings.Join(ks, " and "), list)}
+	out := make([]F, 0, len(findings))
+	done := map[string]bool{}
+	for _, f := range findings {
+		_, rest := split(f)
+		names := nodes[rest]
+		if len(names) < groupFrom {
+			out = append(out, f)
+			continue
+		}
+		if done[rest] {
+			continue
+		}
+		done[rest] = true
+		more := ""
+		if n := len(names) - maxNames; maxNames > 0 && n > 0 {
+			names, more = names[:maxNames], fmt.Sprintf(" and %d more", n)
+		}
+		out = append(out, with(f, fmt.Sprintf("%d GPU nodes expose %s: %s%s", len(nodes[rest]), rest, strings.Join(names, ", "), more)))
+	}
+	return out
 }
 
 // checkSlurmConstrainCoresRAM (GPW-111): without ConstrainRAMSpace and

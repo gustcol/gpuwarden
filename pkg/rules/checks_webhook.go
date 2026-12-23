@@ -76,8 +76,11 @@ func (g *grouper) add(key, name string) {
 	g.names[key] = append(g.names[key], name)
 }
 
+// each sorts the names: their order in the configuration means nothing, and the
+// message is part of the fingerprint.
 func (g *grouper) each(fn func(key string, names []string)) {
 	for _, k := range g.keys {
+		sort.Strings(g.names[k])
 		fn(k, g.names[k])
 	}
 }
@@ -140,7 +143,7 @@ func selectorKeys(sel map[string]any) []string {
 	return sortedKeys(set)
 }
 
-// matchConditionNames lists the quoted names of a webhook's matchConditions.
+// matchConditionNames lists the quoted names of a webhook's matchConditions, sorted.
 func matchConditionNames(w map[string]any) []string {
 	var names []string
 	for _, c := range model.Slice(w, "matchConditions") {
@@ -150,6 +153,7 @@ func matchConditionNames(w map[string]any) []string {
 		}
 		names = append(names, strconv.Quote(n))
 	}
+	sort.Strings(names)
 	return names
 }
 
@@ -393,6 +397,9 @@ func selectorMatches(sel map[string]any, labels map[string]string) bool {
 // server sets kubernetes.io/metadata.name on every namespace and nobody can
 // change it, so it always comes from the name.
 func tenantNamespaceLabels(all []model.Resource, sc *scope) map[string]map[string]string {
+	if sc.nsLabels != nil {
+		return sc.nsLabels
+	}
 	out := map[string]map[string]string{}
 	add := func(name string, labels map[string]any) {
 		if !sc.workload(name) {
@@ -415,6 +422,7 @@ func tenantNamespaceLabels(all []model.Resource, sc *scope) map[string]map[strin
 			add(ns, nil)
 		}
 	}
+	sc.nsLabels = out
 	return out
 }
 
@@ -430,6 +438,9 @@ func checkValidatingNamespaceCoverage(res model.Resource, all []model.Resource, 
 	var labels map[string]map[string]string
 	var g grouper // namespace -> webhooks of this configuration that skip it
 	for _, w := range webhooksOf(res, kindValidatingWebhook) {
+		if sc.stopped() {
+			return nil
+		}
 		sel := model.Map(w, "namespaceSelector")
 		if !coversPodCreation(w) || len(sel) == 0 {
 			continue
@@ -445,8 +456,12 @@ func checkValidatingNamespaceCoverage(res model.Resource, all []model.Resource, 
 	}
 	var out []string
 	g.each(func(ns string, names []string) {
-		out = append(out, sc.affects(fmt.Sprintf("%s but its namespaceSelector does not match tenant namespace %s, so pods there are never checked",
-			subject(names, "sees pod creation", "see pod creation"), ns), ns))
+		msg := fmt.Sprintf("%s but its namespaceSelector does not match tenant namespace %s, so pods there are never checked",
+			subject(names, "sees pod creation", "see pod creation"), ns)
+		if sc.index(all).nsObject[ns] == nil {
+			sc.absent(msg, "Namespace") // its labels are unknown
+		}
+		out = append(out, sc.affects(msg, ns))
 	})
 	return out
 }

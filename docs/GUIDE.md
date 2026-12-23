@@ -813,7 +813,7 @@ The Slurm rules live in `pkg/rules/slurm.yaml` and are numbered from GPW-100:
 | GPW-107 | medium | `NamespaceType` (`JobContainerType` before 25.11) has no isolating plugin such as `namespace/tmpfs`, `namespace/linux` or `job_container/tmpfs` (shared /tmp) |
 | GPW-108 | medium | `PrologFlags` has no `Contain` (ssh sessions escape the job cgroup) |
 | GPW-109 | medium | `PrivateData` lacks `jobs`, `usage` or `users` |
-| GPW-110 | high | GPU nodes expose `shard` or `mps` GRES (a GPU shared between jobs) |
+| GPW-110 | high | GPU nodes expose `shard` or `mps` GRES (a GPU shared between jobs). One finding for each node, shown as one line in text and HTML from six nodes on |
 | GPW-111 | medium | `ConstrainRAMSpace` or `ConstrainCores` is not yes in cgroup.conf |
 | GPW-112 | medium | a GPU partition has no `AllowAccounts` or `AllowGroups` limit and is not exclusive per user |
 | GPW-113 | high | the `SLURM_VERSION` of `scontrol show config` has published security flaws (see [Known-vulnerable versions](#known-vulnerable-versions)) |

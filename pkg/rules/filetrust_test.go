@@ -28,7 +28,7 @@ func TestEvidenceCountsOnlyFromACluster(t *testing.T) {
 		{"live, kube-system", systemPod, rules.Options{FromCluster: true}, 0},
 		{"declared", pod, rules.Options{SystemNamespaces: []string{"tenant-?"}}, 0},
 		{"declared, live", pod, rules.Options{FromCluster: true, SystemNamespaces: []string{"tenant-a"}}, 0},
-		{"declared but named", pod, rules.Options{SystemNamespaces: []string{"tenant-a"}, Explicit: "tenant-a"}, 1},
+		{"declared but named", pod, rules.Options{SystemNamespaces: []string{"tenant-a"}, Namespaces: []string{"tenant-a"}}, 1},
 	} {
 		id := "GPW-002"
 		if strings.Contains(c.name, "kube-system") {

@@ -5,6 +5,7 @@ package rules
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -424,6 +425,7 @@ func checkTenantClusterGrant(res model.Resource, all []model.Resource, sc *scope
 	roles := rolesFor(res, sc.index(all))
 	labels, everything := rolePowers(roles)
 	var detail, sev string
+	unreadable := false
 	switch {
 	case role == "cluster-admin" || everything:
 		detail, sev = "full cluster access", "critical"
@@ -431,7 +433,7 @@ func checkTenantClusterGrant(res model.Resource, all []model.Resource, sc *scope
 			detail, sev = "full access to the namespace", "high"
 		}
 	case len(roles) == 0 || !roleReadable(res, sc.index(all)):
-		detail, sev = "role unreadable, so what it allows is unknown", "high"
+		detail, sev, unreadable = "role unreadable, so what it allows is unknown", "high", true
 	case len(labels) > 0:
 		detail, sev = "it can "+strings.Join(labels, ", "), "high"
 	default:
@@ -445,6 +447,9 @@ func checkTenantClusterGrant(res model.Resource, all []model.Resource, sc *scope
 	})
 	for _, m := range out {
 		sc.severity(m, sev)
+		if unreadable {
+			sc.absent(m, "ClusterRole", "Role")
+		}
 	}
 	return out
 }
@@ -627,6 +632,26 @@ func sccLooseFlags(scc model.Resource) []string {
 	return out
 }
 
+// sccGrant is a binding and the SCCs it lets its subjects use.
+type sccGrant struct {
+	binding model.Resource
+	names   []string
+}
+
+// allSCCGrants returns the bindings of the scan that grant an SCC.
+func (sc *scope) allSCCGrants(all []model.Resource) []sccGrant {
+	if sc.sccGrants == nil {
+		sc.sccGrants = []sccGrant{}
+		ix := sc.index(all)
+		for _, b := range slices.Concat(ix.byKind["RoleBinding"], ix.byKind["ClusterRoleBinding"]) {
+			if names := sccsGrantedBy(b, ix); len(names) > 0 {
+				sc.sccGrants = append(sc.sccGrants, sccGrant{b, names})
+			}
+		}
+	}
+	return sc.sccGrants
+}
+
 // sccTenantGrantees lists who on the tenant side can use the SCC, through its
 // own users and groups fields or through RBAC bindings found in the data, each
 // with the tenant namespace it maps to ("" for the broad groups).
@@ -651,12 +676,12 @@ func sccTenantGrantees(sc *scope, scc model.Resource, all []model.Resource) []te
 			set["Group "+g+" (listed in the SCC)"] = ns
 		}
 	}
-	for _, b := range all {
-		if !isBinding(b) {
-			continue
+	for _, g := range sc.allSCCGrants(all) {
+		if sc.stopped() {
+			return nil
 		}
-		granted := sccsGrantedBy(b, sc.index(all))
-		if !hasString(granted, scc.Name(), "*") {
+		b := g.binding
+		if !hasString(g.names, scc.Name(), "*") {
 			continue
 		}
 		for _, s := range bindingTenantSubjects(sc, b) {
@@ -949,15 +974,22 @@ func checkSCCGrantToTenant(res model.Resource, all []model.Resource, sc *scope) 
 		// An SCC that is in the data is judged by its fields, whatever its
 		// name. The name lists are only for SCCs we could not see.
 		var permissive bool
-		if scc := findSCC(name, sc.index(all)); scc != nil {
+		scc := findSCC(name, sc.index(all))
+		if scc != nil {
 			permissive = len(sccLooseFlags(scc)) > 0
 		} else {
 			permissive = name == "*" || (permissiveBuiltinSCCs[name] && !safeSCCs[name])
 		}
 		if permissive {
-			out = append(out, perNamespace(sc, tenantSubjects, func(descs []string) string {
+			msgs := perNamespace(sc, tenantSubjects, func(descs []string) string {
 				return fmt.Sprintf("grants use of SCC %s to %s", name, strings.Join(descs, ", "))
-			})...)
+			})
+			for _, m := range msgs {
+				if scc == nil && name != "*" { // judged by its name
+					sc.absent(m, "SecurityContextConstraints", "ClusterRole", "Role")
+				}
+			}
+			out = append(out, msgs...)
 		}
 	}
 	return out

@@ -4,6 +4,7 @@
 package rules
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"path"
@@ -59,6 +60,8 @@ type scanInput struct {
 	all     []model.Resource
 	targets []model.Resource // all without the skipped system namespaces
 	sc      *scope
+	// owners caches podOwners.
+	owners map[owner]map[string]bool
 }
 
 // hit is one result of a scan check. Empty severity means the rule's own.
@@ -67,6 +70,10 @@ type hit struct {
 	message, severity string
 	affected          string
 	clusterWide       bool
+	// key and noObject go to Finding.Key and Finding.NoObject. Every hit has a
+	// key: messages end with the evidence level.
+	key      string
+	noObject bool
 }
 
 // note is something a scan check could not judge or does not cover.
@@ -250,7 +257,7 @@ func (s *scope) leftOut(ns string) bool {
 // outside reports whether the objects of a namespace are not part of the scan:
 // left out as a system namespace, or another one than --namespace names.
 func (s *scope) outside(ns string) bool {
-	return s.leftOut(ns) || s.explicit != "" && ns != s.explicit
+	return s.leftOut(ns) || len(s.namespaces) > 0 && !slices.Contains(s.namespaces, ns)
 }
 
 // workloads returns the pod specs the confidential checks judge: the ones in
@@ -335,11 +342,16 @@ func (s *scope) claims(all []model.Resource) claim {
 // encryption rules could not judge or do not cover, and turns the rules that
 // need a claim into "no claim" where the input makes none.
 func WithSettingNotes(skips []Skip, rs []Rule, resources []model.Resource, o Options) []Skip {
+	return withSettingNotes(context.Background(), skips, rs, resources, o)
+}
+
+func withSettingNotes(ctx context.Context, skips []Skip, rs []Rule, resources []model.Resource, o Options) []Skip {
 	sc := newScope(resources, o)
+	sc.ctx = ctx
 	claimed := sc.claims(resources).any()
 	var unread []string
 	for _, kind := range claimKinds {
-		if o.NotCollected[kind] {
+		if o.NotCollected[kind] || o.PartlyRead[kind] {
 			unread = append(unread, kind)
 		}
 	}
@@ -347,7 +359,7 @@ func WithSettingNotes(skips []Skip, rs []Rule, resources []model.Resource, o Opt
 	switch {
 	case len(unread) > 0:
 		incomplete = "could not read " + strings.Join(unread, ", ")
-	case o.InputsSkipped:
+	case o.Unread:
 		incomplete = "some manifest files were not read"
 	}
 	// describe says which classes leave a doubt, "" when none does. Where
@@ -453,7 +465,7 @@ func checkRuntimeClass(c *scanInput) []hit {
 		}
 	}
 	// A --namespace scan of another namespace does not look at the declared ones.
-	other := c.sc.explicit != "" && !c.sc.confidentialNamespace(c.sc.explicit)
+	other := len(c.sc.namespaces) > 0 && !slices.ContainsFunc(c.sc.namespaces, c.sc.confidentialNamespace)
 	if other && len(c.sc.confidentialPatterns) > 0 {
 		c.sc.uncovered("the namespaces declared confidential were not checked, since --namespace names another one")
 	}
@@ -471,6 +483,7 @@ func checkRuntimeClass(c *scanInput) []hit {
 		switch {
 		case w.class == "":
 			out = append(out, hit{res: w.res, affected: w.res.Namespace(),
+				key:     "no runtime class",
 				message: "has no runtime class in a namespace declared confidential, so it runs as an ordinary container"})
 		case len(w.handlers) == 0:
 			if !c.sc.notCollected["RuntimeClass"] {
@@ -480,7 +493,7 @@ func checkRuntimeClass(c *scanInput) []hit {
 			for _, h := range w.handlers {
 				switch c.sc.classify(h) {
 				case handlerPlain:
-					out = append(out, hit{res: w.res, affected: w.res.Namespace(), message: fmt.Sprintf(
+					out = append(out, hit{res: w.res, affected: w.res.Namespace(), key: fmt.Sprintf("runtime class %q", w.class), message: fmt.Sprintf(
 						"runtime class %q in a namespace declared confidential uses handler %q, which is not a confidential one", w.class, h)})
 				case handlerUnknown:
 					c.sc.unknown("runtime class %q uses handler %q, which is not a known one (confidentialHandlers adds it)", w.class, h)
@@ -507,7 +520,8 @@ func checkDevClass(c *scanInput) []hit {
 			if slices.Contains(devHandlers, h) {
 				what = "a development class that runs without a trusted execution environment"
 			}
-			x := hit{res: w.res, message: fmt.Sprintf("runtime class %q uses handler %q, %s", w.class, h, what)}
+			x := hit{res: w.res, key: fmt.Sprintf("runtime class %q, handler %q", w.class, h),
+				message: fmt.Sprintf("runtime class %q uses handler %q, %s", w.class, h, what)}
 			if c.sc.confidentialNamespace(w.res.Namespace()) {
 				x.severity, x.affected = "high", w.res.Namespace()
 			}
@@ -583,7 +597,10 @@ func checkKataAnnotations(c *scanInput) []hit {
 		if len(high)+len(rest) == 0 {
 			continue
 		}
-		x := hit{res: w.res, message: "confidential pod sets these Kata options by annotation: " + highFirst(high, rest) +
+		// The names are the problem, so one more of them is another problem. The
+		// message can cut its list short and the key must not.
+		names := slices.Sorted(slices.Values(slices.Concat(high, rest)))
+		x := hit{res: w.res, key: "Kata options " + strings.Join(names, ", "), message: "confidential pod sets these Kata options by annotation: " + highFirst(high, rest) +
 			"; whether the node accepts them depends on its Kata configuration, which was not read"}
 		if len(high) > 0 {
 			x.severity = "high"
@@ -602,7 +619,7 @@ func checkAgentPolicy(c *scanInput) []hit {
 		if model.Str(w.annotations, kataInitData) != "" || model.Str(w.annotations, kataPolicyAnn) != "" {
 			continue
 		}
-		x := hit{res: w.res, message: "confidential pod has neither a cc_init_data nor an agent policy annotation; " +
+		x := hit{res: w.res, key: "no agent policy", message: "confidential pod has neither a cc_init_data nor an agent policy annotation; " +
 			"a policy built into the guest image would not be visible here"}
 		if c.sc.platform == PlatformOpenShift {
 			x.severity = "low"
@@ -645,16 +662,19 @@ func checkNodeCCMode(c *scanInput) []hit {
 			}
 		}
 		mode, state, ready := nodeLabel(n, labelCCMode), nodeLabel(n, labelCCState), nodeLabel(n, labelCCReady)
-		var wrong []string
+		var wrong, keys []string
 		severe := false
 		switch state {
 		case "failed":
 			wrong, severe = append(wrong, "a failed confidential computing mode change"), true
+			keys = append(keys, "mode change failed")
 		case "devtools":
 			wrong, severe = append(wrong, "devtools mode, which is for debugging and leaves the GPU open to inspection"), true
+			keys = append(keys, "devtools mode")
 		case "on", "off", "ppcie":
 			if mode != "" && mode != state {
 				wrong = append(wrong, fmt.Sprintf("mode %q while %q was asked for, a change in progress or one that did not finish", state, mode))
+				keys = append(keys, fmt.Sprintf("mode %q, asked for %q", state, mode))
 			}
 		case "":
 			if mode != "" && !(operator && model.QuantityPositive(model.Map(n, "status", "allocatable")[resourcePGPU])) {
@@ -665,11 +685,12 @@ func checkNodeCCMode(c *scanInput) []hit {
 		}
 		if ready == "true" && (state == "off" || state == "devtools") {
 			wrong = append(wrong, fmt.Sprintf("ready while the mode is %q", state))
+			keys = append(keys, "ready while "+state)
 		}
 		if len(wrong) == 0 {
 			continue
 		}
-		x := hit{res: n, message: "GPU node reports " + strings.Join(wrong, "; and ")}
+		x := hit{res: n, key: strings.Join(keys, "; "), message: "GPU node reports " + strings.Join(wrong, "; and ")}
 		if severe && confidential[n.Name()] {
 			x.severity = "high"
 		}
@@ -715,6 +736,9 @@ func checkConfidentialGPUPod(c *scanInput) []hit {
 	var out []hit
 	workloads := c.confidentialWorkloads()
 	for _, w := range workloads {
+		if c.sc.stopped() {
+			return nil
+		}
 		if !w.gpu(c.sc) {
 			continue
 		}
@@ -753,7 +777,8 @@ func checkConfidentialGPUPod(c *scanInput) []hit {
 				c.sc.unknown("node %q reports the confidential computing state %q, which is not a known one", name, state)
 				continue
 			}
-			out = append(out, hit{res: w.res, message: fmt.Sprintf("confidential GPU pod runs on node %q, which %s", name, says)})
+			// Not the name of the node: a pod can move to another one.
+			out = append(out, hit{res: w.res, key: fmt.Sprintf("node state %q", state), message: fmt.Sprintf("confidential GPU pod runs on node %q, which %s", name, says)})
 			break
 		}
 	}
@@ -775,9 +800,13 @@ func (c *scanInput) withoutPods(set workload, all []workload) bool {
 	default:
 		return false
 	}
-	return !slices.ContainsFunc(all, func(w workload) bool {
-		return w.res.Kind() == "Pod" && w.res.Namespace() == set.res.Namespace() && w.gpu(c.sc) && c.owns(set.res, w.res)
-	})
+	if c.owners == nil {
+		c.owners = c.podOwners(all)
+	}
+	// Uids are compared when both sides have one; files often have none.
+	uids := c.owners[owner{set.res.Namespace(), set.res.Kind(), set.res.Name()}]
+	own := model.Str(set.res, "metadata", "uid")
+	return !(uids[""] || uids[own] || own == "" && len(uids) > 0)
 }
 
 // controllerRef is the controlling owner of an object.
@@ -790,33 +819,63 @@ func controllerRef(r model.Resource) (kind, name, uid string) {
 	return "", "", ""
 }
 
-// owns reports whether pod belongs to set, by ownerReferences. A Deployment
-// owns through its ReplicaSet; only when that was not read does the name of
-// the ReplicaSet stand in for it. The name of a pod proves nothing.
-func (c *scanInput) owns(set, pod model.Resource) bool {
-	// Uids are compared when both sides have one; files often have none.
-	is := func(kind, name, uid string) bool {
-		own := model.Str(set, "metadata", "uid")
-		return kind == set.Kind() && name == set.Name() && (uid == "" || own == "" || uid == own)
+// owner names a long running workload.
+type owner struct{ namespace, kind, name string }
+
+// podOwners returns the workloads the confidential GPU pods belong to, by
+// ownerReferences, with the uids those references name. A Deployment owns
+// through its ReplicaSet; only when that was not read does the name of the
+// ReplicaSet stand in for it. The name of a pod proves nothing.
+func (c *scanInput) podOwners(all []workload) map[owner]map[string]bool {
+	out := map[owner]map[string]bool{}
+	add := func(ns, kind, name, uid string) {
+		o := owner{ns, kind, name}
+		if out[o] == nil {
+			out[o] = map[string]bool{}
+		}
+		out[o][uid] = true
 	}
-	kind, name, uid := controllerRef(pod)
-	if set.Kind() != "Deployment" {
-		return is(kind, name, uid)
-	}
-	if kind != "ReplicaSet" {
-		return false
-	}
-	read := false
-	for _, rs := range c.sc.ofKindIn(c.all, "ReplicaSet", set.Namespace()) {
-		if rs.Name() != name {
+	seen := map[[3]string]bool{} // the pods of one ReplicaSet are alike
+	for _, w := range all {
+		if c.sc.stopped() {
+			return out
+		}
+		if w.res.Kind() != "Pod" || !w.gpu(c.sc) {
 			continue
 		}
-		read = true
-		if id := model.Str(rs, "metadata", "uid"); (uid == "" || id == "" || uid == id) && is(controllerRef(rs)) {
-			return true
+		ns := w.res.Namespace()
+		kind, name, uid := controllerRef(w.res)
+		if kind != "ReplicaSet" {
+			if kind != "Deployment" { // a Deployment never owns a pod itself
+				add(ns, kind, name, uid)
+			}
+			continue
+		}
+		if ref := [3]string{ns, name, uid}; seen[ref] {
+			continue
+		} else {
+			seen[ref] = true
+		}
+		read := false
+		for _, rs := range c.sc.index(c.all).byKindName["ReplicaSet"][name] {
+			if rs.Namespace() != ns {
+				continue
+			}
+			read = true
+			id := model.Str(rs, "metadata", "uid")
+			if k, n, u := controllerRef(rs); k == "Deployment" && (uid == "" || id == "" || uid == id) {
+				add(ns, k, n, u)
+			}
+		}
+		if !read && len(name) <= 253 { // the longest name there is
+			for i := range name {
+				if name[i] == '-' {
+					add(ns, "Deployment", name[:i], "")
+				}
+			}
 		}
 	}
-	return !read && strings.HasPrefix(name, set.Name()+"-")
+	return out
 }
 
 // GPW-306. ccManager and its defaultMode, GPU Operator v26.7.3:
@@ -829,6 +888,7 @@ func checkOperatorCCMode(c *scanInput) []hit {
 		}
 		x := hit{res: p, clusterWide: true}
 		if !model.Bool(p, "spec", "ccManager", "enabled") {
+			x.key = "ccManager.enabled"
 			x.message = "Kata sandbox workloads are on and ccManager is not enabled, so the operator does not set the GPU confidential computing mode"
 			out = append(out, x)
 			continue
@@ -851,6 +911,7 @@ func checkOperatorCCMode(c *scanInput) []hit {
 			if gpuNodes > 0 {
 				nodes = fmt.Sprintf("%d of %d GPU nodes that were read set their own %s label to on", labelled, gpuNodes, labelCCMode)
 			}
+			x.key = "ccManager.defaultMode " + mode
 			x.message = fmt.Sprintf("Kata sandbox workloads are on and ccManager.defaultMode is %q, which every GPU node without its own label gets; %s", mode, nodes)
 			if mode == "devtools" {
 				x.severity = "high"
@@ -872,15 +933,17 @@ func checkCCSharing(c *scanInput) []hit {
 		if !ccOn(nodeLabel(n, labelCCState)) {
 			continue
 		}
-		var shared []string
+		var shared, labels []string
 		if mig := nodeLabel(n, model.LabelMIGConfig); mig != "" && mig != migConfigDisabled {
 			shared = append(shared, fmt.Sprintf("MIG layout %q", mig))
+			labels = append(labels, model.LabelMIGConfig)
 		}
 		if r, err := strconv.Atoi(nodeLabel(n, model.LabelGPUReplicas)); err == nil && r > 1 {
 			shared = append(shared, fmt.Sprintf("%d replicas per GPU", r))
+			labels = append(labels, model.LabelGPUReplicas)
 		}
 		if len(shared) > 0 {
-			out = append(out, hit{res: n, message: "GPU node reports confidential computing mode on together with " + strings.Join(shared, " and ")})
+			out = append(out, hit{res: n, key: strings.Join(labels, ", "), message: "GPU node reports confidential computing mode on together with " + strings.Join(shared, " and ")})
 		}
 	}
 	return out
@@ -894,7 +957,7 @@ var brokerImages = []string{"ghcr.io/confidential-containers/key-broker-service"
 // be trusted:
 // https://confidentialcontainers.org/docs/attestation/installation/kubernetes/
 func checkBrokerInCluster(c *scanInput) []hit {
-	if c.sc.explicit != "" {
+	if len(c.sc.namespaces) > 0 {
 		c.sc.uncovered("a --namespace scan does not look at key broker Deployments in other namespaces")
 	}
 	var found []model.Resource
@@ -928,7 +991,7 @@ func checkBrokerInCluster(c *scanInput) []hit {
 		}
 		return identity(found[i]) < identity(found[j])
 	})
-	return []hit{{res: found[0], clusterWide: true,
+	return []hit{{res: found[0], clusterWide: true, noObject: true, key: "key broker in the cluster",
 		message: "a key broker runs in the cluster that also runs confidential workloads, so whoever administers this cluster controls which keys are released"}}
 }
 
@@ -944,7 +1007,7 @@ func checkTwoGPUResources(c *scanInput) []hit {
 		}
 		alloc := model.Map(n, "status", "allocatable")
 		if model.QuantityPositive(alloc[resourcePGPU]) && model.QuantityPositive(alloc["nvidia.com/gpu"]) {
-			out = append(out, hit{res: n, message: "node in confidential computing mode offers both nvidia.com/pgpu and nvidia.com/gpu"})
+			out = append(out, hit{res: n, key: "pgpu and gpu", message: "node in confidential computing mode offers both nvidia.com/pgpu and nvidia.com/gpu"})
 		}
 	}
 	return out
@@ -965,7 +1028,7 @@ func checkUnprotectedNetworks(c *scanInput) []hit {
 			uses = append(uses, "a secondary network")
 		}
 		if len(uses) > 0 {
-			out = append(out, hit{res: w.res, message: "confidential pod uses " + strings.Join(uses, " and ") +
+			out = append(out, hit{res: w.res, key: strings.Join(uses, " and "), message: "confidential pod uses " + strings.Join(uses, " and ") +
 				"; the encryption settings GPUWarden reads do not cover that traffic"})
 		}
 	}

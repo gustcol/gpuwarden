@@ -4,6 +4,7 @@
 package rules
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -20,6 +21,7 @@ import (
 // is split into several replicas, by time-slicing or by MPS.
 type sharingEntry struct {
 	source   string // where the config comes from, for the message
+	key      string // the same without notes, see scope.key
 	strategy string // "timeSlicing" or "mps"
 	resource string
 	replicas int
@@ -76,6 +78,22 @@ func repeatable(n *yaml.Node, i int) string {
 	return fmt.Sprintf("\x00%d", i)
 }
 
+// maxConfigKeys bounds one map in a device plugin config. The YAML decoder
+// compares every key with every other one, so a map with 100,000 keys would
+// take a minute. A real config has a dozen.
+const maxConfigKeys = 1000
+
+func largestMap(n *yaml.Node) int {
+	size := 0
+	if n.Kind == yaml.MappingNode {
+		size = len(n.Content) / 2
+	}
+	for _, c := range n.Content {
+		size = max(size, largestMap(c))
+	}
+	return size
+}
+
 // parsePluginConfig decodes a device plugin config. With an error it returns
 // the single values of the text, as far as they could be told apart.
 func parsePluginConfig(text string) (cfg map[string]any, values []string, err error) {
@@ -87,6 +105,9 @@ func parsePluginConfig(text string) (cfg map[string]any, values []string, err er
 	}
 	values = scalars(&node, nil)
 	dedupeKeys(&node)
+	if largestMap(&node) > maxConfigKeys {
+		return nil, values, errors.New("a map has too many keys")
+	}
 	cfg, err = kubeyaml.Decode(&node)
 	return cfg, values, err
 }
@@ -171,24 +192,20 @@ func pluginConfigSharing(source, text string) []sharingEntry {
 // DEFAULT_CONFIG on a standalone plugin) when it has no label. A key that
 // nobody selects configures nothing.
 //
-// The result is the default plus every key a node label names, which is
+// named holds the keys the node labels name (see nodeConfigKeys). The result is
+// the default plus every key a node label names, which is
 // slightly wider than the truth when every GPU node is labelled. When neither
 // selects a key that exists, there is no way to tell, so every key is returned
 // and the note says so.
-func configKeysInForce(cm model.Resource, defaultKey string, all []model.Resource) (map[string]bool, string) {
+func configKeysInForce(cm model.Resource, defaultKey string, named map[string]bool) (map[string]bool, string) {
 	data := model.Map(cm, "data")
 	picked := map[string]bool{}
 	if _, ok := data[defaultKey]; ok && defaultKey != "" {
 		picked[defaultKey] = true
 	}
-	for _, n := range all {
-		if n.Kind() != "Node" {
-			continue
-		}
-		if k, _ := model.Map(n, "metadata", "labels")[model.LabelDevicePluginConfig].(string); k != "" {
-			if _, ok := data[k]; ok {
-				picked[k] = true
-			}
+	for k := range data {
+		if named[k] {
+			picked[k] = true
 		}
 	}
 	if len(picked) > 0 {
@@ -201,9 +218,22 @@ func configKeysInForce(cm model.Resource, defaultKey string, all []model.Resourc
 	return nil, note
 }
 
+// nodeConfigKeys returns the plugin config keys that node labels name.
+func (sc *scope) nodeConfigKeys(all []model.Resource) map[string]bool {
+	if sc.nodeConfigs == nil {
+		sc.nodeConfigs = map[string]bool{}
+		for _, n := range sc.ofKind(all, "Node") {
+			if k, _ := model.Map(n, "metadata", "labels")[model.LabelDevicePluginConfig].(string); k != "" {
+				sc.nodeConfigs[k] = true
+			}
+		}
+	}
+	return sc.nodeConfigs
+}
+
 // configMapSharing returns the sharing entries of the keys of a ConfigMap that
-// are in force (only, nil means every key). note is added to the source text.
-func configMapSharing(cm model.Resource, via string, only map[string]bool) []sharingEntry {
+// are in force (only, nil means every key).
+func configMapSharing(cm model.Resource, only map[string]bool) []sharingEntry {
 	data := model.Map(cm, "data")
 	keys := make([]string, 0, len(data))
 	for k := range data {
@@ -215,7 +245,7 @@ func configMapSharing(cm model.Resource, via string, only map[string]bool) []sha
 	var out []sharingEntry
 	for _, k := range keys {
 		text, _ := data[k].(string)
-		src := fmt.Sprintf("ConfigMap %s/%s key %s%s", cm.Namespace(), cm.Name(), k, via)
+		src := fmt.Sprintf("ConfigMap %s/%s key %s", cm.Namespace(), cm.Name(), k)
 		out = append(out, pluginConfigSharing(src, text)...)
 	}
 	return out
@@ -266,27 +296,39 @@ func ownedByClusterPolicy(res model.Resource) bool {
 // DaemonSet in the DaemonSet's own namespace. A tenant who creates a ConfigMap
 // of the same name in their own namespace changes nothing.
 func sharingConfigsOf(res model.Resource, all []model.Resource, sc *scope) []sharingEntry {
-	var want map[string]bool      // names of the ConfigMaps the object points at
-	var inNS func(ns string) bool // namespaces those ConfigMaps may live in
-	defaultKey := ""              // the key a node without the label uses
-	via := ""
+	at, want, via := pluginConfigOf(res)
+	entries := sc.sharingEntries(at, want, all)
+	out := make([]sharingEntry, len(entries))
+	for i, e := range entries {
+		e.source = e.key + via + e.source
+		out[i] = e
+	}
+	return out
+}
+
+// pluginConfig is what an anchor says about its config. Many anchors can point
+// at the same one, so it is the cache key of scope.configs.
+type pluginConfig struct {
+	names      string // of the ConfigMaps, sorted and quoted
+	platform   bool   // they may be in any platform namespace
+	namespace  string // otherwise the only namespace they may be in
+	defaultKey string // the key a node without the label uses
+}
+
+// pluginConfigOf reads the anchor: the ConfigMap names it wants, none when it is
+// not an anchor or names none, and how messages call it.
+func pluginConfigOf(res model.Resource) (at pluginConfig, want map[string]bool, via string) {
+	want = map[string]bool{}
 	switch {
 	case res.Kind() == "ClusterPolicy":
-		name := model.Str(res, "spec", "devicePlugin", "config", "name")
-		if name == "" {
-			return nil
+		if name := model.Str(res, "spec", "devicePlugin", "config", "name"); name != "" {
+			want[name] = true
 		}
-		want = map[string]bool{name: true}
-		defaultKey = model.Str(res, "spec", "devicePlugin", "config", "default")
-		// The operator may live in a namespace of any name: the system filter
-		// knows it through the ClusterPolicy, and the operator can declare it.
-		inNS = func(ns string) bool {
-			return sc.looksPlatform(ns) || sc.declared[ns] || model.IsGPUOperatorNamespace(ns)
-		}
+		at.platform = true
+		at.defaultKey = model.Str(res, "spec", "devicePlugin", "config", "default")
 		via = fmt.Sprintf(" (ClusterPolicy %s)", res.Name())
 	case isStandalonePlugin(res):
 		spec, _ := model.PodSpec(res)
-		want = map[string]bool{}
 		for _, v := range model.Slice(spec, "volumes") {
 			if n := model.Str(v, "configMap", "name"); n != "" {
 				want[n] = true
@@ -294,24 +336,52 @@ func sharingConfigsOf(res model.Resource, all []model.Resource, sc *scope) []sha
 		}
 		for _, c := range model.Containers(spec) {
 			for _, e := range model.Slice(c, "env") {
-				if model.Str(e, "name") == "DEFAULT_CONFIG" && defaultKey == "" {
-					defaultKey = model.Str(e, "value")
+				if model.Str(e, "name") == "DEFAULT_CONFIG" && at.defaultKey == "" {
+					at.defaultKey = model.Str(e, "value")
 				}
 			}
 		}
-		ns := res.Namespace()
-		inNS = func(other string) bool { return other == ns }
+		at.namespace = res.Namespace()
 		via = fmt.Sprintf(" (DaemonSet %s)", res.Name())
-	default:
+	}
+	at.names = fmt.Sprintf("%q", sortedKeys(want))
+	return at, want, via
+}
+
+// sharingEntries reads the configs once per scan. key says where an entry comes
+// from and source holds only the note to add after the anchor.
+func (sc *scope) sharingEntries(at pluginConfig, want map[string]bool, all []model.Resource) []sharingEntry {
+	if len(want) == 0 {
 		return nil
 	}
+	if out, ok := sc.configs[at]; ok {
+		return out
+	}
+	// The operator may live in a namespace of any name: the system filter
+	// knows it through the ClusterPolicy, and the operator can declare it.
+	inNS := func(ns string) bool {
+		if at.platform {
+			return sc.looksPlatform(ns) || sc.declared[ns] || model.IsGPUOperatorNamespace(ns)
+		}
+		return ns == at.namespace
+	}
 	var out []sharingEntry
-	for _, cm := range all {
-		if cm.Kind() == "ConfigMap" && want[cm.Name()] && inNS(cm.Namespace()) {
-			only, note := configKeysInForce(cm, defaultKey, all)
-			out = append(out, configMapSharing(cm, via+note, only)...)
+	for _, cm := range sc.ofKind(all, "ConfigMap") {
+		if sc.stopped() {
+			break
+		}
+		if want[cm.Name()] && inNS(cm.Namespace()) {
+			only, note := configKeysInForce(cm, at.defaultKey, sc.nodeConfigKeys(all))
+			for _, e := range configMapSharing(cm, only) {
+				e.key, e.source = e.source, note
+				out = append(out, e)
+			}
 		}
 	}
+	if sc.configs == nil {
+		sc.configs = map[pluginConfig][]sharingEntry{}
+	}
+	sc.configs[at] = out
 	return out
 }
 
@@ -325,8 +395,17 @@ func (sc *scope) gpuResources(all []model.Resource) map[string]bool {
 		return sc.gpuNames
 	}
 	names := map[string]bool{}
+	seen := map[pluginConfig]bool{}
 	for _, res := range all {
-		for _, e := range sharingConfigsOf(res, all, sc) {
+		at, want, _ := pluginConfigOf(res)
+		if len(want) == 0 || seen[at] {
+			continue
+		}
+		if sc.stopped() {
+			break
+		}
+		seen[at] = true
+		for _, e := range sc.sharingEntries(at, want, all) {
 			if e.unparsed {
 				for _, n := range e.names {
 					names[n], names[n+".shared"] = true, true
@@ -347,6 +426,9 @@ func isGPUResource(key string, extra map[string]bool) bool { return model.IsGPUR
 // gpuTenantNamespaces lists the tenant namespaces that run, or define,
 // workloads asking for NVIDIA resources.
 func gpuTenantNamespaces(all []model.Resource, sc *scope) []string {
+	if sc.gpuTenants != nil {
+		return sc.gpuTenants
+	}
 	set := map[string]bool{}
 	names := sc.gpuResources(all)
 	dra := sc.draIndex(all)
@@ -369,7 +451,8 @@ func gpuTenantNamespaces(all []model.Resource, sc *scope) []string {
 			}
 		}
 	}
-	return sortedKeys(set)
+	sc.gpuTenants = sortedKeys(set)
+	return sc.gpuTenants
 }
 
 // checkGPUSharing flags a GPU sharing config that is in force while more than
@@ -377,6 +460,13 @@ func gpuTenantNamespaces(all []model.Resource, sc *scope) []string {
 // share with, so there is nothing to report.
 func checkGPUSharing(strategy, name string) checkFunc {
 	return func(res model.Resource, all []model.Resource, sc *scope) []string {
+		if _, want, _ := pluginConfigOf(res); len(want) == 0 {
+			return nil
+		}
+		tenants := gpuTenantNamespaces(all, sc)
+		if len(tenants) < 2 {
+			return nil
+		}
 		var entries []sharingEntry
 		for _, e := range sharingConfigsOf(res, all, sc) {
 			switch {
@@ -388,22 +478,15 @@ func checkGPUSharing(strategy, name string) checkFunc {
 				entries = append(entries, e)
 			}
 		}
-		if len(entries) == 0 {
-			return nil
-		}
-		tenants := gpuTenantNamespaces(all, sc)
-		if len(tenants) < 2 {
-			return nil
-		}
 		var out []string
 		for _, e := range entries {
 			if e.unparsed {
-				out = append(out, sc.affects(fmt.Sprintf("%s: sharing config could not be parsed; assumed shared (%s), and %d tenant namespaces use GPUs",
-					e.source, name, len(tenants)), tenants...))
+				out = append(out, sc.affects(sc.key(fmt.Sprintf("%s: sharing config could not be parsed; assumed shared (%s), and %d tenant namespaces use GPUs",
+					e.source, name, len(tenants)), e.key+" not parsed"), tenants...))
 				continue
 			}
-			out = append(out, sc.affects(fmt.Sprintf("%s configures %s for %s with %d replicas per GPU, and %d tenant namespaces use GPUs",
-				e.source, name, e.resource, e.replicas, len(tenants)), tenants...))
+			out = append(out, sc.affects(sc.key(fmt.Sprintf("%s configures %s for %s with %d replicas per GPU, and %d tenant namespaces use GPUs",
+				e.source, name, e.resource, e.replicas, len(tenants)), e.key+" shares "+e.resource), tenants...))
 		}
 		return out
 	}
@@ -413,28 +496,28 @@ func checkGPUSharing(strategy, name string) checkFunc {
 // resource. A pod that asks for nvidia.com/gpu then may get a slice of a GPU
 // and not know it, and it cannot ask for a whole one.
 func checkSharedGPUNotRenamed(res model.Resource, all []model.Resource, sc *scope) []string {
-	var entries []sharingEntry
-	for _, e := range sharingConfigsOf(res, all, sc) {
-		if e.shared() && !e.renamed {
-			entries = append(entries, e)
-		}
-	}
-	if len(entries) == 0 {
+	if _, want, _ := pluginConfigOf(res); len(want) == 0 {
 		return nil
 	}
 	tenants := gpuTenantNamespaces(all, sc)
 	if len(tenants) < 2 {
 		return nil
 	}
+	var entries []sharingEntry
+	for _, e := range sharingConfigsOf(res, all, sc) {
+		if e.shared() && !e.renamed {
+			entries = append(entries, e)
+		}
+	}
 	var out []string
 	for _, e := range entries {
 		if e.unparsed {
-			out = append(out, sc.affects(fmt.Sprintf("%s: sharing config could not be parsed; assumed shared and not renamed",
-				e.source), tenants...))
+			out = append(out, sc.affects(sc.key(fmt.Sprintf("%s: sharing config could not be parsed; assumed shared and not renamed",
+				e.source), e.key+" not parsed"), tenants...))
 			continue
 		}
-		out = append(out, sc.affects(fmt.Sprintf("%s shares %s (%d replicas per GPU) without renaming it, so tenants cannot tell a shared GPU from a whole one",
-			e.source, e.resource, e.replicas), tenants...))
+		out = append(out, sc.affects(sc.key(fmt.Sprintf("%s shares %s (%d replicas per GPU) without renaming it, so tenants cannot tell a shared GPU from a whole one",
+			e.source, e.resource, e.replicas), e.key+" shares "+e.resource), tenants...))
 	}
 	return out
 }
@@ -497,6 +580,6 @@ func checkSharedGPUNode(res model.Resource, all []model.Resource, sc *scope) []s
 	if dedicatingTaint(res) {
 		note = "the node has a dedicating taint, but pods of several tenants run on it anyway"
 	}
-	return []string{sc.affects(fmt.Sprintf("GPU node runs pods of %d tenant namespaces (%s); %s",
-		len(tenants), strings.Join(tenants, ", "), note), tenants...)}
+	return []string{sc.affects(sc.key(fmt.Sprintf("GPU node runs pods of %d tenant namespaces (%s); %s",
+		len(tenants), strings.Join(tenants, ", "), note), "GPU node shared by tenants"), tenants...)}
 }

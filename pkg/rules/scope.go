@@ -4,6 +4,7 @@
 package rules
 
 import (
+	"context"
 	"path"
 	"slices"
 	"sort"
@@ -43,12 +44,16 @@ type Options struct {
 	// PartlyRead holds the kinds of which only some objects could be read.
 	// The rules that use one run on what there is and are partial.
 	PartlyRead map[string]bool
+	// Unread says that some input was not read and could hold any kind, such as
+	// a file that does not parse. It only decides Finding.Unconfirmed.
+	Unread bool
 	// Details optionally says why a kind is in NotCollected; it only adds
 	// text to the skip detail.
 	Details map[string]string
-	// Explicit is a namespace the user named with --namespace. It is
-	// evaluated even if it would otherwise count as a system namespace.
-	Explicit string
+	// Namespaces are the namespaces the user named with --namespace. They are
+	// evaluated even if they would otherwise count as system namespaces, and
+	// Run keeps only the findings that reach one of them.
+	Namespaces []string
 	// PlatformNamespaces are namespaces the operator declared (--platform-namespaces)
 	// to be platform components: a policy engine, cert-manager. They are not
 	// tenants for the webhook service rule (GPW-034), for counting the tenants
@@ -69,12 +74,17 @@ type Options struct {
 	// ConfidentialHandlers are RuntimeClass handlers that count as
 	// confidential next to the built-in ones.
 	ConfidentialHandlers []string
-	// InputsSkipped says that some manifest files were not read, so the input
-	// cannot show that nothing claims confidential computing.
-	InputsSkipped bool
 	// OrdinaryHandlers are RuntimeClass handlers the scan config declares not
 	// confidential, so they do not leave a claim in doubt.
 	OrdinaryHandlers []string
+	// MaxFindings and MaxMessageBytes bound what Run may hold in memory: the
+	// number of findings and the size of their messages. Zero means no limit.
+	MaxFindings     int
+	MaxMessageBytes int
+}
+
+func (o Options) tooMany(findings, messageBytes int) bool {
+	return o.MaxFindings > 0 && findings > o.MaxFindings || o.MaxMessageBytes > 0 && messageBytes > o.MaxMessageBytes
 }
 
 func (o Options) openshift() bool { return o.Platform == PlatformOpenShift }
@@ -293,8 +303,8 @@ type scope struct {
 	confidentialPatterns []string
 	confidentialHandlers []string
 	includeSystem        bool
-	// explicit holds Options.Explicit.
-	explicit string
+	// namespaces holds Options.Namespaces.
+	namespaces []string
 	// ordinaryHandlers holds Options.OrdinaryHandlers.
 	ordinaryHandlers []string
 	// unchecked says that a namespace is not checked, see systemFilter.
@@ -313,6 +323,23 @@ type scope struct {
 	secnet *secnetIndex
 	// idx caches the by-kind and by-namespace index of the scan.
 	idx *resIndex
+	// keys and gone hold, during one check call, what key and absent noted.
+	keys map[string]string
+	gone map[string][]string
+	// ctx ends the scan, see stopped. May be nil.
+	ctx context.Context
+	// configs caches the device plugin configs in force, see sharingConfigsOf,
+	// and nodeConfigs the config keys the node labels name.
+	configs     map[pluginConfig][]sharingEntry
+	nodeConfigs map[string]bool
+	// gpuTenants and nsLabels cache gpuTenantNamespaces and
+	// tenantNamespaceLabels.
+	gpuTenants []string
+	nsLabels   map[string]map[string]string
+	// sccGrants caches sccsGrantedBy for every binding, and nonRoot the answer
+	// of templateRunsNonRoot by namespace and ServiceAccount.
+	sccGrants []sccGrant
+	nonRoot   map[[2]string]bool
 }
 
 // newScope builds the part of a scope that every user of it needs.
@@ -330,7 +357,7 @@ func newScope(resources []model.Resource, o Options) *scope {
 	sc := &scope{system: system, looksPlatform: looks, unchecked: systemFilter(resources, o), platform: o.Platform,
 		fromCluster: o.FromCluster, notCollected: o.NotCollected, tenantPatterns: o.TenantNamespaces, gpuDrivers: o.GPUDrivers,
 		confidentialPatterns: o.ConfidentialNamespaces, confidentialHandlers: o.ConfidentialHandlers,
-		ordinaryHandlers: o.OrdinaryHandlers, includeSystem: o.IncludeSystem, explicit: o.Explicit, declared: map[string]bool{}}
+		ordinaryHandlers: o.OrdinaryHandlers, includeSystem: o.IncludeSystem, namespaces: o.Namespaces, declared: map[string]bool{}}
 	for _, ns := range o.PlatformNamespaces {
 		sc.declared[ns] = true
 	}
@@ -344,6 +371,10 @@ func (s *scope) finished(pod model.Resource) bool {
 	phase := model.Str(pod, "status", "phase")
 	return s.fromCluster && (phase == "Succeeded" || phase == "Failed")
 }
+
+// stopped reports whether the scan was canceled. A check with a loop inside a
+// loop asks, and may then return anything: its answer is thrown away.
+func (s *scope) stopped() bool { return s.ctx != nil && s.ctx.Err() != nil }
 
 // draIndex returns the DRA index (device classes, claims, templates, slices).
 func (s *scope) draIndex(all []model.Resource) *model.DRAIndex {
@@ -388,6 +419,28 @@ func (s *scope) severity(msg, sev string) string {
 		s.sevs = map[string]string{}
 	}
 	s.sevs[msg] = sev
+	return msg
+}
+
+// key names the problem behind a message whose text also holds things that
+// change by themselves: counts, lists of tenants, dates. It has to keep
+// everything that tells two problems on one object apart. It returns the
+// message unchanged, like affects.
+func (s *scope) key(msg, key string) string {
+	if s.keys == nil {
+		s.keys = map[string]string{}
+	}
+	s.keys[msg] = key
+	return msg
+}
+
+// absent marks a message that says something is missing, with the kinds that
+// could hold it. It returns the message unchanged, like affects.
+func (s *scope) absent(msg string, kinds ...string) string {
+	if s.gone == nil {
+		s.gone = map[string][]string{}
+	}
+	s.gone[msg] = kinds
 	return msg
 }
 
@@ -518,7 +571,7 @@ func systemFilter(resources []model.Resource, o Options) func(ns string) bool {
 	if o.FromCluster {
 		system = platformSystem(resources, o)
 	}
-	return func(ns string) bool { return ns != o.Explicit && system(ns) }
+	return func(ns string) bool { return !slices.Contains(o.Namespaces, ns) && system(ns) }
 }
 
 // systemNamespaceOf returns the namespace a resource counts under for the

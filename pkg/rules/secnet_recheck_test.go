@@ -196,7 +196,7 @@ func TestUnmodeledCNITypesAreNotJudged(t *testing.T) {
 	}
 	// --namespace keeps the notes of that namespace's networks.
 	m := nad("team-a", "x", "", `{"type":"ovs"}`) + nad("team-b", "y", "", `{"type":"ovs"}`)
-	got := noteOf(secnetNotes(t, m, rules.Options{Explicit: "team-a"}), ruleSegment)
+	got := noteOf(secnetNotes(t, m, rules.Options{Namespaces: []string{"team-a"}}), ruleSegment)
 	if !strings.Contains(got, "team-a/x") || strings.Contains(got, "team-b/y") {
 		t.Errorf("namespace: %q", got)
 	}

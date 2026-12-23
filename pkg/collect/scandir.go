@@ -4,10 +4,12 @@
 package collect
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -54,6 +56,12 @@ type DirResult struct {
 // followed and is listed in Skipped, so a scan cannot look complete while a
 // tree was never read.
 func ScanDir(dir string) (DirResult, error) {
+	return (&Budget{}).ScanDir(context.Background(), dir)
+}
+
+// ScanDir is the package function ScanDir within the budget. Reaching a limit
+// or the end of ctx is an error, never a skipped file.
+func (b *Budget) ScanDir(ctx context.Context, dir string) (DirResult, error) {
 	var out DirResult
 	root, err := filepath.EvalSymlinks(dir)
 	if err != nil {
@@ -88,6 +96,12 @@ func ScanDir(dir string) (DirResult, error) {
 			return nil
 		}
 		for _, e := range entries {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if b.MaxObjects > 0 && out.Files > b.MaxObjects {
+				return fmt.Errorf("%w: more than %d files", ErrLimit, b.MaxObjects)
+			}
 			path := filepath.Join(real, e.Name())
 			shown := filepath.Join(rel, e.Name())
 			target, isLink := path, e.Type()&fs.ModeSymlink != 0
@@ -135,31 +149,28 @@ func ScanDir(dir string) (DirResult, error) {
 				skip(shown, "is not a regular file", true)
 				continue
 			}
-			data, err := readVerified(target, fi)
+			data, err := readVerified(target, fi, b)
+			if errors.Is(err, ErrLimit) {
+				return err
+			}
 			if err != nil {
 				skip(shown, "cannot be read: "+shortErr(err), true)
 				continue
 			}
-			res, err := Decode(data)
+			res, skipped, ignored, parsed, err := b.manifest(ctx, shown, data, true)
 			if err != nil {
-				skip(shown, "is not valid YAML or JSON ("+parseLocation(err)+")", true)
-				continue
+				return err
 			}
-			ignored := false
-			for i, r := range res {
-				if kubeyaml.NotAnObject(shown, r) {
-					ignored = true
-					continue
-				}
-				if why := model.Malformed(r); why != "" {
-					skip(shown, fmt.Sprintf("object %d is not a readable Kubernetes resource (%s) and was not checked", i+1, why), false)
-					continue
-				}
-				out.Resources = append(out.Resources, r)
+			for _, sk := range skipped {
+				skip(sk.Path, sk.Reason, !parsed)
 			}
 			if ignored {
 				out.Ignored = append(out.Ignored, shown)
 			}
+			if b.Check != nil {
+				res = b.Check(shown, res)
+			}
+			out.Resources = append(out.Resources, res...)
 		}
 		return nil
 	}
@@ -191,10 +202,11 @@ var errChanged = &fs.PathError{Op: "read", Err: errors.New("file changed while b
 // closes most of the window in which a path could be swapped for a link
 // between the check and the read: the bytes come from the file that was
 // checked, and a handle that is not a regular file is refused before reading.
+// A file over what is left of the budget is refused without reading it.
 // os.OpenRoot (Go 1.24) was considered; it refuses links that leave the root
 // but follows none of the in-root links this scan wants to follow with its
 // own loop guard, so it would replace more than it protects.
-func readVerified(path string, want os.FileInfo) ([]byte, error) {
+func readVerified(path string, want os.FileInfo, b *Budget) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -207,7 +219,17 @@ func readVerified(path string, want os.FileInfo) ([]byte, error) {
 	if !got.Mode().IsRegular() || !os.SameFile(got, want) {
 		return nil, errChanged
 	}
-	return io.ReadAll(f)
+	if b.MaxBytes <= 0 {
+		return io.ReadAll(f)
+	}
+	left := b.MaxBytes - b.bytes
+	if got.Size() > left {
+		return nil, b.tooManyBytes()
+	}
+	if left == math.MaxInt64 {
+		return io.ReadAll(f)
+	}
+	return io.ReadAll(io.LimitReader(f, left+1)) // one more, so a file that grew is noticed
 }
 
 // within reports whether path is root or below it. Both must be resolved.
