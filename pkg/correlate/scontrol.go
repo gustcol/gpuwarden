@@ -36,8 +36,9 @@ const (
 	maxGPUs    = 1024 // GPUs (or MIG instances) one node may list
 
 	scontrolCommand = "scontrol -d show job --json"
-	mixedClusters   = "the scontrol input holds jobs of more than one cluster"
 )
+
+var errMixedClusters = errors.New("the scontrol input holds jobs of more than one cluster")
 
 // ScontrolGres is what one job holds on one node.
 type ScontrolGres struct {
@@ -166,7 +167,7 @@ func ReadScontrolJobs(r io.Reader, src int, loc *time.Location) (jobs []Scontrol
 					return nil, nil, fmt.Errorf("line %d: more than %d node entries in the file", line, maxTotalNodes)
 				}
 				if j.Cluster != "" && cluster != "" && j.Cluster != cluster {
-					return nil, nil, fmt.Errorf("line %d: %s", line, mixedClusters)
+					return nil, nil, fmt.Errorf("line %d: %w", line, errMixedClusters)
 				}
 				if j.Cluster != "" {
 					cluster = j.Cluster
@@ -489,6 +490,10 @@ func (d *Dataset) LoadScontrolJobs(path string, loc *time.Location) error {
 func (d *Dataset) readScontrolJobs(path string, r io.Reader, loc *time.Location) error {
 	src := d.source(path)
 	jobs, rejected, err := ReadScontrolJobs(r, src, loc)
+	if errors.Is(err, errMixedClusters) {
+		// Refused as a whole, with what other files said.
+		d.scontrol.mixed, d.scontrol.jobs, d.scontrol.problem = true, nil, errMixedClusters.Error()
+	}
 	if err != nil {
 		return d.scontrolFailed(path, err)
 	}
@@ -505,7 +510,7 @@ func (d *Dataset) readScontrolJobs(path string, r io.Reader, loc *time.Location)
 	}
 	d.scontrol.jobs = append(d.scontrol.jobs, jobs...)
 	if d.scontrol.mixed {
-		d.scontrol.jobs, d.scontrol.problem = nil, mixedClusters
+		d.scontrol.jobs, d.scontrol.problem = nil, errMixedClusters.Error()
 	}
 	d.reject(src, rejected)
 	return nil

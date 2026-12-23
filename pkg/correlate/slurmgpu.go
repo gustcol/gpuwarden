@@ -45,6 +45,7 @@ const (
 	unrecognized
 	suspendedJob
 	disagreement
+	unknownInterval
 	unjudgedKinds
 )
 
@@ -59,6 +60,7 @@ var slurmUnjudgedText = [unjudgedKinds]string{
 	unrecognized:    "of processes that cannot be told to be outside every job (an older agent, or no job cgroup was recognized on the node)",
 	suspendedJob:    "of two jobs on one GPU where one is or was suspended",
 	disagreement:    "of jobs whose scontrol records disagree with each other",
+	unknownInterval: "of use that did not last --min-rounds rounds on a node whose collection interval cannot be told",
 }
 
 // slurmRun is one run of a job that has a scontrol record.
@@ -82,6 +84,8 @@ type slurmGPU struct {
 	anyGPU    bool
 	unmatch   map[string][]*ScontrolJob // by node: records that match no sacct run
 	unmatchN  int
+	brief     []string // one name per record of use that did not last
+	shared    bool     // some record holds shards or MPS
 	verdicts  map[int]slurmVerdict
 	unjudged  [unjudgedKinds]map[int]string // record to the job, if known
 }
@@ -119,6 +123,7 @@ func newSlurmGPU(ix *index) *slurmGPU {
 	for i := range data.jobs {
 		r := &data.jobs[i]
 		for _, g := range r.Alloc {
+			s.shared = s.shared || g.Shared
 			s.anyGPU = s.anyGPU || g.Shared || len(g.GPUs) > 0 || (!g.Known && r.Running)
 		}
 		if r.Start.IsZero() || len(r.Alloc) == 0 {
@@ -705,6 +710,11 @@ func (s *slurmGPU) judgeLoose(i int) {
 	var ids []string
 	for _, j := range jobs {
 		g, run, ok := s.gres(j, r.Node)
+		// sacct knows that a CPU job holds no GPU when no record says so.
+		// Not where shards are in use, which it does not count.
+		if !ok && !j.Conflict && !s.disputedJob(j) && j.GPUs == 0 && ix.sacctHasGPU && !s.shared {
+			g, run, ok = ScontrolGres{Known: true}, &slurmRun{ref: j.Ref}, true
+		}
 		switch {
 		case j.Conflict || !ok:
 			s.skip(unknownIndices, i, "")
@@ -828,6 +838,9 @@ func (s *slurmGPU) report() (notes, unjudged []string) {
 	}
 	if n := len(s.disagreed); n > 0 {
 		unjudged = append(unjudged, fmt.Sprintf("%d scontrol record(s) disagree with another record of the same job and were not used (%s)", n, examples(s.disagreed)))
+	}
+	if n := len(s.brief); n > 0 {
+		notes = append(notes, fmt.Sprintf("GPU use outside an allocation was seen but did not last --min-rounds (%d) rounds, so it is not a finding: %d record(s) (%s)", s.ix.cfg.MinRounds, n, examples(s.brief)))
 	}
 	if s.unmatchN > 0 {
 		notes = append(notes, fmt.Sprintf("%d scontrol record(s) match no job of the sacct file (same id, start, user, account, nodes and GPU count) and were not used", s.unmatchN))

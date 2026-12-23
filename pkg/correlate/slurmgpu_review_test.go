@@ -447,3 +447,81 @@ func TestSlurmNamesWhatWasNotJudged(t *testing.T) {
 		t.Error(notes)
 	}
 }
+
+func recsAt(job string, pid int, when ...time.Duration) (out []telemetry.Record) {
+	for _, d := range when {
+		out = append(out, gpuProc("n1", job, pid, 0, s0.Add(d))[:1]...)
+	}
+	return out
+}
+
+// openJobs is twoJobs with both still running.
+func openJobs() slurmCase {
+	c := twoJobs()
+	c.sacct = []string{allocRow("100", "a1", "n1", 1, s0, time.Time{}), allocRow("101", "a2", "n1", 1, s0, time.Time{})}
+	return c
+}
+
+// Use that does not last is said; repeated by one run it is a low finding.
+func TestSlurmShortUse(t *testing.T) {
+	base := func(burst func(m int) bool) slurmCase {
+		c := openJobs()
+		for m := 1; m < 120; m++ {
+			c.recs = append(c.recs, recsAt("100", 1, time.Duration(m)*time.Minute)...)
+			if burst(m) {
+				c.recs = append(c.recs, recsAt("101", 2, time.Duration(m)*time.Minute)...)
+			}
+		}
+		return c
+	}
+	c := base(func(m int) bool { return m == 10 || m == 11 })
+	fs, st := analyze(t, c, jobsDoc(c.records...))
+	notes := strings.Join(st.Notes, " ")
+	if len(fs) != 0 || !strings.Contains(notes, "did not last") || !strings.Contains(notes, "job 101 on n1") {
+		t.Errorf("once: %q %q", got(fs), notes)
+	}
+	c = base(func(m int) bool { return m%7 < 2 })
+	fs, st = analyze(t, c, jobsDoc(c.records...))
+	if got(fs) != "101 0" || fs[0].Severity != anomaly.Low || !strings.Contains(strings.Join(fs[0].Notes, " "), "short bursts") {
+		t.Errorf("bursts: %q %+v %q", got(fs), fs, st.Notes)
+	}
+}
+
+// An agent that runs rarely: its interval is within what may lie between two
+// rounds. With too few rounds to tell the interval, nothing is claimed.
+func TestSlurmSlowAgent(t *testing.T) {
+	for _, step := range []time.Duration{59 * time.Minute, time.Hour + 2*time.Second, 2 * time.Hour} {
+		c := openJobs()
+		for i := 1; i <= 24; i++ {
+			c.recs = append(c.recs, recsAt("101", 2, time.Duration(i)*step)...)
+		}
+		if fs, st := analyze(t, c, jobsDoc(c.records...)); got(fs) != "101 0" || fs[0].Severity != anomaly.Medium {
+			t.Errorf("%s: %q %s", step, got(fs), st.Reason)
+		}
+		c.recs = c.recs[:5]
+		if fs, st := analyze(t, c, jobsDoc(c.records...)); len(fs) != 0 || !strings.Contains(st.Reason, "interval") {
+			t.Errorf("%s, 5 rounds: %q %s", step, got(fs), st.Reason)
+		}
+	}
+}
+
+func TestSlurmMixedFileRefusesAll(t *testing.T) {
+	c := openJobs()
+	c.recs = recsAt("101", 2, 5*time.Minute, 6*time.Minute, 7*time.Minute)
+	mixed := `{"jobs":[{"job_id":5,"cluster":"a","job_state":["PENDING"]},{"job_id":6,"cluster":"b","job_state":["PENDING"]}]}`
+	for _, docs := range [][]string{{jobsDoc(c.records...), mixed}, {mixed, jobsDoc(c.records...)}} {
+		if fs, st := analyze(t, c, docs...); len(fs) != 0 || !strings.Contains(st.Reason, "more than one cluster") {
+			t.Errorf("%q %s", got(fs), st.Reason)
+		}
+	}
+}
+
+// A CPU job whose record says nothing is known by sacct to hold no GPU.
+func TestSlurmCPUJobFromSacct(t *testing.T) {
+	c := twoJobs()
+	c.sacct = append(c.sacct, allocRow("102", "a3", "n1", 0, s0, s0.Add(time.Hour)))
+	c.recs = gpuProc("n1", "", 9, 3, mid)
+	if fs, st := analyze(t, c, jobsDoc(c.records...)); got(fs) != " 3" {
+		t.Errorf("%q %s", got(fs), st.Reason)
+	}
+}

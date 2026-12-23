@@ -36,8 +36,9 @@ production.
 - `gpuwarden correlate`: joins scheduler, GPU, network and host records.
   Experimental.
 - `gpuwarden correlate` can read saved `scontrol` output on Slurm
-  (`--scontrol-jobs`, `--scontrol-pids`) and tell which job was given which
-  GPU, and the agent records the Slurm job of each GPU process. Experimental,
+  (`--scontrol-jobs`, `--scontrol-pids`, with `--gpu-constrained-nodes` and
+  `--gpu-index-nodes`) and tell which job was given which GPU, and the agent
+  records the Slurm job of each GPU process. Experimental,
   not tried on a live cluster.
 - `--metrics` on `scan`, `anomaly` and `correlate` writes the result as
   Prometheus metrics, and `gpuwarden exporter` serves that file. Example

@@ -18,59 +18,80 @@ import (
 // counts: rounds far apart do not add up.
 
 // Rounds of one condition may be this far apart: a few collection intervals,
-// within these bounds. The upper one is needed because on a node that writes
-// records only when something holds a GPU, the interval cannot be read from
-// the recording.
+// within these bounds, and never less than one interval and a half.
 const (
 	minRoundGap = 3 * time.Minute
 	maxRoundGap = time.Hour
+	// rounds a node needs before its collection interval is taken from them
+	minIntervalRounds = 10
 )
 
 // slurmHit is one record that a verdict reports.
 type slurmHit struct {
 	v slurmVerdict
 	r *TRec
+	i int // index of the record
 }
 
-// lasting keeps the hits of every stretch of at least MinRounds rounds without
-// a longer gap, in time order. first is the round at which the first stretch
-// became long enough.
-func (s *slurmGPU) lasting(hits []slurmHit, within time.Duration) (out []slurmHit, first time.Time) {
-	slices.SortStableFunc(hits, func(a, b slurmHit) int { return a.r.Time.Compare(b.r.Time) })
-	for from := 0; from < len(hits); {
-		to, rounds := from+1, 1
-		var reached time.Time
-		if s.ix.cfg.MinRounds <= 1 {
-			reached = hits[from].r.Time
+// stretches cuts hits, in time order, where the gap is longer than within.
+func stretches(hits []slurmHit, within time.Duration) (out [][]slurmHit) {
+	from := 0
+	for to := 1; to <= len(hits); to++ {
+		if to == len(hits) || hits[to].r.Time.Sub(hits[to-1].r.Time) > within {
+			out = append(out, hits[from:to])
+			from = to
 		}
-		for ; to < len(hits); to++ {
-			gap := hits[to].r.Time.Sub(hits[to-1].r.Time)
-			if gap > within {
-				break
-			}
-			if gap > 0 {
-				if rounds++; rounds == s.ix.cfg.MinRounds {
-					reached = hits[to].r.Time
+	}
+	return out
+}
+
+// lasting splits hits into the stretches of at least MinRounds rounds and the
+// rest. first is the round at which the first stretch became long enough, and
+// bursts the number of stretches that did not.
+func (s *slurmGPU) lasting(hits []slurmHit, within time.Duration) (kept, brief []slurmHit, first time.Time, bursts int) {
+	slices.SortStableFunc(hits, func(a, b slurmHit) int { return a.r.Time.Compare(b.r.Time) })
+	for _, part := range stretches(hits, within) {
+		rounds := 0
+		var reached time.Time
+		for k, h := range part {
+			if k == 0 || h.r.Time.After(part[k-1].r.Time) {
+				if rounds++; rounds == max(s.ix.cfg.MinRounds, 1) {
+					reached = h.r.Time
 				}
 			}
 		}
-		if rounds >= s.ix.cfg.MinRounds {
-			if first.IsZero() {
-				first = reached
-			}
-			out = append(out, hits[from:to]...)
+		if reached.IsZero() {
+			brief, bursts = append(brief, part...), bursts+1
+			continue
 		}
-		from = to
+		if first.IsZero() {
+			first = reached
+		}
+		kept = append(kept, part...)
 	}
-	return out, first
+	return kept, brief, first, bursts
 }
 
-func (s *slurmGPU) roundGap(node string) time.Duration {
-	gap := minRoundGap
-	if n := s.ix.nodes[node]; n != nil {
-		gap = max(gap, time.Duration(s.ix.cfg.GapFactor*float64(n.Interval)))
+// roundGap is how far apart two rounds of one condition on the node may be.
+// known is false when the recording does not show how often the node is
+// collected: an agent without pods writes only when something holds a GPU, so
+// a few rounds, or irregular ones, say nothing about the interval.
+func (s *slurmGPU) roundGap(node string) (gap time.Duration, known bool) {
+	n := s.ix.nodes[node]
+	if n == nil || len(n.Rounds) < minIntervalRounds || n.Interval <= 0 {
+		return minRoundGap, false
 	}
-	return min(gap, maxRoundGap)
+	regular := 0
+	for i := 1; i < len(n.Rounds); i++ {
+		if (n.Rounds[i].T.Sub(n.Rounds[i-1].T) - n.Interval).Abs() <= n.Interval/10 {
+			regular++
+		}
+	}
+	if 2*regular < len(n.Rounds)-1 {
+		return minRoundGap, false
+	}
+	gap = max(minRoundGap, time.Duration(s.ix.cfg.GapFactor*float64(n.Interval)))
+	return max(min(gap, maxRoundGap), n.Interval*3/2), true
 }
 
 func (s *slurmGPU) findings() []Finding {
@@ -87,17 +108,39 @@ func (s *slurmGPU) findings() []Finding {
 		if hits[k] == nil {
 			order = append(order, k)
 		}
-		hits[k] = append(hits[k], slurmHit{v, r})
+		hits[k] = append(hits[k], slurmHit{v, r, i})
 	}
 	var out []Finding
-	add := func(node string, h []slurmHit) {
-		kept, first := s.lasting(h, s.roundGap(node))
-		if len(kept) > 0 {
+	add := func(node, job string, h []slurmHit) {
+		within, known := s.roundGap(node)
+		kept, brief, first, bursts := s.lasting(h, within)
+		switch {
+		case len(kept) > 0:
 			out = append(out, s.finding(node, kept, first))
+		case known && job != "" && bursts >= max(s.ix.cfg.MinRounds, 2):
+			// One run doing it again and again is no accident of timing,
+			// and stopping every few minutes must not make it free. Low: no
+			// stretch shows that it lasts.
+			f := s.finding(node, brief, brief[len(brief)-1].r.Time)
+			f.thin = true
+			f.Notes = append(f.Notes, fmt.Sprintf("seen in %d short bursts, none of which lasted --min-rounds rounds", bursts))
+			out = append(out, f)
+			return
+		}
+		for _, x := range brief {
+			if !known {
+				s.skip(unknownInterval, x.i, job)
+				continue
+			}
+			name := node
+			if job != "" {
+				name = "job " + job + " on " + node
+			}
+			s.brief = append(s.brief, name)
 		}
 	}
 	for _, k := range order {
-		within := s.roundGap(k.node)
+		within, _ := s.roundGap(k.node)
 		// The GPU layer agrees with the processes only where it shows a GPU
 		// that they hold at that time. Other use is a finding of its own.
 		var held, main, rest []slurmHit
@@ -121,8 +164,8 @@ func (s *slurmGPU) findings() []Finding {
 				rest = append(rest, h)
 			}
 		}
-		add(k.node, main)
-		add(k.node, rest)
+		add(k.node, k.job, main)
+		add(k.node, k.job, rest)
 	}
 	return out
 }

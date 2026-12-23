@@ -161,7 +161,15 @@ cannot say which one. There is one finding per node and run of a job (or pair of
 outside every job), with the GPUs of all its rounds, and each sentence of the
 reason names the GPUs it is true for. A condition has to last: `--min-rounds`
 rounds with no gap longer than four collection intervals (at least 3 minutes,
-at most an hour), whatever GPUs they show. Rounds further apart do not add up.
+at most an hour, and never less than one and a half intervals), whatever GPUs
+they show. Rounds further apart do not add up. The interval is taken from a
+node's rounds when there are at least 10 and half of the gaps agree. Otherwise
+the 3 minutes apply, and use that does not last is counted as not judged.
+
+Use that was seen but did not last is named in a note with its count. When one
+run of a job does it in `--min-rounds` or more separate bursts, none long
+enough on its own, it is a finding rated low: stopping every few minutes
+should not make misuse free, and short stretches do not show enough for more.
 
 Severity is medium: `sacct` with `scontrol`, and `/proc`. A finding about a
 job never has GPU layer evidence, because DCGM samples without a pod are not
@@ -459,6 +467,11 @@ Not checked, confirm on lab cluster:
   intervals has two of the three mining signals and is reported at medium.
   `--known-peers` takes the metrics address out; nothing else tells the two
   apart.
+- With `--scontrol-jobs`, short bursts are weak evidence. A job that uses
+  another job's GPU for less than `--min-rounds` rounds at a time gets at most
+  a low finding, which `--fail-on medium` lets through, and use in no job that
+  is this short is only a note. Use shorter than the collection interval can
+  be missed altogether. Read the notes, and collect more often if it matters.
 - XLR-001 counts host processes per node, so two unrelated processes on one
   node end up in one finding.
 - A flow record that covers more than an hour says nothing about bursts
