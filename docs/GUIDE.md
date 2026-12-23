@@ -18,6 +18,9 @@ rule details and known limits.
   tenants, and GPU nodes that run pods of several tenants.
 - `gpuwarden scan --slurm` does the same kind of check for a Slurm cluster, see
   [Slurm](#slurm) below. It has only run against saved command output so far.
+- `gpuwarden scan --fabric-dir` checks saved InfiniBand partition and subnet
+  manager settings, see [InfiniBand](#infiniband) below. It has not run against
+  a real fabric.
 - `gpuwarden verify` runs active probes for GPU memory (B1), shared memory
   (B2), scratch (B3), network (B4) and GPU access without a request (B5). Each has a positive control that must
   leak and an isolated run that must not; a probe whose control fails is
@@ -639,6 +642,97 @@ source. The guide describes 26.05 and newer. The 25.11 behavior, where
 The rule cannot see a firewall or network policy in front of the slurmctld
 port, so a finding means Slurm itself asks for no login. It was not tested
 against a running controller.
+
+## InfiniBand
+
+```
+bin/gpuwarden scan --fabric-dir test/fixtures/fabric/bad     # saved files, offline
+```
+
+This scan reads files you save from an InfiniBand fabric run by upstream
+OpenSM. It opens no InfiniBand device and sends nothing. It has not been run
+against a real fabric. The parsers were checked against the source of
+[OpenSM](https://github.com/linux-rdma/opensm) (3.3.24) and of `smpquery` in
+[rdma-core](https://github.com/linux-rdma/rdma-core), and against output of
+OpenSM 3.3.23 and `smpquery` on the ibsim simulator.
+
+| File | Content |
+| --- | --- |
+| `partitions.conf` | the subnet manager's partition file |
+| `opensm.conf` | the subnet manager's options file (`opensm -c <file>` writes one) |
+| `tenants.yaml` | which port GUIDs belong to which tenant, written by you |
+| `smpquery-pkeys-<label>.txt` | optional: what `smpquery pkeys <lid> <port>` printed for one port |
+
+**`opensm.conf` holds the fabric's keys.** GPUWarden never prints, stores or
+hashes a key value, and reports each key only as zero, default or set. The
+saved folder is still secret material: keep it where only the SM's
+administrators can read it.
+
+`tenants.yaml` is needed to tell tenant ports from infrastructure. It takes
+port GUIDs, not node GUIDs (`ibstat -p` prints them):
+
+```yaml
+tenants:
+  team-a:
+    - guid: "0x0002c903000a0001"
+      pkeys: smpquery-pkeys-node01.txt   # optional
+  team-b:
+    - guid: "0x0002c903000b0001"
+infrastructure:          # subnet manager, storage, gateways
+  - guid: "0x0002c90300000001"
+```
+
+List every port GUID that `partitions.conf` names, either under a tenant or
+under `infrastructure`.
+
+| Rule | Severity | What it flags |
+| --- | --- | --- |
+| GPW-201 | high | `ALL` or `ALL_CAS` gives every port full membership of the default partition; a tenant port is listed as a full member of it, or its saved table holds `0xffff`; two tenants are in one other partition and at least one side is a full member |
+| GPW-202 | high | `m_key` is zero; `m_key` is set with `m_key_protection_level 0`, so the key can be read; partition enforcement is off |
+| GPW-202 | medium | `sm_key` or `sa_key` is zero or the public default 1 |
+| GPW-202 | low | `m_key_protection_level 1`; `part_enforce` is `in` or `out` only |
+
+GPW-201 is high and not critical because a full member can send packets to
+another port, but RDMA access to its memory still needs a queue pair and a
+memory key. IP over InfiniBand on that partition needs neither.
+
+A limited member (`0x7fff` for the default partition) is normal and is not a
+finding: limited members can't reach each other. For the same reason a shared
+partition where storage is a full member and every tenant is limited is fine.
+Two tenants that are full members of one partition, or one full and one
+limited, can talk to each other, so that is reported.
+
+GPW-202 judges the file as written. An option that is not in it has the OpenSM
+default: `m_key` 0, `m_key_protection_level` 0, `sm_key` and `sa_key` 1,
+`part_enforce` both. These are the same in every 3.3 release that has the
+option. Command line flags such as `--smkey` and `--part_enforce` override the
+file, and GPUWarden can't see them.
+
+`partitions.conf` is read the way OpenSM reads it, which has some surprises:
+
+- A file with no definition (empty, or only comments), or one OpenSM can't
+  parse (a missing `;` is enough), leaves **every port a full member** of the
+  default partition.
+- Keywords and flags may be shortened (`AL=lim` is `ALL=limited`), and `guid=`
+  with nothing after it means full.
+
+A scan is incomplete (exit 3 without findings at or above `--fail-on`) when a
+file is missing, too large or not understood, when `partitions.conf` names a
+GUID that `tenants.yaml` doesn't list, when a P_Key table named in
+`tenants.yaml` is missing, or when a saved table is not listed there. Size limits are 4 MiB for `partitions.conf` and 1 MiB for
+each other file.
+
+Not covered:
+
+- Subnet managers from vendors: UFM and switch based SMs keep their settings
+  elsewhere. Options that upstream OpenSM doesn't have, such as
+  `allowed_sm_guids` or per port M_Keys, are not judged.
+- What the running SM holds. The files may be newer or older than its
+  configuration, and only the saved P_Key tables show what a port really got.
+- Hosts where tenants have root and can reach the SM, virtual functions and
+  virtual GUIDs, GUIDs a tenant can change, SHARP, VS, CC and N2N keys, RoCE
+  and Ethernet.
+- Ports that are not channel adapters.
 
 ## Known-vulnerable versions
 

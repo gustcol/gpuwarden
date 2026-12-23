@@ -195,6 +195,16 @@ cluster wide config, `cgroup.conf` for that file), and `namespace` is empty.
 changing `schemaVersion`: reports written before stay valid. The frozen output
 for `test/fixtures/slurm/bad` is `pkg/report/testdata/slurm-bad.golden.json`.
 
+## InfiniBand scans
+
+`gpuwarden scan --fabric-dir` uses the same layout with `platform: "fabric"`
+and rule ids from GPW-200. `source.type` is `dir`. In a finding,
+`resource.kind` is `InfiniBandPartition` (name is the P_Key),
+`InfiniBandPort` (name is the table label or the port GUID),
+`InfiniBandPortTables` or `OpenSMConfig`. Key values are not part of the
+report. The `fabric` value of `platform` and of a rule's `platforms` was added
+without changing `schemaVersion`.
+
 ## Skipped rules
 
 `skippedRules` has two kinds of entries. It means "did not run".

@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml"><img src="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-14191a" alt="Apache 2.0 license"></a>
-  <img src="https://img.shields.io/badge/rules-72-d42a20" alt="72 rules">
+  <img src="https://img.shields.io/badge/rules-74-d42a20" alt="74 rules">
   <img src="https://img.shields.io/badge/Kubernetes%20%7C%20OpenShift%20%7C%20Slurm-14191a" alt="Kubernetes, OpenShift and Slurm">
 </p>
 
@@ -45,7 +45,7 @@ bin/gpuwarden scan --live --context my-cluster
 
 | Command | What you get |
 |---|---|
-| `scan` | Checks Kubernetes, OpenShift and Slurm settings against 72 rules. Read only. Writes text, JSON or a single HTML page. |
+| `scan` | Checks Kubernetes, OpenShift, Slurm and InfiniBand settings against 74 rules. Read only. Writes text, JSON or a single HTML page. |
 | `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network or a GPU it never asked for. Lab only. |
 | `agent` | Records which pod uses each GPU on a node. Read only. |
 | `anomaly` | Looks through those records for GPU use that nobody requested. |
@@ -83,9 +83,10 @@ This is early software, version 0.0.2-dev.
 | Unrequested GPU probe | k3s without a GPU, so inconclusive | A cluster with GPUs |
 | `agent` | One GPU host | Several GPU nodes |
 | `correlate` | Synthetic records only | Real records |
+| InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |
 
-Nothing has been validated in production yet, and InfiniBand partition keys
-are not checked. If you run a GPU cluster and can try GPUWarden on it,
+Nothing has been validated in production yet. InfiniBand settings are only
+read from saved files, for OpenSM, and that has not been tried on a real fabric. If you run a GPU cluster and can try GPUWarden on it,
 [open an issue](https://github.com/gustcol/gpuwarden/issues). Reports from real
 clusters are the most useful thing you can send. Please remove host and tenant
 names first.
