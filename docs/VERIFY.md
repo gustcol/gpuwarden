@@ -291,19 +291,26 @@ the same thing from the configuration as GPW-067.
   namespace label of the stub.
 - Isolated: a client in `tenant-b` fetches `http://<pod IP>:<port>/metrics`
   from the ready dcgm-exporter pods (labels `app=nvidia-dcgm-exporter` or
-  `app.kubernetes.io/name=dcgm-exporter`), at most 16 of them, taken from the
-  namespaces in turn. For another exporter, or a Service or node address, pass
+  `app.kubernetes.io/name=dcgm-exporter`). It tries every declared port, the
+  one named `metrics` first, at most 24 addresses, taken from the namespaces in
+  turn, and fewer with a short `--timeout`. Each address gets 5 seconds and at
+  most 8 MiB. For another exporter, or a Service or node address, pass
   `--metrics-target host:port`.
+
+No answer only means blocked when something shows that the exporter serves on
+that port. The probe takes the pod's `readinessProbe` (`httpGet` or
+`tcpSocket`) for that: the kubelet reaches the port and the pod is Ready. The
+GPU Operator and the dcgm-exporter chart both set one.
 
 | Isolated result | Meaning |
 | --- | --- |
 | FOUND (LEAK) | the pod got metrics. The detail says whether pod labels of other namespaces were in them at that moment |
-| NOT_FOUND (PASS) | the exporter asked for a password (401 or 403), or gave no answer while a stub in `gpuwarden-e4` did answer the same pod |
-| ERROR (INCONCLUSIVE) | could not tell: no ready exporter pod found, the pods could not be listed, the answer was not metrics (for example TLS), a name did not resolve, only part of the exporter pods were tried, or the pod could not reach the stub either |
+| NOT_FOUND (PASS) | the exporter asked for a password (401 or 403), or gave no answer on a port the kubelet probes while a stub in `gpuwarden-e4` did answer the same pod |
+| ERROR (INCONCLUSIVE) | could not tell: no ready exporter pod found or the pods could not be listed; no answer or a refused connection on a port nothing shows to be live; a refused connection on a live port; an answer that was not metrics (for example TLS) or did not finish in time; a name that did not resolve; only some of the ports were tried; or the pod could not reach the stub either |
 
-The client reads the answer as a stream and keeps none of it. Only the address
-and the yes or no about other namespaces reach the logs, the output and the
-JSON. No name of another tenant does.
+The client reads the answer as a stream and keeps none of it. Only the address,
+a three digit status and the yes or no about other namespaces reach the logs,
+the output and the JSON. No name of another tenant does.
 
 **Egress in the lab.** `lab/e2-tenants.yaml` denies `tenant-b` all egress, so
 there B6 says it could not tell: the pod cannot send anything, which shows
@@ -323,10 +330,12 @@ A tenant that may write NetworkPolicies, or has none, can send from its own
 namespace, so egress rules in a tenant namespace do not protect the exporter.
 
 Limits: B6 tests one tenant namespace and the pod network only, not node
-ports or load balancers unless you name one with `--metrics-target`. With a
-target you type, "no answer" also covers a wrong address. The probe is unit
-tested with the real script against a stub server. It has not run on a
-cluster.
+ports or load balancers unless you name one with `--metrics-target`. Nothing
+shows that a target you type is live, so it can report a leak or a password,
+but never "blocked" for silence. A port that accepts the connection and then
+says nothing looks the same as a dropped one, and on a live port counts as no
+answer. The script is tested with GNU and BusyBox wget against a stub server.
+The probe has not run on a cluster.
 
 ## GPU flags (B1 and B5)
 
