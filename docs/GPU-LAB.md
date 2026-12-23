@@ -1,0 +1,250 @@
+# GPU lab on a rented VM
+
+Three scripts that test GPUWarden on real GPU hardware in a few hours. Each one
+runs on a plain Ubuntu 22.04 or 24.04 x86_64 VM that you reach over SSH, from
+any provider. They never create or delete a VM and call no provider API.
+
+Status: session 1 has run on a real SEV-SNP guest, and session 2 twice on a real
+A100. **Session 3 has not run.** A few things changed after those runs, see
+[What has been tried](#what-has-been-tried).
+
+| Session | VM to rent | Time to book | Script |
+| --- | --- | --- | --- |
+| 1 | confidential CPU VM (AMD SEV-SNP guest), 4 vCPU, 20 GiB free disk | 2 h | `lab/gpu/session1-cpu-cc.sh` |
+| 2 | one A100 80 GB, 30 GiB memory or more, 60 GiB free disk | 4 h | `lab/gpu/session2-a100.sh` |
+| 3 | one RTX PRO 6000 in a confidential VM (SEV-SNP, GPU in CC mode), 40 GiB free disk | 3 h | `lab/gpu/session3-gpu-cc.sh` |
+
+Use a fresh VM that holds nothing you care about. Session 2 installs k3s, the
+GPU Operator and Slurm, and two of its tests run privileged pods.
+
+Pick the image for sessions 2 and 3:
+
+- Ubuntu 24.04 with CUDA and the open NVIDIA driver already installed, without
+  Docker, on a 200 GB disk. The kit keeps the driver.
+- A plain Ubuntu image also works. The kit then installs a pinned driver, which
+  may need a reboot.
+- Not a ready made Kubernetes image. The preflight refuses it.
+
+## Run it
+
+```
+git clone https://github.com/gustcol/gpuwarden && cd gpuwarden
+tmux                       # the run must survive a dropped SSH connection
+sudo lab/gpu/session2-a100.sh --deadline 4h
+```
+
+The first step is a preflight of under two minutes. When the VM can't run the
+session it says why and stops, so you can delete the VM before you have paid for
+much. Run it once right after the VM boots.
+
+`--deadline` prints the time used since boot and the time left before every
+step, and starts no new step after it. It doesn't stop a running step (each has
+its own time limit) and it **deletes nothing**. Delete the VM yourself, with its
+disks and public IP.
+
+Other options: `--list`, `--dry-run`, `--only b1,b5`, `--skip mig`,
+`--from slurm-install`. A step can be repeated alone. It needs the steps before
+it to have passed in the same results folder, and a preflight that passed since
+the VM booted (`--only preflight` after a reboot). `--results` takes a new or
+empty folder, or one the kit made.
+
+Nothing from an earlier run is deleted: old step folders move to
+`previous/`, and old attestation evidence gets a timestamped name.
+
+The kit never reboots and, in session 3, never unloads the NVIDIA driver. If the
+VM has no driver, the `driver` step installs one pinned version from NVIDIA's
+repository. Where that only works after a reboot, the step says so. A provider
+image with a driver already in it is the better choice, and the only one on a
+VM that can't reboot from inside.
+
+If you copy the files over as an archive without `.git`, put the commit in a
+file called `COMMIT` next to `go.mod`, or set `GPUWARDEN_COMMIT`, so the results
+say which version ran:
+
+```
+git archive --prefix=gpuwarden/ HEAD | ssh user@vm 'tar -x'
+git rev-parse --short HEAD | ssh user@vm 'cat > gpuwarden/COMMIT'
+```
+
+To use a `gpuwarden` binary you built elsewhere, set `GPUWARDEN_BIN`:
+`sudo env GPUWARDEN_BIN=$PWD/gpuwarden lab/gpu/...`. Without it the `build` step
+downloads Go and builds from the checkout.
+
+## Results
+
+Everything goes to `lab/gpu/results/<session>/`: a folder per step with its
+output, exit code and timing, `versions.txt`, and `summary.md`. Every step ends
+in one of three verdicts:
+
+- **PASS**: it ran and did what was expected.
+- **FAIL**: it ran and something is wrong. The cause can be the cluster, this
+  kit or GPUWarden. Read the step's `output.log`.
+- **COULD NOT TELL**: it didn't run, ran out of time, or a person has to read it.
+
+`results/<session>-share/` is a copy with host names, user names, IP and MAC
+addresses, GPU UUIDs, serial numbers and chip IDs replaced. Evidence files
+(reports, certificates, tokens, nonces) are left out. Search and replace can
+miss things, so read it before you send it. Keep both folders out of git.
+
+Copy them off before you delete the VM:
+
+```
+scp -r user@vm:gpuwarden/lab/gpu/results ./
+```
+
+Don't share the other folder: an SNP report and a VCEK name the physical chip.
+
+## Session 1: confidential CPU VM
+
+| Step | What it does |
+| --- | --- |
+| `node-check` | the `cc-cpu-guest` check must say the node is an SEV-SNP guest |
+| `snp-report` | fresh nonce, report from `snpguest`, VCEK from AMD's key service (which learns the chip ID), or the certificates the host offers |
+| `snp-verify` | `gpuwarden attest verify` with no network, then again with a policy that names the report's own measurement |
+| `snp-negative` | another nonce, one changed byte and a wrong measurement must each be refused for that reason |
+| `snp-sweep` (optional) | each of the report's 1184 bytes changed alone must be refused. Ask with `sudo env BYTE_SWEEP=1 ...`; without it the step says COULD NOT TELL |
+
+It shows that the collect and verify path works on a real guest from this
+provider. It doesn't show that the provider's firmware is current (no TCB floor
+or firmware floor is set), that the measurement is the one you expect (it comes
+from the report itself), or anything about what runs in the guest. A
+provider that signs with its own key (VLEK) is accepted here; the policy used
+says so.
+
+It has run on an AMD Turin guest with report version 5, kernel 6.8 and 4 vCPU:
+every step passed in about 30 seconds, AMD's own `snpguest` agreed, and a
+report with any single byte changed was refused.
+
+## Session 2: A100
+
+| Step | What it does | Time on an A100 |
+| --- | --- | --- |
+| `t0` to `t4`, `t7` | the test plan of [NEBIUS.md](NEBIUS.md#test-plan) on a one node k3s, with the same pass rules | 3 min |
+| `b1`, `b1-full` | GPU memory between two tenants, with 8 GiB and with the whole GPU | 1 min, 4 min |
+| `b5` | tenant pods without a GPU request: a plain one, one with `NVIDIA_VISIBLE_DEVICES=all` and one with `runtimeClassName: nvidia`. A LEAK can come from the default NVIDIA runtime setting | 30 s |
+| `b5-hardened` | the same with that setting turned off for unprivileged containers, then put back | 30 s |
+| `telemetry` | T6: the agent reads dcgm-exporter, a CUDA load runs in a tenant, the records must show GPU use above 0% and `gpuwarden anomaly` must find nothing | 5 min |
+| `time-slicing` | 4 replicas per GPU. GPW-048 must stay silent with one tenant and fire with two | 40 s |
+| `gpu-metrics` | can a pod in an open namespace read the exporter, does GPW-067 say so, what does `verify b6` say, and does an ingress policy stop it. An allowed pod must still read them, and so must the first one after the policy is gone | 1.5 min |
+| `slurm-install`, `slurm-gpu`, `slurm-epilog` | Slurm on the same node. With `ConstrainDevices=no` a job without `--gres` opens the GPU, with `yes` it can't; GPW-100 and `node-check` must agree. Then `node-check` as a job epilog | 4 min |
+| `mig-check`, `mig` | a short try at enabling MIG early on; `mig` applies the seven slice layout, scans with a GPU pod in each tenant and runs B1, where PASS or INCONCLUSIVE is right because the reader may never be given the writer's slice. Then one slice over the whole GPU, where B1 must PASS | 9 min |
+| `mig-cross` | two large slices. A writer holds a marker in one while a reader in the other looks for it, after a control in the reader's slice. COULD NOT TELL if the writer let go, or if less than 90% of a slice was written or scanned | 6 min |
+
+
+The steps before these (packages, toolkit, k3s, images, GPU Operator) take about
+3.5 minutes together.
+
+It shows how these rules and probes behave on one datacenter GPU, with these
+driver, operator and exporter versions. It says nothing about several nodes or
+GPUs, NVLink, the fabric, a managed Kubernetes service, or a Slurm that someone
+else configured. B1 passing means this driver didn't hand the next process the
+previous one's memory. It doesn't rule out other leaks.
+
+On a VM that already has the driver the steps add up to about 40 minutes, most
+of it the two MIG steps, the telemetry load, Slurm and the full GPU run of B1.
+A driver install and repeated steps come on top. A B5 FAIL can be a real finding of the default
+NVIDIA runtime and not a broken kit.
+
+The telemetry agent runs from an image the kit makes out of the binary it
+built. No registry is needed.
+
+k3s runs with the GPU Operator's `driver` and `toolkit` turned off: the driver
+is on the host, and the toolkit is the image's or the one the kit installs. If a
+GPU pod gets no GPU with CDI, the `gpu-operator` step switches on its own to
+`nvidia` as the default runtime and says so in its notes. That changes what B5
+shows: every pod then goes through the NVIDIA runtime.
+
+### What it showed on an A100 80 GB
+
+Two runs, each on a fresh VM, with driver 580.196.07, GPU Operator 26.7.3 and
+CDI on. The first ran every step. The second, with a later version of the kit,
+repeated the setup, `b1`, `telemetry`, `time-slicing`, `gpu-metrics`, the Slurm
+install and `slurm-gpu`, and both MIG steps. What is said below about B5, the
+full GPU run of B1 and the job epilog comes from the first run.
+
+- B1 passed with 8 GiB and with the whole GPU: the next process got only zeroed
+  memory. That is one driver on one GPU.
+- B5 was a LEAK with the default NVIDIA runtime setting: the pod with
+  `runtimeClassName: nvidia` and no GPU request got the GPU. The plain pod and
+  the one that only set `NVIDIA_VISIBLE_DEVICES=all` did not, in this run with
+  CDI on. With the setting turned off none of the three got it.
+- A pod in a namespace without a NetworkPolicy read the GPU metrics, GPW-067
+  said so, and an ingress policy on the exporter blocked the fetch. `verify b6`
+  reported a LEAK in the first run. In the second it was INCONCLUSIVE and the
+  step ended COULD NOT TELL: a new pod can reach the exporter until its own
+  egress policy takes effect. A check by hand showed the same: with only an
+  egress policy on the tenant new pods read the metrics for a moment, and with
+  an ingress policy on the exporter they were blocked from the first try.
+- Slurm let a job without `--gres` open the GPU with `ConstrainDevices=no` and
+  refused it with `yes`.
+- GPW-048 fired with two tenants on a time sliced GPU and not with one.
+- The telemetry agent ran under a 4 minute load and `anomaly` found nothing.
+- MIG with seven slices: B1 was INCONCLUSIVE, because in seven attempts the
+  reader never got the writer's slice. With one slice over the whole GPU it
+  passed. `verify b1` compared the MIG devices, not the GPU UUID, which is the
+  same for every slice.
+- MIG across slices: with two 3g.40gb slices, `mig-cross` passed. A reader in
+  one did not find what a writer held in the other, after the control in the
+  reader's own slice had found it.
+- The scan with a GPU pod of each tenant on its own slice reported GPW-038 and
+  none of the rules for a shared GPU. MIG was disabled again after each step.
+
+## Session 3: confidential GPU VM
+
+| Step | What it does |
+| --- | --- |
+| `persistence`, `cc-state` | UVM persistence mode, and `nvidia-smi conf-compute` must report CC on. Until persistence mode runs, a background process holds `/dev/nvidia0` open, because a confidential GPU that loses its last client needs a reset |
+| `node-check` | before the GPU is marked ready: the guest and the CC state as `node-check` reads them |
+| `gpu-attest` | `nvattest` with the remote verifier and the same nonce as the CPU report |
+| `attest-verify`, `attest-negative` | both pieces of evidence verified offline, with a GPU count in the policy, and the three bad inputs refused |
+| `ready-state` | `nvidia-smi conf-compute -srs 1`, only after verification passed |
+
+It shows that the formats NVIDIA's tools and service produce today are ones
+`gpuwarden attest verify` accepts. It doesn't show that the GPU belongs to the
+VM that made the CPU report (nothing in either ties them together), and no
+claim in the token says CC mode is on. The CC state is what the driver reports.
+
+The NVIDIA trust anchor is taken from NVIDIA's key set during the run, which is
+trust in that TLS connection and no more. Set `NVIDIA_ROOT=<pem>` to use a
+certificate you kept. See [Attestation evidence](GUIDE.md#attestation-evidence).
+
+## What has been tried
+
+Sessions 1 and 2 on real hardware, as above. In session 1's byte sweep none of
+the 1184 changes was accepted: 626 were rejected and 558 could not be judged.
+Session 1 ran before the later changes to the kit and has not been repeated.
+
+After the second A100 run the fetch in `gpu-metrics` was changed to try a few
+times, because the first request of a new pod can be refused even where the
+policy allows it. That change has only run against a stand-in server.
+
+Without a GPU or SEV-SNP, on an Ubuntu 24.04 VM under KVM:
+
+- Real: the preflights refusing a VM that can't run a session, every pinned
+  download and checksum, the Go build, k3s, T0 to T4 and T7, the container
+  toolkit, installing the GPU Operator chart, and Slurm with `ConstrainDevices`
+  on and off against a device file with no driver behind it.
+- With stand-ins on k3s: GPW-048 with time slicing against made-up GPU capacity,
+  GPW-067 and `verify b6` against a made-up exporter, and the telemetry agent
+  starting from the image the kit builds.
+- The real `nvattest` package installing and running up to the point where it
+  needs a driver.
+- With made-up parts: sessions 1 and 3 with a fake `nvidia-smi`, and
+  `snpguest`, `nvattest` and `gpuwarden` replaced by a test binary that signs
+  evidence with test keys. The verify code was the real one.
+- Never: a real NVIDIA token, a GPU in confidential mode, the kit installing a
+  driver.
+
+`lab/gpu/test/` holds the fake `nvidia-smi`. Point `NVIDIA_SMI` at it to walk
+through steps; its results mean nothing.
+
+## Versions
+
+`lab/gpu/pins.sh` holds the versions, and a checksum for each file the kit
+downloads itself (Go, `snpguest`, `nvattest`, the container toolkit, k3s, Helm,
+the GPU Operator chart and Slurm). Not everything is checked that way:
+distribution packages come from the Ubuntu archive unpinned, a driver from
+NVIDIA's repository is pinned by version and checked by apt's signatures, the
+CUDA and busybox images are pinned by digest, and the images of the GPU
+Operator follow the chart by tag. `summary.md` records one hash of the kit's
+own files.

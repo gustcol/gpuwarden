@@ -42,8 +42,9 @@ other probes.
 
 | Field | Type | Notes |
 | --- | --- | --- |
-| `gpu` | object | The GPU the reader (isolated) or the self-test (broken) used. Every member is optional: `name`, `driverVersion` (nvidia-smi), `cudaDriverVersion` (CUDA API, for example `12.6`), `uuid`, `migMode` (`enabled`, `disabled`, `unsupported`) |
+| `gpu` | object | The GPU the reader (isolated) or the self-test (broken) used. Every member is optional: `name`, `driverVersion` (nvidia-smi), `cudaDriverVersion` (CUDA API, for example `12.6`), `uuid`, `migMode` (`enabled`, `disabled`, `unsupported`), `migDevice` (the MIG device UUID, when exactly one was visible) |
 | `writerGpuUuid` | string | GPU UUID the writer reported (isolated only) |
+| `writerMigDevice` | string | MIG device the writer used, on a MIG GPU (isolated only) |
 | `readerAttempts` | integer | How many readers ran to land on the writer's GPU (isolated only) |
 
 When writer and reader never share a GPU, `outcome` is `ERROR` and the probe

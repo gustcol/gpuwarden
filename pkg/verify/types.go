@@ -52,6 +52,8 @@ type GPUInfo struct {
 	CUDADriverVersion string `json:"cudaDriverVersion,omitempty"` // from the CUDA API, for example 12.6
 	UUID              string `json:"uuid,omitempty"`
 	MIGMode           string `json:"migMode,omitempty"` // enabled, disabled or unsupported
+	// MIGDevice is the MIG device UUID, when exactly one was visible.
+	MIGDevice string `json:"migDevice,omitempty"`
 }
 
 // ModeResult is the outcome of the broken or the isolated run.
@@ -62,9 +64,11 @@ type ModeResult struct {
 	Node       string   `json:"node"`
 	// B1 only: the GPU the reader (or the self-test) used, the UUID the writer
 	// used, and how many readers were started to land on the writer's GPU.
-	GPU            *GPUInfo `json:"gpu,omitempty"`
-	WriterGPUUUID  string   `json:"writerGpuUuid,omitempty"`
-	ReaderAttempts int      `json:"readerAttempts,omitempty"`
+	GPU           *GPUInfo `json:"gpu,omitempty"`
+	WriterGPUUUID string   `json:"writerGpuUuid,omitempty"`
+	// WriterMIGDevice is the MIG device the writer used, on a MIG GPU.
+	WriterMIGDevice string `json:"writerMigDevice,omitempty"`
+	ReaderAttempts  int    `json:"readerAttempts,omitempty"`
 }
 
 // ProbeResult is the combined result of one probe.

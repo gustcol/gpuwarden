@@ -14,8 +14,11 @@ What has and has not been tested:
   cluster (with `kubectl`) and against OKD 4.20 clusters (with `oc`).
   `gpuwarden verify` B2, B3 and B4 passed on k3s and on OKD 4.20. B1 (GPU
   memory) passed on an NVIDIA RTX A6000 in docker host mode, so on a GPU
-  host and not inside a cluster. B5 ran on k3s and was inconclusive (no GPU
-  node). Expect small differences on a cluster you have not tried, and
+  host and not inside a cluster, and in a cluster on an A100 80 GB
+  ([GPU-LAB.md](GPU-LAB.md)). B5 was inconclusive on k3s without a GPU, and on
+  the A100 node a pod with `runtimeClassName: nvidia` and no GPU request got
+  the GPU with the default NVIDIA runtime setting (B5 LEAK), and B5 passed with
+  the setting turned off. Expect small differences on a cluster you have not tried, and
   write down what you changed.
 - On Slurm, the scan and the hooks have run in a container lab without GPUs
   ([what ran](GUIDE.md#what-has-run-on-a-real-slurm)). The GPU lab of section 8
