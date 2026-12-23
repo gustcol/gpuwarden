@@ -411,7 +411,7 @@ func checkTenantClusterGrant(res model.Resource, all []model.Resource, sc *scope
 		}
 		ns := res.Namespace()
 		where = "in namespace " + ns + " "
-		if sc.system(ns) || sc.declared[ns] || strings.HasPrefix(ns, "openshift-") {
+		if sc.looksPlatform(ns) || sc.declared[ns] || strings.HasPrefix(ns, "openshift-") {
 			forceSev = "critical"
 		}
 	default:

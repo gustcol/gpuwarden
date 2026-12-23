@@ -28,3 +28,18 @@ that vendor or project first and publish only after a fix or an agreed date.
 
 Run active probes only on clusters you operate or have written permission to
 test. The `broken` modes are for an isolated lab.
+
+## What the scanner trusts
+
+- A live scan trusts what the API server returns about the platform, such as the
+  status of the GPU operator's ClusterPolicy. Tenants cannot write it. The one
+  weaker proof is in [docs/LAB.md](docs/LAB.md), section 3.
+- A `--dir` scan does not trust the files, since they may come from the person
+  whose change is being checked. A file cannot make a namespace a system
+  namespace, choose the platform or excuse another file. What could not be read
+  makes the scan exit 3.
+- Flags, `--config` and `--rules` are trusted. If a pull request can change the
+  config, the rules or the command line your pipeline uses, it can weaken the
+  scan. Keep those under review, or take them from the main branch.
+
+A manifest that gets around this is a vulnerability. Please report it as above.

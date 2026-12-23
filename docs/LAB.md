@@ -84,15 +84,16 @@ The platform is decided once and used for both things: which rules apply, and
 whether `openshift-*` counts as a system namespace. `--platform
 kubernetes|openshift|auto` sets it (`--openshift` is an alias for `--platform
 openshift`). With `auto` a live scan asks the cluster whether it serves the
-`security.openshift.io` API, and a `--dir` scan looks for SCC objects among
-the manifests. Labels and annotations are never used.
+`security.openshift.io` API. A `--dir` scan stays unknown and runs every rule,
+even when the manifests hold SCCs, because anyone who can add a file can add an
+SCC. Labels and annotations are never used.
 
 Two rules read more than the object in front of them:
 
 - GPW-017 (token mounted) follows what the kubelet does: the pod's
   `automountServiceAccountToken` wins, then its ServiceAccount's, and with
   neither set the token is mounted.
-- GPW-012 (can run as root) on OpenShift: a workload template that pins no
+- GPW-012 (can run as root) in a live scan of OpenShift: a workload template that pins no
   user is not reported when no SCC its ServiceAccount may use admits an
   arbitrary UID. "May use" is read from SCC `users` and `groups` (including
   `system:serviceaccounts`, `system:serviceaccounts:<ns>` and
@@ -104,16 +105,16 @@ Two rules read more than the object in front of them:
   used as proof, because a tenant can create a pod that names any owner, and
   neither is the `openshift.io/scc` annotation.
 
-System namespaces are skipped, and the scanner prints their names and how
-many resources that left out. Which namespaces count depends on the cluster:
+A live scan skips system namespaces and prints their names and how many
+resources that left out. Which namespaces count depends on the cluster:
 
 - `kube-system`, `kube-public` and `kube-node-lease` are always system.
 - `openshift` and `openshift-*` are system only on OpenShift. `--live` detects
-  that from the `security.openshift.io` API (not from which CLI you used); for
-  `--dir` it comes from SCC objects in the manifests, or `--platform openshift`. On plain Kubernetes they are ordinary namespaces.
+  that from the `security.openshift.io` API (not from which CLI you used), or
+  you pass `--platform openshift`. On plain Kubernetes they are ordinary namespaces.
 - The GPU operator namespace is system when a collected ClusterPolicy reports
-  it in `status.namespace`, when you declare it (`--platform-namespaces`,
-  config or profile), or when it is `gpu-operator` or `nvidia-gpu-operator`
+  it in `status.namespace`, when you name it with `--system-namespaces`, or
+  when it is `gpu-operator` or `nvidia-gpu-operator`
   and holds the operator: a DaemonSet or Deployment labelled
   `app.kubernetes.io/part-of=gpu-operator`, or the NVIDIA device plugin.
   Otherwise it is scanned. The last proof cannot be checked against the API,
@@ -126,7 +127,20 @@ many resources that left out. Which namespaces count depends on the cluster:
 `--include-system` scans all of them. A namespace you name with `--namespace`
 is always scanned, system or not.
 
-Succeeded and Failed pods are not collected, so they are not evaluated. They
+A `--dir` scan skips none of these, because files prove nothing about the
+cluster. To scan a saved dump without the platform's own workloads, name their
+namespaces, and the platform if it is OpenShift:
+
+```
+bin/gpuwarden scan --dir dump --system-namespaces "kube-*,gpu-operator"
+bin/gpuwarden scan --dir dump --platform openshift \
+  --system-namespaces "kube-*,openshift,openshift-*,nvidia-gpu-operator"
+```
+
+Do this only for a dump you took yourself. For manifests from a pull request
+leave the flag out. The result says `NOT CHECKED` and lists what was left out.
+
+A live scan does not collect Succeeded and Failed pods, so they are not evaluated. They
 no longer run, but a finished pod from a privileged Job will not show up in
 the report either.
 

@@ -25,12 +25,17 @@
     "platform": { "enum": ["kubernetes", "openshift", "slurm", "fabric", "unknown"] },
     "platformSource": {
       "enum": ["flag", "api-discovery", "scc-objects", "no-scc-api", "undetermined"],
-      "description": "How the platform was decided: --platform flag, the live cluster serves the security.openshift.io API, SecurityContextConstraints found, live scan without that API, or not determined (every rule runs). A Slurm scan is always flag."
+      "description": "How the platform was decided: --platform flag, the live cluster serves the security.openshift.io API, SecurityContextConstraints found (live scans only), live scan without that API, or not determined (every rule runs). A Slurm scan is always flag."
     },
     "scope": {
       "type": "object",
       "description": "Present only when the operator declared something: platform or tenant namespaces, a profile, a config file, a --fail-on flag or failOn in the config, or when a live scan recorded its cluster. All fields are optional. failOn is recorded only when it was set, not for the default.",
       "properties": {
+        "systemNamespaces": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Sorted names and globs of --system-namespaces. They are not tenants, and they are not scanned."
+        },
         "platformNamespaces": {
           "type": "array",
           "items": { "type": "string" },
@@ -90,14 +95,23 @@
     },
     "skippedInputs": {
       "type": "array",
-      "description": "Optional, left out when empty. Manifest files of a --dir scan that were not read: a dangling symlink, a symlink that leaves the scanned directory, an unreadable file, or one that is not valid YAML or JSON. Any entry means the scan is incomplete (exit 3). The reason names no file content beyond the parser's line and column.",
+      "description": "Optional, left out when empty. Manifest files of a --dir scan that were not read: a dangling symlink, a symlink that leaves the scanned directory, an unreadable file, or one that is not valid YAML or JSON. A list item that is not an object, an object with a field of the wrong type, and a --namespace that no object is in are listed too. Any entry means the scan is incomplete (exit 3). The reason names no file content beyond the parser's line and column.",
       "items": {
         "type": "object",
         "required": ["path", "reason"],
         "properties": {
-          "path": { "type": "string", "description": "Path relative to the scanned directory." },
+          "path": { "type": "string", "description": "Path relative to the scanned directory, or the --namespace option." },
           "reason": { "type": "string" }
         }
+      }
+    },
+    "skippedNamespaces": {
+      "type": "object",
+      "description": "Optional, left out when nothing was skipped. System namespaces no rule looked at. In a --dir scan these are only the ones named with --system-namespaces.",
+      "required": ["resources", "namespaces"],
+      "properties": {
+        "resources": { "type": "integer", "minimum": 1 },
+        "namespaces": { "type": "array", "items": { "type": "string" } }
       }
     },
     "startedAt": { "type": "string", "format": "date-time" },

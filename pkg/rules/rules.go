@@ -67,7 +67,8 @@ func (r Rule) PlatformLabel() string {
 // annotations and apiVersions on other objects are set by tenants and say
 // nothing about the cluster. On a live cluster the SCCs come from the
 // security.openshift.io API, which only OpenShift serves, and the built-in
-// ones are always there.
+// ones are always there. In files an SCC proves nothing, because anyone who can
+// change a file can add one: do not use the answer as Options.Platform there.
 func DetectPlatform(resources []model.Resource) string {
 	for _, r := range resources {
 		if r.Kind() == "SecurityContextConstraints" {
@@ -79,8 +80,8 @@ func DetectPlatform(resources []model.Resource) string {
 
 // ResolvePlatform turns the --platform value (auto, kubernetes, openshift)
 // into the platform the scan runs as, plus a short reason for the report.
-// With auto, a live scan is kubernetes unless SCCs were found, and a
-// directory scan stays unknown (every rule runs) unless SCCs are present.
+// With auto, a live scan is kubernetes unless SCCs were found, and a scan of
+// files stays unknown (every rule runs), whatever the files hold.
 //
 // discovered says a live cluster serves the security.openshift.io API. That is
 // the strongest signal: it is a property of the API server, so it holds even
@@ -90,16 +91,16 @@ func ResolvePlatform(flag string, live, discovered bool, resources []model.Resou
 	case PlatformKubernetes, PlatformOpenShift:
 		return flag, "flag"
 	}
-	if live && discovered {
+	if !live {
+		return "", "undetermined"
+	}
+	if discovered {
 		return PlatformOpenShift, "api-discovery"
 	}
 	if p := DetectPlatform(resources); p != "" {
 		return p, "scc-objects"
 	}
-	if live {
-		return PlatformKubernetes, "no-scc-api"
-	}
-	return "", "undetermined"
+	return PlatformKubernetes, "no-scc-api"
 }
 
 // SkippedForPlatform lists the rules that do not run on the platform.
@@ -218,7 +219,8 @@ func EvaluateWith(rs []Rule, resources []model.Resource, opts Options) []Finding
 		grantTargets = append(append([]model.Resource(nil), targets...), systemRoleBindings(resources, opts)...)
 	}
 	owners := newOwnerIndex(resources)
-	sc := &scope{system: platformSystem(resources, opts), platform: opts.Platform, owners: owners, notCollected: opts.NotCollected}
+	sc := newScope(resources, opts)
+	sc.owners = owners
 	sc.tenantPatterns = opts.TenantNamespaces
 	sc.gpuDrivers = opts.GPUDrivers
 	sc.declared = map[string]bool{}
@@ -239,7 +241,7 @@ func EvaluateWith(rs []Rule, resources []model.Resource, opts Options) []Finding
 		}
 		if rule.Check == "gpu-vulnerable-version" {
 			// Reads platform namespaces and reports once for the cluster.
-			sc.versions = buildVersionReport(resources, sc.system, sc.declared)
+			sc.versions = buildVersionReport(resources, sc.looksPlatform, sc.declared)
 			ts = sc.versions.anchors
 		}
 		for _, res := range ts {

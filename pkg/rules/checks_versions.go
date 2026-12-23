@@ -413,7 +413,7 @@ func VersionNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 			for _, ns := range o.PlatformNamespaces {
 				declared[ns] = true
 			}
-			notes = buildVersionReport(resources, platformSystem(resources, o), declared).notes
+			notes = buildVersionReport(resources, newScope(resources, o).looksPlatform, declared).notes
 		case "slurm-vulnerable-version":
 			notes = slurmVersionNote(resources)
 		case "slurm-open-metrics":

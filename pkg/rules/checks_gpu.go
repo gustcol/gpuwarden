@@ -10,6 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/gustcol/gpuwarden/pkg/kubeyaml"
 	"github.com/gustcol/gpuwarden/pkg/model"
 )
 
@@ -67,11 +68,7 @@ func parsePluginConfig(text string) (map[string]any, error) {
 		return nil, err
 	}
 	dedupeKeys(&node)
-	var cfg map[string]any
-	if err := node.Decode(&cfg); err != nil {
-		return nil, err
-	}
-	return cfg, nil
+	return kubeyaml.Decode(&node)
 }
 
 // pluginConfigSharing reads the sharing section of one device plugin config
@@ -233,7 +230,9 @@ func sharingConfigsOf(res model.Resource, all []model.Resource, sc *scope) []sha
 		defaultKey = model.Str(res, "spec", "devicePlugin", "config", "default")
 		// The operator may live in a namespace of any name: the system filter
 		// knows it through the ClusterPolicy, and the operator can declare it.
-		inNS = func(ns string) bool { return sc.system(ns) || sc.declared[ns] || model.IsGPUOperatorNamespace(ns) }
+		inNS = func(ns string) bool {
+			return sc.looksPlatform(ns) || sc.declared[ns] || model.IsGPUOperatorNamespace(ns)
+		}
 		via = fmt.Sprintf(" (ClusterPolicy %s)", res.Name())
 	case isStandalonePlugin(res):
 		spec, _ := model.PodSpec(res)
@@ -302,7 +301,7 @@ func gpuTenantNamespaces(all []model.Resource, sc *scope) []string {
 		if !ok || !sc.workload(r.Namespace()) {
 			continue
 		}
-		if p := model.Str(r, "status", "phase"); p == "Succeeded" || p == "Failed" {
+		if sc.finished(r) {
 			continue
 		}
 		if dra.PodUsesGPU(r.Namespace(), spec) {
@@ -431,7 +430,7 @@ func checkSharedGPUNode(res model.Resource, all []model.Resource, sc *scope) []s
 		if !sc.workload(p.Namespace()) {
 			continue
 		}
-		if ph := model.Str(p, "status", "phase"); ph == "Succeeded" || ph == "Failed" {
+		if sc.finished(p) {
 			continue
 		}
 		set[p.Namespace()] = true

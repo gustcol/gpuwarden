@@ -395,7 +395,7 @@ func kueueCapsResource(ns, resource string, all []model.Resource, sc *scope) boo
 		if !ok {
 			continue
 		}
-		if p := model.Str(r, "status", "phase"); p == "Succeeded" || p == "Failed" {
+		if sc.finished(r) {
 			continue
 		}
 		asks := false

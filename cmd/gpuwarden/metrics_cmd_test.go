@@ -382,3 +382,15 @@ func TestRecordingInTheFutureIsIncomplete(t *testing.T) {
 		t.Error("a past time was seen")
 	}
 }
+
+// A mistyped --namespace checks nothing, so no rule may report 0.
+func TestScanMetricsUnknownNamespace(t *testing.T) {
+	code, out, _ := scanMetrics(t, "--dir", "../../test/fixtures/good", "--namespace", "no-such-namespace", "--allow-skipped")
+	if code != 3 {
+		t.Errorf("exit %d, want 3", code)
+	}
+	has(t, out, `gpuwarden_run_complete{command="scan"} 0`)
+	if strings.Contains(out, "gpuwarden_findings{") {
+		t.Errorf("a rule reports a count for a namespace that is not there:\n%s", out)
+	}
+}

@@ -41,14 +41,18 @@ type Report struct {
 	// Optional, left out when empty.
 	Notes []Note `json:"notes,omitempty"`
 	// SkippedInputs lists manifest files of a --dir scan that were not read
-	// (dangling or outside symlink, unreadable, not valid YAML). Any entry
-	// makes the scan incomplete. Optional, left out when empty.
+	// (dangling or outside symlink, unreadable, not valid YAML), and a
+	// --namespace that no object in the files is in. Any entry makes the scan
+	// incomplete. Optional, left out when empty.
 	SkippedInputs []SkippedInput `json:"skippedInputs,omitempty"`
-	StartedAt     string         `json:"startedAt"`
-	FinishedAt    string         `json:"finishedAt"`
-	Catalogue     Catalogue      `json:"catalogue"`
-	Summary       Summary        `json:"summary"`
-	Findings      []Finding      `json:"findings"`
+	// SkippedNamespaces says what was left out because it is in a system
+	// namespace. Optional, left out when nothing was.
+	SkippedNamespaces *SkippedNamespaces `json:"skippedNamespaces,omitempty"`
+	StartedAt         string             `json:"startedAt"`
+	FinishedAt        string             `json:"finishedAt"`
+	Catalogue         Catalogue          `json:"catalogue"`
+	Summary           Summary            `json:"summary"`
+	Findings          []Finding          `json:"findings"`
 	// Scope is present when the operator declared platform namespaces.
 	Scope *Scope `json:"scope,omitempty"`
 	// Cluster and Inventory are present when the scan could read them: a
@@ -62,6 +66,8 @@ type Report struct {
 // what was exempted from the tenant rules.
 type Scope struct {
 	PlatformNamespaces []string `json:"platformNamespaces,omitempty"`
+	// SystemNamespaces are the names and globs of --system-namespaces.
+	SystemNamespaces []string `json:"systemNamespaces,omitempty"`
 	// TenantNamespaces, GPUDrivers, FailOn and Profile are the effective
 	// values of the scan config (file, profile and flags combined).
 	TenantNamespaces []string `json:"tenantNamespaces,omitempty"`
@@ -90,6 +96,12 @@ type SkippedRule struct {
 type SkippedInput struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+}
+
+// SkippedNamespaces are system namespaces that no rule looked at.
+type SkippedNamespaces struct {
+	Resources  int      `json:"resources"`
+	Namespaces []string `json:"namespaces"`
 }
 
 // Note says a rule ran but did not judge some namespaces.
@@ -177,6 +189,11 @@ type Input struct {
 	Findings       []rules.Finding
 	// PlatformNamespaces are the namespaces declared with --platform-namespaces.
 	PlatformNamespaces []string
+	// SystemNamespaces are the ones declared with --system-namespaces.
+	// SkippedResources and SkippedNamespaces are what rules.SkippedSystem said.
+	SystemNamespaces  []string
+	SkippedResources  int
+	SkippedNamespaces []string
 	// Effective scan config, recorded under scope. All optional.
 	TenantNamespaces []string
 	GPUDrivers       []string
@@ -255,23 +272,28 @@ func Build(in Input) Report {
 		psrc = "undetermined"
 	}
 	scope := buildScope(in)
+	var notChecked *SkippedNamespaces
+	if in.SkippedResources > 0 {
+		notChecked = &SkippedNamespaces{Resources: in.SkippedResources, Namespaces: in.SkippedNamespaces}
+	}
 	return Report{
-		Scope:          scope,
-		Cluster:        in.Cluster,
-		Inventory:      in.Inventory,
-		PlatformSource: psrc,
-		SkippedRules:   skipped,
-		Notes:          notes,
-		SkippedInputs:  in.SkippedInputs,
-		SchemaVersion:  SchemaVersion,
-		Tool:           Tool{Name: "gpuwarden", Version: in.Version},
-		Source:         Source{Type: in.SourceType, Location: in.SourceLoc},
-		Platform:       platform,
-		StartedAt:      in.Started.UTC().Format(time.RFC3339),
-		FinishedAt:     in.Finished.UTC().Format(time.RFC3339),
-		Catalogue:      cat,
-		Summary:        sum,
-		Findings:       findings,
+		SkippedNamespaces: notChecked,
+		Scope:             scope,
+		Cluster:           in.Cluster,
+		Inventory:         in.Inventory,
+		PlatformSource:    psrc,
+		SkippedRules:      skipped,
+		Notes:             notes,
+		SkippedInputs:     in.SkippedInputs,
+		SchemaVersion:     SchemaVersion,
+		Tool:              Tool{Name: "gpuwarden", Version: in.Version},
+		Source:            Source{Type: in.SourceType, Location: in.SourceLoc},
+		Platform:          platform,
+		StartedAt:         in.Started.UTC().Format(time.RFC3339),
+		FinishedAt:        in.Finished.UTC().Format(time.RFC3339),
+		Catalogue:         cat,
+		Summary:           sum,
+		Findings:          findings,
 	}
 }
 
@@ -303,6 +325,7 @@ func buildScope(in Input) *Scope {
 	}
 	s := Scope{
 		PlatformNamespaces: sorted(in.PlatformNamespaces),
+		SystemNamespaces:   sorted(in.SystemNamespaces),
 		TenantNamespaces:   sorted(in.TenantNamespaces),
 		GPUDrivers:         sorted(in.GPUDrivers),
 		FailOn:             in.FailOn,
@@ -311,7 +334,7 @@ func buildScope(in Input) *Scope {
 	if in.ClusterServer != "" || in.ClusterContext != "" {
 		s.Cluster = &ClusterScope{Server: in.ClusterServer, Context: in.ClusterContext}
 	}
-	if s.PlatformNamespaces == nil && s.TenantNamespaces == nil && s.GPUDrivers == nil &&
+	if s.PlatformNamespaces == nil && s.SystemNamespaces == nil && s.TenantNamespaces == nil && s.GPUDrivers == nil &&
 		s.FailOn == "" && s.Profile == "" && s.Cluster == nil {
 		return nil
 	}

@@ -386,13 +386,13 @@ spec:
 
 // kube-flannel is a platform namespace only when it runs flannel.
 func TestFlannelNamespaceNeedsEvidence(t *testing.T) {
-	if got := run(t, "GPW-003", flannelPod, rules.Options{}); len(got) != 1 {
+	if got := run(t, "GPW-003", flannelPod, rules.Options{FromCluster: true}); len(got) != 1 {
 		t.Errorf("kube-flannel without a flannel DaemonSet is an ordinary namespace: want 1 finding, got %+v", got)
 	}
-	if got := run(t, "GPW-003", flannelPod+flannelDS, rules.Options{}); len(got) != 0 {
+	if got := run(t, "GPW-003", flannelPod+flannelDS, rules.Options{FromCluster: true}); len(got) != 0 {
 		t.Errorf("kube-flannel with a flannel DaemonSet is a platform namespace: got %+v", got)
 	}
-	if got := run(t, "GPW-003", flannelPod+flannelDS, rules.Options{IncludeSystem: true}); len(got) == 0 {
+	if got := run(t, "GPW-003", flannelPod+flannelDS, rules.Options{FromCluster: true, IncludeSystem: true}); len(got) == 0 {
 		t.Error("--include-system should report the flannel namespace")
 	}
 }

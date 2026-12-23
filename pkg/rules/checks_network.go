@@ -946,7 +946,7 @@ func checkGPUNoQuota(res model.Resource, all []model.Resource, sc *scope) []stri
 		if !ok {
 			continue
 		}
-		if p := model.Str(r, "status", "phase"); p == "Succeeded" || p == "Failed" {
+		if sc.finished(r) {
 			continue
 		}
 		for _, c := range model.Containers(spec) {

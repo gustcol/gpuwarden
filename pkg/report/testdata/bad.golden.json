@@ -590,12 +590,12 @@
   },
   "summary": {
     "resources": 79,
-    "findings": 195,
+    "findings": 207,
     "bySeverity": {
       "critical": 19,
       "high": 60,
-      "low": 21,
-      "medium": 95
+      "low": 25,
+      "medium": 103
     }
   },
   "findings": [
@@ -2218,6 +2218,74 @@
       "ruleId": "GPW-012",
       "severity": "medium",
       "title": "Container can run as root",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "gpu-operator",
+        "name": "nvidia-container-toolkit-daemonset",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container nvidia-container-toolkit-daemonset does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "gpu-operator",
+        "name": "nvidia-device-plugin-daemonset",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container plugin does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "gpu-operator",
+        "name": "gpu-operator",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container gpu-operator does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "kube-system",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "nvdp-nvidia-device-plugin",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container plugin does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
       "namespace": "tenant-access",
       "resource": {
         "kind": "Pod",
@@ -2550,6 +2618,74 @@
       },
       "message": "container c does not set runAsNonRoot or a non-zero runAsUser",
       "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "gpu-operator",
+        "name": "nvidia-container-toolkit-daemonset",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container nvidia-container-toolkit-daemonset does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "gpu-operator",
+        "name": "nvidia-device-plugin-daemonset",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container plugin does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "gpu-operator",
+        "name": "gpu-operator",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container gpu-operator does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "kube-system",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "nvdp-nvidia-device-plugin",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container plugin does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
       "controls": [
         "tenant-isolation/privilege"
       ]
@@ -3555,6 +3691,74 @@
       "remediation": "Make every GPU workload go through the queue. For Kueue, require the kueue.x-k8s.io/queue-name label with an admission policy; for Volcano, require schedulerName volcano. Add a GPU ResourceQuota (requests.nvidia.com/gpu) to each tenant namespace as a second limit. A ClusterQueue needs a namespaceSelector that names the tenant namespaces; an empty selector ({}) matches every namespace.",
       "controls": [
         "tenant-isolation/gpu"
+      ]
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "gpu-operator",
+        "name": "nvidia-container-toolkit-daemonset",
+        "apiVersion": "apps/v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ]
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "gpu-operator",
+        "name": "nvidia-device-plugin-daemonset",
+        "apiVersion": "apps/v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ]
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "gpu-operator",
+        "name": "gpu-operator",
+        "apiVersion": "apps/v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ]
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "kube-system",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "nvdp-nvidia-device-plugin",
+        "apiVersion": "apps/v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
       ]
     },
     {

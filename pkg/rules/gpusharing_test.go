@@ -259,7 +259,7 @@ func TestGPUNodeNegativeCases(t *testing.T) {
 		"one tenant": "", "other node": elsewhere, "platform namespace": sys,
 		"same namespace twice": same, "finished pod": done,
 	} {
-		if got := run(t, "GPW-038", gpuNodeManifest(pods, ""), rules.Options{}); len(got) != 0 {
+		if got := run(t, "GPW-038", gpuNodeManifest(pods, ""), rules.Options{FromCluster: true}); len(got) != 0 {
 			t.Errorf("%s: %+v", name, got)
 		}
 	}

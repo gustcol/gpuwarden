@@ -12,9 +12,17 @@ spec:
     metadata:
       labels: {app: gpu-operator}
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: gpu-operator
           image: nvcr.io/nvidia/gpu-operator:v26.3.2
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
 ---
 apiVersion: apps/v1
 kind: DaemonSet
@@ -29,6 +37,14 @@ spec:
     metadata:
       labels: {app: nvidia-container-toolkit-daemonset}
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: nvidia-container-toolkit-daemonset
           image: nvcr.io/nvidia/k8s/container-toolkit:v1.19.1-ubuntu20.04
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]

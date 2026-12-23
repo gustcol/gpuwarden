@@ -1,0 +1,250 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func hostPod(ns string) string {
+	return "apiVersion: v1\nkind: Pod\nmetadata: {name: evil, namespace: " + ns + "}\n" +
+		"spec:\n  hostPID: true\n  containers:\n  - {name: c, image: busybox, securityContext: {privileged: true}}\n"
+}
+
+const (
+	forgedPolicy = "apiVersion: nvidia.com/v1\nkind: ClusterPolicy\nmetadata: {name: p}\nstatus: {namespace: tenant-a}\n"
+	forgedSCC    = "apiVersion: security.openshift.io/v1\nkind: SecurityContextConstraints\nmetadata: {name: x}\n"
+	tenantAdmin  = "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRoleBinding\nmetadata: {name: grant}\n" +
+		"roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: cluster-admin}\n" +
+		"subjects: [{kind: ServiceAccount, name: default, namespace: tenant-a}]\n"
+)
+
+func forgedDaemonSet(ns, name string) string {
+	return "apiVersion: apps/v1\nkind: DaemonSet\nmetadata: {name: " + name + ", namespace: " + ns + "}\n" +
+		"spec: {template: {spec: {containers: [{name: c, image: busybox}]}}}\n"
+}
+
+type fileScan struct {
+	code        int
+	out, errOut string
+	report      struct {
+		Platform, PlatformSource string
+		Findings                 []struct {
+			RuleID   string
+			Resource struct{ Name string }
+		}
+		SkippedNamespaces *struct {
+			Resources  int
+			Namespaces []string
+		}
+		SkippedInputs []struct{ Path, Reason string }
+		Scope         struct{ SystemNamespaces []string }
+	}
+}
+
+func (s fileScan) has(rule, name string) bool {
+	for _, f := range s.report.Findings {
+		if f.RuleID == rule && f.Resource.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// scanFiles scans a folder with one file per document.
+func scanFiles(t *testing.T, docs []string, args ...string) fileScan {
+	t.Helper()
+	dir := t.TempDir()
+	for i, d := range docs {
+		writeFile(t, dir, string(rune('a'+i))+".yaml", d)
+	}
+	jsonPath := filepath.Join(t.TempDir(), "r.json")
+	var s fileScan
+	s.code, s.out, s.errOut = capture(t, func() int { return scan(append([]string{"--dir", dir, "--json", jsonPath}, args...)) })
+	if data, err := os.ReadFile(jsonPath); err == nil {
+		if err := json.Unmarshal(data, &s.report); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return s
+}
+
+// Whoever can add a file to the scanned folder must not be able to hide
+// another file from the scan.
+func TestFilesCannotDeclareANamespaceSystem(t *testing.T) {
+	cases := map[string]struct{ ns, extra string }{
+		"alone":                    {"tenant-a", ""},
+		"ClusterPolicy status":     {"tenant-a", forgedPolicy},
+		"flannel DaemonSet":        {"kube-flannel", forgedDaemonSet("kube-flannel", "kube-flannel-x")},
+		"device plugin DaemonSet":  {"gpu-operator", forgedDaemonSet("gpu-operator", "nvidia-device-plugin-x")},
+		"SCC and openshift prefix": {"openshift-foo", forgedSCC},
+		"kube-system":              {"kube-system", ""},
+		"kube-public":              {"kube-public", ""},
+		"kube-node-lease":          {"kube-node-lease", ""},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			docs := []string{hostPod(c.ns)}
+			if c.extra != "" {
+				docs = append(docs, c.extra)
+			}
+			s := scanFiles(t, docs)
+			if s.code != 1 || !s.has("GPW-002", "evil") || !s.has("GPW-004", "evil") {
+				t.Errorf("exit %d, findings %+v\n%s", s.code, s.report.Findings, s.errOut)
+			}
+		})
+	}
+}
+
+func TestFilesCannotHideAGrant(t *testing.T) {
+	for name, docs := range map[string][]string{
+		"alone":                {tenantAdmin},
+		"ClusterPolicy status": {tenantAdmin, forgedPolicy},
+	} {
+		if s := scanFiles(t, docs); s.code != 1 || !s.has("GPW-042", "grant") {
+			t.Errorf("%s: exit %d, findings %+v", name, s.code, s.report.Findings)
+		}
+	}
+}
+
+func TestAnSCCInFilesDoesNotChooseThePlatform(t *testing.T) {
+	ns := "apiVersion: v1\nkind: Namespace\nmetadata: {name: tenant-a}\n"
+	s := scanFiles(t, []string{ns, forgedSCC})
+	if !s.has("GPW-022", "tenant-a") || s.report.Platform != "unknown" || s.report.PlatformSource != "undetermined" {
+		t.Errorf("platform %s (%s), findings %+v", s.report.Platform, s.report.PlatformSource, s.report.Findings)
+	}
+	if !strings.Contains(s.errOut, "--platform openshift") {
+		t.Errorf("no hint about --platform: %q", s.errOut)
+	}
+	s = scanFiles(t, []string{ns, forgedSCC}, "--platform", "openshift")
+	if s.has("GPW-022", "tenant-a") || s.report.PlatformSource != "flag" {
+		t.Errorf("declared platform: %s, findings %+v", s.report.PlatformSource, s.report.Findings)
+	}
+	// The declared platform reserves openshift-* but does not hide files.
+	if s = scanFiles(t, []string{hostPod("openshift-foo")}, "--platform", "openshift"); s.code != 1 {
+		t.Errorf("privileged pod in openshift-foo: exit %d", s.code)
+	}
+}
+
+// status in a file is ignored when the file is applied, so it cannot say that
+// a pod has ended.
+func TestPodStatusInAFileHidesNothing(t *testing.T) {
+	ns := "apiVersion: v1\nkind: Namespace\nmetadata: {name: tenant-a}\n"
+	pod := "apiVersion: v1\nkind: Pod\nmetadata: {name: p, namespace: tenant-a}\nstatus: {phase: Succeeded}\n" +
+		"spec: {containers: [{name: c, image: busybox, resources: {limits: {nvidia.com/gpu: 1}}}]}\n"
+	if s := scanFiles(t, []string{ns, pod}); !s.has("GPW-045", "tenant-a") {
+		t.Errorf("GPU use without a quota not reported: %+v", s.report.Findings)
+	}
+}
+
+// The user can still leave out the namespaces of the platform. The output says
+// so in every form.
+func TestDeclaredSystemNamespaces(t *testing.T) {
+	docs := []string{hostPod("gpu-operator"), hostPod("kube-system"), strings.ReplaceAll(tenantAdmin, "tenant-a", "gpu-operator")}
+	s := scanFiles(t, docs, "--system-namespaces", "gpu-*,kube-system")
+	if s.code != 0 || len(s.report.Findings) != 0 {
+		t.Fatalf("exit %d, findings %+v", s.code, s.report.Findings)
+	}
+	if !strings.Contains(s.out, "NOT CHECKED: 2 resources in system namespaces gpu-operator, kube-system") ||
+		!strings.Contains(s.out, "No findings in what was checked") {
+		t.Errorf("stdout:\n%s", s.out)
+	}
+	if n := s.report.SkippedNamespaces; n == nil || n.Resources != 2 || strings.Join(n.Namespaces, ",") != "gpu-operator,kube-system" {
+		t.Errorf("skippedNamespaces = %+v", n)
+	}
+	if got := strings.Join(s.report.Scope.SystemNamespaces, " "); got != "gpu-* kube-system" {
+		t.Errorf("scope.systemNamespaces = %q", got)
+	}
+	if s = scanFiles(t, docs, "--system-namespaces", "gpu-*,kube-system", "--include-system"); s.code != 1 {
+		t.Errorf("--include-system: exit %d", s.code)
+	}
+	if s = scanFiles(t, docs, "--system-namespaces", "[a"); s.code != 2 {
+		t.Errorf("bad pattern: exit %d", s.code)
+	}
+	// Declaring a platform namespace does not skip it.
+	if s = scanFiles(t, docs[:1], "--platform-namespaces", "gpu-operator"); s.code != 1 {
+		t.Errorf("--platform-namespaces: exit %d", s.code)
+	}
+}
+
+func TestNamespaceThatMatchesNothingIsNotClean(t *testing.T) {
+	docs := []string{okPod, hostPod("tenant-a")}
+	for _, args := range [][]string{{"--namespace", "typo"}, {"--namespace", "typo", "--allow-skipped"}} {
+		s := scanFiles(t, docs, args...)
+		if s.code != 3 || !strings.Contains(s.errOut, "namespace typo") || len(s.report.SkippedInputs) != 1 {
+			t.Errorf("%v: exit %d, skipped %+v, %q", args, s.code, s.report.SkippedInputs, s.errOut)
+		}
+	}
+	if s := scanFiles(t, docs, "--namespace", "team-a"); s.code != 0 {
+		t.Errorf("a namespace with a clean pod: exit %d\n%s", s.code, s.errOut)
+	}
+	if s := scanFiles(t, append(docs, tenantAdmin), "--namespace", "tenant-a"); s.code != 1 {
+		t.Errorf("a namespace with a bad pod: exit %d", s.code)
+	}
+}
+
+// What kubectl accepts and yaml.v3 reads as something else.
+func TestYAMLThatHidesASetting(t *testing.T) {
+	head := "apiVersion: v1\nkind: Pod\nmetadata: {name: evil, namespace: tenant-a}\nspec:\n"
+	for name, spec := range map[string]string{
+		"yes":           "  hostPID: yes\n  containers: [{name: c, securityContext: {privileged: yes}}]\n",
+		"On":            "  hostPID: On\n  containers: [{name: c, securityContext: {privileged: ON}}]\n",
+		"y":             "  hostPID: y\n  containers: [{name: c, securityContext: {privileged: Y}}]\n",
+		"int key":       "  hostPID: true\n  containers: [{name: c, securityContext: {privileged: true, 1: x}}]\n",
+		"bool key":      "  hostPID: true\n  true: x\n  containers: [{name: c, no: x, securityContext: {privileged: true}}]\n",
+		"tagged key":    "  hostPID: true\n  containers: [{name: c, securityContext: {!x privileged: true}}]\n",
+		"binary key":    "  hostPID: true\n  containers: [{name: c, securityContext: {!!binary cHJpdmlsZWdlZA==: true}}]\n",
+		"date key":      "  hostPID: true\n  containers: [{name: c, securityContext: {privileged: true, 2024-01-01: x}}]\n",
+		"merge":         "  hostPID: true\n  containers: [{name: c, securityContext: {<<: {privileged: true, 1: x}}}]\n",
+		"anchored bool": "  hostPID: &b yes\n  containers: [{name: c, securityContext: {privileged: *b}}]\n",
+	} {
+		if s := scanFiles(t, []string{okPod, head + spec}); s.code != 1 || !s.has("GPW-002", "evil") || !s.has("GPW-004", "evil") {
+			t.Errorf("%s: exit %d, findings %+v\n%s", name, s.code, s.report.Findings, s.errOut)
+		}
+	}
+	// No single reading: the file is not read, and the scan says so.
+	for name, spec := range map[string]string{
+		"repeated key":         "  containers: [{name: c, securityContext: {privileged: true, privileged: false}}]\n",
+		"repeated after 1":     "  containers: [{name: c, securityContext: {1: a, \"1\": b, privileged: true}}]\n",
+		"null key":             "  containers: [{name: c, securityContext: {~: a, privileged: true}}]\n",
+		"map as key":           "  containers: [{name: c, securityContext: {{a: b}: a, privileged: true}}]\n",
+		"late merge":           "  containers: [{name: c, securityContext: {privileged: false, <<: {privileged: true}}}]\n",
+		"quoted yes":           "  containers: [{name: c, securityContext: {privileged: \"yes\"}}]\n",
+		"other case":           "  containers: [{name: c, securityContext: {privileged: yEs}}]\n",
+		"string hostPID":       "  hostPID: \"true\"\n  containers: [{name: c}]\n",
+		"string UID":           "  containers: [{name: c, securityContext: {runAsUser: \"0\"}}]\n",
+		"securityContext list": "  containers: [{name: c, securityContext: [{privileged: true}]}]\n",
+	} {
+		if s := scanFiles(t, []string{okPod, head + spec}); s.code != 3 || len(s.report.SkippedInputs) != 1 {
+			t.Errorf("%s: exit %d, skipped %+v", name, s.code, s.report.SkippedInputs)
+		}
+	}
+}
+
+func TestListItemsDoNotDisappear(t *testing.T) {
+	pod := `{"metadata": {"name": "evil", "namespace": "tenant-a"}, "spec": {"hostPID": true, "containers": [{"name": "c"}]}}`
+	full := strings.Replace(pod, "{", `{"apiVersion": "v1", "kind": "Pod", `, 1)
+	for name, doc := range map[string]string{
+		"typed list":       `{"apiVersion": "v1", "kind": "PodList", "items": [` + pod + `]}`,
+		"list by any name": `{"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": "x"}, "items": [` + full + `]}`,
+	} {
+		if s := scanFiles(t, []string{okPod, doc}); s.code != 1 || !s.has("GPW-002", "evil") {
+			t.Errorf("%s: exit %d, findings %+v", name, s.code, s.report.Findings)
+		}
+	}
+	for name, doc := range map[string]string{
+		"string item": `{"apiVersion": "v1", "kind": "List", "items": ["x"]}`,
+		"null item":   `{"apiVersion": "v1", "kind": "List", "items": [null]}`,
+		"list item":   `{"apiVersion": "v1", "kind": "List", "items": [[` + full + `]]}`,
+		"map items":   `{"apiVersion": "v1", "kind": "List", "items": {"a": ` + full + `}}`,
+	} {
+		if s := scanFiles(t, []string{okPod, doc}); s.code != 3 || len(s.report.SkippedInputs) != 1 {
+			t.Errorf("%s: exit %d, skipped %+v", name, s.code, s.report.SkippedInputs)
+		}
+	}
+}
