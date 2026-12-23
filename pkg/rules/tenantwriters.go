@@ -45,8 +45,7 @@ var harmlessAnywhere = []permission{
 	{groups: []string{"rbac.authorization.k8s.io", "authorization.openshift.io", ""}, resources: []string{"clusterroles"}, verbs: readVerbs},
 	{groups: []string{"project.openshift.io", ""}, resources: []string{"projects", "projectrequests"}, verbs: readVerbs},
 	{groups: []string{"user.openshift.io", ""}, resources: []string{"users"}, verbs: []string{"get"}},
-	{groups: []string{"template.openshift.io", ""}, resources: []string{"templates"}, verbs: readVerbs},
-	{groups: []string{"image.openshift.io", ""}, resources: []string{"imagestreams", "imagestreamtags", "imagestreamimages", "imagestreams/layers"}, verbs: readVerbs},
+	{groups: []string{"image.openshift.io", ""}, resources: []string{"imagestreams", "imagestreamtags", "imagestreamimages"}, verbs: readVerbs},
 	{groups: []string{"console.openshift.io"}, resources: []string{"consoleclidownloads", "consoleexternalloglinks", "consolelinks",
 		"consolenotifications", "consoleplugins", "consolequickstarts", "consolesamples", "consoleyamlsamples"}, verbs: readVerbs},
 	{groups: []string{"helm.openshift.io"}, resources: []string{"helmchartrepositories"}, verbs: readVerbs},
@@ -70,8 +69,18 @@ var harmlessAnywhere = []permission{
 	{groups: []string{"authentication.k8s.io"}, resources: []string{"userextras/scopes.authorization.openshift.io"}, verbs: []string{"impersonate"}},
 }
 
+// openshiftShared is what OpenShift lets every user read in its openshift
+// namespace, the rules of the shared-resource-viewer role:
+// https://github.com/openshift/openshift-apiserver/blob/8a56e479fe282b6eacf3655cf61aa1c31ba2a756/test/testdata/bootstrappolicy/bootstrap_namespace_roles.yaml
+var openshiftShared = []permission{
+	{groups: []string{"template.openshift.io", ""}, resources: []string{"templates"}, verbs: readVerbs},
+	{groups: []string{"image.openshift.io", ""}, resources: []string{"imagestreamimages", "imagestreams", "imagestreamtags", "imagetags"}, verbs: readVerbs},
+	{groups: []string{"image.openshift.io", ""}, resources: []string{"imagestreams/layers"}, verbs: []string{"get"}},
+	{groups: []string{""}, resources: []string{"configmaps"}, verbs: []string{"get"}},
+}
+
 // harmlessURLs are the non resource URLs that tell about the API server itself.
-var harmlessURLs = []string{"/", "/api", "/apis", "/oapi", "/osapi", "/healthz", "/livez", "/readyz", "/version", "/openapi", "/openid", "/.well-known", "/swaggerapi", "/swagger.json", "/swagger-2.0.0.pb-v1"}
+var harmlessURLs = []string{"/api", "/apis", "/oapi", "/osapi", "/healthz", "/livez", "/readyz", "/version", "/openapi", "/openid", "/.well-known", "/swaggerapi", "/swagger.json", "/swagger-2.0.0.pb-v1"}
 
 // publicConfigMaps are the ConfigMaps that a platform namespace publishes to
 // everyone: kubeadm's cluster-info and the OpenShift console's console-public.
@@ -127,6 +136,7 @@ var capsuleGuarded = []permission{
 type labelReach struct {
 	namespace string // of the RoleBinding, "" for a ClusterRoleBinding
 	atHome    bool   // the subject's own namespace, or may be
+	shared    bool   // the openshift namespace of an OpenShift cluster
 	capsule   bool
 }
 
@@ -142,7 +152,7 @@ func (w labelReach) allows(group, resource, verb string, names []string) bool {
 	switch {
 	case w.atHome && (slices.Contains(readVerbs, verb) || allowed(harmlessAtHome)):
 		return true
-	case allowed(harmlessAnywhere) || w.capsule && allowed(capsuleGuarded):
+	case allowed(harmlessAnywhere) || w.capsule && allowed(capsuleGuarded) || w.shared && allowed(openshiftShared):
 		return true
 	case group == "security.openshift.io" && resource == "securitycontextconstraints" && verb == "use":
 		return len(names) > 0 && !slices.ContainsFunc(names, func(n string) bool { return !safeSCCs[n] })
@@ -150,6 +160,16 @@ func (w labelReach) allows(group, resource, verb string, names []string) bool {
 		return len(names) == 1 && names[0] == publicConfigMaps[w.namespace]
 	}
 	return false
+}
+
+// harmlessURL reports a URL, or a pattern of URLs, under one of harmlessURLs.
+// A bare "*" covers every URL, so what is left after trimming it matches none.
+func harmlessURL(url string) bool {
+	if url == "/" {
+		return true
+	}
+	top, _, _ := strings.Cut(strings.TrimPrefix(url, "/"), "/")
+	return slices.Contains(harmlessURLs, "/"+strings.TrimSuffix(top, "*"))
 }
 
 // beyond says the first thing the binding's role allows that is not known to
@@ -171,8 +191,7 @@ func (w labelReach) beyond(b model.Resource, ix *resIndex) string {
 		for _, rule := range model.Slice(r, "rules") {
 			verbs, names := model.Strings(rule, "verbs"), model.Strings(rule, "resourceNames")
 			for _, url := range model.Strings(rule, "nonResourceURLs") {
-				top, _, _ := strings.Cut(strings.TrimPrefix(url, "/"), "/")
-				if !slices.Contains(harmlessURLs, "/"+strings.TrimSuffix(top, "*")) || slices.ContainsFunc(verbs, func(v string) bool { return v != "get" }) {
+				if !harmlessURL(url) || slices.ContainsFunc(verbs, func(v string) bool { return v != "get" }) {
 					return "use " + plain(url) + " on the API server"
 				}
 			}
@@ -291,11 +310,15 @@ func (s *scope) namespaceWriters(resources []model.Resource, o Options) (string,
 	admins := administrators(ix)
 	cluster := map[string]string{} // subject -> what it may do, and by which binding
 	local := map[string]string{}
+	// --platform-namespaces can only help with a service account, or the
+	// group of a namespace's accounts.
+	accounts, others := false, false
 	for _, b := range slices.Concat(ix.byKind["ClusterRoleBinding"], ix.byKind["RoleBinding"]) {
 		ns := b.Namespace()
 		platform := ns != "" && (s.system(ns) || s.declared[ns])
 		for _, sub := range s.tenantSideSubjects(b, admins) {
 			w := labelReach{namespace: ns, capsule: o.TenantLabel == capsuleLabel}
+			w.shared = platform && ns == "openshift"
 			w.atHome = ns != "" && !platform && (sub.home == ns || sub.person)
 			if ns != "" && !platform && !s.workload(ns) && sub.home == ns {
 				continue // its own namespace, and not one that holds a tenant
@@ -311,10 +334,17 @@ func (s *scope) namespaceWriters(resources []model.Resource, o Options) (string,
 			switch {
 			case ns != "" && !platform && s.workload(ns):
 				if local[ns] == "" {
-					local[ns] = text + ", which may lead to writing the label"
+					local[ns] = text + ", which may lead to writing the label; use --tenant-map if this namespace belongs to a tenant with others"
 				}
-			case cluster[sub.who] == "":
-				cluster[sub.who] = text
+			default:
+				if sub.home == "" || sub.home == "*" {
+					others = true
+				} else {
+					accounts = true
+				}
+				if cluster[sub.who] == "" {
+					cluster[sub.who] = text
+				}
 			}
 		}
 	}
@@ -328,8 +358,14 @@ func (s *scope) namespaceWriters(resources []model.Resource, o Options) (string,
 	if more := len(all) - maxWriters; more > 0 {
 		all = append(all[:maxWriters], fmt.Sprintf("and %d more", more))
 	}
-	return "a tenant may be able to write the label: " + strings.Join(all, "; ") +
-		". Declare what belongs to the platform with --platform-namespaces, or group the namespaces with --tenant-map", nil
+	advice := "Declare what belongs to the platform with --platform-namespaces, or group the namespaces with --tenant-map"
+	switch {
+	case others && accounts:
+		advice = "Group the namespaces with --tenant-map: --platform-namespaces covers service accounts, not the users and groups named here"
+	case others:
+		advice = "Group the namespaces with --tenant-map"
+	}
+	return "a tenant may be able to write the label: " + strings.Join(all, "; ") + ". " + advice, nil
 }
 
 func presentIn(m map[string]string) map[string]bool {

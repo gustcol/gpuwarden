@@ -719,3 +719,131 @@ func TestCapsuleGuardCoverage(t *testing.T) {
 		}
 	}
 }
+
+// urlGrant binds everyone's account in blue to a non resource URL.
+func urlGrant(url, verb string) string {
+	return "---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata: {name: url}\nrules: [{nonResourceURLs: ['" + url + "'], verbs: [" + verb + "]}]\n" + bindTo("ClusterRoleBinding", "", "ClusterRole", "url", blueSA)
+}
+
+func bindTo(kind, ns, roleKind, role, subject string) string {
+	if ns != "" {
+		ns = ", namespace: " + ns
+	}
+	return fmt.Sprintf("---\napiVersion: rbac.authorization.k8s.io/v1\nkind: %s\nmetadata: {name: bound%s}\nroleRef: {apiGroup: rbac.authorization.k8s.io, kind: %s, name: '%s'}\nsubjects: [%s]\n", kind, ns, roleKind, role, subject)
+}
+
+func limitedTo(manifest, name string) string {
+	return strings.Replace(manifest, "verbs: [", "resourceNames: ["+name+"], verbs: [", 1)
+}
+
+func TestTenantLabelGuards(t *testing.T) {
+	const scc = "security.openshift.io"
+	crb := func(group, resources, verbs, subject string) string {
+		return grant("ClusterRoleBinding", "", group, resources, verbs, subject)
+	}
+	everyone := "{kind: Group, name: 'system:authenticated'}"
+	allOf := func(subject string) string { return crb("*", "'*'", "'*'", subject) }
+	opsPods := strings.ReplaceAll(crb("", "pods", "patch", "{kind: Group, name: ops}"), "name: zz", "name: ops-pods")
+	configMap := grant("RoleBinding", "kube-public", "", "configmaps", "get", "{kind: User, name: 'system:anonymous'}")
+	for name, c := range map[string]struct {
+		extra   string
+		refused bool
+	}{
+		"url star":                    {urlGrant("*", "get"), true},
+		"url slash star":              {urlGrant("/*", "get"), true},
+		"url post":                    {urlGrant("/healthz", "post"), true},
+		"url logs":                    {urlGrant("/logs", "get"), true},
+		"url root":                    {urlGrant("/", "get"), false},
+		"url health":                  {urlGrant("/healthz/*", "get"), false},
+		"unreadable role":             {bindTo("ClusterRoleBinding", "", "ClusterRole", "gone", userLee), true},
+		"scc rule privileged":         {limitedTo(crb(scc, "securitycontextconstraints", "use", everyone), "privileged"), true},
+		"scc rule unnamed":            {crb(scc, "securitycontextconstraints", "use", everyone), true},
+		"scc rule restricted":         {limitedTo(crb(scc, "securitycontextconstraints", "use", everyone), "restricted-v2"), false},
+		"scc role privileged":         {bindTo("ClusterRoleBinding", "", "ClusterRole", "system:openshift:scc:privileged", everyone), true},
+		"scc role restricted":         {bindTo("ClusterRoleBinding", "", "ClusterRole", "system:openshift:scc:restricted-v2", everyone), false},
+		"another public configmap":    {limitedTo(configMap, "other"), true},
+		"every public configmap":      {configMap, true},
+		"account with cluster-admin":  {bindTo("ClusterRoleBinding", "", "ClusterRole", "cluster-admin", blueSA), true},
+		"group with everything":       {allOf("{kind: Group, name: ops}") + opsPods, false},
+		"group with named everything": {limitedTo(allOf("{kind: Group, name: ops}"), "x") + opsPods, true},
+		"declared platform namespace": {grant("RoleBinding", "platform-x", "", "pods", "patch", blueSA), true},
+		"templates":                   {crb("template.openshift.io", "templates", "get", everyone), true},
+		"image layers":                {crb("image.openshift.io", "imagestreams/layers", "get", everyone), true},
+	} {
+		o := byLabel()
+		o.PlatformNamespaces = []string{"platform-x"}
+		g := groupingOf(t, labelCluster()+adminRole+c.extra, o)
+		if refused := g.JoinedNamespaces == 0; refused != c.refused {
+			t.Errorf("%s: %+v", name, g)
+		}
+	}
+	// A namespace that holds no tenant: its own accounts may do there what
+	// they like, another namespace's may not.
+	o := byLabel()
+	o.TenantNamespaces = []string{"red-*", "blue"}
+	own := grant("RoleBinding", "shared", "", "pods", "patch", "{kind: ServiceAccount, name: ci, namespace: shared}")
+	if g := groupingOf(t, labelCluster()+own, o); g.JoinedNamespaces != 2 {
+		t.Errorf("own account: %+v", g)
+	}
+	if g := groupingOf(t, labelCluster()+grant("RoleBinding", "shared", "", "pods", "patch", blueSA), o); g.JoinedNamespaces != 0 {
+		t.Errorf("another account: %+v", g)
+	}
+}
+
+const adminRole = `---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: {name: cluster-admin}
+rules: [{apiGroups: ['*'], resources: ['*'], verbs: ['*']}]
+`
+
+// OpenShift lets every user read what the openshift namespace shares.
+func TestTenantLabelOpenShiftShared(t *testing.T) {
+	shared := `---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: shared-resource-viewer, namespace: openshift}
+rules:
+- {apiGroups: ['', template.openshift.io], resources: [templates], verbs: [get, list, watch]}
+- {apiGroups: ['', image.openshift.io], resources: [imagestreamimages, imagestreams, imagestreamtags, imagetags], verbs: [get, list, watch]}
+- {apiGroups: ['', image.openshift.io], resources: [imagestreams/layers], verbs: [get]}
+- {apiGroups: [''], resources: [configmaps], verbs: [get]}
+` + bindTo("RoleBinding", "openshift", "Role", "shared-resource-viewer", "{kind: Group, name: 'system:authenticated'}")
+	o := byLabel()
+	o.Platform = "openshift"
+	if g := groupingOf(t, labelCluster()+shared, o); g.JoinedNamespaces != 2 {
+		t.Errorf("shared: %+v", g)
+	}
+	other := strings.ReplaceAll(shared, "namespace: openshift", "namespace: openshift-config")
+	if g := groupingOf(t, labelCluster()+other, o); g.JoinedNamespaces != 0 {
+		t.Errorf("elsewhere: %+v", g)
+	}
+}
+
+// The advice has to be one that can work.
+func TestTenantLabelAdvice(t *testing.T) {
+	reason := func(extra string) string {
+		return groupingOf(t, labelCluster()+extra, byLabel()).LabelNotUsed
+	}
+	account := reason(grant("ClusterRoleBinding", "", "", "pods", "patch", blueSA))
+	if !strings.Contains(account, "--platform-namespaces") || !strings.Contains(account, "--tenant-map") {
+		t.Errorf("account: %s", account)
+	}
+	group := reason(grant("RoleBinding", "kube-system", "", "pods", "patch", "{kind: Group, name: 'system:authenticated'}"))
+	if strings.Contains(group, "--platform-namespaces") || !strings.Contains(group, "--tenant-map") {
+		t.Errorf("group: %s", group)
+	}
+	base := nodeCluster("", "red-1", "blue") + labelled("red-1", "red") + labelled("blue", "red") + adminRBAC
+	g := groupingOf(t, base+grant("RoleBinding", "blue", "", "widgets", "create", userLee), byLabel())
+	if len(g.Apart) != 1 || !strings.Contains(g.Apart[0].Reason, "--tenant-map") {
+		t.Errorf("apart: %+v", g.Apart)
+	}
+}
+
+// cert-manager adds these to the admin and edit roles.
+func TestTenantLabelCertificates(t *testing.T) {
+	m := labelCluster() + grant("RoleBinding", "red-1", "cert-manager.io", "certificates, certificates/status, issuers", "create, update", userLee)
+	if g := groupingOf(t, m, byLabel()); g.JoinedNamespaces != 2 {
+		t.Errorf("%+v", g)
+	}
+}

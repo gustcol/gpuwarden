@@ -145,7 +145,7 @@ func (s *scope) groupTenants(resources []model.Resource, o Options) (map[string]
 		case len(values) == 0 || g.LabelNotUsed != "":
 			continue
 		case o.TenantLabel == capsuleLabel && !ownedByCapsuleTenant(objects[ns], values[0]):
-			apart("the label says %.80q, and the namespace has no matching ownerReference to that Capsule Tenant", values[0])
+			apart("the label says %.80q, and the namespace has no matching ownerReference to that Capsule Tenant; use --tenant-map if it is that tenant's", values[0])
 			continue
 		case writers[ns] != "":
 			apart("%s", writers[ns])

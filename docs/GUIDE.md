@@ -433,7 +433,8 @@ wildcard or a role it can't read.
   broad group, or a user or group the scan can't place.
 - Harmless anywhere: reading a few objects that hold no credentials (such as
   namespaces, nodes and storage classes), and what clusters give every user by
-  default, such as self subject reviews and OpenShift project requests.
+  default, such as self subject reviews and OpenShift project requests. On
+  OpenShift, so is what every user may read in the `openshift` namespace.
 - A grant cluster wide or in a platform namespace such as `kube-system` that
   goes further refuses the label.
 - A RoleBinding in a tenant namespace only reaches that namespace, so it keeps
@@ -448,14 +449,41 @@ wildcard or a role it can't read.
 The reason in the report names the subjects, up to ten, and what each may do.
 There are two ways out. Declare what belongs to the platform with
 `--platform-namespaces`; operators such as cert-manager, the GPU operator or
-the Prometheus operator need this. Or group the namespaces with `--tenant-map`,
-which does not depend on RBAC.
+the Prometheus operator need this. It only helps with service accounts. A grant
+to every user needs the other way out: group the namespaces with
+`--tenant-map`, which does not depend on RBAC.
+
+What to expect with a key of your own and `admin` or `edit` bound in the tenant
+namespaces, once the operator's namespace is declared. This comes from the
+published manifests of each project, not from running clusters. Versions and
+install options change their roles.
+
+| Installed | Plain label |
+| --- | --- |
+| Kubernetes defaults, cert-manager, GPU Operator, Prometheus Operator, Kueue, Argo CD | groups |
+| OpenShift's bootstrap roles and default project bindings | groups |
+| Argo Workflows, External Secrets, Knative, OLM, kube-prometheus-stack with role aggregation on | every namespace is kept apart |
+| Tekton | refused |
+
+The "kept apart" rows add their custom resources to `admin` and `edit`. A real
+OpenShift cluster usually runs OLM, so expect that row there. Tekton lets every
+user read ConfigMaps in its own namespace. For all of these, use
+`--tenant-map`, or Capsule's key if Capsule manages the tenants; with Capsule
+only the Tekton kind of grant still refuses it.
 
 Two kinds of names are trusted. Any user or group bound to `cluster-admin`, or
 to every verb on every resource, is an administrator everywhere, even if it is
 a group that tenants can join. And a user or group whose name starts with
 `system:` is taken to be part of Kubernetes, so your identity provider must not
 hand out such names.
+
+Two limits come with trusting what the default roles allow. Where Pod Security
+does not stop privileged pods, `edit` in one namespace is enough to take over a
+node and read the tokens of platform pods on it, and the label with them. And a
+cert-manager `Certificate` can name a `ClusterIssuer`, which matters if the
+cluster accepts that CA for logins. Check both before you rely on a label.
+
+This feature has not run on a live cluster or against a real Capsule.
 
 The scan can't see everything that writes a label. Access outside RBAC (cloud
 IAM, an authorization webhook) is invisible to it, and so is who wrote the label
