@@ -21,6 +21,13 @@ import (
 // when it no longer matches go.mod.
 const noticesFile = "THIRD_PARTY_NOTICES"
 
+// copied lists test data taken from other projects. It is in the source tree,
+// not in the binary.
+var copied = []struct{ title, dir string }{
+	{"Test data from github.com/google/go-sev-guest (not in the binary), commit 5461d8a, verify/testdata\nin internal/attest/testdata/go-sev-guest", "internal/attest/testdata/go-sev-guest"},
+	{"Test data from github.com/NVIDIA/attestation-sdk (not in the binary), commit a67d055, unit-tests/testdata\nin internal/attest/testdata/nvidia-attestation-sdk", "internal/attest/testdata/nvidia-attestation-sdk"},
+}
+
 // noticeName matches the files of a module that must travel with its code.
 var noticeName = regexp.MustCompile(`(?i)^(licen[sc]e|copying|notice|patents)([._-].*)?$`)
 
@@ -81,6 +88,11 @@ func notices(moduleDir string) ([]byte, error) {
 			return nil, fmt.Errorf("go mod download %s: %w", r.Path, err)
 		}
 		if err := moduleSection(&buf, r.Path+" "+r.Version, downloaded.Dir); err != nil {
+			return nil, err
+		}
+	}
+	for _, c := range copied {
+		if err := moduleSection(&buf, c.title, filepath.Join(moduleDir, c.dir)); err != nil {
 			return nil, err
 		}
 	}

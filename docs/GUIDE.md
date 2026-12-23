@@ -43,6 +43,10 @@ rule details and known limits.
   (`--scontrol-jobs`) lets XLR-001 tell which job was given which GPU. That
   has not run against a live Slurm cluster either. See
   [docs/CORRELATE.md](CORRELATE.md).
+- `gpuwarden attest` checks an AMD SEV-SNP report and an NVIDIA attestation
+  token offline against your own nonce, see
+  [Attestation evidence](#attestation-evidence). It has not been tried on real
+  hardware of our own.
 - `gpuwarden flows --from netobserv` converts flow logs of the Network
   Observability operator (Kafka or Loki JSON) for `correlate --flows`. Offline
   and read only. It has not run on a live NetObserv export. Sampled data is
@@ -722,7 +726,7 @@ and the JSON report has it in `evidence`.
 | --- | --- | --- |
 | configured | a setting somebody wrote, which may not be what runs | yes |
 | reported by the node (`node-reported`) | a component on the node wrote it, so a compromised node can write anything | yes |
-| proven by attestation | signed evidence from the hardware was checked | no, not done at all |
+| proven by attestation | signed evidence from the hardware was checked | not by these rules. See [Attestation evidence](#attestation-evidence) |
 
 A passing rule means the settings it reads do not contradict the claim. It does
 not mean the workload is confidential.
@@ -841,6 +845,208 @@ Secret or a key.
 - Whether an agent policy, an init data document or a key release policy is any
   good. Only its presence is looked at.
 - With `--namespace`, a key broker or API server outside that namespace.
+
+## Attestation evidence
+
+`gpuwarden attest` checks evidence that hardware signed: an AMD SEV-SNP report
+and an NVIDIA attestation token. It runs offline. It does not collect evidence
+and it calls neither AMD nor NVIDIA. This is the only part of GPUWarden that
+says "proven by attestation".
+
+It has been tested on made-up evidence, on one published SEV-SNP report and on
+the format of one published NVIDIA token. It has not been tried on real
+hardware of our own.
+
+### A complete example
+
+Run the first and last step on a machine you trust. Run the collection inside
+the guest you want to check.
+
+```sh
+# 1. On your machine: a fresh nonce. It prints the nonce in hex and never
+#    overwrites a file. Take request.bin and the hex to the guest.
+NONCE=$(gpuwarden attest nonce --out nonce.json --report-data request.bin)
+
+# 2. In the guest, with virtee snpguest: a report over your 64 bytes, then the
+#    certificates. The fetch commands ask AMD's key service, which learns the
+#    chip ID.
+snpguest report report.bin request.bin
+snpguest fetch ca pem certs -r report.bin
+snpguest fetch vcek pem certs report.bin
+
+# 3. In the guest, with NVIDIA's nvattest and the remote verifier, using the
+#    hex from step 1. NVIDIA's service learns which GPU it is.
+nvattest --format json attest --device gpu --verifier remote --nonce "$NONCE" > token.json
+
+# 4. Right after that, on your machine: NVIDIA's signing keys, over TLS. The
+#    certificates in this file are valid for about 12 hours.
+curl -sS -o jwks.json https://nras.attestation.nvidia.com/.well-known/jwks.json
+
+# 5. On your machine, within the hour.
+gpuwarden attest verify --nonce nonce.json \
+  --snp-report report.bin --certs certs \
+  --nras-token token.json --nvidia-keys jwks.json --nvidia-root nvidia-anchor.pem \
+  --policy policy.json --json result.json
+```
+
+The `snpguest` and `nvattest` commands follow their documentation and source.
+They have not been run by us.
+
+`--nras-token` also takes the plain NRAS response
+(`[["JWT","..."],{"GPU-0":"..."}]`). `--certs` takes files or folders, and may
+be repeated. `--json` writes a new file and never replaces one.
+
+### The NVIDIA trust anchor
+
+AMD's roots are built in. No NVIDIA root is: NVIDIA does not publish the root
+above the keys its attestation service signs with. So you name the CA
+certificate you trust with `--nvidia-root`. The result is only as good as that
+certificate.
+
+The saved key set holds the signing certificate and its intermediate. One way
+to get an anchor is to take the intermediate from a key set that you fetched
+yourself from NVIDIA over TLS, compare it from a second place or a second day,
+and keep it:
+
+```sh
+jq -r '.keys[0].x5c[1]' jwks.json | base64 -d |
+  openssl x509 -inform der -out nvidia-anchor.pem
+openssl x509 -in nvidia-anchor.pem -noout -subject -enddate -fingerprint -sha256
+```
+
+That is trust in the TLS connection on the day you took it. Never take the
+anchor from the party you are checking. NVIDIA replaces intermediates over
+time, so a kept anchor stops matching at some point.
+
+The signing certificate must be named `NVIDIA Attestation Service ...` by
+`NVIDIA Corporation`, so that a device certificate under the same anchor cannot
+sign tokens.
+
+### Policy
+
+A JSON file. Without one, no firmware floor, measurement, model or GPU count is
+checked, and the output says so for each. An unknown or repeated field, `null`,
+an empty text or an empty list is an error.
+
+```json
+{
+  "version": 1,
+  "maxAge": "30m",
+  "snp": {
+    "product": "Genoa",
+    "minTcb": {"bootloader": 10, "tee": 0, "snp": 23, "microcode": 84},
+    "minFirmware": "1.55.29",
+    "requirePlatform": ["alias-check-complete"]
+  },
+  "nvidia": {
+    "gpus": 8,
+    "hwModels": ["GH100 A01 GSP BROM"],
+    "minDriverVersion": "550.90.07",
+    "minVbiosVersion": "96.00.9F.00.01"
+  }
+}
+```
+
+The numbers only show the form. Take your floors from the vendor's security
+bulletins.
+
+| `snp` field | Meaning |
+| --- | --- |
+| `product` | `Milan`, `Genoa` or `Turin` |
+| `minTcb` | lowest `bootloader`, `tee`, `snp`, `microcode` and, on Turin only, `fmc`. The reported, current, committed and launch TCB must all reach it |
+| `minFirmware` | lowest SEV firmware, `major.minor.build` in decimal, current and committed |
+| `measurements`, `hostData`, `idKeyDigests`, `authorKeyDigests` | accepted values in hex |
+| `vmpl` | the VMPL the report must be asked for at. `snpguest` uses 1 unless told otherwise |
+| `allowSmt` | `false` refuses a guest that allows SMT |
+| `requireSingleSocket` | the guest may run on one socket only |
+| `allowMigrationAgent`, `allowVlek` | accept what is refused by default |
+| `cspIds` | with `allowVlek`: accepted cloud providers |
+| `requirePlatform` | `tsme`, `ecc`, `rapl-disabled`, `ciphertext-hiding`, `alias-check-complete` |
+
+`maxAge` (or `--max-age`, which wins) is the oldest nonce accepted, one hour by
+default. A report carries no time of its own, so this is its only age. A nonce
+file is not marked as used: make a new one for every check.
+
+A debug guest and a GPU with debugging enabled or `secboot` false always fail.
+No policy field changes that.
+
+The `nvidia` floors apply to every GPU. VBIOS version lines differ between
+models, so set `hwModels` when you set `minVbiosVersion`.
+
+### Results and exit codes
+
+| Code | Meaning |
+| --- | --- |
+| 0 | everything asked for was verified |
+| 1 | the evidence fails a check |
+| 2 | usage error, or the policy or the output file cannot be used |
+| 3 | something needed is missing, unreadable or not judged |
+
+Each item is `verified`, `failed`, `not judged` or `not checked` (nobody asked)
+and has a reason code. When the signature, the chain, the nonce or the age does
+not pass, nothing else in that evidence counts as verified.
+
+A policy with an `snp` or `nvidia` section needs that evidence.
+
+| Item | What it checks | Reason codes |
+| --- | --- | --- |
+| `report` | size, version 2 to 5 or 7, reserved fields zero | `bad-size`, `unknown-version`, `reserved-not-zero`, `unreadable` |
+| `signature` (SNP) | ECDSA P-384 with the VCEK or VLEK | `bad-signature`, `report-not-signed`, `unsupported-signing-key`, `unknown-signature-algorithm`, `no-certificate`, `several-certificates`, `certificate-unreadable` |
+| `chain` (SNP) | to the built-in AMD root, certificates in date | `not-signed-by-amd`, `certificate-expired`, `pinned-roots-unreadable` |
+| `chip` | the VCEK's chip ID, product and family | `chip-mismatch`, `chip-id-masked`, `product-mismatch`, `bad-certificate-fields`, `wrong-provider`, `no-chain` |
+| `tcb` | the certificate's TCB is the reported TCB | `tcb-mismatch`, `unknown-tcb-format` |
+| `nonce` (SNP) | report data is the nonce and 32 zero bytes | `nonce-mismatch`, `nonce-unreadable` |
+| `age` | time since the nonce | `too-old`, `nonce-from-the-future`, `nonce-unreadable` |
+| `requester` | the guest asked, not the host | `requested-by-host`, `unknown-vmpl`, `wrong-vmpl` |
+| `debug` (SNP) | the debug policy bit is clear | `debug-allowed` |
+| `guest-policy` | migration agent, SMT, sockets | `migration-agent-allowed`, `smt-allowed`, `not-single-socket`, `unknown-policy-bits` |
+| `signing-key` | VLEK only with `allowVlek` | `vlek-not-allowed` |
+| `product`, `platform`, `tcb-floor`, `firmware-floor`, `measurement`, `host-data`, `id-key`, `author-key` | the policy | `wrong-product`, `platform-feature-missing`, `unknown-platform-info`, `old-tcb`, `floor-for-another-product`, `old-firmware`, `<item>-mismatch`, `no-policy` |
+| `token` | an NRAS bundle or nvattest output, strict JSON | `unreadable` |
+| `signature` (token) | ES384 on every token, whatever the header asks | `alg-not-es384`, `bad-signature`, `unknown-header`, `unknown-key-id`, `no-keys` |
+| `chain` (token) | to your anchor, in date, an attestation service certificate | `chain-not-to-anchor`, `certificate-expired`, `not-an-attestation-service-certificate`, `no-trust-anchor`, `no-signature` |
+| `issuer` | `https://nras.attestation.nvidia.com` | `wrong-issuer` |
+| `validity` | `iat`, `nbf`, `exp`, not issued before the nonce | `token-expired`, `token-not-yet-valid`, `token-older-than-nonce`, `missing-or-unknown-claim` |
+| `nonce` (token) | `eat_nonce` in every token | `nonce-mismatch`, `missing-or-unknown-claim` |
+| `version` | claims version 3.0 or 4.0 | `unknown-claims-version` |
+| `binding` | the overall token holds the SHA-256 of each device token | `digest-mismatch`, `token-not-in-overall`, `device-token-missing`, `unknown-digest-format` |
+| `overall-result` | `x-nvidia-overall-att-result` is true | `attestation-failed`, `missing-or-unknown-claim` |
+| `nvattest-result` | a non-zero `result_code` around the tokens | `nvattest-failed` |
+| `<gpu> debug`, `secboot`, `measurements` | `dbgstat`, `secboot`, `measres` | `bad-claim`, `claim-false`, `missing-or-unknown-claim` |
+| `<gpu> evidence`, `reference-values` | the service's parse, signature, nonce, certificate and RIM claims | `claim-false`, `missing-or-unknown-claim` |
+| `<gpu> certificates` | certificate and OCSP status of the three chains | `bad-claim`, `certificate-revoked`, `claim-false`, `missing-or-unknown-claim` |
+| `<gpu> ocsp-freshness` | listed when the token omits the two freshness fields | `not-in-token` |
+| `<gpu> warnings` | no warning, error or mismatch claim | `problem-reported` |
+| `<gpu> hwmodel`, `driver-floor`, `vbios-floor`, `gpu-count` | the policy | `wrong-hwmodel`, `old-driver`, `old-vbios`, `unreadable-version`, `wrong-gpu-count`, `no-policy` |
+| `<gpu> device` | a token that is not for a GPU | `not-a-gpu-token` |
+| `evidence` | the policy asks for evidence that was not given | `missing` |
+
+A claim or signature that could not be counted shows
+`rests-on-unverified-evidence`.
+
+### What a verified result does not show
+
+- That your workload runs inside the guest the report describes.
+- That the GPU in the token belongs to that guest. Nothing in either piece of
+  evidence ties them together.
+- That the evidence was not relayed from another genuine machine.
+- Protection against known physical attacks on this hardware.
+- That no certificate was revoked. No revocation list is read. For the GPU you
+  have NVIDIA's service's word at the time it issued the token.
+- With a VLEK, which chip signed.
+
+The NVIDIA claims are statements by NVIDIA's service about the GPU report. Raw
+GPU reports, Intel TDX quotes, NVSwitch tokens and the output of the nvattest
+local verifier (it is not signed) are not verified.
+
+### Where the formats come from
+
+AMD publication 56860 (SEV-SNP firmware ABI, revision 1.60) and 57230 (VCEK
+certificate and key service, 1.05). NVIDIA's claims guide and the source of
+NVIDIA/attestation-sdk. The built-in AMD certificates come from
+`kdsintf.amd.com/{vcek,vlek}/v1/<product>/cert_chain`; their SHA-256
+fingerprints are in `internal/attest/roots_test.go` and match the copies in
+google/go-sev-guest and confidential-containers/trustee.
 
 ## Slurm
 
