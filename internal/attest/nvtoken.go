@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"maps"
 	"math/big"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -301,7 +302,7 @@ func verifyToken(run runContext, data []byte, s signing, policy *NVIDIAPolicy) S
 		sig, ch := checkSignature(run, t, s)
 		signature, chain = worst(signature, sig), worst(chain, ch)
 		if iss, _ := t.claims["iss"].(string); iss != nrasIssuer {
-			issuer = worst(issuer, failed("wrong-issuer", "a token was issued by %s, not %s", value(iss), nrasIssuer))
+			issuer = worst(issuer, failed("wrong-issuer", "a token names %s as its issuer, not %s", value(iss), nrasIssuer))
 		}
 		validity = worst(validity, checkTimes(run, t.claims))
 		nonce = worst(nonce, checkNonce(run, t.claims))
@@ -316,7 +317,7 @@ func verifyToken(run runContext, data []byte, s signing, policy *NVIDIAPolicy) S
 		// The chain is what the level of the others rests on.
 		c.Items[len(c.Items)-1].Level = ""
 	}
-	c.report("issuer", issuer, "issued by %s", nrasIssuer)
+	c.report("issuer", issuer, "every token names %s as its issuer", nrasIssuer)
 	c.report("validity", validity, "every token is within its validity times")
 	c.report("nonce", nonce, "eat_nonce is our nonce in every token")
 	c.age(run)
@@ -551,8 +552,13 @@ func isGPU(claims map[string]any) bool {
 	return ok
 }
 
-// gpuCount counts the GPUs, which each token names with its ueid: one GPU sent
-// eight times is not eight.
+// A ueid as NVIDIA's SDK writes it.
+var ueidForm = regexp.MustCompile(`^[1-9][0-9]*$`)
+
+// gpuCount counts GPU tokens and wants a different ueid in each, so one token's
+// GPU sent eight times is not eight. The SDK takes the ueid from a certificate
+// of one firmware layer of the GPU, so two different ones do not fully prove two
+// GPUs.
 func gpuCount(c *checks, b bundle, known bool, want *int) {
 	var identity *finding
 	seen := map[string]bool{}
@@ -564,16 +570,16 @@ func gpuCount(c *checks, b bundle, known bool, want *int) {
 		}
 		gpus++
 		switch ueid, _ := claims["ueid"].(string); {
-		case ueid == "":
-			identity = worst(identity, unjudged("missing-or-unknown-claim", "a GPU token has no ueid"))
+		case !ueidForm.MatchString(ueid):
+			identity = worst(identity, unjudged("missing-or-unknown-claim", "a GPU token has no ueid written as a decimal number"))
 		case seen[ueid]:
-			identity = worst(identity, failed("repeated-gpu", "two device tokens have the same ueid: they are one GPU"))
+			identity = worst(identity, failed("repeated-gpu", "two device tokens have the same ueid"))
 		default:
 			seen[ueid] = true
 		}
 	}
 	if known && gpus > 0 {
-		c.report("gpu-identity", identity, "every GPU token names another GPU (ueid)")
+		c.report("gpu-identity", identity, "every GPU token has a different ueid")
 	}
 	switch {
 	case want == nil:
@@ -581,11 +587,11 @@ func gpuCount(c *checks, b bundle, known bool, want *int) {
 	case !known:
 		c.unjudged("gpu-count", "unknown-claims-version", "the claims of this version are not judged")
 	case identity != nil:
-		c.unjudged("gpu-count", identity.reason, "the tokens do not show how many GPUs there are")
+		c.unjudged("gpu-count", identity.reason, "the tokens cannot be counted as different GPUs")
 	case *want != gpus:
 		c.fail("gpu-count", "wrong-gpu-count", "%d GPU token(s), the policy wants %d", gpus, *want)
 	default:
-		c.proven("gpu-count", "%d GPU token(s), as the policy wants", gpus)
+		c.proven("gpu-count", "%d GPU token(s) with a different ueid each, as the policy wants", gpus)
 	}
 }
 
@@ -628,13 +634,13 @@ func checkDevice(c *checks, name string, claims map[string]any, policy *NVIDIAPo
 	for _, claim := range evidenceClaims {
 		f = worst(f, mustBeTrue(claims, claim))
 	}
-	c.report(id("evidence"), f, "NVIDIA's service parsed the GPU report and checked its signature, nonce and certificate")
+	c.report(id("evidence"), f, "the token says the GPU report was parsed and its signature, nonce and certificate checked")
 
 	f = nil
 	for _, claim := range referenceClaims {
 		f = worst(f, mustBeTrue(claims, claim))
 	}
-	c.report(id("reference-values"), f, "NVIDIA's reference values for the driver and VBIOS were found and verified")
+	c.report(id("reference-values"), f, "the token says NVIDIA's reference values for the driver and VBIOS were found and verified")
 
 	f = nil
 	freshness := true
@@ -659,7 +665,7 @@ func checkDevice(c *checks, name string, claims map[string]any, policy *NVIDIAPo
 			f = worst(f, mustBeTrue(chain, sub))
 		}
 	}
-	c.report(id("certificates"), f, "NVIDIA's service reports all three certificate chains valid and their status good")
+	c.report(id("certificates"), f, "the token says all three certificate chains are valid and their status good")
 	if !freshness {
 		c.skip(id("ocsp-freshness"), "not-in-token", "the token does not say whether the certificate status answers were fresh and signed")
 	}

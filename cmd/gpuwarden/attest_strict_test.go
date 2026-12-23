@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -159,5 +160,59 @@ func TestAttestArguments(t *testing.T) {
 		}
 		r.exit(2, append(r.good, "--policy", bad)...)
 		r.exit(3, "verify", "--nonce", nonce, "--snp-report", bad)
+	}
+}
+
+// A reader that is gone ends the run with 2, not with a signal that leaves a
+// "verified" result file behind.
+func TestAttestClosedPipe(t *testing.T) {
+	if args := os.Getenv("GPUWARDEN_ATTEST_ARGS"); args != "" {
+		os.Exit(run(strings.Split(args, "\n")))
+	}
+	r := newAttestRun(t)
+	jsonPath := filepath.Join(r.dir, "result.json")
+	for _, args := range [][]string{append(r.good, "--json", jsonPath), {"nonce", "--out", filepath.Join(r.dir, "n2.json")}} {
+		read, write, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		read.Close()
+		cmd := exec.Command(os.Args[0], "-test.run=^TestAttestClosedPipe$")
+		cmd.Env = append(os.Environ(), "GPUWARDEN_ATTEST_ARGS="+strings.Join(append([]string{"attest"}, args...), "\n"))
+		var stderr strings.Builder
+		cmd.Stdout, cmd.Stderr = write, &stderr
+		err = cmd.Run()
+		write.Close()
+		if code := cmd.ProcessState.ExitCode(); code != 2 || !strings.Contains(stderr.String(), "error:") {
+			t.Errorf("%v: exit %d (%v) %q", args, code, err, stderr.String())
+		}
+	}
+	if _, err := os.Stat(jsonPath); !os.IsNotExist(err) {
+		t.Error("the result file was left")
+	}
+}
+
+type closeFails struct{}
+
+func (closeFails) Write(p []byte) (int, error) { return len(p), nil }
+func (closeFails) Close() error                { return errors.New("close failed") }
+
+func TestAttestCloseError(t *testing.T) {
+	r := newAttestRun(t)
+	old := createOutput
+	defer func() { createOutput = old }()
+	createOutput = func(string) (io.WriteCloser, error) { return closeFails{}, nil }
+	out, errOut := r.exit(2, append(r.good, "--json", filepath.Join(r.dir, "none.json"))...)
+	if strings.Contains(out, "verified") || !strings.Contains(errOut, "close failed") {
+		t.Errorf("%q %q", out, errOut)
+	}
+}
+
+func TestAttestHelpNamesTheAnchor(t *testing.T) {
+	r := newAttestRun(t)
+	for _, args := range [][]string{{"help"}, {"verify", "-h"}} {
+		if out, _ := r.exit(0, args...); !strings.Contains(out, "only as good as the --nvidia-root") {
+			t.Errorf("%v:\n%s", args, out)
+		}
 	}
 }

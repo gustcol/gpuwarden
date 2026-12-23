@@ -463,7 +463,7 @@ func DeviceClaims(now time.Time, nonce []byte) map[string]any {
 var ueids atomic.Int64
 
 // newUEID gives each set of claims its own GPU.
-func newUEID() string { return "test-ueid-" + strconv.FormatInt(ueids.Add(1), 10) }
+func newUEID() string { return strconv.FormatInt(478_000_000_000+ueids.Add(1), 10) }
 
 // Bundle signs the device tokens and an overall token that holds their
 // digests. edit may change the overall claims before they are signed.

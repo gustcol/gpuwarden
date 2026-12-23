@@ -403,3 +403,68 @@ func TestTokenIssuedInTheFuture(t *testing.T) {
 	c.devices["GPU-0"]["iat"] = c.now.Add(time.Hour).Unix()
 	expect(t, c.run(t, nil), 1, "validity", attest.Failed, "token-not-yet-valid")
 }
+
+// NVIDIA's SDK writes the ueid as a decimal number. Another spelling of the
+// same one must not count as another GPU.
+func TestTokenUEIDForm(t *testing.T) {
+	for _, ueid := range []string{" 478", "478 ", "0478", "0x1de", "478\u200b", "4 78", "-478", "+478", "0", "abc"} {
+		c := newNVCase(t)
+		c.devices["GPU-0"]["ueid"] = ueid
+		res := c.run(t, nil)
+		if it := item(t, res, "gpu-identity"); res.ExitCode != 3 || it.Status != attest.NotJudged || it.Reason != "missing-or-unknown-claim" {
+			t.Errorf("%q: exit %d %+v", ueid, res.ExitCode, it)
+		}
+	}
+	c := newNVCase(t)
+	c.devices["GPU-0"]["ueid"] = "478176379286082186618948445787393647364802107249"
+	expect(t, c.run(t, nil), 0, "gpu-identity", attest.Verified, "ok")
+}
+
+// The words claim no more than the token and the operator's anchor give.
+func TestTokenWording(t *testing.T) {
+	c := newNVCase(t)
+	c.in.Policy = policy(t, `{"version":1,"nvidia":{"gpus":1}}`)
+	res := c.run(t, nil)
+	for id, want := range map[string]string{
+		"gpu-identity": "every GPU token has a different ueid", "gpu-count": "different ueid",
+		"issuer": "as its issuer", "GPU-0 evidence": "the token says", "GPU-0 reference-values": "the token says",
+		"GPU-0 certificates": "the token says",
+	} {
+		if it := item(t, res, id); !strings.Contains(it.Detail, want) {
+			t.Errorf("%s: %s", id, it.Detail)
+		}
+	}
+	for _, it := range res.Evidence[0].Items {
+		if strings.Contains(it.Detail, "NVIDIA's service") || strings.Contains(it.Detail, "issued by") {
+			t.Errorf("%s: %s", it.ID, it.Detail)
+		}
+	}
+	c.devices["GPU-0"]["iss"] = "https://example.com"
+	if it := item(t, c.run(t, nil), "issuer"); !strings.Contains(it.Detail, "as its issuer") {
+		t.Errorf("%s", it.Detail)
+	}
+}
+
+func TestTokenEmptyVersion(t *testing.T) {
+	c := newNVCase(t)
+	res := c.run(t, func(o map[string]any) { o["x-nvidia-ver"] = "" })
+	expect(t, res, 3, "version", attest.NotJudged, "unknown-claims-version")
+	expect(t, res, 3, "devices", attest.NotJudged, "unknown-claims-version")
+}
+
+// A token may be up to five minutes older than the nonce, for a clock behind
+// ours.
+func TestTokenSkew(t *testing.T) {
+	for _, tc := range []struct {
+		before time.Duration
+		exit   int
+		reason string
+	}{{4 * time.Minute, 0, "ok"}, {6 * time.Minute, 1, "token-older-than-nonce"}, {50 * time.Minute, 1, "token-older-than-nonce"}} {
+		c := newNVCase(t)
+		c.devices["GPU-0"]["iat"] = c.nonce.Issued.Add(-tc.before).Unix()
+		res := c.run(t, nil)
+		if it := item(t, res, "validity"); res.ExitCode != tc.exit || it.Reason != tc.reason {
+			t.Errorf("%v: exit %d %+v", tc.before, res.ExitCode, it)
+		}
+	}
+}

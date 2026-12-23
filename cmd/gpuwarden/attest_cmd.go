@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gustcol/gpuwarden/internal/attest"
@@ -27,6 +29,11 @@ var createOutput = func(path string) (io.WriteCloser, error) {
 var attestRoots []attest.AMDRoot
 
 func attestCmd(args []string) int {
+	// Without this, a closed pipe on stdout kills the process, and a result
+	// file would stay behind. With it the write fails and ends with 2.
+	brokenPipe := make(chan os.Signal, 1)
+	signal.Notify(brokenPipe, syscall.SIGPIPE)
+	defer signal.Stop(brokenPipe)
 	if len(args) > 0 {
 		switch args[0] {
 		case "nonce":
@@ -62,7 +69,9 @@ func attestUsage(w io.Writer) error {
                  [--policy <policy.json>] [--max-age <duration>] [--json <file>]
 
 Checks attestation evidence offline against a nonce issued here. It makes no
-network connection and collects no evidence: see docs/GUIDE.md.
+network connection and collects no evidence: see docs/GUIDE.md. No NVIDIA root
+is built in: a token result is only as good as the --nvidia-root certificate
+you name.
 
 Exit codes of verify:
   0  everything asked for was verified

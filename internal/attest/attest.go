@@ -94,8 +94,10 @@ type Input struct {
 	NVIDIAKeys string // saved JWKS
 	NVIDIARoot string // the trust anchor the operator chose
 	Policy     Policy
-	MaxAge     time.Duration // when not 0, can only tighten the policy
-	Now        time.Time
+	// MaxAge, when not 0, replaces the default of one hour, longer or shorter.
+	// It can only tighten a maxAge the policy sets.
+	MaxAge time.Duration
+	Now    time.Time
 	// AMDRoots replaces the pinned AMD roots. Only tests set it.
 	AMDRoots []AMDRoot
 }

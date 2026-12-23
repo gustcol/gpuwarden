@@ -397,8 +397,10 @@ func TestSNPValuesNotInPolicy(t *testing.T) {
 	}
 }
 
-// Every field a policy can set ends as an item of the output, whatever the
-// evidence is like. A new field fails this test until it is listed here.
+// Every field of an snp or nvidia section ends as an item of the output. The
+// evidence below covers what stops a check part way: each kind must still
+// answer for each field. A new field fails this test until it is listed here.
+// Evidence that cannot be read at all is in TestPolicyWithUnreadableEvidence.
 func TestEveryPolicyFieldIsAnswered(t *testing.T) {
 	hex48, hex32 := strings.Repeat("ab", 48), strings.Repeat("ab", 32)
 	snp := map[string]struct{ json, id string }{
@@ -472,14 +474,129 @@ func TestEveryPolicyFieldIsAnswered(t *testing.T) {
 			t.Errorf("nvidia.%s is not covered", name)
 			continue
 		}
-		c := newNVCase(t)
-		c.in.Policy = policy(t, `{"version":1,"nvidia":{`+set.json+`}}`)
-		if res := c.run(t, nil); !has(res, set.id) {
-			t.Errorf("nvidia.%s: no item %s", name, set.id)
+		for kind, edit := range map[string]func(c *nvCase){
+			"good":        func(*nvCase) {},
+			"no anchor":   func(c *nvCase) { c.in.NVIDIARoot = c.in.NVIDIAKeys },
+			"old claims":  func(*nvCase) {},
+			"no claims":   func(c *nvCase) { c.devices["GPU-0"] = map[string]any{} },
+			"wrong nonce": func(c *nvCase) { c.devices["GPU-0"]["eat_nonce"] = "00" },
+		} {
+			c := newNVCase(t)
+			c.in.Policy = policy(t, `{"version":1,"nvidia":{`+set.json+`}}`)
+			if kind == "no anchor" {
+				c.in.NVIDIAKeys = write(t, "jwks.json", c.nv.JWKS(t))
+			}
+			edit(c)
+			res := c.run(t, func(o map[string]any) {
+				if kind == "old claims" {
+					o["x-nvidia-ver"] = "2.0"
+				}
+			})
+			// A GPU whose claims are not judged has no items of its own:
+			// the result says so for the whole device instead.
+			unjudged := (kind == "old claims" && has(res, "devices")) || (kind == "no claims" && has(res, "GPU-0 device"))
+			if !has(res, set.id) && !(unjudged && res.ExitCode != 0) {
+				t.Errorf("nvidia.%s with %s: no item %s, exit %d", name, kind, set.id, res.ExitCode)
+			}
 		}
 	}
 }
 
+// The fields outside the two sections. version is checked when the policy is
+// read.
+func TestTopLevelPolicyFields(t *testing.T) {
+	want := []string{"version", "maxAge", "snp", "nvidia"}
+	fields := reflect.TypeFor[attest.Policy]()
+	for i := range fields.NumField() {
+		if f := fields.Field(i); f.IsExported() {
+			if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); !slices.Contains(want, name) {
+				t.Errorf("%s is not covered", name)
+			}
+		}
+	}
+	if _, err := attest.LoadPolicy(write(t, "policy.json", []byte(`{"snp":{}}`))); err == nil {
+		t.Error("a policy without version was read")
+	}
+	c := newSNPCase(t, "Milan", false)
+	c.in.Policy = policy(t, `{"version":1,"maxAge":"30s"}`)
+	expect(t, c.run(t, nil), 1, "age", attest.Failed, "too-old")
+	for _, section := range []string{"snp", "nvidia"} {
+		nonce, _ := newNonce(t, time.Now())
+		res := attest.Verify(attest.Input{NonceFile: nonce, Now: time.Now(), Policy: policy(t, `{"version":1,"`+section+`":{}}`)})
+		expect(t, res, 3, "evidence", attest.NotJudged, "missing")
+	}
+}
+
+// Evidence that cannot be read ends the run as not passed, whatever the policy
+// asks.
+func TestPolicyWithUnreadableEvidence(t *testing.T) {
+	full := `{"version":1,"maxAge":"1h","snp":{"product":"Milan","minTcb":{"snp":1}},"nvidia":{"gpus":1}}`
+	nonce, _ := newNonce(t, time.Now())
+	bad := write(t, "bad", []byte("x"))
+	res := attest.Verify(attest.Input{NonceFile: nonce, Now: time.Now(), Policy: policy(t, full), SNPReport: bad, Token: bad})
+	expect(t, res, 3, "report", attest.NotJudged, "bad-size")
+	expect(t, res, 3, "token", attest.NotJudged, "unreadable")
+}
+
+func TestSNPSocketAndSMT(t *testing.T) {
+	// Bit 16 is SMT, 20 single socket, 21 CXL.
+	for _, tc := range []struct {
+		policy string
+		bits   uint64
+		exit   int
+		reason string
+	}{
+		{`"requireSingleSocket":true`, 1<<17 | 1<<20, 0, "ok"},
+		{`"requireSingleSocket":true`, 1<<17 | 1<<21, 1, "not-single-socket"},
+		{`"allowSmt":false`, 1 << 17, 0, "ok"},
+		{`"allowSmt":false`, 1<<17 | 1<<16, 1, "smt-allowed"},
+	} {
+		c := newSNPCase(t, "Milan", false)
+		c.in.Policy = policy(t, `{"version":1,"snp":{`+tc.policy+`}}`)
+		c.report.Policy = tc.bits
+		res := c.run(t, nil)
+		if it := item(t, res, "guest-policy"); res.ExitCode != tc.exit || it.Reason != tc.reason {
+			t.Errorf("%+v: exit %d %+v", tc, res.ExitCode, it)
+		}
+	}
+}
+
+func TestSNPAgeWithoutNonce(t *testing.T) {
+	c := newSNPCase(t, "Milan", false)
+	c.in.NonceFile += ".gone"
+	expect(t, c.run(t, nil), 3, "age", attest.NotJudged, "nonce-unreadable")
+}
+
+func TestSNPIdentifiersAndExtendedTCB(t *testing.T) {
+	c := newSNPCase(t, "Milan", false)
+	for _, id := range []string{"family-id", "image-id", "migration-agent-report-id", "extended-tcb"} {
+		if has(c.run(t, nil), id) {
+			t.Errorf("%s is listed although it is not set", id)
+		}
+	}
+	// What firmware writes when there is no migration agent.
+	res := c.signed(t, func(b []byte) { copy(b[0x160:0x180], bytes.Repeat([]byte{0xff}, 32)) })
+	if has(res, "migration-agent-report-id") {
+		t.Error("a report ID of all ones is listed")
+	}
+	for _, v := range []struct {
+		id      string
+		version uint32
+		at      int
+	}{
+		{"family-id", 3, 0x10}, {"family-id", 3, 0x1f}, {"image-id", 3, 0x20}, {"image-id", 3, 0x2f},
+		{"migration-agent-report-id", 3, 0x160}, {"migration-agent-report-id", 3, 0x17f},
+		{"extended-tcb", 7, 0x220}, {"extended-tcb", 7, 0x240}, {"extended-tcb", 7, 0x27f},
+	} {
+		c := newSNPCase(t, "Milan", false)
+		c.report.Version = v.version
+		res := c.signed(t, func(b []byte) { b[v.at] = 0xa5 })
+		expect(t, res, 0, v.id, attest.NotChecked, "no-policy")
+		if it := item(t, res, v.id); !strings.Contains(it.Detail, "a5") {
+			t.Errorf("%s: %s", v.id, it.Detail)
+		}
+	}
+}
 func TestSNPProviderWithoutVLEK(t *testing.T) {
 	c := newSNPCase(t, "Milan", false)
 	c.in.Policy = policy(t, `{"version":1,"snp":{"allowVlek":true,"cspIds":["my-cloud"]}}`)

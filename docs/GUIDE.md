@@ -848,8 +848,9 @@ Secret or a key.
 
 ## Attestation evidence
 
-`gpuwarden attest` checks evidence that hardware signed: an AMD SEV-SNP report
-and an NVIDIA attestation token. It runs offline. It does not collect evidence
+`gpuwarden attest` checks attestation evidence: an AMD SEV-SNP report, which
+the processor signs, and an NVIDIA attestation token, which NVIDIA's service
+signs about a GPU. It runs offline. It does not collect evidence
 and it calls neither AMD nor NVIDIA.
 
 Results carry one of two levels. An item from the SEV-SNP report says "proven
@@ -973,16 +974,25 @@ bulletins.
 | `requirePlatform` | `tsme`, `ecc`, `rapl-disabled`, `ciphertext-hiding`, `alias-check-complete` |
 
 `maxAge` is the oldest nonce accepted, one hour by default. `--max-age` can
-make the policy's `maxAge` shorter and never longer. A report carries no time
+make the policy's `maxAge` shorter and never longer. When the policy sets none,
+`--max-age` replaces the hour and may be longer. A report carries no time
 of its own, so this is its only age. A nonce file is not marked as used: make a
 new one for every check.
 
 Some things set in a report cannot be named in the policy, or were not. Host
-data, the ID and author key digests, the guest SVN and the mitigation vectors
-are then listed as `not checked` with their value.
+data, the ID and author key digests, the family ID, the image ID, the migration
+agent's report ID, the guest SVN, the mitigation vectors and the extended TCB
+of report version 7 are then listed as `not checked` with their value. No floor
+is compared with the extended TCB.
 
 A debug guest and a GPU with debugging enabled or `secboot` false always fail.
 No policy field changes that.
+
+`gpus` counts GPU tokens and wants a different `ueid` in each. In NVIDIA's SDK
+the `ueid` is the serial of the last certificate in the GPU's chain, which
+belongs to a firmware layer and not to the chip. A GPU may have more than one
+such engine, so different values do not fully prove separate GPUs. Setting
+`hwModels` helps against tokens from different engines being counted together.
 
 The `nvidia` floors apply to every GPU. VBIOS version lines differ between
 models, so set `hwModels` when you set `minVbiosVersion`.
@@ -995,6 +1005,8 @@ models, so set `hwModels` when you set `minVbiosVersion`.
 | 1 | the evidence fails a check |
 | 2 | usage error, or the policy or the output file cannot be used |
 | 3 | something needed is missing, unreadable or not judged |
+
+For a token, 0 is only as good as the `--nvidia-root` certificate you named.
 
 Each item is `verified`, `failed`, `not judged` or `not checked` (nobody asked)
 and has a reason code. When the signature, the chain, the nonce or the age does
@@ -1016,12 +1028,12 @@ A policy with an `snp` or `nvidia` section needs that evidence.
 | `guest-policy` | migration agent, SMT, sockets | `migration-agent-allowed`, `smt-allowed`, `not-single-socket`, `unknown-policy-bits` |
 | `signing-key` | VCEK, or VLEK with `allowVlek` | `vlek-not-allowed`, `unsupported-signing-key` |
 | `provider` | the policy's `cspIds` | `wrong-provider`, `no-certificate` |
-| `guest-svn`, `launch-mitigations`, `current-mitigations` | listed when set | `no-policy` |
+| `family-id`, `image-id`, `migration-agent-report-id`, `guest-svn`, `launch-mitigations`, `current-mitigations`, `extended-tcb` | listed when set | `no-policy` |
 | `product`, `platform`, `tcb-floor`, `firmware-floor`, `measurement`, `host-data`, `id-key`, `author-key` | the policy | `wrong-product`, `platform-feature-missing`, `unknown-platform-info`, `old-tcb`, `floor-for-another-product`, `old-firmware`, `<item>-mismatch`, `no-policy` |
 | `token` | an NRAS bundle or nvattest output, strict JSON | `unreadable` |
 | `signature` (token) | ES384 on every token, whatever the header asks | `alg-not-es384`, `bad-signature`, `unknown-header`, `unknown-key-id`, `no-keys` |
 | `chain` (token) | to your anchor, in date, an attestation service certificate | `chain-not-to-anchor`, `certificate-expired`, `not-an-attestation-service-certificate`, `no-trust-anchor`, `no-signature` |
-| `issuer` | `https://nras.attestation.nvidia.com` | `wrong-issuer` |
+| `issuer` | every token names `https://nras.attestation.nvidia.com` as its issuer | `wrong-issuer` |
 | `validity` | `iat`, `nbf`, `exp`, not issued before the nonce | `token-expired`, `token-not-yet-valid`, `token-older-than-nonce`, `missing-or-unknown-claim` |
 | `nonce` (token) | `eat_nonce` in every token | `nonce-mismatch`, `missing-or-unknown-claim` |
 | `version` | claims version 3.0 or 4.0 | `unknown-claims-version` |
@@ -1033,7 +1045,7 @@ A policy with an `snp` or `nvidia` section needs that evidence.
 | `<gpu> certificates` | certificate and OCSP status of the three chains | `bad-claim`, `certificate-revoked`, `claim-false`, `missing-or-unknown-claim` |
 | `<gpu> ocsp-freshness` | listed when the token omits the two freshness fields, which NVIDIA's service does not send today | `not-in-token` |
 | `<gpu> warnings` | no warning, error or mismatch claim | `problem-reported` |
-| `gpu-identity` | every GPU token has its own `ueid` | `repeated-gpu`, `missing-or-unknown-claim` |
+| `gpu-identity` | every GPU token has a different `ueid`, a decimal number | `repeated-gpu`, `missing-or-unknown-claim` |
 | `<gpu> hwmodel`, `driver-floor`, `vbios-floor`, `gpu-count` | the policy | `wrong-hwmodel`, `old-driver`, `old-vbios`, `unreadable-version`, `missing-or-unknown-claim`, `wrong-gpu-count`, `no-policy` |
 | `<gpu> device` | a token that is not for a GPU | `not-a-gpu-token` |
 | `evidence` | the policy asks for evidence that was not given | `missing` |
@@ -1060,10 +1072,11 @@ way ends with exit code 3.
   lists no claim that says so.
 - Protection against known physical attacks on this hardware.
 - That no certificate was revoked. No revocation list is read. For the GPU you
-  have NVIDIA's service's word at the time it issued the token.
+  have what the token said when it was signed.
 - With a VLEK, which chip signed.
 
-The NVIDIA claims are statements by NVIDIA's service about the GPU report. Raw
+The NVIDIA claims are statements about the GPU report by whoever signed the
+token. They are NVIDIA's service's only as far as your anchor is. Raw
 GPU reports, Intel TDX quotes, NVSwitch tokens and the output of the nvattest
 local verifier (it is not signed) are not verified.
 

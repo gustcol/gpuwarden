@@ -88,6 +88,8 @@ type snpReport struct {
 	launchMitigations, mitigations    uint64 // version 5 and later
 	current, committed                firmware
 	signed, signature                 []byte
+	familyID, imageID, migrationAgent []byte
+	extendedTCB                       []byte // version 7 and later
 }
 
 // parseReport reads an ATTESTATION_REPORT. reason is set when it cannot be
@@ -102,6 +104,8 @@ func parseReport(data []byte) (r snpReport, reason, detail string) {
 		return r, "unknown-version", fmt.Sprintf("report version %d is not one of %v", r.version, reportVersions)
 	}
 	r.guestSVN = le.Uint32(data[0x04:])
+	r.familyID, r.imageID = data[0x10:0x20], data[0x20:0x30]
+	r.migrationAgent = data[0x160:0x180]
 	r.policy = le.Uint64(data[0x08:])
 	r.vmpl = le.Uint32(data[0x30:])
 	r.sigAlgo = le.Uint32(data[0x34:])
@@ -135,7 +139,7 @@ func parseReport(data []byte) (r snpReport, reason, detail string) {
 	r.launchTCB = le.Uint64(data[0x1F0:])
 	switch {
 	case r.version >= 7:
-		// 0x220 to 0x27F holds the extended TCB versions.
+		r.extendedTCB = data[0x220:0x280]
 		reserved = append(reserved, data[0x208:0x220], data[0x280:signedSize])
 	case r.version >= 5:
 		reserved = append(reserved, data[0x208:signedSize])
@@ -292,6 +296,10 @@ func namedByRoot(product, name string) bool {
 // The families and extended models are those of publication 57230, table 4.
 // Its extended model Ah, which it calls Siena, is also what
 // github.com/confidential-containers/trustee reads as Genoa.
+//
+// Publication 56860 gives other model numbers for Turin (90h-AFh and C0h-CFh).
+// The two disagree. A model that is not listed here ends in exit 3, never in a
+// pass.
 func cpuProduct(family, model uint8) string {
 	switch ext := model >> 4; {
 	case family == 0x19 && ext == 0:
@@ -684,8 +692,24 @@ func snpValues(c *checks, r snpReport, p *SNPPolicy) {
 	}
 }
 
-// snpUnnamed lists what is set in the report and no policy field can name.
+// snpUnnamed lists the launch identifiers, the guest SVN, the mitigation vectors
+// and the extended TCB when they are set. No policy field can name them.
 func snpUnnamed(c *checks, r snpReport) {
+	if !allZero(r.familyID) {
+		c.skip("family-id", "no-policy", "the family ID is %x", r.familyID)
+	}
+	if !allZero(r.imageID) {
+		c.skip("image-id", "no-policy", "the image ID is %x", r.imageID)
+	}
+	// Firmware writes all ones when there is no migration agent.
+	none := bytes.Repeat([]byte{0xff}, len(r.migrationAgent))
+	if !allZero(r.migrationAgent) && !bytes.Equal(r.migrationAgent, none) {
+		c.skip("migration-agent-report-id", "no-policy", "the migration agent's report ID is %x", r.migrationAgent)
+	}
+	if e := r.extendedTCB; !allZero(e) {
+		c.skip("extended-tcb", "no-policy", "the extended TCB is %x now, %x at launch and %x committed; no floor is compared with it",
+			e[:0x20], e[0x20:0x40], e[0x40:])
+	}
 	if r.guestSVN != 0 {
 		c.skip("guest-svn", "no-policy", "the guest SVN is %d", r.guestSVN)
 	}
