@@ -322,6 +322,17 @@ the findings filter box, and without it the box stays hidden. It is a view of th
 is the stable contract; the HTML layout can change between releases, so do not
 parse it.
 
+### Controls
+
+```
+bin/gpuwarden controls --results report.json --verify verify.json
+```
+
+For each published control in the map, this lists the findings that speak
+against it, the rules and probes that ran and found nothing, and those that
+were skipped, partial or not run. It is evidence for the objects scanned on one
+day, not a statement about the control. See [CONTROLS.md](CONTROLS.md).
+
 ### Prometheus metrics and alerts
 
 ```

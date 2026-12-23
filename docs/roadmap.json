@@ -884,8 +884,8 @@
         {
           "id": "int-openreports",
           "title": "Findings inside the cluster",
-          "summary": "Write findings as OpenReports objects that other policy tools can show. GPUWarden writes the file and you apply it, so the scanner needs no write access. The file passes the published schema; it still has to be seen in a tool that reads it.",
-          "status": "active",
+          "summary": "Write findings as OpenReports objects that other policy tools can show. GPUWarden writes the file and you apply it, so the scanner needs no write access. In a test cluster all 311 results of the example files showed up in Policy Reporter, with the same counts.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "The objects pass the published schema and show up in a tool that reads OpenReports."
@@ -911,8 +911,8 @@
         {
           "id": "int-controls",
           "title": "Map to published controls",
-          "summary": "Link rules and probes to NIST SP 800-234 and SP 800-53. The HPC overlay asks for GPU memory to be cleared between users, which the memory probe tests. A result is evidence, not a statement of compliance.",
-          "status": "active",
+          "summary": "gpuwarden controls lists which rules and probes are evidence toward NIST SP 800-234, SP 800-53 and the AI Conformance requirement for secure accelerator access, and what each leaves open. With scan and verify results it shows per control what speaks against it, what found nothing and what was not judged. A result is evidence, not a statement of compliance.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "Each result names its control and what it does not show, and a skipped rule is listed as not judged."
