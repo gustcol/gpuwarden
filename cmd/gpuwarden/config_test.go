@@ -6,11 +6,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
+	"github.com/gustcol/gpuwarden/pkg/report"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 
 	"github.com/gustcol/gpuwarden/pkg/collect"
@@ -121,5 +123,18 @@ func TestSlurmNamespacesAreSaidOutLoud(t *testing.T) {
 	printSlurmQuieted(&out, &warn, rules.Options{}, resources, nil)
 	if out.Len() != 0 {
 		t.Errorf("nothing declared: %s", out.String())
+	}
+}
+
+// The JSON report lists what a Slurm declaration quieted.
+func TestSlurmQuietedIsInTheJSON(t *testing.T) {
+	out := report.Build(report.Input{SlurmNamespaces: []string{"slurm"},
+		SlurmQuieted: []rules.Finding{{RuleID: "GPW-011", Kind: "Namespace", Name: "slurm", Message: "m"}}})
+	data, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `"slurmQuieted":[{"ruleId":"GPW-011","kind":"Namespace","name":"slurm","message":"m"}]`; !strings.Contains(string(data), want) {
+		t.Errorf("no %s in %s", want, data)
 	}
 }

@@ -170,10 +170,14 @@ func ClusterSlurmNotes(rs []Rule, resources []model.Resource, o Options) []Skip 
 			switch {
 			case c.Unjudged != "":
 				why = c.Unjudged
-			case gpuRule && !c.GPU && !c.ClaimsDevices && c.NoGres == "" && !mayHaveGPU:
+			case gpuRule && !c.GPU && !c.ClaimsDevices && c.NoGres == "" && c.NoConf == "" && !mayHaveGPU:
 				continue // no GPU anywhere: the rule does not apply
 			case clusterNotShown[name] != "":
 				why = clusterNotShown[name]
+			case c.NoConf != "" && name != "slurm-constrain-devices" && name != "slurm-constrain-cores":
+				why = c.NoConf
+			case c.NoConf != "" && gpuRule && !c.GPU:
+				why = c.NoConf
 			case c.NoGres != "" && (name == "slurm-shared-gpu" || gpuRule && !c.GPU):
 				why = c.NoGres + " (gres.conf)"
 			case gpuRule && !c.GPU:
@@ -187,12 +191,19 @@ func ClusterSlurmNotes(rs []Rule, resources []model.Resource, o Options) []Skip 
 					why, reason = gap(c.Config), SkipSetting
 				}
 			}
-			if why == "" {
-				continue
-			}
 			obj := c.Object
-			out = append(out, Skip{RuleID: r.ID, Reason: reason, Partial: true,
-				Detail: "Slurm cluster " + obj.Namespace() + "/" + obj.Name() + " not judged: " + why})
+			note := func(reason, said string) {
+				out = append(out, Skip{RuleID: r.ID, Reason: reason, Partial: true,
+					Detail: "Slurm cluster " + obj.Namespace() + "/" + obj.Name() + said})
+			}
+			if why != "" {
+				note(reason, " not judged: "+why)
+			}
+			if c.Unjudged == "" {
+				for _, doubt := range c.Doubts {
+					note(SkipNotJudged, " not judged in part: "+doubt)
+				}
+			}
 		}
 	}
 	return out

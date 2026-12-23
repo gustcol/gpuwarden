@@ -188,17 +188,12 @@ func (b *Budget) ScanDir(ctx context.Context, dir string) (DirResult, error) {
 				out.Ignored = append(out.Ignored, shown)
 			}
 			if b.Check != nil {
-				out.Resources = append(out.Resources, FilterConfigMaps(b.Check(shown, m.resources))...)
+				out.Resources = append(out.Resources, b.Check(shown, m.resources)...)
 				continue
 			}
 			for i, r := range m.resources {
-				// Same filter as a live scan, so both input paths see the same
-				// ConfigMaps. It can return a copy, so it runs before the origin
-				// is noted.
-				for _, kept := range FilterConfigMaps([]model.Resource{r}) {
-					out.Resources = append(out.Resources, kept)
-					out.Origins = append(out.Origins, Origin{File: target, Line: m.lines[i], Index: i})
-				}
+				out.Resources = append(out.Resources, r)
+				out.Origins = append(out.Origins, Origin{File: target, Line: m.lines[i], Index: i})
 			}
 		}
 		return nil
@@ -206,6 +201,21 @@ func (b *Budget) ScanDir(ctx context.Context, dir string) (DirResult, error) {
 	if err := walk(root, ""); err != nil {
 		return out, err
 	}
+	// Same filter as a live scan, so both input paths see the same ConfigMaps.
+	// It runs once all files are read: which ConfigMaps matter depends on the
+	// custom resources, which may be in other files.
+	refs := slurmRefs(out.Resources)
+	kept, origins := out.Resources[:0], out.Origins[:0]
+	for i, r := range out.Resources {
+		// One at a time, since each needs its origin.
+		for _, k := range filterConfigMaps([]model.Resource{r}, refs) {
+			kept = append(kept, k)
+			if len(out.Origins) > 0 {
+				origins = append(origins, out.Origins[i])
+			}
+		}
+	}
+	out.Resources, out.Origins = kept, origins
 	if out.Files > 0 && unreadable >= out.Files {
 		return out, fmt.Errorf("none of the %d manifest files under %s could be read", out.Files, dir)
 	}

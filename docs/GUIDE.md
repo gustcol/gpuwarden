@@ -320,6 +320,17 @@ the findings filter box, and without it the box stays hidden. It is a view of th
 is the stable contract; the HTML layout can change between releases, so do not
 parse it.
 
+### Controls
+
+```
+bin/gpuwarden controls --results report.json --verify verify.json
+```
+
+For each published control in the map, this lists the findings that speak
+against it, the rules and probes that ran and found nothing, and those that
+were skipped, partial or not run. It is evidence for the objects scanned on one
+day, not a statement about the control. See [CONTROLS.md](CONTROLS.md).
+
 ### Prometheus metrics and alerts
 
 ```
@@ -1937,24 +1948,38 @@ lines are followed among them. A setting that `slurm.conf` leaves out is read as
 its documented default.
 
 The scanner judges what it can read exactly, and lists the rest as not judged,
-with the reason. Secrets are never read. Nothing of a cluster is judged when:
+with the reason. A doubt about one part of a cluster adds a note and takes no
+finding away from another part. Secrets are never read.
 
-- its `slurm.conf` is in no ConfigMap, for example one kept in a Secret, or the
-  controller runs outside Kubernetes (`external: true`)
+Nothing of a cluster is judged when:
+
+- its main ConfigMap is not there, for example because the configuration is in
+  a Secret, or the controller runs outside Kubernetes (`external: true`)
+- the Controller's pod template gives `slurmctld` its own command, arguments,
+  environment, `envFrom` or `postStart` hook, mounts something over
+  `/etc/slurm` or `/usr/sbin`, or replaces the `slurm-etc` volume
+- the input has two different definitions of the Controller
+
+A file is not judged when it is not known what is in it:
+
+- two ConfigMaps with the same name give it different text
+- it is in `binaryData`
 - a ConfigMap that the Controller projects into `/etc/slurm` (`configFileRefs`
-  and the prolog and epilog script refs) is not in the input, or has its own
-  `slurm.conf`. They are applied sorted by name and the last file wins, as the
-  operator and the kubelet do it
-- the Controller or a NodeSet gives `slurmctld` or `slurmd` its own command,
-  arguments, environment or `envFrom`, mounts something over `/etc/slurm`, or
-  replaces the `slurm-etc` volume
-- the input has two different objects with the same name, such as two
-  ConfigMaps of which one is edited
-- a Slurm file is in `binaryData`
+  and the prolog and epilog script refs) is not in the input. It may replace
+  any file but `slurm.conf`, which the operator refuses there
+- such a ConfigMap has a `slurm.conf` of its own
+- it has an `include` line that cannot be followed
 
-Some parts are not judged on their own:
+The ConfigMaps are applied sorted by name and the last file wins, as the
+operator and the kubelet do it.
 
-- an `include` line that cannot be followed, and the file it is in
+A NodeSet that gives `slurmd` any of the things listed above for `slurmctld`,
+or that the input defines twice, is named in a note. The findings from the
+cluster's own files stay, and the workers of that NodeSet may read something
+else.
+
+Also not judged:
+
 - `cgroup.conf` rules when no `cgroup.conf` is in the ConfigMaps
 - GPW-101 when `ProctrackType` is not set, since its default depends on the build
 - GPW-103, 104, 105, 112 (partitions) and 113 (version), which only `scontrol`
@@ -1962,6 +1987,12 @@ Some parts are not judged on their own:
 - GPU rules when neither the configuration nor a NodeSet names a GPU, and the
   workers may still see one: the cluster has GPU nodes or DRA ResourceSlices, a
   NodeSet claims devices, or `gres.conf` cannot be read
+
+For Soperator only the ConfigMap is read. A `command` or `customEnv` that the
+`SlurmCluster` or a Soperator `NodeSet` gives a daemon is not looked at, so the
+findings are about the files and may not be what such a daemon reads. The same
+holds for an image that ignores the files, and for mounts over other paths than
+the ones above.
 
 None of this makes the scan incomplete, because nothing the scanner may read
 would answer it. A list the API server refuses does (exit 3). What changes a
@@ -1979,7 +2010,9 @@ still GPW-004, critical: every user whose job runs there is one step from the
 node. Everything else is judged as in any namespace, so GPW-010, GPW-042 and the
 capability rules still report. The scanner does not check with RBAC that no
 Kubernetes user can create objects there: that is your statement, and the text
-output says so and lists every finding it quieted. A declared name that matches
+output says so and lists every finding it quieted. The JSON report lists them
+in `slurmQuieted`, and `gpuwarden controls` counts the rules that skip these
+namespaces as gaps. A declared name that matches
 no namespace is warned about. A declared namespace that holds no Slurm cluster
 is warned about too, and nothing is quieted in it. Declare the namespace of the operator itself with
 `--platform-namespaces slinky`.

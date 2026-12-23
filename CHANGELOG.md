@@ -8,6 +8,15 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- `gpuwarden controls` lists which rules and probes are evidence toward NIST
+  SP 800-234, SP 800-53 Rev 5 and the Kubernetes AI Conformance requirement
+  `secure_accelerator_access`, and what each one leaves open. With
+  `--results scan.json` and `--verify verify.json` it says for each control
+  what speaks against it, what ran and found nothing and what was not judged
+  ([controls](docs/CONTROLS.md)).
+- The JSON report records `scope.namespace`, the value of `--namespace`, and
+  `check` for each rule in `catalogue.rules`. A Kubernetes or OpenShift report
+  now always has a `scope` object.
 - A Grafana dashboard for the metrics, in
   `deploy/prometheus/grafana/gpuwarden.json`. A missing, failed, incomplete or
   old result shows as such and never as zero findings. The Helm chart can
@@ -31,10 +40,13 @@ the text of the GitHub release. The version rules are in
   hold a Slurm cluster and no Kubernetes tenant. In them GPW-011, 034, 039 and
   045 no longer report, and GPW-012 and 013 skip privileged containers, which
   GPW-004 still reports. The declaration is not checked against RBAC. The text
-  output lists what it quieted.
+  output and the JSON field `slurmQuieted` list what it quieted, and
+  `gpuwarden controls` shows those rules as gaps.
 - GPW-032 and GPW-041 no longer report two webhooks that split pods by
   scheduler name and are otherwise the same. GPW-041 now also names tenant
   namespaces that neither of such mutating webhooks selects.
+- The remediation of GPW-032 says what to do for a webhook that needs its
+  condition, such as slurm-bridge's.
 
 ### Changed
 

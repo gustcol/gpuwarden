@@ -47,12 +47,16 @@ type SlurmCluster struct {
 	Object Resource
 	// Config holds what the ConfigMaps say, as the Slurm rules read it.
 	Config []Resource
-	// Unjudged says why no setting of the cluster can be judged, NoCgroup why
-	// those of cgroup.conf cannot, and NoGres why gres.conf cannot be read.
-	// Empty when they can.
+	// Unjudged says why no setting of the cluster can be judged, NoConf why
+	// those of slurm.conf cannot, NoCgroup why those of cgroup.conf cannot,
+	// and NoGres why gres.conf cannot be read. Empty when they can.
 	Unjudged string
+	NoConf   string
 	NoCgroup string
 	NoGres   string
+	// Doubts say what may differ from Config on part of the cluster. They add
+	// to what is said and take no finding away.
+	Doubts []string
 	// GPU is set when the configuration or a NodeSet names a GPU. Without it
 	// there may still be one: privileged workers see the devices of the node.
 	GPU bool

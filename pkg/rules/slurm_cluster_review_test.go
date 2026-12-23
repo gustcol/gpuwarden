@@ -109,7 +109,6 @@ func TestSlurmTwoDefinitions(t *testing.T) {
 		"ConfigMap":       configMap("slurm-config", "slurm.conf", goodSlurm, "cgroup.conf", goodCgroup),
 		"empty ConfigMap": configMap("slurm-config", "a", "b"),
 		"Controller":      controller("slurm", "{external: true}"),
-		"NodeSet":         nodeSet("slurm", "{controllerRef: {name: slurm}}"),
 	} {
 		for _, docs := range [][]string{append(slices.Clone(bad), second), append([]string{second}, bad...)} {
 			out := scanText(t, k8s, docs...)
@@ -143,7 +142,7 @@ func TestSlurmOwnCommandIsNotJudged(t *testing.T) {
 		}
 		for _, field := range []string{"slurmd: {" + c + "}", "template: {spec: {containers: [{name: slurmd, " + c + "}]}}"} {
 			out := scanText(t, k8s, controller("slurm", "{}"), nodeSet("slurm", "{controllerRef: {name: slurm}, "+field+"}"), main)
-			if !strings.Contains(notJudged(out, "GPW-100"), "NodeSet w") {
+			if !strings.Contains(notJudged(out, "GPW-102"), "NodeSet w") {
 				t.Errorf("NodeSet %s: %q", field, notJudged(out, "GPW-100"))
 			}
 		}
@@ -204,7 +203,7 @@ func TestSlurmClusterKeepsToItself(t *testing.T) {
 	}
 	// A ref that is not in the input may replace anything.
 	out = scanText(t, k8s, controller("slurm", "{configFileRefs: [{name: gone, optional: true}]}"), main)
-	if !strings.Contains(notJudged(out, "GPW-102"), "gone") || len(ids(out, "Controller/slurm/slurm")) != 0 {
+	if !strings.Contains(notJudged(out, "GPW-100"), "gone") || found(out, "Controller/slurm/slurm", "GPW-100") {
 		t.Errorf("lost ref: %q %v", notJudged(out, "GPW-102"), lines(out))
 	}
 }

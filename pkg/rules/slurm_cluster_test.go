@@ -223,14 +223,22 @@ func TestSlurmClusterNotJudged(t *testing.T) {
 		{"unresolved include", "include", []string{"    NodeSet=slinky", "    include /etc/slurm/more.conf\n    NodeSet=slinky"}},
 		{"include that loops", "include", []string{"    NodeSet=slinky", "    Include slurm.conf\n    NodeSet=slinky"}},
 		{"empty slurm.conf", "no settings", []string{"  slurm.conf: |\n", "  slurm.conf: \"\"\n  other: |\n"}},
-		{"not text", "no settings", []string{"  slurm.conf: |\n", "  slurm.conf: 3\n  other: |\n"}},
+		{"not text", "not text", []string{"  slurm.conf: |\n", "  slurm.conf: 3\n  other: |\n"}},
 	}
 	for _, c := range cases {
 		out := clusterScan(t, slinky(t, "default", c.edit...), operatorSays())
-		if got := ids(out, "Controller/slurm/slurm"); len(got) != 0 {
+		// A doubt about slurm.conf alone leaves cgroup.conf judged.
+		rest := []string{"GPW-102", "GPW-109"}
+		got := ids(out, "Controller/slurm/slurm")
+		if strings.Contains(c.name, "include") || strings.Contains(c.name, "slurm.conf") || c.name == "not text" {
+			got = slices.DeleteFunc(got, func(id string) bool { return id == "GPW-100" || id == "GPW-111" })
+		} else {
+			rest = append(rest, "GPW-100")
+		}
+		if len(got) != 0 {
 			t.Errorf("%s: judged anyway: %v", c.name, got)
 		}
-		for _, id := range []string{"GPW-100", "GPW-102", "GPW-109"} {
+		for _, id := range rest {
 			if d := notJudged(out, id); !strings.Contains(d, c.why) {
 				t.Errorf("%s: %s: %q does not say %q", c.name, id, d, c.why)
 			}
