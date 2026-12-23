@@ -884,8 +884,8 @@
         {
           "id": "int-policy-report",
           "title": "PolicyReport output",
-          "summary": "Some viewers still read the older PolicyReport objects, not OpenReports. The same findings can be written in both formats. The code is in review and its results showed up in Policy Reporter.",
-          "status": "active",
+          "summary": "Some viewers still read the older PolicyReport objects, not OpenReports. scan --policyreport writes the same findings in that format, and you apply the file. The results showed up in Policy Reporter.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "The objects pass the published schema and show up in a tool that reads them."

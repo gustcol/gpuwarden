@@ -20,11 +20,12 @@ import (
 // exports are the scan flags that write results for other products. They only
 // write files.
 type exports struct {
-	dojo        string
-	dojoPartial bool
-	accept      nameList // --accept-not-judged
-	openReports string
-	namespace   string // --namespace of the scan
+	dojo         string
+	dojoPartial  bool
+	accept       nameList // --accept-not-judged
+	openReports  string
+	policyReport string
+	namespace    string // --namespace of the scan
 }
 
 const exportUsage = `  --defectdojo <file>   (name ending in .json) also write DefectDojo Generic Findings Import JSON. Not written
@@ -34,16 +35,30 @@ const exportUsage = `  --defectdojo <file>   (name ending in .json) also write D
   --accept-not-judged <ids>  write the DefectDojo file although these rules did not judge
                      or cover everything; a reimport may close findings of theirs
   --openreports <file>  also write OpenReports objects as YAML (you apply them)
-                     Both replace only a file GPUWarden wrote; another file there is exit 2`
+  --policyreport <file>  also write the same as wgpolicyk8s.io/v1alpha2 PolicyReport objects,
+                     for viewers that do not read OpenReports. Apply one of the two, not both
+                     All three replace only a file GPUWarden wrote; another file there is exit 2`
 
 func (e *exports) register(fs *flag.FlagSet) {
 	fs.StringVar(&e.dojo, "defectdojo", "", "write DefectDojo Generic Findings Import JSON to this file")
 	fs.BoolVar(&e.dojoPartial, "defectdojo-partial", false, "write the DefectDojo file of an incomplete scan too")
 	fs.Var(&e.accept, "accept-not-judged", "rule ids whose not-judged parts do not stop the DefectDojo file; comma list, repeatable")
 	fs.StringVar(&e.openReports, "openreports", "", "write OpenReports YAML to this file")
+	fs.StringVar(&e.policyReport, "policyreport", "", "write wgpolicyk8s.io PolicyReport YAML to this file")
 }
 
-func (e exports) wanted() bool { return e.dojo != "" || e.openReports != "" }
+func (e exports) wanted() bool { return e.dojo != "" || e.reportObjects() != "" }
+
+// reportObjects is the flag that asks for Kubernetes report objects, if any.
+func (e exports) reportObjects() string {
+	switch {
+	case e.openReports != "":
+		return "--openreports"
+	case e.policyReport != "":
+		return "--policyreport"
+	}
+	return ""
+}
 
 // checkAccept refuses a rule id that no catalogue has, so that a typing
 // mistake is not read as an acceptance.
@@ -83,10 +98,13 @@ func (e exports) prepare(rulesPath string, otherOutputs ...string) error {
 	if err := e.checkAccept(rulesPath); err != nil {
 		return err
 	}
-	if err := distinct(e.dojo, append(otherOutputs, e.openReports)...); err != nil {
+	if err := distinct(e.dojo, append(otherOutputs, e.openReports, e.policyReport)...); err != nil {
 		return err
 	}
-	if err := distinct(e.openReports, otherOutputs...); err != nil {
+	if err := distinct(e.openReports, append(otherOutputs, e.policyReport)...); err != nil {
+		return err
+	}
+	if err := distinct(e.policyReport, otherOutputs...); err != nil {
 		return err
 	}
 	if e.dojo != "" {
@@ -101,7 +119,12 @@ func (e exports) prepare(rulesPath string, otherOutputs ...string) error {
 		}
 	}
 	if e.openReports != "" {
-		return replaceable("--openreports", e.openReports, report.IsOpenReportsExport)
+		if err := replaceable("--openreports", e.openReports, report.IsOpenReportsExport); err != nil {
+			return err
+		}
+	}
+	if e.policyReport != "" {
+		return replaceable("--policyreport", e.policyReport, report.IsPolicyReportExport)
 	}
 	return nil
 }
@@ -169,20 +192,63 @@ func distinct(path string, others ...string) error {
 // writeExport replaces path with a rename, so no reader sees half a file. A new
 // file follows the umask and an existing one keeps its mode: an export lists
 // weak spots, so who may read it is the user's decision.
-func writeExport(path string, data []byte) (err error) {
+func writeExport(path string, data []byte) error {
+	s, err := stageExport(path, data)
+	if err != nil {
+		return err
+	}
+	defer s.discard()
+	return s.commit()
+}
+
+// stagedFile is a complete export that has not replaced its target yet.
+type stagedFile struct{ tmp, path string }
+
+func (s *stagedFile) commit() error { return os.Rename(s.tmp, s.path) }
+
+// discard removes what commit did not move.
+func (s *stagedFile) discard() { _ = os.Remove(s.tmp) }
+
+// commitExports moves each staged file into place. A rename can still fail
+// after another went through, and then the error says which file is which.
+func commitExports(staged []*stagedFile) error {
+	for i, s := range staged {
+		err := s.commit()
+		switch {
+		case err == nil:
+		case i == 0:
+			return err
+		default:
+			var done, left []string
+			for j, f := range staged {
+				if j < i {
+					done = append(done, f.path)
+				} else {
+					left = append(left, f.path)
+				}
+			}
+			return fmt.Errorf("replaced %s, not replaced %s: %w",
+				strings.Join(done, " and "), strings.Join(left, " and "), err)
+		}
+	}
+	return nil
+}
+
+// stageExport writes data beside path.
+func stageExport(path string, data []byte) (s *stagedFile, err error) {
 	mode, existing := fs.FileMode(0o666), false
 	switch st, err := os.Lstat(path); {
 	case err == nil && !st.Mode().IsRegular():
-		return fmt.Errorf("%s exists and is not a regular file", path)
+		return nil, fmt.Errorf("%s exists and is not a regular file", path)
 	case err == nil:
 		mode, existing = st.Mode().Perm(), true
 	case !errors.Is(err, fs.ErrNotExist):
-		return err
+		return nil, err
 	}
 	tmp := filepath.Join(filepath.Dir(path), fmt.Sprintf(".gpuwarden-%016x.tmp", rand.Uint64()))
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() {
 		if err != nil {
@@ -191,20 +257,20 @@ func writeExport(path string, data []byte) (err error) {
 		}
 	}()
 	if _, err = f.Write(data); err != nil {
-		return err
+		return nil, err
 	}
 	if existing { // the umask must not take away what the file had
 		if err = f.Chmod(mode); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err = f.Sync(); err != nil {
-		return err
+		return nil, err
 	}
 	if err = f.Close(); err != nil {
-		return err
+		return nil, err
 	}
-	return os.Rename(tmp, path)
+	return &stagedFile{tmp: tmp, path: path}, nil
 }
 
 // removeStale deletes the DefectDojo file of an earlier scan, so a scan that
@@ -221,14 +287,33 @@ func (e exports) removeStale() error {
 // write writes the requested files. refused is true when the DefectDojo file
 // was asked for and not written because the scan is incomplete.
 func (e exports) write(rep report.Report) (refused bool, err error) {
-	if e.openReports != "" {
-		data, err := report.OpenReports(rep, report.OpenReportsOptions{Namespace: e.namespace})
-		if err == nil {
-			err = writeExport(e.openReports, data)
+	// Both report files are written beside their targets first, so that one
+	// that cannot be written leaves the other as it was.
+	var staged []*stagedFile
+	defer func() {
+		for _, s := range staged {
+			s.discard()
 		}
+	}()
+	for _, out := range []struct {
+		path   string
+		render func(report.Report, report.OpenReportsOptions) ([]byte, error)
+	}{{e.openReports, report.OpenReports}, {e.policyReport, report.PolicyReports}} {
+		if out.path == "" {
+			continue
+		}
+		data, err := out.render(rep, report.OpenReportsOptions{Namespace: e.namespace})
 		if err != nil {
 			return false, err
 		}
+		s, err := stageExport(out.path, data)
+		if err != nil {
+			return false, err
+		}
+		staged = append(staged, s)
+	}
+	if err := commitExports(staged); err != nil {
+		return false, err
 	}
 	if e.dojo == "" {
 		return false, nil

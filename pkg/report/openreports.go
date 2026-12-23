@@ -22,7 +22,11 @@ import (
 // The OpenReports export is a YAML stream of openreports.io/v1alpha1 objects
 // (openreports/reports-api v0.2.1): one Report per namespace a finding affects
 // and one ClusterReport for cluster scoped findings and the state of each
-// rule. The scanner only writes the file, the operator applies it.
+// rule. A narrowed scan writes the Report of its namespace only. The scanner only writes the file, the operator applies it.
+//
+// PolicyReports writes the same results as wgpolicyk8s.io/v1alpha2 objects
+// (kubernetes-sigs/wg-policy-prototypes), for viewers that do not read
+// OpenReports.
 
 const (
 	openReportsAPI = "openreports.io/v1alpha1"
@@ -35,9 +39,23 @@ const (
 	maxInputsListed  = 20
 )
 
-// OpenReportsOptions changes what OpenReports writes.
+// reportFormat is what differs between the two report formats.
+type reportFormat struct {
+	apiVersion, kind, clusterKind string
+	// PolicyReport v1alpha2 has no source outside the results.
+	source string
+}
+
+var (
+	openReports   = reportFormat{openReportsAPI, "Report", "ClusterReport", sourceName}
+	policyReports = reportFormat{"wgpolicyk8s.io/v1alpha2", "PolicyReport", "ClusterPolicyReport", ""}
+)
+
+// OpenReportsOptions changes what OpenReports and PolicyReports write.
 type OpenReportsOptions struct {
-	// Namespace is the namespace the scan was narrowed to. The rules then say
+	// Namespace is the namespace the scan was narrowed to. Only the object of
+	// that namespace is written: applying an object replaces its results, and a
+	// narrowed scan has only part of what belongs in any other. The rules say
 	// nothing about the rest of the cluster, so no rule is reported as passed.
 	Namespace string
 }
@@ -46,7 +64,7 @@ type orObject struct {
 	APIVersion string     `yaml:"apiVersion" json:"apiVersion"`
 	Kind       string     `yaml:"kind" json:"kind"`
 	Metadata   orMeta     `yaml:"metadata" json:"metadata"`
-	Source     string     `yaml:"source" json:"source"`
+	Source     string     `yaml:"source,omitempty" json:"source,omitempty"`
 	Summary    orSummary  `yaml:"summary" json:"summary"`
 	Results    []orResult `yaml:"results" json:"results"`
 }
@@ -90,13 +108,21 @@ type orRef struct {
 	Name       string `yaml:"name" json:"name"`
 }
 
+// The names the writer gives its objects.
+var ownName = regexp.MustCompile("^" + reportName + "(-[0-9]+)?$")
+
 // A namespace name is a DNS label. Manifests can say anything else.
 var namespaceName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
 // IsOpenReportsExport says whether data is a file OpenReports wrote, so the
 // command only ever replaces its own: every document is one of its objects,
 // with no field it does not write.
-func IsOpenReportsExport(data []byte) bool {
+func IsOpenReportsExport(data []byte) bool { return openReports.wrote(data) }
+
+// IsPolicyReportExport is IsOpenReportsExport for PolicyReports.
+func IsPolicyReportExport(data []byte) bool { return policyReports.wrote(data) }
+
+func (f reportFormat) wrote(data []byte) bool {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
 	for n := 0; ; n++ {
@@ -105,18 +131,35 @@ func IsOpenReportsExport(data []byte) bool {
 		if errors.Is(err, io.EOF) {
 			return n > 0
 		}
-		if err != nil || o.APIVersion != openReportsAPI || (o.Kind != "Report" && o.Kind != "ClusterReport") ||
-			o.Source != sourceName || o.Metadata.Labels["app.kubernetes.io/managed-by"] != reportName {
+		if err != nil || o.APIVersion != f.apiVersion || (o.Kind != f.kind && o.Kind != f.clusterKind) ||
+			o.Source != f.source || o.Metadata.Labels["app.kubernetes.io/managed-by"] != reportName {
+			return false
+		}
+		// Without a top level source, the name and the results have to say
+		// whose file it is. A narrowed scan can have an object with no result.
+		if f.source == "" && (!ownName.MatchString(o.Metadata.Name) ||
+			slices.ContainsFunc(o.Results, func(r orResult) bool { return r.Source != sourceName })) {
 			return false
 		}
 	}
 }
 
 // OpenReports renders the report as OpenReports objects.
-func OpenReports(r Report, o OpenReportsOptions) ([]byte, error) {
+func OpenReports(r Report, o OpenReportsOptions) ([]byte, error) { return openReports.render(r, o) }
+
+// PolicyReports renders the report as wgpolicyk8s.io/v1alpha2 objects.
+func PolicyReports(r Report, o OpenReportsOptions) ([]byte, error) {
+	return policyReports.render(r, o)
+}
+
+func (format reportFormat) render(r Report, o OpenReportsOptions) ([]byte, error) {
 	at := orTime{}
 	if t, err := time.Parse(time.RFC3339, r.StartedAt); err == nil {
 		at.Seconds = t.Unix()
+	}
+	only := o.Namespace
+	if only != "" && !namespaceName.MatchString(only) {
+		return nil, fmt.Errorf("%q is not a namespace name, so no %s can be written for it", clean(only, maxName), format.kind)
 	}
 	byNamespace := map[string][]orResult{} // "" is the ClusterReport
 	add := func(ns string, res orResult) {
@@ -129,6 +172,7 @@ func OpenReports(r Report, o OpenReportsOptions) ([]byte, error) {
 
 	failed := map[string]bool{}
 	seen := map[string]bool{}
+	outside := 0 // findings a narrowed scan has no object for
 	for _, f := range r.Findings {
 		id := f.Fingerprint
 		failed[f.RuleID] = true
@@ -136,6 +180,10 @@ func OpenReports(r Report, o OpenReportsOptions) ([]byte, error) {
 			continue
 		}
 		seen[id] = true
+		if only != "" && f.Namespace != only {
+			outside++
+			continue
+		}
 		props := map[string]string{"resultID": id, "title": clean(f.Title, maxText)}
 		if f.Remediation != "" {
 			props["remediation"] = clean(f.Remediation, maxText)
@@ -169,6 +217,9 @@ func OpenReports(r Report, o OpenReportsOptions) ([]byte, error) {
 	var order []key
 	messages := map[key][]string{}
 	status := func(ns, rule, result, message string) {
+		if only != "" {
+			ns = only // there is no cluster object to hold it
+		}
 		k := key{ns, rule, result}
 		if messages[k] == nil {
 			order = append(order, k)
@@ -194,7 +245,7 @@ func OpenReports(r Report, o OpenReportsOptions) ([]byte, error) {
 		}
 		status("", n.RuleID, "skip", said+n.Detail)
 		for _, ns := range n.Namespaces {
-			if namespaceName.MatchString(ns) {
+			if namespaceName.MatchString(ns) && (only == "" || ns == only) {
 				status(ns, n.RuleID, "skip", "not judged in this namespace ("+n.Reason+")")
 			}
 		}
@@ -206,6 +257,13 @@ func OpenReports(r Report, o OpenReportsOptions) ([]byte, error) {
 		}
 		status("", "input-files", "error", fmt.Sprintf("%d inputs were not read, so no rule is reported as passed: %s",
 			len(r.SkippedInputs), strings.Join(paths, ", ")))
+	}
+	if outside > 0 {
+		status("", "outside-namespace", "skip", fmt.Sprintf("%d findings this scan reported on cluster scoped objects or in other namespaces are not in this file; a full scan may find more", outside))
+	}
+	if s := r.SkippedNamespaces; s != nil && s.Resources > 0 {
+		status("", "system-namespaces", "skip", fmt.Sprintf("%d resources in system namespaces were not checked: %s",
+			s.Resources, strings.Join(s.Namespaces, ", ")))
 	}
 	if r.Summary.Resources == 0 {
 		status("", "input-objects", "error", "no objects were read, so nothing was checked")
@@ -237,6 +295,9 @@ func OpenReports(r Report, o OpenReportsOptions) ([]byte, error) {
 		}
 	}
 	slices.Sort(namespaces)
+	if only != "" {
+		namespaces = []string{only}
+	}
 
 	var buf bytes.Buffer
 	for _, ns := range namespaces {
@@ -246,12 +307,12 @@ func OpenReports(r Report, o OpenReportsOptions) ([]byte, error) {
 		}
 		for i, part := range parts {
 			obj := orObject{
-				APIVersion: openReportsAPI, Kind: "Report", Source: sourceName, Results: part,
+				APIVersion: format.apiVersion, Kind: format.kind, Source: format.source, Results: part,
 				Metadata: orMeta{Name: reportName, Namespace: ns,
 					Labels: map[string]string{"app.kubernetes.io/managed-by": reportName}},
 			}
 			if ns == "" {
-				obj.Kind = "ClusterReport"
+				obj.Kind = format.clusterKind
 			}
 			if i > 0 {
 				obj.Metadata.Name = fmt.Sprintf("%s-%d", reportName, i+1)

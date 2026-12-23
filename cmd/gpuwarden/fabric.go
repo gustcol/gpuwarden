@@ -34,8 +34,8 @@ func scanFabric(s fabricScan) int {
 		fmt.Fprintln(os.Stderr, "error: give exactly one of --dir, --live, --slurm, --slurm-dir, --fabric-dir or --ufm-dir")
 		return 2
 	}
-	if s.exports.openReports != "" {
-		fmt.Fprintln(os.Stderr, "error: --openreports writes Kubernetes objects and does not take an InfiniBand scan")
+	if flag := s.exports.reportObjects(); flag != "" {
+		fmt.Fprintf(os.Stderr, "error: %s writes Kubernetes objects and does not take an InfiniBand scan\n", flag)
 		return 2
 	}
 	threshold := rules.SeverityRank(s.failOn)

@@ -71,7 +71,7 @@ sharing with itself. See
 |---|---|
 | GitHub code scanning | An [example workflow](docs/examples/gpuwarden-code-scanning.yml) shows findings on the lines of your manifests in a pull request |
 | DefectDojo | `scan --defectdojo` writes an import file, and a reimport updates findings instead of adding copies |
-| OpenReports | `scan --openreports` writes Kubernetes report objects that you apply yourself |
+| OpenReports and PolicyReport | `scan --openreports` or `--policyreport` writes Kubernetes report objects that you apply yourself |
 | Prometheus | `scan --metrics` and a small exporter, with example alerts |
 | NVIDIA AI Cluster Runtime | GPUWarden as a validator |
 | NVIDIA AI Cloud Validation Suite | GPUWarden as a step in the suite |
