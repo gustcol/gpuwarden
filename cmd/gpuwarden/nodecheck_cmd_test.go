@@ -240,3 +240,42 @@ func TestNodeCheckHooksSayWhenTheyCannotRun(t *testing.T) {
 		}
 	}
 }
+
+// "no output" alone reads like a check that had nothing to say. One that took
+// too long and was killed is said to be that.
+func TestNodeCheckHooksSayWhenTheCheckWasKilled(t *testing.T) {
+	dir, err := filepath.Abs("../../deploy/node-check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := func(name, body string) string {
+		p := filepath.Join(bin, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	logger := script("logger", `echo "LOG $*"`)
+	silent := script("silent", "exec sleep 8")
+	// What it wrote before it was killed is not the result of the check.
+	partial := script("partial", "echo 'GPUWARDEN OK'; exec sleep 8")
+	nhc := `die() { echo "DIE $*"; }; log() { echo "LOG $*"; }; . ` + filepath.Join(dir, "gpuwarden.nhc") + `; check_gpuwarden_node`
+	for _, name := range []string{"slurm-prolog.sh", "slurm-epilog.sh", "slurm-healthcheck.sh", "nhc"} {
+		command := filepath.Join(dir, name)
+		if name == "nhc" {
+			command = nhc
+		}
+		for _, check := range []string{silent, partial} {
+			cmd := exec.Command("bash", "-c", command)
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "GPUWARDEN_BIN=" + check, "GPUWARDEN_LOGGER=" + logger, "GPUWARDEN_WAIT=1", "GPUWARDEN_RUN=" + t.TempDir()}
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Errorf("%s: %v: %s", name, err, out)
+			}
+			if !strings.Contains(string(out), "killed after 1 s") {
+				t.Errorf("%s with %s: %q", name, filepath.Base(check), out)
+			}
+		}
+	}
+}

@@ -113,9 +113,20 @@ type Finding struct {
 
 	thin      bool // the evidence is thin, so the severity is capped at low
 	ambiguous bool // the join to a job was not unique
-	// What the operator lists matched, to put a finding about a node on a job.
-	procs []*TRec
-	flows bool
+	// To put a finding about a node on a job: the host records a list matched,
+	// whether listed flows and regular ones are part of it, and whether a list
+	// alone made it.
+	procs   []*TRec
+	flows   bool
+	regular bool
+	listed  bool
+	// The listed flow records, as indexes into the flows, and the first peer
+	// they show.
+	recs       []int
+	listedPeer string
+	// The finding was named and also holds regular flows, which the name does
+	// not rest on.
+	besideRegular bool
 }
 
 // RuleStatus says whether a rule ran.
@@ -537,6 +548,11 @@ func rate(f *Finding) {
 	}
 	if f.ambiguous {
 		f.Confidence -= 0.1
+	}
+	// Without a listed flow, the regular ones are the whole network layer. A
+	// finding about a node has no GPU layer, so only the processes remain.
+	if f.besideRegular && !f.flows && f.Severity == anomaly.Medium {
+		f.Notes = append(f.Notes, "the severity is medium only because of the regular flows, which are not attributed; without them it would be low")
 	}
 	sort.SliceStable(f.Evidence, func(i, j int) bool { return layerOrder(f.Evidence[i].Layer) < layerOrder(f.Evidence[j].Layer) })
 }

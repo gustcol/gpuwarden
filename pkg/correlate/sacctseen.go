@@ -121,6 +121,13 @@ func (d *Dataset) StateSacctSpan(w Window) error {
 	if !w.End.After(w.Start) {
 		return errors.New("the end is not after the start")
 	}
+	// An export states its own period, which nothing may contradict.
+	if own, ok := d.Export(); ok {
+		if !own.Start.Equal(w.Start) || !own.End.Equal(w.End) {
+			return fmt.Errorf("the header of %s states %s to %s, and another period was given", d.Sources[d.lastSacct], stamp(own.Start), stamp(own.End))
+		}
+		return nil
+	}
 	d.spans = append(d.spans, statedSpan{w, d.lastSacct})
 	return nil
 }

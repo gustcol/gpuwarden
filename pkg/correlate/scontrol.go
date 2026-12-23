@@ -20,8 +20,8 @@ import (
 
 // Readers for saved output of two scontrol commands. The formats were taken
 // from the Slurm source (src/scontrol/info_job.c, src/plugins/data_parser and
-// src/stepmgr/gres_stepmgr.c), see docs/CORRELATE.md. They have not met the
-// output of a live cluster.
+// src/stepmgr/gres_stepmgr.c), see docs/CORRELATE.md. They have read the
+// output of a Slurm 25.11.9 with made-up GPU devices, not of one with GPUs.
 //
 // Jobs are read from the JSON form only. The text form of scontrol show job
 // prints job names and comments as the user wrote them, line breaks included,
@@ -38,7 +38,10 @@ const (
 	scontrolCommand = "scontrol -d show job --json"
 )
 
-var errMixedClusters = errors.New("the scontrol input holds jobs of more than one cluster")
+var (
+	errMixedClusters    = errors.New("the scontrol input holds jobs of more than one cluster")
+	errScontrolClusters = errors.New("the scontrol input holds jobs of two clusters, so no job of the sacct files is used either")
+)
 
 // ScontrolGres is what one job holds on one node.
 type ScontrolGres struct {
@@ -384,12 +387,16 @@ type ListPid struct {
 	Ref   Ref
 }
 
-// ReadListPids reads saved `scontrol listpids` output of one node. A line
-// that cannot be read is returned in rejected, and so is every line of a PID
-// that is listed under two jobs.
+// idleNode is what scontrol listpids prints instead of its table on a node
+// without job steps.
+const idleNode = "No job steps exist on this node."
+
+// ReadListPids reads saved `scontrol listpids` output of one node: its table,
+// or idleNode alone. A line that cannot be read is returned in rejected, and
+// so is every line of a PID that is listed under two jobs.
 func ReadListPids(r io.Reader, src int) (out []ListPid, rejected []int, err error) {
 	sc := lineScanner(r, maxSacctLine)
-	n, header := 0, false
+	n, header, idle := 0, false, false
 	jobOf := map[int]uint32{}
 	twice := map[int]bool{}
 	for sc.Scan() {
@@ -399,6 +406,13 @@ func ReadListPids(r io.Reader, src int) (out []ListPid, rejected []int, err erro
 			continue
 		}
 		if !header {
+			if strings.Join(f, " ") == idleNode {
+				idle = true
+				continue
+			}
+			if idle {
+				return nil, nil, fmt.Errorf("line %d: more follows %q", n, idleNode)
+			}
 			if strings.Join(f, " ") != "PID JOBID STEPID LOCALID GLOBALID" {
 				return nil, nil, fmt.Errorf("line %d: expected the header of scontrol listpids", n)
 			}
@@ -409,8 +423,13 @@ func ReadListPids(r io.Reader, src int) (out []ListPid, rejected []int, err erro
 			rejected = append(rejected, n)
 			continue
 		}
-		pid, err1 := strconv.ParseUint(f[0], 10, 31)
 		job, err2 := strconv.ParseUint(f[1], 10, 32)
+		// With Contain in PrologFlags the extern step has a task without a
+		// process, printed as PID -1. It names nobody.
+		if f[0] == "-1" && f[2] == "extern" && err2 == nil && job != 0 {
+			continue
+		}
+		pid, err1 := strconv.ParseUint(f[0], 10, 31)
 		if err1 != nil || err2 != nil || pid == 0 || job == 0 {
 			rejected = append(rejected, n)
 			continue
@@ -428,7 +447,7 @@ func ReadListPids(r io.Reader, src int) (out []ListPid, rejected []int, err erro
 	if err := sc.Err(); err != nil {
 		return nil, nil, scanErr(err, n)
 	}
-	if !header {
+	if !header && !idle {
 		return nil, nil, errors.New("no header line")
 	}
 	out = slices.DeleteFunc(out, func(p ListPid) bool {
@@ -493,6 +512,9 @@ func (d *Dataset) readScontrolJobs(path string, r io.Reader, loc *time.Location)
 	if errors.Is(err, errMixedClusters) {
 		// Refused as a whole, with what other files said.
 		d.scontrol.mixed, d.scontrol.jobs, d.scontrol.problem = true, nil, errMixedClusters.Error()
+		if why := d.scontrolAgainstSacct(src); why != nil {
+			return why
+		}
 	}
 	if err != nil {
 		return d.scontrolFailed(path, err)
@@ -513,7 +535,27 @@ func (d *Dataset) readScontrolJobs(path string, r io.Reader, loc *time.Location)
 		d.scontrol.jobs, d.scontrol.problem = nil, errMixedClusters.Error()
 	}
 	d.reject(src, rejected)
-	return nil
+	if d.cluster == "" {
+		d.cluster = d.scontrol.cluster
+	}
+	return d.scontrolAgainstSacct(src)
+}
+
+// scontrolAgainstSacct refuses the sacct files when scontrol reports another
+// cluster than the one they name.
+func (d *Dataset) scontrolAgainstSacct(src int) error {
+	other := d.scontrol.cluster != "" && d.scontrol.cluster != d.cluster
+	if !d.named || d.refused != nil || (!other && !d.scontrol.mixed) {
+		return nil
+	}
+	why := errScontrolClusters
+	if other {
+		why = twoClusters(d.cluster, d.scontrol.cluster)
+	}
+	d.refuseSacct(why)
+	d.scontrol.jobs, d.scontrol.problem = nil, why.Error()
+	d.fail(d.Sources[src], []Layer{Scheduler}, why)
+	return why
 }
 
 // AddListPids parses `scontrol listpids` text of one node.

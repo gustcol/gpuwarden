@@ -35,13 +35,22 @@ XLR-005) degraded. The rules run as usual: sampled byte counts are lower
 bounds, so XLR-003 can miss a transfer, and XLR-005 can take a silence without
 sampled traffic for an outage.
 
-```
-sacct -a -D -X -P -S 2026-03-02T06:00:00 -E 2026-03-02T18:00:00 \
-  -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES > sacct.txt
+Save the `sacct` output with the export script,
+`deploy/slurm/gpuwarden-sacct-export.sh`, one file per day. Such a file states
+its own period ([how to set it up](GUIDE.md#the-sacct-file)). The report says
+when each one was saved, since jobs that reached `slurmdbd` later are not in it:
 
-gpuwarden correlate --telemetry agent.jsonl --sacct sacct.txt --flows flows.jsonl
+```
+gpuwarden correlate --telemetry agent.jsonl --sacct sacct-2026-03-02.txt --flows flows.jsonl
 gpuwarden correlate --telemetry node-a.jsonl --telemetry node-b.jsonl --format json
 gpuwarden correlate --telemetry agent.jsonl --flows flows.jsonl --json report.json --fail-on high
+```
+
+By hand it is:
+
+```
+sacct -a -D -X -P -S 2026-03-02T06:00:00 -E 2026-03-02T18:00:00 \
+  -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES,Cluster > sacct.txt
 ```
 
 `-D` lists every record of a requeued job. Without it `sacct` shows only the
@@ -49,7 +58,7 @@ latest one, and the runs before it are gone. Run
 `sacctmgr show runawayjobs` first, so that jobs that are gone do not show as
 running.
 
-Run `sacct` yourself and save the output; GPUWarden does not call it. Every
+GPUWarden does not call `sacct` itself. Every
 input flag may be repeated, and each file is added to the others.
 
 Do not ask for `JobName`. It is the one column a user chooses freely, no rule
@@ -120,15 +129,17 @@ GPUs in TRES; the counts are then unknown and the records are not judged.
 
 ### Slurm: which job holds which GPU
 
-This has only run on synthetic samples written from the Slurm source. It has
-not run against a live Slurm cluster.
+The readers were written from the Slurm source. They have run on the output of
+a real Slurm 25.11.9 in containers with made-up GPU devices
+([what ran](GUIDE.md#what-has-run-on-a-real-slurm)), so what a job holds open
+on a real GPU is still untested there.
 
 `sacct` says how many GPUs a job got, not which ones. `scontrol` says which,
 while the job runs. Save it on the cluster, then pass it next to `sacct`:
 
 ```
 scontrol -d show job --json > jobs.json   # all jobs; -d is what adds the GPUs
-scontrol listpids           > pids-gpu01.txt     # optional, run on the node
+scontrol listpids  > pids-gpu01.txt 2>&1   # optional, run on the node
 
 gpuwarden correlate --telemetry agent.jsonl --sacct sacct.txt \
   --scontrol-jobs jobs.json --scontrol-pids gpu01=pids-gpu01.txt \
@@ -153,6 +164,13 @@ GPU detail for a job that has ended, so such a record adds nothing. Take
 snapshots often if jobs are short (from cron, or from a prolog), and give
 every file with its own `--scontrol-jobs`. Records of one run that disagree
 with each other are not used, and input with jobs of two clusters is refused.
+When the `sacct` files name a cluster and `scontrol` reports another, or two,
+no job of either input is used.
+
+On a node without job steps `scontrol listpids` prints only `No job steps
+exist on this node.`, on stderr, so keep that in the file. A `PID` of `-1` on an
+`extern` step (`PrologFlags=Contain`) is a step without a process and is
+skipped.
 
 The job of a process comes from its cgroup, which the agent records as
 `slurmJob`, or from `scontrol listpids` for a record without it. The
@@ -271,11 +289,16 @@ and the finding names no tenant and no job for that end.
 
 A flow record can cover a long time, and jobs come and go on a node. XLR-003
 names a Slurm job and tenant for a node only when every flow record behind the
-finding lies inside that one job from start to end. XLR-004 does the same for
-an end of a flow that is a node. Both also need a node that runs no pods, since a
-pod on the host network looks the same, and a `--sacct-span` that covers the
-records, since a job may otherwise be missing from the file
-([why](GUIDE.md#the-period-of-the-sacct-output)). Otherwise, and when rows of
+finding lies inside that one job from start to end. XLR-002 never names a job
+for small flows at regular intervals to an unlisted peer alone, since a daemon
+of the node makes the same pattern. A listed flow or a process in a job cgroup
+carries the name, and is judged without them
+([the terms](GUIDE.md#what-a-match-gives)). XLR-004 does the same for
+an end of a flow that is a node. In each of these rules a name from flow records
+also needs a node that runs no pods, since a pod on the host network looks the
+same, and a `--sacct-span` that covers those records, since a job may otherwise
+be missing from the file
+([why](GUIDE.md#the-sacct-file)). Otherwise, and when rows of
 the `sacct` output could not be read, the finding stays, leaves the job and
 tenant out, and says why. A job that was still running counts up to the stated
 end of its `sacct` file, or without one up to the last time in that file.
@@ -451,8 +474,7 @@ Read in the SchedMD/slurm source, tags `slurm-24-11-0-1` to
   it as `step_id.sluid`. An agent in its own cgroup namespace sees these paths
   with `/..` in front, which is understood.
 
-Guesses that a live cluster has to settle: that the saved output looks as the
-source suggests; that no setup keeps two jobs on one GPU other than shards,
+Guesses that a cluster with GPUs has to settle: that no setup keeps two jobs on one GPU other than shards,
 MPS, MIG and suspension; what a job's processes hold open with and without
 `ConstrainDevices`; the `nvidia-caps` minors (1 and 2 for the two shared
 capabilities); and the cgroup path of a `slurmd` that runs in a container or
@@ -531,8 +553,9 @@ Not checked, confirm on lab cluster:
 With `--lists`, XLR-002 also reports matches on your pool and process lists,
 and XLR-006 compares the GPUs allocated to each tenant with the agreed share.
 Both are described in the guide, [Operator lists](GUIDE.md#operator-lists).
-They rely on `--sacct-span`, the period `sacct` was asked for
-([why](GUIDE.md#the-period-of-the-sacct-output)).
+They rely on the period `sacct` was asked for, which the export script writes
+into its file and `--sacct-span` states for others
+([why](GUIDE.md#the-sacct-file)).
 Without `--lists` the output is what it was before. The evaluation below runs
 without lists.
 

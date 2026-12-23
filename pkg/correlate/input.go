@@ -107,6 +107,8 @@ type Job struct {
 	End    time.Time // zero while the job is still running
 	State  string
 	Ref    Ref
+	// Cluster is the Cluster column of sacct.
+	Cluster string
 	// Conflict is set when the sacct output holds rows for this JobID that
 	// contradict each other. Such a job proves nothing either way.
 	Conflict bool
@@ -136,6 +138,10 @@ type Dataset struct {
 	spans        []statedSpan   // periods stated for the sacct files
 	hidden       map[int]string // by source: requeued jobs that may hide a run
 	proven       map[int]bool   // by source: files that show -D was used
+	exported     map[int]export // by source: the header of an export
+	cluster      string         // the first cluster a sacct or scontrol file names
+	named, bare  bool           // sacct files with and without their cluster
+	refused      error          // why no sacct file is used
 	skippedAt    []string
 	truncated    int // gpu_process records with a comm, exe or device path that was cut
 	problems     map[Layer]string
@@ -256,13 +262,10 @@ func (d *Dataset) LoadSacct(path string, loc *time.Location) error {
 	}
 	defer f.Close()
 	src := d.source(path)
-	jobs, skipped, named, hint, err := readSacct(f, src, loc)
-	if err != nil {
+	if err := d.addSacctFrom(src, f, loc); err != nil {
 		d.fail(d.Sources[src], []Layer{Scheduler}, err)
 		return fmt.Errorf("%s: %w", SafeText(path), err)
 	}
-	d.addJobs(src, jobs, skipped, named)
-	d.addHint(src, hint)
 	return nil
 }
 
@@ -283,9 +286,12 @@ func (d *Dataset) addHint(src int, hint dupHint) {
 	}
 }
 
-// onStatement reports whether a stated file says nothing about -D either way.
+// onStatement reports whether a period rests on the operator's word.
 func (d *Dataset) onStatement() bool {
-	return slices.ContainsFunc(d.spans, func(w statedSpan) bool { return !d.proven[w.src] && d.hidden[w.src] == "" })
+	return slices.ContainsFunc(d.spans, func(w statedSpan) bool {
+		_, exported := d.exported[w.src]
+		return !exported
+	})
 }
 
 func (d *Dataset) addJobs(src int, jobs []Job, skipped []int, named bool) {
@@ -299,6 +305,50 @@ func (d *Dataset) addJobs(src int, jobs []Job, skipped []int, named bool) {
 			d.skippedAt = append(d.skippedAt, d.RefString(Ref{src, line}))
 		}
 	}
+}
+
+// oneCluster says why the jobs of a sacct file, with what was read before,
+// may be of two clusters. Node names repeat between clusters and the other
+// records name none, so then nobody is named, whichever file came first.
+func (d *Dataset) oneCluster(jobs []Job) error {
+	named := false
+	for _, j := range jobs {
+		if j.Cluster == "" {
+			continue
+		}
+		named = true
+		if d.cluster == "" {
+			d.cluster = j.Cluster
+		}
+		if j.Cluster != d.cluster {
+			return twoClusters(d.cluster, j.Cluster)
+		}
+	}
+	if named && d.scontrol.mixed {
+		return errScontrolClusters
+	}
+	d.named = d.named || named
+	d.bare = d.bare || (!named && len(jobs) > 0)
+	if d.named && d.bare {
+		return errors.New("one sacct file names its cluster and another does not name its cluster, so both cannot be told to be of one; no job of either is used (add Cluster to sacct -o)")
+	}
+	return nil
+}
+
+func twoClusters(a, b string) error {
+	return fmt.Errorf("the input names two clusters, %s and %s, so no job of either is used; give the files of the cluster whose nodes were recorded", SafeText(a), SafeText(b))
+}
+
+// refuseSacct drops what every sacct file said, and every later one too.
+func (d *Dataset) refuseSacct(why error) {
+	d.refused = why
+	d.dropSacct()
+}
+
+// dropSacct forgets what every sacct file said.
+func (d *Dataset) dropSacct() {
+	d.Jobs, d.spans, d.hidden, d.proven, d.exported = nil, nil, nil, nil, nil
+	d.sacctRead, d.sacctName, d.sacctSkipped, d.skippedAt = false, false, 0, nil
 }
 
 // LoadFlows reads a flow file.
@@ -344,13 +394,10 @@ func (d *Dataset) AddFlows(label string, flows []Flow) {
 func (d *Dataset) AddSacct(label, text string, loc *time.Location) error {
 	d.given["sacct"] = true
 	src := d.source(label)
-	jobs, skipped, named, hint, err := readSacct(strings.NewReader(text), src, loc)
-	if err != nil {
+	if err := d.addSacctFrom(src, strings.NewReader(text), loc); err != nil {
 		d.fail(d.Sources[src], []Layer{Scheduler}, err)
 		return err
 	}
-	d.addJobs(src, jobs, skipped, named)
-	d.addHint(src, hint)
 	return nil
 }
 
@@ -379,7 +426,8 @@ func (d *Dataset) Without(l Layer) *Dataset {
 		drop[telemetry.TypeGPUProcess] = true
 	}
 	if l != Scheduler {
-		c.Jobs, c.spans, c.hidden, c.proven = d.Jobs, d.spans, d.hidden, d.proven
+		c.Jobs, c.spans, c.hidden, c.proven, c.exported = d.Jobs, d.spans, d.hidden, d.proven, d.exported
+		c.cluster, c.named, c.bare, c.refused = d.cluster, d.named, d.bare, d.refused
 	}
 	if l != Network {
 		c.Flows = d.Flows
@@ -450,6 +498,10 @@ func (d *Dataset) Status(l Layer) LayerStatus {
 		}
 	default:
 		st.Status = LayerPresent
+	}
+	// Also for a day without jobs, which leaves the layer empty.
+	if l == Scheduler && !d.removed[l] {
+		st.Notes = append(st.Notes, d.exportNotes()...)
 	}
 	if st.Status == LayerPresent || st.Status == LayerDegraded {
 		// Each of these leaves the layer usable and the report incomplete.
@@ -780,6 +832,9 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
+		if strings.HasPrefix(line, exportMark) {
+			return nil, nil, false, dupHint{}, fmt.Errorf("line %d: a line of the export script without the header of an export before it; the file was cut apart or joined", n)
+		}
 		if col == nil {
 			if !utf8.ValidString(line) {
 				return nil, nil, false, dupHint{}, fmt.Errorf("line %d: the header is not valid UTF-8", n)
@@ -871,12 +926,12 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 		}
 		j := Job{
 			Kind: "slurm", ID: id, Name: strings.ToValidUTF8(name, "?"), User: get("user"), Tenant: get("account"),
-			Nodes: names, GPUs: tresGPUs(get("alloctres")), Start: start, End: end, State: state, Ref: Ref{src, n},
+			Nodes: names, GPUs: tresGPUs(get("alloctres")), Start: start, End: end, State: state, Ref: Ref{src, n}, Cluster: get("cluster"),
 		}
 		if j.Tenant == "" {
 			j.Tenant = j.User
 		}
-		if err != nil || (!end.IsZero() && end.Before(start)) || tooLong(j.User, j.Tenant, j.State) {
+		if err != nil || (!end.IsZero() && end.Before(start)) || tooLong(j.User, j.Tenant, j.State, j.Cluster) {
 			skipped = append(skipped, n)
 			continue
 		}

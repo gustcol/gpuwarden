@@ -77,10 +77,6 @@ func TestWithoutProofOfDuplicatesNothingRestsOnSacctAlone(t *testing.T) {
 		if got := f.Entities.Job == ""; got != c.suspect {
 			t.Errorf("%s: %+v %q", name, f.Entities, f.Notes)
 		}
-		rep := withLists(t, w.ds(t), dayShares)
-		if strings.Contains(schedulerNotes(rep), restsOnStatement) {
-			t.Errorf("%s: the file does give a hint: %s", name, schedulerNotes(rep))
-		}
 	}
 }
 
@@ -211,7 +207,9 @@ func TestProcessesInSeveralJobsWithFlows(t *testing.T) {
 	w.job("2", "a", "s1", 0, 60)
 	w.span(0, 90)
 	f := listedRun(t, w)
-	if n := strings.Join(f.Notes, "; "); f.Entities.Job != "" || f.Entities.Tenant != "" || !strings.Contains(n, "different jobs") {
+	// The jobs run side by side, so the listed flow is not attributed, and the
+	// processes name what they prove alone: the tenant of both jobs.
+	if n := strings.Join(f.Notes, "; "); f.Entities.Job != "" || f.Entities.Tenant != "a" || !strings.Contains(n, "different jobs") {
 		t.Errorf("%+v %q", f.Entities, f.Notes)
 	}
 }
@@ -256,7 +254,6 @@ func TestDuplicatesHint(t *testing.T) {
 		"a resized row of its own":    {[]string{row("7", "x", "u", "a", "RESIZING", t1, 1)}, true},
 		"its number, another user":    {[]string{row("7", "x", "v", "a", "FAILED", t1, 0)}, true},
 		"its number, another account": {[]string{row("7", "x", "u", "b", "FAILED", t1, 0)}, true},
-		"two clusters":                {pair("x", "u", "a", t1, "y", "u", "a", t2), true},
 		"no user":                     {pair("x", "", "a", t1, "x", "", "a", t2), true},
 		"no account":                  {pair("x", "u", "", t1, "x", "u", "", t2), true},
 		"an end that cannot be read": {[]string{

@@ -115,7 +115,7 @@
           "id": "rule-gpu-metrics",
           "title": "GPU metrics endpoint reachable by tenants",
           "summary": "A rule and a network probe that check whether a tenant can read the GPU metrics exporter, which shows other tenants' pod names and load.",
-          "status": "active",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "The rule passes its fixtures and the probe gives a clear result against a stub exporter on a CPU-only lab."
@@ -779,8 +779,8 @@
         {
           "id": "int-slurm-metrics",
           "title": "Slurm metrics and accounting",
-          "summary": "Read job records from Slurm accounting and queue metrics from its own metrics endpoint in version 25.11 and newer.",
-          "status": "next",
+          "summary": "Read job records from Slurm accounting and queue metrics from its own metrics endpoint in version 25.11 and newer. A daily export of the job records works and ran on a real Slurm; the metrics are still to come.",
+          "status": "active",
           "scenarios": [
             "S1",
             "S3",

@@ -1,0 +1,13 @@
+[Unit]
+Description=Daily sacct export for gpuwarden correlate
+
+[Timer]
+# Hourly, like the cron line in docs/GUIDE.md: a run that finds a day already
+# there does nothing, and one that finds slurmctld's queue to slurmdbd busy is
+# made up an hour later. Persistent runs it after the next boot when the host
+# was down.
+OnCalendar=*-*-* *:20:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -12,7 +12,7 @@ run=${GPUWARDEN_RUN:-/run}
 # not die even from SIGKILL. So the output goes to a file, and after the wait
 # the script goes on without it. While such a process is there, no other check
 # is started.
-line=''
+line='' killed=''
 stuck=$run/gpuwarden-node-check.stuck
 started() { # the start time of a process that still runs, or nothing
   local stat fields
@@ -35,6 +35,7 @@ else
     sleep 0.1
   done
   if [[ $(jobs -rp) ]]; then
+    killed="not finished: killed after $wait s"
     kill -KILL "$pid" 2>/dev/null
     sleep 0.5
     if [[ $since && $(started "$pid") == "$since" ]]; then
@@ -43,6 +44,7 @@ else
   fi
   line=$(head -c 4096 "$out")
   rm -f "$out"
+  [[ -z $killed ]] || line=$killed${line:+", it had written: $line"}
 fi
 timeout -k 1 5 "$logger" -t gpuwarden-node-check -- "epilog job ${SLURM_JOB_ID:-?}: ${line:-no output}"
 exit 0

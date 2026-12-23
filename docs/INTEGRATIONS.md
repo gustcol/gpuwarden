@@ -648,8 +648,9 @@ run. The examples are in [`deploy/node-check`](../deploy/node-check) and expect
 the binary at `/usr/local/bin/gpuwarden`.
 
 They follow the documented contract of each tool. The scripts and the NHC
-function are tested with stand-in binaries. None of them has run inside Slurm,
-NHC or Node Problem Detector yet. The [GCM health check](#inside-meta-gcm) has
+function are tested with stand-in binaries. The Slurm hooks and the NHC check
+have also run in a [Slurm lab](GUIDE.md#what-has-run-on-a-real-slurm). Nothing
+has run inside Node Problem Detector yet. The [GCM health check](#inside-meta-gcm) has
 run inside GCM, in a container with made-up node data.
 
 | Slot | What the tool does with a failure | Example |
@@ -828,8 +829,8 @@ Know this before you wire it up:
 What was run: GCM at commit `c8c4588`, installed from its source with its locked
 `requirements.txt`, on Python 3.12 in a container without a network. The real
 `gpuwarden` binary judged made-up `/proc` and `/dev` trees and gave OK, WARNING,
-CRITICAL and UNKNOWN through GCM's `file` sink. It has not run on a GPU node, in
-a real Slurm Prolog or Epilog, under Nagios or with a network sink.
+CRITICAL and UNKNOWN through GCM's `file` sink. GCM has not run on a GPU node,
+in a real Slurm Prolog or Epilog, under Nagios or with a network sink.
 `tools/gcm-test.sh` repeats the tests.
 
 ### Reading GCM's data

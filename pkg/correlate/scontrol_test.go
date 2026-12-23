@@ -275,6 +275,39 @@ func TestReadListPids(t *testing.T) {
 	}
 }
 
+// With Contain in PrologFlags the extern step is listed with PID -1, a step
+// without a process. It names nobody and is no line that could not be read.
+func TestReadListPidsStepWithoutAProcess(t *testing.T) {
+	in := "PID      JOBID    STEPID   LOCALID GLOBALID\n" +
+		"-1       2        extern   0       0        \n" +
+		"66       2        extern   -       -        \n" +
+		"-1       3        batch    0       0        \n" +
+		"-1       x        extern   0       0        \n" +
+		"-2       4        extern   0       0        \n"
+	pids, rejected, err := ReadListPids(strings.NewReader(in), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pids) != 1 || pids[0].PID != 66 || !slices.Equal(rejected, []int{4, 5, 6}) {
+		t.Errorf("%+v, rejected %v", pids, rejected)
+	}
+}
+
+// scontrol prints a sentence instead of the table on a node without steps.
+func TestReadListPidsOfAnIdleNode(t *testing.T) {
+	const idle = "No job steps exist on this node.\n"
+	for _, ok := range []string{idle, "\n" + idle + "\n", idle + idle} {
+		if pids, rejected, err := ReadListPids(strings.NewReader(ok), 0); err != nil || len(pids) != 0 || len(rejected) != 0 {
+			t.Errorf("%q: %v %v %v", ok, pids, rejected, err)
+		}
+	}
+	for _, bad := range []string{idle + "100 7 0 0 0\n", idle + "PID JOBID STEPID LOCALID GLOBALID\n", "No job steps exist on this\n"} {
+		if _, _, err := ReadListPids(strings.NewReader(bad), 0); err == nil {
+			t.Errorf("%q: no error", bad)
+		}
+	}
+}
+
 func FuzzReadScontrolJobs(f *testing.F) {
 	f.Add(jobsDoc(oneNode(7, "n1", "gpu:a100:2(IDX:0,2)")))
 	f.Add(jobsDoc(sjob{id: 7, start: s0, nodeList: "n[1-3]", nodes: []string{"n[1-3]|shard:2(2/4,0/4),gpu:1(IDX:0)"}}))

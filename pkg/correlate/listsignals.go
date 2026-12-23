@@ -47,7 +47,6 @@ func (ix *index) addListSignals(out *ruleOut) {
 		found[k] = append(found[k], i)
 		before[i] = f.Window
 	}
-	who := ix.attribution(ix.sacctSeen())
 	for _, k := range keys {
 		ss := sigs[k]
 		sort.SliceStable(ss, func(i, j int) bool {
@@ -82,9 +81,7 @@ func (ix *index) addListSignals(out *ruleOut) {
 			}
 		}
 		for _, f := range ix.groupSignals(k, rest) {
-			if k.Pod == "" {
-				who.name(&f, k.Node)
-			}
+			f.listed = true
 			out.findings = append(out.findings, f)
 		}
 	}
@@ -170,6 +167,7 @@ func (ix *index) poolSignals(l *lists.Lists, sigs map[wkey][]signal, out *ruleOu
 			var refs []Ref
 			for _, i := range idx[from:to] {
 				refs = append(refs, ix.flows[i].Ref)
+				s.recs = append(s.recs, i)
 				s.end = maxTime(s.end, flowEnd(ix.flows[i]))
 			}
 			reason := fmt.Sprintf("%d flow record(s) to %s, which is on the operator's pool list (entry %s, %s)", len(refs), peer, e.Text, e.Where)

@@ -8,6 +8,18 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- `deploy/slurm/gpuwarden-sacct-export.sh` writes one `sacct` export per day,
+  with a systemd service and timer. `correlate` reads the period and the flags
+  from the file, so it needs no `--sacct-span`, and refuses a file that was
+  cut, joined or edited. The report says when each export was saved. The script
+  skips days that `slurmdbd` may have purged, waits for the `slurmctld` queue
+  to `slurmdbd` to drain, and takes only a directory that others cannot write
+  to. It ran on a real Slurm (25.11.9 built from
+  source, 24.11.5 from Debian) in a lab without GPUs, not under a real cron or
+  systemd.
+- The Slurm scan, `correlate` and the node check hooks have run on a real Slurm
+  for the first time, in the same lab
+  ([what ran](docs/GUIDE.md#what-has-run-on-a-real-slurm)).
 - `gpuwarden correlate --lists <file>` reads your own lists of mining pool
   endpoints, process names and agreed GPU shares. Matches add to XLR-002, and
   the new rule XLR-006 reports tenants that were allocated more GPUs than
@@ -35,6 +47,20 @@ the text of the GitHub release. The version rules are in
 
 ### Changed
 
+- XLR-002 names the Slurm job and account of a finding about a node from the
+  records that carry the name: listed flows, or a process in a job cgroup.
+  Small regular flows to unlisted peers in the same finding are not judged, and
+  a note says so. A process still names its job when the listed flows next to
+  it cannot be placed, unless one of them cannot be that job's. A named finding
+  shows no peer from other records. Listed flows in jobs of one account that
+  followed one another name the account alone. Regular flows alone name nobody,
+  and a note says which job held the node.
+- Once `sacct` files or `scontrol` output name two clusters, or one `sacct`
+  file has a `Cluster` column and another does not, no job of any `sacct` file
+  is used.
+- With `--sacct-span`, or exports that state their period, the GPU share window
+  of XLR-006 ends where the period ends. Over quiet days only the last share
+  window is judged.
 - The documented `sacct` command for `correlate` now has `-D`, so that the
   earlier runs of a requeued job are listed.
 - A live scan lists Services. Apply `deploy/scanner-rbac.yaml` again: with the
@@ -42,6 +68,14 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- `scontrol listpids` output with a `-1` PID on an `extern` step, or with only
+  `No job steps exist on this node.`, is no longer counted as unreadable.
+- XLR-003 no longer says that no Slurm job held a node when a long flow record
+  starts before a job and runs into it.
+- The export script says that `slurmdbd` cannot be reached, with exit 3,
+  instead of blaming the user's rights.
+- The Slurm Prolog, Epilog and health check hooks and the NHC check say when
+  the node check was killed for taking too long.
 - A live scan inside a pod failed with "connection to the server
   localhost:8080 was refused" when the pod had no kubeconfig, so the scan job
   of the Helm chart and of `deploy/prometheus` never ran. `kubectl` ignores the

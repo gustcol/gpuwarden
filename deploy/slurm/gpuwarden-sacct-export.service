@@ -1,0 +1,13 @@
+# Writes the sacct export of the days that are missing. Run it on a host where
+# sacct works, as a user that sees the jobs of all users (docs/GUIDE.md).
+[Unit]
+Description=Daily sacct export for gpuwarden correlate
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/gpuwarden-sacct-export.sh -o /var/lib/gpuwarden/sacct
+StateDirectory=gpuwarden/sacct
+StateDirectoryMode=0700
+UMask=0077

@@ -17,8 +17,9 @@ What has and has not been tested:
   host and not inside a cluster. B5 ran on k3s and was inconclusive (no GPU
   node). Expect small differences on a cluster you have not tried, and
   write down what you changed.
-- The Slurm scan has only run on saved output (section 8). The Nebius lab is
-  prepared but has not been run.
+- On Slurm, the scan and the hooks have run in a container lab without GPUs
+  ([what ran](GUIDE.md#what-has-run-on-a-real-slurm)). The GPU lab of section 8
+  has not been built.
 - Nothing has been validated on a production cluster.
 
 ## 1. Build
@@ -340,13 +341,12 @@ kubectl delete namespace gpuwarden-e4
 kubectl delete -f lab/e2-tenants.yaml      # only if you want the tenants gone
 ```
 
-## 8. Slurm lab (not built yet)
+## 8. Slurm lab with GPUs (not built yet)
 
-There is no running Slurm cluster in the lab yet; a Nebius lab (Soperator) is
-prepared and has not been run. The Slurm collector has only been run
-against the saved output in `test/fixtures/slurm/`, which was written by hand to
-look like real `scontrol` output, so the first live run may show differences
-in the format. Until a cluster exists:
+There is no Slurm cluster with GPU nodes in the lab yet; a Nebius lab
+(Soperator) is prepared and has not been run. The saved output in
+`test/fixtures/slurm/` was written by hand to look like real `scontrol` output.
+Until a cluster exists:
 
 ```
 bin/gpuwarden scan --slurm-dir test/fixtures/slurm/bad    # exit 1, one finding per Slurm rule

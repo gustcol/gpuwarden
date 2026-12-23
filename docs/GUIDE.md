@@ -20,7 +20,8 @@ rule details and known limits.
   computing, checks that claim against the settings (see
   [Confidential computing checks](#confidential-computing-checks)).
 - `gpuwarden scan --slurm` does the same kind of check for a Slurm cluster, see
-  [Slurm](#slurm) below. It has only run against saved command output so far.
+  [Slurm](#slurm) below. It has run on a real Slurm in a lab without GPUs, see
+  [What has run on a real Slurm](#what-has-run-on-a-real-slurm).
 - `gpuwarden scan --fabric-dir` checks saved InfiniBand partition and subnet
   manager settings, see [InfiniBand](#infiniband) below. It has not run against
   a real fabric.
@@ -42,7 +43,7 @@ rule details and known limits.
   not evaluated. It has only run on synthetic recordings, and there is no
   flow collector yet. On Slurm, saved `scontrol -d show job --json` output
   (`--scontrol-jobs`) lets XLR-001 tell which job was given which GPU. That
-  has not run against a live Slurm cluster either. See
+  has run on a real Slurm with made-up GPU devices. See
   [docs/CORRELATE.md](CORRELATE.md). With your own lists it also matches
   mining pools and process names and compares each tenant's GPU allocation
   with the agreed share, see [Operator lists](#operator-lists).
@@ -317,12 +318,12 @@ find crypto miners and tenants that use more than agreed on your own cluster.
 This has only run on synthetic recordings.
 
 ```
-gpuwarden correlate --telemetry agent.jsonl --sacct sacct.txt --flows flows.jsonl \
-  --lists lists.yaml --sacct-span 2026-03-02T06:00:00/2026-03-02T18:00:00
+gpuwarden correlate --telemetry agent.jsonl --flows flows.jsonl \
+  --sacct sacct-2026-03-02.txt --lists lists.yaml
 ```
 
-`--sacct-span` repeats what `sacct -S` and `-E` were given, see
-[The period of the sacct output](#the-period-of-the-sacct-output).
+The `sacct` file comes from the export script, see
+[The sacct file](#the-sacct-file).
 
 [docs/lists.example.yaml](lists.example.yaml) holds documentation addresses
 only:
@@ -417,19 +418,57 @@ follows the usual rule:
 A list never removes or lowers a finding. `--known-peers` and `--host-allow`
 do not apply to the lists.
 
-A finding about a node, not a pod, names a Slurm job and its account only when
-nothing leaves room for another owner:
+A finding about a node, not a pod, names a Slurm job and its account only from
+records that carry a name, and only when nothing in them or in the `sacct`
+output leaves room for another owner. Two kinds of record carry a name:
 
-- every matching process is in the cgroup of that one job (`slurmJob` of the
-  agent record). A daemon, a login process or a process of another job leaves
-  the finding without a name;
-- matching flow records have only a node and a time. They name a job only on a
-  node without pods (a pod on the host network looks the same), when
-  `--sacct-span` covers them and every record lies inside one job that held the
-  node alone. A job shown as running counts up to the stated end.
+- a matching process, which is in the cgroup of one job (`slurmJob` of the agent
+  record). A daemon, a login process or a process of no job leaves the finding
+  without a name;
+- a listed flow. It has only a node and a time, so it names a job only on a node
+  without pods (a pod on the host network looks the same), when the period of
+  the `sacct` output covers it, and when every listed flow record of the finding
+  lies inside one job that held the node alone, to the end of its duration. A
+  job shown as running counts up to the stated end.
 
-A process seen in several jobs of one tenant on a node names the tenant and no
-job.
+One limit: a listed flow does not say which process sent it. A process that
+outlives its job and reaches a listed pool during the next job puts the next
+job's name on the finding, when no record of the process itself is there.
+
+When a finding has both kinds and the listed flows can be placed, they have to
+agree. A process of one job and listed flows of another name nobody. When the
+listed flows cannot be placed at all (no stated period, pods on the node, two
+jobs on it at once, a record that runs from the process's job into the next
+one), the process names its job, and a note says that the listed flows are not
+attributed.
+
+That does not hold when one of those records cannot be the process's job: the
+`sacct` output covers the whole of it, on a node without pods, and the job of
+the process is not among those that held the node then. One other job, several
+or none at all make no difference, and nobody is named. The allowed clock skew
+widens each job at both ends first.
+
+Small flows at regular intervals to a peer that is not listed carry no name. A
+time daemon, a monitoring agent or a license client on the node makes the same
+pattern. A finding that has only these stays unnamed, and a note says which job
+held the node then. Next to a listed flow or a process they are not judged at
+all. They stay in the finding's evidence, window and severity, and a note says
+that they may come from the node itself or from another job. When the severity
+is higher only because of them, the note says that too.
+
+A poll like that can still cost a name. It can join listed matches that are
+hours apart into one finding, and all of them are then judged together. Matches
+in different jobs of different accounts then name nobody.
+
+The name covers the records it rests on and nothing else in the finding. The
+window can be much longer, so when the finding holds other records the note
+gives the time those records span. A named finding shows a peer only when it is
+one of the listed flows the name rests on.
+
+Processes seen in several jobs of one tenant on a node name the tenant and no
+job. So do listed flows that lie in jobs of one tenant that followed one
+another, when each record is inside one of them and no other tenant held the
+node in between.
 
 Otherwise job and tenant are left empty and the finding says why.
 
@@ -440,71 +479,152 @@ A finding shows the list entry, its file and line, and the same short process
 name that other findings show. It does not print the executable path, which
 can hold a user name.
 
-### The period of the sacct output
+### The sacct file
 
-A `sacct` file cannot show what it leaves out. `sacct -S` lists every job that
-was eligible or running in the period, older ones with their real start, so
-the earliest time in the file says nothing about the jobs that ended before
-`-S`. State the period yourself:
+A `sacct` file cannot show what it leaves out: jobs that ended before the
+period, earlier runs of requeued jobs, jobs of other users. GPUWarden has to be
+told how the file was made. The export script says it in the file.
+
+**Install** it on a host where `sacct` works. It needs `bash`, GNU `date`,
+`sha256sum`, `awk`, `find`, `stat`, `realpath` and `ln`, and `sdiag` next to
+`sacct`.
+
+```
+install -m 0755 deploy/slurm/gpuwarden-sacct-export.sh /usr/local/sbin/
+install -m 0644 deploy/slurm/gpuwarden-sacct-export.service \
+  deploy/slurm/gpuwarden-sacct-export.timer /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now gpuwarden-sacct-export.timer
+systemctl start gpuwarden-sacct-export.service    # the first export, now
+```
+
+With cron instead, make the directory first. Any minute will do:
+
+```
+install -d -m 0700 /var/lib/gpuwarden/sacct
+```
+
+```
+20 * * * * /usr/local/sbin/gpuwarden-sacct-export.sh -o /var/lib/gpuwarden/sacct
+```
+
+Cron and systemd start with a short `PATH`. When Slurm is installed somewhere
+else, say where: a `PATH=/opt/slurm/bin:/usr/bin:/bin` line in the crontab, or
+`Environment=PATH=...` in `systemctl edit gpuwarden-sacct-export.service`.
+
+**Read** the days you want. No other flag is needed:
+
+```
+gpuwarden correlate --sacct sacct-2026-03-01.txt --sacct sacct-2026-03-02.txt \
+  --telemetry agent.jsonl --flows flows.jsonl --lists lists.yaml
+```
+
+What the script does:
+
+- One file per UTC day, `sacct-<day>.txt`, midnight to midnight, so daylight
+  saving changes nothing. `sacct` lists a job from the time it became eligible,
+  so a job that was eligible before midnight is in the earlier day's export
+  even if it started after midnight. A day is written a quarter of an hour after it ends
+  at the earliest. Each run looks at the last 7 days (`-n`) and writes the ones
+  that are missing, so a missed run is made up.
+- It runs `sacct -a -D -X -P --local` with `TZ=UTC`, and asks for `Cluster`
+  and `Restarts` when this Slurm has them. It does not export job names.
+- The file starts with a line that states the period, the save time and the
+  flags, and ends with a count and a sum of its rows. It is written under
+  another name first, with mode 0600, then linked to its name, and never
+  written again. So the directory needs a file system with hard links, and of
+  two runs at once the first keeps its file. To export a day
+  again, delete its file.
+- The directory and everything above it must belong to root or the user that
+  runs the script, without write access for group or others. A sticky
+  directory above it, such as `/tmp`, is accepted. The path may not go through
+  a symbolic link. A file of that name that is not a plain file of this user is
+  an error.
+- `correlate` reads the times of such a file as UTC, whatever `--sacct-tz`
+  says. A file that was cut, joined or edited is an error and the run is
+  incomplete. The sum catches mistakes, not someone who means to forge a file.
+  Once a run sees two clusters, in the `Cluster` column of any `sacct` file or
+  in the `scontrol` output, no job of any `sacct` file is used, whichever file
+  came first. The same goes for a `sacct` file without the column next to one
+  with it, because nothing says both are of one cluster.
+- Before it exports, it reads `DBD Agent queue size` from `sdiag`
+  ([manual](https://slurm.schedmd.com/sdiag.html)): what `slurmctld` has not
+  sent to `slurmdbd` yet is not in `sacct`. It waits up to five minutes for the
+  queue to drain and then gives up until the next run. When `sdiag` cannot be
+  read it exports all the same and writes that into the file.
+- It does not write a day that `PurgeJobAfter` of `slurmdbd.conf` may already
+  have removed jobs from. That is an error only for the newest day.
+- It exits 3 when Slurm fails or is not ready (`slurmdbd` that cannot be
+  reached included), 4 when a file or the directory
+  cannot be used and 5 when the user may not see all jobs. Cron mails the
+  message, systemd marks the unit as failed.
+
+**Who can run it.** With `PrivateData=jobs` in `slurmdbd.conf`, `sacct -a`
+lists only the caller's own jobs, and those of accounts it coordinates, without
+a word. Root, `SlurmUser` and users with `AdminLevel` `Operator` or
+`Administrator` see everything
+([slurmdbd.conf](https://slurm.schedmd.com/slurmdbd.conf.html#OPT_PrivateData)).
+The script reads the setting with `sacctmgr show configuration` and stops with
+exit 5 when the user is none of these. An operator account is enough:
+`sacctmgr modify user <name> set adminlevel=Operator`.
+
+**What stays yours to check.**
+
+- A job can reach `slurmdbd` after the export was saved, for example after an
+  outage or a queue that nobody could check. The report says when each export
+  was saved, also next to a name that rests on it. After a `slurmdbd` outage,
+  delete the files of the days it touched and export them again (`-n` reaches
+  further back).
+- Jobs that are gone and still shown as running count against their tenant.
+  `sacctmgr show runawayjobs`
+  ([manual](https://slurm.schedmd.com/sacctmgr.html#OPT_RunawayJobs)) lists
+  them and offers to close them. A finding says when it rests on a job shown as
+  running. After closing them, delete the files of the days since the oldest of
+  them started and export those again.
+- One export covers one cluster, the one of the host it runs on. Give
+  `correlate` the files of the cluster whose nodes you are looking at.
+- Telemetry that runs past midnight needs the export of that day too. It is
+  there a quarter of an hour after the day ends. Until then, cut the telemetry
+  at the end of the last export. The report says so.
+
+#### By hand
 
 ```
 TZ=UTC sacct -a -D -X -P -S 2026-03-02T06:00:00 -E 2026-03-02T18:00:00 \
-  -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES > sacct.txt
+  -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES,Cluster > sacct.txt
 
 gpuwarden correlate --sacct sacct.txt \
   --sacct-span 2026-03-02T06:00:00/2026-03-02T18:00:00 ...
 ```
 
-- Give the values of `-S` and `-E`, as `YYYY-MM-DDTHH:MM:SS` or `YYYY-MM-DD`
-  (midnight). They are read in `--sacct-tz`, like the times in the file. The
-  [sacct manual](https://slurm.schedmd.com/sacct.html) does not say in which
-  zone `sacct` reads them. Running it with `TZ=UTC`, as above, avoids the
-  question. Relative forms such as `now-1days` are not accepted. Without `-E`,
-  `sacct` uses the time it runs, so give that time.
-- The statement has three parts. The file is complete from `-S` to `-E`: it
-  lists every job of every user, account, partition and cluster in the period,
-  so do not make it for a filtered export. It was exported with `-D`. And it
-  was saved at or after `-E`.
-- `-D` (`--duplicates`) matters. Without it `sacct` shows only the latest
-  record of a job ID, so a user can hide what a job did by requeueing it.
-  Without `-D` a job has two rows only while it is resized ([the query in
-  slurmdbd](https://github.com/SchedMD/slurm/blob/master/src/plugins/accounting_storage/mysql/as_mysql_jobacct_process.c)
-  skips every other repeat), so a file in which some job has two runs shows
-  that `-D` was used, for that file only. A job is told apart by job ID, user,
-  account and cluster; with `-L` or `-M` add `Cluster` to `-o`. When a
-  requeued job has one run and nothing in its file shows `-D`, a warning is
-  printed, no job is named from `sacct` alone and no tenant is judged to be
-  within its share from `sacct`. A requeue is seen by the state `REQUEUED`, or
-  by the `Restarts` column, which you can add to `-o` on Slurm 25.05 or later.
-- A file that shows neither is taken on your word, and the report says so.
-- Before the export, run `sacctmgr show runawayjobs`
-  ([manual](https://slurm.schedmd.com/sacctmgr.html#OPT_RunawayJobs)). A job
-  that is gone and still shown as running counts against its tenant. The
-  command lists such jobs and offers to close them. A finding says when it
-  rests on a job shown as running.
-- A file whose modification time is before the stated end is refused. A copy
-  or a download can set that time anew, so it only catches mistakes: that the
-  file was saved after `-E` remains your statement.
-- With several `--sacct` files give one `--sacct-span` for each, in the same
-  order. The window counts as covered by all of them together, so split an
-  export by time, not by account. The holes between the periods may add up to
-  1% of the window.
-- Everything is judged up to `-E` and cut off there. A nightly export with
-  `-E` at midnight, run a few minutes later, holds jobs that ended after
-  midnight, and that is fine. A job still running when the file was saved ran
-  through `-E` and counts up to it. An end in the future is refused.
-- A job may even start after `-E`. Without `-s`, `sacct` selects on the time a
-  job became eligible to run ([the query in
-  slurmdbd](https://github.com/SchedMD/slurm/blob/master/src/plugins/accounting_storage/mysql/as_mysql_jobacct_process.c)),
-  so a job that waited in the queue is listed with a later start. It draws a
-  warning with its time, in case `-E` was mistyped, and nothing of it counts.
-- Do not use `-s` for this export. It lists only jobs in the states you name.
-- Without it no job is named from `sacct` alone and no tenant is judged to be
-  within its share from `sacct`. Use over the share is still reported.
-- Without it, that the file holds no job for a node or a GPU is not evidence
-  either. XLR-001 and XLR-003 still report what they see, say so in a note, and
-  rate it without the scheduler layer. So the severity can be lower than with
-  the period stated.
+`--sacct-span` is your statement that the file is complete from `-S` to `-E`
+(every job of every user, account and partition, no `-s`), was made with `-D`
+and was saved at or after `-E`. The report says that it rests on this.
+
+- Write one export per file and never append to one. Two exports in one file
+  can look as if `-D` had been used.
+- Times are `YYYY-MM-DDTHH:MM:SS` or `YYYY-MM-DD` (midnight), read in
+  `--sacct-tz` like the file. `TZ=UTC` avoids the question of which zone
+  `sacct` reads `-S` and `-E` in. An end in the future is refused.
+- Give one `--sacct-span` for each file made by hand, in the same order. The
+  holes between periods may add up to 1% of the window. For a file of the
+  script none is needed, and one that differs from its header is refused.
+- A file whose modification time is before the end is refused. A copy can set
+  that time anew, so it only catches mistakes.
+- A requeued job with one run, in a file where no job has two, means that `-D`
+  may be missing: a warning is printed, no job is named from `sacct` alone and
+  no tenant is judged to be within its share. A requeue is seen by the state
+  `REQUEUED` or the `Restarts` column (Slurm 25.05 or later).
+- One run covers one cluster, so do not use `-L` or `-M` to list several. Keep
+  `Cluster` in `-o`: a file without it cannot be read next to an export.
+- A job may start after `-E`, because `sacct` selects on the time it became
+  eligible. It draws a warning and nothing of it counts.
+
+Without a stated period, from a header or from `--sacct-span`, no job is named
+from `sacct` alone and no tenant is judged to be within its share. Use over the
+share is still reported. That the file holds no job for a node or a GPU is not
+evidence then either: XLR-001 and XLR-003 still report what they see, say so in
+a note, and rate it without the scheduler layer.
 
 ### GPU share (XLR-006)
 
@@ -513,11 +633,13 @@ is rated low, and it runs only when the lists hold `gpuShares`.
 
 **What is measured.** The average number of GPUs allocated to a tenant over
 the window: GPU-hours divided by the length of the window. The window ends at
-the last pod round, `sacct` time or stated `-E`, and no `sacct` time counts
-past the stated `-E`. A job shown as still running counts up to the stated
-`-E` of its file, or without `--sacct-span` up to the last time in the file. The
+the last pod round, `sacct` time or stated end of the period, and no `sacct`
+time counts past that end. A job shown as still running counts up to the end of
+its file's period, or without one up to the last time in the file. The
 report says which window was judged; check it, because a mistyped year moves
-it. A pod counts its GPU request for as long as
+it. Quiet days at the end of a stated period count too: with `--sacct-span` or
+exports that reach past the last record, only the last window before that end
+is judged. A pod counts its GPU request for as long as
 the inventory lists it. A Slurm job counts the GPUs of `AllocTRES` from start
 to end. This is what was allocated, not what was computed on. A tenant is over
 its share when the average is above the number, with no margin.
@@ -539,8 +661,8 @@ judged, the rule is `degraded` and the run exits 3. It is not judged when:
   pod inventory;
 - flow records without a pod come from a node that no other record names and
   that is not in `--slurm-nodes`;
-- `sacct` input is given without `--sacct-span`, or the stated periods do not
-  cover the window or leave a hole in it;
+- `sacct` input has no stated period, or the periods do not cover the window or
+  leave a hole in it;
 - pod records of one round give one pod two different GPU requests. The
   smaller one is counted, and a finding says which;
 - record times far from the rest were ignored when placing the window;
@@ -1609,8 +1731,8 @@ reads a setting is also listed under "Slurm release not checked", with reason
 code. Values printed in a known form are still judged.
 
 The `test/fixtures/slurm/current-good` and `current-bad` directories are
-synthetic, written from the 26.11.1 source. None of this has been run against a
-live cluster of any of these releases.
+synthetic, written from the 26.11.1 source. Of these releases, 24.11.5 and
+25.11.9 have run for real, see below.
 
 `bin/gpuwarden rules` lists them with the Kubernetes rules. A Slurm scan only
 runs the Slurm rules, and Kubernetes scans do not run them.
@@ -1636,8 +1758,27 @@ scripts, what an Epilog does (GPW-105 only checks that one is set), PAM setup
 such as `pam_slurm_adopt`, containers or enroot settings, which directories
 `namespace.yaml` or `job_container.conf` make private, GPU driver state, or
 whether `ConstrainDevices` really holds on a node. Settings a node overrides
-locally (a node specific `cgroup.conf`) are not seen. It has not been run on
-a real Slurm cluster, and the lab has none running yet (see [docs/LAB.md](LAB.md)).
+locally (a node specific `cgroup.conf`) are not seen.
+
+### What has run on a real Slurm
+
+Slurm 25.11.9, built from source, and 24.11.5 from the Debian packages, both
+in containers on one machine. The GPUs were made-up device files, so nothing
+here says anything about a GPU or its driver.
+
+- On both: the Slurm scan (live on 24.11.5, from saved output of 25.11.9), the
+  export script with `sacct`, and `correlate` on its files.
+- On 25.11.9: `correlate` with `scontrol -d show job --json` and `scontrol
+  listpids`, the Prolog, Epilog and health check hooks, and NHC.
+
+Not run: the export under a real cron or systemd timer, the NHC line that only
+logs, and private `/dev/shm` or `/tmp` (`job_container/tmpfs`,
+`namespace/tmpfs`) with jobs running.
+
+One more check used a real GPU: a single node with Slurm 25.11.9 and an A100. A
+job submitted without `--gres` could open the GPU with `ConstrainDevices=no`
+and could not with `yes`. GPW-100 and `node-check`, run in the job's Epilog,
+agreed with what the job could do.
 
 ### Metrics without a login
 
@@ -2251,8 +2392,9 @@ and `--timeout` (default 2s).
 
 - Tested on made up `/proc`, `/sys` and `/dev` trees, and run once on a Linux
   host without Slurm or a GPU, and as a normal user on one with an NVIDIA GPU.
-  The leftover checks had nothing to do there. It has not run on a live Slurm
-  cluster or inside NHC or NPD. Inside GCM it has run only in a
+  The leftover checks had nothing to do there. The Slurm hooks and the NHC
+  check have run in a [Slurm lab](#what-has-run-on-a-real-slurm). It has not
+  run inside NPD. Inside GCM it has run only in a
   [container with made-up data](INTEGRATIONS.md#inside-meta-gcm).
 - The `cc-` checks were tested on made up trees and run on two Linux servers
   without SEV-SNP or TDX in use. They have not run on a host with SEV-SNP or TDX,
