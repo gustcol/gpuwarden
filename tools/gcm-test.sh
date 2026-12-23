@@ -6,9 +6,20 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 commit=c8c45884bc7b7d4ad120bd6ce42a1c3f07e6b261
-image="gpuwarden-gcm-test:${commit:0:7}"
+python=python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+locked=deploy/gcm/test-requirements.txt
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
+
+# Every package is installed from a hash, and nothing is built in an
+# environment that pip would fill on its own.
+pip='pip install --no-cache-dir --require-hashes --no-build-isolation'
+printf '%s\n' "FROM $python" 'COPY test-requirements.txt /opt/' 'COPY gcm /opt/gcm-src' \
+  "RUN $pip -r /opt/test-requirements.txt" \
+  "RUN $pip -r /opt/gcm-src/requirements.txt" \
+  'RUN pip install --no-cache-dir --no-deps --no-build-isolation /opt/gcm-src' >"$work/Dockerfile"
+# A change to anything above gives the image another name.
+image="gpuwarden-gcm-test:$(cat "$work/Dockerfile" "$locked" | sha256sum | cut -c1-16)"
 
 if ! docker image inspect "$image" >/dev/null 2>&1; then
   src="${GCM_SRC:-}"
@@ -18,12 +29,7 @@ if ! docker image inspect "$image" >/dev/null 2>&1; then
   fi
   mkdir "$work/image"
   git -C "$src" archive --prefix=gcm/ "$commit" | tar -x -C "$work/image"
-  # GCM's locked requirements, then GCM itself. Its pyproject.toml alone takes
-  # a newer OpenTelemetry that GCM does not import.
-  printf '%s\n' 'FROM python:3.12-slim' 'COPY gcm /opt/gcm-src' \
-    'RUN pip install --no-cache-dir -r /opt/gcm-src/requirements.txt' \
-    'RUN pip install --no-cache-dir --no-deps /opt/gcm-src' \
-    'RUN pip install --no-cache-dir pytest ty' >"$work/image/Dockerfile"
+  cp "$work/Dockerfile" "$locked" "$work/image/"
   docker build -t "$image" "$work/image"
 fi
 
