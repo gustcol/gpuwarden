@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 14,
+    "ruleCount": 15,
     "bySeverity": {
       "critical": 1,
       "high": 4,
       "low": 1,
-      "medium": 8
+      "medium": 9
     },
     "rules": [
       {
@@ -147,17 +147,26 @@
           "slurm"
         ],
         "applied": true
+      },
+      {
+        "id": "GPW-114",
+        "title": "Slurm metrics can be read without a login",
+        "severity": "medium",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true
       }
     ]
   },
   "summary": {
     "resources": 11,
-    "findings": 14,
+    "findings": 15,
     "bySeverity": {
       "critical": 1,
       "high": 4,
       "low": 1,
-      "medium": 8
+      "medium": 9
     }
   },
   "findings": [
@@ -240,7 +249,7 @@
         "name": "slurm",
         "apiVersion": "slurm/v1"
       },
-      "message": "Slurm 24.05.3 has known isolation flaws: CVE-2025-43904; fixed in 24.05.8. Source: lists.schedmd.com/mailman3/hyperkitty/list/slurm-users@lists.schedmd.com/thread/B73QHKW6TKE2T5KDWVPIWNE5H4KWX667/ (checked 2026-12-22)",
+      "message": "Slurm 26.05.3 has known isolation flaws: CVE-2026-65107, CVE-2026-65108, CVE-2026-65109, CVE-2026-65138, CVE-2026-65139, CVE-2026-65140, CVE-2026-65165; fixed in 26.05.4. Source: lists.schedmd.com/mailman3/hyperkitty/list/slurm-users@lists.schedmd.com/thread/3YAYJNR6YFN6NLR3S5GVOI6BOTMEZUG5/ (checked 2026-12-22)",
       "remediation": "Upgrade slurmctld, slurmd and slurmdbd to the fixed release named in the finding, or a later one. A distribution package may carry the fix without changing the version number; check its changelog. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
       "controls": [
         "tenant-isolation/patching"
@@ -380,6 +389,23 @@
       "remediation": "Limit who can submit with AllowAccounts or AllowGroups on the partition (or with a partition QOS), or make the partition exclusive per user with OverSubscribe=EXCLUSIVE or ExclusiveUser=YES.",
       "controls": [
         "tenant-isolation/access"
+      ]
+    },
+    {
+      "ruleId": "GPW-114",
+      "severity": "medium",
+      "title": "Slurm metrics can be read without a login",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmConfig",
+        "namespace": "",
+        "name": "slurm",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "MetricsType is metrics/openmetrics, PrivateData is none and MetricsAuthUsers is unset, so anyone who can reach the slurmctld port can read the metrics without a login, including job counts per user and account",
+      "remediation": "On 26.05 and newer, set MetricsAuthUsers to the users that collect metrics, or set PrivateData and remove ignore_private_data from MetricsParameters, which leaves access to root and SlurmUser. Either way nobody can log in until SlurmctldHttpAuthParameters is set, for example jwt_key= with the HS256 key that signs your tokens (AuthAltTypes=auth/jwt issues them). On 25.11, setting PrivateData closes the endpoints to everyone, the collector included. If nothing reads the metrics, remove MetricsType. Restrict who can reach the slurmctld port as well.",
+      "controls": [
+        "tenant-isolation/visibility"
       ]
     },
     {

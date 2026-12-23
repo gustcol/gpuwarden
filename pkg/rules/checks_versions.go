@@ -400,11 +400,13 @@ func slurmVersionNote(all []model.Resource) []string {
 
 // VersionNotes lists the components whose version GPW-056 or GPW-113 could not
 // judge. The rules still ran, so the entries are Partial and the scan is not
-// incomplete for them.
+// incomplete for them. It also carries what GPW-114 could not judge, or why it
+// does not apply to this Slurm release.
 func VersionNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 	var out []Skip
 	for _, r := range rs {
 		var notes []string
+		var own []Skip // entries with their own reason
 		switch r.Check {
 		case "gpu-vulnerable-version":
 			declared := map[string]bool{}
@@ -414,6 +416,8 @@ func VersionNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 			notes = buildVersionReport(resources, platformSystem(resources, o), declared).notes
 		case "slurm-vulnerable-version":
 			notes = slurmVersionNote(resources)
+		case "slurm-open-metrics":
+			own = slurmMetricsNotes(r.ID, resources)
 		}
 		if s, skipped := o.skip(r); skipped && !s.Partial {
 			continue
@@ -421,6 +425,7 @@ func VersionNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 		for _, n := range notes {
 			out = append(out, Skip{RuleID: r.ID, Reason: SkipVersion, Partial: true, Detail: n})
 		}
+		out = append(out, own...)
 	}
 	return out
 }

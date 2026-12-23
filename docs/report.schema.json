@@ -68,7 +68,7 @@
           "ruleId": { "type": "string" },
           "reason": {
             "enum": ["platform", "not-collected"],
-            "description": "platform: the rule names the other platform (informational). not-collected: an input kind could not be read."
+            "description": "platform: the rule names the other platform, or the Slurm release is too old to have what it checks (informational). not-collected: an input kind could not be read."
           },
           "detail": { "type": "string" }
         }
@@ -76,13 +76,13 @@
     },
     "notes": {
       "type": "array",
-      "description": "Optional, sorted by rule id. Rules that ran but did not judge some namespaces, for example namespaces guarded by Cilium policies, which GPUWarden does not evaluate. These are not skips and do not make the scan incomplete.",
+      "description": "Optional, sorted by rule id. Rules that ran but did not judge some namespaces, versions or settings, for example namespaces guarded by Cilium policies, which GPUWarden does not evaluate. These are not skips and do not make the scan incomplete.",
       "items": {
         "type": "object",
         "required": ["ruleId", "reason", "namespaces", "detail"],
         "properties": {
           "ruleId": { "type": "string" },
-          "reason": { "enum": ["cilium-not-evaluated", "version-unknown"], "description": "cilium-not-evaluated: a Cilium policy guards these namespaces and was not evaluated. version-unknown: the version of a component could not be read or judged (namespaces is empty, detail says which). New reasons may be added." },
+          "reason": { "enum": ["cilium-not-evaluated", "version-unknown", "setting-unknown"], "description": "cilium-not-evaluated: a Cilium policy guards these namespaces and was not evaluated. version-unknown: the version of a component could not be read or judged (namespaces is empty, detail says which). setting-unknown: the collected configuration lacks a value the rule needs (namespaces is empty, detail names it). New reasons may be added." },
           "namespaces": { "type": "array", "items": { "type": "string" }, "description": "Sorted namespaces the rule did not judge." },
           "detail": { "type": "string" }
         }

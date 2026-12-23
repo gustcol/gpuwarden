@@ -113,3 +113,11 @@ rules:
     platforms: [slurm]
     controls: ["tenant-isolation/patching"]
     remediation: Upgrade slurmctld, slurmd and slurmdbd to the fixed release named in the finding, or a later one. A distribution package may carry the fix without changing the version number; check its changelog. The advisory list is a dated snapshot, so no finding does not mean the version is safe.
+
+  - id: GPW-114
+    title: Slurm metrics can be read without a login
+    severity: medium
+    check: slurm-open-metrics
+    platforms: [slurm]
+    controls: ["tenant-isolation/visibility"]
+    remediation: On 26.05 and newer, set MetricsAuthUsers to the users that collect metrics, or set PrivateData and remove ignore_private_data from MetricsParameters, which leaves access to root and SlurmUser. Either way nobody can log in until SlurmctldHttpAuthParameters is set, for example jwt_key= with the HS256 key that signs your tokens (AuthAltTypes=auth/jwt issues them). On 25.11, setting PrivateData closes the endpoints to everyone, the collector included. If nothing reads the metrics, remove MetricsType. Restrict who can reach the slurmctld port as well.

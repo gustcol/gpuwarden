@@ -14,7 +14,7 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
-var slurmRuleIDs = []string{"GPW-100", "GPW-101", "GPW-102", "GPW-103", "GPW-104", "GPW-105", "GPW-106", "GPW-107", "GPW-108", "GPW-109", "GPW-110", "GPW-111", "GPW-112", "GPW-113"}
+var slurmRuleIDs = []string{"GPW-100", "GPW-101", "GPW-102", "GPW-103", "GPW-104", "GPW-105", "GPW-106", "GPW-107", "GPW-108", "GPW-109", "GPW-110", "GPW-111", "GPW-112", "GPW-113", "GPW-114"}
 
 const slurmFixtures = "../../test/fixtures/slurm/"
 
@@ -177,7 +177,7 @@ func TestSlurmNoGPUsNoGPURules(t *testing.T) {
 	// Strip every GPU from the bad fixture: only the rules that do not depend
 	// on GPUs may remain.
 	ids, _ := slurmScan(t, copyFixture(t, "bad", bare))
-	if got := strings.Join(ids, ","); got != "GPW-101,GPW-102,GPW-106,GPW-107,GPW-108,GPW-109,GPW-111,GPW-113" {
+	if got := strings.Join(ids, ","); got != "GPW-101,GPW-102,GPW-106,GPW-107,GPW-108,GPW-109,GPW-111,GPW-113,GPW-114" {
 		t.Errorf("got %s", got)
 	}
 }
@@ -219,7 +219,7 @@ func TestSlurmMissingSourceSkipsOnlyItsRules(t *testing.T) {
 		edit func(string, string) string
 		want string // skipped rule ids
 	}{
-		{"config", drop("scontrol-show-config.txt"), "GPW-101,GPW-102,GPW-104,GPW-105,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-113"},
+		{"config", drop("scontrol-show-config.txt"), "GPW-101,GPW-102,GPW-104,GPW-105,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-113,GPW-114"},
 		{"partition", drop("scontrol-show-partition.txt"), "GPW-103,GPW-104,GPW-105,GPW-112"},
 		{"node", drop("scontrol-show-node.txt"), "GPW-100,GPW-103,GPW-104,GPW-105,GPW-110,GPW-112"},
 		{"cgroup.conf without a running config section", noSection, "GPW-100,GPW-111"},
