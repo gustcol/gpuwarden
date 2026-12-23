@@ -166,6 +166,7 @@ func TestListHitRaisesAnExistingFinding(t *testing.T) {
 func TestListedProcessOnASlurmNode(t *testing.T) {
 	w := &world{}
 	w.proc(0, 30, "s1", "", "", "listedminer")
+	inJob(w, "7", "", "")
 	w.job("7", "acct-a", "s1", 0, 40)
 	f := minerFinding(t, withLists(t, w.ds(t), miningLists))
 	if f.Entities.Node != "s1" || f.Entities.Pod != "" || f.Entities.Job != "7" || f.Entities.Tenant != "acct-a" || f.Severity != anomaly.Low {

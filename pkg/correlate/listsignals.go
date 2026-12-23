@@ -14,6 +14,9 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/lists"
 )
 
+// shownPeers is how many listed endpoints of a workload get their own evidence.
+const shownPeers = 10
+
 // addListSignals adds what matches the operator's pool and process lists to
 // the findings of XLR-002.
 //
@@ -44,7 +47,7 @@ func (ix *index) addListSignals(out *ruleOut) {
 		found[k] = append(found[k], i)
 		before[i] = f.Window
 	}
-	seen := ix.sacctSeen()
+	who := ix.attribution(ix.sacctSeen())
 	for _, k := range keys {
 		ss := sigs[k]
 		sort.SliceStable(ss, func(i, j int) bool {
@@ -80,37 +83,10 @@ func (ix *index) addListSignals(out *ruleOut) {
 		}
 		for _, f := range ix.groupSignals(k, rest) {
 			if k.Pod == "" {
-				ix.nameJob(&f, k.Node, seen)
+				who.name(&f, k.Node)
 			}
 			out.findings = append(out.findings, f)
 		}
-	}
-}
-
-// nameJob puts a finding about node-level records on a Slurm job, but only when
-// every one of them lies inside that job and no other job held the node then.
-// A wrong name blames a tenant for another's work, so in every other case the
-// finding names none and says why. The window of a finding made here spans its
-// records.
-func (ix *index) nameJob(f *Finding, node string, seen sacctSeen) {
-	none := func(why string) {
-		f.Notes = append(f.Notes, why+", so no job or tenant is named")
-	}
-	if !ix.hasSacct {
-		none("there is no sacct output to say which job held " + node)
-		return
-	}
-	from, to := f.Window.Start, f.Window.End
-	js := ix.slurmAt(node, from, to)
-	switch {
-	case ix.ds.sacctSkipped > 0:
-		none("rows of the sacct output could not be read, so another job may have held " + node)
-	case len(js) == 0:
-		none("no Slurm job in the sacct file holds " + node + " during the matching records")
-	case len(js) > 1 || js[0].Conflict || from.Before(js[0].Start.Add(-ix.cfg.Skew)) || to.After(seen.until(js[0]).Add(ix.cfg.Skew)):
-		none(fmt.Sprintf("the matching records do not all fall inside one job on %s (%s)", node, jobIDs(js)))
-	default:
-		f.Entities.Job, f.Entities.Tenant = js[0].ID, js[0].Tenant
 	}
 }
 
@@ -160,7 +136,27 @@ func (ix *index) poolSignals(l *lists.Lists, sigs map[wkey][]signal, out *ruleOu
 		}
 		hits[k] = append(hits[k], i)
 	}
+	// A tenant chooses how many listed endpoints it talks to. The first few of
+	// a workload are reported one by one, the rest together.
+	kept, shown := order[:0], map[wkey]int{}
+	rest := map[wkey][]int{}
 	for _, k := range order {
+		if shown[k.wkey] < shownPeers {
+			shown[k.wkey]++
+			kept = append(kept, k)
+			continue
+		}
+		r := key{wkey: k.wkey}
+		if rest[k.wkey] == nil {
+			kept = append(kept, r)
+		}
+		rest[k.wkey] = append(rest[k.wkey], hits[k]...)
+	}
+	for w, idx := range rest {
+		slices.Sort(idx) // flows are in time order
+		hits[key{wkey: w}] = idx
+	}
+	for _, k := range kept {
 		idx, e := hits[k], entries[k]
 		peer := k.Peer
 		if k.Port != 0 {
@@ -170,13 +166,22 @@ func (ix *index) poolSignals(l *lists.Lists, sigs map[wkey][]signal, out *ruleOu
 		for _, to := range ix.stretches(len(idx),
 			func(i int) time.Time { return ix.flows[idx[i]].Time },
 			func(i int) time.Time { return flowEnd(ix.flows[idx[i]]) }) {
-			s := signal{layer: Network, peer: peer, start: ix.flows[idx[from]].Time, detect: ix.flows[idx[from]].Time}
+			s := signal{layer: Network, peer: peer, flows: true, start: ix.flows[idx[from]].Time, detect: ix.flows[idx[from]].Time}
 			var refs []Ref
 			for _, i := range idx[from:to] {
 				refs = append(refs, ix.flows[i].Ref)
 				s.end = maxTime(s.end, flowEnd(ix.flows[i]))
 			}
-			s.ev = ix.evidence(Network, fmt.Sprintf("%d flow record(s) to %s, which is on the operator's pool list (entry %s, %s)", len(refs), peer, e.Text, e.Where), refs)
+			reason := fmt.Sprintf("%d flow record(s) to %s, which is on the operator's pool list (entry %s, %s)", len(refs), peer, e.Text, e.Where)
+			if k.Peer == "" {
+				var others uniq
+				for _, i := range idx[from:to] {
+					others.add(fmt.Sprintf("%s:%d", ix.flows[i].Peer, ix.flows[i].PeerPort))
+				}
+				reason = fmt.Sprintf("%d flow record(s) to %d further endpoint(s) on the operator's pool list", len(refs), others.n)
+				s.peer = ""
+			}
+			s.ev = ix.evidence(Network, reason, refs)
 			sigs[k.wkey] = append(sigs[k.wkey], s)
 			from = to
 		}
@@ -228,27 +233,25 @@ func (ix *index) processSignals(l *lists.Lists, sigs map[wkey][]signal, out *rul
 		from := 0
 		for _, to := range ix.stretches(len(hits), at, at) {
 			var refs []Ref
-			var names, entries []string
+			var names, entries uniq
+			var recs []*TRec
 			rounds := map[int64]bool{}
 			cut := false
 			for i := from; i < to; i++ {
 				refs = append(refs, hits[i].Rec.Ref)
 				rounds[hits[i].T.Unix()] = true
-				if n := procName(hits[i].Rec); !slices.Contains(names, n) {
-					names = append(names, n)
-				}
-				if e := fmt.Sprintf("%s, %s", found[i].Text, found[i].Where); !slices.Contains(entries, e) {
-					entries = append(entries, e)
-				}
+				recs = append(recs, hits[i].Rec)
+				names.add(procName(hits[i].Rec))
+				entries.add(found[i].Text + ", " + found[i].Where)
 				cut = cut || found[i].CommCut
 			}
-			what := "process " + names[0]
-			s := signal{layer: Host, start: hits[from].T, end: hits[to-1].T, proc: names[0]}
-			if len(names) > 1 {
-				what, s.proc = fmt.Sprintf("processes under %d names (%s)", len(names), some(names)), ""
+			what := "process " + names.first[0]
+			s := signal{layer: Host, start: hits[from].T, end: hits[to-1].T, proc: names.first[0], procs: recs}
+			if names.n > 1 {
+				what, s.proc = fmt.Sprintf("processes under %d names (%s)", names.n, names.list(", ")), ""
 			}
 			s.detect = maxTime(detect, s.start)
-			reason := fmt.Sprintf("%s held a GPU device in %d rounds and is on the operator's process list (entry %s)", what, len(rounds), strings.Join(entries[:min(len(entries), 3)], "; "))
+			reason := fmt.Sprintf("%s held a GPU device in %d rounds and is on the operator's process list (entry %s)", what, len(rounds), strings.Join(entries.first, "; "))
 			if cut {
 				reason += "; the kernel keeps 15 bytes of a process name, so only the start of the entry was compared"
 			}

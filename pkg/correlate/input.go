@@ -125,12 +125,14 @@ type Dataset struct {
 	Jobs      []Job // from sacct only; pods are derived from Telemetry
 	Flows     []Flow
 
-	sacctRead    bool   // a sacct file was read, even if it held no job
-	sacctSkipped int    // sacct rows that could not be read and were left out
-	sacctName    bool   // a sacct file has a JobName column
-	mergedJobs   []*Job // Jobs after mergeJobs, made on first use
-	mergedFrom   int    // len(Jobs) when mergedJobs was made
-	conflicts    int    // job ids whose rows contradict each other
+	sacctRead    bool     // a sacct file was read, even if it held no job
+	sacctSkipped int      // sacct rows that could not be read and were left out
+	sacctName    bool     // a sacct file has a JobName column
+	mergedJobs   []*Job   // Jobs after mergeJobs, made on first use
+	mergedFrom   int      // len(Jobs) when mergedJobs was made
+	conflicts    int      // job ids whose rows contradict each other
+	lastSacct    int      // source of the sacct file read last
+	spans        []Window // periods stated for the sacct files
 	skippedAt    []string
 	truncated    int // gpu_process records with a comm, exe or device path that was cut
 	problems     map[Layer]string
@@ -263,6 +265,7 @@ func (d *Dataset) LoadSacct(path string, loc *time.Location) error {
 func (d *Dataset) addJobs(src int, jobs []Job, skipped []int, named bool) {
 	d.Jobs = append(d.Jobs, jobs...)
 	d.sacctRead = true
+	d.lastSacct = src
 	d.sacctName = d.sacctName || named
 	d.sacctSkipped += len(skipped)
 	for _, line := range skipped {
@@ -349,7 +352,7 @@ func (d *Dataset) Without(l Layer) *Dataset {
 		drop[telemetry.TypeGPUProcess] = true
 	}
 	if l != Scheduler {
-		c.Jobs = d.Jobs
+		c.Jobs, c.spans = d.Jobs, d.spans
 	}
 	if l != Network {
 		c.Flows = d.Flows

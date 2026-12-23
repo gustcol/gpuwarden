@@ -134,6 +134,8 @@ type Output struct {
 	Flows     []correlate.Flow
 	Sacct     string
 	Lists     string // the list file of a scenario in ListScenarios
+	// SacctSpan is the period the sacct output lists, as --sacct-span.
+	SacctSpan correlate.Window
 	Labels    Labels
 }
 
@@ -708,6 +710,11 @@ func (g *gen) finish(T int) {
 			16*len(j.nodes), 16*len(j.nodes), j.gpus*len(j.nodes), 64*len(j.nodes), len(j.nodes))
 	}
 	g.out.Sacct = b.String()
+	g.out.SacctSpan = correlate.Window{Start: g.o.Start.UTC(), End: g.o.Start.Add(time.Duration(T) * tick).UTC()}
+	if g.out.Lists != "" {
+		g.out.Lists = fmt.Sprintf("# sacct.txt lists this period: --sacct-span %s/%s\n",
+			g.out.SacctSpan.Start.Format("2006-01-02T15:04:05"), g.out.SacctSpan.End.Format("2006-01-02T15:04:05")) + g.out.Lists
+	}
 	g.out.Labels.GPUHours = math.Round(g.out.Labels.GPUHours*100) / 100
 }
 
@@ -718,6 +725,9 @@ func (o Output) Dataset() (*correlate.Dataset, error) {
 	d.AddTelemetry("telemetry.jsonl", o.Telemetry)
 	d.AddFlows("flows.jsonl", o.Flows)
 	if err := d.AddSacct("sacct.txt", o.Sacct, time.UTC); err != nil {
+		return nil, err
+	}
+	if err := d.StateSacctSpan(o.SacctSpan); err != nil {
 		return nil, err
 	}
 	return d, nil

@@ -336,6 +336,8 @@ type signal struct {
 	start, end, detect time.Time
 	ev                 Evidence
 	peer, proc, gpu    string
+	procs              []*TRec // host records a list matched
+	flows              bool    // flow records a list matched
 }
 
 func ruleHiddenMiner(ix *index) ruleOut {
@@ -463,6 +465,8 @@ func (ix *index) groupSignals(k wkey, ss []signal) []Finding {
 // add puts the evidence of a signal into a finding.
 func (f *Finding) add(s signal) {
 	f.Evidence = append(f.Evidence, s.ev)
+	f.procs = append(f.procs, s.procs...)
+	f.flows = f.flows || s.flows
 	f.Window.Start = minTime(f.Window.Start, s.start)
 	f.Window.End = maxTime(f.Window.End, s.end)
 	f.DetectableAt = maxTime(f.DetectableAt, s.detect)

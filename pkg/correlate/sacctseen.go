@@ -4,17 +4,22 @@
 package correlate
 
 import (
-	"sort"
+	"errors"
+	"fmt"
+	"slices"
 	"time"
 )
 
-// sacctSeen is how far the sacct files reach. A file was saved at some time
-// after every time it holds, and says nothing about what came later. So a job
-// it shows as running is known to run only up to the last time in that file.
+// sacctSeen is how far the sacct files reach.
+//
+// A file was saved at some time after every time it holds, and says nothing
+// about what came later. So a job it shows as running is known to run only up
+// to the last time in that file. Which jobs a file leaves out cannot be read
+// from the file at all: sacct -S also lists older jobs that were still
+// running, with their real start, while jobs that ended before it are missing
+// without a trace. Only the operator can say which period was asked for.
 type sacctSeen struct {
-	// spans run from the first start to the last time of each file, merged
-	// and in order.
-	spans   []Window
+	stated  []Window             // periods the operator stated, merged and in order
 	running map[runKey]time.Time // last time of the files that show a run as running
 }
 
@@ -30,36 +35,27 @@ func (ix *index) sacctSeen() sacctSeen {
 	}
 	// A time far from the rest does not tell how far a running job got.
 	end := ix.recordEnd()
-	files, known := map[int]Window{}, map[int]time.Time{}
+	known := map[int]time.Time{}
 	for _, j := range ix.ds.Jobs {
-		w, ok := files[j.Ref.Src]
-		if !ok || j.Start.Before(w.Start) {
-			w.Start = j.Start
-		}
 		for _, t := range []time.Time{j.Start, j.End} {
-			w.End = maxTime(w.End, t)
 			if !t.After(end.at) {
 				known[j.Ref.Src] = maxTime(known[j.Ref.Src], t)
 			}
 		}
-		files[j.Ref.Src] = w
 	}
 	for _, j := range ix.ds.Jobs {
 		if k := (runKey{j.ID, j.Start.Unix()}); j.End.IsZero() {
 			s.running[k] = maxTime(s.running[k], known[j.Ref.Src])
 		}
 	}
-	all := make([]Window, 0, len(files))
-	for _, w := range files {
-		all = append(all, w)
-	}
-	sort.Slice(all, func(i, j int) bool { return all[i].Start.Before(all[j].Start) })
+	all := slices.Clone(ix.ds.spans)
+	slices.SortFunc(all, func(a, b Window) int { return a.Start.Compare(b.Start) })
 	for _, w := range all {
-		if n := len(s.spans); n > 0 && !w.Start.After(s.spans[n-1].End) {
-			s.spans[n-1].End = maxTime(s.spans[n-1].End, w.End)
+		if n := len(s.stated); n > 0 && !w.Start.After(s.stated[n-1].End) {
+			s.stated[n-1].End = maxTime(s.stated[n-1].End, w.End)
 			continue
 		}
-		s.spans = append(s.spans, w)
+		s.stated = append(s.stated, w)
 	}
 	return s
 }
@@ -72,15 +68,41 @@ func (s sacctSeen) until(j *Job) time.Time {
 	return s.running[runKey{j.ID, j.Start.Unix()}]
 }
 
-// covers reports whether the files together reach over from to to, with no
-// hole longer than slack.
+// covers reports whether the stated periods together reach over from to to,
+// with no hole longer than slack.
 func (s sacctSeen) covers(from, to time.Time, slack time.Duration) bool {
-	at := from
-	for _, w := range s.spans {
+	at, reached := from, false
+	for _, w := range s.stated {
+		if w.End.Before(at.Add(-slack)) {
+			continue
+		}
 		if w.Start.After(at.Add(slack)) {
 			break
 		}
-		at = maxTime(at, w.End)
+		at, reached = maxTime(at, w.End), true
 	}
-	return !at.Before(to.Add(-slack))
+	return reached && !at.Before(to.Add(-slack))
+}
+
+// StateSacctSpan records which period the sacct file read last was asked for:
+// the values given to sacct -S and -E. The file then lists every job that ran
+// in that period.
+func (d *Dataset) StateSacctSpan(w Window) error {
+	if !d.sacctRead {
+		return errors.New("no sacct file was read")
+	}
+	if !w.End.After(w.Start) {
+		return errors.New("the end is not after the start")
+	}
+	var latest time.Time
+	for _, j := range d.Jobs {
+		if j.Ref.Src == d.lastSacct {
+			latest = maxTime(latest, maxTime(j.Start, j.End))
+		}
+	}
+	if w.End.Before(latest) {
+		return fmt.Errorf("the end %s is before the latest time in %s (%s)", stamp(w.End), d.Sources[d.lastSacct], stamp(latest))
+	}
+	d.spans = append(d.spans, w)
+	return nil
 }

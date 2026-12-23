@@ -106,6 +106,7 @@ func TestNodeWithoutInventoryNeedsToBeDeclared(t *testing.T) {
 	}
 	w.job("1", "a", "s1", 0, 240)
 	w.job("2", "z2", "s[2-4]", 0, 240)
+	w.span(0, 240)
 	rep := shareReport(t, w.ds(t), "gpuShares:\n  window: 4h\n  tenants: {a: 8}\n")
 	notJudged(t, rep, "a", "4 node(s) have no pod inventory and are not declared as Slurm nodes (s1, s2, s3, ...)")
 	st, _ := ruleStatus(rep, IDOverShare)

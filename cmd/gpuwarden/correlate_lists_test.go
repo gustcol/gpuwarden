@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/correlate/scenario"
 )
 
 func listFile(t *testing.T, body string) string {
@@ -58,5 +61,38 @@ func TestExampleListFile(t *testing.T) {
 	code, _, errOut := correlateCode(t, "--telemetry", telem, "--sacct", sacct, "--flows", flows, "--allow-skipped", "--lists", "../../docs/lists.example.yaml")
 	if code != 0 {
 		t.Fatalf("exit %d: %s", code, errOut)
+	}
+}
+
+func TestCorrelateSacctSpan(t *testing.T) {
+	telem, sacct, flows := writeScenarioFiles(t, "share-over-under")
+	lists := listFile(t, "gpuShares:\n  window: 8h\n  tenants: {tenant-g: 100}\n")
+	o, err := scenario.Generate(scenario.Options{Name: "share-over-under", Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const form = "2006-01-02T15:04:05"
+	start, end := o.SacctSpan.Start.Format(form), o.SacctSpan.End.Format(form)
+	args := []string{"--telemetry", telem, "--sacct", sacct, "--flows", flows, "--allow-skipped", "--lists", lists,
+		"--platform-tenants", "monitoring", "--slurm-nodes", "slurm-node-[0-1]"}
+	for name, c := range map[string]struct {
+		extra []string
+		code  int
+		want  string
+	}{
+		"not stated":        {nil, 0, "--sacct-span"},
+		"stated":            {[]string{"--sacct-span", start + "/" + end}, 0, ""},
+		"one for two files": {[]string{"--sacct", sacct, "--sacct-span", start + "/" + end}, 2, "one --sacct-span for each --sacct"},
+		"no slash":          {[]string{"--sacct-span", start}, 2, "--sacct-span"},
+		"relative":          {[]string{"--sacct-span", "now-1days/now"}, 2, "--sacct-span"},
+		"end before start":  {[]string{"--sacct-span", end + "/" + start}, 2, "not after the start"},
+		"end too early":     {[]string{"--sacct-span", start + "/" + o.SacctSpan.End.Add(-time.Hour).Format(form)}, 2, "before the latest time"},
+		"in the future":     {[]string{"--sacct-span", start + "/2999-01-01"}, 2, "in the future"},
+	} {
+		code, out, errOut := correlateCode(t, append(append([]string{}, args...), c.extra...)...)
+		all := out + errOut
+		if code != c.code || !strings.Contains(all, c.want) || (name == "stated" && strings.Contains(all, "--sacct-span")) {
+			t.Errorf("%s: exit %d, want %d with %q\n%s", name, code, c.code, c.want, all)
+		}
 	}
 }

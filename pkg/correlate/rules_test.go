@@ -21,6 +21,7 @@ type world struct {
 	recs  []telemetry.Record
 	flows []Flow
 	sacct []string
+	spans []Window // the periods stated for the sacct file
 }
 
 func at(tick int) time.Time { return t0.Add(time.Duration(tick) * time.Minute) }
@@ -91,6 +92,11 @@ func (w *world) ds(t *testing.T, drop ...Layer) *Dataset {
 		text := strings.ReplaceAll(SacctFormat, ",", "|") + "\n" + strings.Join(w.sacct, "\n") + "\n"
 		if err := d.AddSacct("sacct.txt", text, time.UTC); err != nil {
 			t.Fatal(err)
+		}
+		for _, s := range w.spans {
+			if err := d.StateSacctSpan(s); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	for _, l := range drop {

@@ -42,6 +42,7 @@ type tenantUse struct {
 	first, last time.Time // of the allocation counted
 	pods, jobs  bool
 	unknown     []string // why the sum may be too small
+	disputed    bool     // contradicting GPU requests were noted
 }
 
 func (u *tenantUse) add(gpus int, from, to time.Time, ref Ref) {
@@ -63,9 +64,10 @@ func (u *tenantUse) doubt(why string) {
 }
 
 type podReq struct {
-	gpus int
-	uid  string
-	ref  Ref
+	gpus  int
+	other int // a different request of the same round, -1 for none
+	uid   string
+	ref   Ref
 }
 
 // podRounds returns the rounds of a node that carry the pod inventory, and how
@@ -119,25 +121,38 @@ type roundPod struct {
 
 // podRequests reads the request of every pod in every round. One name counts
 // once per node and round, however often the input repeats it; where records
-// disagree the smaller request is taken.
+// disagree the smaller request is taken and the difference is kept.
 func (ix *index) podRequests() (reqs map[roundPod]podReq, claims []string) {
 	reqs = map[roundPod]podReq{}
+	claiming := map[string]bool{}
 	for i := range ix.ds.Telemetry {
 		r := &ix.ds.Telemetry[i]
 		if r.Type != telemetry.TypePod || r.Namespace == "" || r.Pod == "" {
 			continue
 		}
 		k := roundPod{r.Node, r.Time.Unix(), wkey{r.Node, r.Namespace, r.Pod}}
-		q := podReq{-1, r.PodUID, r.Ref}
+		q := podReq{gpus: -1, other: -1, uid: r.PodUID, ref: r.Ref}
 		if r.GPURequest != nil {
 			q.gpus = max(*r.GPURequest, 0)
 		}
-		if r.UnresolvedClaims > 0 && !contains(claims, r.Namespace) {
+		if r.UnresolvedClaims > 0 && !claiming[r.Namespace] {
+			claiming[r.Namespace] = true
 			claims = append(claims, r.Namespace)
 		}
-		if old, ok := reqs[k]; !ok || q.gpus < old.gpus {
+		old, ok := reqs[k]
+		if !ok {
 			reqs[k] = q
+			continue
 		}
+		low, high := q, old
+		if old.gpus < q.gpus {
+			low, high = old, q
+		}
+		low.other = max(low.other, high.other)
+		if low.gpus >= 0 && high.gpus > low.gpus {
+			low.other = max(low.other, high.gpus)
+		}
+		reqs[k] = low
 	}
 	return reqs, claims
 }
@@ -149,6 +164,7 @@ func (ix *index) allocated(t1 time.Time, seen sacctSeen, reqs map[roundPod]podRe
 		a.get(t).doubt("it has pods with DRA claims that could not be resolved (see ANM-007)")
 	}
 	ix.addPods(a, reqs)
+	ix.addFlowPods(a)
 	if ix.hasSacct {
 		ix.addJobs(a, seen)
 	}
@@ -158,6 +174,10 @@ func (ix *index) allocated(t1 time.Time, seen sacctSeen, reqs map[roundPod]podRe
 func (ix *index) addPods(a *allocation, reqs map[roundPod]podReq) {
 	window := ix.cfg.Lists.Window
 	var short, undeclared []string
+	slurm := map[string]bool{}
+	for _, name := range ix.cfg.SlurmNodes {
+		slurm[name] = true
+	}
 	for _, name := range ix.names {
 		n := ix.nodes[name]
 		rs, steps, gap := ix.podRounds(n)
@@ -168,7 +188,7 @@ func (ix *index) addPods(a *allocation, reqs map[roundPod]podReq) {
 			seenInTelemetry := len(n.Rounds) > 0 || (len(ix.ds.Telemetry) > 0 && len(n.slurm) > 0)
 			switch {
 			case !seenInTelemetry:
-			case !contains(ix.cfg.SlurmNodes, name):
+			case !slurm[name]:
 				undeclared = append(undeclared, name)
 			case !ix.hasSacct:
 				short = append(short, name+" is a Slurm node and there is no sacct output")
@@ -202,6 +222,10 @@ func (ix *index) addPods(a *allocation, reqs map[roundPod]podReq) {
 					u.pods = true
 				}
 				from, to := within(rd.T, rd.T.Add(step), a.t0, a.t1)
+				if q.other >= 0 && to.After(from) && !u.disputed {
+					u.disputed = true
+					u.doubt(fmt.Sprintf("records of pod %s/%s give %d and %d GPUs in one round; %d is counted", k.Namespace, k.Pod, q.other, q.gpus, q.gpus))
+				}
 				u.add(q.gpus, from, to, q.ref)
 			}
 		}
@@ -216,6 +240,31 @@ func (ix *index) addPods(a *allocation, reqs map[roundPod]podReq) {
 	}
 	if len(undeclared) > 0 {
 		a.gaps = append(a.gaps, fmt.Sprintf("%d node(s) have no pod inventory and are not declared as Slurm nodes (%s); if no pod with a GPU can run there, declare them with --slurm-nodes", len(undeclared), some(undeclared)))
+	}
+}
+
+// addFlowPods notes the nodes that only flow records show pods on. What
+// those pods were given is nowhere to be read.
+func (ix *index) addFlowPods(a *allocation) {
+	platform := map[string]bool{}
+	for _, t := range ix.cfg.PlatformTenants {
+		platform[t] = true
+	}
+	var nodes uniq
+	see := func(node, ns, pod string) {
+		if n := ix.nodes[node]; pod != "" && !platform[ns] && (n == nil || n.PodRounds == 0) {
+			nodes.add(node)
+		}
+	}
+	for _, f := range ix.flows {
+		if flowEnd(f).Before(a.t0) || f.Time.After(a.t1) {
+			continue
+		}
+		see(f.Node, f.Namespace, f.Pod)
+		see(f.PeerNode, f.PeerNamespace, f.PeerPod)
+	}
+	if nodes.n > 0 {
+		a.gaps = append(a.gaps, fmt.Sprintf("flow records show pods on %d node(s) without a pod inventory (%s)", nodes.n, nodes.list(", ")))
 	}
 }
 
@@ -251,16 +300,15 @@ func (ix *index) addJobs(a *allocation, seen sacctSeen) {
 	if noTenant > 0 {
 		a.gaps = append(a.gaps, fmt.Sprintf("%d job(s) with GPUs have no account and no user, so their tenant is unknown", noTenant))
 	}
-	if !seen.covers(a.t0, a.t1, slack) {
-		span := "no job"
-		if len(seen.spans) > 0 {
-			var parts []string
-			for _, w := range seen.spans {
-				parts = append(parts, stamp(w.Start)+" to "+stamp(w.End))
-			}
-			span = some(parts)
+	switch {
+	case len(seen.stated) == 0:
+		a.gaps = append(a.gaps, "the sacct output does not say which period it lists, so jobs may be missing from it; give the values of sacct -S and -E as --sacct-span <start>/<end>")
+	case !seen.covers(a.t0, a.t1, slack):
+		var parts []string
+		for _, w := range seen.stated {
+			parts = append(parts, stamp(w.Start)+" to "+stamp(w.End))
 		}
-		a.gaps = append(a.gaps, fmt.Sprintf("the sacct output shows %s, which does not span the window from %s to %s", span, stamp(a.t0), stamp(a.t1)))
+		a.gaps = append(a.gaps, fmt.Sprintf("the sacct output was asked for %s, which does not cover the window from %s to %s", some(parts), stamp(a.t0), stamp(a.t1)))
 	}
 }
 
