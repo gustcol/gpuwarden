@@ -5,6 +5,7 @@ package rules
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -227,5 +228,28 @@ func TestOpenServerSharesViews(t *testing.T) {
 	}
 	if got := sc.openCache().read; got > 5 {
 		t.Errorf("%d steps", got)
+	}
+}
+
+// The words before a launch are read once, however many there are.
+func TestAssignedReadsAPrefixOnce(t *testing.T) {
+	l := launched{prefix: slices.Repeat([]string{"a"}, 400_000)}
+	done := make(chan bool, 1)
+	go func() {
+		_, found := (&containerCommand{}).assigned(l, "VLLM_API_KEY")
+		done <- found
+	}()
+	select {
+	case found := <-done:
+		if found {
+			t.Error("found a variable that is not there")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the time grows with the square of the words")
+	}
+	for prefix, want := range map[string]bool{"env $VARS": true, "$VARS env": false, "env A=b": false} {
+		if _, found := (&containerCommand{}).assigned(launched{prefix: strings.Fields(prefix)}, "VLLM_API_KEY"); found != want {
+			t.Errorf("%q: found %v", prefix, found)
+		}
 	}
 }

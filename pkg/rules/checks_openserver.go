@@ -645,8 +645,9 @@ func (cc *containerCommand) assigned(l launched, name string) (s setting, found 
 	// An expansion may name any variable.
 	read := setting{from: name, unknown: "the script exports variables that are not read, " + name + " among them perhaps"}
 	expands := func(w string) bool { return strings.HasPrefix(w, "$") }
+	env := slices.Index(l.prefix, "env")
 	for i := len(l.prefix) - 1; i >= 0; i-- {
-		if slices.Contains(l.prefix[:i], "env") && expands(l.prefix[i]) {
+		if env >= 0 && env < i && expands(l.prefix[i]) {
 			return read, true
 		}
 		if v, ok := value(l.prefix[i]); ok {

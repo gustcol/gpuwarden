@@ -583,8 +583,9 @@ A server is recognized by its command (`vllm serve`, `sglang serve`,
 `python -m vllm.entrypoints.cli.main serve`, `python -m sglang.launch_server`,
 `python -m dynamo.frontend`), or by the vLLM, TGI (also Google's TGI container)
 or Ollama image when the pod names no command. A copy of an image under another
-name, with arguments only and no command, is not recognized. Each command of a
-script is judged on its own. For a known server image the answer is always a
+name, with arguments only and no command, is not recognized. Neither is a
+server that such an image starts through a variable (`eval $CMD`), `su -c` or
+`vllm-rs`. Each command of a script is judged on its own. For a known server image the answer is always a
 finding, a not judged note, quiet because callers are limited, or quiet
 because nothing serves (`sleep`, `vllm bench`, `ollama pull`, `--headless`,
 a second SGLang node, an init container). What counts as limiting callers, as
@@ -629,8 +630,9 @@ each project documents it:
   leaves the scan incomplete (exit 3). When no other namespace can reach the
   pod on any port, none of these is listed.
 - The work is limited per container (32 launches, 64 KiB of command text), per
-  pod and per namespace, so that a tenant can't hold up the scan. What goes over
-  a limit is listed as not judged. Other namespaces are not affected.
+  pod and per namespace. What goes over a limit is listed as not judged, and
+  other namespaces are still judged. The time for reading commands still grows
+  with the number of pods and the length of their scripts.
 - In saved files the rule needs the `Namespace` object or a NetworkPolicy of
   the namespace. Without either, the input may just leave the policies out,
   and the server is listed as not judged.
