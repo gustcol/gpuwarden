@@ -38,6 +38,10 @@ func TestNarrowedReportsHoldOneNamespace(t *testing.T) {
 	if !strings.HasPrefix(said["outside-namespace"], want) {
 		t.Errorf("left out: %q, want %q", said["outside-namespace"], want)
 	}
+	// The count is of this scan. A narrowed one does not read everything.
+	if !strings.Contains(said["outside-namespace"], "this scan reported") || !strings.Contains(said["outside-namespace"], "a full scan may find more") {
+		t.Errorf("wording: %q", said["outside-namespace"])
+	}
 	// What was not judged must not disappear with the cluster object.
 	if !strings.HasPrefix(said["input-files"], "error: ") {
 		t.Errorf("unread files: %q", said["input-files"])

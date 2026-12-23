@@ -259,7 +259,7 @@ func (format reportFormat) render(r Report, o OpenReportsOptions) ([]byte, error
 			len(r.SkippedInputs), strings.Join(paths, ", ")))
 	}
 	if outside > 0 {
-		status("", "outside-namespace", "skip", fmt.Sprintf("%d findings on cluster scoped objects or in other namespaces are not in this file; scan without --namespace to report them", outside))
+		status("", "outside-namespace", "skip", fmt.Sprintf("%d findings this scan reported on cluster scoped objects or in other namespaces are not in this file; a full scan may find more", outside))
 	}
 	if s := r.SkippedNamespaces; s != nil && s.Resources > 0 {
 		status("", "system-namespaces", "skip", fmt.Sprintf("%d resources in system namespaces were not checked: %s",

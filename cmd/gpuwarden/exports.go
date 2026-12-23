@@ -209,6 +209,31 @@ func (s *stagedFile) commit() error { return os.Rename(s.tmp, s.path) }
 // discard removes what commit did not move.
 func (s *stagedFile) discard() { _ = os.Remove(s.tmp) }
 
+// commitExports moves each staged file into place. A rename can still fail
+// after another went through, and then the error says which file is which.
+func commitExports(staged []*stagedFile) error {
+	for i, s := range staged {
+		err := s.commit()
+		switch {
+		case err == nil:
+		case i == 0:
+			return err
+		default:
+			var done, left []string
+			for j, f := range staged {
+				if j < i {
+					done = append(done, f.path)
+				} else {
+					left = append(left, f.path)
+				}
+			}
+			return fmt.Errorf("replaced %s, not replaced %s: %w",
+				strings.Join(done, " and "), strings.Join(left, " and "), err)
+		}
+	}
+	return nil
+}
+
 // stageExport writes data beside path.
 func stageExport(path string, data []byte) (s *stagedFile, err error) {
 	mode, existing := fs.FileMode(0o666), false
@@ -287,10 +312,8 @@ func (e exports) write(rep report.Report) (refused bool, err error) {
 		}
 		staged = append(staged, s)
 	}
-	for _, s := range staged {
-		if err := s.commit(); err != nil {
-			return false, err
-		}
+	if err := commitExports(staged); err != nil {
+		return false, err
 	}
 	if e.dojo == "" {
 		return false, nil

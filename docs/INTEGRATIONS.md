@@ -1023,8 +1023,8 @@ kubectl delete reports.openreports.io -n "$ns" -l "$label" || exit
 ```
 
 Findings on cluster scoped objects and in other namespaces are not in that file.
-A result named `outside-namespace` says how many, and only a scan without
-`--namespace` updates them.
+A result named `outside-namespace` says how many of them this scan reported. A
+full scan may find more, and only a scan without `--namespace` updates them.
 
 | Result | Meaning |
 | --- | --- |

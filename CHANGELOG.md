@@ -18,8 +18,8 @@ the text of the GitHub release. The version rules are in
 ### Changed
 
 - With `--namespace`, `--openreports` writes only the `Report` of that
-  namespace and no `ClusterReport`. It says how many findings it leaves out and
-  holds the rules that were skipped or could not run.
+  namespace and no `ClusterReport`. It says how many of the findings it reported
+  are left out and holds the rules that were skipped or could not run.
 
 ### Fixed
 

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -130,5 +131,27 @@ func TestExportsReplaceBothReportFilesOrNeither(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "*.tmp")); len(left) != 0 {
 		t.Errorf("temporary files left: %v", left)
+	}
+}
+
+// A rename that fails after another went through leaves one file new and one
+// old. The error has to say which is which.
+func TestFailedRenameSaysWhichFileWasReplaced(t *testing.T) {
+	dir := t.TempDir()
+	first, second := filepath.Join(dir, "or.yaml"), filepath.Join(dir, "polr.yaml")
+	var staged []*stagedFile
+	for _, path := range []string{first, second} {
+		s, err := stageExport(path, []byte("x"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		staged = append(staged, s)
+	}
+	if err := os.Remove(staged[1].tmp); err != nil {
+		t.Fatal(err)
+	}
+	err := commitExports(staged)
+	if err == nil || !strings.Contains(err.Error(), "replaced "+first+", not replaced "+second+":") {
+		t.Errorf("error: %v", err)
 	}
 }
