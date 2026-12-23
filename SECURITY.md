@@ -36,10 +36,21 @@ test. The `broken` modes are for an isolated lab.
   weaker proof is in [docs/LAB.md](docs/LAB.md), section 3.
 - A `--dir` scan does not trust the files, since they may come from the person
   whose change is being checked. A file cannot make a namespace a system
-  namespace, choose the platform or excuse another file. What could not be read
-  makes the scan exit 3.
+  namespace or choose the platform, and claims about the cluster (SCCs, pod
+  status, batch queues) remove no finding. What could not be read makes the scan
+  exit 3.
+- Objects that are the control itself do count in a `--dir` scan: a
+  ResourceQuota, a NetworkPolicy, a ServiceAccount that turns off its token. The
+  scan takes them as applied. A Cilium policy is not evaluated and turns GPW-010
+  for its namespace into a note.
+- Grants to service accounts in `kube-system` are taken as the platform's own and
+  are not reported, not even cluster-admin. On OpenShift, or with `--platform
+  openshift`, the same goes for `openshift` and `openshift-*`. Review changes that
+  add such a grant.
+- Files without a manifest extension, and pod templates in kinds the scanner does
+  not know, are not checked. [docs/GUIDE.md](docs/GUIDE.md) lists them.
 - Flags, `--config` and `--rules` are trusted. If a pull request can change the
   config, the rules or the command line your pipeline uses, it can weaken the
   scan. Keep those under review, or take them from the main branch.
 
-A manifest that gets around this is a vulnerability. Please report it as above.
+A manifest that gets around this in a way not listed here is a vulnerability. Please report it as above.

@@ -282,3 +282,72 @@ func TestObjectWithoutAKindIsNotClean(t *testing.T) {
 		}
 	}
 }
+
+const (
+	kueueInFiles = "apiVersion: kueue.x-k8s.io/v1beta1\nkind: ClusterQueue\nmetadata: {name: q}\nspec:\n" +
+		"  namespaceSelector: {matchLabels: {team: a}}\n  resourceGroups:\n  - coveredResources: [nvidia.com/gpu]\n" +
+		"    flavors: [{name: f, resources: [{name: nvidia.com/gpu, nominalQuota: 8}]}]\n" +
+		"---\napiVersion: kueue.x-k8s.io/v1beta1\nkind: LocalQueue\nmetadata: {name: lq, namespace: tenant-a}\nspec: {clusterQueue: q}\n" +
+		"---\napiVersion: scheduling.volcano.sh/v1beta1\nkind: Queue\nmetadata: {name: v}\n"
+	queuedPod = "apiVersion: v1\nkind: Namespace\nmetadata: {name: tenant-a, labels: {team: a}}\n---\n" +
+		"apiVersion: v1\nkind: Pod\nmetadata: {name: p, namespace: tenant-a, labels: {kueue.x-k8s.io/queue-name: lq}}\n" +
+		"spec: {schedulerName: volcano, containers: [{name: c, resources: {limits: {nvidia.com/gpu: 1}}}]}\n"
+	gpuQuota = "apiVersion: v1\nkind: ResourceQuota\nmetadata: {name: q, namespace: tenant-a}\nspec: {hard: {requests.nvidia.com/gpu: 2}}\n"
+)
+
+// Queues in files can add findings and not remove them.
+func TestQueuesInFilesExcuseNothing(t *testing.T) {
+	if s := scanFiles(t, []string{queuedPod}); !s.has("GPW-045", "tenant-a") {
+		t.Fatalf("setup: %+v", s.report.Findings)
+	}
+	s := scanFiles(t, []string{queuedPod, kueueInFiles})
+	if s.code != 1 || !s.has("GPW-045", "tenant-a") || !s.has("GPW-052", "p") {
+		t.Errorf("exit %d, findings %+v", s.code, s.report.Findings)
+	}
+	s = scanFiles(t, []string{queuedPod, kueueInFiles, gpuQuota})
+	if s.has("GPW-045", "tenant-a") || s.has("GPW-052", "p") {
+		t.Errorf("with a quota: %+v", s.report.Findings)
+	}
+}
+
+// Nothing of the platform runs under a service account of these two.
+func TestGrantToAnEmptySystemNamespace(t *testing.T) {
+	for _, ns := range []string{"kube-public", "kube-node-lease"} {
+		for _, args := range [][]string{nil, {"--system-namespaces", ns}, {"--platform-namespaces", ns}} {
+			if s := scanFiles(t, []string{strings.ReplaceAll(tenantAdmin, "tenant-a", ns)}, args...); s.code != 1 || !s.has("GPW-042", "grant") {
+				t.Errorf("%s %v: exit %d, findings %+v", ns, args, s.code, s.report.Findings)
+			}
+		}
+	}
+}
+
+func TestByteOrderMarkAfterASeparator(t *testing.T) {
+	for _, doc := range []string{okPod + "---\n\ufeff" + hostPod("tenant-a"), "\ufeff" + okPod + "---\r\n\ufeff" + hostPod("tenant-a")} {
+		if s := scanFiles(t, []string{doc}); s.code != 1 || !s.has("GPW-004", "evil") {
+			t.Errorf("%q: exit %d, findings %+v", doc, s.code, s.report.Findings)
+		}
+	}
+}
+
+func TestMessagesOfAFileScan(t *testing.T) {
+	const note = "--system-namespaces"
+	if s := scanFiles(t, []string{hostPod("kube-system")}); strings.Count(s.errOut, note) != 1 {
+		t.Errorf("findings in kube-system are not explained once: %q", s.errOut)
+	}
+	if s := scanFiles(t, []string{hostPod("tenant-a")}); strings.Contains(s.errOut, note) {
+		t.Errorf("a note without need: %q", s.errOut)
+	}
+	s := scanFiles(t, []string{okPod, "apiVersion: v1\nkind: Pod\nmetadata: {name: {{ .Values.name }}}\n"})
+	if s.code != 3 || !strings.Contains(s.errOut, "template that was not rendered") {
+		t.Errorf("template: exit %d, %q", s.code, s.errOut)
+	}
+	if s := scanFiles(t, nil, "--system-namespaces", "x"); s.code == 0 {
+		t.Error("empty folder is clean")
+	}
+	code, _, errOut := capture(t, func() int {
+		return scan([]string{"--slurm-dir", "../../test/fixtures/slurm/good", "--system-namespaces", "x"})
+	})
+	if code != 2 || !strings.Contains(errOut, note) {
+		t.Errorf("with --slurm-dir: exit %d, %q", code, errOut)
+	}
+}

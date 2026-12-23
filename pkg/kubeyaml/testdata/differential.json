@@ -54,7 +54,7 @@
   {"name":"own tag number","yaml":"a: !mine 0\n","want":{"a":"0"}},
   {"name":"own tag on a map","yaml":"a: !mine {b: yes}\n","want":{"a":{"b":true}}},
   {"name":"long tag","yaml":"a: !\u003ctag:yaml.org,2002:bool\u003e yes\n","want":{"a":true}},
-  {"name":"lone tag","yaml":"a: ! yes\n","known":"yaml.v3 does not tell the tag ! apart from no tag","want":{"a":"yes"}},
+  {"name":"lone tag","yaml":"a: ! yes\n","want":{"a":"yes"}},
   {"name":"number 0","yaml":"a: 0\n","want":{"a":0}},
   {"name":"number 00","yaml":"a: 00\n","want":{"a":0}},
   {"name":"number -0","yaml":"a: -0\n","want":{"a":0}},
@@ -178,7 +178,13 @@
   {"name":"empty","yaml":"\n","want":null},
   {"name":"only a comment","yaml":"# a\n","want":null},
   {"name":"directive","yaml":"%YAML 1.1\n---\na: yes\n","want":{"a":true}},
-  {"name":"merge of 1 and \"1\"","yaml":"x: \u0026x {1: a}\nm: {\u003c\u003c: *x, \"1\": b}\n","stricter":"kubectl can pick either value","want":{"m":{"1":"b"},"x":{"1":"a"}}},
+  {"name":"merge of 1 and \"1\"","yaml":"x: \u0026x {1: a}\nm: {\u003c\u003c: *x, \"1\": b}\n","stricter":"kubectl can pick either value","want":{"m":{"1":"a"},"x":{"1":"a"}}},
   {"name":"merge list of 1 and 1.0","yaml":"x: \u0026x {1: a}\ny: \u0026y {1.0: b}\nm: {\u003c\u003c: [*x, *y]}\n","stricter":"kubectl can pick either value","want":{"m":{"1":"a"},"true":{"1":"b"},"x":{"1":"a"}}},
-  {"name":"merge of yes and true","yaml":"x: \u0026x {yes: a}\nm: {\u003c\u003c: *x, true: b}\n","want":{"m":{"true":"b"},"x":{"true":"a"}}}
+  {"name":"merge of yes and true","yaml":"x: \u0026x {yes: a}\nm: {\u003c\u003c: *x, true: b}\n","want":{"m":{"true":"b"},"x":{"true":"a"}}},
+  {"name":"lone tag on true in a map","yaml":"{\"é\":! true, b: ! 1, c: ! ~}\n","want":{"b":"1","c":"~","é":"true"}},
+  {"name":"lone tag and anchor","yaml":"a: \u0026x ! yes\nb: ! \u0026y no\nc: [*x, *y]\n","want":{"a":"yes","b":"no","c":["yes","no"]}},
+  {"name":"lone tag on a key","yaml":"m: {! 1 : x}\n","want":{"m":{"1":"x"}}},
+  {"name":"lone tag on a map","yaml":"a: ! {b: yes}\n","want":{"a":{"b":true}}},
+  {"name":"mark in a value","yaml":"a: yes!\nb: '! yes'\n","want":{"a":"yes!","b":"! yes"}},
+  {"name":"lone tag on the line after the anchor","yaml":"a: \u0026x # c\n  ! yes\n","want":{"a":"yes"}}
 ]

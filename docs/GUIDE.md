@@ -103,19 +103,41 @@ can add a file. So `scan --dir` takes nothing on trust from what it reads:
   pass `--platform`.
 - The SCCs and role bindings in the files do not clear GPW-012, and
   `status.phase` does not mark a pod as finished.
+- Kueue and Volcano queues in the files do not clear GPW-045 or GPW-052. Only a
+  GPU ResourceQuota does, or a live scan that finds the queue.
 
 For a saved dump of a real cluster you will want to leave the platform out. Name
-it yourself: `--system-namespaces "kube-*,gpu-operator"` (names or globs, comma
-list, repeatable), and `--platform openshift` where it applies. The report says
+it yourself: `--system-namespaces kube-system,kube-public,kube-node-lease,gpu-operator`
+(names or globs, comma list, repeatable). A glob such as `kube-*` would also hide
+a tenant called `kube-team-a`. Add `--platform openshift` where it applies. The report says
 `NOT CHECKED` with the number of resources and the namespaces, and the JSON has
 the same under `skippedNamespaces`. This is a flag and not a config key, so a
 change to a config file in the scanned repository cannot switch it on. The
-service accounts of those namespaces do not count as tenants either.
+service accounts of those namespaces do not count as tenants either, except in
+`kube-public` and `kube-node-lease`, where nothing of Kubernetes runs.
 `--platform-namespaces` is different: those namespaces are not tenants, but
 they are still checked.
 
 `--config` and `--rules` files are trusted. If they live in the repository you
 scan, have changes to them reviewed, or read them from the main branch.
+
+What a clean `--dir` scan does not tell you:
+
+- Grants to service accounts in `kube-system` are not reported, not even
+  cluster-admin, because the platform needs such grants. With `--platform
+  openshift` the same goes for `openshift` and `openshift-*`. Review changes that
+  add one.
+- A ResourceQuota, NetworkPolicy or ServiceAccount in the files counts as if it
+  were applied. A Cilium policy turns GPW-010 for its namespace into a note.
+- Only files ending in `.yaml`, `.yml` or `.json` are read. Other files are not
+  listed as skipped.
+- The pod rules know Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet,
+  ReplicationController, Job, CronJob and DeploymentConfig. A pod template inside
+  another kind, such as PodTemplate, a Volcano Job, PyTorchJob, Rollout,
+  RayCluster or JobSet, is not checked by them. A live scan sees the pods these
+  create.
+- A device plugin config is found by the words in a ConfigMap's `data`. One kept
+  in `binaryData`, or spelled with YAML escapes, is not recognized.
 
 ### YAML that means something else to kubectl
 

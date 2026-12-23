@@ -58,6 +58,23 @@ func TestGrantToAClaimedPlatformNamespace(t *testing.T) {
 	}
 }
 
+// In both kinds of scan a grant to a service account of kube-public or
+// kube-node-lease is reported, and one to kube-system is not.
+func TestGrantToAnEmptySystemNamespace(t *testing.T) {
+	for ns, want := range map[string]int{"kube-public": 1, "kube-node-lease": 1, "kube-system": 0} {
+		for _, subject := range []string{
+			"[{kind: ServiceAccount, name: default, namespace: " + ns + "}]",
+			"[{kind: User, name: 'system:serviceaccount:" + ns + ":default'}]",
+		} {
+			for _, live := range []bool{true, false} {
+				if got := run(t, "GPW-042", crb("cluster-admin", subject), rules.Options{FromCluster: live}); len(got) != want {
+					t.Errorf("%s, live %v: %+v", subject, live, got)
+				}
+			}
+		}
+	}
+}
+
 // What files say about the platform still counts where it adds a finding or
 // raises a severity: the strict reading must not lose anything.
 func TestClaimsInFilesStillAddFindings(t *testing.T) {

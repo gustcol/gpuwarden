@@ -56,6 +56,15 @@ production.
   `kubectl gpuwarden`.
 - The license and the third-party notices are in every archive and in the image.
 
+- `scan --dir` trusts nothing the files say about the cluster. It checks every
+  namespace, `kube-system` included, and does not guess the platform.
+  `--system-namespaces` names the namespaces to leave out of a saved dump, and
+  the report lists them as not checked.
+- Manifest files are read the way kubectl reads them, so `privileged: yes` and
+  objects behind unusual separators are seen. A file with more than one meaning,
+  an object without a `kind`, or a `--namespace` that no object is in makes the
+  scan incomplete (exit 3).
+
 ### What has been tested
 
 | Part | Tested on | Still open |

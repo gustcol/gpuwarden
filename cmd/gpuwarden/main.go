@@ -265,6 +265,10 @@ func scan(args []string) (code int) {
 			metrics: metrics})
 	}
 	if *slurmLive || *slurmDir != "" {
+		if len(systemNS) > 0 {
+			fmt.Fprintln(os.Stderr, "error: --system-namespaces does not apply to a Slurm scan")
+			return 2
+		}
 		return scanSlurm(slurmScan{live: *slurmLive, dir: *slurmDir, otherSource: *dir != "" || *live,
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
 			metrics: metrics})
@@ -390,6 +394,14 @@ func scan(args []string) (code int) {
 			}
 		}
 		findings = kept
+	}
+	if !*live && *namespace == "" {
+		for _, f := range findings {
+			if model.IsSystemNamespace(f.Namespace) {
+				fmt.Fprintln(os.Stderr, "note: some findings are in system namespaces such as kube-system. Files do not show what the platform installed, so a --dir scan checks those too. For a dump of your own cluster, name the ones to leave out with --system-namespaces")
+				break
+			}
+		}
 	}
 
 	skips := append(rules.Skips(rs, opts), rules.CiliumNotes(rs, resources, opts)...)
@@ -624,7 +636,7 @@ func printText(rep textReport) {
 // namespaces the scan left out.
 func printNotChecked(rep textReport) {
 	if len(rep.SystemNamespaces) > 0 {
-		fmt.Printf("Declared as system namespaces, so grants to them are not reported: %s\n", strings.Join(rep.SystemNamespaces, ", "))
+		fmt.Printf("Declared as system namespaces, so not checked and not tenants: %s\n", strings.Join(rep.SystemNamespaces, ", "))
 	}
 	if rep.SkippedResources > 0 {
 		fmt.Printf("NOT CHECKED: %d resources in system namespaces %s (use --include-system)\n",

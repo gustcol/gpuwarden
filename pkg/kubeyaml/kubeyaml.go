@@ -244,7 +244,7 @@ func keyName(n *yaml.Node) (string, error) {
 		n = n.Alias
 	}
 	if n.Kind != yaml.ScalarNode {
-		return "", &Refusal{line, "a map key that is not a single value"}
+		return "", &Refusal{line, "a map key that is not a single value (is this a template that was not rendered?)"}
 	}
 	retag(n)
 	if n.ShortTag() == strTag {

@@ -132,9 +132,10 @@ cluster. To scan a saved dump without the platform's own workloads, name their
 namespaces, and the platform if it is OpenShift:
 
 ```
-bin/gpuwarden scan --dir dump --system-namespaces "kube-*,gpu-operator"
+bin/gpuwarden scan --dir dump \
+  --system-namespaces kube-system,kube-public,kube-node-lease,gpu-operator
 bin/gpuwarden scan --dir dump --platform openshift \
-  --system-namespaces "kube-*,openshift,openshift-*,nvidia-gpu-operator"
+  --system-namespaces "kube-system,kube-public,kube-node-lease,openshift,openshift-*,nvidia-gpu-operator"
 ```
 
 Do this only for a dump you took yourself. For manifests from a pull request

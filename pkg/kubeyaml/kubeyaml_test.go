@@ -23,6 +23,7 @@ func decode(text string) (map[string]any, error) {
 	if node.IsZero() { // an empty text has no document
 		return nil, nil
 	}
+	loneTags([]byte(text), &node)
 	return Decode(&node)
 }
 
@@ -41,17 +42,15 @@ func normal(t *testing.T, data []byte) any {
 // testdata/differential.json holds what sigs.k8s.io/yaml v1.6.0 YAMLToJSON
 // returns for each text ("want"), or that it returns an error ("error").
 // "stricter" marks a text we refuse on purpose although kubectl takes it.
-// "known" marks a difference that hides nothing: for a field that is not a
-// string the API server refuses what kubectl sends.
 func TestSameValuesAsKubectl(t *testing.T) {
 	data, err := os.ReadFile("testdata/differential.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var cases []struct {
-		Name, YAML, Stricter, Known string
-		Want                        json.RawMessage
-		Error                       bool
+		Name, YAML, Stricter string
+		Want                 json.RawMessage
+		Error                bool
 	}
 	if err := json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
@@ -77,11 +76,7 @@ func TestSameValuesAsKubectl(t *testing.T) {
 			continue
 		}
 		if !reflect.DeepEqual(normal(t, out), normal(t, c.Want)) {
-			if c.Known == "" {
-				t.Errorf("%s: %q is %s, kubectl reads %s", c.Name, c.YAML, out, c.Want)
-			}
-		} else if c.Known != "" {
-			t.Errorf("%s: no difference left, remove the mark", c.Name)
+			t.Errorf("%s: %q is %s, kubectl reads %s", c.Name, c.YAML, out, c.Want)
 		}
 	}
 }

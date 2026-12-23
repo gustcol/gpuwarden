@@ -345,14 +345,14 @@ func tenantClusterSubjects(sc *scope, b model.Resource) []tenantSubject {
 		switch {
 		case isBroadSubject(kind, name):
 			out = append(out, tenantSubject{subjectDesc(kind, name), ""})
-		case kind == "Group" && isTenantSAGroup(sc, name) && sc.workload(strings.TrimPrefix(name, "system:serviceaccounts:")):
+		case kind == "Group" && isTenantSAGroup(sc, name) && sc.grantee(strings.TrimPrefix(name, "system:serviceaccounts:")):
 			gns, _ := strings.CutPrefix(name, "system:serviceaccounts:")
 			out = append(out, tenantSubject{subjectDesc(kind, name), gns})
-		case kind == "ServiceAccount" && sc.workload(ns):
+		case kind == "ServiceAccount" && sc.grantee(ns):
 			out = append(out, tenantSubject{"ServiceAccount " + ns + "/" + name, ns})
 		case kind == "User":
 			if rest, ok := strings.CutPrefix(name, "system:serviceaccount:"); ok {
-				if uns, sa, found := strings.Cut(rest, ":"); found && sc.workload(uns) {
+				if uns, sa, found := strings.Cut(rest, ":"); found && sc.grantee(uns) {
 					out = append(out, tenantSubject{"ServiceAccount " + uns + "/" + sa, uns})
 				}
 			}
@@ -486,7 +486,7 @@ func bindingTenantSubjects(sc *scope, b model.Resource) []tenantSubject {
 			if ns == "" {
 				ns = b.Namespace()
 			}
-			if sc.tenant(ns) {
+			if sc.tenant(ns) || noPlatformAccounts(ns) {
 				out = append(out, tenantSubject{"ServiceAccount " + ns + "/" + name, ns})
 			}
 		case b.Kind() == "RoleBinding" && sc.tenant(b.Namespace()):
@@ -496,9 +496,16 @@ func bindingTenantSubjects(sc *scope, b model.Resource) []tenantSubject {
 	return out
 }
 
+// noPlatformAccounts names the system namespaces where no part of Kubernetes
+// runs under a service account. A grant to one there is never the platform's.
+func noPlatformAccounts(ns string) bool { return ns == "kube-public" || ns == "kube-node-lease" }
+
+// grantee reports whether a grant to a service account of ns is reported.
+func (s *scope) grantee(ns string) bool { return s.workload(ns) || noPlatformAccounts(ns) }
+
 func isTenantSAGroup(sc *scope, g string) bool {
 	ns, ok := strings.CutPrefix(g, "system:serviceaccounts:")
-	return ok && sc.tenant(ns)
+	return ok && (sc.tenant(ns) || noPlatformAccounts(ns))
 }
 
 func hasString(list []string, want ...string) bool {
@@ -624,7 +631,7 @@ func sccTenantGrantees(sc *scope, scc model.Resource, all []model.Resource) []te
 			set["User "+u+" (listed in the SCC)"] = ""
 		}
 		if rest, ok := strings.CutPrefix(u, "system:serviceaccount:"); ok {
-			if ns, name, found := strings.Cut(rest, ":"); found && sc.tenant(ns) {
+			if ns, name, found := strings.Cut(rest, ":"); found && (sc.tenant(ns) || noPlatformAccounts(ns)) {
 				set["ServiceAccount "+ns+"/"+name+" (listed in the SCC)"] = ns
 			}
 		}
