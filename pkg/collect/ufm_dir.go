@@ -86,13 +86,17 @@ func UFMFromDir(dir string) (*Result, error) {
 		partGaps.add("%s gives no date of the collection", UFMFileManifest)
 		smGaps.add("%s gives no date of the collection", UFMFileManifest)
 	}
+	if len(manifest.Files) == 0 {
+		partGaps.add("%s records no file hashes, so collect again", UFMFileManifest)
+		smGaps.add("%s records no file hashes, so collect again", UFMFileManifest)
+	}
 	// saved reads a file of the collection and notes one that is not the file
 	// the manifest records.
 	saved := func(name string, limit int64, notes ...*gaps) ([]byte, error) {
 		data, err := readFabricFile(dir, name, limit)
-		if err == nil && fileSum(data) != manifest.Files[name] {
+		if err == nil && len(manifest.Files) > 0 && fileSum(data) != manifest.Files[name] {
 			for _, g := range notes {
-				g.add("%s is not the file the manifest records, so files of two runs may be mixed", name)
+				g.add("%s is not the file the manifest records: files of two runs may be mixed, or changed since", name)
 			}
 		}
 		return data, err

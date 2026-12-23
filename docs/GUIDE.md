@@ -65,7 +65,8 @@ usage goes to stderr and the exit code is 2.
 
 Scan exit codes: 0 clean, 1 a finding is `high` or worse (change with `--fail-on`),
 2 the scan could not run (or, with `--dir`, every manifest file failed, or a
-`--rules` catalogue holds no rule for what is scanned), 3 the
+`--rules` catalogue holds no rule for what is scanned; the OpenSM and UFM rules
+do not count for each other's source), 3 the
 scan is incomplete: some rules did not run because their input could not be
 read, a Slurm rule could not judge a setting it needs, or `--dir` skipped files it could not read (a dangling symlink, a symlink
 that leaves the scanned directory, a malformed file, an object that is not a readable Kubernetes resource such as a `kind` that is not a string or a container list that is not a list, each reported on stderr and
@@ -925,8 +926,9 @@ One listed GUID accounts for one port. If two ports depend on the same GUID,
 both are reported as unaccounted for.
 A switch port needs no entry when UFM's system list also has its switch;
 calling itself a switch port is not enough. That covers the aggregated and plane
-ports of XDR switches, which UFM ties to their switch through `systemID`. A
-switch GUID that is a member of a partition does need an entry.
+ports of XDR switches, which UFM ties to their switch through `systemID`. The
+other side of this: a port that UFM itself ties to a switch, and lists in no
+partition, is not reported. A switch GUID that is a member of a partition does need an entry.
 Without this file GPW-201 can't be judged and the scan says so. A `pkeys` entry,
 which names a saved P_Key table for the OpenSM scan, is allowed and not read
 here: what UFM lists is what gets judged.
@@ -964,7 +966,8 @@ did not add up, an answer repeated a key, the version is unknown, a member has n
 partition or a tenant port in it is missing from the answer, UFM shows a port
 that `tenants.yaml` doesn't list, or a setting that matters is absent from the
 subnet manager answer, a saved file doesn't match the manifest, or an answer
-holds `site_name`, which UFM Prime and multi-site setups add. `collect-ufm`
+holds `site_name`, which UFM Prime and multi-site setups add. A single-site UFM
+with `expose_site_name` turned on adds it too, so it also exits 3. `collect-ufm`
 itself exits 3 when an input is not complete, a member without a membership and a
 missing default partition included. It stops at once when the login is rejected.
 

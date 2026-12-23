@@ -145,13 +145,14 @@ func TestUFMFileHashes(t *testing.T) {
 			t.Fatal(err)
 		}
 		res, details := loadUFM(t, dir)
-		if clean(res) || !strings.Contains(details, file+" is not the file the manifest records") {
+		if clean(res) || !strings.Contains(details, file+" is not the file the manifest records") ||
+			!strings.Contains(details, "or changed since") {
 			t.Errorf("%s: %s", file, details)
 		}
 	}
 	dir := copyUFM(t, "good")
 	replaceIn(t, dir, UFMFileManifest, `"files"`, `"other"`)
-	if res, details := loadUFM(t, dir); clean(res) {
+	if res, details := loadUFM(t, dir); clean(res) || !strings.Contains(details, "collect again") {
 		t.Errorf("no hashes: %s", details)
 	}
 }
@@ -213,6 +214,8 @@ func TestCollectUFMAsksMissingSettings(t *testing.T) {
 		"bare string":  {"bad", map[string]string{"part_enforce": `"in"`, "m_key_protection_level": `{"m_key_protection_level": "2"}`}, 0, []string{"m_key_protection_level", "part_enforce"}, true, "in", "ok"},
 		"refused":      {"bad", nil, 403, []string{"m_key_protection_level", "part_enforce"}, false, "", "HTTP 403"},
 		"not known":    {"bad", map[string]string{"part_enforce": `{}`, "m_key_protection_level": `{"other": 1}`}, 0, []string{"m_key_protection_level", "part_enforce"}, false, "", "ok"},
+		"bare word":    {"bad", map[string]string{"part_enforce": "both\n", "m_key_protection_level": `2`}, 0, []string{"m_key_protection_level", "part_enforce"}, true, "both", "ok"},
+		"other word":   {"bad", map[string]string{"part_enforce": "maybe", "m_key_protection_level": `2`}, 0, []string{"m_key_protection_level", "part_enforce"}, true, "", "part_enforce"},
 		"nothing left": {"good", nil, 500, nil, true, "both", "ok"},
 	} {
 		t.Run(name, func(t *testing.T) {

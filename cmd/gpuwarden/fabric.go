@@ -47,6 +47,8 @@ func scanFabric(s fabricScan) int {
 		return 2
 	}
 
+	rs = withoutChecks(rs, ufmChecks)
+
 	started := time.Now()
 	res, err := collect.FabricFromDir(s.dir)
 	if err != nil {

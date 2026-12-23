@@ -113,9 +113,40 @@ func TestCatalogueThatChecksNothing(t *testing.T) {
 			}
 		}
 	}
-	// A catalogue with rules for the source is used.
-	if code := run([]string{"scan", "--rules", fabric, "--ufm-dir", "../../test/fixtures/ufm/good"}); code != 0 {
-		t.Errorf("fabric catalogue on --ufm-dir: exit %d", code)
+}
+
+// The OpenSM and UFM checks share a platform and rule ids but read different
+// saved files, so the rules of one are not rules for the other.
+func TestCatalogueOfTheOtherInfiniBandSource(t *testing.T) {
+	const fabric, ufm = "../../pkg/rules/fabric.yaml", "../../pkg/rules/ufm.yaml"
+	both := filepath.Join(t.TempDir(), "both.yaml")
+	body := "rules:\n" +
+		"  - {id: X-1, title: t, severity: high, check: fabric-partitions, platforms: [fabric]}\n" +
+		"  - {id: X-2, title: t, severity: high, check: ufm-partitions, platforms: [fabric]}\n"
+	if err := os.WriteFile(both, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		source, dir, own, other, id, notID string
+	}{
+		{"--fabric-dir", "../../test/fixtures/fabric/bad", fabric, ufm, "X-1", "X-2"},
+		{"--ufm-dir", "../../test/fixtures/ufm/bad", ufm, fabric, "X-2", "X-1"},
+	} {
+		code, out, errOut := capture(t, func() int {
+			return run([]string{"scan", c.source, c.dir, "--rules", c.other})
+		})
+		if code != 2 || strings.Contains(out, "No findings") || !strings.Contains(errOut, "no rule") {
+			t.Errorf("%s with the other catalogue: exit %d, %q %q", c.source, code, out, errOut)
+		}
+		if code := run([]string{"scan", c.source, c.dir, "--rules", c.own}); code != 1 {
+			t.Errorf("%s with its own catalogue: exit %d", c.source, code)
+		}
+		code, out, _ = capture(t, func() int {
+			return run([]string{"scan", c.source, c.dir, "--rules", both})
+		})
+		if code != 1 || !strings.Contains(out, c.id) || strings.Contains(out, c.notID) {
+			t.Errorf("%s with both: exit %d, %q", c.source, code, out)
+		}
 	}
 }
 

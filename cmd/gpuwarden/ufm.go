@@ -100,6 +100,8 @@ func scanUFM(s ufmScan) int {
 		return 2
 	}
 
+	rs = withoutChecks(rs, opensmChecks)
+
 	started := time.Now()
 	res, err := collect.UFMFromDir(s.dir)
 	if err != nil {

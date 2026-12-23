@@ -168,6 +168,15 @@ Exit codes:
      If every manifest file fails the scan stops with 2.`))
 }
 
+// The two InfiniBand scans share a platform and rule ids, but their checks read
+// different saved files. These are the prefixes of their check names.
+const opensmChecks, ufmChecks = "fabric-", "ufm-"
+
+// withoutChecks drops the rules of a catalogue that are for the other source.
+func withoutChecks(rs []rules.Rule, prefix string) []rules.Rule {
+	return slices.DeleteFunc(slices.Clone(rs), func(r rules.Rule) bool { return strings.HasPrefix(r.Check, prefix) })
+}
+
 // nothingApplies reports, and says on stderr, that no rule of the catalogue is
 // for any of these platforms: every rule would be skipped, and "No findings"
 // would read as a clean result.
@@ -304,6 +313,12 @@ func scan(args []string) (code int) {
 			platforms = platforms[1:]
 		case *platformFlag == rules.PlatformKubernetes:
 			platforms = platforms[:1]
+		}
+		switch {
+		case *fabricDir != "":
+			custom = withoutChecks(custom, ufmChecks)
+		case *ufmDir != "":
+			custom = withoutChecks(custom, opensmChecks)
 		}
 		if nothingApplies(custom, platforms...) {
 			return 2

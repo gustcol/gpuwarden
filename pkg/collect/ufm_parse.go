@@ -343,11 +343,19 @@ func ufmSanitizeSystems(data []byte) ([]ufmSystem, []string, error) {
 	return out, bad, nil
 }
 
+// ufmEnforce are the values of part_enforce.
+var ufmEnforce = []string{"both", "in", "out", "off"}
+
 // ufmAskSetting reads the answer to GET app/smconf?param_name=name into sm.
 // The guide says the answer is "the value of the key" and shows no example, so
 // the bare value and an object holding the name are both read. Nothing but that
 // one setting is taken from it.
 func ufmAskSetting(sm *ufmSM, name string, data []byte) []string {
+	// The enforcement setting may also come as a word without quotes.
+	if word := strings.TrimSpace(string(data)); name == "part_enforce" && slices.Contains(ufmEnforce, strings.ToLower(word)) {
+		sm.PartEnforce = strings.ToLower(word)
+		return nil
+	}
 	var v any
 	if err := decodeOne(data, &v); err != nil {
 		return []string{name + ": " + err.Error()}
@@ -448,10 +456,9 @@ func ufmSanitizeSMConf(data []byte) (ufmSM, []string, error) {
 	sm.NoEnforce = flag("no_partition_enforcement")
 	if v, present := raw["part_enforce"]; present {
 		s, _ := v.(string)
-		switch s = strings.ToLower(s); s {
-		case "both", "in", "out", "off":
+		if s = strings.ToLower(s); slices.Contains(ufmEnforce, s) {
 			sm.PartEnforce = s
-		default:
+		} else {
 			bad.add("part_enforce could not be read")
 		}
 	}
