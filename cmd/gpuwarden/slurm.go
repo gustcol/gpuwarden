@@ -93,7 +93,7 @@ func scanSlurm(s slurmScan) int {
 	}
 	code := exitCode(worst, threshold, rules.Incomplete(skips), s.allowSkipped)
 	if code == 3 {
-		fmt.Fprintln(os.Stderr, "error: some rules could not run because their input was not readable, so a clean result proves nothing (use --allow-skipped to accept that)")
+		fmt.Fprintln(os.Stderr, "error: some rules could not run or could not judge a setting, so a clean result proves nothing (use --allow-skipped to accept that)")
 	}
 	return code
 }

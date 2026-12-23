@@ -60,7 +60,7 @@ usage goes to stderr and the exit code is 2.
 Scan exit codes: 0 clean, 1 a finding is `high` or worse (change with `--fail-on`),
 2 the scan could not run (or, with `--dir`, every manifest file failed), 3 the
 scan is incomplete: some rules did not run because their input could not be
-read, or `--dir` skipped files it could not read (a dangling symlink, a symlink
+read, a Slurm rule could not judge a setting it needs, or `--dir` skipped files it could not read (a dangling symlink, a symlink
 that leaves the scanned directory, a malformed file, an object that is not a readable Kubernetes resource such as a `kind` that is not a string or a container list that is not a list, each reported on stderr and
 under `skippedInputs` in the JSON), or the input held no Kubernetes objects at
 all. `--allow-skipped` accepts skipped rules and skipped files, but an empty input
@@ -527,9 +527,13 @@ happens when a line a release always prints is missing, when a partition says
 nothing known about exclusivity, or when the meaning of a missing line depends
 on a release that is unreadable or newer than 26.11. These cases are printed
 under "Settings not judged" and appear in `notes` with reason
-`setting-unknown`. On a release outside 24.05 to 26.11, or an unreadable one,
-every rule that reads a setting gets such a note; values that are printed in a
-known form are still judged. The scan is not marked incomplete for this.
+`setting-unknown`. They make the scan incomplete: it exits 3 unless you pass
+`--allow-skipped` (a finding at or above `--fail-on` still exits 1).
+
+On a release outside 24.05 to 26.11, or an unreadable one, every rule that
+reads a setting is also listed under "Slurm release not checked", with reason
+`release-unchecked`. That is information only and does not change the exit
+code. Values printed in a known form are still judged.
 
 The `test/fixtures/slurm/current-good` and `current-bad` directories are
 synthetic, written from the 26.11.1 source. None of this has been run against a
@@ -599,8 +603,9 @@ so `MetricsAuthUsers` or `PrivateData` closes the endpoints to everyone. With
 An empty `MetricsAuthUsers=""` counts as set.
 
 "Not judged" is printed under "Settings not judged" and appears in `notes` with
-reason `setting-unknown`. "Not applicable" appears in `skippedRules` with
-reason `platform`. Neither makes the scan incomplete.
+reason `setting-unknown`, and makes the scan incomplete (exit 3 unless
+`--allow-skipped`). "Not applicable" appears in `skippedRules` with reason
+`platform` and does not.
 
 The sources are the [metrics guide](https://slurm.schedmd.com/metrics.html),
 [slurm.conf](https://slurm.schedmd.com/slurm.conf.html) and the slurmctld

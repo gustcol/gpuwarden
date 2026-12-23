@@ -23,6 +23,11 @@ var (
 
 const slurmCheckedRange = "24.05 to 26.11"
 
+// SkipRelease marks a rule that ran on a Slurm release it was not checked
+// against. It is informational: a setting that could not be judged gets its
+// own SkipSetting entry. The entries are Partial.
+const SkipRelease = "release-unchecked"
+
 // slurmSetting is one setting of `scontrol show config` or cgroup.conf.
 type slurmSetting struct {
 	name    string   // the name it was found under, or the first one asked for
@@ -119,7 +124,7 @@ func (r slurmRelease) doubt() string {
 	default:
 		why = fmt.Sprintf("Slurm version %q cannot be read (the rules were checked against %s)", r.text, slurmCheckedRange)
 	}
-	return why + ", so a missing setting may not be judged and no finding does not mean this rule is satisfied"
+	return why + ", so no finding does not mean this rule is satisfied"
 }
 
 // A slurmGap says which value a check needs and cannot judge, "" when it can.
@@ -249,13 +254,16 @@ var slurmGaps = map[string]slurmGap{
 	"slurm-shared-gpu":       func([]model.Resource) string { return "" },
 	"slurm-constrain-cores":  slurmCgroupGap("ConstrainCores", "ConstrainRAMSpace"),
 	"slurm-partition-access": slurmPartitionGap,
+	// GPW-114 reports its own gaps (VersionNotes).
+	"slurm-open-metrics": func([]model.Resource) string { return "" },
 }
 
-// SettingNotes lists the Slurm rules that could not judge a setting, and, on a
-// release that was not checked, every rule that reads one. None of them is a
-// clean result. The entries are Partial: the scan is not incomplete for them.
+// SettingNotes lists the Slurm rules that could not judge a setting
+// (SkipSetting, the scan is incomplete) and, on a release that was not
+// checked, every rule that reads one (SkipRelease). Neither is a clean result.
 func SettingNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
-	doubt := slurmReleaseOf(resources).doubt()
+	rel := slurmReleaseOf(resources)
+	doubt := rel.doubt()
 	var out []Skip
 	for _, r := range rs {
 		gap, reads := slurmGaps[r.Check]
@@ -265,15 +273,12 @@ func SettingNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 		if s, skipped := o.skip(r); skipped && !s.Partial {
 			continue
 		}
-		var why []string
 		if g := gap(resources); g != "" {
-			why = append(why, "not judged: "+g)
+			out = append(out, Skip{RuleID: r.ID, Reason: SkipSetting, Partial: true, Detail: "not judged: " + g})
 		}
-		if doubt != "" {
-			why = append(why, doubt)
-		}
-		if len(why) > 0 {
-			out = append(out, Skip{RuleID: r.ID, Reason: SkipSetting, Partial: true, Detail: strings.Join(why, "; ")})
+		// Releases this old have no metrics endpoint, so GPW-114 does not apply.
+		if doubt != "" && !(r.Check == "slurm-open-metrics" && rel.older()) {
+			out = append(out, Skip{RuleID: r.ID, Reason: SkipRelease, Partial: true, Detail: doubt})
 		}
 	}
 	return out

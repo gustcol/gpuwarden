@@ -90,6 +90,9 @@ func scanRun(rs []rules.Rule, findings []rules.Finding, skips []rules.Skip, inpu
 	}
 	judged := map[string]bool{} // rules that may not report 0
 	for _, s := range skips {
+		if judged[s.RuleID] {
+			continue // one series per rule, however many reasons it has
+		}
 		judged[s.RuleID] = true
 		switch {
 		case s.Reason == rules.SkipPlatform:

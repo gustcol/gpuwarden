@@ -186,11 +186,12 @@ func Skips(rs []Rule, o Options) []Skip {
 	return out
 }
 
-// Incomplete reports whether any skip means an input was not read. Platform
+// Incomplete reports whether any skip means an input was not read, or a
+// setting a rule needs could not be judged. Platform
 // skips do not count: a rule that does not apply is not a gap.
 func Incomplete(skips []Skip) bool {
 	for _, s := range skips {
-		if s.Reason == SkipNotCollected {
+		if s.Reason == SkipNotCollected || s.Reason == SkipSetting {
 			return true
 		}
 	}

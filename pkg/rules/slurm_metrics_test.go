@@ -103,7 +103,8 @@ func TestSlurmOpenMetrics(t *testing.T) {
 		if found {
 			got = open
 		}
-		for _, s := range rules.VersionNotes(rs, res.Resources, opts) {
+		notes := rules.VersionNotes(rs, res.Resources, opts)
+		for _, s := range notes {
 			if s.RuleID != "GPW-114" {
 				continue
 			}
@@ -121,6 +122,9 @@ func TestSlurmOpenMetrics(t *testing.T) {
 		}
 		if got != c.want {
 			t.Errorf("%q: got %s, want %s", cfg, got, c.want)
+		}
+		if rules.Incomplete(notes) != (c.want == unknown) {
+			t.Errorf("%q: Incomplete = %v for %s", cfg, rules.Incomplete(notes), c.want)
 		}
 	}
 }

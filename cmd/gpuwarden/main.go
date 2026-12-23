@@ -128,7 +128,7 @@ Scan options:
   --profile <name>   nebius-mk8s, soperator, openshift or k3s: preset platform namespaces
   --platform-namespaces <list>  namespaces you declare as platform components, not
                      tenants (comma list, repeatable)
-  --allow-skipped    do not exit 3 when rules were skipped (see below)
+  --allow-skipped    do not exit 3 when the scan is incomplete (see below)
   --namespace <ns>   only read and report this namespace. With --live the namespace must
                      exist (the read fails otherwise). With --dir it is only a filter on
                      the files: a name that matches nothing reports the cluster scoped
@@ -144,7 +144,8 @@ Exit codes:
   3  no failing finding, but the scan is incomplete: some rules were skipped because
      their input could not be read (for example NetworkPolicy), or --dir skipped files
      it could not read (dangling or outside symlink, malformed file), or the input held
-     no Kubernetes objects at all. Use --allow-skipped to accept skipped rules and
+     no Kubernetes objects at all, or a Slurm rule could not judge a setting it
+     needs. Use --allow-skipped to accept skipped rules and
      skipped files. An empty input is always exit 3.
      If every manifest file fails the scan stops with 2.`))
 }
@@ -192,7 +193,7 @@ func scan(args []string) (code int) {
 	htmlPath := fs.String("html", "", "write HTML report to this file")
 	failOn := fs.String("fail-on", "high", "lowest severity that makes the exit code 1")
 	namespace := fs.String("namespace", "", "only read and report this namespace")
-	allowSkipped := fs.Bool("allow-skipped", false, "exit 0 even when some rules were skipped because their input could not be read")
+	allowSkipped := fs.Bool("allow-skipped", false, "exit 0 even when some rules were skipped or could not judge a setting")
 	includeSystem := fs.Bool("include-system", false, "also check system namespaces")
 	platformFlag := fs.String("platform", "auto", "kubernetes, openshift or auto")
 	openshift := fs.Bool("openshift", false, "alias for --platform openshift")
@@ -561,7 +562,7 @@ func printText(rep textReport) {
 // because the scan is incomplete for them.
 func printSkips(rep textReport) {
 	var platform []string
-	var explained, missing, notes, versions, settings []rules.Skip
+	var explained, missing, notes, versions, settings, releases []rules.Skip
 	for _, s := range rep.Skips {
 		switch s.Reason {
 		case rules.SkipNotCollected:
@@ -570,6 +571,8 @@ func printSkips(rep textReport) {
 			versions = append(versions, s)
 		case rules.SkipSetting:
 			settings = append(settings, s)
+		case rules.SkipRelease:
+			releases = append(releases, s)
 		case rules.SkipCilium:
 			notes = append(notes, s)
 		default:
@@ -610,7 +613,15 @@ func printSkips(rep textReport) {
 			fmt.Printf("  %s: %s\n", s.RuleID, s.Detail)
 		}
 	}
-	if len(platform)+len(explained)+len(missing)+len(notes)+len(versions)+len(settings) > 0 {
+	if len(releases) > 0 {
+		// One release, one message: list the rules it covers once.
+		ids := make([]string, len(releases))
+		for i, s := range releases {
+			ids[i] = s.RuleID
+		}
+		fmt.Printf("Slurm release not checked: %s\n  rules: %s\n", releases[0].Detail, strings.Join(ids, ", "))
+	}
+	if len(platform)+len(explained)+len(missing)+len(notes)+len(versions)+len(settings)+len(releases) > 0 {
 		fmt.Println()
 	}
 }

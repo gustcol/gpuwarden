@@ -65,7 +65,7 @@ requests. The scanner image and the manifests have not been built or applied.
 | `gpuwarden_rule_partial` | `command`, `rule` | The rule ran but did not judge everything |
 | `gpuwarden_rule_not_applicable` | `command`, `rule` | The rule is for another platform |
 | `gpuwarden_input_newest_timestamp_seconds` | `command`, and `layer` for `correlate` (`scheduler` for pod records, `sacct`, `gpu`, `host`, `network`) | Time of the newest record read. `anomaly` and `correlate` only |
-| `gpuwarden_run_complete` | `command` | 1 when all input was read and every applicable rule ran |
+| `gpuwarden_run_complete` | `command` | 1 when all input was read, every applicable rule ran and no Slurm setting was left unjudged |
 | `gpuwarden_last_run_timestamp_seconds` | `command` | When the last run wrote the file |
 
 How it avoids looking clean:

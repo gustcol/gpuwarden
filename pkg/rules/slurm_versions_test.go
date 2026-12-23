@@ -31,15 +31,16 @@ func TestSlurmCurrentFixtures(t *testing.T) {
 		t.Errorf("current-bad: want %v, got %v", want, ids)
 	}
 	for _, name := range []string{"good", "bad", "current-good", "current-bad"} {
-		if _, notes := slurmVerdict(t, slurmFixtures+name); notes != "" {
-			t.Errorf("%s: unexpected settings not judged: %s", name, notes)
+		if _, unjudged, unchecked := slurmVerdict(t, slurmFixtures+name); unjudged+unchecked != "" {
+			t.Errorf("%s: unexpected notes: %q, %q", name, unjudged, unchecked)
 		}
 	}
 }
 
-// slurmVerdict returns the finding ids and the ids of the rules with a
-// setting they could not judge.
-func slurmVerdict(t *testing.T, dir string) (findings, unjudged string) {
+// slurmVerdict returns the finding ids, the ids of the rules with a setting
+// they could not judge (the scan is then incomplete) and the ids of the rules
+// noted only because the release was not checked (it is not).
+func slurmVerdict(t *testing.T, dir string) (findings, unjudged, unchecked string) {
 	t.Helper()
 	rs, err := rules.DefaultSlurm()
 	if err != nil {
@@ -50,16 +51,28 @@ func slurmVerdict(t *testing.T, dir string) (findings, unjudged string) {
 		t.Fatal(err)
 	}
 	opts := rules.Options{Platform: rules.PlatformSlurm, NotCollected: res.NotCollected}
-	ids := map[string]bool{}
+	ids, gaps, releases := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, f := range rules.EvaluateWith(rs, res.Resources, opts) {
 		ids[f.RuleID] = true
 	}
-	notes := map[string]bool{}
-	for _, s := range rules.SettingNotes(rs, res.Resources, opts) {
-		if s.Reason != rules.SkipSetting || !s.Partial || s.Detail == "" {
+	notes := append(rules.VersionNotes(rs, res.Resources, opts), rules.SettingNotes(rs, res.Resources, opts)...)
+	for _, s := range notes {
+		var m map[string]bool
+		switch s.Reason {
+		case rules.SkipSetting:
+			m = gaps
+		case rules.SkipRelease:
+			m = releases
+		default:
+			continue
+		}
+		if !s.Partial || s.Detail == "" {
 			t.Errorf("unexpected note %+v", s)
 		}
-		notes[s.RuleID] = true
+		m[s.RuleID] = true
+	}
+	if rules.Incomplete(notes) != (len(gaps) > 0) {
+		t.Errorf("Incomplete = %v with unjudged %v", rules.Incomplete(notes), gaps)
 	}
 	join := func(m map[string]bool) string {
 		var out []string
@@ -69,7 +82,7 @@ func slurmVerdict(t *testing.T, dir string) (findings, unjudged string) {
 		sort.Strings(out)
 		return strings.Join(out, ",")
 	}
-	return join(ids), join(notes)
+	return join(ids), join(gaps), join(releases)
 }
 
 // without removes every line of the config output that starts with key.
@@ -124,8 +137,8 @@ func TestSlurmSettingForms(t *testing.T) {
 		{"no epilog line", without("Epilog"), "GPW-105", ""},
 		{"EpilogSlurmctld is not an epilog", allOf(without("Epilog"), replaceIn(cfg, "EpilogSlurmctld         = (null)", "EpilogSlurmctld[0]      = /etc/slurm/ctld.sh")), "GPW-105", ""},
 		{"no epilog line on 24.05", allOf(without("Epilog"), release("24.05.8")), "GPW-105", ""},
-		{"plain null before 24.05", allOf(without("Epilog"), release("23.11.11"), replaceIn(cfg, "MpiDefault ", "Epilog = (null)\nMpiDefault ")), "GPW-105", "all"},
-		{"no epilog line before 24.05", allOf(without("Epilog"), release("23.11.11")), "", "all"},
+		{"plain null before 24.05", allOf(without("Epilog"), release("23.11.11"), replaceIn(cfg, "MpiDefault ", "Epilog = (null)\nMpiDefault ")), "GPW-105", ""},
+		{"no epilog line before 24.05", allOf(without("Epilog"), release("23.11.11")), "", "GPW-105"},
 
 		// Namespace plugins, new and old names.
 		{"namespace linux", ns("namespace/linux"), "", ""},
@@ -161,38 +174,45 @@ func TestSlurmSettingForms(t *testing.T) {
 	}
 	const all = "GPW-100,GPW-101,GPW-102,GPW-103,GPW-104,GPW-105,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-111,GPW-112"
 	for _, c := range cases {
-		unjudged := c.unjudged
-		if unjudged == "all" {
-			unjudged = all
+		unchecked := ""
+		if strings.Contains(c.name, "before 24.05") {
+			unchecked = all // GPW-114 does not apply to a release this old
 		}
-		got, notes := slurmVerdict(t, copyFixture(t, "current-good", c.edit))
-		if got != c.want || notes != unjudged {
-			t.Errorf("%s: want findings %q and unjudged %q, got %q and %q", c.name, c.want, unjudged, got, notes)
+		got, unjudged, notes := slurmVerdict(t, copyFixture(t, "current-good", c.edit))
+		if got != c.want || unjudged != c.unjudged || notes != unchecked {
+			t.Errorf("%s: want %q, unjudged %q, unchecked %q; got %q, %q, %q", c.name, c.want, c.unjudged, unchecked, got, unjudged, notes)
 		}
 	}
 }
 
 // On a release newer than the checked ones, or an unreadable one, a missing
-// setting is never a finding. Every settings rule says the result is not
-// clean.
+// setting is never a finding. Every settings rule says the release was not
+// checked, and only real gaps make the scan incomplete.
 func TestSlurmUncheckedRelease(t *testing.T) {
-	const all = "GPW-100,GPW-101,GPW-102,GPW-103,GPW-104,GPW-105,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-111,GPW-112"
+	const all = "GPW-100,GPW-101,GPW-102,GPW-103,GPW-104,GPW-105,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-111,GPW-112,GPW-114"
 	for _, v := range []string{"27.05.0", "unknown", "(null)"} {
-		got, notes := slurmVerdict(t, copyFixture(t, "current-good", allOf(release(v), without("Epilog", "SelectTypeParameters"))))
-		if got != "" || notes != all {
-			t.Errorf("%s: want no findings and every setting rule unjudged, got %q and %q", v, got, notes)
+		got, unjudged, unchecked := slurmVerdict(t, copyFixture(t, "current-good", release(v)))
+		if got != "" || unjudged != "" || unchecked != all {
+			t.Errorf("%s, all lines printed: got %q, %q, %q", v, got, unjudged, unchecked)
+		}
+		got, unjudged, unchecked = slurmVerdict(t, copyFixture(t, "current-good", allOf(release(v), without("Epilog", "SelectTypeParameters"))))
+		if got != "" || unjudged != "GPW-104,GPW-105" || unchecked != all {
+			t.Errorf("%s, lines missing: got %q, %q, %q", v, got, unjudged, unchecked)
 		}
 	}
 	// A value that is printed is still judged. The bad cgroup.conf leaves
 	// ConstrainDevices out, so GPW-100 is not among them.
-	got, _ := slurmVerdict(t, copyFixture(t, "current-bad", allOf(release("27.05.0"), without("MetricsType"))))
+	got, unjudged, _ := slurmVerdict(t, copyFixture(t, "current-bad", allOf(release("27.05.0"), without("MetricsType"))))
 	if want := "GPW-101,GPW-102,GPW-103,GPW-104,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-111,GPW-112"; got != want {
 		t.Errorf("27.05 bad: want %q, got %q", want, got)
 	}
+	if want := "GPW-100,GPW-105,GPW-114"; unjudged != want {
+		t.Errorf("27.05 bad: want unjudged %q, got %q", want, unjudged)
+	}
 	// A default that applies on the checked releases is not assumed later.
-	got, _ = slurmVerdict(t, copyFixture(t, "current-good", allOf(release("27.05.0"), replaceIn("cgroup.conf", "ConstrainDevices=yes", ""))))
-	if got != "" {
-		t.Errorf("27.05 cgroup.conf default: got %q", got)
+	got, unjudged, _ = slurmVerdict(t, copyFixture(t, "current-good", allOf(release("27.05.0"), replaceIn("cgroup.conf", "ConstrainDevices=yes", ""))))
+	if got != "" || unjudged != "GPW-100" {
+		t.Errorf("27.05 cgroup.conf default: got %q, %q", got, unjudged)
 	}
 
 	rs, _ := rules.DefaultSlurm()
