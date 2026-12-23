@@ -13,9 +13,10 @@ set -euo pipefail
 NEB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck disable=SC2034  # used by the scripts that source this file
 REPO_ROOT="$(cd "$NEB_DIR/../.." && pwd)"
-STATE_DIR="$NEB_DIR/state"
+# NEB_STATE_DIR and NEB_RESULTS_ROOT let another kit (lab/gpu) run the steps against its own cluster.
+STATE_DIR="${NEB_STATE_DIR:-$NEB_DIR/state}"
 # shellcheck disable=SC2034  # used by run-tests.sh
-RESULTS_ROOT="$NEB_DIR/results"
+RESULTS_ROOT="${NEB_RESULTS_ROOT:-$NEB_DIR/results}"
 KUBECONFIG_FILE="$STATE_DIR/kubeconfig"
 IDS_FILE="$STATE_DIR/ids.env"
 
