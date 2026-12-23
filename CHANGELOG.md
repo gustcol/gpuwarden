@@ -11,7 +11,11 @@ the text of the GitHub release. The version rules are in
 - `deploy/slurm/gpuwarden-sacct-export.sh` writes one `sacct` export per day,
   with a systemd service and timer. `correlate` reads the period and the flags
   from the file, so it needs no `--sacct-span`, and refuses a file that was
-  cut, joined or edited. Tried with a stand-in `sacct`, not on a cluster.
+  cut, joined or edited, or exports of two clusters. The report says when each
+  export was saved. The script skips days that `slurmdbd` may have purged, waits
+  for the `slurmctld` queue to `slurmdbd` to drain, and takes only a directory
+  that others cannot write to. Tried with a stand-in `sacct`, not on a
+  cluster.
 
 - `gpuwarden correlate --lists <file>` reads your own lists of mining pool
   endpoints, process names and agreed GPU shares. Matches add to XLR-002, and

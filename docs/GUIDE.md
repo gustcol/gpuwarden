@@ -447,7 +447,7 @@ period, earlier runs of requeued jobs, jobs of other users. GPUWarden has to be
 told how the file was made. The export script says it in the file.
 
 **Install** it on a host where `sacct` works. It needs `bash`, GNU `date`,
-`sha256sum` and `awk`.
+`sha256sum`, `awk`, `find`, `stat` and `realpath`, and `sdiag` next to `sacct`.
 
 ```
 install -m 0755 deploy/slurm/gpuwarden-sacct-export.sh /usr/local/sbin/
@@ -458,11 +458,19 @@ systemctl enable --now gpuwarden-sacct-export.timer
 systemctl start gpuwarden-sacct-export.service    # the first export, now
 ```
 
-With cron instead, any time after midnight UTC will do:
+With cron instead, make the directory first. Any minute will do:
+
+```
+install -d -m 0700 /var/lib/gpuwarden/sacct
+```
 
 ```
 20 * * * * /usr/local/sbin/gpuwarden-sacct-export.sh -o /var/lib/gpuwarden/sacct
 ```
+
+Cron and systemd start with a short `PATH`. When Slurm is installed somewhere
+else, say where: a `PATH=/opt/slurm/bin:/usr/bin:/bin` line in the crontab, or
+`Environment=PATH=...` in `systemctl edit gpuwarden-sacct-export.service`.
 
 **Read** the days you want. No other flag is needed:
 
@@ -474,20 +482,34 @@ gpuwarden correlate --sacct sacct-2026-03-01.txt --sacct sacct-2026-03-02.txt \
 What the script does:
 
 - One file per UTC day, `sacct-<day>.txt`, midnight to midnight, so daylight
-  saving changes nothing. Each run looks at the last 7 days (`-n`) and writes
-  the ones that are missing, so a missed run is made up.
+  saving changes nothing. A day is written a quarter of an hour after it ends
+  at the earliest. Each run looks at the last 7 days (`-n`) and writes the ones
+  that are missing, so a missed run is made up.
 - It runs `sacct -a -D -X -P --local` with `TZ=UTC`, and asks for `Cluster`
   and `Restarts` when this Slurm has them. It does not export job names.
 - The file starts with a line that states the period, the save time and the
   flags, and ends with a count and a sum of its rows. It is written under
   another name first, with mode 0600, and never written again. To export a day
   again, delete its file.
+- The directory and everything above it must belong to root or the user that
+  runs the script, without write access for group or others. A sticky
+  directory above it, such as `/tmp`, is accepted. The path may not go through
+  a symbolic link. A file of that name that is not a plain file of this user is
+  an error.
 - `correlate` reads the times of such a file as UTC, whatever `--sacct-tz`
   says. A file that was cut, joined or edited is an error and the run is
   incomplete. The sum catches mistakes, not someone who means to forge a file.
-- It exits 3 when `sacct` fails, 4 when a file cannot be written and 5 when the
-  user may not see all jobs. Cron mails the message, systemd marks the unit as
-  failed.
+  Exports of two clusters in one run are refused too.
+- Before it exports, it reads `DBD Agent queue size` from `sdiag`
+  ([manual](https://slurm.schedmd.com/sdiag.html)): what `slurmctld` has not
+  sent to `slurmdbd` yet is not in `sacct`. It waits up to five minutes for the
+  queue to drain and then gives up until the next run. When `sdiag` cannot be
+  read it exports all the same and writes that into the file.
+- It does not write a day that `PurgeJobAfter` of `slurmdbd.conf` may already
+  have removed jobs from. That is an error only for the newest day.
+- It exits 3 when Slurm fails or is not ready, 4 when a file or the directory
+  cannot be used and 5 when the user may not see all jobs. Cron mails the
+  message, systemd marks the unit as failed.
 
 **Who can run it.** With `PrivateData=jobs` in `slurmdbd.conf`, `sacct -a`
 lists only the caller's own jobs, and those of accounts it coordinates, without
@@ -500,18 +522,22 @@ exit 5 when the user is none of these. An operator account is enough:
 
 **What stays yours to check.**
 
+- A job can reach `slurmdbd` after the export was saved, for example after an
+  outage or a queue that nobody could check. The report says when each export
+  was saved, also next to a name that rests on it. After a `slurmdbd` outage,
+  delete the files of the days it touched and export them again (`-n` reaches
+  further back).
 - Jobs that are gone and still shown as running count against their tenant.
   `sacctmgr show runawayjobs`
   ([manual](https://slurm.schedmd.com/sacctmgr.html#OPT_RunawayJobs)) lists
   them and offers to close them. A finding says when it rests on a job shown as
-  running.
+  running. After closing them, delete the files of the days since the oldest of
+  them started and export those again.
 - One export covers one cluster, the one of the host it runs on. Give
   `correlate` the files of the cluster whose nodes you are looking at.
-- What `slurmdbd` does not have yet is not in the file, for example when
-  `slurmctld` could not reach it. `sdiag` shows a growing `DBD Agent queue
-  size` then.
-- A day older than `PurgeJobAfter` in `slurmdbd.conf` may be gone from the
-  database. The script cannot tell.
+- Telemetry that runs past midnight needs the export of that day too. It is
+  there a quarter of an hour after the day ends. Until then, cut the telemetry
+  at the end of the last export. The report says so.
 
 #### By hand
 

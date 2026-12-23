@@ -37,7 +37,8 @@ sampled traffic for an outage.
 
 Save the `sacct` output with the export script,
 `deploy/slurm/gpuwarden-sacct-export.sh`, one file per day. Such a file states
-its own period ([how to set it up](GUIDE.md#the-sacct-file)):
+its own period ([how to set it up](GUIDE.md#the-sacct-file)). The report says
+when each one was saved, since jobs that reached `slurmdbd` later are not in it:
 
 ```
 gpuwarden correlate --telemetry agent.jsonl --sacct sacct-2026-03-02.txt --flows flows.jsonl
