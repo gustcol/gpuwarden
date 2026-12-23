@@ -535,6 +535,13 @@ metrics.
 | not 25.11 | `PrivateData` set, `MetricsParameters` has `ignore_private_data` | finding |
 | not 25.11 | `PrivateData` set, without `ignore_private_data` | clean |
 
+On 26.05 and newer, slurmctld loads its HTTP login plugins only when
+`SlurmctldHttpAuthParameters` is set (for example `jwt_key=` with the HS256 key
+that signs your tokens). Without it every request that needs a login gets 401,
+so `MetricsAuthUsers` or `PrivateData` closes the endpoints to everyone. With
+`PrivateData` and no `MetricsAuthUsers`, only root and SlurmUser can log in.
+An empty `MetricsAuthUsers=""` counts as set.
+
 "Not judged" is printed under "Settings not judged" and appears in `notes` with
 reason `setting-unknown`. "Not applicable" appears in `skippedRules` with
 reason `platform`. Neither makes the scan incomplete.

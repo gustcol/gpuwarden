@@ -69,7 +69,10 @@ func slurmOpenMetrics(cfg model.Resource) (metricsVerdict, string) {
 
 	// 25.11 has no MetricsAuthUsers or MetricsParameters.
 	old := known && major == 25 && minor == 11
-	if !old && cfg.Setting("metricsauthusers") != "" {
+	// An empty value (MetricsAuthUsers="") still turns the login on: only an
+	// unset option prints as (null).
+	users, printed := spec["metricsauthusers"].(string)
+	if !old && printed && strings.TrimSpace(users) != "(null)" {
 		return metricsClosed, ""
 	}
 	if !has("privatedata") {
@@ -134,7 +137,7 @@ func slurmMetricsNotes(ruleID string, all []model.Resource) []Skip {
 		}
 		switch v, why := slurmOpenMetrics(res); v {
 		case metricsNotApplicable:
-			return []Skip{{RuleID: ruleID, Reason: SkipPlatform, Detail: why}}
+			return []Skip{{RuleID: ruleID, Reason: SkipPlatform, Detail: why, Explain: true}}
 		case metricsNotJudged:
 			return []Skip{{RuleID: ruleID, Reason: SkipSetting, Partial: true, Detail: "Slurm metrics not judged: " + why}}
 		}

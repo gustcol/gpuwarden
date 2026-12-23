@@ -56,6 +56,10 @@ func TestSlurmOpenMetrics(t *testing.T) {
 		{"26.05.4", on, "none", null, ignore, null, open},
 		{"26.05.4", on, "none", "prometheus", null, null, clean},
 		{"26.05.4", on, "none", "prometheus", ignore, null, clean},
+		// MetricsAuthUsers="" is set, not unset.
+		{"26.05.4", on, "none", "", null, null, clean},
+		{"26.05.4", on, "jobs", "", ignore, null, clean},
+		{"25.11.8", on, "none", "", missing, null, open},
 		{"26.05.4", on, "jobs", null, null, null, clean},
 		{"26.05.4", on, "accounts", null, null, null, clean},
 		{"26.05.4", on, "accounts,events,jobs,nodes,partitions,reservations,usage,users", null, null, null, clean},

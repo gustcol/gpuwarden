@@ -141,6 +141,8 @@ type Skip struct {
 	Detail string
 	// Partial means the rule still ran, on the input it had.
 	Partial bool
+	// Explain asks the text output to print Detail for a platform skip.
+	Explain bool
 }
 
 // skip reports whether the rule does not run with these options.

@@ -120,4 +120,4 @@ rules:
     check: slurm-open-metrics
     platforms: [slurm]
     controls: ["tenant-isolation/visibility"]
-    remediation: On 26.05 and newer, set MetricsAuthUsers to the users that collect metrics (with AuthAltTypes=auth/jwt), or set PrivateData and remove ignore_private_data from MetricsParameters. On 25.11, setting PrivateData closes the endpoints to everyone, the collector included. If nothing reads the metrics, remove MetricsType. Restrict who can reach the slurmctld port as well.
+    remediation: On 26.05 and newer, set MetricsAuthUsers to the users that collect metrics, or set PrivateData and remove ignore_private_data from MetricsParameters, which leaves access to root and SlurmUser. Either way nobody can log in until SlurmctldHttpAuthParameters is set, for example jwt_key= with the HS256 key that signs your tokens (AuthAltTypes=auth/jwt issues them). On 25.11, setting PrivateData closes the endpoints to everyone, the collector included. If nothing reads the metrics, remove MetricsType. Restrict who can reach the slurmctld port as well.

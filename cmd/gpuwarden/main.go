@@ -543,7 +543,7 @@ func printText(rep textReport) {
 // because the scan is incomplete for them.
 func printSkips(rep textReport) {
 	var platform []string
-	var missing, notes, versions, settings []rules.Skip
+	var explained, missing, notes, versions, settings []rules.Skip
 	for _, s := range rep.Skips {
 		switch s.Reason {
 		case rules.SkipNotCollected:
@@ -555,11 +555,18 @@ func printSkips(rep textReport) {
 		case rules.SkipCilium:
 			notes = append(notes, s)
 		default:
+			if s.Explain {
+				explained = append(explained, s)
+				continue
+			}
 			platform = append(platform, s.RuleID)
 		}
 	}
 	if len(platform) > 0 {
 		fmt.Printf("Not applicable on %s: %s\n", rep.Platform, strings.Join(platform, ", "))
+	}
+	for _, s := range explained {
+		fmt.Printf("Not applicable: %s: %s\n", s.RuleID, s.Detail)
 	}
 	if len(missing) > 0 {
 		fmt.Println("Skipped, input not readable:")
@@ -585,7 +592,7 @@ func printSkips(rep textReport) {
 			fmt.Printf("  %s: %s\n", s.RuleID, s.Detail)
 		}
 	}
-	if len(platform)+len(missing)+len(notes)+len(versions)+len(settings) > 0 {
+	if len(platform)+len(explained)+len(missing)+len(notes)+len(versions)+len(settings) > 0 {
 		fmt.Println()
 	}
 }

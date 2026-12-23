@@ -189,6 +189,26 @@ func TestCiliumNoteIsNotASkippedRule(t *testing.T) {
 	checkAgainstSchema(t, "cilium", data)
 }
 
+// A setting GPW-114 could not judge goes to notes with its own reason, built
+// from a real scan, and the result still validates.
+func TestSettingNoteValidatesAgainstSchema(t *testing.T) {
+	rs, _ := rules.DefaultSlurm()
+	res := collect.BuildSlurm(map[string][]byte{"config": []byte(
+		"SLURM_VERSION = 26.05.4\nMetricsType = metrics/openmetrics\nPrivateData = none\n")})
+	opts := rules.Options{Platform: rules.PlatformSlurm}
+	rep := report.Build(report.Input{Version: "test", SourceType: "dir", SourceLoc: "x",
+		Platform: rules.PlatformSlurm, PlatformSource: "flag", Rules: rs,
+		Skips: rules.VersionNotes(rs, res.Resources, opts)})
+	if len(rep.SkippedRules) != 0 || len(rep.Notes) != 1 {
+		t.Fatalf("skipped=%v notes=%v", rep.SkippedRules, rep.Notes)
+	}
+	if n := rep.Notes[0]; n.RuleID != "GPW-114" || n.Reason != rules.SkipSetting || len(n.Namespaces) != 0 {
+		t.Errorf("note = %+v", n)
+	}
+	data, _ := report.Marshal(rep)
+	checkAgainstSchema(t, "setting-unknown", data)
+}
+
 func TestValidatorRejectsBadReportsAndAllowsUnknownFields(t *testing.T) {
 	schema := loadSchema(t)
 	for name, doc := range map[string]string{
