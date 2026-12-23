@@ -5,9 +5,12 @@ package rules_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/gustcol/gpuwarden/pkg/collect"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
@@ -47,6 +50,13 @@ func TestSharedVolumeDirectory(t *testing.T) {
 	scale := func(name, ns, dir string) string {
 		return csiPV(name, ns, "spectrumscale.csi.ibm.com", "1;1;123;AB:CD;;fs-"+name+";"+dir, "")
 	}
+	const bucket = "bucket_name: shared, export_path: /b/shared, root_export: /, vip_pool_name: p"
+	const snapshot = "root_export: /k8s, vip_pool_name: p, snapshot_base_path: pvc-9/.snapshot/x"
+	var hosts []string
+	for i := range 65 {
+		hosts = append(hosts, fmt.Sprintf("n%d", i))
+	}
+	manyNodes := strings.Join(hosts, ", ")
 	cases := []struct {
 		name, manifest string
 		opts           rules.Options
@@ -105,6 +115,31 @@ func TestSharedVolumeDirectory(t *testing.T) {
 		{name: "beegfs", manifest: docs(csiPV("a", "team-a", "beegfs.csi.netapp.com", "beegfs://mgmt/k8s", ""), csiPV("b", "team-b", "beegfs.csi.netapp.com", "beegfs://MGMT/k8s/pvc-2", "")), want: 1, affected: "team-b"},
 		{name: "beegfs dynamic volumes stay quiet", manifest: docs(csiPV("a", "team-a", "beegfs.csi.netapp.com", "beegfs://mgmt/k8s/pvc-1", ""), csiPV("b", "team-b", "beegfs.csi.netapp.com", "beegfs://mgmt/k8s/pvc-2", ""))},
 
+		{name: "v4 mapped address", manifest: docs(nfsPV("a", "team-a", "::ffff:10.0.0.1", "/x"), nfsPV("b", "team-b", "10.0.0.1", "/x")), want: 2},
+		{name: "vast two volumes on one bucket", manifest: docs(csiPV("a", "team-a", vast, "pvc-1", bucket), csiPV("b", "team-b", vast, "pvc-2", bucket)), want: 2},
+		{name: "vast bucket and its directory", manifest: docs(csiPV("a", "team-a", vast, "b1", bucket), csiPV("b", "team-b", vast, "/b/shared", "vip_pool_name: p")), want: 2},
+		{name: "vast two volumes on one snapshot", manifest: docs(csiPV("a", "team-a", vast, "pvc-1", snapshot), csiPV("b", "team-b", vast, "pvc-2", snapshot)), want: 2},
+		{name: "vast snapshot of another volume", manifest: docs(csiPV("a", "team-a", vast, "s1", snapshot), csiPV("b", "team-b", vast, "pvc-9", "root_export: /k8s, vip_pool_name: p")), want: 1, affected: "team-a"},
+		{name: "vast schema 2", manifest: docs(csiPV("a", "team-a", vast, "pvc-1", "schema: '2', export_path: /k8s/x, vip_pool_name: p"), csiPV("b", "team-b", vast, "/k8s/x", "vip_pool_name: p")), want: 2},
+		{name: "vast schema 2 beats the handle", manifest: docs(csiPV("a", "team-a", vast, "/elsewhere", "schema: '2', export_path: /k8s/x, vip_pool_name: p"), csiPV("b", "team-b", vast, "/k8s/x", "vip_pool_name: p")), want: 2},
+		{name: "vast static handle with a cluster", manifest: docs(csiPV("a", "team-a", vast, "/k8s@one", "vip_pool_name: p"), csiPV("b", "team-b", vast, "pvc-2@one", "root_export: /k8s, vip_pool_name: p")), want: 1, affected: "team-b"},
+		{name: "vast bucket without a path", manifest: csiPV("a", "team-a", vast, "pvc-1", "bucket_name: b, root_export: /k8s"), note: "(PersistentVolume a)"},
+		{name: "vast inline attribute", manifest: csiPV("a", "team-a", vast, "pvc-1", "csi.storage.k8s.io/ephemeral: 'true', root_export: /k8s"), note: "(PersistentVolume a)"},
+		{name: "vast another cluster is noted", manifest: docs(csiPV("a", "team-a", vast, "/k8s", "vip_pool_name: p"), csiPV("b", "team-b", vast, "pvc-2@one", "root_export: /k8s, vip_pool_name: p")), note: "was not judged"},
+		{name: "vast two pools are noted", manifest: docs(csiPV("a", "team-a", vast, "/k8s", "vip_pool_name: p"), csiPV("b", "team-b", vast, "/k8s", "vip_pool_name: q")), note: "was not judged"},
+		{name: "cephfs two cluster ids are noted", manifest: docs(csiPV("a", "team-a", ceph, "m", "clusterID: rook-ceph, fsName: fs, staticVolume: 'true', rootPath: /"), cephDyn("b", "team-b", "/volumes/g/s/u")), note: "was not judged"},
+
+		{name: "fsx default mount name", manifest: docs(csiPV("a", "team-a", "fsx.csi.aws.com", "fs-1", "dnsname: fs-1.example"), csiPV("b", "team-b", "fsx.csi.aws.com", "fs-1", "dnsname: fs-1.example, mountname: fsx")), want: 2},
+		{name: "weka snapshot is not the live directory", manifest: docs(csiPV("a", "team-a", weka, "dir/v1/fs:s1/x", ""), csiPV("b", "team-b", weka, "dir/v1/fs/x", ""))},
+		{name: "weka one snapshot", manifest: docs(csiPV("a", "team-a", weka, "weka/v2/fs:s1", ""), csiPV("b", "team-b", weka, "dir/v1/fs:s1/x", "")), want: 1, affected: "team-b"},
+		{name: "weka whole file system holds snapshots", manifest: docs(csiPV("a", "team-a", weka, "weka/v2/fs", ""), csiPV("b", "team-b", weka, "weka/v2/fs:s1", "")), want: 1, affected: "team-b"},
+		{name: "nfs csi placeholders", manifest: docs(
+			csiPV("a", "team-a", "nfs.csi.k8s.io", "h1", "server: f, share: /x, subdir: '${pvc.metadata.namespace}/${pvc.metadata.name}/${pv.metadata.name}', csi.storage.k8s.io/pvc/namespace: ns1, csi.storage.k8s.io/pvc/name: c, csi.storage.k8s.io/pv/name: v"),
+			nfsPV("b", "team-b", "f", "/x/ns1/c/v")), want: 2},
+		{name: "scale four part id", manifest: docs(csiPV("a", "team-a", "spectrumscale.csi.ibm.com", "1;AB:CD;filesetId=4;path=/fs/x", ""), scale("b", "team-b", "/fs/x")), want: 2},
+		{name: "failed in a cluster", manifest: docs(nfsPV("a", "team-a", "filer", "/x"), nfsPV("b", "team-b", "filer", "/x")+"\nstatus: {phase: Failed}"), opts: rules.Options{FromCluster: true}},
+		{name: "more nodes than are followed", manifest: docs(pv("a", "team-a", "hostPath: {path: /d}, "+nodeSel(manyNodes)), pv("b", "team-b", "hostPath: {path: /d}, "+nodeSel("other"))), want: 2},
+
 		{name: "unknown driver", manifest: docs(csiPV("a", "team-a", "exa.csi.ddn.com", "x", ""), csiPV("b", "team-b", "exa.csi.ddn.com", "x", "")), note: "exa.csi.ddn.com"},
 		{name: "other volume type", manifest: pv("a", "team-a", "iscsi: {targetPortal: t, iqn: q, lun: 0}"), note: "iscsi"},
 		{name: "hostile types", manifest: docs(pv("a", "team-a", "nfs: 7"), pv("b", "team-b", "csi: {driver: nfs.csi.k8s.io, volumeHandle: [1], volumeAttributes: {server: 1, share: [2]}}"),
@@ -162,6 +197,63 @@ func TestSharedVolumeDirectoryFinding(t *testing.T) {
 	}
 }
 
+func TestSharedVolumeSeverity(t *testing.T) {
+	csi := func(name, ns, extra string) string {
+		return pv(name, ns, "csi: {driver: nfs.csi.k8s.io, volumeHandle: h, volumeAttributes: {server: s, share: /d}"+extra+"}")
+	}
+	rox := func(name, ns, options string) string {
+		return pv(name, ns, "accessModes: [ReadOnlyMany], mountOptions: ["+options+"], nfs: {server: s, path: /d}")
+	}
+	hostRO := func(name, ns string) string {
+		return pv(name, ns, "accessModes: [ReadOnlyMany], mountOptions: [ro], hostPath: {path: /d}")
+	}
+	for name, c := range map[string]struct {
+		manifest string
+		want     []string
+	}{
+		"csi read only":        {docs(csi("a", "team-a", ", readOnly: true"), csi("b", "team-b", ", readOnly: true")), []string{"medium", "medium"}},
+		"read only many":       {docs(rox("a", "team-a", "ro"), rox("b", "team-b", "vers=4, ro")), []string{"medium", "medium"}},
+		"ro undone":            {docs(rox("a", "team-a", "ro, rw"), rox("b", "team-b", "ro, rw")), []string{"high", "high"}},
+		"host path ignores":    {docs(hostRO("a", "team-a"), hostRO("b", "team-b")), []string{"high", "high"}},
+		"one writer is enough": {docs(csi("a", "team-a", ""), csi("b", "team-b", ", readOnly: true"), csi("c", "team-c", ", readOnly: true")), []string{"high", "high", "high"}},
+	} {
+		var got []string
+		for _, f := range judge(t, c.manifest, rules.Options{}).of("GPW-068") {
+			got = append(got, f.Severity)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
+// A tenant can cause many volumes, so the work and the messages stay small.
+func TestSharedVolumeDirectoryManyTenants(t *testing.T) {
+	var all []string
+	for i := range 20000 {
+		all = append(all, nfsPV(fmt.Sprintf("p%05d", i), fmt.Sprintf("team-%d", i), "filer", "/x"))
+	}
+	res, err := collect.Decode([]byte(docs(all...)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs, _ := rules.Default()
+	rs = slices.DeleteFunc(rs, func(r rules.Rule) bool { return r.ID != "GPW-068" })
+	start := time.Now()
+	f := rules.EvaluateWith(rs, res, rules.Options{})
+	if took := time.Since(start); took > time.Minute {
+		t.Errorf("took %s", took)
+	}
+	if len(f) != 20000 {
+		t.Fatalf("%d findings", len(f))
+	}
+	for _, x := range f {
+		if len(x.Message) > 600 || !strings.HasSuffix(x.Message, "and others") {
+			t.Fatalf("message: %s", x.Message)
+		}
+	}
+}
+
 func TestSharedVolumeDirectoryMany(t *testing.T) {
 	var all []string
 	for i := range 3000 {
@@ -208,6 +300,15 @@ func TestStorageDriverSettings(t *testing.T) {
 		{name: "openshift opened", id: "GPW-069", manifest: "apiVersion: storage.k8s.io/v1\nkind: CSIDriver\nmetadata: {name: csi.vastdata.com, labels: {security.openshift.io/csi-ephemeral-volume-profile: restricted}}\nspec: {volumeLifecycleModes: [Ephemeral]}", opts: rules.Options{Platform: "openshift"}, want: 1, severity: "medium"},
 		{name: "wrong type", id: "GPW-069", manifest: csiDriver("csi.weka.io", "Ephemeral"), note: "csi.weka.io"},
 
+		{name: "inline azure file", id: "GPW-069", manifest: csiDriver("file.csi.azure.com", "[Persistent, Ephemeral]"), want: 1, severity: "medium"},
+		{name: "inline gcs fuse", id: "GPW-069", manifest: csiDriver("gcsfuse.csi.storage.gke.io", "[Ephemeral]"), want: 1},
+		{name: "unknown driver with inline volumes", id: "GPW-069", manifest: csiDriver("corp.nfs.example", "[Ephemeral]"), note: "corp.nfs.example"},
+
+		{name: "weka by driver name", id: "GPW-070", manifest: "apiVersion: v1\nkind: Pod\nmetadata: {name: p, namespace: storage}\nspec: {containers: [{name: c, image: mirror/w, args: ['--drivername=csi.weka.io', --usenfs]}]}", want: 1},
+
+		{name: "scale no clusters", id: "GPW-071", manifest: scaleConfig(`{"other":1}`), note: "spectrum-scale-config"},
+		{name: "scale null", id: "GPW-071", manifest: scaleConfig(`null`), note: "spectrum-scale-config"},
+		{name: "scale operator object without clusters", id: "GPW-071", manifest: "apiVersion: csi.ibm.com/v1\nkind: CSIScaleOperator\nmetadata: {name: o, namespace: scale}\nspec: {}", note: "CSIScaleOperator o"},
 		{name: "weka native", id: "GPW-070", manifest: wekaPlugin("'--drivername=csi.weka.io'")},
 		{name: "weka nfs", id: "GPW-070", manifest: wekaPlugin("--usenfs"), want: 1, severity: "high"},
 		{name: "weka failback", id: "GPW-070", manifest: wekaPlugin("'--allownfsfailback=true'"), want: 1, severity: "medium"},
@@ -218,6 +319,8 @@ func TestStorageDriverSettings(t *testing.T) {
 		{name: "scale verified", id: "GPW-071", manifest: scaleConfig(`{"clusters":[{"id":"1","secureSslMode":true}]}`)},
 		{name: "scale operator object", id: "GPW-071", manifest: "apiVersion: csi.ibm.com/v1\nkind: CSIScaleOperator\nmetadata: {name: o, namespace: scale}\nspec: {clusters: [{id: '1'}]}", want: 1},
 		{name: "scale broken", id: "GPW-071", manifest: scaleConfig(`{"clusters":`), note: "spectrum-scale-config"},
+		{name: "scale in a declared namespace", id: "GPW-071", manifest: strings.Replace(scaleConfig(`{"clusters":[{"id":"1"}]}`), "ibm-spectrum-scale-csi", "storage", 1), opts: rules.Options{PlatformNamespaces: []string{"storage"}}, want: 1},
+		{name: "scale in the sample namespace", id: "GPW-071", manifest: strings.Replace(scaleConfig(`{"clusters":[{"id":"1"}]}`), "ibm-spectrum-scale-csi", "ibm-spectrum-scale-csi-driver", 1), want: 1},
 		{name: "scale wrong type", id: "GPW-071", manifest: scaleConfig(`{"clusters":[{"id":"1","secureSslMode":"yes"}]}`), want: 0, note: "spectrum-scale-config"},
 	}
 	for _, c := range cases {
@@ -237,19 +340,36 @@ func TestStorageDriverSettings(t *testing.T) {
 	}
 }
 
+// Anybody can name a ConfigMap. Junk in one outside the driver's namespace is
+// noted and does not make the scan incomplete.
+func TestScaleConfigOfATenant(t *testing.T) {
+	got := judge(t, strings.Replace(scaleConfig("junk"), "ibm-spectrum-scale-csi", "team-a", 1), rules.Options{FromCluster: true})
+	if len(got.of("GPW-071")) != 0 || got.said("GPW-071", rules.SkipSetting) != "" || !strings.Contains(got.said("GPW-071", rules.SkipNotJudged), "team-a") {
+		t.Errorf("%+v %+v", got.of("GPW-071"), got.skips)
+	}
+}
+
 func TestKubeletVolumeHostPath(t *testing.T) {
-	for path, want := range map[string]int{
-		"/var/lib/kubelet/pods": 1, "/var/lib/kubelet/pods/x/volumes": 1, "/var/lib/kubelet/plugins/kubernetes.io/csi": 1,
-		"/var/lib/kubelet": 1, "/var/lib": 1, "/var": 1, "/": 1, "/var//lib/x/../kubelet/pods/": 1, "/var/lib/csi-wekafs-data": 1,
-		"/var/lib/kubelet/podsx": 0, "/var/lib/kubelet/pod-resources": 0, "/var/log": 0, "/data": 0, "": 0,
+	// "" is no finding. Where GPW-008 is already critical on the same path,
+	// this rule is high.
+	for path, want := range map[string]string{
+		"/var/lib/kubelet/pods": "critical", "/var/lib/kubelet/pods/x/volumes": "critical",
+		"/var/lib/kubelet/plugins/kubernetes.io/csi": "critical", "/var/lib/kubelet/plugins": "critical",
+		"/var//lib/x/../kubelet/pods/":      "critical",
+		"/proc/1/root/var/lib/kubelet/pods": "critical",
+		"/var/lib/kubelet":                  "high", "/var/lib": "high", "/var": "high", "/": "high",
+		"/proc/1/root": "critical", "/proc/1": "critical", "/proc/self/cwd": "critical", "/proc/1/task/1/root/var": "critical",
+		"/var/lib/kubelet/plugins/csi-nfsplugin": "", "/var/lib/kubelet/plugins_registry": "", "/proc": "",
+		"/proc/1/root/etc": "", "/proc/1/status": "", "/var/lib/csi-wekafs-data": "",
+		"/var/lib/kubelet/podsx": "", "/var/lib/kubelet/pod-resources": "", "/var/log": "", "/data": "", "": "",
 	} {
 		m := "apiVersion: v1\nkind: Pod\nmetadata: {name: p, namespace: team}\nspec: {containers: [{name: c, image: i}], volumes: [{name: v, hostPath: {path: '" + path + "'}}]}"
-		f := judge(t, m, rules.Options{}).of("GPW-072")
-		if len(f) != want {
-			t.Errorf("%q: %d findings, want %d", path, len(f), want)
+		got := ""
+		for _, f := range judge(t, m, rules.Options{}).of("GPW-072") {
+			got += f.Severity
 		}
-		if len(f) == 1 && f[0].Severity != "critical" {
-			t.Errorf("%q: %s", path, f[0].Severity)
+		if got != want {
+			t.Errorf("%q: %q, want %q", path, got, want)
 		}
 		// GPW-006 stays as it was.
 		if g := judge(t, m, rules.Options{}).of("GPW-006"); path != "" && (len(g) != 1 || g[0].Severity != "medium") {
@@ -259,6 +379,22 @@ func TestKubeletVolumeHostPath(t *testing.T) {
 	m := "apiVersion: v1\nkind: Pod\nmetadata: {name: p, namespace: csi}\nspec: {containers: [{name: c, image: i}], volumes: [{name: v, hostPath: {path: /var/lib/kubelet/pods}}]}"
 	if f := judge(t, m, rules.Options{PlatformNamespaces: []string{"csi"}}).of("GPW-072"); len(f) != 0 {
 		t.Errorf("declared platform namespace: %+v", f)
+	}
+}
+
+// An upgrade without the new role says what to do.
+func TestSharedStorageRefusedHint(t *testing.T) {
+	rs, _ := rules.Default()
+	for kind, id := range map[string]string{"PersistentVolume": "GPW-068", "CSIDriver": "GPW-069"} {
+		said := ""
+		for _, s := range rules.Skips(rs, rules.Options{FromCluster: true, NotCollected: map[string]bool{kind: true}}) {
+			if s.RuleID == id {
+				said = s.Detail
+			}
+		}
+		if !strings.Contains(said, "apply the current deploy/scanner-rbac.yaml again") {
+			t.Errorf("%s: %q", kind, said)
+		}
 	}
 }
 

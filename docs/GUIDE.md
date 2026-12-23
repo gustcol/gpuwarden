@@ -1342,10 +1342,25 @@ file system, each in a directory of its own, are not reported.
 | Rule | Severity | What it reports |
 | --- | --- | --- |
 | GPW-068 | high, medium when every volume involved is read only | a PersistentVolume of one tenant on a directory that another tenant's volume names too, itself or a parent of it, on the same storage system. The finding is on the volume that is reached, one for each tenant that holds it |
-| GPW-069 | medium, low on OpenShift unless the driver is opened to more namespaces | CSIDriver of a shared file system (NFS, SMB, WEKA, VAST, EXAScaler, FSx and Azure Lustre, Storage Scale, BeeGFS, CephFS) that allows `Ephemeral` volumes |
+| GPW-069 | medium, low on OpenShift unless the driver is opened to more namespaces | CSIDriver of a shared file system (NFS, SMB, Azure Files and Blob, GCS FUSE, WEKA, VAST, EXAScaler, FSx and Azure Lustre, Storage Scale, BeeGFS, CephFS) that allows `Ephemeral` volumes. An unknown driver that allows them is listed as not judged |
 | GPW-070 | high, medium for fallback only | WEKA CSI plugin started with `--usenfs` or `--allownfsfailback` |
-| GPW-071 | medium | Storage Scale CSI driver with `secureSslMode` not true, read from the `spectrum-scale-config` ConfigMap or a CSIScaleOperator object in a file |
-| GPW-072 | critical | tenant pod with a host path that is, is under or contains `/var/lib/kubelet/pods`, `/var/lib/kubelet/plugins` or `/var/lib/csi-wekafs-data` |
+| GPW-071 | medium | Storage Scale CSI driver with `secureSslMode` not true |
+| GPW-072 | critical, high where GPW-008 is already critical | tenant pod with a host path that is, is under or contains `/var/lib/kubelet/pods` or `/var/lib/kubelet/plugins/kubernetes.io`, directly or through `/proc/<pid>/root` |
+
+A volume is read only when its source says `readOnly`, or when it is
+`ReadOnlyMany` only and its `mountOptions` have `ro`. A driver can ignore
+mount options.
+
+GPW-071 reads the `spectrum-scale-config` ConfigMap only where the driver can
+be: the namespaces `ibm-spectrum-scale-csi` and
+`ibm-spectrum-scale-csi-driver`, the namespace of a CSIScaleOperator object,
+system namespaces and those named with `--platform-namespaces`. Elsewhere it
+is listed as not judged. CSIScaleOperator objects are read from files only.
+Settings that name no clusters are not judged.
+
+GPW-072 is high, not critical, for `/`, `/var`, `/var/lib` and
+`/var/lib/kubelet`, which GPW-008 already reports as critical. The sockets of
+the drivers under `plugins` and `plugins_registry` are not reported.
 
 The tenant of a volume is the namespace in its `claimRef`, or without one the
 namespace of a PersistentVolumeClaim that names it in `spec.volumeName`. A
@@ -1359,13 +1374,23 @@ volume nobody claims is not judged. In a live scan neither is a `Released` or
 | `hostPath`, `local` | node, from the `kubernetes.io/hostname` node affinity | `path`. A `hostPath` with no affinity can be on any node |
 | `cephfs.csi.ceph.com`, also under a Rook prefix | `clusterID` and `fsName` | `rootPath` of a static volume, else `subvolumePath` |
 | `csi.weka.io` | file system name only, since the cluster is named in a Secret. Two clusters with one file system name look the same | the path in the volume handle |
-| `csi.vastdata.com` | VIP pool name or FQDN, and the cluster name in the handle | the handle when it starts with `/`, else `root_export` and the handle |
+| `csi.vastdata.com` | VIP pool name or FQDN, and the cluster name in the handle | `export_path` with schema 2; else the handle when it starts with `/`; else `export_path` for a bucket; else `root_export` with `snapshot_base_path`, or with the handle |
 | `fsx.csi.aws.com` | `dnsname` | `mountname` |
 | `spectrumscale.csi.ibm.com` | file system UID in the handle | the path in the handle |
 | `beegfs.csi.netapp.com` | management host in the handle | the path in the handle |
 
 - Two names for one server, or a name and its address, are never taken to be
-  one server, so such an overlap is missed.
+  one server, so such an overlap is missed. An IPv4 address written as IPv6
+  (`::ffff:10.0.0.1`) is the same address.
+- When two tenants name one CephFS directory under two `clusterID`s, or one
+  VAST directory under two VIP pools or cluster names, no finding is made and
+  the volumes are listed as not judged. The same overlap between a `cephfs`
+  volume and a `cephfs.csi.ceph.com` one is missed without a note.
+- A provisioner that keeps a PersistentVolume on the parent directory of all
+  its volumes, such as nfs-subdir-external-provisioner, is reported against
+  each of them. Name its namespace with `--platform-namespaces`.
+- A message names a few of the volumes that reach the directory, then says
+  that there are others.
 - Every other CSI driver and volume type is not judged, and the scan says so
   under "Settings not judged". That includes `exa.csi.ddn.com`, whose node
   plugin source is not published, and `azurelustre.csi.azure.com`.

@@ -36,7 +36,7 @@ var notPodAnnotations = []string{
 	"pod-security.kubernetes.io/enforce", "ray.io/cluster",
 	// Keys of volume attributes and node selectors, a CSIDriver label and an
 	// API group of the shared storage rules.
-	"csi.storage.k8s.io/pvc/name", "csi.storage.k8s.io/pvc/namespace", "csi.storage.k8s.io/pv/name", "csi.ibm.com/",
+	"csi.storage.k8s.io/pvc/name", "csi.storage.k8s.io/pvc/namespace", "csi.storage.k8s.io/pv/name", "csi.storage.k8s.io/ephemeral", "csi.ibm.com/",
 	"kubernetes.io/hostname", "security.openshift.io/csi-ephemeral-volume-profile",
 	// Resources and provisioners.
 	"amd.com/gpu", "gpu.intel.com/", "microsoft.com/smb", "nvidia.com/gpu", "nvidia.com/gpucores", "nvidia.com/gpumem",

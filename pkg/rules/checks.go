@@ -274,16 +274,15 @@ func checkHostPath(match func(string) bool, format string) checkFunc {
 	}
 }
 
-// volumeHostDirs are where the kubelet and CSI drivers mount the volumes of
-// every pod on a node. /var/lib/csi-wekafs-data is mounted by the node plugin
-// of WEKA:
-// https://github.com/weka/csi-wekafs/blob/v2.9.7/charts/csi-wekafsplugin/templates/nodeserver-daemonset.yaml
-var volumeHostDirs = []string{"/var/lib/kubelet/pods", "/var/lib/kubelet/plugins", "/var/lib/csi-wekafs-data"}
+// volumeHostDirs are where the kubelet mounts the volumes of the pods of a
+// node: under each pod, and for CSI drivers that stage a volume first, under
+// plugins/kubernetes.io. The rest of plugins is the sockets of each driver.
+var volumeHostDirs = []string{"/var/lib/kubelet/pods", "/var/lib/kubelet/plugins/kubernetes.io"}
 
 // checkKubeletVolumes (GPW-072) reports a tenant host path that is one of
-// those directories, is under one or contains one. GPW-006 reports the host
-// path itself. A CSI node plugin in its own namespace mounts these, and needs
-// --platform-namespaces.
+// those directories, is under one or contains one, also when it goes through
+// the root of a process. GPW-006 reports the host path itself. A CSI node
+// plugin in its own namespace mounts these, and needs --platform-namespaces.
 func checkKubeletVolumes(res model.Resource, _ []model.Resource, sc *scope) []string {
 	spec, ok := model.PodSpec(res)
 	ns := res.Namespace()
@@ -296,15 +295,35 @@ func checkKubeletVolumes(res model.Resource, _ []model.Resource, sc *scope) []st
 		if p == "" {
 			continue
 		}
-		clean := normalizeHostPath(p)
+		clean, throughProc := behindProc(normalizeHostPath(p))
 		for _, d := range volumeHostDirs {
-			if clean == "/" || clean == d || strings.HasPrefix(clean, d+"/") || strings.HasPrefix(d, clean+"/") {
-				out = append(out, sc.affects(fmt.Sprintf("mounts host path %s, which reaches the volumes that other pods of the node have mounted", printable(p)), ns))
-				break
+			inside := clean == d || strings.HasPrefix(clean, d+"/")
+			contains := clean == "/" || strings.HasPrefix(d, clean+"/")
+			if !inside && !contains {
+				continue
 			}
+			msg := sc.affects(fmt.Sprintf("mounts host path %s, which reaches the volumes that other pods of the node have mounted", printable(p)), ns)
+			// GPW-008 is already critical on a directory that holds the
+			// whole kubelet, so one host path is not critical twice.
+			if !throughProc && (clean == "/" || strings.HasPrefix("/var/lib/kubelet", clean+"/") || clean == "/var/lib/kubelet") {
+				msg = sc.severity(msg, "high")
+			}
+			out = append(out, msg)
+			break
 		}
 	}
 	return out
+}
+
+// behindProc is the host directory that a path through /proc/<pid>/root or
+// /proc/<pid>/cwd leads to, and any other path as it is.
+func behindProc(p string) (dir string, through bool) {
+	m := hostProcRoot.FindStringSubmatchIndex(p)
+	if m == nil {
+		return p, false
+	}
+	// The match ends with the slash after the link, or at the end of p.
+	return normalizeHostPath("/" + p[m[1]:]), true
 }
 
 // checkGPUEnvBypass flags containers that set NVIDIA_VISIBLE_DEVICES by hand

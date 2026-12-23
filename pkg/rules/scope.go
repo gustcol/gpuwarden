@@ -228,7 +228,13 @@ func (o Options) skip(r Rule) (Skip, bool) {
 		}
 	}
 	if len(missing) > 0 {
-		return Skip{RuleID: r.ID, Reason: SkipNotCollected, Detail: "could not read " + strings.Join(missing, ", ")}, true
+		detail := "could not read " + strings.Join(missing, ", ")
+		// A scanner role made before these rules cannot list these kinds.
+		if o.FromCluster && (o.NotCollected[kindPersistentVolume] && r.Check == "shared-volume-dir" ||
+			o.NotCollected[kindCSIDriver] && r.Check == "inline-fs-driver") {
+			detail += "; if the scanner role is from an earlier release, apply the current deploy/scanner-rbac.yaml again"
+		}
+		return Skip{RuleID: r.ID, Reason: SkipNotCollected, Detail: detail}, true
 	}
 	for _, kind := range checkPartial[r.Check] {
 		if o.NotCollected[kind] {

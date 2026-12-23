@@ -53,6 +53,9 @@ type volumeDir struct {
 	ids  []string
 	// path is absolute and clean.
 	path string
+	// loose, when set, is what stays the same if one system is named in two
+	// ways. Such a pair is noted as not judged.
+	loose string
 	// nodes are the only nodes a directory of a node's own disk is used on,
 	// nil for any node.
 	nodes []string
@@ -72,7 +75,7 @@ func serverName(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	s = strings.TrimSuffix(strings.TrimPrefix(s, "["), "]")
 	if a, err := netip.ParseAddr(s); err == nil {
-		return a.String()
+		return a.Unmap().String()
 	}
 	return strings.TrimSuffix(s, ".")
 }
@@ -231,7 +234,9 @@ func csiDirectory(csi map[string]any) (d volumeDir, why string) {
 		if a["clusterid"] == "" || a["fsname"] == "" {
 			return d, unread
 		}
-		return dir("cephfs", a["clusterid"]+"/"+a["fsname"], p)
+		d, why := dir("cephfs", a["clusterid"]+"/"+a["fsname"], p)
+		d.loose = "cephfs " + a["fsname"]
+		return d, why
 	case driver == "fsx.csi.aws.com":
 		// https://github.com/kubernetes-sigs/aws-fsx-csi-driver/blob/v1.12.0/pkg/driver/node.go
 		if a["dnsname"] == "" {
@@ -275,25 +280,45 @@ func wekaDirectory(handle, unread string) (volumeDir, string) {
 	return volumeDir{kind: "WEKA file system name", ids: []string{fs}, path: cleanDir(p)}, ""
 }
 
-// vastDirectory follows ControllerPublishVolume: a handle that starts with a
-// slash is the directory, any other one is a folder under root_export.
+// vastDirectory follows ControllerPublishVolume and NodePublishVolume. With
+// schema 2 the node mounts export_path. Else a handle that starts with a slash
+// is the directory, a volume on a bucket mounts export_path, a read-only
+// volume from a snapshot mounts a path under root_export, and any other volume
+// is a folder of root_export. The part of a handle after "@" names the cluster.
 // https://github.com/vast-data/vast-csi/blob/helm-vastcsi-2.7.5/vast_csi/plugins/nfs.py
+// https://github.com/vast-data/vast-csi/blob/helm-vastcsi-2.7.5/vast_csi/builders/base.py
 func vastDirectory(handle string, a map[string]string, unread string) (volumeDir, string) {
-	system := "pool " + a["vip_pool_name"] + " " + serverName(a["vip_pool_fqdn"])
+	name, cluster, _ := strings.Cut(handle, "@")
+	// An inline volume is created when it is mounted: nothing to read here.
+	if inline, _ := strconv.ParseBool(a["csi.storage.k8s.io/ephemeral"]); inline || name == "" {
+		return volumeDir{}, unread
+	}
+	under := func(p string) string {
+		if a["root_export"] == "" || p == "" {
+			return ""
+		}
+		return a["root_export"] + "/" + p
+	}
 	p := ""
-	switch name, cluster, _ := strings.Cut(handle, "@"); {
-	case strings.HasPrefix(handle, "/"):
-		p = handle
-	case name == "":
+	switch {
 	case a["schema"] == "2":
-		p, system = a["export_path"], system+" "+cluster
-	case a["root_export"] != "":
-		p, system = a["root_export"]+"/"+name, system+" "+cluster
+		p = a["export_path"]
+	case strings.HasPrefix(name, "/"):
+		p = name
+	case a["bucket_name"] != "":
+		p = a["export_path"]
+	case a["snapshot_base_path"] != "":
+		p = under(a["snapshot_base_path"])
+	default:
+		p = under(name)
 	}
 	if p == "" {
 		return volumeDir{}, unread
 	}
-	return volumeDir{kind: "VAST", ids: []string{strings.TrimSpace(system)}, path: cleanDir(p)}, ""
+	system := "pool " + a["vip_pool_name"] + " " + serverName(a["vip_pool_fqdn"]) + " " + cluster
+	// Two volumes that name one path under two pools or clusters may be on
+	// one system.
+	return volumeDir{kind: "VAST", ids: []string{system}, path: cleanDir(p), loose: "VAST"}, ""
 }
 
 // scaleDirectory reads the three forms of a volume ID, all of which end in the
@@ -323,16 +348,66 @@ type tenantVolume struct {
 	readOnly bool
 }
 
-// holder is one namespace at a directory: up to two of its volumes, so that
-// there is one left when the volume being judged is skipped.
-type holder struct {
-	volumes []int
-	writes  bool
+// holders is what is kept about the volumes at one directory.
+type holders struct {
+	// volumes are up to two volumes of a namespace, so that there is one left
+	// when the volume being judged is skipped.
+	volumes map[string][]int
+	// namespaces are the keys of volumes, in the order they were seen.
+	namespaces []string
+	// writers and named are up to two namespaces that write here, and that
+	// are in --namespace: enough to say whether another one does.
+	writers, named []string
+}
+
+// upToTwo adds s to a list that never holds more than two.
+func upToTwo(list []string, s string) []string {
+	if len(list) < 2 && !slices.Contains(list, s) {
+		list = append(list, s)
+	}
+	return list
+}
+
+func otherThan(list []string, s string) bool {
+	return slices.ContainsFunc(list, func(v string) bool { return v != s })
 }
 
 // dirKey is a directory on one system. node is "*" for every volume there, ""
 // for those that can be on any node, else one node.
 type dirKey struct{ kind, id, path, node string }
+
+// parent is path.Dir for a clean absolute path, without the work.
+func parent(p string) string { return p[:max(strings.LastIndexByte(p, '/'), 1)] }
+
+// readOnlyVolume reports whether a volume is mounted read only for everyone:
+// its source says so, or it is ReadOnlyMany and mounted with ro.
+func readOnlyVolume(spec map[string]any) bool {
+	for _, source := range []string{"nfs", "csi", "cephfs"} {
+		if model.Bool(spec, source, "readOnly") {
+			return true
+		}
+	}
+	// A directory of a node is not mounted with options.
+	if spec["hostPath"] != nil || spec["local"] != nil {
+		return false
+	}
+	modes := model.Strings(spec, "accessModes")
+	if len(modes) == 0 || slices.ContainsFunc(modes, func(m string) bool { return m != "ReadOnlyMany" }) {
+		return false
+	}
+	ro := false
+	for _, o := range model.Strings(spec, "mountOptions") {
+		for _, word := range strings.Split(o, ",") {
+			switch strings.TrimSpace(word) {
+			case "ro":
+				ro = true
+			case "rw":
+				ro = false
+			}
+		}
+	}
+	return ro
+}
 
 // claimants are the namespaces that claims bind to each volume by name.
 func claimants(c *scanInput) map[string][]string {
@@ -381,7 +456,7 @@ func tenantVolumes(c *scanInput) []tenantVolume {
 			continue
 		}
 		out = append(out, tenantVolume{res: r, nss: slices.Compact(nss), dir: d,
-			readOnly: model.Bool(spec, "nfs", "readOnly") || model.Bool(spec, "csi", "readOnly") || model.Bool(spec, "cephfs", "readOnly")})
+			readOnly: readOnlyVolume(spec)})
 	}
 	// One note per reason, however many volumes share it.
 	for _, why := range slices.Sorted(maps.Keys(unjudged)) {
@@ -392,9 +467,15 @@ func tenantVolumes(c *scanInput) []tenantVolume {
 
 // GPW-068. A volume is reported once for each tenant that holds it, when
 // another tenant holds a volume on the same directory or on a parent of it.
+// A tenant can cause many volumes, so the work for one volume does not grow
+// with their number.
 func checkSharedDirectory(c *scanInput) []hit {
 	volumes := tenantVolumes(c)
-	at := map[dirKey]map[string]*holder{}
+	asked := map[string]bool{}
+	for _, ns := range c.sc.namespaces {
+		asked[ns] = true
+	}
+	at := map[dirKey]*holders{}
 	for i, v := range volumes {
 		nodes := []string{""}
 		if v.dir.nodes != nil {
@@ -403,23 +484,30 @@ func checkSharedDirectory(c *scanInput) []hit {
 		for _, id := range v.dir.ids {
 			for _, node := range append([]string{"*"}, nodes...) {
 				k := dirKey{v.dir.kind, id, v.dir.path, node}
-				if at[k] == nil {
-					at[k] = map[string]*holder{}
+				h := at[k]
+				if h == nil {
+					h = &holders{volumes: map[string][]int{}}
+					at[k] = h
 				}
 				for _, ns := range v.nss {
-					h := at[k][ns]
-					if h == nil {
-						h = &holder{}
-						at[k][ns] = h
+					held := h.volumes[ns]
+					if held == nil {
+						h.namespaces = append(h.namespaces, ns)
 					}
-					if len(h.volumes) < 2 {
-						h.volumes = append(h.volumes, i)
+					if len(held) < 2 && !slices.Contains(held, i) {
+						h.volumes[ns] = append(held, i)
 					}
-					h.writes = h.writes || !v.readOnly
+					if !v.readOnly {
+						h.writers = upToTwo(h.writers, ns)
+					}
+					if asked[ns] {
+						h.named = upToTwo(h.named, ns)
+					}
 				}
 			}
 		}
 	}
+	noteLooseNames(c, volumes)
 	var out []hit
 	for i, v := range volumes {
 		if c.sc.stopped() {
@@ -429,22 +517,36 @@ func checkSharedDirectory(c *scanInput) []hit {
 		if v.dir.nodes != nil {
 			nodes = append([]string{""}, v.dir.nodes...)
 		}
-		found := map[string]*holder{} // namespace -> one volume that reaches v
-		for p := v.dir.path; ; p = path.Dir(p) {
+		// found is a few of the namespaces whose volumes reach v, one more
+		// than a message names besides the namespace it is about.
+		found := map[string]int{} // namespace -> volume
+		var writers, named []string
+		for p := v.dir.path; ; p = parent(p) {
 			for _, id := range v.dir.ids {
 				for _, node := range nodes {
-					for ns, h := range at[dirKey{v.dir.kind, id, p, node}] {
-						j := slices.IndexFunc(h.volumes, func(j int) bool { return j != i })
+					h := at[dirKey{v.dir.kind, id, p, node}]
+					if h == nil {
+						continue
+					}
+					taken := 0
+					for _, ns := range h.namespaces {
+						if taken > maxPlaces+1 {
+							break
+						}
+						j := slices.IndexFunc(h.volumes[ns], func(j int) bool { return j != i })
 						if j < 0 {
 							continue
 						}
-						f := found[ns]
-						if f == nil {
-							f = &holder{volumes: []int{h.volumes[j]}}
-							found[ns] = f
+						taken++
+						if _, ok := found[ns]; !ok && len(found) <= 4*maxPlaces {
+							found[ns] = h.volumes[ns][j]
 						}
-						f.volumes[0] = min(f.volumes[0], h.volumes[j])
-						f.writes = f.writes || h.writes
+					}
+					for _, ns := range h.writers {
+						writers = upToTwo(writers, ns)
+					}
+					for _, ns := range h.named {
+						named = upToTwo(named, ns)
 					}
 				}
 			}
@@ -452,37 +554,97 @@ func checkSharedDirectory(c *scanInput) []hit {
 				break
 			}
 		}
+		if len(found) == 0 {
+			continue
+		}
+		reach := make([]string, 0, len(found))
+		for ns, j := range found {
+			reach = append(reach, printable(volumes[j].res.Name())+" of namespace "+printable(ns))
+		}
+		sort.Strings(reach)
 		for _, victim := range v.nss {
 			var others []string
-			writes, named := !v.readOnly, false
-			for ns, f := range found {
-				if ns == victim {
-					continue
+			own := " of namespace " + printable(victim)
+			for _, o := range reach {
+				if !strings.HasSuffix(o, own) {
+					others = append(others, o)
 				}
-				writes = writes || f.writes
-				named = named || slices.Contains(c.sc.namespaces, ns)
-				others = append(others, printable(volumes[f.volumes[0]].res.Name())+" of namespace "+printable(ns))
 			}
 			if len(others) == 0 {
 				continue
 			}
+			list := strings.Join(others, ", ")
+			if len(others) > maxPlaces {
+				list = strings.Join(others[:maxPlaces], ", ") + " and others"
+			}
 			severity := ""
-			if !writes {
+			if v.readOnly && !otherThan(writers, victim) {
 				severity = "medium"
 			}
 			// named keeps the finding in a --namespace scan of the tenant
 			// that reaches, not only of the one that is reached.
-			out = append(out, hit{res: v.res, affected: victim, severity: severity, clusterWide: named, key: "shared directory",
+			out = append(out, hit{res: v.res, affected: victim, severity: severity, clusterWide: otherThan(named, victim), key: "shared directory",
 				message: "the volume of namespace " + printable(victim) + " is on a directory of " + v.dir.kind +
-					" storage that another tenant's volume names too, itself or a parent of it: " + shortList(others)})
+					" storage that another tenant's volume names too, itself or a parent of it: " + list})
 		}
 	}
 	return out
 }
 
-// sharedFileDrivers are the CSI drivers of shared file systems.
-var sharedFileDrivers = []string{"nfs.csi.k8s.io", "smb.csi.k8s.io", "csi.weka.io", "csi.vastdata.com", "exa.csi.ddn.com",
-	"fsx.csi.aws.com", "azurelustre.csi.azure.com", "spectrumscale.csi.ibm.com", "beegfs.csi.netapp.com", "cephfs.csi.ceph.com"}
+// noteLooseNames records the volumes that would share a directory if two
+// pool or cluster names meant one system, which is not guessed.
+func noteLooseNames(c *scanInput, volumes []tenantVolume) {
+	type place struct{ loose, path string }
+	// at holds, for each pool or cluster name at a path, up to two namespaces.
+	at := map[place]map[string][]string{}
+	for _, v := range volumes {
+		if v.dir.loose == "" {
+			continue
+		}
+		k := place{v.dir.loose, v.dir.path}
+		if at[k] == nil {
+			at[k] = map[string][]string{}
+		}
+		for _, ns := range v.nss {
+			at[k][v.dir.ids[0]] = upToTwo(at[k][v.dir.ids[0]], ns)
+		}
+	}
+	var names []string
+	for _, v := range volumes {
+		if v.dir.loose == "" {
+			continue
+		}
+		for p := v.dir.path; ; p = parent(p) {
+			if otherTenantElsewhere(at[place{v.dir.loose, p}], v) {
+				names = append(names, printable(v.res.Name()))
+				break
+			}
+			if p == "/" {
+				break
+			}
+		}
+	}
+	if len(names) > 0 {
+		c.sc.unknown("a volume of another tenant names the same directory or a parent of it under another cluster or VIP pool name; "+
+			"whether both names are one storage system was not judged (PersistentVolume %s)", shortList(names))
+	}
+}
+
+// otherTenantElsewhere reports whether another tenant than those of v is at
+// a path under another pool or cluster name.
+func otherTenantElsewhere(at map[string][]string, v tenantVolume) bool {
+	for id, nss := range at {
+		if id != v.dir.ids[0] && slices.ContainsFunc(nss, func(ns string) bool { return !slices.Contains(v.nss, ns) }) {
+			return true
+		}
+	}
+	return false
+}
+
+// sharedFileDrivers are the CSI drivers of shared file systems that GPW-063
+// does not list as network storage, which count here too.
+var sharedFileDrivers = []string{"csi.weka.io", "csi.vastdata.com", "exa.csi.ddn.com", "fsx.csi.aws.com",
+	"azurelustre.csi.azure.com", "spectrumscale.csi.ibm.com", "beegfs.csi.netapp.com", "cephfs.csi.ceph.com"}
 
 // OpenShift admits an inline volume only in a namespace whose pod security
 // level is at least the one on the CSIDriver, privileged when there is none:
@@ -492,9 +654,11 @@ const inlineProfileLabel = "security.openshift.io/csi-ephemeral-volume-profile"
 // GPW-069.
 func checkInlineDriver(c *scanInput) []hit {
 	var out []hit
+	var unknown []string
 	for _, r := range c.sc.ofKind(c.all, kindCSIDriver) {
 		name := r.Name()
-		if !slices.Contains(sharedFileDrivers, name) && !strings.HasSuffix(name, ".cephfs.csi.ceph.com") {
+		shared := slices.Contains(sharedFileDrivers, name) || csiNetworkDrivers[name] != "" || strings.HasSuffix(name, ".cephfs.csi.ceph.com")
+		if !shared && slices.Contains(localCSIDrivers, name) {
 			continue
 		}
 		v := model.Map(r, "spec")["volumeLifecycleModes"]
@@ -505,6 +669,10 @@ func checkInlineDriver(c *scanInput) []hit {
 		if !slices.Contains(modes, "Ephemeral") {
 			continue
 		}
+		if !shared {
+			unknown = append(unknown, printable(name))
+			continue
+		}
 		h := hit{res: r, key: "Ephemeral", message: "CSIDriver " + printable(name) + " of a shared file system allows inline volumes, " +
 			"so whoever writes a pod can set the volume attributes, past the PersistentVolume where the platform decides who mounts what"}
 		if l := model.Str(r, "metadata", "labels", inlineProfileLabel); c.sc.platform == PlatformOpenShift && l != "restricted" && l != "baseline" {
@@ -512,6 +680,9 @@ func checkInlineDriver(c *scanInput) []hit {
 			h.message += "; OpenShift admits them only in namespaces that enforce the privileged pod security level"
 		}
 		out = append(out, h)
+	}
+	if len(unknown) > 0 {
+		c.sc.unknown("what these drivers mount is not known here, so their inline volumes were not judged (CSIDriver %s)", shortList(unknown))
 	}
 	return out
 }
@@ -565,6 +736,11 @@ func checkWekaNFS(c *scanInput) []hit {
 	return out
 }
 
+// scaleNamespaces are where the documentation and the samples of the operator
+// install the driver:
+// https://github.com/IBM/ibm-spectrum-scale-csi/blob/v3.2.0/operator/config/samples/csiscaleoperators.csi.ibm.com_cr.yaml
+var scaleNamespaces = []string{"ibm-spectrum-scale-csi", "ibm-spectrum-scale-csi-driver"}
+
 // GPW-071. The Storage Scale CSI driver does not check the certificate of the
 // management API unless secureSslMode is true, and false is the default:
 // https://github.com/IBM/ibm-spectrum-scale-csi/blob/v3.2.0/driver/csiplugin/connectors/rest_v2.go
@@ -572,7 +748,9 @@ func checkScaleTLS(c *scanInput) []hit {
 	var out []hit
 	judge := func(r model.Resource, clusters any) {
 		list, ok := clusters.([]any)
-		if !ok && clusters != nil {
+		if clusters == nil {
+			c.sc.unknown("%s %s names no clusters, so secureSslMode was not judged", r.Kind(), printable(r.Name()))
+		} else if !ok {
 			c.sc.wrongType("the clusters of %s %s are not a list, so secureSslMode was not judged", r.Kind(), printable(r.Name()))
 		}
 		for _, v := range list {
@@ -590,14 +768,29 @@ func checkScaleTLS(c *scanInput) []hit {
 				"of the management API of cluster " + printable(id) + " (secureSslMode is not true), where it sends its credentials"})
 		}
 	}
+	isOperator := func(r model.Resource) bool {
+		return r.Kind() == "CSIScaleOperator" && strings.HasPrefix(r.APIVersion(), "csi.ibm.com/")
+	}
+	operated := map[string]bool{}
+	for _, r := range c.all {
+		if isOperator(r) {
+			operated[r.Namespace()] = true
+		}
+	}
 	for _, r := range c.all {
 		switch {
-		case r.Kind() == "CSIScaleOperator" && strings.HasPrefix(r.APIVersion(), "csi.ibm.com/"):
+		case isOperator(r):
 			judge(r, model.Map(r, "spec")["clusters"])
 		case r.Kind() == "ConfigMap" && r.Name() == scaleConfigMap:
 			// Written by the operator, read by the driver.
+			// Anybody can name a ConfigMap. Only the one of the driver is read.
+			if ns := r.Namespace(); !operated[ns] && !slices.Contains(scaleNamespaces, ns) && !c.sc.declared[ns] && !c.sc.system(ns) {
+				c.sc.unknown("ConfigMap %s of namespace %s was not read as settings of the driver; "+
+					"if the driver runs there, name it with --platform-namespaces", scaleConfigMap, printable(ns))
+				continue
+			}
 			var cfg struct {
-				Clusters []any `json:"clusters"`
+				Clusters any `json:"clusters"`
 			}
 			if json.Unmarshal([]byte(model.Str(r, "data", scaleConfigMap+".json")), &cfg) != nil {
 				c.sc.wrongType("ConfigMap %s does not hold readable settings, so secureSslMode was not judged", scaleConfigMap)

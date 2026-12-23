@@ -2683,7 +2683,7 @@
         "apiVersion": "v1"
       },
       "message": "the volume of namespace tenant-other is on a directory of nfs storage that another tenant's volume names too, itself or a parent of it: team-a-everything of namespace tenant-bad",
-      "remediation": "Give each tenant a directory of its own that is not inside another tenant's, or a file system of its own, and remove or repoint the PersistentVolume that reaches too far. A dataset meant for several tenants should be read only in every PersistentVolume, which is reported at medium severity; record it as an exception.",
+      "remediation": "Give each tenant a directory of its own that is not inside another tenant's, or a file system of its own, and remove or repoint the PersistentVolume that reaches too far. A dataset meant for several tenants should be read only in every PersistentVolume, which is reported at medium severity; record it as an exception. A provisioner that keeps one PersistentVolume on the parent directory of every volume, such as nfs-subdir-external-provisioner, belongs to the platform, so name its namespace with --platform-namespaces.",
       "controls": [
         "tenant-isolation/storage"
       ],
