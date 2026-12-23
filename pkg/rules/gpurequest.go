@@ -40,10 +40,10 @@ func validExtendedResource(name string) bool {
 		!strings.Contains(strings.SplitN(name, "/", 2)[0], "kubernetes.io")
 }
 
-// platformNamespace says whether a sharing config found there may excuse
+// trustsSharingConfig says whether a sharing config found there may excuse
 // anything. A tenant can run a DaemonSet with the device plugin's name in its
 // own namespace, with whatever config it likes.
-func (sc *scope) platformNamespace(ns string) bool {
+func (sc *scope) trustsSharingConfig(ns string) bool {
 	return sc.declared[ns] || sc.system(ns) || model.IsGPUOperatorNamespace(ns)
 }
 
@@ -65,7 +65,7 @@ func (sc *scope) trustedResources(all []model.Resource) map[string]bool {
 	seen := map[pluginConfig]bool{}
 	for _, res := range all {
 		at, want, _ := pluginConfigOf(res)
-		if len(want) == 0 || !at.platform && !sc.platformNamespace(at.namespace) || seen[at] {
+		if len(want) == 0 || !at.platform && !sc.trustsSharingConfig(at.namespace) || seen[at] {
 			continue
 		}
 		if sc.stopped() {
@@ -73,7 +73,7 @@ func (sc *scope) trustedResources(all []model.Resource) map[string]bool {
 		}
 		seen[at] = true
 		for _, cm := range sc.ofKind(all, "ConfigMap") {
-			if !want[cm.Name()] || at.platform && !sc.platformNamespace(cm.Namespace()) || !at.platform && cm.Namespace() != at.namespace {
+			if !want[cm.Name()] || at.platform && !sc.trustsSharingConfig(cm.Namespace()) || !at.platform && cm.Namespace() != at.namespace {
 				continue
 			}
 			only, _ := configKeysInForce(cm, at.defaultKey, sc.nodeConfigKeys(all))
