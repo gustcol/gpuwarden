@@ -59,7 +59,7 @@ func TestNFSNestedOuterUnknown(t *testing.T) {
 	} {
 		out := nfsRun(t, "", lines...)
 		if got := strings.Join(skipsOf(out, "GPW-077", rules.SkipNotJudged), "\n"); !strings.Contains(got, "/a/b") {
-			t.Errorf("%s: not listed as not judged: %q %v", name, got, found(out, "GPW-077"))
+			t.Errorf("%s: not listed as not judged: %q %v", name, got, nfsFound(out, "GPW-077"))
 		}
 	}
 	// An inner entry that is as loose as the outer one leaves nothing open.
@@ -86,7 +86,7 @@ func TestNFSNestedUnsure(t *testing.T) {
 		"same netgroup, world":    {[]string{"/a @g " + rwSquash, "/a/b @g " + rwSquash, "/a/b <world> " + roSquash}, nil, false},
 	} {
 		out := nfsRun(t, "", c.lines...)
-		if got := found(out, "GPW-077"); !slices.Equal(got, c.found) {
+		if got := nfsFound(out, "GPW-077"); !slices.Equal(got, c.found) {
 			t.Errorf("%s: got %q, want %q", name, got, c.found)
 		}
 		if got := skipsOf(out, "GPW-077", rules.SkipNotJudged); (len(got) > 0) != c.noted {
@@ -134,8 +134,11 @@ func TestNFSWideTogether(t *testing.T) {
 	wantFound(t, nfsRun(t, "", lines...), "GPW-074", "/a medium")
 	// One /16, listed twice or with a part of it, is still one /16.
 	wantFound(t, nfsRun(t, "", "/a 10.1.0.0/16 "+rwSquash, "/a 10.1.0.0/16 "+rwSquash, "/a 10.1.2.0/24 "+rwSquash), "GPW-074")
-	wantFound(t, nfsRun(t, "", "/a 10.1.0.0/16 "+rwSquash, "/a 10.2.0.0/24 "+rwSquash), "GPW-074", "/a medium")
-	wantFound(t, nfsRun(t, "", "/a 2001:db8:1::/48 "+rwSquash, "/a 2001:db8:2::/64 "+rwSquash), "GPW-074", "/a medium")
+	// Less than the smallest network that is flagged alone: an ordinary export.
+	wantFound(t, nfsRun(t, "", "/a 10.20.0.0/16 "+rwSquash, "/a 192.0.2.10 "+rwSquash), "GPW-074")
+	wantFound(t, nfsRun(t, "", "/a 2001:db8:1::/48 "+rwSquash, "/a 2001:db8:2::/64 "+rwSquash), "GPW-074")
+	wantFound(t, nfsRun(t, "", "/a 10.1.0.0/16 "+rwSquash, "/a 10.2.0.0/16 "+rwSquash), "GPW-074", "/a medium")
+	wantFound(t, nfsRun(t, "", "/a 2001:db8:1::/48 "+rwSquash, "/a 2001:db8:2::/48 "+rwSquash), "GPW-074", "/a medium")
 }
 
 func TestNFSRootGroup(t *testing.T) {
@@ -187,7 +190,7 @@ func TestNFSNewClientNewFingerprint(t *testing.T) {
 	const insecure = "sec=sys,rw,insecure,root_squash,no_all_squash"
 	for id, c := range map[string]struct{ before, added []string }{
 		"GPW-075": {[]string{"/a 192.0.2.1 " + insecure}, []string{"/a 192.0.2.2 " + insecure}},
-		"GPW-076": {[]string{"/a 192.0.2.1 " + rwSquash}, []string{"/a 192.0.2.2 " + rwSquash}},
+		"GPW-076": {[]string{"/a 192.0.2.1 " + rwSquash}, []string{"/b 192.0.2.1 " + rwSquash}},
 		"GPW-077": {[]string{"/a 192.0.2.1 " + rwSquash, "/a/b 192.0.2.9 " + roSquash}, []string{"/a 192.0.2.2 " + rwSquash}},
 	} {
 		before := fingerprints(nfsRun(t, "", c.before...), id)
@@ -270,4 +273,75 @@ func TestNFSLargeLists(t *testing.T) {
 func TestNFSNestedRootGroup(t *testing.T) {
 	const squash = "sec=sys,rw,secure,root_squash,no_all_squash"
 	wantFound(t, nfsRun(t, "", "/a 192.0.2.1 anongid=0,"+squash, "/a/b 192.0.2.1 "+squash), "GPW-077", "/a medium")
+}
+
+// GPW-076 is accepted for a set of exports, so another client of one of them
+// does not bring it back.
+func TestNFSSecSysKeyedOnExports(t *testing.T) {
+	before := fingerprints(nfsRun(t, "", "/a 192.0.2.1 "+rwSquash), "GPW-076")
+	after := fingerprints(nfsRun(t, "", "/a 192.0.2.1 "+rwSquash, "/a 192.0.2.2 "+rwSquash), "GPW-076")
+	if len(before) != 1 || !slices.Equal(before, after) {
+		t.Errorf("%v then %v", before, after)
+	}
+}
+
+func TestNFSNestedOneNotePerOuter(t *testing.T) {
+	out := nfsRun(t, "adminHosts: [192.0.2.10]\n",
+		"/a 192.0.2.10 "+rwRoot, "/a @g "+rwSquash,
+		"/a/b @g "+rwSquash, "/a/b 192.0.2.5 "+roSquash,
+		"/a/c @g "+rwSquash, "/a/c 192.0.2.5 "+roSquash)
+	for reason, want := range map[string]string{rules.SkipNotJudged: "192.0.2.5", rules.SkipNotCovered: "192.0.2.10"} {
+		var got []string
+		for _, d := range skipsOf(out, "GPW-077", reason) {
+			if strings.Contains(d, "/a/") {
+				got = append(got, d)
+			}
+		}
+		if len(got) != 1 || !strings.Contains(got[0], "/a/b") || !strings.Contains(got[0], "/a/c") || !strings.Contains(got[0], want) {
+			t.Errorf("%s: %q", reason, got)
+		}
+	}
+}
+
+func TestNFSReasonsAndSentences(t *testing.T) {
+	message := func(id string, lines ...string) string {
+		for _, f := range nfsRun(t, "", lines...).Findings {
+			if f.RuleID == id {
+				return f.Message
+			}
+		}
+		return ""
+	}
+	const port = "sec=sys,rw,insecure,root_squash,no_all_squash"
+	if m := message("GPW-077", "/a 192.0.2.1 "+port, "/a/b 192.0.2.1 "+rwSquash); !strings.Contains(m, "any source port") {
+		t.Errorf("source port: %q", m)
+	}
+	const kerberos = "offered Kerberos too"
+	if m := message("GPW-076", "/a 192.0.2.1 sec=krb5:sys,rw,secure,root_squash,no_all_squash"); !strings.Contains(m, kerberos) {
+		t.Errorf("Kerberos: %q", m)
+	}
+	if m := message("GPW-076", "/a 192.0.2.1 "+rwSquash); m == "" || strings.Contains(m, kerberos) {
+		t.Errorf("no Kerberos: %q", m)
+	}
+	const roThenRW = "sec=sys,ro,secure,root_squash,no_all_squash,sec=krb5,rw,secure,root_squash,no_all_squash"
+	if m := message("GPW-074", "/a <world> "+roThenRW); !strings.Contains(m, "read and write") {
+		t.Errorf("write through another flavor: %q", m)
+	}
+}
+
+func TestNFSWorkBudget(t *testing.T) {
+	rules.SetNFSBudget(t, 1)
+	out := nfsRun(t, "", "/a 192.0.2.1 "+rwSquash, "/a/b 192.0.2.1 "+roSquash, "/a/b/c 192.0.2.1 "+roSquash)
+	if got := strings.Join(skipsOf(out, "GPW-077", rules.SkipSetting), " "); !strings.Contains(got, "too large") || !rules.Incomplete(out.Skips) {
+		t.Errorf("got %q", got)
+	}
+}
+
+// Two long paths below one export keep their own findings.
+func TestNFSNestedLongPathKeys(t *testing.T) {
+	long := "/a/" + strings.Repeat("x", 90)
+	out := nfsRun(t, "", "/a 192.0.2.1 "+rwSquash, long+"-1 192.0.2.1 "+roSquash, long+"-2 192.0.2.1 "+roSquash)
+	if got := fingerprints(out, "GPW-077"); len(got) != 2 || got[0] == got[1] {
+		t.Errorf("got %v", got)
+	}
 }

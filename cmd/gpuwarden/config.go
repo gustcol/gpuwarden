@@ -24,6 +24,8 @@ import (
 type scanConfig struct {
 	// PlatformNamespaces are namespaces that are platform components, not tenants.
 	PlatformNamespaces []string `yaml:"platformNamespaces"`
+	// SlurmNamespaces hold a Slurm cluster and no Kubernetes tenant.
+	SlurmNamespaces []string `yaml:"slurmNamespaces"`
 	// TenantNamespaces, when set, are the only namespaces that count as
 	// tenants. Names or path.Match globs ("team-*").
 	TenantNamespaces []string `yaml:"tenantNamespaces"`
@@ -73,7 +75,7 @@ func parseScanConfig(data []byte) (scanConfig, error) {
 		}
 	}
 	for _, lists := range [][]string{c.PlatformNamespaces, c.TenantNamespaces, c.GPUDrivers,
-		c.ConfidentialNamespaces, c.ConfidentialHandlers, c.OrdinaryHandlers} {
+		c.ConfidentialNamespaces, c.ConfidentialHandlers, c.OrdinaryHandlers, c.SlurmNamespaces} {
 		for _, v := range lists {
 			if strings.TrimSpace(v) == "" {
 				return scanConfig{}, errors.New("empty entry in a list")
@@ -139,6 +141,7 @@ type effectiveConfig struct {
 	ConfidentialHandlers   []string
 	Profile                string
 	PlatformNamespaces     []string
+	SlurmNamespaces        []string
 	TenantNamespaces       []string
 	TenantLabel            string
 	TenantMapFile          string
@@ -157,6 +160,7 @@ func mergeConfig(profile string, file scanConfig, flagPlatformNS []string, flagF
 		e.PlatformNamespaces = append(e.PlatformNamespaces, p...)
 	}
 	e.PlatformNamespaces = uniqueSorted(append(append(e.PlatformNamespaces, file.PlatformNamespaces...), flagPlatformNS...))
+	e.SlurmNamespaces = uniqueSorted(file.SlurmNamespaces)
 	e.TenantNamespaces = uniqueSorted(file.TenantNamespaces)
 	e.TenantLabel, e.TenantMapFile = file.TenantLabel, file.TenantMap
 	e.GPUDrivers = uniqueSorted(file.GPUDrivers)

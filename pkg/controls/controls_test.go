@@ -738,6 +738,37 @@ func TestIncompleteScanIsSaid(t *testing.T) {
 	}
 }
 
+// A declared Slurm namespace leaves open the rules that do not judge it as a
+// tenant, like a declared platform namespace.
+func TestSlurmNamespacesLeaveOnlyTheirRulesOpen(t *testing.T) {
+	r := scanReport(t, nil)
+	r.Scope.SlurmNamespaces = []string{"slurm"}
+	res := Assess(load(t), r, allProbes(verify.Pass, verify.NotFound))
+	open := map[string]bool{}
+	for _, c := range res.Controls {
+		for _, g := range c.Gaps {
+			if strings.Contains(g.Why, "Slurm namespaces") {
+				open[g.ID] = true
+			}
+		}
+	}
+	for id := range open {
+		if !skipsSlurmNamespaces(id) {
+			t.Errorf("%s is left open", id)
+		}
+	}
+	if len(open) == 0 {
+		t.Error("no rule is left open")
+	}
+	doc, err := os.ReadFile("../../docs/report.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(doc), "not judged in them by "+slurmRules+".") {
+		t.Error("docs/report.schema.json names other rules than " + slurmRules)
+	}
+}
+
 // A tenant label or a tenant map takes findings between namespaces out, on the
 // operator's word. The rules that compare tenants are then not fully judged.
 func TestTenantGroupingLeavesItsRulesOpen(t *testing.T) {
@@ -816,5 +847,25 @@ func TestNoOtherRuleDropsGroupedFindings(t *testing.T) {
 		if !comparesTenants(id) {
 			t.Errorf("%s loses findings to grouping and is not in the list", id)
 		}
+	}
+}
+
+// A scan of input that contradicts itself is incomplete, and no rule it left
+// open has a clean result.
+func TestContradictionIsAGap(t *testing.T) {
+	r := scanReport(t, []rules.Skip{{RuleID: "GPW-047", Reason: rules.SkipSetting, Partial: true,
+		Detail: "Slurm cluster slurm/slurm not judged: the input contradicts itself"}})
+	res := Assess(load(t), r, allProbes(verify.Pass, verify.NotFound))
+	if !strings.Contains(text(t, res), "The scan is incomplete") {
+		t.Error("not called incomplete")
+	}
+	found := false
+	for _, c := range res.Controls {
+		for _, g := range c.Gaps {
+			found = found || g.ID == "GPW-047"
+		}
+	}
+	if !found {
+		t.Error("GPW-047 is no gap")
 	}
 }

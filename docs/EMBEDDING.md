@@ -90,7 +90,8 @@ tenant (see "Tenants with several namespaces" in [GUIDE.md](GUIDE.md)). The
 label is used only with `FromCluster`, and only when the objects show that
 tenants cannot write it, so pass the Namespaces, the RBAC objects and, for
 Capsule, the webhook configurations, and name in `NotCollected` what you could
-not read. `Result.TenantGrouping` says what was grouped.
+not read. `Result.TenantGrouping` says what was grouped. `Result.SlurmQuieted` lists
+the findings that `Options.SlurmNamespaces` kept out of `Result.Findings`.
 
 `Gap.Reason` says for programs what kind of gap it is. Have a default case, a
 later version can add one:

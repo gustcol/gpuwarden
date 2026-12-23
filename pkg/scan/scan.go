@@ -99,6 +99,9 @@ type Options struct {
 	// PlatformNamespaces are namespaces with platform components, such as a
 	// policy engine. The rules that compare tenants do not count them.
 	PlatformNamespaces []string
+	// SlurmNamespaces are namespaces that hold a Slurm cluster and no
+	// Kubernetes tenant, see rules.Options.SlurmNamespaces.
+	SlurmNamespaces []string
 	// TenantNamespaces, when set, are the only namespaces that count as
 	// tenants. Names or path.Match patterns such as "team-*". One that matches
 	// nothing in the input makes the scan incomplete.
@@ -173,6 +176,9 @@ type Result struct {
 	// TenantGrouping says which namespaces counted as one tenant. Nil unless
 	// Options asked for it.
 	TenantGrouping *rules.Grouping `json:"tenantGrouping,omitempty"`
+	// SlurmQuieted lists the findings that Options.SlurmNamespaces keeps out
+	// of Findings.
+	SlurmQuieted []report.Quieted `json:"slurmQuieted,omitempty"`
 }
 
 // Gap is one reason why a scan is incomplete. It quotes no manifest content
@@ -361,6 +367,13 @@ func Run(ctx context.Context, in Input, opts Options) (result *Result, err error
 			gaps = append(gaps, Gap{Input: kind, Reason: GapNotCollected, Detail: "the caller could read only part of this kind"})
 		}
 	}
+	o.SlurmNamespaces, o.SlurmClusters = opts.SlurmNamespaces, collect.SlurmClusters(resources)
+	if len(opts.Rules) == 0 {
+		if selected, err = rules.WithSlurmClusters(selected, o); err != nil {
+			return nil, fmt.Errorf("scan: %w", err)
+		}
+		catalogue = selected
+	}
 	ran, err := rules.Run(ctx, selected, resources, o)
 	if err != nil {
 		return nil, wrap(err)
@@ -369,7 +382,7 @@ func Run(ctx context.Context, in Input, opts Options) (result *Result, err error
 	// note, so the library says what the command says.
 	rep := report.Build(report.Input{
 		Platform: platform, Rules: selected, Skips: ran.Skips, Findings: ran.Findings,
-		Resources: ran.Resources,
+		Resources: ran.Resources, SlurmQuieted: ran.Quieted,
 	})
 	res := newResult(rep, catalogue, ran, gaps, len(o.NotCollected)+len(o.PartlyRead) > 0)
 	if !res.Complete {
@@ -410,7 +423,7 @@ func (o Options) check() error {
 		return errors.New("a limit is negative")
 	}
 	for _, list := range [][]string{o.Namespaces, o.PlatformNamespaces, o.TenantNamespaces, o.GPUDrivers, o.SystemNamespaces,
-		o.ConfidentialNamespaces, o.ConfidentialHandlers, o.OrdinaryHandlers} {
+		o.ConfidentialNamespaces, o.ConfidentialHandlers, o.OrdinaryHandlers, o.SlurmNamespaces} {
 		for _, v := range list {
 			if v == "" {
 				return errors.New("an option holds an empty name")
@@ -524,8 +537,8 @@ func newResult(rep report.Report, catalogue []rules.Rule, ran rules.Outcome, gap
 	res := &Result{
 		Notes: []Note{}, Gaps: []Gap{},
 		Platform: rep.Platform, Objects: rep.Summary.Resources, SkippedNamespaces: ran.SkippedNamespaces,
-		TenantGrouping: ran.Grouping,
-		Findings:       make([]Finding, 0, len(rep.Findings)), Rules: make([]Rule, 0, len(catalogue)),
+		TenantGrouping: ran.Grouping, SlurmQuieted: rep.SlurmQuieted,
+		Findings: make([]Finding, 0, len(rep.Findings)), Rules: make([]Rule, 0, len(catalogue)),
 	}
 	for _, f := range rep.Findings {
 		res.Findings = append(res.Findings, Finding{

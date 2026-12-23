@@ -56,7 +56,7 @@ func nfsRun(t *testing.T, admin string, lines ...string) rules.Outcome {
 }
 
 // found lists the findings of one rule as "path severity".
-func found(out rules.Outcome, id string) []string {
+func nfsFound(out rules.Outcome, id string) []string {
 	var got []string
 	for _, f := range out.Findings {
 		if f.RuleID == id {
@@ -75,7 +75,7 @@ const (
 
 func wantFound(t *testing.T, out rules.Outcome, id string, want ...string) {
 	t.Helper()
-	if got := found(out, id); !slices.Equal(got, want) {
+	if got := nfsFound(out, id); !slices.Equal(got, want) {
 		t.Errorf("%s: got %q, want %q", id, got, want)
 	}
 }
@@ -183,7 +183,7 @@ func TestNFSNested(t *testing.T) {
 		"netgroup both, same":  {[]string{"/a @g " + rwSquash, "/a/b @g " + rwSquash}, nil},
 		"netgroup both, tight": {[]string{"/a @g " + rwSquash, "/a/b @g " + roSquash}, []string{"/a medium"}},
 	} {
-		if got := found(nfsRun(t, "", c.lines...), "GPW-077"); !slices.Equal(got, c.want) {
+		if got := nfsFound(nfsRun(t, "", c.lines...), "GPW-077"); !slices.Equal(got, c.want) {
 			t.Errorf("%s: got %q, want %q", name, got, c.want)
 		}
 	}
@@ -200,7 +200,7 @@ func TestNFSNested(t *testing.T) {
 func TestNFSFixtures(t *testing.T) {
 	bad := nfsScan(t, "../../test/fixtures/nfs/bad")
 	for _, id := range []string{"GPW-073", "GPW-074", "GPW-075", "GPW-076", "GPW-077"} {
-		if len(found(bad, id)) == 0 {
+		if len(nfsFound(bad, id)) == 0 {
 			t.Errorf("no %s on the bad fixture", id)
 		}
 	}

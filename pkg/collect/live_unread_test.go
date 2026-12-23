@@ -40,7 +40,12 @@ func TestEveryRefusedKindMakesTheScanIncomplete(t *testing.T) {
 		if !res.NotCollected[k.kind] || !strings.Contains(warn, strings.Split(k.arg, ".")[0]) {
 			t.Errorf("%s: not marked: %v, warning %q", k.kind, res.NotCollected, warn)
 		}
-		skips := rules.Skips(rs, rules.Options{Platform: rules.PlatformOpenShift, NotCollected: res.NotCollected})
+		o := rules.Options{Platform: rules.PlatformOpenShift, NotCollected: res.NotCollected}
+		with, err := rules.WithSlurmClusters(rs, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		skips := rules.Skips(with, o)
 		if !rules.Incomplete(skips) {
 			t.Errorf("%s: a refused list leaves the scan complete", k.kind)
 		}
