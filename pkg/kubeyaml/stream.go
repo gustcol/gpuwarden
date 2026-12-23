@@ -32,19 +32,20 @@ const jsonPeek = 4096
 // YAMLReader of k8s.io/apimachinery v0.38.0. Where kubectl stops with an error
 // or leaves text out without a word, Documents returns an error.
 func Documents(data []byte, fn func(map[string]any) error) error {
-	return Read(context.Background(), data, nil, fn)
+	return Read(context.Background(), data, nil, func(doc map[string]any, _ Place) error { return fn(doc) })
 }
 
 // Read is Documents with limits. It stops when ctx ends. check, when it is set,
 // sees every parsed YAML document that may be an object, before the step that
 // copies what aliases point at, with the number of lines before the document.
-// Its error is returned as it is. JSON has no aliases and is not checked.
-func Read(ctx context.Context, data []byte, check func(doc *yaml.Node, linesBefore int) error, fn func(map[string]any) error) error {
-	r := reader{ctx: ctx, check: check, fn: func(doc map[string]any) error {
+// Its error is returned as it is. JSON has no aliases and is not checked. fn also
+// gets the place of the document.
+func Read(ctx context.Context, data []byte, check func(doc *yaml.Node, linesBefore int) error, fn func(map[string]any, Place) error) error {
+	r := reader{ctx: ctx, check: check, fn: func(doc map[string]any, at Place) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		return fn(doc)
+		return fn(doc, at)
 	}}
 	switch {
 	case bytes.HasPrefix(data, []byte("\xff\xfe")), bytes.HasPrefix(data, []byte("\xfe\xff")):
@@ -67,7 +68,7 @@ func Read(ctx context.Context, data []byte, check func(doc *yaml.Node, linesBefo
 // jsonValues reads JSON values one after the other. When that fails at the
 // first or second one, kubectl reads on as YAML: the text that is left is
 // returned with the number of its first line.
-func jsonValues(data []byte, fn func(map[string]any) error) ([]byte, int, error) {
+func jsonValues(data []byte, fn func(map[string]any, Place) error) ([]byte, int, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	line, done := 1, 0
 	for count := 0; ; count++ {
@@ -92,12 +93,13 @@ func jsonValues(data []byte, fn func(map[string]any) error) ([]byte, int, error)
 			return rest, line, nil
 		}
 		end := int(dec.InputOffset())
-		doc, err := jsonObject(raw)
+		start := end - len(raw)
+		doc, place, err := jsonObject(raw, line+bytes.Count(data[done:start], []byte("\n")))
 		if err != nil {
 			return nil, 0, &Refusal{line, err.Error()}
 		}
 		if doc != nil {
-			if err := fn(doc); err != nil {
+			if err := fn(doc, place); err != nil {
 				return nil, 0, err
 			}
 		}
@@ -106,76 +108,82 @@ func jsonValues(data []byte, fn func(map[string]any) error) ([]byte, int, error)
 	}
 }
 
-// jsonObject decodes one JSON object, or returns nil for null. A repeated name
-// is an error, which encoding/json does not report.
-func jsonObject(raw []byte) (map[string]any, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	v, err := jsonValue(dec)
+// jsonObject decodes one JSON object that starts on the given line, or returns
+// nil for null. A repeated name is an error, which encoding/json does not
+// report.
+func jsonObject(raw []byte, line int) (map[string]any, Place, error) {
+	v, place, err := newJSONReader(raw, line).value()
 	if err != nil || v == nil {
-		return nil, err
+		return nil, place, err
 	}
 	m, ok := v.(map[string]any)
 	if !ok {
-		return nil, errors.New("a JSON value that is not an object")
+		return nil, place, errors.New("a JSON value that is not an object")
 	}
-	return m, nil
+	return m, place, nil
 }
 
 var errJSON = errors.New("JSON that cannot be read")
 
-func jsonValue(dec *json.Decoder) (any, error) {
-	tok, err := dec.Token()
+// value reads one value. The place of a list has those of its entries.
+func (r *jsonReader) value() (any, Place, error) {
+	tok, err := r.dec.Token()
 	if err != nil {
-		return nil, errJSON
+		return nil, Place{}, errJSON
 	}
+	place := Place{Line: r.here()}
 	switch t := tok.(type) {
 	case json.Number:
 		if i, err := strconv.Atoi(t.String()); err == nil {
-			return i, nil
+			return i, place, nil
 		}
 		f, err := t.Float64()
 		if err != nil {
-			return nil, errors.New("a number that is too large")
+			return nil, place, errors.New("a number that is too large")
 		}
-		return f, nil
+		return f, place, nil
 	case json.Delim:
 		if t == '[' {
 			list := []any{}
-			for dec.More() {
-				v, err := jsonValue(dec)
+			for r.dec.More() {
+				v, at, err := r.value()
 				if err != nil {
-					return nil, err
+					return nil, place, err
 				}
-				list = append(list, v)
+				list, place.Items = append(list, v), append(place.Items, at)
 			}
-			_, err = dec.Token()
-			return list, err
+			_, err = r.dec.Token()
+			return list, place, err
 		}
 		m := map[string]any{}
-		for dec.More() {
-			key, err := dec.Token()
+		for r.dec.More() {
+			key, err := r.dec.Token()
 			if err != nil {
-				return nil, errJSON
+				return nil, place, errJSON
 			}
 			name, _ := key.(string)
 			if _, again := m[name]; again {
-				return nil, errors.New("a repeated key")
+				return nil, place, errors.New("a repeated key")
 			}
-			if m[name], err = jsonValue(dec); err != nil {
-				return nil, err
+			v, at, err := r.value()
+			if err != nil {
+				return nil, place, err
+			}
+			m[name] = v
+			if _, isList := v.([]any); isList && name == "items" {
+				place.Items = at.Items
 			}
 		}
-		_, err = dec.Token()
-		return m, err
+		_, err = r.dec.Token()
+		return m, place, err
 	}
-	return tok, nil // string, bool or nil
+	return tok, place, nil // string, bool or nil
 }
 
 type reader struct {
 	ctx   context.Context
 	check func(*yaml.Node, int) error
-	fn    func(map[string]any) error
+	fn    func(map[string]any, Place) error
 }
 
 // text fails when ctx ends, so parsing one large document can be stopped.
@@ -264,7 +272,8 @@ func (r *reader) yamlChunk(data []byte, line int) error {
 	if doc == nil {
 		return nil
 	}
-	return r.fn(doc)
+	finder := placeFinder{line: fileLines(data, line), lists: map[*yaml.Node][]Place{}}
+	return r.fn(doc, finder.place(node.Content[0]))
 }
 
 var lineNumber = regexp.MustCompile(`line (\d+)`)

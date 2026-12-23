@@ -26,9 +26,19 @@ type SkippedInput struct {
 	Reason string `json:"reason"`
 }
 
+// Origin is where an object was read from: the file, with symlinks resolved,
+// and the line the object starts on (0 when not known).
+type Origin struct {
+	File string
+	Line int
+}
+
 // DirResult is what ScanDir read.
 type DirResult struct {
 	Resources []model.Resource
+	// Origins has one entry for each of Resources, in the same order. It is
+	// empty when Budget.Check is set.
+	Origins []Origin
 	// Files is how many manifest files (.yaml, .yml, .json) were found, and
 	// Skipped lists those that were not read. A scan with any skipped file is
 	// incomplete.
@@ -157,20 +167,29 @@ func (b *Budget) ScanDir(ctx context.Context, dir string) (DirResult, error) {
 				skip(shown, "cannot be read: "+shortErr(err), true)
 				continue
 			}
-			res, skipped, ignored, parsed, err := b.manifest(ctx, shown, data, true)
+			m, err := b.manifest(ctx, shown, data, true)
 			if err != nil {
 				return err
 			}
-			for _, sk := range skipped {
-				skip(sk.Path, sk.Reason, !parsed)
+			for _, sk := range m.skipped {
+				skip(sk.Path, sk.Reason, !m.parsed)
 			}
-			if ignored {
+			if m.ignored {
 				out.Ignored = append(out.Ignored, shown)
 			}
 			if b.Check != nil {
-				res = b.Check(shown, res)
+				out.Resources = append(out.Resources, FilterConfigMaps(b.Check(shown, m.resources))...)
+				continue
 			}
-			out.Resources = append(out.Resources, res...)
+			for i, r := range m.resources {
+				// Same filter as a live scan, so both input paths see the same
+				// ConfigMaps. It can return a copy, so it runs before the origin
+				// is noted.
+				for _, kept := range FilterConfigMaps([]model.Resource{r}) {
+					out.Resources = append(out.Resources, kept)
+					out.Origins = append(out.Origins, Origin{File: target, Line: m.lines[i]})
+				}
+			}
 		}
 		return nil
 	}
@@ -180,8 +199,6 @@ func (b *Budget) ScanDir(ctx context.Context, dir string) (DirResult, error) {
 	if out.Files > 0 && unreadable >= out.Files {
 		return out, fmt.Errorf("none of the %d manifest files under %s could be read", out.Files, dir)
 	}
-	// Same filter as a live scan, so both input paths see the same ConfigMaps.
-	out.Resources = FilterConfigMaps(out.Resources)
 	return out, nil
 }
 
