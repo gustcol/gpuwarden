@@ -277,8 +277,10 @@ YAML
 fetch_metrics() { # NAMESPACE NAME: 0 when a pod there reads GPU metrics
   kc get namespace "$1" >/dev/null 2>&1 || kc create namespace "$1" >/dev/null
   kc -n "$1" delete pod "$2" --ignore-not-found --wait=true >/dev/null
+  # A few tries: a new pod's first request can be refused before the policies
+  # that allow it are in place.
   kc -n "$1" run "$2" --image="$IMAGE_BUSYBOX" --restart=Never --command -- \
-    sh -c "wget -T 10 -qO- $DCGM_SVC_URL | grep -m 3 '^DCGM_FI_'" >/dev/null
+    sh -c "for i in 1 2 3 4 5; do wget -T 5 -qO- $DCGM_SVC_URL | grep -m 3 '^DCGM_FI_' && exit 0; sleep 1; done; exit 1" >/dev/null
   until_ok 90 sh -c "kubectl --kubeconfig '$KUBE' -n '$1' get pod '$2' -o jsonpath='{.status.phase}' | grep -Eq 'Succeeded|Failed'" || true
   local phase
   phase="$(kc -n "$1" get pod "$2" -o 'jsonpath={.status.phase}')"
