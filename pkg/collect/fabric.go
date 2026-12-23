@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -49,30 +50,36 @@ func Printable(s string) string {
 	return Quoted(s)
 }
 
-// Quoted is a name taken from the input, such as a file name, quoted when it
-// holds a character that could start a line, color a terminal or reorder text.
-func Quoted(s string) string {
-	if strings.ContainsFunc(s, unfit) {
-		return strconv.QuoteToASCII(s)
-	}
-	return s
-}
+// ciMarker starts a command in some CI logs, Azure Pipelines among them, also in
+// the middle of a line. A command that starts with "::" needs a line of its own,
+// and a line end never gets through.
+var ciMarker = regexp.MustCompile(`(?i)##(vso)?\[`)
 
-// Escaped is a text with such names in it, on one line.
-func Escaped(s string) string {
-	if !strings.ContainsFunc(s, unfit) {
+// Quoted is a name taken from the input, such as a file name, quoted when
+// Escaped would change it.
+func Quoted(s string) string {
+	if Escaped(s) == s {
 		return s
 	}
-	var b strings.Builder
-	for _, r := range s {
-		if unfit(r) {
-			q := strconv.QuoteToASCII(string(r))
-			b.WriteString(q[1 : len(q)-1])
-		} else {
-			b.WriteRune(r)
+	return Escaped(strconv.QuoteToASCII(s))
+}
+
+// Escaped is a text with such names in it, without characters that could start
+// a line, color a terminal or reorder text, and without a CI command.
+func Escaped(s string) string {
+	if strings.ContainsFunc(s, unfit) {
+		var b strings.Builder
+		for _, r := range s {
+			if unfit(r) {
+				q := strconv.QuoteToASCII(string(r))
+				b.WriteString(q[1 : len(q)-1])
+			} else {
+				b.WriteRune(r)
+			}
 		}
+		s = b.String()
 	}
-	return b.String()
+	return ciMarker.ReplaceAllStringFunc(s, func(m string) string { return strings.ReplaceAll(m, "#", `\x23`) })
 }
 
 func unfit(r rune) bool { return !unicode.IsPrint(r) || r == unicode.ReplacementChar }

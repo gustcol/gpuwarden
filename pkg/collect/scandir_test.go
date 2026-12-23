@@ -160,3 +160,24 @@ func TestScanDirMalformedObjectsAreSkipped(t *testing.T) {
 		t.Fatalf("resources = %s", n)
 	}
 }
+
+func TestNamesForTextOutput(t *testing.T) {
+	for _, c := range []struct{ name, quoted, escaped string }{
+		{"pod.yaml", "pod.yaml", "pod.yaml"},
+		{"é #1 ## a::b [x]", "é #1 ## a::b [x]", "é #1 ## a::b [x]"},
+		{"a\n::error::x", `"a\n::error::x"`, `a\n::error::x`},
+		{"\x1b[31m\u202e", `"\x1b[31m\u202e"`, `\x1b[31m\u202e`},
+		{"a ##vso[task.x]b", `"a \x23\x23vso[task.x]b"`, `a \x23\x23vso[task.x]b`},
+		{"##VsO[x]", `"\x23\x23VsO[x]"`, `\x23\x23VsO[x]`},
+		{"##[error]x", `"\x23\x23[error]x"`, `\x23\x23[error]x`},
+		{"###[error]##[x", `"#\x23\x23[error]\x23\x23[x"`, `#\x23\x23[error]\x23\x23[x`},
+		{"#\u200b#[x]", `"#\u200b#[x]"`, `#\u200b#[x]`},
+	} {
+		if got := Quoted(c.name); got != c.quoted {
+			t.Errorf("Quoted(%q) = %s, want %s", c.name, got, c.quoted)
+		}
+		if got := Escaped(c.name); got != c.escaped {
+			t.Errorf("Escaped(%q) = %s, want %s", c.name, got, c.escaped)
+		}
+	}
+}
