@@ -15,7 +15,17 @@ the text of the GitHub release. The version rules are in
   per-namespace rules do not change. Nothing is grouped on its own. A label is
   used only in a live scan, and only when tenants cannot write it. The report
   says what was grouped, what was kept apart and how many findings that took
-  out, under `scope.tenantGrouping`.
+  out, under `scope.tenantGrouping`. `gpuwarden controls` does not count those
+  rules as fully judged in such a report.
+- `gpuwarden controls` lists which rules and probes are evidence toward NIST
+  SP 800-234, SP 800-53 Rev 5 and the Kubernetes AI Conformance requirement
+  `secure_accelerator_access`, and what each one leaves open. With
+  `--results scan.json` and `--verify verify.json` it says for each control
+  what speaks against it, what ran and found nothing and what was not judged
+  ([controls](docs/CONTROLS.md)).
+- The JSON report records `scope.namespace`, the value of `--namespace`, and
+  `check` for each rule in `catalogue.rules`. A Kubernetes or OpenShift report
+  now always has a `scope` object.
 - A Grafana dashboard for the metrics, in
   `deploy/prometheus/grafana/gpuwarden.json`. A missing, failed, incomplete or
   old result shows as such and never as zero findings. The Helm chart can

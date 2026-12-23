@@ -1,0 +1,246 @@
+# Which rules and probes are evidence toward which published control.
+# Every entry is reviewed by hand. "why" says why the result bears on the
+# control and "not" says what it leaves open. A rule or probe that is not
+# listed here is shown as unmapped, never dropped. See docs/CONTROLS.md.
+#
+# Control text was read in:
+# - NIST SP 800-234, final, May 2026 (the PDF at the address below).
+# - NIST SP 800-53 Rev 5.2.0, the OSCAL catalog in usnistgov/oscal-content at
+#   commit f0de6d8d8c059d374f15e0ae07508d82e370fc1d.
+# - Kubernetes AI Conformance 1.37, kubernetes-sigs/ai-conformance at commit
+#   c36274a921e73a8f7cef968703fc1a779fafc937 and cncf/k8s-ai-conformance at
+#   commit 77332637cd5f1ac7b3513e20746ab93e61bbaecb.
+sources:
+  - key: nist-800-234
+    name: SP 800-234
+    url: https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-234.pdf
+  - key: nist-800-53
+    name: SP 800-53
+    url: https://doi.org/10.6028/NIST.SP.800-53r5
+  - key: k8s-ai
+    name: AI Conformance 1.37
+    url: https://github.com/kubernetes-sigs/ai-conformance/blob/c36274a921e73a8f7cef968703fc1a779fafc937/conformance-versions/KubernetesAIConformance-1.37.yaml
+
+controls:
+  - source: nist-800-234
+    id: SC-4
+    title: Information in Shared System Resources, Computing Zone guidance on accelerators
+    entries:
+      - ids: [B1]
+        why: It writes a marker to GPU memory as one tenant, frees it, and looks for it as the next tenant on the same GPU.
+        not: It covers the GPU, driver and node it ran on, not every node or the firmware, and not whether the GPU vendor recommends the technique.
+      - ids: [GPW-105]
+        why: The Epilog runs when a job ends, the usual place to clear a GPU for the next user, and the rule reports a GPU cluster that has none.
+        not: It does not read the Epilog, so one that clears nothing gives no finding.
+
+  - source: nist-800-234
+    id: AC-2
+    title: Account Management, Computing Zone guidance on nodes assigned by the batch scheduler
+    entries:
+      - ids: [GPW-108]
+        why: Without PrologFlags=Contain, pam_slurm_adopt cannot tie an SSH session to the user's job on a node.
+        not: It does not show that pam_slurm_adopt is installed or that SSH to a node without a job is refused.
+      - ids: [GPW-112]
+        why: A shared GPU partition that is open to every account lets any account be scheduled onto its nodes.
+        not: It does not look at node logins, or at whether an account list on a partition is the right one.
+
+  - source: nist-800-53
+    id: AC-3
+    title: Access Enforcement
+    entries:
+      - ids: [B5]
+        why: A pod that asked for no GPU tries to see one, which would be access that no request approved.
+        not: It tries a few pod shapes on one node, not DRA claims, privileged pods, device mounts or other runtime classes.
+      - ids: [GPW-008]
+        why: A mounted device path hands a pod a device without the device plugin or DRA deciding it.
+        not: It does not show that the container runtime refuses a device that arrives another way.
+      - ids: [GPW-009]
+        why: NVIDIA_VISIBLE_DEVICES without a GPU request can give a pod GPUs that the scheduler never assigned to it.
+        not: A variable set inside a container image is not in the manifest.
+      - ids: [GPW-046]
+        why: This toolkit setting decides whether an unprivileged pod can pick GPUs with an environment variable.
+        not: Without a ClusterPolicy, as with drivers installed on the host, the rule reports nothing.
+      - ids: [GPW-047]
+        why: The NVIDIA runtime class without a GPU request leaves the choice of GPUs to an environment variable.
+        not: It does not try to use a GPU, and a node whose default runtime is nvidia needs no runtime class.
+      - ids: [GPW-100]
+        why: Without device constraint, a Slurm job can open GPUs that were not allocated to it.
+        not: It reads the configuration, not what a running job can open.
+      - ids: [GPW-053]
+        why: A Ray head without token authentication runs code for anyone who can reach it.
+        not: It judges RayCluster objects, not Ray that was started another way.
+      - ids: [GPW-066]
+        why: An inference server without authentication answers any tenant pod that can reach it.
+        not: It reads the configuration of the servers it recognizes and does not call them.
+      - ids: [GPW-114]
+        why: Slurm metrics without a login give cluster data to anyone who can reach the controller.
+        not: It reads the configuration and does not fetch the metrics.
+
+  - source: nist-800-53
+    id: AC-4(21)
+    title: Information Flow Enforcement, Physical or Logical Separation of Information Flows
+    entries:
+      - ids: [B4]
+        why: It tries to reach a server of one tenant from a pod of another.
+        not: It uses its own pods in lab namespaces on the pod network, not your workloads or their policies.
+      - ids: [B6]
+        why: It tries, from a tenant pod, to fetch GPU metrics that name other tenants' pods.
+        not: It uses one lab tenant and the exporters it finds or you name, not node ports or load balancers unless you name one.
+      - ids: [GPW-003, GPW-014]
+        why: The host network and host ports move a pod's traffic out of the separation that NetworkPolicy gives.
+        not: It does not test what can reach the pod or what the pod can reach.
+      - ids: [GPW-058]
+        why: A pod that attaches another tenant's secondary network joins that tenant's traffic.
+        not: It reads the pod and network definitions, not the switches.
+      - ids: [GPW-059]
+        why: Tenants on one secondary network segment have no separation between their flows there.
+        not: A switch or subnet manager may separate them by port in a way the scan cannot see.
+      - ids: [GPW-060]
+        why: A trusted or unchecked SR-IOV virtual function can send traffic that crosses the separation of the network.
+        not: It reads the network definition, not the state of the network card or the switch.
+      - ids: [GPW-067]
+        why: Open GPU metrics carry the names of other tenants' namespaces and pods to a tenant pod.
+        not: It reads the configuration and does not fetch the metrics.
+      - ids: [GPW-201]
+        why: InfiniBand partitions are what separates tenant traffic on the fabric.
+        not: It reads saved files and sends no traffic.
+
+  - source: nist-800-53
+    id: AC-6
+    title: Least Privilege
+    entries:
+      - ids: [GPW-004, GPW-005]
+        why: Privileged mode and powerful capabilities give a container far more than an ordinary workload needs.
+        not: It reads the pod spec and does not show what a process does with what it holds.
+      - ids: [GPW-012, GPW-013]
+        why: A container that may run as root or gain privileges can hold more than its task needs.
+        not: It reads the pod spec, not the user a running process has.
+      - ids: [GPW-021]
+        why: An admin role bound to a group that every user is in grants far more than any task needs.
+        not: It does not judge roles of named users and groups, or access granted outside Kubernetes RBAC.
+      - ids: [GPW-042]
+        why: A tenant service account with power over the cluster or another namespace goes beyond the tenant's own work.
+        not: It judges the bindings it read, not access that another authorizer grants.
+      - ids: [GPW-051]
+        why: DRA adminAccess lets a claim reach devices that other workloads hold.
+        not: It does not show that any claim has used it.
+      - ids: [GPW-054]
+        why: A tenant that can write DRA objects can change which devices exist or who gets them.
+        not: It judges the grants it read, not what the DRA driver accepts.
+      - ids: [GPW-055]
+        why: Letting every user create batch workloads across the cluster grants more than each one needs.
+        not: It does not judge what a single named user may do.
+
+  - source: nist-800-53
+    id: CM-6
+    title: Configuration Settings
+    entries:
+      - ids: [GPW-015, GPW-016]
+        why: An unmasked procMount or an Unconfined seccomp profile switches off a protective default.
+        not: A missing seccomp setting is not reported, and profiles on the nodes are not read.
+      - ids: [GPW-022, GPW-023, GPW-024]
+        why: The Pod Security level of a namespace is the setting that limits what its pods may ask for.
+        not: It reads namespace labels, not admission exemptions, and does not test that a pod is rejected.
+      - ids: [GPW-028]
+        why: A loosened built-in SCC is a change away from the restrictive setting that was shipped.
+        not: It looks at the restricted, nonroot and hostnetwork SCCs only.
+      - ids: [GPW-030, GPW-031, GPW-032, GPW-039]
+        why: An admission webhook that fails open or can be skipped lets a workload avoid the settings it enforces.
+        not: It does not read the webhook's policy, so it cannot tell how much that policy protects.
+      - ids: [GPW-101, GPW-102, GPW-111]
+        why: cgroup tracking and limits are the restrictive settings that keep a Slurm job inside its allocation.
+        not: It reads the configuration, not the cgroups of running jobs.
+      - ids: [GPW-109]
+        why: PrivateData decides whether Slurm users see each other's jobs, usage and accounts.
+        not: It does not run queries as an ordinary user.
+
+  - source: nist-800-53
+    id: SC-4
+    title: Information in Shared System Resources
+    entries:
+      - ids: [B1]
+        why: It tests whether a tenant can read what the previous tenant left in GPU memory.
+        not: It covers one GPU, driver and node, and not time slicing, MPS, caches or registers.
+      - ids: [B2, B3]
+        why: They test whether a tenant can read a file that another tenant left in shared memory or scratch space.
+        not: They use their own pods in lab namespaces on one node, not the volumes of your workloads.
+      - ids: [GPW-001, GPW-007]
+        why: Host IPC and host /dev/shm let pods reach shared memory that other pods use.
+        not: It does not show that any data was read.
+      - ids: [GPW-006]
+        why: A host path outlives the pod, so a later pod on the node may read what was left there.
+        not: It does not read the path or know whether it holds tenant data.
+      - ids: [GPW-035, GPW-036, GPW-048, GPW-065]
+        why: These report tenants that use one GPU without the hardware partitioning that MIG gives.
+        not: The SC-4 guidance is about resources after release, not use at the same time, and no memory is read.
+      - ids: [GPW-103]
+        why: Where it reports jobs of different users on one node, an uncontained /dev/shm lets one job reach what another left there.
+        not: The rule does not itself check whether /dev/shm is contained (GPW-107 does), and does not show that two jobs use the same GPU.
+      - ids: [GPW-107]
+        why: Jobs that share /tmp and /dev/shm may read files that other jobs left.
+        not: It does not list those directories, and file permissions may still block a read.
+      - ids: [GPW-110]
+        why: The shard and mps GRES let several jobs use one GPU.
+        not: The SC-4 guidance is about resources after release, not use at the same time, and no memory is read.
+
+  - source: nist-800-53
+    id: SC-7(21)
+    title: Boundary Protection, Isolation of System Components
+    entries:
+      - ids: [B4]
+        why: It tries to cross the network boundary between two tenants.
+        not: It uses its own pods in lab namespaces on the pod network, not your workloads or their policies.
+      - ids: [GPW-010, GPW-043, GPW-044]
+        why: NetworkPolicy is the boundary between tenant namespaces on the pod network.
+        not: It reads policy objects, does not test that the network plugin enforces them, and does not evaluate Cilium policies.
+      - ids: [GPW-061]
+        why: A secondary network without a MultiNetworkPolicy has no boundary at that interface inside the cluster.
+        not: This is a gap in coverage and not proof of a leak, since the network itself may filter.
+      - ids: [GPW-201]
+        why: InfiniBand partitions are the boundary between tenants on the fabric.
+        not: It reads saved files and sends no traffic.
+      - ids: [GPW-202]
+        why: A weakly protected subnet manager puts the partitions that separate tenants at risk of change.
+        not: It reads opensm.conf or saved UFM settings, not the running fabric.
+
+  - source: nist-800-53
+    id: SC-39
+    title: Process Isolation
+    entries:
+      - ids: [GPW-001, GPW-002]
+        why: The host IPC and PID namespaces put a pod's processes in one domain with those of other workloads.
+        not: It does not show how strong the kernel's separation is.
+      - ids: [GPW-004, GPW-005, GPW-015]
+        why: Privileged mode, powerful capabilities and an unmasked procMount weaken the separation between a container and the host.
+        not: It does not show how strong the kernel's separation is or whether a sandbox is used.
+      - ids: [GPW-018]
+        why: The container runtime socket gives control of every other container on the node.
+        not: It sees mounts in pod specs, not other ways to reach the runtime.
+      - ids: [GPW-101]
+        why: Without cgroup process tracking, processes of a job can escape it and outlive it.
+        not: It reads slurm.conf, not the processes on the nodes.
+
+  - source: nist-800-53
+    id: SI-2
+    title: Flaw Remediation
+    entries:
+      - ids: [GPW-056]
+        why: It reports a GPU stack, scheduler or inference server still on a version with a known isolation flaw.
+        not: It does not know the time your organization allows for an update, the list is dated and partial, and a rebuilt image can keep an old tag.
+      - ids: [GPW-113]
+        why: It reports a Slurm release with a known security flaw that is still in use.
+        not: It does not know the time your organization allows for an update, and a distribution package may carry a fix without a new version number.
+
+  - source: k8s-ai
+    id: secure_accelerator_access
+    title: Secure Accelerator Access (MUST)
+    entries:
+      - ids: [B5]
+        why: A pod with no GPU request tries to see a GPU, close to the first step of the test plan in KAR-0049.
+        not: The upstream test TestSecureAcceleratorAccess is the one that counts, and B5 does not check what a pod with a request sees.
+      - ids: [B1]
+        why: The reason given for the requirement includes reading another tenant's data from GPU memory, which B1 tries after the first pod ends.
+        not: Neither the upstream test nor its plan asks for this, and B1 does not try to reach a device that a running pod holds.
+      - ids: [GPW-008, GPW-009, GPW-046]
+        why: Each reports a way for a container to get an accelerator that the device plugin or DRA did not assign.
+        not: It reads configuration and runs nothing in a container.

@@ -29,7 +29,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-constrain-devices"
       },
       {
         "id": "GPW-101",
@@ -38,7 +39,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-proctrack"
       },
       {
         "id": "GPW-102",
@@ -47,7 +49,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-task-cgroup"
       },
       {
         "id": "GPW-103",
@@ -56,7 +59,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-oversubscribe"
       },
       {
         "id": "GPW-104",
@@ -65,7 +69,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-select-memory"
       },
       {
         "id": "GPW-105",
@@ -74,7 +79,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-no-epilog"
       },
       {
         "id": "GPW-106",
@@ -83,7 +89,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-accounting"
       },
       {
         "id": "GPW-107",
@@ -92,7 +99,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-job-container"
       },
       {
         "id": "GPW-108",
@@ -101,7 +109,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-prolog-contain"
       },
       {
         "id": "GPW-109",
@@ -110,7 +119,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-private-data"
       },
       {
         "id": "GPW-110",
@@ -119,7 +129,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-shared-gpu"
       },
       {
         "id": "GPW-111",
@@ -128,7 +139,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-constrain-cores"
       },
       {
         "id": "GPW-112",
@@ -137,7 +149,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-partition-access"
       },
       {
         "id": "GPW-113",
@@ -146,7 +159,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-vulnerable-version"
       },
       {
         "id": "GPW-114",
@@ -155,7 +169,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-open-metrics"
       },
       {
         "id": "GPW-130",
@@ -164,7 +179,8 @@
         "platforms": [
           "slurm"
         ],
-        "applied": true
+        "applied": true,
+        "check": "slurm-tls"
       }
     ]
   },

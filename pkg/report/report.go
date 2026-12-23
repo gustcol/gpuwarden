@@ -69,6 +69,10 @@ type Report struct {
 // Scope records what the operator told the scanner, so a reviewer can see
 // what was exempted from the tenant rules.
 type Scope struct {
+	// Namespace is the value of --namespace, empty when the scan was not
+	// limited. A Kubernetes or OpenShift scan always records it, so that a
+	// report without it can be told apart.
+	Namespace          *string  `json:"namespace,omitempty"`
 	PlatformNamespaces []string `json:"platformNamespaces,omitempty"`
 	// SystemNamespaces are the names and globs of --system-namespaces.
 	SystemNamespaces []string `json:"systemNamespaces,omitempty"`
@@ -166,6 +170,9 @@ type RuleInfo struct {
 	Severity  string   `json:"severity"`
 	Platforms []string `json:"platforms"`
 	Applied   bool     `json:"applied"`
+	// Check is the built-in check the rule ran. An id and a title do not say
+	// which one: a catalogue of the user's own may pair them with another.
+	Check string `json:"check,omitempty"`
 }
 
 // Summary counts what was scanned and found.
@@ -248,6 +255,9 @@ type Input struct {
 	Profile                string
 	ClusterServer          string
 	ClusterContext         string
+	// Namespace is Scope.Namespace. Leave it nil where there are none to
+	// limit, as for Slurm.
+	Namespace *string
 
 	// Cluster and Inventory come from BuildCluster and BuildInventory. Both
 	// may be nil.
@@ -277,7 +287,7 @@ func Build(in Input) Report {
 		sort.Strings(plats)
 		cat.Rules = append(cat.Rules, RuleInfo{
 			ID: r.ID, Title: r.Title, Severity: lower(r.Severity), Platforms: plats,
-			Applied: !skippedSet[r.ID],
+			Applied: !skippedSet[r.ID], Check: r.Check,
 		})
 	}
 	sort.SliceStable(cat.Rules, func(i, j int) bool { return cat.Rules[i].ID < cat.Rules[j].ID })
@@ -376,6 +386,7 @@ func buildScope(in Input) *Scope {
 		return out
 	}
 	s := Scope{
+		Namespace:          in.Namespace,
 		PlatformNamespaces: sorted(in.PlatformNamespaces),
 		SystemNamespaces:   sorted(in.SystemNamespaces),
 		TenantNamespaces:   sorted(in.TenantNamespaces),
@@ -391,7 +402,7 @@ func buildScope(in Input) *Scope {
 	if in.ClusterServer != "" || in.ClusterContext != "" {
 		s.Cluster = &ClusterScope{Server: in.ClusterServer, Context: in.ClusterContext}
 	}
-	if s.PlatformNamespaces == nil && s.SystemNamespaces == nil && s.TenantNamespaces == nil && s.GPUDrivers == nil &&
+	if s.Namespace == nil && s.PlatformNamespaces == nil && s.SystemNamespaces == nil && s.TenantNamespaces == nil && s.GPUDrivers == nil &&
 		s.TenantGrouping == nil &&
 		s.ConfidentialNamespaces == nil && s.ConfidentialHandlers == nil && s.OrdinaryHandlers == nil &&
 		s.FailOn == "" && s.Profile == "" && s.Cluster == nil {

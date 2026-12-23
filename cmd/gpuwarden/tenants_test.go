@@ -73,7 +73,7 @@ func TestScanTenantMapAndLabel(t *testing.T) {
 	writeFile(t, cfgDir, "scan.yaml", "tenantMap: tenants.yaml\n")
 
 	plain, text := scanReport(t, "--dir", dir)
-	if shared(plain) != 2 || plain.Scope != nil || strings.Contains(text, "grouping") {
+	if shared(plain) != 2 || plain.Scope == nil || plain.Scope.TenantGrouping != nil || strings.Contains(text, "grouping") {
 		t.Fatalf("without the setting: %d findings, scope %+v", shared(plain), plain.Scope)
 	}
 	for _, args := range [][]string{
@@ -145,5 +145,26 @@ func TestScanTenantSettingsRefused(t *testing.T) {
 	}
 	if code, errOut := scanDirCode(t, "--slurm-dir", dir, "--tenant-label", "team"); code != 2 || !strings.Contains(errOut, "do not apply") {
 		t.Errorf("slurm: exit %d, %s", code, errOut)
+	}
+}
+
+// A report of a grouped scan says so, and the controls reading counts the
+// rules that compare tenants as not fully judged.
+func TestControlsReadsTenantGrouping(t *testing.T) {
+	dir, out := t.TempDir(), t.TempDir()
+	writeFile(t, dir, "m.yaml", twoNamespaces)
+	writeFile(t, out, "tenants.yaml", "namespaces: {red-1: red, red-2: red}\n")
+	read := func(name string, args ...string) string {
+		file := filepath.Join(out, name)
+		capture(t, func() int { return run(append([]string{"scan", "--dir", dir, "--json", file}, args...)) })
+		_, text, _ := capture(t, func() int { return run([]string{"controls", "--results", file}) })
+		return text
+	}
+	const why = "grouped into tenants"
+	if text := read("grouped.json", "--tenant-map", filepath.Join(out, "tenants.yaml")); !strings.Contains(text, why) {
+		t.Errorf("no word of grouping:\n%s", text)
+	}
+	if text := read("plain.json"); strings.Contains(text, why) {
+		t.Errorf("an ungrouped scan speaks of grouping:\n%s", text)
 	}
 }

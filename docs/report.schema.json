@@ -29,8 +29,12 @@
     },
     "scope": {
       "type": "object",
-      "description": "Present only when the operator declared something: platform or tenant namespaces, a profile, a config file, a --fail-on flag or failOn in the config, or when a live scan recorded its cluster. All fields are optional. failOn is recorded only when it was set, not for the default.",
+      "description": "Present on every Kubernetes and OpenShift scan, which records namespace. Otherwise only when the operator declared something: platform or tenant namespaces, a profile, a config file, a --fail-on flag or failOn in the config. All fields are optional. failOn is recorded only when it was set, not for the default.",
       "properties": {
+        "namespace": {
+          "type": "string",
+          "description": "The value of --namespace, empty when the scan was not limited. A Kubernetes or OpenShift scan records it. Reports of release 0.1.0 and Slurm and InfiniBand reports have none."
+        },
         "systemNamespaces": {
           "type": "array",
           "items": { "type": "string" },
@@ -39,7 +43,7 @@
         "platformNamespaces": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Sorted namespaces the operator declared to be platform components (--platform-namespaces, --config, --profile). They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066."
+          "description": "Sorted namespaces the operator declared to be platform components (--platform-namespaces, --config, --profile). They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066. GPU sharing configs in them count for GPW-009, 045 and 047."
         },
         "tenantNamespaces": {
           "type": "array",
@@ -196,7 +200,8 @@
                 "type": "array",
                 "items": { "enum": ["kubernetes", "openshift", "slurm", "fabric"] }
               },
-              "applied": { "type": "boolean", "description": "False when the rule did not run (see skippedRules)." }
+              "applied": { "type": "boolean", "description": "False when the rule did not run (see skippedRules)." },
+              "check": { "type": "string", "description": "The built-in check the rule ran. Reports of release 0.1.0 have none." }
             }
           }
         }
