@@ -474,6 +474,12 @@ func bindingTenantSubjects(sc *scope, b model.Resource) []tenantSubject {
 	var out []tenantSubject
 	for _, s := range model.Slice(b, "subjects") {
 		kind, name, ns := model.Str(s, "kind"), model.Str(s, "name"), model.Str(s, "namespace")
+		if user, ok := strings.CutPrefix(name, "system:serviceaccount:"); ok && kind == "User" {
+			// The user name of a service account means the same account.
+			if uns, sa, found := strings.Cut(user, ":"); found {
+				kind, name, ns = "ServiceAccount", sa, uns
+			}
+		}
 		switch {
 		case isBroadSubject(kind, name), kind == "Group" && isTenantSAGroup(sc, name):
 			ns, _ := strings.CutPrefix(name, "system:serviceaccounts:")

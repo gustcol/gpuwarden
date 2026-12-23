@@ -111,3 +111,49 @@ func TestPluginConfigWithOddKeysIsStillRead(t *testing.T) {
 		t.Errorf("got %+v", got)
 	}
 }
+
+// A binding can name a service account by its user name or by a group. All
+// forms reach the same account, in both kinds of binding and of scan.
+func TestEveryNameOfAServiceAccountCounts(t *testing.T) {
+	scc := "---\napiVersion: security.openshift.io/v1\nkind: SecurityContextConstraints\nmetadata: {name: open}\n" +
+		"allowPrivilegedContainer: true\nrunAsUser: {type: RunAsAny}\n" +
+		"---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata: {name: use-open}\n" +
+		"rules: [{apiGroups: [security.openshift.io], resources: [securitycontextconstraints], resourceNames: [open], verbs: [use]}]\n"
+	names := func(ns string) []string {
+		return []string{
+			"{kind: ServiceAccount, name: default, namespace: " + ns + "}",
+			"{kind: User, name: 'system:serviceaccount:" + ns + ":default'}",
+			"{kind: Group, name: 'system:serviceaccounts:" + ns + "'}",
+		}
+	}
+	subjects := append(names("tenant-a"), names("kube-public")...)
+	for _, g := range []string{"system:serviceaccounts", "system:authenticated", "system:unauthenticated"} {
+		subjects = append(subjects, "{kind: Group, name: '"+g+"'}")
+	}
+	for _, s := range subjects {
+		for _, live := range []bool{true, false} {
+			o := rules.Options{FromCluster: live, Platform: "openshift"}
+			for kind, binding := range map[string]func(role string) string{
+				"ClusterRoleBinding": func(role string) string { return crb(role, "["+s+"]") },
+				"RoleBinding":        func(role string) string { return roleBinding("tenant-b", "ClusterRole", role, "["+s+"]") },
+			} {
+				// GPW-021 reports cluster-admin for some of the groups.
+				if n := len(run(t, "GPW-042", binding("cluster-admin"), o)) + len(run(t, "GPW-021", binding("cluster-admin"), o)); n != 1 {
+					t.Errorf("cluster-admin, %s, %s, live %v: %d findings, want 1", kind, s, live, n)
+				}
+				doc := binding("use-open") + scc
+				for _, id := range []string{"GPW-025", "GPW-027", "GPW-029"} {
+					if len(run(t, id, doc, o)) == 0 {
+						t.Errorf("%s, %s, %s, live %v: SCC use not reported", id, kind, s, live)
+					}
+				}
+			}
+		}
+	}
+	// The platform's own accounts are not tenants in any form.
+	for _, s := range names("kube-system") {
+		if got := run(t, "GPW-025", crb("use-open", "["+s+"]")+scc, rules.Options{FromCluster: true, Platform: "openshift"}); len(got) != 0 {
+			t.Errorf("%s: %+v", s, got)
+		}
+	}
+}

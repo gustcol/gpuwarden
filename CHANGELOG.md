@@ -65,6 +65,10 @@ production.
   an object with only one of `kind` and `apiVersion`, or a `--namespace` that no
   object is in makes the scan incomplete (exit 3). Files that hold no Kubernetes
   object, such as Helm values or a `Chart.yaml`, are ignored with a note.
+- A binding that names a service account by its user name,
+  `system:serviceaccount:<namespace>:<name>`, counts like one that names the
+  account when GPW-025, GPW-027 and GPW-029 look for tenants that can use an
+  OpenShift SCC. This changes live scans too.
 
 ### What has been tested
 
