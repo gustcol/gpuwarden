@@ -7,8 +7,9 @@ the [SARIF output](#sarif-output), the NetObserv converter, the
 [Meta GCM health check](#inside-meta-gcm), the
 [AI Cluster Runtime validator](#nvidia-ai-cluster-runtime-validator), the
 step for the [AI Cloud Validation Suite](#nvidia-ai-cloud-validation-suite) and
-the [DefectDojo](#defectdojo) and [OpenReports](#openreports) files are built,
-and so is a [Helm chart](#helm-chart).
+the [DefectDojo](#defectdojo), [OpenReports](#openreports) and
+[PolicyReport](#policyreport-wgpolicyk8sio) files are built, and so is a
+[Helm chart](#helm-chart).
 The validator has not run inside AI Cluster Runtime yet. The rest is not built.
 The
 [roadmap](https://www.gpuwarden.com/roadmap) shows the status of each item.
@@ -48,7 +49,7 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
 |---|---|
 | Prometheus metrics and alerts | On-call teams, on Kubernetes and OpenShift |
 | OpenTelemetry logs | Search and security tools the operator already has |
-| [OpenReports](https://github.com/openreports/reports-api) objects | Clusters that show policy results from several tools |
+| [OpenReports](https://github.com/openreports/reports-api) or [PolicyReport](#policyreport-wgpolicyk8sio) objects | Clusters that show policy results from several tools |
 | SARIF | Manifests checked in a pull request |
 
 ## Order of work
@@ -56,9 +57,10 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
 1. **NetObserv input.** `gpuwarden flows --from netobserv` converts exports
    ([details](flows-schema.md#netobserv-input)). Next is a run against a live
    FlowCollector on Kubernetes and on OpenShift.
-2. **Prometheus output.** Built, see below. Not yet run on a cluster.
-3. **Helm chart.** Built, see [below](#helm-chart). Not yet installed on a
-   cluster.
+2. **Prometheus output.** Built, with a [Grafana dashboard](#grafana-dashboard).
+   Run on a lab cluster. Not yet with the Prometheus Operator.
+3. **Helm chart.** Built, see [below](#helm-chart). Installed on OKD and on
+   plain Kubernetes in a lab, not on a production cluster.
 4. **Slurm sources and SARIF.** SARIF is built and was tried on GitHub, see
    below. The Slurm sources are not in it.
 5. **OpenTelemetry, OpenReports, Hubble and Tetragon**, when a user asks for one.
@@ -75,10 +77,11 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
 ## Prometheus output
 
 `scan`, `anomaly` and `correlate` take `--metrics <file>` and write the result
-of the run in the Prometheus text format. Nothing here has run against a live
-cluster, a Prometheus Operator, OpenShift or a node exporter. The format and the
-alert rules were checked with `promtool`, and the exporter with plain HTTP
-requests. The scanner image and the manifests have not been built or applied.
+of the run in the Prometheus text format. The scheduled scan, the exporter and
+the scanner image ran on a lab cluster through the [Helm chart](#what-was-tested),
+and a plain Prometheus scraped them. The manifests in `deploy/prometheus/` have
+not been applied, and nothing has run with a Prometheus Operator or a node
+exporter. The alert rules were only checked with `promtool`.
 
 | Metric | Labels | Meaning |
 |---|---|---|
@@ -259,6 +262,65 @@ absent(gpuwarden_last_run_timestamp_seconds{command="anomaly", instance="node-a:
 Test the rules with
 `cd deploy/prometheus/promtool && promtool test rules alerts.test.yaml`.
 
+### Grafana dashboard
+
+[`deploy/prometheus/grafana/gpuwarden.json`](../deploy/prometheus/grafana/gpuwarden.json)
+is one dashboard. Import it in Grafana, or let the chart create a ConfigMap for
+the dashboard sidecar:
+
+```bash
+helm upgrade gpuwarden charts/gpuwarden -n gpuwarden-system --reuse-values \
+  --set grafanaDashboard.enabled=true
+```
+
+The ConfigMap is labeled `grafana_dashboard: "1"`, the
+[default label of the Grafana chart's sidecar](https://github.com/grafana-community/helm-charts/blob/main/charts/grafana/values.yaml).
+Change it with `grafanaDashboard.labels`. The sidecar has to search the
+GPUWarden namespace (`sidecar.dashboards.searchNamespace`) and needs to read
+ConfigMaps there, which this chart does not grant.
+
+It shows, top to bottom: the state and age of the last run, findings by severity
+and over time, the rules and namespaces with the most findings, and what was
+skipped. Variables pick the data source, the command (`scan` by default), the
+instance, and after how many seconds a result counts as old (10800).
+
+The state is one of these:
+
+| State | Meaning |
+|---|---|
+| NO DATA | No result, or one that was there in the last day is gone |
+| INCOMPLETE OR FAILED | `gpuwarden_run_complete` is 0 |
+| STALE | The run, or its newest input record, is older than the limit |
+| Complete, but some rules are partial | The run counts as complete and `gpuwarden_rule_partial` has series |
+| Complete | None of the above |
+
+A count shows 0 only for a full, current result. Otherwise it shows UNKNOWN, or
+what was last reported with a note that it is partial or old. The graph over
+time has a gap there, and draws what was reported as a dashed line. An old or
+incomplete count can be higher or lower than the truth.
+
+Limits:
+
+- With several instances selected, one bad result marks all counts.
+- An instance that is gone for more than a day drops off the dashboard. The
+  state shows NO DATA only when no instance at all has been seen for a day.
+- Keep the `instance` label stable. The chart's `ServiceMonitor` does. If your
+  scrape config names the pod address, a replaced exporter shows as a gone
+  instance for a day.
+- The namespace table needs `--metrics-namespaces`. See
+  [what the metrics give away](#what-the-metrics-give-away) first.
+
+It was tried with Grafana 13.3.4 and Prometheus 3.17.0, loaded by
+`kiwigrid/k8s-sidecar` 2.18.1 from the chart's ConfigMap. Every panel query ran
+through Grafana's `/api/ds/query` with a complete scan, an incomplete one (the
+scanner account could not list NetworkPolicies), a failed one (a namespace that
+does not exist), a gone exporter and a command that never ran. The stale case
+and the complete case without a partial rule used a real result file with its
+time and counts edited. The `anomaly` and `correlate` input times were not tried
+with real data, and neither was an older Grafana. Several clusters with one
+instance name, told apart by `cluster` or `namespace` labels, were only tried
+with `promtool` on made-up series.
+
 ### OpenShift
 
 A cluster administrator has to
@@ -317,15 +379,13 @@ A cluster administrator has to
 - The exporter speaks plain HTTP with no authentication. The NetworkPolicy is
   the only guard, and it needs a network plugin that enforces it.
 - If the node of the exporter can't take the scan pod, scans stop until it can.
-- There is no Grafana dashboard. We had no way to check one here, so we left it
-  out.
 
 ## Helm chart
 
 [`charts/gpuwarden`](../charts/gpuwarden) installs the scheduled scan with its
 exporter, and the node agent if you ask for it. It was installed, upgraded and
-removed on OKD 4.20, where every pod ran under `restricted-v2` and nothing was
-left behind. It has not been installed on plain Kubernetes yet.
+removed on OKD 4.20, where every pod ran under `restricted-v2`, and on plain
+Kubernetes ([what was tested](#what-was-tested)).
 
 No image is published, so build and push your own first. The scan needs a
 second image with `kubectl` in it:
@@ -391,10 +451,40 @@ A scan of the rendered chart reports these, and they are expected:
 It also lists some encryption settings as not judged, since rendered files don't
 show them. The volume claim names no StorageClass. Set
 `scan.persistence.storageClassName` if the result has to be on an encrypted one.
-A live scan reports on the install namespace too, for example that it has no
-quota.
+A live scan reports on the install namespace too, as on any other. On plain
+Kubernetes it reported no ResourceQuota (GPW-011), and no default deny for
+ingress (GPW-043) and egress (GPW-044): the chart's NetworkPolicies cover its
+own pods, not the whole namespace.
 
 `tools/chart-test.sh` runs the chart checks without a cluster.
+
+### What was tested
+
+On a two node [kind](https://kind.sigs.k8s.io/) 0.33.0 cluster with Kubernetes
+1.35.8, containerd 2.3.4 and Helm 3.20.1, with images built from this repository
+and the namespace at the `restricted` Pod Security level:
+
+- Install, a scan started from the CronJob and one started by its schedule, and
+  the metrics read from the exporter.
+- The exporter and agent ports answered from the `monitoring` namespace and not
+  from another one.
+- Upgrades that changed the image tag, the schedule, scan arguments, the agent
+  and the dashboard.
+- Uninstall: the list of all objects in the cluster was the same as before the
+  install, and the volume was gone.
+- The agent, on a node labeled `nvidia.com/gpu.present=true` without a GPU. It
+  wrote pod records and counted the errors for the DCGM exporter that was not
+  there.
+- The agent with `hostPID`: refused under `restricted`, running under
+  `privileged`. It read the open files of some processes and reported 7 as
+  unreadable: processes that don't run as root can't be read without
+  `DAC_READ_SEARCH`.
+- `serviceMonitor.enabled` without the Prometheus Operator CRDs makes the
+  upgrade fail with "no matches for kind".
+
+Not tested: anything with a GPU, the `ServiceMonitor` and `PrometheusRule`
+objects with an Operator, other network plugins, other storage classes and a
+managed Kubernetes service.
 
 ## NVIDIA AI Cluster Runtime validator
 
@@ -1011,27 +1101,38 @@ A cluster that always has such a gap gets no new reports this way. The `error`
 results in the file say what is missing.
 
 Without the delete, the report of a namespace that is now clean keeps its old
-findings. With `--namespace`, leave the delete out, or it removes the reports of
-every other namespace.
+findings.
+
+With `--namespace`, the file holds the `Report` of that namespace and nothing
+else, so delete only that one. In the script, add `--namespace "$ns"` to the
+scan and replace the two `kubectl delete` lines with this one:
+
+```bash
+kubectl delete reports.openreports.io -n "$ns" -l "$label" || exit
+```
+
+Findings on cluster scoped objects and in other namespaces are not in that file.
+A result named `outside-namespace` says how many of them this scan reported. A
+full scan may find more, and only a scan without `--namespace` updates them.
 
 | Result | Meaning |
 | --- | --- |
 | `fail` | A finding. `policy` is the rule id, `resources` the object |
 | `pass` | The rule ran on everything it reads and found nothing. Not written with `--namespace`, when manifest files were skipped or when no objects were read |
-| `skip` | The rule does not apply (another platform, or no claim), did not judge everything, or says what a passing setting does not cover |
+| `skip` | The rule does not apply (another platform, or no claim), did not judge everything, or says what a passing setting does not cover. Also `system-namespaces` when some were left out, and `outside-namespace` with `--namespace` |
 | `error` | The rule could not run, or files or objects were not read |
 
 The objects are named `gpuwarden`, and `gpuwarden-2` and so on when one would
-grow past about 512 KiB. Findings on cluster scoped objects, and on namespace
-names that Kubernetes would refuse, are in the `ClusterReport`. A `Report` can
-only be applied where its namespace exists.
+grow past about 512 KiB. Without `--namespace`, findings on cluster scoped
+objects, and on namespace names that Kubernetes would refuse, are in the
+`ClusterReport`. A `Report` can only be applied where its namespace exists.
 
 Who can read reports in a tenant namespace can read what is weak there, so check
 your roles first. Who can write them can change them, so treat them as a view
 and keep the JSON report as the record.
 
 [Policy Reporter](https://github.com/kyverno/policy-reporter) reads these
-objects. We have not tried its display with GPUWarden yet. Its own quick start:
+objects. Its own quick start:
 
 ```bash
 helm repo add policy-reporter https://kyverno.github.io/policy-reporter
@@ -1040,6 +1141,90 @@ helm install policy-reporter policy-reporter/policy-reporter \
   -n policy-reporter --create-namespace --set ui.enabled=true
 kubectl port-forward service/policy-reporter-ui 8082:8080 -n policy-reporter
 ```
+
+See [what was tried in a viewer](#what-was-tried-in-a-viewer).
+
+## PolicyReport (wgpolicyk8s.io)
+
+Many viewers still read the older `wgpolicyk8s.io/v1alpha2` kinds and not
+OpenReports. `scan --policyreport <file>` writes a `PolicyReport` for each
+namespace with findings and a `ClusterPolicyReport`. The results, names, size
+limits and rules for incomplete scans are the ones described for
+[OpenReports](#openreports). The one difference in content is that these
+objects have no `source` of their own, only one in each result.
+
+Use one of the two formats in a cluster, not both. See below for why.
+
+Install the definitions once. Skip this if the cluster has them already, for
+example because Kyverno installed them:
+
+```bash
+base=https://raw.githubusercontent.com/kubernetes-sigs/wg-policy-prototypes/ed0ca5a1c7788055074c7500915b76fc4518ed33/policy-report/crd/wgpolicyk8s.io/v1alpha2
+kubectl apply --server-side -f $base/wgpolicyk8s.io_policyreports.yaml -f $base/wgpolicyk8s.io_clusterpolicyreports.yaml
+```
+
+That file also serves `v1beta1` and stores objects as `v1beta1`, with the same
+fields as `v1alpha2`. The output was checked against both. We have not tried it
+with the definitions that Kyverno or other products install.
+
+Then, after each scan:
+
+```bash
+rm -f gpuwarden-policyreports.yaml
+rc=0
+gpuwarden scan --live --policyreport gpuwarden-policyreports.yaml || rc=$?
+case $rc in 0|1|3) ;; *) exit "$rc" ;; esac
+label=app.kubernetes.io/managed-by=gpuwarden
+if [ ! -s gpuwarden-policyreports.yaml ]; then
+  echo "nothing applied: the scan wrote no file (exit $rc)" >&2
+  exit 1
+fi
+# A scan that could not check everything must not replace the old results.
+if grep -q 'result: "error"' gpuwarden-policyreports.yaml; then
+  echo "nothing applied: the scan could not check everything (exit $rc)" >&2
+  exit 1
+fi
+kubectl delete policyreports.wgpolicyk8s.io -A -l "$label" || exit
+kubectl delete clusterpolicyreports.wgpolicyk8s.io -l "$label" || exit
+kubectl apply --server-side -f gpuwarden-policyreports.yaml
+```
+
+With `--namespace`, do as described for OpenReports and delete only
+`policyreports.wgpolicyk8s.io -n "$ns"`.
+
+### Which viewers read what
+
+This comes from reading the source of each release.
+
+| Viewer | Reads | Results with source `gpuwarden` |
+| --- | --- | --- |
+| [Policy Reporter](https://github.com/kyverno/policy-reporter/tree/v3.11.2) 3.11.2 | Both groups, whichever is installed | Shown. The default source filter names Kyverno sources only |
+| [Policy Reporter](https://github.com/kyverno/policy-reporter/tree/v2.20.2) 2.20.2 | `wgpolicyk8s.io` only | Shown |
+| [Headlamp Kyverno plugin](https://github.com/headlamp-k8s/plugins/tree/kyverno-0.1.0/kyverno) 0.1.0 | `wgpolicyk8s.io/v1alpha2` only | Shown in the report lists and details |
+| [Headlamp Kyverno plugin](https://github.com/headlamp-k8s/plugins/tree/kyverno-0.2.0-alpha/kyverno) 0.2.0-alpha | `wgpolicyk8s.io/v1alpha2` only | Shown in the report and violation pages. The pages for one Kyverno policy count only source `kyverno`, and the Overview page asks for Kyverno's own definitions |
+
+The Headlamp plugin has not been run with GPUWarden.
+
+### What was tried in a viewer
+
+We used a throwaway `kind` cluster (Kubernetes 1.35.8), with the objects from
+a scan of the broken manifests in `test/fixtures/bad` applied with
+`kubectl apply --server-side`.
+
+| Viewer | Format | What was seen |
+| --- | --- | --- |
+| Policy Reporter 3.11.2 (chart 3.11.2) | OpenReports | The REST API had as many results as the file for each status, counted separately for cluster and namespace results. The web UI showed findings, severities, and `pass` and `skip` rules |
+| Policy Reporter 3.11.2 (chart 3.11.2) | PolicyReport | Same counts, this time with an unread manifest, so with an `error` result. Web UI not opened |
+| Policy Reporter 2.20.1 (chart 2.24.1) | PolicyReport | Same counts. The web UI showed `fail`, `error` and `skip` results with their severities |
+
+The API server returned every PolicyReport object with the results and summary
+that were in the file.
+
+With both formats applied at once, Policy Reporter 3.11.2 showed each result
+once, not twice. But after the PolicyReport objects were deleted it showed
+nothing at all, although the OpenReports objects were still there. So apply one
+format only. If you switch, delete the old objects first, then apply the new
+ones.
 
 ## SARIF output
 
