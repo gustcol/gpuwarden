@@ -1,0 +1,56 @@
+# Asks a pull request that changes what users run for a line in CHANGELOG.md.
+# It reads the pull request with a read-only token and runs none of its code.
+# The job name, changelog, is what a branch rule would require.
+name: changelog
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: changelog-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changelog:
+    name: changelog
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Dependency updates are not asked. A skipped job counts as passed.
+    if: github.event.pull_request.user.login != 'dependabot[bot]'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and both its parents.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check for a changelog line
+        env:
+          # Text from the pull request is only ever read from variables.
+          BODY: ${{ github.event.pull_request.body }}
+          SKIP_LABEL: ${{ contains(github.event.pull_request.labels.*.name, 'no-changelog') }}
+        run: |
+          set -euo pipefail
+          # HEAD is the merge commit, HEAD^1 is the base branch.
+          changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
+          shipped=$(grep -E '^(cmd|pkg|deploy)/|^Dockerfile$' <<<"$changed" || true)
+          if [ -z "$(sed -E '/_test\.go$|\/testdata\//d' <<<"$shipped")" ]; then
+            echo "nothing that users run has changed"; exit 0
+          fi
+          body=${BODY//$'\r'/}
+          if [ "$SKIP_LABEL" = true ] || grep -qiE '^[[:space:]]*no changelog[[:space:]]*$' <<<"$body"; then
+            echo "skipped on request"; exit 0
+          fi
+          unreleased() {
+            git show "$1:CHANGELOG.md" 2>/dev/null |
+              awk '/^## / { on = ($0 ~ /^## Unreleased[[:space:]]*$/); next } on && !/^#/ && NF' | LC_ALL=C sort
+          }
+          if [ -n "$(LC_ALL=C comm -13 <(unreleased HEAD^1) <(unreleased HEAD))" ]; then
+            echo "CHANGELOG.md has a new line under Unreleased"; exit 0
+          fi
+          echo "Add a line under Unreleased in CHANGELOG.md."
+          echo "If users will not notice this change, put a line that says only 'no changelog'"
+          echo "in the pull request text, or add the no-changelog label."
+          exit 1

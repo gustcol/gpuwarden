@@ -14,6 +14,20 @@ Nobody pushes to `main` directly, including the maintainer.
 
 Release tags (`v*`) can't be moved or deleted.
 
+## Versions and the changelog
+
+Every new version has a signed tag, a section in `CHANGELOG.md` and a GitHub
+release. A pull request that changes something users notice adds a line under
+"Unreleased", in Added, Changed, Fixed or Security.
+
+The `changelog` check asks for that line when files in `cmd/`, `pkg/`,
+`deploy/` or the `Dockerfile` change. If users will not notice the change, put
+a line that says only `no changelog` in the pull request text, or ask a
+maintainer for the `no-changelog` label.
+
+Which part of the version number changes is in
+[docs/RELEASING.md](docs/RELEASING.md#version-numbers).
+
 ## Set up signed commits
 
 GitHub must show your commits as "Verified". An SSH key is the easiest way:
@@ -34,6 +48,7 @@ have the right to contribute it. We need both.
 ## Rules for changes
 
 - Run `make check` before you push.
+- Add the changelog line described above.
 - A new rule needs three things: an entry in `pkg/rules/catalogue.yaml`, a
   manifest that breaks it in `test/fixtures/bad`, and no new finding on
   `test/fixtures/good`.
