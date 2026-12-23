@@ -30,7 +30,8 @@ Options:
   --context <name>   kubeconfig context to use. Required unless --yes is given
   --yes              create pods on the cluster your kubeconfig points at now, without --context
   --keep             do not delete the pods (or the node markers) afterwards
-  --timeout <dur>    wait per pod (default 3m; B1 waits five times longer)
+  --timeout <dur>    wait per pod (default 3m; B1 waits five times longer, and
+                     B6 longer with many exporter pods, up to 30m)
   --json <file>      also write the report as JSON (schema in docs/verify-schema.md)
   --image-base, --image-net, --image-cuda <image>   override the pinned images
   --gpu-resource <r> GPU resource to request and to find GPU nodes (default nvidia.com/gpu; for
@@ -161,7 +162,10 @@ func verifyCmd(args []string) int {
 		}
 		cluster := verify.NewCluster(resolved)
 		cluster.Kubeconfig, cluster.Context = *kubeconfig, *kctx
+		fixed := false
+		fs.Visit(func(f *flag.Flag) { fixed = fixed || f.Name == "timeout" })
 		env, err := verify.NewEnv(ctx, cluster, verify.Options{
+			FixedTimeout: fixed,
 			Node: *node, Keep: *keep, Timeout: *timeout, Images: img, Log: os.Stderr,
 			GPUResource: *gpuRes, CapMiB: *capMiB, ReaderTries: *readerTries,
 			Schedule: *schedule, Tolerations: tols.list, RuntimeClass: *runtimeClass,

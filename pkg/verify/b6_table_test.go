@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Stand-ins for nc and wget that answer as BusyBox 1.37 does, chosen by the
@@ -50,7 +51,7 @@ func TestB6Table(t *testing.T) {
 		}
 	}
 	run := func(control string, targets ...Target) (Outcome, string) {
-		cmd := exec.Command("sh", "-c", b6ClientScript(targets, control, 1))
+		cmd := exec.Command("sh", "-c", b6ClientScript(targets, control, 1, time.Minute))
 		cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 		out, err := cmd.Output()
 		if err != nil {

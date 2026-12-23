@@ -19,8 +19,15 @@ import (
 
 const (
 	b6Port = 9400
-	// b6MaxTargets limits the addresses one run tries.
-	b6MaxTargets = 64
+	// b6MaxTargets limits the addresses in one client's script.
+	b6MaxTargets = 2000
+	// b6Parallel is how many connects run at once.
+	b6Parallel = 16
+	// b6Overhead is the part of the wait that is not for the targets: the
+	// start of the client pod and the three tries of the stub.
+	b6Overhead = 105 * time.Second
+	// b6Cap is the longest the probe waits unless --timeout says otherwise.
+	b6Cap = 30 * time.Minute
 )
 
 // The labels the GPU Operator and the standalone chart put on dcgm-exporter.
@@ -110,40 +117,67 @@ const (
 // on authentication is for. A dropped connect also needs the same pod to reach
 // the stub: a client that cannot send anything says nothing about the
 // exporter.
-func b6ClientScript(targets []Target, control string, seconds int) string {
+func b6ClientScript(targets []Target, control string, seconds int, budget time.Duration) string {
+	connects, read := 2*(min(seconds, b6Connect)+1), seconds+b6Grace
+	allowed := int(budget / time.Second)
 	words := make([]string, len(targets))
 	for i, t := range targets {
 		words[i] = "'" + t.Proof + "/" + t.Address + "'"
 	}
 	return fmt.Sprintf(`dial() {
   p=${1##*:} h=${1%%:*}; h=${h#[}; h=${h%%]}
-  o=$(timeout %d nc -v -z -w %d "$h" "$p" 2>&1 </dev/null; echo "RC $?")
+  # No timeout around it: nc -w bounds the connect, and BusyBox timeout leaves
+  # a process behind for a second, which adds up over many targets.
+  o=$(nc -v -z -w %d "$h" "$p" 2>&1 </dev/null; echo "RC $?")
   case "$o" in
   *"bad address"*|*"not known"*) echo NAME ;;
   *") open"*|*"succeeded!"*) echo OPEN ;;
-  *"timed out"*|*"RC 124"|*"RC 143") echo TIMEOUT ;;
+  *"timed out"*) echo TIMEOUT ;;
   *"Connection refused"*|"RC 1") echo REFUSED ;;
   *) echo FAILED ;;
   esac
 }
 # A busy host can lose one connect, so a port is dropped only when two time out.
+# A connect that could not be made at all, as when no process can start, is
+# tried again a second later.
 connect() {
   c=$(dial "$1")
-  if [ "$c" = TIMEOUT ]; then c=$(dial "$1"); fi
+  case "$c" in
+  TIMEOUT) c=$(dial "$1") ;;
+  FAILED) sleep 1; c=$(dial "$1") ;;
+  esac
   echo "$c"
 }
-# The request side stays open until the deadline: nc would close it at once,
-# and a Go server then cancels the request and sends nothing.
+# The request side stays open until the answer starts: closed at once, a Go
+# server cancels the request and sends nothing. By the first byte it has
+# gathered the metrics. BusyBox nc only ends once this side is closed.
 fetch() {
   p=${1##*:} h=${1%%:*}; h=${h#[}; h=${h%%]}
-  { printf 'GET /metrics HTTP/1.0\r\nHost: %%s\r\nConnection: close\r\n\r\n' "$1"; sleep %d; } | timeout %d nc "$h" "$p" 2>/dev/null |
+  f=/tmp/b6.$$
+  rm -f "$f"
+  { printf 'GET /metrics HTTP/1.0\r\nHost: %%s\r\nConnection: close\r\n\r\n' "$1"
+    i=0
+    while [ "$i" -lt %d ] && [ ! -e "$f" ]; do sleep 0.2 || sleep 1; i=$((i+1)); done
+  } | { timeout %d nc "$h" "$p" 2>/dev/null; : >"$f"; } |
+    { dd bs=1 count=12 2>/dev/null; : >"$f"; cat; } |
     head -c %d | tr -d '\r' | tr ',{' '\n\n' | fold -b -w 4096 | timeout %d awk -v own=%s '%s'
 }
-own= password= dropped= why=
-for w in %s; do
+start=$(date +%%s)
+spent() { echo $(($(date +%%s) - start)); }
+set -f
+own= password= dropped= why= tried=0 out=
+set -- %s
+total=$#
+while [ "$#" -gt 0 ] && [ -z "$out" ]; do
+  [ "$tried" -eq 0 ] || [ $(($(spent) + %d)) -le %d ] || break
+  batch= n=0
+  while [ "$#" -gt 0 ] && [ "$n" -lt %d ]; do batch="$batch $1"; n=$((n+1)); shift; done
+  seen=$(for w in $batch; do ( r=$(connect "${w#*/}"); echo "$w $r" ) & done; wait)
+  for w in $batch; do
   proof=${w%%%%/*} t=${w#*/}
-  case "$(connect "$t")" in
-  OPEN)
+  case "$seen" in
+  *"$w OPEN"*)
+    if [ "$tried" -gt 0 ] && [ $(($(spent) + %d)) -gt %d ]; then out=1; break; fi
     r=$(fetch "$t")
     case "$r" in
     *"CODE 200"*)
@@ -158,14 +192,17 @@ for w in %s; do
     *"CODE none"*|"") why="$t is reachable and gave no answer in time" ;;
     *) c=${r#*CODE }; why="$t is reachable and answered status ${c%%%%[!0-9]*}, which may be TLS, a redirect or another server" ;;
     esac ;;
-  TIMEOUT)
+  *"$w TIMEOUT"*)
     if [ "$proof" = live ]; then dropped=1; else why="the connect to $t timed out, and nothing shows that the exporter serves on that port"; fi ;;
-  REFUSED) why="$t refused the connection: nothing listens there, or something rejects the caller" ;;
-  NAME) why="$t does not resolve from a tenant pod" ;;
+  *"$w REFUSED"*) why="$t refused the connection: nothing listens there, or something rejects the caller" ;;
+  *"$w NAME"*) why="$t does not resolve from a tenant pod" ;;
   *) why="the connect to $t failed" ;;
   esac
+  tried=$((tried+1))
+  done
 done
 [ -z "$own" ] || exit 0
+if [ "$tried" -lt "$total" ]; then echo "RESULT ERROR tried $tried of $total exporter ports in the time given, $((total-tried)) are left; --timeout %s covers all"; exit 0; fi
 if [ -n "$why" ]; then echo "RESULT ERROR $why"; exit 0; fi
 if [ -z "$dropped" ]; then
   if [ -n "$password" ]; then echo "RESULT NOT_FOUND the exporter asks for a password"; else echo "RESULT ERROR no target was tried"; fi
@@ -179,16 +216,30 @@ while [ "$i" -lt 3 ]; do
   i=$((i+1)); sleep 1
 done
 echo "RESULT ERROR no connection to the exporter or to the stub in %s: the client's own egress may be closed, so nothing is learned about the exporter"`,
-		min(seconds, b6Connect)+1, min(seconds, b6Connect), seconds+1, seconds, b6MaxBytes, seconds+b6Grace, TenantB, b6Read, strings.Join(words, " "), control, control, LabNS, LabNS)
+		min(seconds, b6Connect), (seconds+1)*5, seconds, b6MaxBytes, seconds+b6Grace, TenantB, b6Read, strings.Join(words, " "), connects, allowed, b6Parallel, read, allowed,
+		b6Need(len(targets)), control, control, LabNS, LabNS)
 }
 
-// b6Limit is how many targets fit in the pod timeout, leaving room for the
-// pod to start and for the three tries of the stub.
-func b6Limit(timeout time.Duration) int {
-	// The longest a target takes: two connects, then the deadline and the
-	// grace for reading.
-	n := int((timeout - 48*time.Second) / ((2*(b6Connect+1) + b6Deadline + b6Grace) * time.Second))
-	return max(1, min(n, b6MaxTargets))
+// b6Need is the wait that covers every target in the worst case: all connects
+// time out twice and every answer takes as long as it may.
+func b6Need(targets int) time.Duration {
+	connects := (targets + b6Parallel - 1) / b6Parallel * 2 * (b6Connect + 1)
+	return b6Overhead + time.Duration(connects+targets*(b6Deadline+b6Grace))*time.Second
+}
+
+// b6Wait is how long the client pod gets. Without --timeout it grows with the
+// targets, up to b6Cap. What is not used is not spent: the client ends when it
+// is done.
+func b6Wait(targets int, fixed bool, timeout time.Duration) time.Duration {
+	if fixed {
+		return timeout
+	}
+	return max(timeout, min(b6Need(targets), b6Cap))
+}
+
+// b6Budget is the part of the wait the client may spend on targets.
+func b6Budget(wait time.Duration) time.Duration {
+	return max(wait-b6Overhead, 20*time.Second)
 }
 
 type b6Pod struct {
@@ -559,7 +610,7 @@ func b6Run(broken bool) func(context.Context, *Env) ModeResult {
 					}
 					return errResult(fmt.Errorf("%s; name an exporter with --metrics-target host:port", why), ns...)
 				}
-				targets = found.Targets[:min(found.Total, b6Limit(e.Timeout))]
+				targets = found.Targets[:min(found.Total, b6MaxTargets)]
 			}
 			if err := e.RequireLab(ctx); err != nil {
 				return errResult(err, ns...)
@@ -581,8 +632,12 @@ func b6Run(broken bool) func(context.Context, *Env) ModeResult {
 			targets = []Target{{stub, proofLive}}
 		}
 		client := e.Spec("b6", "client", nsClient)
-		client.Main = Container{Image: e.Images.Net, Command: []string{"/bin/sh", "-c", b6ClientScript(targets, stub, b6Deadline)}}
-		out, err := e.Complete(ctx, client, false, 0)
+		wait := b6Wait(len(targets), e.FixedTimeout, e.Timeout)
+		if !broken {
+			e.logf("B6: %d exporter ports to try; this may take up to %s", len(targets), wait)
+		}
+		client.Main = Container{Image: e.Images.Net, Command: []string{"/bin/sh", "-c", b6ClientScript(targets, stub, b6Deadline, b6Budget(wait))}}
+		out, err := e.Complete(ctx, client, false, wait)
 		if err != nil {
 			// What the client saw before it failed still counts.
 			logs, lerr := e.C.Logs(ctx, nsClient, client.Name)
@@ -592,6 +647,9 @@ func b6Run(broken bool) func(context.Context, *Env) ModeResult {
 			out = logs
 		}
 		o, detail := parseOutcome(out)
+		if !strings.Contains(out, "RESULT ") {
+			detail = "the client did not finish: it printed no result line, as when it is killed"
+		}
 		if !broken {
 			o, detail = e.C.judge(ctx, o, detail, found, len(targets))
 		}

@@ -296,13 +296,12 @@ the same thing from the configuration as GPW-067.
   the port the exporter is set to listen on (`--address` or
   `DCGM_EXPORTER_LISTEN`, 9400 when that is not known), then every declared TCP
   port of every container, native sidecars included. Addresses are taken from
-  the namespaces in turn, at most 64 and fewer with a short `--timeout`: an
-  open port takes 6 to 9 seconds, and the default of 3 minutes is enough for 7.
-  For another exporter, or a Service or node address, pass
-  `--metrics-target host:port`.
+  the namespaces in turn, at most 2000. For another exporter, or a Service or
+  node address, pass `--metrics-target host:port`.
 
-The client first tests the TCP connect with `nc`, then sends one request with
-it and keeps its sending side open while it waits: a Go server cancels a
+The client first tests the TCP connect with `nc`, 16 addresses at a time, then
+sends one request to each open one and keeps its sending side open until the
+answer starts: a Go server cancels a
 request whose sender closed, and dcgm-exporter 4.8.4 to 4.10.0 then answer
 with nothing. No redirect is followed. A connection that opens proves the port
 is reachable, whatever comes back. A port counts as dropped only when two
@@ -338,6 +337,16 @@ PASS needs all of this. What is not known to hold counts as not holding.
 
 The detail names the pods that were tested. A PASS is about the pod network
 only: node ports and load balancers are not looked up.
+
+**How long it takes.** In the probe image at its 100m CPU limit, a blocked
+address cost about half a second and an open one that answers at once about a
+quarter. An address that answers slowly or not at all can take 9 seconds.
+Without `--timeout` the probe waits up to the time the worst case needs, at
+least 3 minutes and at most 30, and says so when it starts. It ends as soon as
+it is done, or at the first address that shows other namespaces. With
+`--timeout` it keeps to your value. When the time runs out before every address
+was tried, the result is "could not tell", with the number tried and left and
+the `--timeout` that covers all. A leak found by then stands.
 
 **What B6 cannot call blocked.** The hardened setup of the dcgm-exporter 4.10
 chart has its readiness probe on a health port, 9401, so nothing shows that

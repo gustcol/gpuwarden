@@ -50,7 +50,7 @@ func closedAddress(t *testing.T) string {
 // needClientTools skips a test that runs the client script for real.
 func needClientTools(t *testing.T) {
 	t.Helper()
-	for _, tool := range []string{"sh", "awk", "timeout", "head", "tr", "fold", "nc"} {
+	for _, tool := range []string{"sh", "awk", "timeout", "head", "tr", "fold", "nc", "dd", "cat"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip(tool + " is not installed")
 		}
@@ -114,7 +114,7 @@ func TestB6ClientScript(t *testing.T) {
 		"own, then silent stays": {[]Target{{ownOnly, proofLive}, {silent, proofLive}}, control, Found, "no pod labels of other"},
 	} {
 		start := time.Now()
-		out, err := exec.Command("sh", "-c", b6ClientScript(c.targets, c.control, 1)).Output()
+		out, err := exec.Command("sh", "-c", b6ClientScript(c.targets, c.control, 1, time.Minute)).Output()
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -288,8 +288,8 @@ func TestB6Targets(t *testing.T) {
 	if !strings.Contains(clientScripts(f), "10.0.0.1:9400") {
 		t.Error("the operator's exporter was crowded out")
 	}
-	if r.Verdict != Inconclusive || !strings.Contains(r.Reason, "were tried") {
-		t.Errorf("cut short: %+v", r)
+	if r.Verdict != Pass {
+		t.Errorf("all of them: %+v", r)
 	}
 }
 

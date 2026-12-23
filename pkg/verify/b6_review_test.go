@@ -38,7 +38,7 @@ func TestB6GoExporter(t *testing.T) {
 	control := stubServer(t, 200, stubMetrics)
 	for _, ms := range []int{0, 5, 50, 300, 2000} {
 		target := goExporter(t, time.Duration(ms)*time.Millisecond)
-		out, err := exec.Command("sh", "-c", b6ClientScript([]Target{{target, proofLive}}, control, 3)).Output()
+		out, err := exec.Command("sh", "-c", b6ClientScript([]Target{{target, proofLive}}, control, 3, time.Minute)).Output()
 		if got, detail := parseOutcome(string(out)); err != nil || got != Found {
 			t.Errorf("gather %d ms: %v %s %q", ms, err, got, detail)
 		}
@@ -132,14 +132,6 @@ func TestB6TypedTargetNeverBlocked(t *testing.T) {
 	r := runB6(t, f, func(o *Options) { o.MetricsTarget = "10.0.0.9:9400" })
 	if r.Verdict != Inconclusive || !strings.Contains(clientScripts(f), "'unknown/10.0.0.9:9400'") {
 		t.Errorf("%s %s", r.Verdict, r.Reason)
-	}
-}
-
-// The limit counts two connects and the reading of each target.
-func TestB6Limit(t *testing.T) {
-	longest := time.Duration(2*(b6Connect+1)+b6Deadline+b6Grace) * time.Second
-	if got := b6Limit(48*time.Second + 10*longest); got != 10 {
-		t.Errorf("%d targets", got)
 	}
 }
 

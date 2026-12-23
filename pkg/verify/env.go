@@ -51,6 +51,9 @@ type Options struct {
 	Node    string // pin pods to this node
 	Keep    bool   // skip cleanup
 	Timeout time.Duration
+	// FixedTimeout says the user chose Timeout. Without it B6 may wait longer
+	// when it has many targets.
+	FixedTimeout bool
 	Images  Images
 	Log     io.Writer
 	RunID   string
@@ -86,6 +89,8 @@ type Env struct {
 	OpenShift bool
 	Images    Images
 	Timeout   time.Duration
+	// FixedTimeout mirrors Options.FixedTimeout.
+	FixedTimeout bool
 	Log       io.Writer
 	Token     func() string
 
@@ -139,7 +144,7 @@ func NewEnv(ctx context.Context, c *Cluster, o Options) (*Env, error) {
 		Schedule: o.Schedule, Tolerations: o.Tolerations, RuntimeClass: o.RuntimeClass,
 		MetricsTarget: o.MetricsTarget,
 		C:             c, RunID: o.RunID, Node: o.Node, Keep: o.Keep, Images: o.Images,
-		Timeout: o.Timeout, Log: o.Log, Token: o.Token, used: map[string]bool{},
+		Timeout: o.Timeout, FixedTimeout: o.FixedTimeout, Log: o.Log, Token: o.Token, used: map[string]bool{},
 	}
 	if e.RunID == "" {
 		e.RunID = RandomHex(3)

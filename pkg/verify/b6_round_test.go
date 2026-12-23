@@ -52,7 +52,7 @@ func TestB6Answers(t *testing.T) {
 			targets = append(targets, Target{a, proofLive})
 		}
 		ctx, stop := context.WithTimeout(context.Background(), 30*time.Second)
-		cmd := exec.CommandContext(ctx, "sh", "-c", b6ClientScript(targets, control, 2))
+		cmd := exec.CommandContext(ctx, "sh", "-c", b6ClientScript(targets, control, 2, time.Minute))
 		cmd.WaitDelay = time.Second
 		start := time.Now()
 		out, err := cmd.Output()
