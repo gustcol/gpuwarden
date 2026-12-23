@@ -51,6 +51,18 @@ func main() {
 // and exits 0. No command, or an unknown one, prints the usage on stderr and
 // exits 2.
 func run(args []string) int {
+	// In an AI Cluster Runtime validator Job the exit code is the verdict. Only
+	// the aicr command may give one: "version" would pass, a typo would exit 2
+	// (skipped) and no arguments would start the image's default command.
+	if inAICRJob() {
+		if len(args) > 0 && args[0] == "aicr" {
+			return aicrSupervise(args[1:], os.Stdout)
+		}
+		if len(args) > 0 && args[0] == aicrScanCommand {
+			return aicrScan(args[1:], os.Stdout)
+		}
+		return aicrEnd(os.Stdout, aicrIncomplete, "incomplete: in an AI Cluster Runtime validator the arguments must start with aicr")
+	}
 	if len(args) < 1 {
 		usage(os.Stderr)
 		return 2
@@ -84,6 +96,10 @@ func run(args []string) int {
 		return collectUFM(args[1:])
 	case "flows":
 		return runFlows(args[1:])
+	case "aicr":
+		return aicrSupervise(args[1:], os.Stdout)
+	case aicrScanCommand:
+		return aicrScan(args[1:], os.Stdout)
 	}
 	fmt.Fprintf(os.Stderr, "error: unknown command %q\n\n", args[0])
 	usage(os.Stderr)
@@ -117,6 +133,11 @@ Usage:
   gpuwarden exporter --file <metrics file>  serve the file written by --metrics on /metrics
   gpuwarden flows --from netobserv --in <jsonl> --out <jsonl>
                                            convert NetObserv flow logs for correlate --flows (see gpuwarden flows -h)
+  gpuwarden aicr [--fail-on <sev>] [--platform-namespaces <list>] [--tenant-namespaces <list>]
+                 [--platform <name>] [--profile <name>]
+                                           the live scan as an external validator of NVIDIA AI Cluster
+                                           Runtime. Its exit codes differ: 0 passed, 1 failed, 3 incomplete
+                                           or could not run, 4 crashed, never 2 (see docs/INTEGRATIONS.md)
   gpuwarden version                         print the version (also --version)
   gpuwarden help                            print this text on stdout, exit 0 (also -h, --help)
 
@@ -396,8 +417,7 @@ func scan(args []string) (code int) {
 			strings.Join(opts.PlatformNamespaces, ", "))
 	}
 	source, sourceType, sourceLoc := "dir:"+*dir, "dir", *dir
-	discovered, platformUnknown := false, false
-	serverVersion := ""
+	platformSource, serverVersion := "", ""
 	if *live {
 		sel := collect.Selection{Kubeconfig: *kubeconfig, Context: *kctx}
 		sel.Before = announceCluster(sel, &clusterInfo, nil, os.Stderr)
@@ -413,9 +433,8 @@ func scan(args []string) (code int) {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			return 2
 		}
-		resources, opts.NotCollected = res.Resources, res.NotCollected
-		opts.PartlyRead, opts.Details = res.PartlyRead, res.Details
-		discovered, platformUnknown = res.OpenShift, res.OpenShiftUnknown
+		resources = res.Resources
+		platformSource = collectedOptions(&opts, res, *platformFlag)
 		serverVersion = res.ServerVersion
 	} else {
 		dr, err := collect.ScanDir(*dir)
@@ -441,11 +460,10 @@ func scan(args []string) (code int) {
 		}
 	}
 
-	platform, platformSource := rules.ResolvePlatform(*platformFlag, *live, discovered, resources)
-	if platformUnknown && platformSource == "no-scc-api" {
-		platform, platformSource = "", "undetermined" // every rule applies
+	if !*live {
+		opts.Platform, platformSource = rules.ResolvePlatform(*platformFlag, false, false, resources)
 	}
-	opts.Platform = platform
+	platform := opts.Platform
 	if nothingApplies(rs, platform) {
 		return 2
 	}
@@ -457,13 +475,6 @@ func scan(args []string) (code int) {
 		skippedInputs = append(skippedInputs, collect.SkippedInput{Path: "--namespace " + *namespace,
 			Reason: "no object in the files is in this namespace, so nothing in it was checked"})
 		fmt.Fprintf(os.Stderr, "warning: no object in the files is in namespace %s, so nothing in it was checked; exit 3 (incomplete) unless a cluster scoped finding fails the scan\n", *namespace)
-	}
-	if *live && platform == rules.PlatformOpenShift && !opts.NotCollected["SecurityContextConstraints"] && collect.MissingSCCs(resources) {
-		if opts.NotCollected == nil {
-			opts.NotCollected = map[string]bool{}
-		}
-		opts.NotCollected["SecurityContextConstraints"] = true
-		fmt.Fprintln(os.Stderr, collect.SCCMissingWarning)
 	}
 	// The cluster-wide reads that --namespace needs for the GPU rules are not
 	// part of what the report covers, so they are not counted as skipped.
@@ -491,9 +502,7 @@ func scan(args []string) (code int) {
 		}
 	}
 
-	skips := append(rules.Skips(rs, opts), rules.CiliumNotes(rs, resources, opts)...)
-	skips = append(skips, rules.VersionNotes(rs, resources, opts)...)
-	skips = append(skips, rules.SecondaryNetworkNotes(rs, resources, opts)...)
+	skips := allSkips(rs, resources, opts)
 	scanned := countInScope(resources, *namespace)
 	rep := textReport{
 		Version: version, Source: source, Resources: scanned, Rules: len(rs),
@@ -539,6 +548,34 @@ func scan(args []string) (code int) {
 		fmt.Fprintln(os.Stderr, "error: some rules could not run, or some files were not read, so a clean result proves nothing (use --allow-skipped to accept that)")
 	}
 	return code
+}
+
+// collectedOptions tells the rules what a live collection says: what could not
+// be read and which platform this is. It returns how the platform was decided.
+// scan --live and the aicr command both use it, so that a new field of
+// collect.Result can't be handled in one and forgotten in the other.
+func collectedOptions(o *rules.Options, res *collect.Result, platformFlag string) (platformSource string) {
+	o.FromCluster = true
+	o.NotCollected, o.PartlyRead, o.Details = res.NotCollected, res.PartlyRead, res.Details
+	o.Platform, platformSource = rules.ResolvePlatform(platformFlag, true, res.OpenShift, res.Resources)
+	if res.OpenShiftUnknown && platformSource == "no-scc-api" {
+		o.Platform, platformSource = "", "undetermined" // every rule applies
+	}
+	if o.Platform == rules.PlatformOpenShift && !o.NotCollected["SecurityContextConstraints"] && collect.MissingSCCs(res.Resources) {
+		if o.NotCollected == nil {
+			o.NotCollected = map[string]bool{}
+		}
+		o.NotCollected["SecurityContextConstraints"] = true
+		fmt.Fprintln(os.Stderr, collect.SCCMissingWarning)
+	}
+	return platformSource
+}
+
+// allSkips lists what did not run or did not judge everything.
+func allSkips(rs []rules.Rule, resources []model.Resource, o rules.Options) []rules.Skip {
+	skips := append(rules.Skips(rs, o), rules.CiliumNotes(rs, resources, o)...)
+	skips = append(skips, rules.VersionNotes(rs, resources, o)...)
+	return append(skips, rules.SecondaryNetworkNotes(rs, resources, o)...)
 }
 
 // hasNamespace reports whether any object is in ns, or is the Namespace itself.

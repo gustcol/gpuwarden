@@ -1,0 +1,5 @@
+# AI Cluster Runtime refuses a --data directory without this file. It adds no
+# component.
+apiVersion: aicr.run/v1beta1
+kind: ComponentRegistry
+components: []

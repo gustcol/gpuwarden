@@ -1,0 +1,32 @@
+# External validator catalog for NVIDIA AI Cluster Runtime (read at v1.5.0).
+# Usage is in docs/INTEGRATIONS.md.
+#
+# The image is a placeholder: no release carries `gpuwarden aicr` yet. Build it
+# (deploy/prometheus/Dockerfile.scanner), push it and pin it by digest. Do not
+# point this at an older gpuwarden image: it does not know the command and
+# exits 2, which AI Cluster Runtime records as skipped.
+apiVersion: validator.nvidia.com/v1alpha1
+kind: ValidatorCatalog
+metadata:
+  name: gpuwarden-validators
+  version: "1.0.0"
+validators:
+  - name: gpuwarden-tenant-isolation
+    phase: conformance
+    description: "Read-only check of the settings that keep tenants of a shared GPU cluster apart"
+    image: registry.example.com/gpuwarden-scanner:CHANGE-ME
+    timeout: 10m
+    # For the scan and the kubectl it starts for each kind. A large cluster may
+    # need more memory. AI Cluster Runtime wants both values or neither.
+    resources:
+      cpu: "1"
+      memory: 2Gi
+    args:
+      - aicr
+      - --fail-on=high
+      # Namespaces that hold platform components, not tenants. List the
+      # namespaces your recipe installs into.
+      # - --platform-namespaces=gpu-operator,monitoring
+      # Only these namespaces count as tenants (names or globs).
+      # - --tenant-namespaces=team-*
+    env: []

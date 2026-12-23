@@ -23,6 +23,9 @@ production.
 
 - `gpuwarden flows --from netobserv`: converts NetObserv flow logs for
   `correlate --flows`. It has not been tried on a live NetObserv.
+- `gpuwarden aicr`: the live scan as an external validator for NVIDIA AI Cluster
+  Runtime, written against the source of v1.5.0. It has never run inside AI
+  Cluster Runtime.
 - `gpuwarden scan`: 78 rules for Kubernetes, OpenShift, Slurm and InfiniBand.
   It reads a live cluster (not for InfiniBand) or saved files, changes nothing,
   and writes text, JSON or a single HTML page. A check it could not run is
