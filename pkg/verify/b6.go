@@ -131,10 +131,11 @@ const (
 // answer, counts as serving in the second one. When the second look is not a
 // leak by itself, the first one adds:
 //
-//	first look      second look          result
-//	got metrics     blocked or unclear   FOUND early <target> own|other blocked|unclear
-//	got no answer   blocked              FOUND reached <target>
-//	got no answer   not blocked          as the second look
+//	first look   second look                   result
+//	metrics      blocked, refused or unclear   FOUND early <target> own|other blocked|refused|unclear
+//	401          any                           as the second look
+//	else, open   blocked                       FOUND reached <target>
+//	else, open   not blocked                   as the second look
 //
 // Blocked here is every target timed out or asked for a password, whether or
 // not the stub answered: a tenant's own egress policy closes both.
@@ -184,7 +185,7 @@ fetch() {
     head -c %d | tr -d '\r' | tr ',{' '\n\n' | fold -b -w 4096 | timeout %d awk -v own=%s '%s'
 }
 set -f
-own= password= dropped= why= tried=0 out= total=0 seen2= early= reached= served=
+own= password= dropped= why= tried=0 out= total=0 seen2= early= reached= served= gone= refused=
 %sstart=$(date +%%s)
 spent() { echo $(($(date +%%s) - start)); }
 set -- %s
@@ -215,8 +216,8 @@ while [ "$#" -gt 0 ] && [ -z "$out" ]; do
     *) c=${r#*CODE }; why="$t is reachable and answered status ${c%%%%[!0-9]*}, which may be TLS, a redirect or another server" ;;
     esac ;;
   *"$w TIMEOUT"*)
-    if [ "$proof" = live ]; then dropped=1; else why="the connect to $t timed out, and nothing shows that the exporter serves on that port"; fi ;;
-  *"$w REFUSED"*) why="$t refused the connection: nothing listens there, or something rejects the caller" ;;
+    if [ "$proof" = live ]; then dropped=1 gone="$gone $t"; else why="the connect to $t timed out, and nothing shows that the exporter serves on that port"; fi ;;
+  *"$w REFUSED"*) refused="$refused $t" why="$t refused the connection: nothing listens there, or something rejects the caller, as some network policy controllers do" ;;
   *"$w NAME"*) why="$t does not resolve from a tenant pod" ;;
   *) why="the connect to $t failed" ;;
   esac
@@ -257,17 +258,15 @@ first=$(for w in %s; do n=$((n+1)); (
   [ "$(dial "$t")" = OPEN ] || exit 0
   r=$(fetch "$t" $n)
   case "$r" in
-  *"CODE 200"*)
-    case "$r" in
-    *"BODY OTHER"*) echo "READ $t other" ;;
-    *"BODY OWN"*) echo "READ $t own" ;;
-    esac ;;
-  *"CODE none"*|"") [ "$proof" = unknown ] || echo "REACHED $t" ;;
+  *"CODE 200"*"BODY OTHER"*) echo "READ $t other" ;;
+  *"CODE 200"*"BODY OWN"*) echo "READ $t own" ;;
+  *"CODE 401"*) ;;
+  *) [ "$proof" = unknown ] || echo "REACHED $t" ;;
   esac ) & done; wait)
 while read -r kind t labels; do
   case "$kind" in
   READ) served="$served $t"; [ -n "$early" ] && [ "$labels" != other ] || early="$t $labels" ;;
-  REACHED) served="$served $t"; reached="$t" ;;
+  REACHED) served="$served $t"; reached="$reached $t" ;;
   esac
 done <<EOF
 $first
@@ -281,8 +280,13 @@ finish() {
   if [ -n "$early" ]; then
     later=unclear
     [ -z "$blocked" ] || later=blocked
+    case " $refused " in *" ${early%%%% *} "*) later=refused ;; esac
     echo "RESULT FOUND early $early $later"
-  elif [ -n "$reached" ] && [ -n "$blocked" ] && [ -n "$dropped" ]; then echo "RESULT FOUND reached $reached"
+  elif [ -n "$blocked" ]; then
+    # Only one that the second look found blocked.
+    for t in $reached; do
+      case " $gone " in *" $t "*) echo "RESULT FOUND reached $t"; return ;; esac
+    done
   fi
 }
 trap finish EXIT
@@ -294,7 +298,7 @@ left=$((born + %d - $(date +%%s)))
 // b6Detail says what a leak was: what the second look got, or what only the
 // first one did and what to do about it.
 func b6Detail(found string) string {
-	const fix = "; the fix is an ingress NetworkPolicy on the exporter's pods, or a password on the exporter"
+	const fix = "; an ingress NetworkPolicy on the exporter's pods is the usual fix, and where there is one already, a password on the exporter"
 	words := strings.Fields(found)
 	switch {
 	case len(words) == 4 && words[0] == "early":
@@ -302,14 +306,20 @@ func b6Detail(found string) string {
 		if words[2] == "other" {
 			labels = "pod labels of other namespaces were visible"
 		}
-		later := fmt.Sprintf("was blocked %s later. The tenant's policy starts late on new pods, so a new pod can read for a moment", b6Settle)
-		if words[3] != "blocked" {
+		const late = ". A policy most likely starts late on new pods, so a new pod can read for a moment"
+		var later string
+		switch words[3] {
+		case "blocked":
+			later = fmt.Sprintf("was blocked %s later", b6Settle) + late
+		case "refused":
+			later = fmt.Sprintf("the connection was refused %s later", b6Settle) + late
+		default:
 			later = fmt.Sprintf("what it got %s later is not clear", b6Settle)
 		}
 		return fmt.Sprintf("fetched the GPU metrics exporter right after it started and %s (http://%s/metrics, %s)", later, words[1], labels) + fix
 	case len(words) == 2 && words[0] == "reached":
-		return fmt.Sprintf("reached the GPU metrics exporter on %s right after it started and got no data, and was blocked %s later. "+
-			"The tenant's policy starts late on new pods, so a pod that is answered sooner can read in that moment", words[1], b6Settle) + fix
+		return fmt.Sprintf("reached the GPU metrics exporter on %s right after it started and got no GPU metrics, and was blocked %s later. "+
+			"A policy most likely starts late on new pods, so a pod that is answered sooner can read in that moment", words[1], b6Settle) + fix
 	}
 	return "fetched the GPU metrics exporter: " + found
 }
@@ -673,6 +683,9 @@ func (c *Cluster) judge(ctx context.Context, o Outcome, detail string, found Exp
 			o, detail = Errored, why
 		} else {
 			detail += "; this is the pod network only, node ports and load balancers were not tried, and a port that a pod does not declare is not seen"
+			if tried > b6Parallel {
+				detail += fmt.Sprintf("; right after the start only %d of %d were tried", b6Parallel, tried)
+			}
 		}
 	}
 	if len(found.Tested) > 0 {
