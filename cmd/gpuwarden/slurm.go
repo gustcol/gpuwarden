@@ -26,6 +26,7 @@ type slurmScan struct {
 	failOn       string
 	allowSkipped bool
 	metrics      *metricsOut
+	exports      exports
 }
 
 // scanSlurm runs a Slurm scan. It reuses the text output, the JSON report and
@@ -33,6 +34,10 @@ type slurmScan struct {
 func scanSlurm(s slurmScan) int {
 	if (s.live && s.dir != "") || s.otherSource {
 		fmt.Fprintln(os.Stderr, "error: give exactly one of --dir, --live, --slurm or --slurm-dir")
+		return 2
+	}
+	if s.exports.openReports != "" {
+		fmt.Fprintln(os.Stderr, "error: --openreports writes Kubernetes objects and does not take a Slurm scan")
 		return 2
 	}
 	threshold := rules.SeverityRank(s.failOn)
@@ -83,14 +88,19 @@ func scanSlurm(s slurmScan) int {
 	}
 	printText(rep)
 	s.metrics.set(scanRun(rs, findings, skips, true))
-	if s.jsonPath != "" || s.htmlPath != "" {
+	refused := false
+	if s.jsonPath != "" || s.htmlPath != "" || s.exports.wanted() {
 		out := report.Build(report.Input{
 			Version: version, SourceType: sourceType, SourceLoc: sourceLoc,
 			Platform: rules.PlatformSlurm, PlatformSource: "flag", Skips: skips,
 			Started: started, Finished: time.Now(),
 			Rules: rs, Resources: len(res.Resources), Findings: findings,
 		})
-		if err := writeReports(out, s.jsonPath, s.htmlPath); err != nil {
+		err := writeReports(out, s.jsonPath, s.htmlPath)
+		if err == nil {
+			refused, err = s.exports.write(out)
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			return 2
 		}
@@ -98,6 +108,9 @@ func scanSlurm(s slurmScan) int {
 	code := exitCode(worst, threshold, rules.Incomplete(skips), s.allowSkipped)
 	if code == 3 {
 		fmt.Fprintln(os.Stderr, "error: some rules could not run or could not judge a setting, so a clean result proves nothing (use --allow-skipped to accept that)")
+	}
+	if refused && code == 0 {
+		return 3
 	}
 	return code
 }

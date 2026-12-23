@@ -2,8 +2,9 @@
 
 This is mostly a plan. The agent's own `/metrics` endpoint, its DCGM exporter
 input, the UFM collector below, the [Prometheus output](#prometheus-output), the
-NetObserv converter, the [node check](#node-check) and the
-[AI Cluster Runtime validator](#nvidia-ai-cluster-runtime-validator) are built.
+NetObserv converter, the [node check](#node-check), the
+[AI Cluster Runtime validator](#nvidia-ai-cluster-runtime-validator) and the
+[DefectDojo](#defectdojo) and [OpenReports](#openreports) files are built.
 The validator has not run inside AI Cluster Runtime yet. The rest is not built.
 The
 [roadmap](https://www.gpuwarden.com/roadmap) shows the status of each item.
@@ -520,3 +521,202 @@ codes, so the node check fits beside them without any change in GCM.
   `healthChecks.extraChecks` value only starts GCM commands. Run
   `npd-gpuwarden.json` in the node's own NPD or in a second one, with a
   different metrics port.
+
+## DefectDojo
+
+`scan --defectdojo <file>` writes DefectDojo's
+[Generic Findings Import](https://docs.defectdojo.com/supported_tools/parsers/file/generic/)
+JSON. An earlier build was tested with DefectDojo 3.6.200. It works for Kubernetes, OpenShift,
+Slurm and InfiniBand scans. The test type in DefectDojo is
+`GPUWarden Scan (Generic Findings Import)`.
+
+The file name must end in `.json`. A path that is a symlink or anything else
+than a regular file is refused. In a script, delete the old file first and stop
+on any exit code but 0, 1 (findings) and 3 (incomplete): a mistyped flag exits 2
+before GPUWarden can remove anything.
+
+Run the scripts in a folder only you can write to, not in `/tmp`. GPUWarden
+replaces only a file it wrote itself; any other file at the path is exit 2, and
+so is one path for two outputs. The exports follow your umask (`umask 077` keeps
+them private) and a file that exists keeps its mode. A scan killed while writing
+can leave a `.gpuwarden-*.tmp` file in that folder. Delete it.
+
+First upload. Keep the `test_id` from the answer:
+
+```bash
+rm -f gpuwarden.json
+rc=0
+gpuwarden scan --live --defectdojo gpuwarden.json || rc=$?
+case $rc in 0|1|3) ;; *) exit "$rc" ;; esac
+if [ ! -s gpuwarden.json ]; then
+  echo "nothing uploaded: the scan wrote no file (exit $rc)" >&2
+  exit 1
+fi
+curl -sS --fail-with-body -H "Authorization: Token $DD_TOKEN" "$DD_URL/api/v2/import-scan/" \
+  -F scan_type="Generic Findings Import" -F file=@gpuwarden.json \
+  -F product_type_name="Clusters" -F product_name="cluster-a" \
+  -F engagement_name="GPUWarden" -F auto_create_context=true
+```
+
+Every later scan goes into the same test:
+
+```bash
+rm -f gpuwarden.json
+rc=0
+gpuwarden scan --live --defectdojo gpuwarden.json || rc=$?
+case $rc in 0|1|3) ;; *) exit "$rc" ;; esac
+if [ ! -s gpuwarden.json ]; then
+  echo "nothing uploaded: the scan wrote no file (exit $rc)" >&2
+  exit 1
+fi
+curl -sS --fail-with-body -H "Authorization: Token $DD_TOKEN" "$DD_URL/api/v2/reimport-scan/" \
+  -F scan_type="Generic Findings Import" -F file=@gpuwarden.json -F test="$TEST_ID"
+```
+
+A reimport closes, by default, every finding in the test that the file no longer
+lists (`close_old_findings`). A finding marked as false positive or risk accepted
+stays that way.
+
+### When there is no file
+
+A missing finding must mean "checked and not found". So the file is not written,
+and the scan exits 3 (or 1 when there are findings), if:
+
+- a rule did not run, or ran on partial input, because something could not be
+  read, such as a refused list or a cluster that doesn't say whether it is
+  OpenShift;
+- a rule ran but did not judge everything, for example namespaces guarded by
+  Cilium policies, or a GPU node without a driver version label;
+- a manifest file was skipped, or no objects were read.
+
+Rules that don't apply (another platform, or `no-claim`) don't count.
+
+### Accepting what a rule did not judge
+
+A `not-judged` or `not-covered` note leaves the scan complete, but it stops the
+DefectDojo file too: a tenant can turn a finding into "not judged" with an odd
+value, and the next reimport would close it. Some of these notes never go away,
+GPW-320 on a managed control plane for example. The refusal names the rules and
+prints the flag that accepts them:
+
+```bash
+gpuwarden scan --live --defectdojo gpuwarden.json --accept-not-judged GPW-320,GPW-321
+```
+
+Accepting a rule means that a finding of that rule can be closed on reimport
+without being fixed. List only rules you have looked at, not whatever the last
+refusal printed. A rule that is not in the list still stops the file, an unknown
+rule id is a usage error, and the file's description names what was accepted.
+The other way out is `--defectdojo-partial` with `close_old_findings=false`,
+which closes nothing.
+
+`--allow-skipped` does not change this. A file left by an earlier scan at the
+same path is removed, so a script can't upload it again.
+
+Some clusters always have such a gap. `--defectdojo-partial` writes the file
+anyway. Upload it with `-F close_old_findings=false` every time, and close fixed
+findings by hand.
+
+### Keep reimports safe
+
+- Use one product per cluster. DefectDojo may mark equal findings of two
+  clusters in one product as duplicates.
+- Scan the same thing every time. Changing `--namespace`, `--platform`,
+  `--platform-namespaces`, `--include-system`, `--rules`, `--config` or
+  `--profile` can remove findings from the file, and DefectDojo closes them.
+  Give a narrower scan its own test.
+- A newer GPUWarden that retires or narrows a rule closes its old findings too.
+- Don't add findings by hand to the test. A reimport closes them.
+
+### What to expect
+
+| DefectDojo field | Value |
+| --- | --- |
+| `title` | Rule id, kind, namespace and name. For a finding about the whole cluster, such as GPW-056, "on the cluster". DefectDojo changes the capitals |
+| `description` | Rule id, object and fingerprint, with the exact names. No object for the whole cluster |
+| `impact` | The finding's message, and for the whole cluster the object it was seen on |
+| `severity` | `Critical`, `High`, `Medium` or `Low`, as the rule says |
+| `mitigation` | The rule's remediation |
+| `severity_justification` | Rule title and controls, the evidence level when the rule states one, and whether the finding is unconfirmed |
+| `unique_id_from_tool` | The finding fingerprint |
+| `vuln_id_from_tool` | Rule id |
+| `date` | Day of the scan |
+| `nb_occurences` | How many equal findings the scan had |
+
+DefectDojo matches findings on title and description, which change only when
+the fingerprint does. When it does, the old finding is closed and a new one
+opens, and triage on the old one does not carry over. Another tenant, node or
+pod showing up does not change it, unless the message lists who holds a role
+or SCC and there is a new holder (see [EMBEDDING.md](EMBEDDING.md)). A reimport does not rewrite the text or severity of a finding it already
+has. DefectDojo accepts files up to 100 MB by default, and the scan stops with
+an error above that.
+
+## OpenReports
+
+`scan --openreports <file>` writes [OpenReports](https://github.com/openreports/reports-api)
+objects (`openreports.io/v1alpha1`, release v0.2.1) as YAML: a `Report` for
+each namespace with findings and a `ClusterReport`. The scanner only writes the
+file. You apply it, with your own rights. Kubernetes and OpenShift scans only.
+
+Install the two definitions once:
+
+```bash
+base=https://raw.githubusercontent.com/openreports/reports-api/v0.2.1/config/crd
+kubectl apply -f $base/openreports.io_reports.yaml -f $base/openreports.io_clusterreports.yaml
+```
+
+Then, after each scan, replace the old objects with the new ones:
+
+```bash
+rm -f gpuwarden-reports.yaml
+rc=0
+gpuwarden scan --live --openreports gpuwarden-reports.yaml || rc=$?
+case $rc in 0|1|3) ;; *) exit "$rc" ;; esac
+label=app.kubernetes.io/managed-by=gpuwarden
+if [ ! -s gpuwarden-reports.yaml ]; then
+  echo "nothing applied: the scan wrote no file (exit $rc)" >&2
+  exit 1
+fi
+# A scan that could not check everything must not replace the old results.
+if grep -q 'result: "error"' gpuwarden-reports.yaml; then
+  echo "nothing applied: the scan could not check everything (exit $rc)" >&2
+  exit 1
+fi
+kubectl delete reports.openreports.io -A -l "$label" || exit
+kubectl delete clusterreports.openreports.io -l "$label" || exit
+kubectl apply --server-side -f gpuwarden-reports.yaml
+```
+
+A cluster that always has such a gap gets no new reports this way. The `error`
+results in the file say what is missing.
+
+Without the delete, the report of a namespace that is now clean keeps its old
+findings. With `--namespace`, leave the delete out, or it removes the reports of
+every other namespace.
+
+| Result | Meaning |
+| --- | --- |
+| `fail` | A finding. `policy` is the rule id, `resources` the object |
+| `pass` | The rule ran on everything it reads and found nothing. Not written with `--namespace`, when manifest files were skipped or when no objects were read |
+| `skip` | The rule does not apply (another platform, or no claim), did not judge everything, or says what a passing setting does not cover |
+| `error` | The rule could not run, or files or objects were not read |
+
+The objects are named `gpuwarden`, and `gpuwarden-2` and so on when one would
+grow past about 512 KiB. Findings on cluster scoped objects, and on namespace
+names that Kubernetes would refuse, are in the `ClusterReport`. A `Report` can
+only be applied where its namespace exists.
+
+Who can read reports in a tenant namespace can read what is weak there, so check
+your roles first. Who can write them can change them, so treat them as a view
+and keep the JSON report as the record.
+
+[Policy Reporter](https://github.com/kyverno/policy-reporter) reads these
+objects. We have not tried its display with GPUWarden yet. Its own quick start:
+
+```bash
+helm repo add policy-reporter https://kyverno.github.io/policy-reporter
+helm repo update
+helm install policy-reporter policy-reporter/policy-reporter \
+  -n policy-reporter --create-namespace --set ui.enabled=true
+kubectl port-forward service/policy-reporter-ui 8082:8080 -n policy-reporter
+```

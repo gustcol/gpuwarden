@@ -1,0 +1,246 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io/fs"
+	"math/rand/v2"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/gustcol/gpuwarden/pkg/report"
+	"github.com/gustcol/gpuwarden/pkg/rules"
+)
+
+// exports are the scan flags that write results for other products. They only
+// write files.
+type exports struct {
+	dojo        string
+	dojoPartial bool
+	accept      nameList // --accept-not-judged
+	openReports string
+	namespace   string // --namespace of the scan
+}
+
+const exportUsage = `  --defectdojo <file>   (name ending in .json) also write DefectDojo Generic Findings Import JSON. Not written
+                     when the scan is incomplete (exit 3), because a reimport would
+                     close findings nobody checked
+  --defectdojo-partial  write it anyway. Upload that file with close_old_findings=false
+  --accept-not-judged <ids>  write the DefectDojo file although these rules did not judge
+                     or cover everything; a reimport may close findings of theirs
+  --openreports <file>  also write OpenReports objects as YAML (you apply them)
+                     Both replace only a file GPUWarden wrote; another file there is exit 2`
+
+func (e *exports) register(fs *flag.FlagSet) {
+	fs.StringVar(&e.dojo, "defectdojo", "", "write DefectDojo Generic Findings Import JSON to this file")
+	fs.BoolVar(&e.dojoPartial, "defectdojo-partial", false, "write the DefectDojo file of an incomplete scan too")
+	fs.Var(&e.accept, "accept-not-judged", "rule ids whose not-judged parts do not stop the DefectDojo file; comma list, repeatable")
+	fs.StringVar(&e.openReports, "openreports", "", "write OpenReports YAML to this file")
+}
+
+func (e exports) wanted() bool { return e.dojo != "" || e.openReports != "" }
+
+// checkAccept refuses a rule id that no catalogue has, so that a typing
+// mistake is not read as an acceptance.
+func (e exports) checkAccept(rulesPath string) error {
+	if len(e.accept) == 0 {
+		return nil
+	}
+	if e.dojo == "" {
+		return errors.New("--accept-not-judged needs --defectdojo")
+	}
+	catalogues := []func() ([]rules.Rule, error){rules.Default, rules.DefaultSlurm, rules.DefaultFabric, rules.DefaultUFM}
+	if rulesPath != "" {
+		catalogues = append(catalogues, func() ([]rules.Rule, error) { return loadRules(rulesPath) })
+	}
+	known := map[string]bool{}
+	for _, load := range catalogues {
+		rs, err := load()
+		if err != nil {
+			return err
+		}
+		for _, r := range rs {
+			known[r.ID] = true
+		}
+	}
+	for _, id := range e.accept {
+		if !known[id] {
+			return fmt.Errorf("--accept-not-judged: unknown rule %q", id)
+		}
+	}
+	return nil
+}
+
+// prepare runs before the scan. It refuses paths that cannot be replaced and
+// removes the DefectDojo file of an earlier scan. DefectDojo reads the format
+// from the file name, hence the .json.
+func (e exports) prepare(rulesPath string, otherOutputs ...string) error {
+	if err := e.checkAccept(rulesPath); err != nil {
+		return err
+	}
+	if err := distinct(e.dojo, append(otherOutputs, e.openReports)...); err != nil {
+		return err
+	}
+	if err := distinct(e.openReports, otherOutputs...); err != nil {
+		return err
+	}
+	if e.dojo != "" {
+		if !strings.HasSuffix(strings.ToLower(e.dojo), ".json") {
+			return fmt.Errorf("--defectdojo %s: the file name must end in .json", e.dojo)
+		}
+		if err := replaceable("--defectdojo", e.dojo, report.IsDefectDojoExport); err != nil {
+			return err
+		}
+		if err := e.removeStale(); err != nil {
+			return err
+		}
+	}
+	if e.openReports != "" {
+		return replaceable("--openreports", e.openReports, report.IsOpenReportsExport)
+	}
+	return nil
+}
+
+// maxOwnExport is more than any export; a larger file is not one of ours.
+const maxOwnExport = 256 << 20
+
+// replaceable refuses a path an export must not be written to: a symlink, a
+// directory or a device, behind which an old file would survive and look
+// current, and a file GPUWarden did not write. An empty file is free to use.
+func replaceable(flagName, path string, ours func([]byte) bool) error {
+	info, err := os.Lstat(path)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil:
+		return fmt.Errorf("%s: %w", flagName, err)
+	case !info.Mode().IsRegular():
+		return fmt.Errorf("%s %s exists and is not a regular file", flagName, path)
+	case info.Size() == 0:
+		return nil
+	}
+	if info.Size() <= maxOwnExport {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return fmt.Errorf("%s: %w", flagName, err)
+		}
+		if ours(data) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s %s holds a file GPUWarden did not write: use another name, or remove it yourself", flagName, path)
+}
+
+// distinct refuses one file for two outputs, however the path is spelled.
+func distinct(path string, others ...string) error {
+	if path == "" {
+		return nil
+	}
+	resolved := func(p string) string {
+		if abs, err := filepath.Abs(p); err == nil {
+			p = abs
+		}
+		if dir, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+			p = filepath.Join(dir, filepath.Base(p))
+		}
+		return p
+	}
+	info, statErr := os.Stat(path)
+	for _, other := range others {
+		if other == "" {
+			continue
+		}
+		same := resolved(path) == resolved(other)
+		if o, err := os.Stat(other); err == nil && statErr == nil {
+			same = same || os.SameFile(info, o)
+		}
+		if same {
+			return fmt.Errorf("%s is given for two outputs", path)
+		}
+	}
+	return nil
+}
+
+// writeExport replaces path with a rename, so no reader sees half a file. A new
+// file follows the umask and an existing one keeps its mode: an export lists
+// weak spots, so who may read it is the user's decision.
+func writeExport(path string, data []byte) (err error) {
+	mode, existing := fs.FileMode(0o666), false
+	switch st, err := os.Lstat(path); {
+	case err == nil && !st.Mode().IsRegular():
+		return fmt.Errorf("%s exists and is not a regular file", path)
+	case err == nil:
+		mode, existing = st.Mode().Perm(), true
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	tmp := filepath.Join(filepath.Dir(path), fmt.Sprintf(".gpuwarden-%016x.tmp", rand.Uint64()))
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			_ = f.Close()
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err = f.Write(data); err != nil {
+		return err
+	}
+	if existing { // the umask must not take away what the file had
+		if err = f.Chmod(mode); err != nil {
+			return err
+		}
+	}
+	if err = f.Sync(); err != nil {
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// removeStale deletes the DefectDojo file of an earlier scan, so a scan that
+// fails or is refused leaves nothing old to upload again. A file GPUWarden did
+// not write is left alone.
+func (e exports) removeStale() error {
+	data, err := os.ReadFile(e.dojo)
+	if err != nil || !report.IsDefectDojoExport(data) {
+		return nil
+	}
+	return os.Remove(e.dojo)
+}
+
+// write writes the requested files. refused is true when the DefectDojo file
+// was asked for and not written because the scan is incomplete.
+func (e exports) write(rep report.Report) (refused bool, err error) {
+	if e.openReports != "" {
+		data, err := report.OpenReports(rep, report.OpenReportsOptions{Namespace: e.namespace})
+		if err == nil {
+			err = writeExport(e.openReports, data)
+		}
+		if err != nil {
+			return false, err
+		}
+	}
+	if e.dojo == "" {
+		return false, nil
+	}
+	data, err := report.DefectDojo(rep, report.DefectDojoOptions{AllowUnchecked: e.dojoPartial, Accept: e.accept})
+	var unchecked *report.UncheckedError
+	if errors.As(err, &unchecked) {
+		fmt.Fprintf(os.Stderr, "error: %s not written: %v (--defectdojo-partial writes it anyway)\n", e.dojo, err)
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return false, writeExport(e.dojo, data)
+}

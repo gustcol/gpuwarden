@@ -164,6 +164,7 @@ Scan options:
   --rules <file>     use this catalogue instead of the built-in one
   --json <file>      also write the report as JSON (schema in docs/report-schema.md)
   --html <file>      also write the report as one self-contained HTML page
+`+exportUsage+`
   --platform <name>  kubernetes, openshift or auto (default auto). Rules that name the
                      other platform are skipped (informational). auto on --live means
                      openshift when the cluster serves security.openshift.io, otherwise
@@ -199,6 +200,8 @@ Exit codes:
      no Kubernetes objects at all, or none in the --namespace you named, or a Slurm
      rule could not judge a setting it needs. Use --allow-skipped to accept
      skipped rules and skipped files. An empty input or namespace is always exit 3.
+     With --defectdojo, also 3 when that file is not written because the scan did not
+     judge everything, with --allow-skipped too.
      If every manifest file fails the scan stops with 2.`))
 }
 
@@ -295,8 +298,15 @@ func scan(args []string) (code int) {
 	configPath := fs.String("config", "", "scan config file (YAML, see docs/gpuwarden.example.yaml); flags override it")
 	profile := fs.String("profile", "", "preset of platform namespaces: "+profileNames())
 	metrics := metricsFlags(fs, "scan")
+	var exp exports
+	exp.register(fs)
 	_ = fs.Parse(args)
 	defer func() { code = metrics.finish(code) }()
+	exp.namespace = *namespace
+	if err := exp.prepare(*rulesPath, *jsonPath, *htmlPath); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
 
 	failOnSet := false
 	fs.Visit(func(f *flag.Flag) {
@@ -362,12 +372,12 @@ func scan(args []string) (code int) {
 	if *fabricDir != "" {
 		return scanFabric(fabricScan{dir: *fabricDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *ufmDir != "",
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
-			metrics: metrics})
+			metrics: metrics, exports: exp})
 	}
 	if *ufmDir != "" {
 		return scanUFM(ufmScan{dir: *ufmDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "",
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
-			metrics: metrics})
+			metrics: metrics, exports: exp})
 	}
 	if *slurmLive || *slurmDir != "" {
 		if len(systemNS) > 0 {
@@ -376,7 +386,7 @@ func scan(args []string) (code int) {
 		}
 		return scanSlurm(slurmScan{live: *slurmLive, dir: *slurmDir, otherSource: *dir != "" || *live,
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
-			metrics: metrics})
+			metrics: metrics, exports: exp})
 	}
 	for _, p := range systemNS {
 		if _, err := path.Match(p, ""); err != nil {
@@ -525,7 +535,8 @@ func scan(args []string) (code int) {
 	rep.OrdinaryHandlers = eff.OrdinaryHandlers
 	printText(rep)
 	metrics.set(scanRun(rs, findings, skips, len(skippedInputs) == 0 && !emptyNamespace))
-	if *jsonPath != "" || *htmlPath != "" {
+	refused := false
+	if *jsonPath != "" || *htmlPath != "" || exp.wanted() {
 		out := report.Build(report.Input{
 			Version: version, SourceType: sourceType, SourceLoc: sourceLoc,
 			Platform: platform, PlatformSource: platformSource, Skips: skips,
@@ -542,7 +553,11 @@ func scan(args []string) (code int) {
 			Cluster:   report.BuildCluster(resources, serverVersion),
 			Inventory: report.BuildInventory(resources, opts),
 		})
-		if err := writeReports(out, *jsonPath, *htmlPath); err != nil {
+		err := writeReports(out, *jsonPath, *htmlPath)
+		if err == nil {
+			refused, err = exp.write(out)
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			return 2
 		}
@@ -554,6 +569,9 @@ func scan(args []string) (code int) {
 	}
 	if code == 3 {
 		fmt.Fprintln(os.Stderr, "error: some rules could not run, or some files were not read, so a clean result proves nothing (use --allow-skipped to accept that)")
+	}
+	if refused && code == 0 {
+		return 3
 	}
 	return code
 }
