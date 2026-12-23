@@ -3,7 +3,8 @@
 This is mostly a plan. The agent's own `/metrics` endpoint, its DCGM exporter
 input, the UFM collector below, the [Prometheus output](#prometheus-output),
 the [SARIF output](#sarif-output), the NetObserv converter, the
-[node check](#node-check), the
+[node check](#node-check), its
+[Meta GCM health check](#inside-meta-gcm), the
 [AI Cluster Runtime validator](#nvidia-ai-cluster-runtime-validator), the
 step for the [AI Cloud Validation Suite](#nvidia-ai-cloud-validation-suite) and
 the [DefectDojo](#defectdojo) and [OpenReports](#openreports) files are built,
@@ -647,7 +648,8 @@ the binary at `/usr/local/bin/gpuwarden`.
 
 They follow the documented contract of each tool. The scripts and the NHC
 function are tested with stand-in binaries. None of them has run inside Slurm,
-NHC, Node Problem Detector or GCM yet.
+NHC or Node Problem Detector yet. The [GCM health check](#inside-meta-gcm) has
+run inside GCM, in a container with made-up node data.
 
 | Slot | What the tool does with a failure | Example |
 |---|---|---|
@@ -697,17 +699,73 @@ TDX, add `--expect-confidential`, for example
 [what these checks can and can't show](GUIDE.md#confidential-computing-checks)
 first, and don't let a tool drain nodes on them before the output is quiet.
 
-### Next to Meta GCM
+### Inside Meta GCM
 
-[GCM](https://github.com/facebookresearch/gcm) health checks use the same exit
-codes, so the node check fits beside them without any change in GCM.
+[`deploy/gcm/gpuwarden_check.py`](../deploy/gcm/gpuwarden_check.py) runs the
+node check as a [GCM](https://github.com/facebookresearch/gcm) health check. It
+uses GCM's check runtime, so the arguments, config file, logs, sinks, telemetry
+record and exit codes are those of GCM's own checks. Meta has not reviewed or
+endorsed it.
 
-- On Slurm, add `slurm-epilog.sh` or the NHC line next to the GCM checks you
-  already call.
-- On Kubernetes, GCM's chart runs its own Node Problem Detector, and its
-  `healthChecks.extraChecks` value only starts GCM commands. Run
-  `npd-gpuwarden.json` in the node's own NPD or in a second one, with a
-  different metrics port.
+GCM keeps its checks in a fixed list and loads none from outside. So the file
+imports your installed GCM, adds one command to the `health_checks` group and
+runs that group. Nothing in GCM changes, and GCM's own commands still work
+through it. The `health_checks` program itself doesn't get the new command.
+
+Copy the file to the node, owned by root, and run it as root with the Python
+that GCM is installed in:
+
+```bash
+python3 gpuwarden_check.py check-gpuwarden CLUSTER nagios
+python3 gpuwarden_check.py check-gpuwarden CLUSTER app --sink file -o file_path=/var/log/gpuwarden.jsonl
+```
+
+It runs `/usr/local/bin/gpuwarden`, or the program you name with `--gpuwarden`.
+It passes on `--root`, `--slurm-conf-dir`, `--min-uid`, `--allow-uid`, `--skip`,
+`--conf-compute-file` and `--expect-confidential` from
+[node-check](GUIDE.md#node-check). In an `epilog` it passes `SLURM_JOB_ID` as
+`--ending-job`. In GCM's config file the table is
+`[health_checks.check-gpuwarden]`.
+
+| Result | Exit code | When |
+|---|---|---|
+| OK | 0 | node-check says OK and at least one check ran |
+| WARNING | 1 | node-check says WARNING |
+| CRITICAL | 2 | node-check says CRITICAL |
+| UNKNOWN | 3 | node-check says UNKNOWN, or there is no report to trust: no binary, a timeout, a crash, output that is cut or unreadable, an exit code that doesn't match the report, no check that ran, a usage error, GCM missing |
+
+As with GCM's other checks, `nagios` prints the state and the name only. `app`
+and `--verbose-out` add the message.
+
+Know this before you wire it up:
+
+- In a Slurm Prolog or Epilog any non-zero exit drains the node, and GCM has no
+  switch to report without failing. Add `|| true`, or use the
+  [hook scripts](#slurm) above, until the output is quiet on your nodes.
+- There is no GCM kill switch for it. Those are generated inside GCM.
+- GCM's `--detach` is ignored here, also from the config file. In GCM it
+  returns 0 before the check has run.
+- If the sink can't be built, the check keeps its result and says on stderr
+  that telemetry failed.
+- GCM's Helm chart starts only the `health_checks` program, so it can't start
+  this file. On Kubernetes, run `npd-gpuwarden.json` in the node's own Node
+  Problem Detector or in a second one, with a different metrics port.
+
+What was run: GCM at commit `c8c4588`, installed from its source with its locked
+`requirements.txt` (a plain `pip install` of the source takes a newer
+OpenTelemetry that GCM does not import), on Python 3.12 in a container without a
+network. The real `gpuwarden` binary judged made-up `/proc` and `/dev` trees and
+gave OK, WARNING, CRITICAL and UNKNOWN through GCM's `file` sink. It has not run
+on a GPU node, in a real Slurm Prolog or Epilog, under Nagios or with another
+sink. `tools/gcm-test.sh` repeats the tests.
+
+### Reading GCM's data
+
+GPUWarden does not read GCM's records. The per-GPU records that GCM's monitor
+writes with its `file` sink carry no sample time, so they can't be joined with
+anything, and their job fields come from the environment of a process on the
+GPU, which the tenant controls; its Slurm job records add nothing to the `sacct`
+and `scontrol` output that `correlate` already reads.
 
 ## DefectDojo
 

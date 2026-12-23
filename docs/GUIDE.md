@@ -2180,7 +2180,8 @@ and `--timeout` (default 2s).
 - Tested on made up `/proc`, `/sys` and `/dev` trees, and run once on a Linux
   host without Slurm or a GPU, and as a normal user on one with an NVIDIA GPU.
   The leftover checks had nothing to do there. It has not run on a live Slurm
-  cluster or inside NHC, NPD or GCM.
+  cluster or inside NHC or NPD. Inside GCM it has run only in a
+  [container with made-up data](INTEGRATIONS.md#inside-meta-gcm).
 - The `cc-` checks were tested on made up trees and run on two Linux servers
   without SEV-SNP or TDX in use. They have not run on a host with SEV-SNP or TDX,
   in a confidential guest or with a GPU in CC mode.
