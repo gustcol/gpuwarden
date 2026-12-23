@@ -61,7 +61,8 @@ crosswalk:
   url: https://csrc.nist.gov/csrc/media/Projects/olir/documents/submissions/sp800-53r5-to-iso-27001-mapping-2022-OLIR-2023-10-12-UPDATED.xlsx
   note: >-
     The ISO/IEC 27001:2022 identifiers are NIST's (OLIR reference 155, posted
-    2023-11-13, for SP 800-53 Rev 5.1.1). We have not read the ISO standard.
+    2023-11-13, for SP 800-53 Rev 5.1.1; the controls here were read in Rev
+    5.2.0). We have not read the ISO standard.
     Related controls are not equivalent controls.
   ids:
     AC-3: [A.5.15, A.5.33, A.8.3, A.8.4, A.8.18, A.8.20, A.8.26]
@@ -299,11 +300,11 @@ controls:
 
   - source: nis2
     id: 6.8.1
-    title: Segmentation, including from the systems of third parties
+    title: Network segmentation into zones
     entries:
       - ids: [B4]
-        why: It tries to cross from one tenant to another, and a tenant is a third party to the others.
-        not: It uses its own pods in lab namespaces on the pod network, not your workloads or their policies. Whether your zones follow your risk assessment is not looked at.
+        why: The zones follow from your risk assessment. Where it makes each tenant network a zone, this tries to cross from one to another.
+        not: It uses its own pods in lab namespaces on the pod network, not your workloads or their policies. It does not know your zones or your risk assessment.
       - ids: [GPW-010, GPW-043, GPW-044]
         why: NetworkPolicy is what keeps the pod network of one tenant apart from the others and from the rest.
         not: It reads policy objects, does not test that the network plugin enforces them, and does not evaluate Cilium policies.
@@ -319,7 +320,7 @@ controls:
     title: Access and traffic between and within zones limited to what is needed
     entries:
       - ids: [B4]
-        why: It tries a connection between tenants that no operation needs.
+        why: Where your assessment makes tenant networks zones, this tries a connection between two of them.
         not: It uses its own pods in lab namespaces on the pod network, not your workloads or their policies.
       - ids: [GPW-010, GPW-043, GPW-044]
         why: A missing policy or default-deny leaves traffic open whether it is needed or not.
@@ -438,9 +439,6 @@ controls:
       - ids: [B4]
         why: It tries to reach a server of one tenant from a pod of another.
         not: It uses its own pods in lab namespaces on the pod network, not your workloads or their policies.
-      - ids: [B6]
-        why: It tries, from a tenant pod, to fetch GPU metrics that name other tenants' pods.
-        not: It uses one lab tenant and the exporters it finds or you name.
       - ids: [GPW-010, GPW-043, GPW-044]
         why: NetworkPolicy is what keeps the pod network of one tenant apart from the others and from the rest.
         not: It reads policy objects, does not test that the network plugin enforces them, and does not evaluate Cilium policies. Encryption of the traffic is not looked at.
@@ -456,9 +454,6 @@ controls:
       - ids: [GPW-060]
         why: A trusted or unchecked SR-IOV virtual function can send traffic that crosses the separation of the network.
         not: It reads the network definition, not the state of the card or the switch.
-      - ids: [GPW-067]
-        why: Open GPU metrics let a tenant pod reach data about other tenants.
-        not: It reads the configuration and does not fetch the metrics.
       - ids: [GPW-201]
         why: InfiniBand partitions are what keeps tenants apart on the fabric.
         not: It reads saved files and sends no traffic.
@@ -482,7 +477,7 @@ controls:
 
   - source: bsi-c5
     id: OPS-35
-    title: Container management, on limiting what a running container can do
+    title: Container management, only the limits on a running container (most of the criterion is the container life cycle)
     entries:
       - ids: [GPW-001, GPW-002]
         why: The host IPC and PID namespaces put containers of different owners in one domain.
@@ -510,11 +505,8 @@ controls:
 
   - source: bsi-c5
     id: IAM-06
-    title: Privileged access rights, on who holds them
+    title: Privileged access rights of the provider's own people and accounts
     entries:
-      - ids: [GPW-021, GPW-042]
-        why: These report administration power held by every user or by a tenant service account, more than the task needs.
-        not: It does not look at personal assignment, time limits, logging, multi-factor authentication or inventories.
-      - ids: [GPW-051]
-        why: DRA adminAccess is a privileged right over devices.
-        not: It does not show who has used it.
+      - ids: [GPW-021]
+        why: An admin role bound to a group that every user is in also gives the provider's own people and technical users more than their tasks need.
+        not: The criterion is about the provider's own people and accounts, not those of tenants. It does not look at personal assignment, time limits, logging, multi-factor authentication or inventories.

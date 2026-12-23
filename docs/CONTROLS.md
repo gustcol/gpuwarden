@@ -136,10 +136,11 @@ computing, data centre, content delivery network, managed service and managed
 security service providers, online marketplaces, search engines, social
 networking platforms and trust service providers (Article 1). A GPU cloud may be
 one of them. Whether you are is a legal question, and nothing here is legal
-advice. Other sectors under NIS2 follow national law, not this Annex.
+advice.
 
 A scan can show an auditor, with a date, what the cluster and fabric settings
-were on network separation between tenants (6.8.1, 6.8.2(e), 6.7.2), on some
+were on network separation between tenants (6.8.1, 6.8.2(e), 6.7.2), which
+bears on 6.8 where your risk assessment makes tenant networks zones, on some
 secure configurations (6.3) and on some broad access rights (11.2, 11.3). The
 probes add whether one lab tenant could reach another.
 
@@ -158,9 +159,11 @@ hardening settings and privileged rights (OPS-35, OPS-26, IAM-06).
 
 A C5 report is an auditor's judgment on design and operation over a period. One
 scan cannot stand for a period. It sees no risk assessment, policy, log or
-incident handling. The additional COS-06 criterion on encryption is not looked
-at. Only C5 identifiers are used. Titles and descriptions are our own, and the
-BSI has not reviewed them.
+incident handling. Most of OPS-35 is the life cycle of containers, which a scan
+does not see. IAM-06 is about the provider's own people and accounts, not
+tenants. The additional COS-06 criterion on encryption is not looked at. Only
+C5 identifiers are used. Titles and descriptions are our own, and the BSI has
+not reviewed them.
 
 C5:2026 is (c) Federal Office for Information Security (BSI) 2026, licensed
 [CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/).
@@ -185,12 +188,12 @@ crosswalk was made for SP 800-53 Rev 5.1.1, and the map here was read in 5.2.0.
 
 | Framework | Why |
 |---|---|
-| SOC 2 | The criteria need an account to download, so we have not read them |
-| PCI DSS | Not mapped. The text sits behind a license agreement and we have not read it |
-| CSA CCM | Its terms do not allow redistribution |
-| DORA | It binds the financial entity, not the operator of the infrastructure as such |
-| EU AI Act | Its duties are on providers and users of AI systems and models, not on the infrastructure operator |
-| ISO/IEC 27017 | Not read |
+| SOC 2 | Not mapped. The download page for the criteria asks for an account, and we have not read them |
+| PCI DSS | Not mapped. We have not read it |
+| CSA CCM | Not mapped. We have not cleared its terms of use for this |
+| DORA | Not mapped yet |
+| EU AI Act | Not mapped |
+| ISO/IEC 27017 | Not read and not mapped |
 
 A mapping belongs here only after someone has read the official text.
 
@@ -220,11 +223,11 @@ control and what it leaves open. The data is
 | NIS2 Annex 11.2 | GPW-021, 042, 054, 055, 112 |
 | NIS2 Annex 11.3 | GPW-021, 042, 051 |
 | BSI C5:2026 OPS-31 | B1, B2, B3, GPW-001, 006, 007, 035, 036, 048, 065, 103, 107, 110 |
-| BSI C5:2026 COS-06 | B4, B6, GPW-003, 010, 014, 043, 044, 058, 059, 060, 061, 067, 201, 202 |
+| BSI C5:2026 COS-06 | B4, GPW-003, 010, 014, 043, 044, 058, 059, 060, 061, 201, 202 |
 | BSI C5:2026 COS-05 | GPW-003, 010, 044, 202 |
 | BSI C5:2026 OPS-35 | GPW-001, 002, 004, 005, 015, 016, 018 |
 | BSI C5:2026 OPS-26 | GPW-022, 023, 024, 028, 030, 031, 032, 039, 101, 102, 109, 111 |
-| BSI C5:2026 IAM-06 | GPW-021, 042, 051 |
+| BSI C5:2026 IAM-06 | GPW-021 |
 
 ## Kubernetes AI Conformance
 

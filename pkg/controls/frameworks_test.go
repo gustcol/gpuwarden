@@ -98,7 +98,7 @@ func TestFrameworkNotes(t *testing.T) {
 	for framework, want := range map[string][]string{
 		"nis2":     {"cloud computing service providers", "data centre service providers", "not legal advice"},
 		"c5":       {"Federal Office for Information Security", "CC BY-ND 4.0", "https://creativecommons.org/licenses/by-nd/4.0/", "our own"},
-		"iso27001": {"800-53-Rev5-to-ISO 27001-2022", "version 1.0.0", "have not read", "not equivalent"},
+		"iso27001": {"800-53-Rev5-to-ISO 27001-2022", "version 1.0.0", "have not read", "not equivalent", "Rev 5.1.1", "Rev 5.2.0"},
 	} {
 		m := pick(t, framework)
 		for _, out := range []string{mapText(t, m), text(t, Assess(m, scanReport(t, nil), nil))} {

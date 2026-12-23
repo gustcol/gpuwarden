@@ -920,7 +920,7 @@
         {
           "id": "int-controls-iso",
           "title": "ISO/IEC 27001 and 27017",
-          "summary": "A map of our own to ISO/IEC 27001:2022 and ISO/IEC 27017:2026. It needs the standards, a license for this use and a review by someone who knows them. Today the tool only repeats the ISO/IEC 27001:2022 identifiers that NIST's crosswalk lists.",
+          "summary": "A map of our own to ISO/IEC 27001:2022 and ISO/IEC 27017. It needs the standards, a license for this use and a review by someone who knows them. Today the tool only repeats the ISO/IEC 27001:2022 identifiers that NIST's crosswalk lists.",
           "status": "later",
           "scenarios": [],
           "needs": [],
