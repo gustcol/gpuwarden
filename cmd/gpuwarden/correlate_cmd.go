@@ -14,6 +14,7 @@ import (
 
 	"github.com/gustcol/gpuwarden/pkg/anomaly"
 	"github.com/gustcol/gpuwarden/pkg/correlate"
+	"github.com/gustcol/gpuwarden/pkg/lists"
 )
 
 // multiFlag collects a flag that may be given more than once.
@@ -27,11 +28,12 @@ const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]..
                            [--gpu-constrained-nodes list]
                            [--skew 30s] [--sacct-tz UTC] [--platform-tenants a,b] [--slurm-nodes list] [--host-allow /path,name]
                            [--known-peers addr,addr:port] [--min-rounds 3] [--outflow-gib 5]
+                           [--lists <lists.yaml>]...
                            [--format text|json] [--json <file>] [--fail-on low|medium|high] [--allow-skipped]
                            [--metrics <file> [--metrics-namespaces]]
 
 Joins saved records from four layers and runs the cross-layer rules XLR-001 to
-XLR-005 (docs/CORRELATE.md). It reads the files it is given and contacts
+XLR-005 (docs/CORRELATE.md), and XLR-006 with GPU shares in --lists. It reads the files it is given and contacts
 nothing. At least one input is required. Every input flag may be repeated.
 
   --telemetry  agent telemetry (JSON lines of gpuwarden agent): pod inventory (scheduler
@@ -55,6 +57,8 @@ nothing. At least one input is required. Every input flag may be repeated.
                that was not evaluated is listed as such and reports no count, and the run is
                marked incomplete, also with --allow-skipped. --metrics-namespaces adds counts
                by tenant namespace, which anyone who can read the metrics then sees.
+  --lists      your own lists of mining pool endpoints, process names and agreed GPU shares
+               (YAML, docs/GUIDE.md). A match only adds to the findings. Nothing is downloaded.
   --known-peers peers you expect, as address or address:port. XLR-002 leaves them out, and
                XLR-004 does not count one without a pod or node as an end it could not resolve.
   --host-allow host processes that may hold a GPU outside a job. An absolute path matches the
@@ -79,6 +83,8 @@ func runCorrelate(args []string) (code int) {
 	fs.Var(&sacct, "sacct", "")
 	fs.Var(&flows, "flows", "")
 	known := fs.String("known-peers", "", "")
+	var listFiles multiFlag
+	fs.Var(&listFiles, "lists", "")
 	var slurmNodes multiFlag
 	fs.Var(&slurmNodes, "slurm-nodes", "")
 	var scontrolJobs, scontrolPids, indexNodes, confinedNodes multiFlag
@@ -170,6 +176,15 @@ func runCorrelate(args []string) (code int) {
 	if err := cfg.Validate(); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
+	}
+
+	// A list file is configuration, not a record: a wrong path or a mistake
+	// in it stops the run.
+	if len(listFiles) > 0 {
+		if cfg.Lists, err = lists.Load(listFiles...); err != nil {
+			fmt.Fprintln(os.Stderr, "error: --lists:", correlate.SafeText(err.Error()))
+			return 2
+		}
 	}
 
 	// A file that cannot be read does not stop the run: its layer is marked
