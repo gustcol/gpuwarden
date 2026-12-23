@@ -124,7 +124,7 @@ func DefectDojo(r Report, o DefectDojoOptions) ([]byte, error) {
 			Title:         dojoTitle(f),
 			Severity:      sev,
 			Description:   dojoDescription(f, id),
-			Impact:        codeBlock([2]string{"message", f.Message}),
+			Impact:        dojoImpact(f),
 			Date:          date,
 			Mitigation:    htmlText.Replace(clean(f.Remediation, maxText)),
 			Justification: htmlText.Replace(justification),
@@ -170,6 +170,9 @@ var noTags = strings.NewReplacer("<", "(", ">", ")")
 
 // dojoTitle is "GPW-001 on Kind namespace/name".
 func dojoTitle(f Finding) string {
+	if f.ClusterWide {
+		return noTags.Replace(clean(f.RuleID, 32) + " on the cluster")
+	}
 	name := f.Resource.Name
 	if f.Resource.Namespace != "" {
 		name = f.Resource.Namespace + "/" + name
@@ -177,8 +180,23 @@ func dojoTitle(f Finding) string {
 	return noTags.Replace(clean(f.RuleID, 32) + " on " + clean(f.Resource.Kind, 64) + " " + clean(name, 400))
 }
 
+// dojoImpact is the message. For a finding about the whole cluster it also
+// names the object that showed it, which may be another one next time and so
+// stays out of what DefectDojo compares.
+func dojoImpact(f Finding) string {
+	lines := [][2]string{{"message", f.Message}}
+	if f.ClusterWide {
+		lines = append(lines, [2]string{"seen on", f.Resource.Kind},
+			[2]string{"namespace", f.Resource.Namespace}, [2]string{"name", f.Resource.Name})
+	}
+	return codeBlock(lines...)
+}
+
 // dojoDescription names the object and the finding.
 func dojoDescription(f Finding, id string) string {
+	if f.ClusterWide {
+		return codeBlock([2]string{"rule", f.RuleID}, [2]string{"fingerprint", id})
+	}
 	group, _, found := strings.Cut(f.Resource.APIVersion, "/")
 	if !found {
 		group = ""

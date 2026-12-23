@@ -6,7 +6,9 @@ package report
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -90,6 +92,25 @@ type orRef struct {
 
 // A namespace name is a DNS label. Manifests can say anything else.
 var namespaceName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
+
+// IsOpenReportsExport says whether data is a file OpenReports wrote, so the
+// command only ever replaces its own: every document is one of its objects,
+// with no field it does not write.
+func IsOpenReportsExport(data []byte) bool {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	for n := 0; ; n++ {
+		var o orObject
+		err := dec.Decode(&o)
+		if errors.Is(err, io.EOF) {
+			return n > 0
+		}
+		if err != nil || o.APIVersion != openReportsAPI || (o.Kind != "Report" && o.Kind != "ClusterReport") ||
+			o.Source != sourceName || o.Metadata.Labels["app.kubernetes.io/managed-by"] != reportName {
+			return false
+		}
+	}
+}
 
 // OpenReports renders the report as OpenReports objects.
 func OpenReports(r Report, o OpenReportsOptions) ([]byte, error) {

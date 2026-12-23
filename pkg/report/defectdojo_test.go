@@ -300,3 +300,45 @@ func TestDefectDojoIdentitySurvivesAnUnrelatedTenant(t *testing.T) {
 		}
 	}
 }
+
+// GPW-056 is about the cluster and is reported on whichever node showed the
+// version first. That node must not be part of what DefectDojo compares.
+func TestDefectDojoClusterFindingsDoNotFollowTheObject(t *testing.T) {
+	rs, err := rules.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := func(name string) string {
+		return "{apiVersion: v1, kind: Node, metadata: {name: " + name + `, labels: {nvidia.com/gpu.present: "true", nvidia.com/cuda.driver-version.full: 535.54.03}}, status: {allocatable: {nvidia.com/gpu: 8}}}`
+	}
+	version := func(manifests string) []map[string]any {
+		res, err := collect.Decode([]byte(manifests))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ran, err := rules.Run(context.Background(), rs, res, rules.Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := report.Build(report.Input{Rules: rs, Findings: ran.Findings, Resources: len(res)})
+		var out []map[string]any
+		for _, f := range dojo(t, r, report.DefectDojoOptions{AllowUnchecked: true}).Findings {
+			if f["vuln_id_from_tool"] == "GPW-056" {
+				out = append(out, f)
+			}
+		}
+		if len(out) != 1 {
+			t.Fatalf("GPW-056 findings: %v", out)
+		}
+		return out
+	}
+	one, two := version(node("n1"))[0], version(node("n0") + "\n---\n" + node("n1"))[0]
+	for _, k := range []string{"title", "description", "unique_id_from_tool"} {
+		if one[k] != two[k] {
+			t.Errorf("%s follows the node: %q vs %q", k, one[k], two[k])
+		}
+	}
+	if !strings.Contains(one["impact"].(string), "n1") || !strings.Contains(two["impact"].(string), "n0") {
+		t.Errorf("impact must name the object: %q, %q", one["impact"], two["impact"])
+	}
+}

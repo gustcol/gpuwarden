@@ -203,6 +203,9 @@ type Finding struct {
 	// Unconfirmed is true when the finding says that something is missing and it
 	// may be in input that was not read. Optional, left out when false.
 	Unconfirmed bool `json:"unconfirmed,omitempty"`
+	// ClusterWide marks a finding about the whole cluster; Resource is then
+	// only the object that showed the problem first.
+	ClusterWide bool `json:"-"`
 }
 
 // Input is everything Build needs. Times are passed in so tests can fix them.
@@ -286,7 +289,7 @@ func Build(in Input) Report {
 			Resource:  Resource{Kind: f.Kind, Namespace: f.Namespace, Name: f.Name, APIVersion: f.APIVersion},
 			Message:   f.Message, Remediation: f.Remediation, Controls: controls,
 			Evidence:    f.Evidence,
-			Fingerprint: fingerprint(f), Unconfirmed: f.Unconfirmed,
+			Fingerprint: fingerprint(f), Unconfirmed: f.Unconfirmed, ClusterWide: f.ClusterWide,
 		})
 	}
 	sortFindings(findings)

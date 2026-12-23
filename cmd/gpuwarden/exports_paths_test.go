@@ -49,14 +49,13 @@ func TestExportPaths(t *testing.T) {
 
 	// A new file replaces the old one and is never written over it in place.
 	out, keep := filepath.Join(dir, "or.yaml"), filepath.Join(dir, "keep.yaml")
-	if err := os.WriteFile(out, []byte("old"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	scan([]string{"--dir", "../../test/fixtures/good", "--openreports", out})
+	before = read(out)
 	if err := os.Link(out, keep); err != nil {
 		t.Skip(err)
 	}
 	scan([]string{"--dir", bad, "--openreports", out})
-	if read(keep) != "old" || !strings.Contains(read(out), "openreports.io") {
+	if read(keep) != before || !strings.Contains(read(out), "openreports.io") {
 		t.Error("written in place")
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "*.tmp")); len(left) != 0 {

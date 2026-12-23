@@ -69,7 +69,9 @@ func TestScanExports(t *testing.T) {
 	if err := os.WriteFile(dojo, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	scan([]string{"--dir", t.TempDir(), "--defectdojo", dojo})
+	if code := scan([]string{"--dir", t.TempDir(), "--defectdojo", dojo}); code != 2 {
+		t.Fatalf("a foreign file at the path: exit %d", code)
+	}
 	if read(dojo) != "{}" {
 		t.Fatal("removed a file it did not write")
 	}

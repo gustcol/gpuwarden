@@ -332,3 +332,24 @@ func TestOpenReportsNeverPassesARuleWithAGap(t *testing.T) {
 		}
 	}
 }
+
+func TestIsOpenReportsExport(t *testing.T) {
+	data, err := report.OpenReports(build(t, "../../test/fixtures/bad"), report.OpenReportsOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.IsOpenReportsExport(data) {
+		t.Fatal("our own file not recognized")
+	}
+	for name, other := range map[string]string{
+		"nothing":       "",
+		"another tool":  strings.Replace(string(data), `source: "gpuwarden"`, `source: "other"`, 1),
+		"unknown field": string(data) + "extra: 1\n",
+		"more YAML":     string(data) + "---\nkind: Secret\n",
+		"not YAML":      string(data) + "---\n\t{",
+	} {
+		if report.IsOpenReportsExport([]byte(other)) {
+			t.Errorf("%s: taken for our own file", name)
+		}
+	}
+}

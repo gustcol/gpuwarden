@@ -303,7 +303,7 @@ func scan(args []string) (code int) {
 	_ = fs.Parse(args)
 	defer func() { code = metrics.finish(code) }()
 	exp.namespace = *namespace
-	if err := exp.prepare(); err != nil {
+	if err := exp.prepare(*jsonPath, *htmlPath); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
