@@ -346,8 +346,7 @@ retired. If you load your own catalogue with `--rules`, use your own prefix.
 
 ## What we promise
 
-There is no release yet, so all of this can still change until the first one.
-After that, `pkg/scan` follows semantic versioning. In a `0.x` version, a
+From 0.1.0 on, `pkg/scan` follows semantic versioning. In a `0.x` version, a
 breaking change comes with a new minor version and a note in the release.
 
 The JSON form of `scan.Result` uses the names of the report where both hold the

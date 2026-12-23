@@ -51,7 +51,7 @@ func TestB6Table(t *testing.T) {
 		}
 	}
 	run := func(control string, targets ...Target) (Outcome, string) {
-		cmd := exec.Command("sh", "-c", b6ClientScript(targets, control, 1, time.Minute))
+		cmd := exec.Command("sh", "-c", b6ClientScript(targets, control, 1, time.Minute, 0))
 		cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 		out, err := cmd.Output()
 		if err != nil {

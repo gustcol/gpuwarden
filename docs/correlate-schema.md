@@ -102,6 +102,6 @@ to two rules and one finding:
       ]
     }
   ],
-  "tool": { "name": "gpuwarden", "version": "0.0.2-dev" }
+  "tool": { "name": "gpuwarden", "version": "0.2.0-dev" }
 }
 ```

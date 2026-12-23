@@ -4,6 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml"><img src="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
+  <a href="https://github.com/gustcol/gpuwarden/releases/latest"><img src="https://img.shields.io/github/v/release/gustcol/gpuwarden?color=14191a" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-14191a" alt="Apache 2.0 license"></a>
   <img src="https://img.shields.io/badge/rules-104-d42a20" alt="104 rules">
   <img src="https://img.shields.io/badge/Kubernetes%20%7C%20OpenShift%20%7C%20Slurm-14191a" alt="Kubernetes, OpenShift and Slurm">
@@ -13,6 +14,7 @@
   <a href="https://www.gpuwarden.com">Website</a> ·
   <a href="https://www.gpuwarden.com/roadmap">Roadmap</a> ·
   <a href="docs/GUIDE.md">Guide</a> ·
+  <a href="https://github.com/gustcol/gpuwarden/releases">Release notes</a> ·
   <a href="CONTRIBUTING.md">Contribute</a>
 </p>
 
@@ -35,6 +37,10 @@ make build
 bin/gpuwarden scan --dir test/fixtures/bad --html report.html
 ```
 
+You can also download a binary for Linux or macOS from the
+[latest release](https://github.com/gustcol/gpuwarden/releases/latest) and
+[check its signature](docs/RELEASING.md#verify-a-download).
+
 Open `report.html` to read the findings. To check your own cluster, read only:
 
 ```bash
@@ -46,7 +52,7 @@ bin/gpuwarden scan --live --context my-cluster
 | Command | What you get |
 |---|---|
 | `scan` | Checks Kubernetes, OpenShift, Slurm and InfiniBand settings against 104 rules. Read only. Writes text, JSON or a single HTML page. |
-| `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network or a GPU it never asked for. Lab only. |
+| `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network, a GPU it never asked for or the GPU metrics exporter. Lab only. |
 | `collect-ufm` | Saves InfiniBand partitions, ports, switches and subnet manager settings from NVIDIA UFM with GET requests, for `scan`. |
 | `agent` | Records which pod uses each GPU on a node. Read only. |
 | `anomaly` | Looks through those records for GPU use that nobody requested. |
@@ -93,7 +99,8 @@ and the exit code says the scan is incomplete.
 
 ## What has been tested so far
 
-This is early software, version 0.0.2-dev.
+This is early software, version 0.1.0. The [changelog](CHANGELOG.md) has the full
+list of what is in it.
 
 | Part | Tested on | Still open |
 |---|---|---|
@@ -102,12 +109,12 @@ This is early software, version 0.0.2-dev.
 | GPU memory probe | NVIDIA RTX A6000 in Docker, A100 80 GB on a one node k3s with and without MIG | Several GPUs or nodes |
 | Shared memory, scratch and network probes | k3s and OKD 4.20 | Managed GPU clouds |
 | Unrequested GPU probe | k3s with one A100: a `nvidia` RuntimeClass pod got the GPU with the default runtime setting, none with it off | Other platforms |
-| `agent` | One GPU host | Several GPU nodes |
+| `agent` | One GPU host, and as a DaemonSet on one k3s node with an A100 | Several GPU nodes |
 | `correlate` | Synthetic records, and `sacct` and `scontrol` output of the Slurm lab | Real GPU and network records |
 | InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |
 | `collect-ufm` | A local test server with synthetic answers | A real UFM |
 | `node-check` | One GPU host read only, and Slurm hooks and NHC in the lab | A real cron or systemd setup, the other health tools |
-| `attest` | Made-up evidence and one published AMD report | A machine with confidential computing on |
+| `attest` | An AMD SEV-SNP report from a rented confidential VM, and made-up NVIDIA tokens | A real NVIDIA token, a confidential GPU |
 
 Nothing has been validated in production yet. InfiniBand settings are read
 from saved OpenSM files or through NVIDIA UFM, and neither has been tried on a
@@ -126,7 +133,7 @@ names first.
 - [Integrations](docs/INTEGRATIONS.md) with other tools, and what is planned
 - [Use it from your own program](docs/EMBEDDING.md)
 - [Attestation evidence](docs/GUIDE.md#attestation-evidence)
-- [Helm chart](docs/INTEGRATIONS.md#helm-chart) for the scheduled scan and the node agent, not yet installed on a cluster
+- [Helm chart](docs/INTEGRATIONS.md#helm-chart) for the scheduled scan and the node agent, installed on OKD 4.20 so far
 - [JSON report format](docs/report-schema.md)
 
 ## Use it safely
