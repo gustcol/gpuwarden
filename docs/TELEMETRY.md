@@ -6,8 +6,8 @@ cluster), where it matched 40 GPU processes to their devices by device
 number. It has not run as a DaemonSet in a cluster with GPU nodes, and the
 anomaly thresholds were not tuned on real tenant traffic. Treat them as
 starting values, and the DCGM parsing as checked only against that one host.
-The metric names of dcgm-exporter 4.9.0 and later were not tried there or on
-any live exporter, see [DCGM metric names](#dcgm-metric-names).
+Output of dcgm-exporter 4.8.4 and 4.10.0 was recorded separately, see
+[DCGM metric names](#dcgm-metric-names).
 
 ## What it is
 
@@ -79,8 +79,15 @@ The names come from `etc/default-counters.csv` at the tags 4.8.4, 4.9.0 and
 4.10.0 of NVIDIA/dcgm-exporter, and the unit change from the 4.9.0 release
 notes. GPU Operator v26.7.3 is set to use exporter 4.9.0, v26.7.2 uses 4.8.4.
 An exporter with its own metric list serves whatever names that list has.
-The handling of the new names was tested on text written by hand after those
-files, not on a live exporter.
+Output was recorded from real exporters 4.8.4 and 4.10.0 on one RTX A6000 in
+Docker, with the GPU idle. The tests parse those recordings
+(`pkg/telemetry/testdata`), with identifiers replaced and the metric list cut
+to the memory and utilization fields. Both gave the same utilization, 0, and
+the same memory within 1 MiB.
+
+The recordings have no pod labels, so nothing about Kubernetes labels was
+tested on real output. A non-zero utilization, the odd cases below and exporter
+4.9.0 itself are covered only by text written by hand.
 
 The records keep MiB and percent whatever the source was. How odd input is
 treated:
@@ -91,7 +98,9 @@ treated:
   dropped and counted in `gpuwarden_agent_dcgm_invalid_samples`.
 - A ratio above 1 becomes 100 percent. From 4.9.0 the exporter adds up the
   processes of a pod, so a pod's ratio can pass 1.
-- Values under the old names are passed through as before.
+- Values under the old names are passed through as before. `gpuwarden
+  correlate` leaves out a value above 100 percent and calls the run
+  incomplete, see [CORRELATE.md](CORRELATE.md#input-handling).
 - Only memory or only utilization: the record holds the one that is there and
   leaves the other field out. The agent logs it once, not every round, and
   `gpuwarden_agent_dcgm_missing_metrics` is 1.
@@ -304,6 +313,7 @@ trade-off, and have not been tried here.
 ## Not done yet
 
 - Streaming the model (it runs offline over a file only).
-- A real GPU test, and a test against a live exporter 4.9.0 or later.
+- A test in a cluster with GPUs: pod labels on real exporter output, and a
+  busy GPU under the new names.
 - A way to ship records off the node besides the log pipeline.
 - Alert routing. Findings are printed, nothing pages anyone.
