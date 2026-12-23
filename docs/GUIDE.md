@@ -1155,7 +1155,7 @@ root, because another user's open files can't be read otherwise.
 | `imex-channel` | An IMEX channel open to every user | WARNING | Jobs that share a channel can share GPU memory across nodes |
 | `driver-params` | NVIDIA driver with profiling open to all users, or with system memory clearing turned off | WARNING | Performance counters leak what others run; memory may keep old data |
 | `monitoring-ports` | Port 9400 (DCGM exporter), 5555 (DCGM host engine) or 1778 (dynolog) listening on every address | WARNING | These are not known to ask for a login unless one is set up |
-| `leftover-processes` | Processes of users with no job on the node | WARNING | Left over from a job, or started outside the scheduler |
+| `leftover-processes` | Processes of users with no job on the node, or a cgroup of an ended job that still has processes | WARNING | Left over from a job, or started outside the scheduler |
 | `leftover-gpu` | Such a process holds an NVIDIA device | CRITICAL | The next tenant shares the GPU with it |
 | `leftover-shm` | POSIX or System V shared memory of users with no job | WARNING | Data a later process may read |
 
@@ -1167,18 +1167,29 @@ is a leftover, and a process inside the cgroup of a running job never is,
 whatever user it runs as.
 
 Other `slurmd` and `slurmstepd` processes are only believed when their program
-has that name and they are in the pid and mount namespaces of process 1, so one
-in a pod is ignored. While a `slurmstepd` of the node is outside its place, as
-happens for a moment when a job starts or ends, processes that could belong to
-a job are UNKNOWN. The `slurmstepd infinity` that only keeps the cgroup scope is
-not counted. It is told apart by its command line, which is read for root's
-`slurmstepd` and nothing else.
+has that name and they are in the pid namespace of process 1, so one in a pod
+with its own is ignored. Zombies are ignored too. The mount namespace is not
+compared, because a `slurmstepd` can be in that of its job. While a
+`slurmstepd` of the node is outside its place, as happens for a moment when a
+job starts or ends, processes that could belong to a job are UNKNOWN. The
+`slurmstepd infinity` that only keeps the cgroup scope is not counted. It is
+told apart by its command line, which is read for root's `slurmstepd` and
+nothing else.
 
-`leftover-gpu` looks at the open files of each such process and of its threads,
-and at its memory mappings, because a mapped device stays in use after the file
-is closed. It reads at most 4096 files per table, 65536 files and 512 threads
-per process, and 131072 lines of mappings. Past that, or when the time runs out
-first, it reports UNKNOWN. What it found by then is still reported.
+A process that keeps forking may never show up in the list of processes. Inside
+a job's cgroup it is still noticed, because `leftover-processes` also reports an
+ended job whose cgroup has processes (`cgroup.events` with cgroup v2,
+`cgroup.procs` with v1). The job whose Epilog runs is left out of this while its
+`slurmstepd` is there.
+
+`leftover-gpu` looks at the open files of each such process and of all its
+threads, and at its memory mappings, because a mapped device stays in use after
+the file is closed. A mapping counts by its path or by the device node behind
+it. When the main thread has ended, another thread's mappings are read. It reads
+at most 4096 files per table, 65536 files and 512 threads per process, and
+131072 lines of mappings. Past that, when the time runs out first, when a thread
+ends while it is read, or when no mappings can be read, it reports UNKNOWN.
+What it found is still reported.
 
 The three `leftover` checks and `gpu-fencing` only apply where `slurmd`,
 `slurmstepd`, a Slurm job cgroup or the `slurmstepd.scope` cgroup is found. Users below ID 1000 (`--min-uid`),
@@ -1216,6 +1227,10 @@ mean that the thing is not there: a kernel without System V IPC has no
 warning level. `--fail-on` picks what counts as a problem there: `critical`
 (default), `warning`, `unknown` or `never`.
 
+Don't use `--fail-on unknown` where a failure drains or cordons the node. A
+tenant can make a result UNKNOWN on purpose, for example with very many
+processes, and would take the node out for everybody.
+
 | Format | 0 | 1 | 3 |
 |---|---|---|---|
 | `npd` | Healthy | A check at or above `--fail-on` | Otherwise, a check is UNKNOWN |
@@ -1244,17 +1259,15 @@ Other options: `--root` for a container that has the node's `/` somewhere else,
   attached, and it does not read included files or `gres.conf`.
 - Finding jobs needs `slurmstepd` in the job cgroups: cgroup v2 with
   `proctrack/cgroup` or `task/cgroup`, or cgroup v1 with `proctrack/cgroup`.
-  Otherwise leftovers are reported as UNKNOWN. On an idle cgroup v1 node, a
-  `slurmd` that systemd runs in its own mount namespace (`PrivateTmp` and the
-  like) is not recognized, and the Slurm checks don't apply. A `slurmd` set to
-  run job steps
+  Otherwise leftovers are reported as UNKNOWN. A `slurmd` set to run job steps
   as another user than root is not handled. Slurm inside containers has other cgroup
   paths and is not handled.
+- Outside the cgroups of jobs, a process that keeps forking can go unseen.
 - A user with any job on the node may have processes and files from an older
   one, and they are not reported.
 - A user with very many processes or open files can turn `leftover-gpu` into
   UNKNOWN. On fake trees on a busy server, 1,000 such processes with 50 files
-  each took 0.8s. With 5,000 of them the 2s default ran out, after the one
+  each took under 1s. With 5,000 of them the 2s default ran out, after the one
   holding a GPU had been found. With 20,000, or with 200 that had 5,000 files
   each, it ran out before anything was found. The result is then UNKNOWN, never
   OK.
@@ -1262,8 +1275,9 @@ Other options: `--root` for a container that has the node's `/` somewhere else,
   could hang a check in the kernel, where not even SIGKILL ends it. Files are
   examined with `statx` and `AT_STATX_DONT_SYNC` to avoid that, on amd64 and
   arm64. Reading the mappings of a process can still wait on its memory lock.
-  So the example scripts stop waiting after 10 seconds (`GPUWARDEN_WAIT`) and
-  leave a stuck check behind.
+  So the example scripts stop waiting after 10 seconds (`GPUWARDEN_WAIT`). If
+  the check survives SIGKILL, they note it in `/run` and start no other one
+  while it is there, and say so in the log.
 - `/tmp`, scratch folders and GPU memory are not checked. Use
   [`verify`](VERIFY.md) in a lab to test what a new job can read.
 - A port check sees the address, not the program or whether a login was set up.

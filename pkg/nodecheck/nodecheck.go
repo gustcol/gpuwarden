@@ -121,7 +121,7 @@ func newHost(opt Options) *host {
 	}
 	h := &host{opt: opt, stopBy: time.Now().Add(opt.Timeout - opt.Timeout/10)}
 	h.procs = sync.OnceValues(h.readProcs)
-	h.node = sync.OnceValues(h.readNode)
+	h.node = sync.OnceValues(func() (slurmNode, error) { return h.readNode(h.procs) })
 	return h
 }
 

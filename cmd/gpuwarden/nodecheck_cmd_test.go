@@ -5,6 +5,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -58,7 +59,7 @@ func TestNodeCheckExampleHooks(t *testing.T) {
 	}
 	bash := func(script string) (string, error) {
 		cmd := exec.Command("bash", "-c", script)
-		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "GPUWARDEN_BIN=" + fake, "GPUWARDEN_LOGGER=true", "SLURM_JOB_ID=42"}
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "GPUWARDEN_BIN=" + fake, "GPUWARDEN_LOGGER=true", "SLURM_JOB_ID=42", "GPUWARDEN_RUN=" + bin}
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
@@ -133,7 +134,7 @@ func TestNodeCheckHooksDoNotWaitForAStuckProcess(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			cmd := exec.Command("bash", "-c", tc.command)
-			cmd.Env = []string{"PATH=/usr/bin:/bin", "GPUWARDEN_BIN=" + tc.bin, "GPUWARDEN_LOGGER=" + tc.logger, "GPUWARDEN_WAIT=1"}
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "GPUWARDEN_BIN=" + tc.bin, "GPUWARDEN_LOGGER=" + tc.logger, "GPUWARDEN_WAIT=1", "GPUWARDEN_RUN=" + t.TempDir()}
 			start := time.Now()
 			out, err := cmd.CombinedOutput()
 			if err != nil {
@@ -143,5 +144,89 @@ func TestNodeCheckHooksDoNotWaitForAStuckProcess(t *testing.T) {
 				t.Errorf("waited %v", took)
 			}
 		})
+	}
+}
+
+func TestNodeCheckHooksSayWhenTheyCannotRun(t *testing.T) {
+	dir, err := filepath.Abs("../../deploy/node-check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := func(name, body string) string {
+		p := filepath.Join(bin, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	ran := filepath.Join(bin, "ran")
+	check := script("check", "touch "+ran+"; echo 'gpuwarden node-check OK'")
+	logger := script("logger", `echo "LOG $*"`)
+	nhc := `die() { echo "DIE $*"; }; log() { echo "LOG $*"; }; . ` + filepath.Join(dir, "gpuwarden.nhc") + `; check_gpuwarden_node`
+	commands := map[string]string{"nhc": nhc}
+	for _, name := range []string{"slurm-prolog.sh", "slurm-epilog.sh", "slurm-healthcheck.sh"} {
+		commands[name] = filepath.Join(dir, name)
+	}
+	run := func(command, runDir string) string {
+		t.Helper()
+		cmd := exec.Command("bash", "-c", command)
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "GPUWARDEN_BIN=" + check, "GPUWARDEN_LOGGER=" + logger, "GPUWARDEN_RUN=" + runDir}
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Errorf("%v: %s", err, out)
+		}
+		return string(out)
+	}
+	// An earlier run that could not be killed, stood in for by this process.
+	stat, err := os.ReadFile("/proc/self/stat")
+	if err != nil {
+		t.Skip("needs /proc")
+	}
+	_, rest, _ := strings.Cut(string(stat), ") ")
+	stuck := fmt.Sprintf("%d %s\n", os.Getpid(), strings.Fields(rest)[19])
+
+	for name, command := range commands {
+		if out := run(command, filepath.Join(bin, "none")); !strings.Contains(out, "LOG ") || !strings.Contains(out, "could not") {
+			t.Errorf("%s without a run folder: %q", name, out)
+		}
+		runDir := t.TempDir()
+		marker := filepath.Join(runDir, "gpuwarden-node-check.stuck")
+		if err := os.WriteFile(marker, []byte(stuck), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(ran)
+		if out := run(command, runDir); !strings.Contains(out, "stuck") {
+			t.Errorf("%s with a stuck run: %q", name, out)
+		}
+		if _, err := os.Stat(ran); err == nil {
+			t.Errorf("%s ran the check next to a stuck one", name)
+		}
+		// The marker of a process that is gone, or whose ID was given again.
+		if err := os.WriteFile(marker, []byte(fmt.Sprintf("%d 1\n", os.Getpid())), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		run(command, runDir)
+		if _, err := os.Stat(ran); err != nil {
+			t.Errorf("%s did not run after the stuck one was gone", name)
+		}
+	}
+
+	// A check that survives SIGKILL is remembered. A kill that does nothing
+	// stands in for the kernel.
+	hang := script("hang", "exec sleep 8")
+	for name, command := range commands {
+		runDir := t.TempDir()
+		cmd := exec.Command("bash", "-c", `kill() { :; }; export -f kill; `+command)
+		cmd.Env = []string{"PATH=/usr/bin:/bin", "GPUWARDEN_BIN=" + hang, "GPUWARDEN_LOGGER=true", "GPUWARDEN_RUN=" + runDir, "GPUWARDEN_WAIT=1"}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Wait(); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := os.Stat(filepath.Join(runDir, "gpuwarden-node-check.stuck")); err != nil {
+			t.Errorf("%s did not remember the stuck check", name)
+		}
 	}
 }

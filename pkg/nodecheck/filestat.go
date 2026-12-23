@@ -14,6 +14,18 @@ type fileStat struct {
 	mode  uint32 // type and permission bits, as in stat(2)
 	major uint32 // device major, for character devices
 	uid   uint32
+	node  fileID // where the file itself is, as a mapping names it
+}
+
+// fileID is the device that holds a file and its number there.
+type fileID struct {
+	major, minor uint32
+	ino          uint64
+}
+
+// devNumbers splits a Linux device number.
+func devNumbers(dev uint64) (major, minor uint32) {
+	return uint32((dev>>8)&0xfff | (dev>>32)&^uint64(0xfff)), uint32(dev&0xff | (dev>>12)&^uint64(0xff))
 }
 
 func fromInfo(info fs.FileInfo, err error) (fileStat, error) {
@@ -24,9 +36,10 @@ func fromInfo(info fs.FileInfo, err error) (fileStat, error) {
 	if !ok {
 		return fileStat{}, syscall.ENOSYS
 	}
-	dev := uint64(st.Rdev)
-	return fileStat{mode: uint32(st.Mode), uid: st.Uid,
-		major: uint32((dev>>8)&0xfff | (dev>>32)&^uint64(0xfff))}, nil
+	rdev, _ := devNumbers(uint64(st.Rdev))
+	major, minor := devNumbers(uint64(st.Dev))
+	return fileStat{mode: uint32(st.Mode), uid: st.Uid, major: rdev,
+		node: fileID{major, minor, uint64(st.Ino)}}, nil
 }
 
 func (s fileStat) isCharDevice() bool { return s.mode&syscall.S_IFMT == syscall.S_IFCHR }

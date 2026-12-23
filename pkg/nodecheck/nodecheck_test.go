@@ -5,11 +5,13 @@ package nodecheck
 
 import (
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode"
@@ -78,6 +80,7 @@ func (n *node) proc(pid, uid int, comm, cgroup string, fds ...string) {
 	n.relink(dir+"/exe", "/usr/sbin/"+comm)
 	n.relink(dir+"/ns/pid", "pid:[1]")
 	n.relink(dir+"/ns/mnt", "mnt:[1]")
+	n.file(dir+"/maps", "7f0000000000-7f0000001000 r-xp 00000000 08:01 9 /usr/lib/libc.so\n", 0o444)
 	n.mkdir(dir + "/fd")
 	for i, target := range fds {
 		n.link(dir+"/fd/"+strconv.Itoa(i), target)
@@ -670,7 +673,6 @@ func TestRootProcessNamedSlurmstepdByATenant(t *testing.T) {
 func TestSlurmdInAPodIsNotThisNodes(t *testing.T) {
 	for name, change := range map[string]func(n *node){
 		"pid namespace":   func(n *node) { n.relink("proc/50/ns/pid", "pid:[2]") },
-		"mount namespace": func(n *node) { n.relink("proc/50/ns/mnt", "mnt:[2]") },
 		"another program": func(n *node) { n.relink("proc/50/exe", "/usr/bin/passwd") },
 	} {
 		for _, comm := range []string{"slurmd", "slurmstepd"} {
@@ -818,7 +820,6 @@ func TestReusedPIDAndZombies(t *testing.T) {
 		"new start time": func(n *node) {
 			n.file("proc/100/stat", "100 (x) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 900 0 0\n", 0o444)
 		},
-		"new user": func(n *node) { n.status(100, 3000, "train", "S (sleeping)", 1) },
 	} {
 		n := fenced(t)
 		n.proc(100, 2000, "train", "0::/user.slice")
@@ -873,4 +874,153 @@ func TestSandboxedSlurmdOnAnIdleNode(t *testing.T) {
 	n.relink("proc/50/ns/mnt", "mnt:[2]")
 	n.proc(200, 2000, "train", "0::/user.slice", "/dev/nvidia0")
 	want(t, Run(n.options()), "leftover-gpu", Critical)
+}
+
+func TestMainThreadGone(t *testing.T) {
+	n := fenced(t)
+	n.proc(100, 2000, "train", "0::/user.slice")
+	n.status(100, 2000, "train", "Z (zombie)", 2)
+	n.file("proc/100/maps", "", 0o444)
+	n.file("proc/100/task/101/maps", "7f0000000000-7f0000001000 rw-s 00000000 00:05 9 /dev/nvidiactl\n", 0o444)
+	n.mkdir("proc/100/task/101/fd")
+	want(t, Run(n.options()), "leftover-gpu", Critical)
+
+	n.file("proc/100/task/101/maps", "", 0o444)
+	want(t, Run(n.options()), "leftover-gpu", Unknown)
+}
+
+func TestMappingUnderAnotherName(t *testing.T) {
+	n := fenced(t)
+	n.file("dev/nvidia0", "", 0o660)
+	var st syscall.Stat_t
+	if err := syscall.Stat(n.path("dev/nvidia0"), &st); err != nil {
+		t.Fatal(err)
+	}
+	dev := uint64(st.Dev)
+	n.proc(100, 2000, "train", "0::/user.slice")
+	line := func(ino uint64) string {
+		return fmt.Sprintf("7f0000000000-7f0000001000 rw-s 00000000 %02x:%02x %d /tmp/harmless\n",
+			(dev>>8)&0xfff|(dev>>32)&^uint64(0xfff), dev&0xff|(dev>>12)&^uint64(0xff), ino)
+	}
+	n.file("proc/100/maps", line(st.Ino+1), 0o444)
+	want(t, Run(n.options()), "leftover-gpu", OK)
+	n.file("proc/100/maps", line(st.Ino), 0o444)
+	want(t, Run(n.options()), "leftover-gpu", Critical)
+}
+
+func TestThreadsWithTheSameLinkText(t *testing.T) {
+	n := fenced(t)
+	n.proc(100, 2000, "train", "0::/user.slice")
+	n.link("proc/100/task/101/fd/5", "/tmp/same")
+	n.link("proc/100/task/102/fd/5", "/tmp/same")
+	opt := n.options()
+	asked := 0
+	opt.statFD = func(path string) (fileStat, error) {
+		if strings.Contains(path, "/task/") {
+			asked++
+		}
+		if asked == 2 { // whichever thread is read second
+			return fileStat{mode: syscall.S_IFCHR, major: nvidiaMajor}, nil
+		}
+		return statPortable(path, true)
+	}
+	want(t, Run(opt), "leftover-gpu", Critical)
+}
+
+func TestThreadThatVanishes(t *testing.T) {
+	n := fenced(t)
+	n.proc(100, 2000, "train", "0::/user.slice")
+	n.mkdir("proc/100/task/101") // listed, and its files are gone
+	want(t, Run(n.options()), "leftover-gpu", Unknown)
+}
+
+func TestProcessThatChangedItsUser(t *testing.T) {
+	n := fenced(t)
+	n.proc(100, 2000, "train", "0::/user.slice")
+	h := newHost(n.options())
+	if _, err := h.procs(); err != nil {
+		t.Fatal(err)
+	}
+	n.status(100, 0, "train", "S (sleeping)", 1)
+	if r := h.leftoverProcesses(); r.State != Warning {
+		t.Errorf("%s %s", r.State, r.Message)
+	}
+}
+
+func TestZombieSlurmProcesses(t *testing.T) {
+	n := fenced(t)
+	n.deadJob(7, 2000, 100)
+	n.proc(101, 0, "slurmstepd", "0::/system.slice/slurmstepd.scope/job_7/step_0/slurm")
+	n.status(101, 0, "slurmstepd", "Z (zombie)", 1)
+	want(t, Run(n.options()), "leftover-processes", Warning)
+
+	n = newNode(t)
+	n.proc(50, 0, "slurmd", "0::/kubepods.slice/pod")
+	n.status(50, 0, "slurmd", "Z (zombie)", 1)
+	n.proc(200, 2000, "train", "0::/user.slice", "/dev/nvidia0")
+	want(t, Run(n.options()), "leftover-gpu", NotApplicable)
+}
+
+func TestSlurmInAnotherMountNamespace(t *testing.T) {
+	// slurmd with a mount namespace of its own still marks the node, on
+	// cgroup v1 too.
+	n := newNode(t)
+	n.proc(50, 0, "slurmd", "7:freezer:/")
+	n.relink("proc/50/ns/mnt", "mnt:[2]")
+	n.proc(200, 2000, "train", "7:freezer:/", "/dev/nvidia0")
+	want(t, Run(n.options()), "leftover-gpu", Critical)
+
+	// A slurmstepd inside its job's namespace and outside its place: the job
+	// may be running, so nothing is certain.
+	n = fenced(t)
+	n.proc(100, 0, "slurmstepd", "7:freezer:/slurm/uid_2000/job_9/step_0")
+	n.relink("proc/100/ns/mnt", "mnt:[2]")
+	n.proc(101, 2000, "train", "7:freezer:/slurm/uid_2000/job_9/step_0", "/dev/nvidia0")
+	rep := Run(n.options())
+	want(t, rep, "leftover-gpu", Unknown)
+	want(t, rep, "leftover-processes", Unknown)
+}
+
+// A process that keeps forking is never in the list of processes, but its
+// cgroup says that somebody is there.
+func TestDeadJobCgroupWithProcesses(t *testing.T) {
+	const v2 = "sys/fs/cgroup/system.slice/slurmstepd.scope/job_7"
+	n := fenced(t)
+	n.file(v2+"/cgroup.events", "populated 0\nfrozen 0\n", 0o444)
+	want(t, Run(n.options()), "leftover-processes", OK)
+	n.file(v2+"/cgroup.events", "populated 1\nfrozen 0\n", 0o444)
+	want(t, Run(n.options()), "leftover-processes", Warning)
+
+	n.proc(200, 0, "slurmstepd", "0::/system.slice/slurmstepd.scope/job_7/step_extern/slurm")
+	want(t, Run(n.options()), "leftover-processes", OK) // the job runs
+	opt := n.options()
+	opt.EndingJob = "7"
+	want(t, Run(opt), "leftover-processes", OK) // its slurmstepd is still ending it
+
+	n = fenced(t)
+	n.file("sys/fs/cgroup/freezer/slurm/uid_2000/job_9/cgroup.procs", "", 0o644)
+	n.file("sys/fs/cgroup/freezer/slurm/uid_2000/job_9/step_0/cgroup.procs", "", 0o644)
+	want(t, Run(n.options()), "leftover-processes", OK)
+	n.file("sys/fs/cgroup/freezer/slurm/uid_2000/job_9/step_0/cgroup.procs", "4321\n", 0o644)
+	want(t, Run(n.options()), "leftover-processes", Warning)
+
+	n.proc(300, 0, "slurmstepd", "0::/system.slice/slurmstepd.scope/system") // one is starting
+	want(t, Run(n.options()), "leftover-processes", Unknown)
+}
+
+func TestJobThatStartsDuringTheScan(t *testing.T) {
+	n := fenced(t)
+	h := newHost(n.options())
+	if _, err := h.node(); err != nil {
+		t.Fatal(err)
+	}
+	n.job(5, 2000, 400)
+	n.file("sys/fs/cgroup/system.slice/slurmstepd.scope/job_5/cgroup.events", "populated 1\n", 0o444)
+	n.shm("fresh", 2000)
+	if r := h.leftoverShm(); r.State != OK {
+		t.Errorf("shm: %s %s", r.State, r.Message)
+	}
+	if r := h.leftoverProcesses(); r.State != OK {
+		t.Errorf("processes: %s %s", r.State, r.Message)
+	}
 }

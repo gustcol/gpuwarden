@@ -484,7 +484,8 @@ Copy `gpuwarden.nhc` to the NHC scripts folder and add one line to `nhc.conf`:
 This only logs. Once the output is quiet on your nodes,
 `* || check_gpuwarden_node --fail-on critical` lets NHC act on it. A setting
 that is wrong on every node, such as missing device fencing, would then take
-every node offline.
+every node offline. Don't use `--fail-on unknown` here: a tenant can cause
+UNKNOWN on purpose.
 
 ### Node Problem Detector
 

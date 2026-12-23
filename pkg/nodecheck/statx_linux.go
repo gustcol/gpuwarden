@@ -16,7 +16,7 @@ const (
 	atSymlinkNofollow = 0x100
 	atNoAutomount     = 0x800
 	atStatxDontSync   = 0x4000
-	statxTypeModeUID  = 0x1 | 0x2 | 0x8
+	statxWanted       = 0x1 | 0x2 | 0x8 | 0x100 // type, mode, user and inode
 )
 
 // atFDCWD is a variable so that it can be turned into a system call argument.
@@ -50,12 +50,13 @@ func statNoSync(path string, follow bool) (fileStat, error) {
 	}
 	var b statxBuf
 	_, _, errno := syscall.Syscall6(sysStatx, uintptr(atFDCWD), uintptr(unsafe.Pointer(p)),
-		uintptr(flags), statxTypeModeUID, uintptr(unsafe.Pointer(&b)), 0)
+		uintptr(flags), statxWanted, uintptr(unsafe.Pointer(&b)), 0)
 	switch {
 	case errors.Is(errno, syscall.ENOSYS): // Linux before 4.11
 		return statPortable(path, follow)
 	case errno != 0:
 		return fileStat{}, errno
 	}
-	return fileStat{mode: uint32(b.mode), major: b.rdevMajor, uid: b.uid}, nil
+	return fileStat{mode: uint32(b.mode), major: b.rdevMajor, uid: b.uid,
+		node: fileID{b.devMajor, b.devMinor, b.ino}}, nil
 }

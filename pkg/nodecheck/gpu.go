@@ -27,12 +27,14 @@ const nvidiaMajor = 195
 // own goroutine and records what it finds as it goes, so a result is there
 // even when a tenant has made the scan slow.
 type gpuScan struct {
-	stop atomic.Bool
+	stop    atomic.Bool
+	devices map[fileID]bool // the node's /dev/nvidia*
 
 	mu         sync.Mutex
 	found      []process
 	unreadable int
 	overCap    int
+	changed    int // processes whose threads ended while being read
 	unchecked  int // processes not finished yet
 }
 
@@ -68,6 +70,29 @@ func isNvidiaDevice(st fileStat) bool { return st.isCharDevice() && st.major == 
 
 func nvidiaPath(target string) bool { return strings.HasPrefix(target, "/dev/nvidia") }
 
+// errChanged is a part of a process that was gone while the process was not.
+var errChanged = errors.New("a thread ended while its process was read")
+
+// running says whether a process still has a thread that runs.
+func running(base string) bool {
+	data, _, err := readFile(filepath.Join(base, "status"))
+	if err != nil {
+		return !gone(err)
+	}
+	zombie, threads := false, 0
+	for _, line := range strings.Split(string(data), "\n") {
+		if f := strings.Fields(line); len(f) > 1 {
+			switch f[0] {
+			case "State:":
+				zombie = f[1] == "Z"
+			case "Threads:":
+				threads, _ = strconv.Atoi(f[1])
+			}
+		}
+	}
+	return !zombie || threads > 1
+}
+
 // openTables calls visit for each open file of a process, those of its threads
 // too, since a thread can have its own table; i is the file's place in its
 // table. It reports whether there was more than it reads, and stops early when
@@ -92,14 +117,20 @@ func (s *gpuScan) openTables(base string, visit func(link string, i int, thread 
 		}
 		return false, nil
 	}
-	if holds, err = table(filepath.Join(base, "fd"), false); holds || err != nil {
+	changed := false
+	// lost notes a part that is gone; any other error ends the reading.
+	lost := func(err error) bool {
+		if err != nil && gone(err) {
+			changed = true
+			return false
+		}
+		return err != nil
+	}
+	if holds, err = table(filepath.Join(base, "fd"), false); holds || lost(err) {
 		return holds, more, err
 	}
 	tasks, over, err := openFiles(filepath.Join(base, "task"), maxTasks)
-	if err != nil {
-		if missing(err) {
-			err = nil
-		}
+	if err != nil && !missing(err) {
 		return false, more, err
 	}
 	more = more || over
@@ -108,39 +139,98 @@ func (s *gpuScan) openTables(base string, visit func(link string, i int, thread 
 			continue
 		}
 		holds, err = table(filepath.Join(base, "task", tid, "fd"), true)
-		if holds || (err != nil && !gone(err)) {
+		if holds || lost(err) {
 			return holds, more, err
 		}
+	}
+	if changed && running(base) {
+		return false, more, errChanged
 	}
 	return false, more, nil
 }
 
 // mapped looks for a device that is mapped into memory, which stays when the
-// file is closed.
+// file is closed. When the main thread has ended, its mappings read as empty
+// and those of another thread are read, which shares them.
 func (s *gpuScan) mapped(base string) (holds, more bool, err error) {
-	f, _, err := openRegular(filepath.Join(base, "maps"))
-	if err != nil {
-		if missing(err) {
-			err = nil
-		}
+	holds, more, seen, err := s.maps(filepath.Join(base, "maps"))
+	if holds || seen || (err != nil && !gone(err)) {
+		return holds, more, err
+	}
+	tasks, _, err := openFiles(filepath.Join(base, "task"), maxTasks)
+	if err != nil && !missing(err) {
 		return false, false, err
+	}
+	for _, tid := range tasks {
+		holds, more, seen, err = s.maps(filepath.Join(base, "task", tid, "maps"))
+		if holds || seen || (err != nil && !gone(err)) {
+			return holds, more, err
+		}
+	}
+	if running(base) {
+		return false, false, errors.New("no mappings can be read")
+	}
+	return false, false, nil
+}
+
+// maps reads one list of mappings. A mapping is of a device of the node's by
+// its path, or by the file behind it whatever the path says. seen is false
+// when there was nothing to read.
+func (s *gpuScan) maps(file string) (holds, more, seen bool, err error) {
+	f, _, err := openRegular(file)
+	if err != nil {
+		return false, false, false, err
 	}
 	defer f.Close()
 	lines := bufio.NewScanner(f)
 	lines.Buffer(make([]byte, 0, 4<<10), maxFileSize)
 	for n := 0; lines.Scan(); n++ {
 		if n >= maxMapLines || s.stop.Load() {
-			return false, true, nil
+			return false, true, true, nil
 		}
-		line := lines.Bytes()
-		if !bytes.Contains(line, []byte("/dev/nvidia")) {
-			continue
+		seen = true
+		// address, permissions, offset, device, inode, path
+		fields := bytes.Fields(lines.Bytes())
+		if len(fields) < 6 {
+			continue // no file behind it
 		}
-		if f := strings.Fields(string(line)); len(f) > 5 && nvidiaPath(f[5]) {
-			return true, false, nil
+		if bytes.HasPrefix(fields[5], []byte("/dev/nvidia")) || s.devices[mappedFile(fields[3], fields[4])] {
+			return true, false, true, nil
 		}
 	}
-	return false, false, lines.Err()
+	return false, false, seen, lines.Err()
+}
+
+func mappedFile(dev, inode []byte) fileID {
+	major, minor, _ := strings.Cut(string(dev), ":")
+	a, err1 := strconv.ParseUint(major, 16, 32)
+	b, err2 := strconv.ParseUint(minor, 16, 32)
+	ino, err3 := strconv.ParseUint(string(inode), 10, 64)
+	if err1 != nil || err2 != nil || err3 != nil || ino == 0 {
+		return fileID{}
+	}
+	return fileID{uint32(a), uint32(b), ino}
+}
+
+// nvidiaNodes lists the files behind the node's NVIDIA devices.
+func (h *host) nvidiaNodes() map[fileID]bool {
+	nodes := map[fileID]bool{}
+	for _, rel := range []string{"dev", "dev/nvidia-caps", "dev/nvidia-caps-imex-channels"} {
+		dir, err := h.resolve(rel)
+		if err != nil {
+			continue
+		}
+		names, _ := h.names(rel) // mappings are also matched by path
+		for _, name := range names {
+			if rel == "dev" && !strings.HasPrefix(name, "nvidia") {
+				continue
+			}
+			if st, err := h.opt.statEntry(filepath.Join(dir, name)); err == nil && st.node.ino != 0 {
+				nodes[st.node] = true
+			}
+		}
+	}
+	return nodes
 }
 
 // run looks at the processes in three passes. The first reads where a few open
@@ -155,6 +245,8 @@ func (s *gpuScan) run(proc string, strays []process, stat func(string) (fileStat
 			switch {
 			case holds:
 				s.found = append(s.found, p)
+			case errors.Is(err, errChanged):
+				s.changed++
 			case err != nil && !gone(err):
 				s.unreadable++
 			}
@@ -193,8 +285,11 @@ func (s *gpuScan) run(proc string, strays []process, stat func(string) (fileStat
 			return err == nil && nvidiaPath(target)
 		})
 		moreMaps := false
-		if !holds && err == nil {
-			holds, moreMaps, err = s.mapped(base(p))
+		if !holds && (err == nil || errors.Is(err, errChanged)) {
+			changed := err
+			if holds, moreMaps, err = s.mapped(base(p)); err == nil && !holds {
+				err = changed
+			}
 		}
 		switch {
 		case holds || err != nil:
@@ -207,16 +302,9 @@ func (s *gpuScan) run(proc string, strays []process, stat func(string) (fileStat
 		}
 	}
 	for _, p := range last {
-		asked := map[string]bool{} // threads mostly share one table
-		holds, _, err := s.openTables(base(p), func(link string, _ int, thread bool) bool {
-			if thread {
-				target, err := os.Readlink(link)
-				key := filepath.Base(link) + " " + target
-				if err != nil || asked[key] {
-					return false
-				}
-				asked[key] = true
-			}
+		// Threads can have tables of their own with the same text in a link,
+		// so every file is asked.
+		holds, _, err := s.openTables(base(p), func(link string, _ int, _ bool) bool {
 			st, err := stat(link)
 			return err == nil && isNvidiaDevice(st)
 		})
@@ -240,7 +328,7 @@ func (h *host) leftoverGPU() Result {
 	if err != nil {
 		return unknown("/proc could not be read")
 	}
-	s := &gpuScan{unchecked: len(strays)}
+	s := &gpuScan{unchecked: len(strays), devices: h.nvidiaNodes()}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -267,6 +355,8 @@ func (h *host) leftoverGPU() Result {
 		return unknown(fmt.Sprintf("the open files of %d processes were not checked in time", s.unchecked))
 	case s.overCap > 0:
 		return unknown(fmt.Sprintf("%d processes of users with no job have more open files, threads or mappings than are read", s.overCap))
+	case s.changed > 0:
+		return unknown(fmt.Sprintf("%d processes of users with no job ended threads while their files were read", s.changed))
 	case s.unreadable > 0:
 		return unknown(fmt.Sprintf("the open files of %d processes could not be read (run as root)", s.unreadable))
 	}
