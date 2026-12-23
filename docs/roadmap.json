@@ -124,7 +124,7 @@
           "id": "rule-slurm-metrics",
           "title": "Slurm metrics open without a login",
           "summary": "Slurm 25.11 and newer can serve job, user and node metrics over HTTP. When this is on, the default asks for no login, and everyone can read them unless private data is configured. A rule should flag it.",
-          "status": "next",
+          "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "The rule finds the open setting in saved Slurm configuration and stays quiet when only listed users have access."
@@ -133,7 +133,7 @@
           "id": "rule-inference",
           "title": "Inference servers open across namespaces",
           "summary": "A rule that flags model servers such as vLLM and Triton that any tenant can call without authentication.",
-          "status": "later",
+          "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "The rule fires on an open server fixture and stays quiet when callers are limited."
@@ -166,14 +166,41 @@
         },
         {
           "id": "ib-pkeys",
-          "title": "InfiniBand partition keys",
-          "summary": "Check whether each tenant has its own InfiniBand partition. Outside testers found wrong or missing keys at GPU cloud providers in 2026.",
+          "title": "InfiniBand partition keys on real hardware",
+          "summary": "Run the InfiniBand rules against a live fabric. Outside testers found wrong or missing keys at GPU cloud providers in 2026.",
           "status": "blocked",
           "scenarios": [],
           "needs": [
             "RDMA hardware"
           ],
           "done_when": "The check finds a shared partition and passes a separated one on real hardware."
+        },
+        {
+          "id": "rule-ib-files",
+          "title": "InfiniBand settings from saved files",
+          "summary": "Read saved OpenSM settings and partition tables, and flag tenants that share the default partition or a subnet manager with weak protection.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The rules fire on a shared partition in saved files, stay quiet on a separated one, and never print a key."
+        },
+        {
+          "id": "rule-secondary-net",
+          "title": "Secondary networks between tenants",
+          "summary": "Rules for Multus, macvlan and SR-IOV networks that one tenant can attach to or share with another.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Each rule fires on its fixture and stays quiet on a default OpenShift network setup."
+        },
+        {
+          "id": "rule-schedulers",
+          "title": "GPU sharing in HAMi, Volcano and KAI Scheduler",
+          "summary": "Rules for GPU limits that a tenant can switch off, and for GPUs shared between tenants through these schedulers.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Each rule names the setting it read and stays quiet when one tenant shares a GPU with itself."
         }
       ]
     },
@@ -285,6 +312,17 @@
             "One GPU node"
           ],
           "done_when": "A fault on a lab GPU appears in the records with the right pod."
+        },
+        {
+          "id": "node-check",
+          "title": "Node check for existing health tools",
+          "summary": "A quick, read-only check of one node with the exit codes that Meta GCM, Node Health Check, Slurm and Node Problem Detector expect.",
+          "status": "active",
+          "scenarios": [
+            "S3"
+          ],
+          "needs": [],
+          "done_when": "The check gives the right code in each tool, and a value it cannot read is never reported as healthy."
         }
       ]
     },
@@ -372,6 +410,17 @@
             "Correlate command"
           ],
           "done_when": "One command runs all cross-layer rules and one evaluation reports all seven scenarios."
+        },
+        {
+          "id": "slurm-gpu-owner",
+          "title": "Which Slurm job owns which GPU",
+          "summary": "Read the GPU index of each job from Slurm, so GPU use outside a job can be judged per GPU and not only per node.",
+          "status": "active",
+          "scenarios": [
+            "S3"
+          ],
+          "needs": [],
+          "done_when": "The rule finds a job using a GPU given to another job in synthetic data, and stays quiet when jobs start or end between snapshots."
         }
       ]
     },
@@ -610,7 +659,7 @@
           "id": "int-prometheus",
           "title": "Prometheus metrics and alerts",
           "summary": "Export scan results and anomaly findings as metrics, with example alerts and a dashboard. On OpenShift this uses monitoring for user projects.",
-          "status": "next",
+          "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "A finding on a CPU-only lab cluster raises a Prometheus alert and clears after the fix."
@@ -619,7 +668,7 @@
           "id": "int-netobserv",
           "title": "Network flows from NetObserv",
           "summary": "Read flow records from the Network Observability operator, which runs on Kubernetes and OpenShift. They carry bytes per pod, which the data theft and tenant contact rules need.",
-          "status": "next",
+          "status": "active",
           "scenarios": [
             "S2",
             "S4",
@@ -677,17 +726,17 @@
         {
           "id": "int-openreports",
           "title": "Findings inside the cluster",
-          "summary": "Write findings as OpenReports objects that other policy tools can show. Off by default, because it needs write access.",
-          "status": "later",
+          "summary": "Write findings as OpenReports objects that other policy tools can show. GPUWarden writes a file and you apply it, so the scanner needs no write access.",
+          "status": "active",
           "scenarios": [],
           "needs": [],
-          "done_when": "Findings appear as reports in the cluster, and the default install still has no write permission."
+          "done_when": "The objects pass the published schema and show up in a tool that reads OpenReports."
         },
         {
           "id": "int-sarif",
           "title": "Findings in pull requests",
           "summary": "Write SARIF, so a manifest that breaks isolation is flagged in code review before it reaches the cluster.",
-          "status": "next",
+          "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "GitHub code scanning shows a finding on the right line of a bad manifest."
@@ -700,6 +749,42 @@
           "scenarios": [],
           "needs": [],
           "done_when": "The chart installs and uninstalls cleanly on both lab platforms, and a test proves it grants no write access."
+        },
+        {
+          "id": "int-library",
+          "title": "Use inside other products",
+          "summary": "A small Go package and a documented report format, so another product can run the checks itself. An incomplete scan returns an error.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Another program can run a scan with a few lines of Go and gets the same findings as the command."
+        },
+        {
+          "id": "int-defectdojo",
+          "title": "DefectDojo import",
+          "summary": "Write findings in the format DefectDojo imports, with a stable identity for each finding.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Importing the same scan twice creates no duplicates, and an incomplete scan closes nothing."
+        },
+        {
+          "id": "int-ufm",
+          "title": "NVIDIA UFM",
+          "summary": "Read partitions and their members from the UFM REST API, read only, and check whether tenants share one.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The collector reads a real UFM and the rules match what its administrator sees."
+        },
+        {
+          "id": "int-aicr",
+          "title": "NVIDIA AI Cluster Runtime",
+          "summary": "Run the checks as an external validator during cluster validation.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "A validation run on a lab cluster shows the result, and an incomplete scan never counts as passed."
         }
       ]
     },
@@ -829,8 +914,8 @@
         {
           "id": "release",
           "title": "First public release",
-          "summary": "Signed binaries, a container image and a software bill of materials. The release pipeline is ready and nothing has been published yet.",
-          "status": "later",
+          "summary": "Signed archives, a container image, a software bill of materials and a kubectl plugin. Nothing has been published yet.",
+          "status": "active",
           "scenarios": [],
           "needs": [
             "Owner approval"
