@@ -579,10 +579,16 @@ Notes on these rules:
 ### Open inference servers (GPW-066)
 
 A server is recognized by its command (`vllm serve`, `sglang serve`,
-`tritonserver`, `text-generation-launcher`, `ollama serve`,
-`python -m sglang.launch_server`, `python -m dynamo.frontend`), or by the
-vLLM, TGI or Ollama image when the pod names no command. What counts as
-limiting callers, as each project documents it:
+`tritonserver`, `text-generation-launcher`, `ollama serve` or `start`,
+`python -m vllm.entrypoints.cli.main serve`, `python -m sglang.launch_server`,
+`python -m dynamo.frontend`), or by the vLLM, TGI (also Google's TGI container)
+or Ollama image when the pod names no command. A copy of an image under another
+name, with arguments only and no command, is not recognized. Each command of a
+script is judged on its own. For a known server image the answer is always a
+finding, a not judged note, quiet because callers are limited, or quiet
+because nothing serves (`sleep`, `vllm bench`, `ollama pull`, `--headless`,
+a second SGLang node, an init container). What counts as limiting callers, as
+each project documents it:
 
 | Server | Listens on by default | Quiet when |
 | --- | --- | --- |
@@ -596,20 +602,32 @@ limiting callers, as each project documents it:
 - A quiet result does not mean the whole port is protected. vLLM's key covers
   only the `/v1`, `/v2`, `/inference` and `/cohere` paths, and TGI's leaves
   `/info` and `/metrics` open. The rule does not report that.
-- A key taken from a Secret or a variable counts as set. The Secret is never
-  read.
+- vLLM's gRPC servers check no key: `--grpc` replaces HTTP with one, and
+  `--grpc-port` adds one next to it.
+- A key taken from a Secret or a ConfigMap, or printed by a command in the
+  script, counts as set. The Secret is never read. An empty key is not set. A
+  reference that is optional, or a variable the spec does not set, is not
+  judged.
 - NetworkPolicies are evaluated for the server's port: pod selectors, policy
   types, rules that add up, port ranges and named ports. A `from` that admits
   every namespace counts, also with a `podSelector` next to it, since any
-  tenant can set that label. A selector that names some namespaces counts as
-  limiting them, whatever they are.
+  tenant can set that label. So does a `namespaceSelector` made only of
+  `NotIn` and `DoesNotExist`. A selector that requires a namespace label counts
+  as limiting, whatever the namespaces are. An address block counts as the
+  other rules read it, and a wide private block that does not count that way
+  is not judged.
 - A pod with `hostNetwork` is reported whatever the policies say.
-- These are listed as not judged, not as findings: a key or address that may
-  come from `envFrom` or a reference, `--config`, `--middleware`, a script or a
-  variable that may add options, a server on loopback next to a container
-  other tenants can reach, and Cilium, admin (`AdminNetworkPolicy` and
-  similar) or Calico policies that could change the answer. A NetworkPolicy
-  field of the wrong type leaves the scan incomplete (exit 3).
+- Cilium, admin (`AdminNetworkPolicy` and similar) and Calico policies are not
+  evaluated. One that clearly selects other namespaces or pods is ignored. One
+  that might block the callers leaves the finding, marked unconfirmed in its
+  message. One that might let callers past a NetworkPolicy is listed as not
+  judged.
+- Also listed as not judged: a key or address that may come from `envFrom` or a
+  reference, `--config`, `--middleware`, a script or program that is not read,
+  a variable that may add options, and a server on loopback next to a
+  container other tenants can reach. A NetworkPolicy field of the wrong type
+  leaves the scan incomplete (exit 3). When no other namespace can reach the
+  pod on any port, none of these is listed.
 - In saved files the rule needs the `Namespace` object or a NetworkPolicy of
   the namespace. Without either, the input may just leave the policies out,
   and the server is listed as not judged.

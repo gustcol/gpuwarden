@@ -76,7 +76,7 @@ func TestOpenServerAuth(t *testing.T) {
 		{"key flag", server(vllm, withArgs("--api-key, s3cret"), ""), quiet, ""},
 		{"key flag with equals and underscore", server(vllm, withArgs("--api_key=s3cret"), ""), quiet, ""},
 		{"key from a variable", server(vllm, withArgs("--api-key, $(KEY)")+ref("KEY"), ""), quiet, ""},
-		{"key variable in a script", server(vllm, shell(`vllm serve m --api-key "$KEY"`), ""), quiet, ""},
+		{"key variable in a script", server(vllm, shell(`vllm serve m --api-key "$KEY"`)+ref("KEY"), ""), quiet, ""},
 		{"empty key flag", server(vllm, withArgs("--api-key, ''"), ""), fires, "no --api-key"},
 		{"VLLM_API_KEY", server(vllm, ", env: [{name: VLLM_API_KEY, value: s3cret}]", ""), quiet, ""},
 		{"VLLM_API_KEY from a Secret", server(vllm, ref("VLLM_API_KEY"), ""), quiet, ""},
@@ -214,13 +214,13 @@ func TestOpenServerPolicies(t *testing.T) {
 		{"other named port", openPolicy("p", ports("[{port: metrics}]")), quiet, ""},
 		{"UDP", openPolicy("p", ports("[{port: 8000, protocol: UDP}]")), quiet, ""},
 		{"protocol only", openPolicy("p", ports("[{protocol: TCP}]")), fires, "NetworkPolicy p"},
-		{"Cilium", cilium("{endpointSelector: {}, ingress: [{fromEndpoints: [{}]}]}"), noted, "not evaluated"},
+		{"Cilium", cilium("{endpointSelector: {}, ingress: [{fromEndpoints: [{}]}]}"), fires, "Unconfirmed"},
 		{"Cilium egress only", cilium("{endpointSelector: {}, egress: [{}]}"), fires, "no NetworkPolicy"},
 		{"Cilium allow all next to a deny", deny + cilium("{endpointSelector: {}, ingress: [{fromEntities: [all]}]}"), noted, "not evaluated"},
-		{"admin policy", anp("Deny"), noted, "not evaluated"},
+		{"admin policy", anp("Deny"), fires, "Unconfirmed"},
 		{"admin allow next to a deny", deny + anp("Allow"), noted, "not evaluated"},
 		{"admin deny next to a deny", deny + anp("Deny"), quiet, ""},
-		{"Calico policy", "apiVersion: projectcalico.org/v3\nkind: NetworkPolicy\nmetadata: {name: q, namespace: tenant-a}\nspec: {ingress: [{action: Allow}]}\n---\n", noted, "not evaluated"},
+		{"Calico policy", "apiVersion: projectcalico.org/v3\nkind: NetworkPolicy\nmetadata: {name: q, namespace: tenant-a}\nspec: {ingress: [{action: Allow}]}\n---\n", fires, "Unconfirmed"},
 		{"unknown operator", openPolicy("p", "{podSelector: {matchExpressions: [{key: app, operator: Like}]}}"), noted, "unknown selector operator"},
 		{"podSelector of the wrong type", openPolicy("p", "{podSelector: all}"), wrong, "spec.podSelector"},
 		{"port of the wrong type", openPolicy("p", ports("[{port: true}]")), wrong, "ports[].port"},
@@ -298,8 +298,8 @@ func TestInferenceSwitchNotesFromSources(t *testing.T) {
 	for name, c := range map[string]struct{ manifest, say string }{
 		"LoRA from a reference":                  {server(vllm, withArgs("--enable-lora")+", env: ["+ref("VLLM_ALLOW_RUNTIME_LORA_UPDATING")+"]", ""), "VLLM_ALLOW_RUNTIME_LORA_UPDATING"},
 		"LoRA from envFrom":                      {server(vllm, withArgs("--enable-lora")+source, ""), "VLLM_ALLOW_RUNTIME_LORA_UPDATING"},
-		"envFrom without LoRA":                   {server(vllm, source, ""), ""},
-		"LoRA set in env":                        {server(vllm, withArgs("--enable-lora")+", env: [{name: VLLM_ALLOW_RUNTIME_LORA_UPDATING, value: '0'}]"+source, ""), ""},
+		"envFrom without LoRA":                   {server(vllm, source, ""), "VLLM_SERVER_DEV_MODE"},
+		"LoRA set in env":                        {server(vllm, withArgs("--enable-lora")+", env: [{name: VLLM_ALLOW_RUNTIME_LORA_UPDATING, value: '0'}]"+source, ""), "VLLM_SERVER_DEV_MODE"},
 		"admin switch from a reference":          {server(dynamo, frontend+", env: ["+ref("DYN_ENABLE_FRONTEND_ADMIN_API")+", {name: DYN_FRONTEND_ADMIN_HOST, value: 0.0.0.0}]", ""), "admin API"},
 		"admin switch from envFrom":              {server(dynamo, frontend+source, ""), "admin API"},
 		"admin host from envFrom":                {server(dynamo, frontend+", env: [{name: DYN_ENABLE_FRONTEND_ADMIN_API, value: '1'}]"+source, ""), "admin API"},
@@ -307,7 +307,8 @@ func TestInferenceSwitchNotesFromSources(t *testing.T) {
 		"envFrom on another container":           {server(other, source, ""), ""},
 	} {
 		got := notesOf(t, "GPW-064", c.manifest)
-		if (c.say == "") != (got == "") || !strings.Contains(got, c.say) {
+		lora := strings.Contains(got, "VLLM_ALLOW_RUNTIME_LORA_UPDATING")
+		if (c.say == "") != (got == "") || !strings.Contains(got, c.say) || lora != strings.HasPrefix(name, "LoRA from") {
 			t.Errorf("%s: %q", name, got)
 		}
 	}

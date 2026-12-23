@@ -442,7 +442,7 @@ func InferenceNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 			if _, unread := commandWords(c); unread {
 				commands = append(commands, place+" container "+cname(c))
 			}
-			if _, unread := devMode(c); unread {
+			if _, unread := devMode(c); unread || devModeFromSource(c) {
 				modes = append(modes, place+" container "+cname(c))
 			}
 			if _, unread := adminHost(c); adminAPI(c) && unread {
@@ -466,11 +466,23 @@ func InferenceNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 			Detail: fmt.Sprintf(format, shortList(slices.Compact(places)))})
 	}
 	add("command not judged (%s): it starts a shell in a form that is not read, is too long or nested too deep, or leaves a quote open", commands)
-	add("VLLM_SERVER_DEV_MODE not judged (%s): it is not a number vLLM accepts, or comes from a reference that is not read", modes)
+	add("VLLM_SERVER_DEV_MODE not judged (%s): it is not a number vLLM accepts, or comes from a reference or envFrom that is not read", modes)
 	add("DYN_FRONTEND_ADMIN_HOST not judged (%s): it comes from a reference or a variable the scan cannot read", hosts)
 	add("VLLM_ALLOW_RUNTIME_LORA_UPDATING not judged (%s): it may come from envFrom or a reference that is not read", lora)
 	add("Dynamo frontend admin API not judged (%s): DYN_ENABLE_FRONTEND_ADMIN_API or DYN_FRONTEND_ADMIN_HOST may come from envFrom or a reference that is not read", admin)
 	return out
+}
+
+// devModeFromSource reports that envFrom may turn on the development mode of a
+// vLLM server.
+func devModeFromSource(c map[string]any) bool {
+	const name = "VLLM_SERVER_DEV_MODE"
+	if envEntry(c, name) != nil || !envFromMay(c, name) {
+		return false
+	}
+	image, _ := serverImage(model.Str(c, "image"))
+	found, _, _ := readContainer(c).launches(image)
+	return image == serverVLLM || slices.ContainsFunc(found, func(l launched) bool { return l.server == serverVLLM })
 }
 
 // hiddenSwitch reports a variable whose value the scan cannot see: it comes
@@ -502,8 +514,9 @@ func adminUnread(c map[string]any) bool {
 	if !hiddenSwitch(c, enable) {
 		return false
 	}
-	found, script := servers(c)
-	frontend := script == serverDynamo || slices.ContainsFunc(found, func(l launched) bool { return l.server == serverDynamo })
+	image, _ := serverImage(model.Str(c, "image"))
+	found, _, _ := readContainer(c).launches(image)
+	frontend := image == serverDynamo || slices.ContainsFunc(found, func(l launched) bool { return l.server == serverDynamo })
 	if envEntry(c, enable) == nil && !frontend {
 		return false
 	}

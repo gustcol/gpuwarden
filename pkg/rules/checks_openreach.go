@@ -5,6 +5,7 @@ package rules
 
 import (
 	"fmt"
+	"net/netip"
 	"slices"
 	"sort"
 	"strconv"
@@ -142,8 +143,75 @@ func shape(p model.Resource) policyProblem {
 func admitsOtherNamespaces(rule map[string]any) bool {
 	return ruleAllowsAll(rule, "from") || slices.ContainsFunc(model.Slice(rule, "from"), func(peer map[string]any) bool {
 		_, block := peer["ipBlock"]
-		return !block && namespacesAreEverything(peer)
+		return !block && (namespacesAreEverything(peer) || namespacesOnlyExcluded(peer))
 	})
+}
+
+// namespacesOnlyExcluded reports a namespace selector that only says what a
+// namespace must not have. A tenant namespace without the label gets in.
+func namespacesOnlyExcluded(peer map[string]any) bool {
+	sel, ok := peer["namespaceSelector"].(map[string]any)
+	if !ok || len(model.Map(sel, "matchLabels")) > 0 {
+		return false
+	}
+	exprs := model.Slice(sel, "matchExpressions")
+	return len(exprs) > 0 && !slices.ContainsFunc(exprs, func(e map[string]any) bool {
+		op := model.Str(e, "operator")
+		return op != "NotIn" && (op != "DoesNotExist" || model.Str(e, "key") == metadataNameLabel)
+	})
+}
+
+// podRanges are the private ranges that pod addresses come from.
+var podRanges = []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8"), netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"), netip.MustParsePrefix("100.64.0.0/10"), netip.MustParsePrefix("fc00::/7")}
+
+// widePrivateBlock reports a rule with an address block wide enough to hold
+// the pods of other namespaces.
+func widePrivateBlock(rule map[string]any) bool {
+	return slices.ContainsFunc(model.Slice(rule, "from"), func(peer map[string]any) bool {
+		block, err := netip.ParsePrefix(model.Str(peer, "ipBlock", "cidr"))
+		if err != nil {
+			return false
+		}
+		wide := 16
+		if block.Addr().Is6() {
+			wide = 64
+		}
+		return block.Bits() <= wide && slices.ContainsFunc(podRanges, block.Overlaps)
+	})
+}
+
+// ingressRules are the rules as the API server reads them: a null rule is an
+// empty one, and a null field of a peer is absent.
+func ingressRules(p model.Resource) (out []map[string]any) {
+	spec, _ := p["spec"].(map[string]any)
+	list, _ := spec["ingress"].([]any)
+	for _, item := range list {
+		rule, ok := item.(map[string]any)
+		if !ok && item != nil {
+			continue
+		}
+		clean := map[string]any{}
+		for k, v := range rule {
+			clean[k] = v
+		}
+		if from, ok := rule["from"].([]any); ok {
+			var peers []any
+			for _, v := range from {
+				peer, _ := v.(map[string]any)
+				kept := map[string]any{}
+				for k, value := range peer {
+					if value != nil {
+						kept[k] = value
+					}
+				}
+				peers = append(peers, kept)
+			}
+			clean["from"] = peers
+		}
+		out = append(out, clean)
+	}
+	return out
 }
 
 // portAllowed reports whether a rule covers a TCP port of the pod. unknown
@@ -192,15 +260,118 @@ func portAllowed(rule map[string]any, port int, pod podView) (yes, unknown bool)
 type reach struct {
 	open bool
 	// why ends the sentence of a finding. absent: it says a policy is missing.
-	why    string
-	absent bool
+	// unconfirmed: a policy that is not evaluated might still close it.
+	why                 string
+	absent, unconfirmed bool
 	// notJudged and wrongType say why the answer is not known.
 	notJudged, wrongType string
 }
 
-// ciliumIngress says what Cilium policies that could apply to the namespace do
-// about ingress. They are not evaluated.
-func ciliumIngress(ns string, ix *resIndex) (some, opens, denies bool) {
+// checkedPolicy is one NetworkPolicy of a namespace, read once.
+type checkedPolicy struct {
+	name     string
+	problem  policyProblem
+	selector map[string]any
+	// open are the rules that let other namespaces in, blocks those with a
+	// wide private address block.
+	open, blocks []map[string]any
+}
+
+// openCache keeps what GPW-066 reads again for every pod. The counters tell a
+// test how much work was done.
+type openCache struct {
+	policies     map[string][]checkedPolicy
+	admin        map[string][]model.Resource
+	shaped, read int
+}
+
+func (sc *scope) openCache() *openCache {
+	if sc.open == nil {
+		sc.open = &openCache{policies: map[string][]checkedPolicy{}, admin: map[string][]model.Resource{}}
+	}
+	return sc.open
+}
+
+// ingressPolicies are the NetworkPolicies of the namespace that bear on
+// ingress, and every one that could not be read.
+func (sc *scope) ingressPolicies(all []model.Resource, ns string) []checkedPolicy {
+	cache := sc.openCache()
+	if out, ok := cache.policies[ns]; ok {
+		return out
+	}
+	out := []checkedPolicy{}
+	for _, p := range netPolicies(ns, sc.index(all)) {
+		if !kubernetesPolicy(p) {
+			continue
+		}
+		cache.shaped++
+		c := checkedPolicy{name: p.Name(), problem: shape(p), selector: model.Map(p, "spec", "podSelector")}
+		if c.problem == (policyProblem{}) {
+			if ingress, _ := policyTypes(p); !ingress {
+				out = append(out, checkedPolicy{name: p.Name(), selector: nil, problem: policyProblem{}})
+				continue
+			}
+			c.selector = map[string]any{}
+			if sel := model.Map(p, "spec", "podSelector"); sel != nil {
+				c.selector = sel
+			}
+			for _, rule := range ingressRules(p) {
+				if admitsOtherNamespaces(rule) {
+					c.open = append(c.open, rule)
+				} else if widePrivateBlock(rule) {
+					c.blocks = append(c.blocks, rule)
+				}
+			}
+		}
+		out = append(out, c)
+	}
+	cache.policies[ns] = out
+	return out
+}
+
+// selectorExcludes reports that a label selector clearly does not select an
+// object with these labels. later names labels that may still be added.
+func selectorExcludes(sel map[string]any, labels map[string]string, later bool) bool {
+	return sel != nil && !(later && namesControllerLabel(sel)) && !selectorMatches(sel, labels)
+}
+
+// namespaceExcluded reports a selector that names other namespaces. Only the
+// name label is certain.
+func namespaceExcluded(sel map[string]any, ns string) bool {
+	if v, ok := model.Map(sel, "matchLabels")[metadataNameLabel]; ok && fmt.Sprint(v) != ns {
+		return true
+	}
+	return slices.ContainsFunc(model.Slice(sel, "matchExpressions"), func(e map[string]any) bool {
+		if model.Str(e, "key") != metadataNameLabel {
+			return false
+		}
+		named := slices.Contains(model.Strings(e, "values"), ns)
+		op := model.Str(e, "operator")
+		return op == "In" && !named || op == "NotIn" && named || op == "DoesNotExist"
+	})
+}
+
+// ciliumExcludes reports an endpointSelector that clearly selects other pods.
+func ciliumExcludes(sel map[string]any, ns string, pod podView) bool {
+	for k, v := range model.Map(sel, "matchLabels") {
+		key := ciliumLabelKey(k)
+		switch {
+		case key == ciliumNamespaceLabel:
+			if fmt.Sprint(v) != ns {
+				return true
+			}
+		case strings.Contains(key, "io.cilium") || strings.HasPrefix(key, "reserved:") || pod.template && slices.Contains(controllerLabels, key):
+		case pod.labels[key] != fmt.Sprint(v):
+			return true
+		}
+	}
+	return false
+}
+
+// unevaluated says what policies that are not evaluated might do to a pod.
+type unevaluated struct{ might, opens, blocks bool }
+
+func ciliumIngress(ns string, pod podView, ix *resIndex) (out unevaluated) {
 	for _, list := range [][]model.Resource{ix.byKindNS[kindCiliumPolicy][ns], ix.byKind[kindCiliumClusterPol]} {
 		for _, r := range list {
 			clusterWide := r.Kind() == kindCiliumClusterPol
@@ -211,56 +382,63 @@ func ciliumIngress(ns string, ix *resIndex) (some, opens, denies bool) {
 			for _, e := range entries {
 				sel, ok := e["endpointSelector"].(map[string]any)
 				allow, deny := model.Slice(e, "ingress"), model.Slice(e, "ingressDeny")
-				if !ok || len(allow)+len(deny) == 0 || (clusterWide && otherNamespaceOnly(sel, ns)) {
+				if !ok || len(allow)+len(deny) == 0 || ciliumExcludes(sel, ns, pod) {
 					continue
 				}
-				some = true
-				denies = denies || len(deny) > 0
+				// A policy that selects a pod closes it to all it does not allow.
+				out.might, out.blocks = true, true
 				for _, rule := range allow {
-					opens = opens || ciliumRuleOpen(rule, "ingress", clusterWide)
+					out.opens = out.opens || ciliumRuleOpen(rule, "ingress", clusterWide)
 				}
 			}
 		}
 	}
-	return some, opens, denies
+	return out
 }
 
-// otherNamespaceOnly reports a selector that pins another namespace.
-func otherNamespaceOnly(sel map[string]any, ns string) bool {
-	for k, v := range model.Map(sel, "matchLabels") {
-		if ciliumLabelKey(k) == ciliumNamespaceLabel && fmt.Sprint(v) != ns {
-			return true
+// adminIngress says what cluster wide policies, and namespaced ones of other
+// makers, might do. A baseline policy counts only where no NetworkPolicy does.
+func adminIngress(all []model.Resource, ns string, pod podView, isolated bool, sc *scope) (out unevaluated) {
+	cache := sc.openCache()
+	list, ok := cache.admin[ns]
+	if !ok {
+		for _, kind := range adminPolicyKinds {
+			list = append(list, sc.ofKind(all, kind)...)
 		}
-	}
-	return false
-}
-
-// adminIngress says what cluster wide policies that are not evaluated do about
-// ingress.
-func adminIngress(all []model.Resource, ns string, sc *scope) (some, opens bool) {
-	var list []model.Resource
-	for _, kind := range adminPolicyKinds {
-		list = append(list, sc.ofKind(all, kind)...)
-	}
-	// Calico and others also call their namespaced policy NetworkPolicy.
-	for _, p := range sc.ofKindIn(all, "NetworkPolicy", ns) {
-		if !kubernetesPolicy(p) {
-			list = append(list, p)
+		// Calico and others also call their namespaced policy NetworkPolicy.
+		for _, p := range sc.ofKindIn(all, "NetworkPolicy", ns) {
+			if !kubernetesPolicy(p) {
+				list = append(list, p)
+			}
 		}
+		cache.admin[ns] = list
 	}
 	for _, p := range list {
 		rules := model.Slice(p, "spec", "ingress")
-		if len(rules) == 0 {
+		if len(rules) == 0 || isolated && p.Kind() == "BaselineAdminNetworkPolicy" {
 			continue
 		}
-		some = true
+		subject := model.Map(p, "spec", "subject")
+		pods := model.Map(subject, "pods")
+		if namespaceExcluded(model.Map(subject, "namespaces"), ns) || namespaceExcluded(model.Map(pods, "namespaceSelector"), ns) ||
+			selectorExcludes(model.Map(pods, "podSelector"), pod.labels, pod.template) {
+			continue
+		}
+		// The selectors of other makers are not read.
+		other := subject == nil
 		for _, rule := range rules {
-			if a := model.Str(rule, "action"); a == "Allow" || a == "Accept" {
-				opens = true
+			switch model.Str(rule, "action") {
+			case "Allow", "Accept":
+				out.opens, out.might = true, true
+				out.blocks = out.blocks || other
+			case "Deny":
+				out.blocks, out.might = true, true
+			default:
+				out.blocks, out.might = out.blocks || other, out.might || other
 			}
 		}
 	}
-	return some, opens
+	return out
 }
 
 func kubernetesPolicy(p model.Resource) bool {
@@ -276,64 +454,59 @@ func reachable(all []model.Resource, ns string, pod podView, port int, sc *scope
 		return reach{open: true, why: "hostNetwork is set, so NetworkPolicy does not limit who can reach it"}
 	}
 	ix := sc.index(all)
-	policies := netPolicies(ns, ix)
-	policies = slices.DeleteFunc(policies, func(p model.Resource) bool { return !kubernetesPolicy(p) })
-	isolated, byPolicy := false, ""
+	policies := sc.ingressPolicies(all, ns)
+	isolated, byPolicy, byBlock := false, "", ""
 	var out reach
 	portUnknown := false
 	for _, p := range policies {
-		problem := shape(p)
-		if problem.wrongType != "" {
-			out.wrongType = "NetworkPolicy " + ns + "/" + p.Name() + " " + problem.wrongType
+		sc.openCache().read++
+		switch {
+		case p.problem.wrongType != "":
+			out.wrongType = "NetworkPolicy " + ns + "/" + p.name + " " + p.problem.wrongType
 			continue
-		}
-		if problem.unknown != "" {
-			out.notJudged = "NetworkPolicy " + p.Name() + " has an unknown " + problem.unknown
+		case p.problem.unknown != "":
+			out.notJudged = "NetworkPolicy " + p.name + " has an unknown " + p.problem.unknown
 			continue
-		}
-		if ingress, _ := policyTypes(p); !ingress {
+		case p.selector == nil:
 			continue
-		}
-		sel := model.Map(p, "spec", "podSelector")
-		if pod.template && namesControllerLabel(sel) {
-			out.notJudged = "NetworkPolicy " + p.Name() + " selects by a label that a controller adds to the pod"
+		case pod.template && namesControllerLabel(p.selector):
+			out.notJudged = "NetworkPolicy " + p.name + " selects by a label that a controller adds to the pod"
 			continue
-		}
-		if !selectorMatches(sel, pod.labels) {
+		case !selectorMatches(p.selector, pod.labels):
 			continue
 		}
 		isolated = true
-		for _, rule := range model.Slice(p, "spec", "ingress") {
-			if !admitsOtherNamespaces(rule) {
-				continue
-			}
+		for _, rule := range p.open {
 			yes, unknown := portAllowed(rule, port, pod)
 			portUnknown = portUnknown || unknown
 			if yes && byPolicy == "" {
-				byPolicy = p.Name()
+				byPolicy = p.name
+			}
+		}
+		for _, rule := range p.blocks {
+			if yes, unknown := portAllowed(rule, port, pod); (yes || unknown) && byBlock == "" {
+				byBlock = p.name
 			}
 		}
 	}
-	cilium, ciliumOpens, ciliumDenies := ciliumIngress(ns, ix)
-	admin, adminOpens := adminIngress(all, ns, sc)
-	const unevaluated = "Cilium or other policies that are not evaluated may change who can reach it"
+	cilium := ciliumIngress(ns, pod, ix)
+	admin := adminIngress(all, ns, pod, isolated, sc)
+	const unread = "Cilium or other policies that are not evaluated may change who can reach it"
+	blocks := cilium.blocks || admin.blocks
 	switch {
 	case byPolicy != "":
-		if ciliumDenies || admin {
-			return reach{notJudged: unevaluated}
-		}
-		return reach{open: true, why: "NetworkPolicy " + byPolicy + " lets callers from other namespaces reach it", wrongType: out.wrongType}
+		return reach{open: true, unconfirmed: blocks, why: "NetworkPolicy " + byPolicy + " lets callers from other namespaces reach it", wrongType: out.wrongType}
 	case out.wrongType != "" || out.notJudged != "":
 		return out
 	case portUnknown:
 		return reach{notJudged: "its port is not known and NetworkPolicies allow only some ports"}
+	case isolated && byBlock != "":
+		return reach{notJudged: "NetworkPolicy " + byBlock + " allows an address block that may hold pods of other namespaces"}
 	case isolated:
-		if ciliumOpens || adminOpens {
-			return reach{notJudged: unevaluated}
+		if cilium.opens || admin.opens {
+			return reach{notJudged: unread}
 		}
 		return reach{}
-	case cilium || admin:
-		return reach{notJudged: unevaluated}
 	case !sc.fromCluster && ix.nsObject[ns] == nil && len(policies) == 0:
 		return reach{notJudged: "the input holds neither the Namespace nor a NetworkPolicy of it, so it may leave the policies out"}
 	}
@@ -341,7 +514,7 @@ func reachable(all []model.Resource, ns string, pod podView, port int, sc *scope
 	if len(policies) > 0 {
 		why = "no NetworkPolicy selects the pod for ingress"
 	}
-	return reach{open: true, absent: true, why: why}
+	return reach{open: true, absent: true, unconfirmed: blocks, why: why}
 }
 
 func namesControllerLabel(sel map[string]any) bool {
@@ -355,103 +528,226 @@ func namesControllerLabel(sel map[string]any) bool {
 	})
 }
 
-// openServer is what GPW-066 says about one server of one container.
-type openServer struct {
-	container, server, message string
-	absent                     bool
-	// notJudged and wrongType say why there is no message, or what is left out.
-	notJudged, wrongType string
+// outcomeKind is one of the four answers GPW-066 has about a server.
+type outcomeKind int
+
+const (
+	// outcomeNone is not an answer: judgeContainer never returns it.
+	outcomeNone outcomeKind = iota
+	outcomeFinding
+	outcomeNote
+	outcomeLimited
+	outcomeNotServer
+)
+
+// outcome is what GPW-066 says about one server of one container.
+type outcome struct {
+	kind              outcomeKind
+	container, server string
+	// reason says why it is limited, not a server, or not judged. wrongType
+	// names a value of the wrong type instead.
+	reason, wrongType string
+	// The parts of a finding.
+	ports, auth         []string
+	why                 string
+	absent, unconfirmed bool
 }
 
-func openServers(res model.Resource, spec map[string]any, all []model.Resource, sc *scope) []openServer {
-	ns := res.Namespace()
-	pod := viewPod(res, spec)
-	skip := map[string]bool{}
-	for _, c := range model.Slice(spec, "initContainers") {
-		if model.Str(c, "restartPolicy") != "Always" {
-			skip[cname(c)] = true
+// judgeContainer answers for every container that has a known server image or
+// a command that starts a server, and returns nothing for any other.
+func judgeContainer(all []model.Resource, ns string, pod podView, spec, c map[string]any, ends bool, sc *scope) []outcome {
+	image, _ := serverImage(model.Str(c, "image"))
+	cc := readContainer(c)
+	found, unknown, more := cc.launches(image)
+	server := image
+	if len(found) > 0 {
+		server = found[0].server
+	}
+	if server == "" {
+		return nil
+	}
+	name := cname(c)
+	if ends {
+		return []outcome{{kind: outcomeNotServer, container: name, server: server, reason: "an init container ends before the pod serves"}}
+	}
+	var out []outcome
+	add := func(o outcome) {
+		o.container = name
+		if o.kind == outcomeFinding {
+			for i := range out {
+				if out[i].kind != outcomeFinding || out[i].server != o.server {
+					continue
+				}
+				for _, p := range o.ports {
+					if !slices.Contains(out[i].ports, p) {
+						out[i].ports = append(out[i].ports, p)
+					}
+				}
+				for _, a := range o.auth {
+					if !slices.Contains(out[i].auth, a) {
+						out[i].auth = append(out[i].auth, a)
+					}
+				}
+				return
+			}
+		}
+		out = append(out, o)
+	}
+	for _, l := range found {
+		for _, o := range judgeNetwork(all, ns, pod, spec, name, l.server, cc.judgeLaunch(l), sc) {
+			add(o)
 		}
 	}
-	var out []openServer
-	for _, c := range model.Containers(spec) {
-		if skip[cname(c)] {
-			continue
-		}
-		found, script := servers(c)
-		if script != "" {
-			// Which port it would use is not known.
-			if r := reachable(all, ns, pod, 0, sc); r.open {
-				out = append(out, openServer{container: cname(c), server: script,
-					notJudged: "what the " + strings.TrimPrefix(script, "the ") + " image runs here is not in the command, or is a script or program that is not read"})
-			}
-		}
-		for _, l := range found {
-			o := openServer{container: cname(c), server: l.server}
-			v := judgeServer(c, l)
-			switch {
-			case v.limited:
-				continue
-			case v.loopback:
-				if !proxyReachable(all, ns, pod, spec, cname(c), sc) {
-					continue
-				}
-				o.notJudged = l.server + " listens on loopback, and what the other container that serves in front of it requires is not read"
-				out = append(out, o)
-				continue
-			}
-			var ports []string
-			var why reach
-			for _, listen := range v.listeners {
-				r := reachable(all, ns, pod, listen.port, sc)
-				if r.wrongType != "" {
-					o.wrongType = r.wrongType
-				}
-				if r.notJudged != "" {
-					o.notJudged = r.notJudged
-				}
-				if !r.open {
-					continue
-				}
-				why = r
-				text := "a port that a variable sets"
-				if listen.port != 0 {
-					text = "port " + strconv.Itoa(listen.port)
-				}
-				ports = append(ports, strings.TrimSpace(listen.protocol+" "+text))
-			}
-			switch {
-			case len(ports) == 0:
-				if o.notJudged == "" && o.wrongType == "" {
-					continue
-				}
-			case v.unread != "":
-				o.notJudged = v.unread
-			default:
-				o.notJudged = ""
-				o.message = fmt.Sprintf("container %s serves %s on %s with %s, and %s",
-					cname(c), l.server, strings.Join(ports, " and "), v.auth, why.why)
-				o.absent = why.absent
-			}
-			out = append(out, o)
+	// A command that is not understood may start a server of its own.
+	covered := slices.ContainsFunc(out, func(o outcome) bool { return o.kind == outcomeFinding || o.kind == outcomeNote })
+	var unread string
+	switch {
+	case more && len(found) == maxLaunches:
+		unread = "it starts more servers than are judged"
+	case covered:
+	case len(found) > 0 && (unknown || more || cc.unread):
+		unread = "part of the command is not understood and may start another server"
+	case unknown || more || cc.unread:
+		unread = notInCommand(server)
+	case len(found) > 0:
+	case len(cc.segments) > 0 && len(model.Strings(c, "command")) > 0:
+		return []outcome{{kind: outcomeNotServer, container: name, server: server, reason: "its command starts no server"}}
+	case len(cc.segments) > 0 && !slices.ContainsFunc(cc.segments, func(s shellSegment) bool { return !harmless(cc.words[s.from:s.to]) }):
+		return []outcome{{kind: outcomeNotServer, container: name, server: server, reason: "its arguments start no server"}}
+	case cc.impliedHarmless(image):
+		return []outcome{{kind: outcomeNotServer, container: name, server: server, reason: "its arguments start no server"}}
+	default:
+		unread = notInCommand(server)
+	}
+	if unread != "" {
+		// Which port it would use is not known.
+		for _, o := range judgeNetwork(all, ns, pod, spec, name, server, verdict{listeners: []listener{{}}, unread: unread}, sc) {
+			add(o)
 		}
 	}
 	return out
 }
 
-// proxyReachable reports that another container of the pod declares a port
-// that other tenants reach.
-func proxyReachable(all []model.Resource, ns string, pod podView, spec map[string]any, server string, sc *scope) bool {
-	for _, c := range model.Containers(spec) {
-		if cname(c) == server {
-			continue
-		}
-		for _, p := range model.Slice(c, "ports") {
-			if n, ok := model.Num(p, "containerPort"); ok && n >= 1 && n <= 65535 && reachable(all, ns, pod, int(n), sc).open {
-				return true
+func notInCommand(server string) string {
+	return "what the " + strings.TrimPrefix(server, "the ") + " image runs here is not in the command, or is a script or program that is not read"
+}
+
+// judgeNetwork puts what the command shows next to who can reach the pod.
+func judgeNetwork(all []model.Resource, ns string, pod podView, spec map[string]any, name, server string, v verdict, sc *scope) []outcome {
+	one := func(kind outcomeKind, reason string) []outcome {
+		return []outcome{{kind: kind, server: server, reason: reason}}
+	}
+	// unless gives a note unless no other namespace can reach any of the ports.
+	unless := func(cause string, ports ...int) []outcome {
+		for _, port := range ports {
+			switch r := reachable(all, ns, pod, port, sc); {
+			case r.wrongType != "":
+				return []outcome{{kind: outcomeNote, server: server, reason: cause, wrongType: r.wrongType}}
+			case r.open || r.notJudged != "":
+				return one(outcomeNote, cause)
 			}
 		}
+		return one(outcomeLimited, "NetworkPolicy lets no other namespace reach it")
 	}
-	return false
+	switch {
+	case v.notServer != "":
+		return one(outcomeNotServer, v.notServer)
+	case v.limited != "":
+		return one(outcomeLimited, v.limited)
+	case v.loopback:
+		ports, others := otherPorts(spec, name)
+		if !others {
+			return one(outcomeLimited, "it listens on loopback")
+		}
+		out := unless(server+" listens on loopback, and what the other container that serves in front of it requires is not read", ports...)
+		if out[0].kind == outcomeLimited {
+			out[0].reason = "it listens on loopback"
+		}
+		return out
+	case v.unread != "":
+		return unless(v.unread, 0)
+	}
+	found := outcome{kind: outcomeFinding, server: server, unconfirmed: true}
+	var note, wrongType string
+	for _, l := range v.listeners {
+		r := reachable(all, ns, pod, l.port, sc)
+		note, wrongType = first(r.notJudged, note), first(r.wrongType, wrongType)
+		if !r.open {
+			continue
+		}
+		text := "a port that a variable sets"
+		if l.port != 0 {
+			text = "port " + strconv.Itoa(l.port)
+		}
+		found.ports = append(found.ports, strings.TrimSpace(l.protocol+" "+text))
+		if !slices.Contains(found.auth, l.auth) {
+			found.auth = append(found.auth, l.auth)
+		}
+		found.why, found.absent = r.why, r.absent
+		found.unconfirmed = found.unconfirmed && r.unconfirmed
+	}
+	var out []outcome
+	if len(found.ports) > 0 {
+		out = append(out, found)
+		note = ""
+	}
+	if note != "" || wrongType != "" {
+		out = append(out, outcome{kind: outcomeNote, server: server, reason: note, wrongType: wrongType})
+	}
+	if len(out) == 0 {
+		return one(outcomeLimited, "NetworkPolicy lets no other namespace reach it")
+	}
+	return out
+}
+
+// otherPorts lists the ports that the containers next to the server declare,
+// with 0 for one that declares none. others is false when there is none.
+func otherPorts(spec map[string]any, server string) (ports []int, others bool) {
+	ends := endingContainers(spec)
+	for _, c := range model.Containers(spec) {
+		if cname(c) == server || ends[cname(c)] {
+			continue
+		}
+		others = true
+		declared := false
+		for _, p := range model.Slice(c, "ports") {
+			if n, ok := model.Num(p, "containerPort"); ok && n >= 1 && n <= 65535 {
+				ports, declared = append(ports, int(n)), true
+			}
+		}
+		if !declared {
+			ports = append(ports, 0)
+		}
+	}
+	slices.Sort(ports)
+	ports = slices.Compact(ports)
+	// A port that is not known stands for more than are looked at.
+	if len(ports) > maxLaunches {
+		ports = []int{0}
+	}
+	return ports, others
+}
+
+// endingContainers are the init containers that end before the pod serves.
+func endingContainers(spec map[string]any) map[string]bool {
+	out := map[string]bool{}
+	for _, c := range model.Slice(spec, "initContainers") {
+		if model.Str(c, "restartPolicy") != "Always" {
+			out[cname(c)] = true
+		}
+	}
+	return out
+}
+
+func openServers(res model.Resource, spec map[string]any, all []model.Resource, sc *scope) []outcome {
+	ns := res.Namespace()
+	pod := viewPod(res, spec)
+	ends := endingContainers(spec)
+	var out []outcome
+	for _, c := range model.Containers(spec) {
+		out = append(out, judgeContainer(all, ns, pod, spec, c, ends[cname(c)], sc)...)
+	}
+	return out
 }
 
 // checkOpenServer (GPW-066) flags a tenant's inference server that asks no
@@ -465,10 +761,15 @@ func checkOpenServer(res model.Resource, all []model.Resource, sc *scope) []stri
 	}
 	var out []string
 	for _, o := range openServers(res, spec, all, sc) {
-		if o.message == "" {
+		if o.kind != outcomeFinding {
 			continue
 		}
-		msg := sc.key(o.message, "container "+o.container+" open "+o.server)
+		text := fmt.Sprintf("container %s serves %s on %s with %s, and %s",
+			o.container, o.server, strings.Join(o.ports, " and "), strings.Join(o.auth, " and "), o.why)
+		if o.unconfirmed {
+			text += ". Unconfirmed: a Cilium or other policy that is not evaluated might block those callers"
+		}
+		msg := sc.key(text, "container "+o.container+" open "+o.server)
 		// Ollama's one port also pulls, creates and deletes models.
 		if o.server == serverOllama {
 			msg = sc.severity(msg, "high")
@@ -495,9 +796,12 @@ func OpenServerNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 			return
 		}
 		for _, s := range openServers(res, spec, resources, sc) {
+			if s.kind != outcomeNote {
+				continue
+			}
 			where := place + " container " + s.container
-			if s.notJudged != "" {
-				notJudged[s.notJudged] = append(notJudged[s.notJudged], where)
+			if s.reason != "" {
+				notJudged[s.reason] = append(notJudged[s.reason], where)
 			}
 			if s.wrongType != "" {
 				wrong[s.wrongType] = append(wrong[s.wrongType], where)

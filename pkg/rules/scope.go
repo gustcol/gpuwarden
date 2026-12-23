@@ -355,6 +355,8 @@ type scope struct {
 	// of templateRunsNonRoot by namespace and ServiceAccount.
 	sccGrants []sccGrant
 	nonRoot   map[[2]string]bool
+	// open is what GPW-066 reads once for all pods.
+	open *openCache
 }
 
 // newScope builds the part of a scope that every user of it needs.
