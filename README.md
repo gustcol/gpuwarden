@@ -41,6 +41,11 @@ Open `report.html` to read the findings. To check your own cluster, read only:
 bin/gpuwarden scan --live --context my-cluster
 ```
 
+If one team has several namespaces, as with Capsule, say so with
+`--tenant-label` or `--tenant-map`, so the scan does not report a team for
+sharing with itself. See
+[Tenants with several namespaces](docs/GUIDE.md#tenants-with-several-namespaces).
+
 ## What it does
 
 | Command | What you get |

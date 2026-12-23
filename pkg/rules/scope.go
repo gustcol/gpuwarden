@@ -68,6 +68,12 @@ type Options struct {
 	// TenantNamespaces, when not empty, limits who counts as a tenant to the
 	// namespaces that match one of these names or path.Match globs.
 	TenantNamespaces []string
+	// TenantLabel is a namespace label key whose value names the tenant of the
+	// namespace, and TenantMap names it by namespace. Both come from the
+	// operator. The rules that compare tenants then count tenants, not
+	// namespaces, see tenants.go.
+	TenantLabel string
+	TenantMap   map[string]string
 	// GPUDrivers are the DRA driver names from the scan config. They count as
 	// GPU drivers next to the built-in NVIDIA one.
 	GPUDrivers []string
@@ -319,6 +325,8 @@ type scope struct {
 	// tenantPatterns holds Options.TenantNamespaces. Empty means every
 	// non-system namespace is a tenant.
 	tenantPatterns []string
+	// grouped holds the tenant of each namespace that was grouped.
+	grouped map[string]string
 	// gpuNames caches the resource names the sharing configs advertise.
 	gpuNames map[string]bool
 	// dra caches the DRA index of the scan.

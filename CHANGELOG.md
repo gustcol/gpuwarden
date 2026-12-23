@@ -6,6 +6,16 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Tenants with several namespaces
+
+- `scan --tenant-label <key>` and `--tenant-map <file>` (also `tenantLabel` and
+  `tenantMap` in the config file, `TenantLabel` and `TenantMap` in `pkg/scan`)
+  say which namespaces belong to one tenant, as with Capsule. GPW-035 to 038,
+  048, 058, 059 and 065 then count tenants, not namespaces. Grants and
+  per-namespace rules do not change. Nothing is grouped on its own. A label is
+  used only in a live scan, and only when tenants cannot write it. The report
+  says what was grouped and what was kept apart, under `scope.tenantGrouping`.
+
 ### Added
 
 - `deploy/slurm/gpuwarden-sacct-export.sh` writes one `sacct` export per day,

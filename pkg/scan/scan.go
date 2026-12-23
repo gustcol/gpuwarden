@@ -103,6 +103,16 @@ type Options struct {
 	// tenants. Names or path.Match patterns such as "team-*". One that matches
 	// nothing in the input makes the scan incomplete.
 	TenantNamespaces []string
+	// TenantLabel is a namespace label key whose value names the tenant of a
+	// namespace, such as "capsule.clastix.io/tenant". The rules that compare
+	// tenants then count tenants, not namespaces. It is used only with
+	// FromCluster, and only where the scan sees that tenants cannot write the
+	// label. Result.TenantGrouping says what came of it.
+	TenantLabel string
+	// TenantMap names the tenant of a namespace. The same grouping as with
+	// TenantLabel, also for files. A namespace where the two disagree is left
+	// on its own.
+	TenantMap map[string]string
 	// GPUDrivers are the names of DRA drivers that hand out GPUs, next to the
 	// built-in gpu.nvidia.com.
 	GPUDrivers []string
@@ -160,6 +170,9 @@ type Result struct {
 	// SkippedNamespaces are the system namespaces in the input that were not
 	// checked, see Options.IncludeSystem.
 	SkippedNamespaces []string `json:"skippedNamespaces"`
+	// TenantGrouping says which namespaces counted as one tenant. Nil unless
+	// Options asked for it.
+	TenantGrouping *rules.Grouping `json:"tenantGrouping,omitempty"`
 }
 
 // Gap is one reason why a scan is incomplete. It quotes no manifest content
@@ -334,7 +347,8 @@ func Run(ctx context.Context, in Input, opts Options) (result *Result, err error
 		PlatformNamespaces: opts.PlatformNamespaces, TenantNamespaces: opts.TenantNamespaces, GPUDrivers: opts.GPUDrivers,
 		ConfidentialNamespaces: opts.ConfidentialNamespaces, ConfidentialHandlers: opts.ConfidentialHandlers,
 		OrdinaryHandlers: opts.OrdinaryHandlers,
-		NotCollected:     map[string]bool{}, PartlyRead: map[string]bool{}, Unread: unread,
+		TenantLabel:      opts.TenantLabel, TenantMap: opts.TenantMap,
+		NotCollected: map[string]bool{}, PartlyRead: map[string]bool{}, Unread: unread,
 		MaxFindings: maxFindings, MaxMessageBytes: maxMessageBytes,
 	}
 	for _, kind := range notCollected {
@@ -406,6 +420,14 @@ func (o Options) check() error {
 	for _, p := range slices.Concat(o.TenantNamespaces, o.SystemNamespaces, o.ConfidentialNamespaces) {
 		if _, err := path.Match(p, ""); err != nil {
 			return fmt.Errorf("namespace pattern %q: %w", p, err)
+		}
+	}
+	if o.TenantLabel != "" && !rules.ValidLabelKey(o.TenantLabel) {
+		return fmt.Errorf("TenantLabel: %q is not a label key", o.TenantLabel)
+	}
+	for ns, tenant := range o.TenantMap {
+		if ns == "" || tenant == "" {
+			return errors.New("TenantMap holds an empty name")
 		}
 	}
 	for _, h := range o.OrdinaryHandlers {
@@ -502,7 +524,8 @@ func newResult(rep report.Report, catalogue []rules.Rule, ran rules.Outcome, gap
 	res := &Result{
 		Notes: []Note{}, Gaps: []Gap{},
 		Platform: rep.Platform, Objects: rep.Summary.Resources, SkippedNamespaces: ran.SkippedNamespaces,
-		Findings: make([]Finding, 0, len(rep.Findings)), Rules: make([]Rule, 0, len(catalogue)),
+		TenantGrouping: ran.Grouping,
+		Findings:       make([]Finding, 0, len(rep.Findings)), Rules: make([]Rule, 0, len(catalogue)),
 	}
 	for _, f := range rep.Findings {
 		res.Findings = append(res.Findings, Finding{

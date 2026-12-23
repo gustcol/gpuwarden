@@ -28,6 +28,8 @@ type Outcome struct {
 	// system namespaces that were left out.
 	SkippedResources  int
 	SkippedNamespaces []string
+	// Grouping is nil unless Options asked for namespaces to be grouped.
+	Grouping *Grouping
 }
 
 // Run evaluates the rules and collects everything a report needs. The command
@@ -51,7 +53,7 @@ func Run(ctx context.Context, rs []Rule, resources []model.Resource, o Options) 
 		findings[i].Unconfirmed = o.unconfirmed(f.Absent)
 	}
 	covered := requestedScope(resources, o.Namespaces)
-	out := Outcome{Findings: findings, Resources: len(covered)}
+	out := Outcome{Findings: findings, Resources: len(covered), Grouping: TenantGrouping(resources, o)}
 	// The cluster-wide reads that a namespace scan needs for the GPU rules are
 	// not part of what the report covers, so they are not counted as skipped.
 	out.SkippedResources, out.SkippedNamespaces = SkippedSystem(covered, o)

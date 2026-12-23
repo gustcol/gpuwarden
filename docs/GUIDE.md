@@ -353,6 +353,8 @@ run. See [docs/gpuwarden.example.yaml](gpuwarden.example.yaml).
 platformNamespaces: [cert-manager, kyverno]   # not tenants
 tenantNamespaces: ["team-*", ml-prod]         # when set, only these are tenants
 gpuDrivers: [gpu.nvidia.com]                  # extra DRA drivers that count as GPUs
+tenantLabel: capsule.clastix.io/tenant        # namespaces with one value are one tenant
+tenantMap: tenants.yaml                       # the same by name, next to this file
 confidentialNamespaces: [medical-records]     # meant to run confidential workloads
 confidentialHandlers: [my-tee-handler]        # extra confidential RuntimeClass handlers
 ordinaryHandlers: [my-sandbox]                # handlers of yours that are not confidential
@@ -367,6 +369,65 @@ until the first lab scan). The effective values are written to `scope` in the
 JSON report.
 
 See [docs/LAB.md](LAB.md) for the first run in a lab cluster.
+
+### Tenants with several namespaces
+
+The scan takes every namespace for a tenant of its own. Capsule, Kubeflow,
+Rancher projects and the like give one tenant several namespaces, and the rules
+then report a team for sharing with itself. You can say how namespaces group,
+with a label key, a tenant map, or both. The scan never does it on its own.
+
+```
+gpuwarden scan --live --tenant-label capsule.clastix.io/tenant
+gpuwarden scan --dir manifests --tenant-map tenants.yaml
+```
+
+A tenant map lists namespaces by name:
+
+```
+namespaces:
+  red-training: red
+  red-serving: red
+platform: [monitoring]     # counted like --platform-namespaces
+accounts: {}               # Slurm accounts, not used by scan
+```
+
+Grouping changes who counts as "another tenant" for GPW-035 to 038, 048, 058,
+059 and 065. A finding that is still reported reads the same as without
+grouping and keeps its fingerprint. Every other rule stays per namespace. For
+example, a service account of `red-training` with power over `red-serving` is
+still reported.
+
+A label removes findings, so the scan uses it only when it can tell that
+tenants cannot write it:
+
+- Only with `--live`. Anyone who writes a manifest can write its labels, so a
+  `--dir` scan takes no notice of them. Use a tenant map there.
+- Not with `--namespace`, and not when the Namespace objects could not be read.
+- With `capsule.clastix.io/tenant`, Capsule's webhooks
+  `namespaces.validating.projectcapsule.dev` and
+  `namespaces.mutating.projectcapsule.dev` must both be there, with
+  `failurePolicy: Fail`, no selector, no match condition, and rules for
+  creating and updating namespaces. A namespace also needs the ownerReference
+  to its Capsule Tenant, with the same name. This follows Capsule v0.16.1.
+  Capsule administrators can move a namespace between tenants, and the scan
+  does not read who they are. Releases with other webhook names are not
+  grouped.
+- With any other key, the scan reads RBAC. Nothing is grouped if a tenant
+  service account, a broad group, or a user or group it cannot place may create
+  or change namespaces. Holders of `cluster-admin` or of every permission are
+  taken to be administrators. A RoleBinding in a tenant namespace that lets its
+  subject change that namespace keeps that one apart. The platform's own
+  controllers are told apart by namespace, so name yours with
+  `--platform-namespaces`. The scan does not see what a controller or an
+  admission policy copies into the label from something a tenant writes. Check
+  that yourself before you choose a key.
+
+A namespace without the label, or not in the map, is a tenant of its own. So is
+one where the label and the map disagree. The text output and
+`scope.tenantGrouping` in the JSON report say which namespaces were grouped,
+which were kept apart and why, and why a label was not used. `correlate` does
+not read the tenant map yet.
 
 ## Operator lists
 
