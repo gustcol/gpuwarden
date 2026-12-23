@@ -728,7 +728,7 @@
       },
       {
         "id": "GPW-072",
-        "title": "Tenant pod mounts the host directories that hold other pods' volumes",
+        "title": "Tenant pod or volume reaches the host directories that hold other pods' volumes",
         "severity": "critical",
         "platforms": [
           "kubernetes",

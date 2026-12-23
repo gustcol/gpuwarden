@@ -30,6 +30,8 @@ var extraReads = []struct {
 		"gpu-device-hostpath", "run-as-root", "priv-escalation", "host-port", "proc-mount", "seccomp-unconfined",
 		"automount-token", "runtime-socket", "gpu-no-limit", "gpu-shared-env", "kubelet-volumes", "weka-nfs-mount"},
 		[][]string{workloadKinds}},
+	// GPW-072 also reads the volumes of a node's disk and who claims them.
+	{[]string{"kubelet-volumes"}, [][]string{{"PersistentVolume", "PersistentVolumeClaim"}}},
 	// The secondary network checks follow every workload to the networks it
 	// attaches and read the Multus ConfigMap.
 	{[]string{"secnet-cross-namespace", "secnet-shared-segment", "secnet-vf", "secnet-no-policy"},

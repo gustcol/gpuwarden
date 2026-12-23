@@ -248,7 +248,7 @@ func TestSharedVolumeDirectoryManyTenants(t *testing.T) {
 		t.Fatalf("%d findings", len(f))
 	}
 	for _, x := range f {
-		if len(x.Message) > 600 || !strings.HasSuffix(x.Message, "and others") {
+		if len(x.Message) > 600 || !strings.HasSuffix(x.Message, "and others; 19999 other namespaces in all") {
 			t.Fatalf("message: %s", x.Message)
 		}
 	}
@@ -360,7 +360,10 @@ func TestKubeletVolumeHostPath(t *testing.T) {
 		"/var/lib/kubelet":                  "high", "/var/lib": "high", "/var": "high", "/": "high",
 		"/proc/1/root": "critical", "/proc/1": "critical", "/proc/self/cwd": "critical", "/proc/1/task/1/root/var": "critical",
 		"/var/lib/kubelet/plugins/csi-nfsplugin": "", "/var/lib/kubelet/plugins_registry": "", "/proc": "",
-		"/proc/1/root/etc": "", "/proc/1/status": "", "/var/lib/csi-wekafs-data": "",
+		"/proc/1/root/etc": "",
+		"/proc/1/root/proc/1/root/var/lib/kubelet/pods": "critical", "/proc/1/root/proc/self/root": "critical",
+		"/proc/1/root/proc/thread-self/root/var/lib/kubelet/pods/x": "critical", "/proc/7/task/9/root/proc/22/root/var": "critical",
+		"/proc/self/root/proc/1/cwd": "critical", "/proc/1/root/proc/1/root/etc": "", "/proc/1/root/proc": "", "/proc/1/status": "", "/var/lib/csi-wekafs-data": "",
 		"/var/lib/kubelet/podsx": "", "/var/lib/kubelet/pod-resources": "", "/var/log": "", "/data": "", "": "",
 	} {
 		m := "apiVersion: v1\nkind: Pod\nmetadata: {name: p, namespace: team}\nspec: {containers: [{name: c, image: i}], volumes: [{name: v, hostPath: {path: '" + path + "'}}]}"
@@ -409,5 +412,100 @@ func TestSharedStorageRefused(t *testing.T) {
 		if !ok || !rules.Incomplete(skips) {
 			t.Errorf("%s: %+v", kind, skips)
 		}
+	}
+}
+
+// A volume of a node's own disk can hand a tenant the kubelet directories too.
+func TestKubeletVolumePersistentVolume(t *testing.T) {
+	pvc := "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: c, namespace: team-b}\nspec: {volumeName: a}"
+	for name, c := range map[string]struct {
+		manifest string
+		opts     rules.Options
+		want     string
+	}{
+		"host path":   {manifest: pv("a", "team-a", "hostPath: {path: /var/lib/kubelet/pods}"), want: "critical team-a"},
+		"local":       {manifest: pv("a", "team-a", "local: {path: /var/lib}"), want: "critical team-a"},
+		"claim only":  {manifest: docs(pv("a", "", "hostPath: {path: /var/lib/kubelet}"), pvc), want: "critical team-b"},
+		"unclaimed":   {manifest: pv("a", "", "hostPath: {path: /var/lib/kubelet/pods}")},
+		"platform":    {manifest: pv("a", "kube-system", "hostPath: {path: /var/lib/kubelet/pods}")},
+		"released":    {manifest: pv("a", "team-a", "hostPath: {path: /var/lib/kubelet/pods}") + "\nstatus: {phase: Released}", opts: rules.Options{FromCluster: true}},
+		"local disks": {manifest: docs(pv("a", "team-a", "local: {path: /mnt/disks/a}"), pv("b", "team-b", "hostPath: {path: /var/lib/rancher/k3s/storage/b}"))},
+		"nfs":         {manifest: nfsPV("a", "team-a", "s", "/var/lib/kubelet/pods")},
+	} {
+		got := ""
+		for _, f := range judge(t, c.manifest, c.opts).of("GPW-072") {
+			got += f.Severity + " " + f.AffectedNamespace
+		}
+		if got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
+// Two ways to name what may be one storage system are noted, only where the
+// directories of two tenants overlap.
+func TestSharedVolumeLooseNames(t *testing.T) {
+	mon := func(name, ns, monitors, dir string) string {
+		return pv(name, ns, "cephfs: {monitors: ["+monitors+"], path: "+dir+"}")
+	}
+	ceph := func(name, ns, fs, dir string) string {
+		return csiPV(name, ns, "cephfs.csi.ceph.com", "x", "clusterID: c, fsName: "+fs+", subvolumePath: "+dir)
+	}
+	for name, c := range map[string]struct {
+		manifest string
+		findings int
+		noted    bool
+	}{
+		"cephfs monitor root and csi": {manifest: docs(mon("a", "team-a", "m1", "/"), ceph("b", "team-b", "fs", "/volumes/u")), noted: true},
+		"csi root and cephfs monitor": {manifest: docs(ceph("a", "team-a", "fs", "/"), mon("b", "team-b", "m1", "/x")), noted: true},
+		"other monitors":              {manifest: docs(mon("a", "team-a", "m1", "/x"), mon("b", "team-b", "m2", "/x")), noted: true},
+		"one monitor in common":       {manifest: docs(mon("a", "team-a", "m1, m2", "/x"), mon("b", "team-b", "m3, m2", "/x")), findings: 2},
+		"nfs name and address":        {manifest: docs(nfsPV("a", "team-a", "filer", "/x"), nfsPV("b", "team-b", "10.0.0.1", "/x")), noted: true},
+		"two servers, other folders":  {manifest: docs(nfsPV("a", "team-a", "filer", "/x/a"), nfsPV("b", "team-b", "10.0.0.1", "/x/b"))},
+		"two servers, one tenant":     {manifest: docs(nfsPV("a", "team-a", "filer", "/x"), nfsPV("b", "team-a", "10.0.0.1", "/x"))},
+		"two cephfs file systems":     {manifest: docs(ceph("a", "team-a", "one", "/"), ceph("b", "team-b", "two", "/"))},
+		"other folders, both kinds":   {manifest: docs(mon("a", "team-a", "m1", "/x"), ceph("b", "team-b", "fs", "/volumes/u"))},
+		"nfs and cephfs are not one":  {manifest: docs(nfsPV("a", "team-a", "s", "/x"), mon("b", "team-b", "m1", "/x"))},
+	} {
+		got := judge(t, c.manifest, rules.Options{})
+		said := got.said("GPW-068", rules.SkipNotJudged)
+		if len(got.of("GPW-068")) != c.findings || strings.Contains(said, "was not judged") != c.noted {
+			t.Errorf("%s: %d findings, note %q", name, len(got.of("GPW-068")), said)
+		}
+	}
+}
+
+func TestSharedVolumeCountInMessage(t *testing.T) {
+	var all []string
+	for i := range 9 {
+		all = append(all, nfsPV(fmt.Sprintf("c%d", i), fmt.Sprintf("team-%d", i), "s", "/x"))
+	}
+	message := func(manifest, ns string) string {
+		for _, f := range judge(t, manifest, rules.Options{}).of("GPW-068") {
+			if f.AffectedNamespace == ns {
+				return f.Message
+			}
+		}
+		return ""
+	}
+	if m := message(docs(all...), "team-0"); !strings.HasSuffix(m, "and others; 8 other namespaces in all") {
+		t.Error(m)
+	}
+	// Holders on two levels are not added up, since one can be on both.
+	all = append(all, nfsPV("root", "team-root", "s", "/"))
+	if m := message(docs(all...), "team-0"); !strings.HasSuffix(m, "and others; at least 8 other namespaces in all") {
+		t.Error(m)
+	}
+}
+
+func TestScaleDriverWithoutSettings(t *testing.T) {
+	driver := csiDriver("spectrumscale.csi.ibm.com", "[Persistent]")
+	const note = "no settings of the driver"
+	if said := judge(t, driver, rules.Options{}).said("GPW-071", rules.SkipNotJudged); !strings.Contains(said, note) {
+		t.Errorf("driver only: %q", said)
+	}
+	with := docs(driver, scaleConfig(`{"clusters":[{"id":"1","secureSslMode":true}]}`))
+	if said := judge(t, with, rules.Options{}).said("GPW-071", rules.SkipNotJudged); strings.Contains(said, note) {
+		t.Errorf("with settings: %q", said)
 	}
 }

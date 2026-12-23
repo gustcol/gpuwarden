@@ -327,6 +327,8 @@ type scope struct {
 	tenantPatterns []string
 	// gpuNames caches the resource names the sharing configs advertise.
 	gpuNames map[string]bool
+	// claimedBy caches the namespaces of the claims that name each volume.
+	claimedBy map[string][]string
 	// dra caches the DRA index of the scan.
 	dra *model.DRAIndex
 	// gpuDrivers holds Options.GPUDrivers.

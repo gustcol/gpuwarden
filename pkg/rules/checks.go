@@ -283,7 +283,25 @@ var volumeHostDirs = []string{"/var/lib/kubelet/pods", "/var/lib/kubelet/plugins
 // those directories, is under one or contains one, also when it goes through
 // the root of a process. GPW-006 reports the host path itself. A CSI node
 // plugin in its own namespace mounts these, and needs --platform-namespaces.
-func checkKubeletVolumes(res model.Resource, _ []model.Resource, sc *scope) []string {
+// A PersistentVolume of a node's disk on such a path does the same for the
+// tenant that claims it.
+func checkKubeletVolumes(res model.Resource, all []model.Resource, sc *scope) []string {
+	const reached = "which reaches the volumes that other pods of the node have mounted"
+	if res.Kind() == kindPersistentVolume {
+		spec := model.Map(res, "spec")
+		p := model.Str(spec, "hostPath", "path")
+		if p == "" {
+			p = model.Str(spec, "local", "path")
+		}
+		if reaches, _ := reachesKubeletVolumes(p); !reaches || sc.released(res) {
+			return nil
+		}
+		nss := sc.holdersOf(all, res)
+		if len(nss) == 0 {
+			return nil
+		}
+		return []string{sc.affects(fmt.Sprintf("PersistentVolume %s is the host path %s of a node, %s", printable(res.Name()), printable(p), reached), nss...)}
+	}
 	spec, ok := model.PodSpec(res)
 	ns := res.Namespace()
 	if !ok || !sc.workload(ns) {
@@ -292,38 +310,50 @@ func checkKubeletVolumes(res model.Resource, _ []model.Resource, sc *scope) []st
 	var out []string
 	for _, v := range model.Slice(spec, "volumes") {
 		p := model.Str(v, "hostPath", "path")
-		if p == "" {
+		reaches, wholeKubelet := reachesKubeletVolumes(p)
+		if !reaches {
 			continue
 		}
-		clean, throughProc := behindProc(normalizeHostPath(p))
-		for _, d := range volumeHostDirs {
-			inside := clean == d || strings.HasPrefix(clean, d+"/")
-			contains := clean == "/" || strings.HasPrefix(d, clean+"/")
-			if !inside && !contains {
-				continue
-			}
-			msg := sc.affects(fmt.Sprintf("mounts host path %s, which reaches the volumes that other pods of the node have mounted", printable(p)), ns)
-			// GPW-008 is already critical on a directory that holds the
-			// whole kubelet, so one host path is not critical twice.
-			if !throughProc && (clean == "/" || strings.HasPrefix("/var/lib/kubelet", clean+"/") || clean == "/var/lib/kubelet") {
-				msg = sc.severity(msg, "high")
-			}
-			out = append(out, msg)
-			break
+		msg := sc.affects(fmt.Sprintf("mounts host path %s, %s", printable(p), reached), ns)
+		// GPW-008 is already critical on a directory that holds the whole
+		// kubelet, so one host path is not critical twice.
+		if wholeKubelet {
+			msg = sc.severity(msg, "high")
 		}
+		out = append(out, msg)
 	}
 	return out
 }
 
-// behindProc is the host directory that a path through /proc/<pid>/root or
-// /proc/<pid>/cwd leads to, and any other path as it is.
-func behindProc(p string) (dir string, through bool) {
-	m := hostProcRoot.FindStringSubmatchIndex(p)
-	if m == nil {
-		return p, false
+// reachesKubeletVolumes reports whether a host path holds or contains volumes
+// of pods. wholeKubelet is true when it is, or holds, the kubelet directory,
+// written as it is and not through /proc.
+func reachesKubeletVolumes(p string) (reaches, wholeKubelet bool) {
+	if p == "" {
+		return false, false
 	}
-	// The match ends with the slash after the link, or at the end of p.
-	return normalizeHostPath("/" + p[m[1]:]), true
+	clean, throughProc := behindProc(normalizeHostPath(p))
+	for _, d := range volumeHostDirs {
+		if clean == d || strings.HasPrefix(clean, d+"/") || clean == "/" || strings.HasPrefix(d, clean+"/") {
+			return true, !throughProc && (clean == "/" || clean == "/var/lib/kubelet" || strings.HasPrefix("/var/lib/kubelet", clean+"/"))
+		}
+	}
+	return false, false
+}
+
+// behindProc is the host directory that a path through /proc/<pid>/root or
+// /proc/<pid>/cwd leads to, and any other path as it is. Such a path can go
+// through /proc again, any number of times. The working directory of a process
+// is not known, so it counts as the root.
+func behindProc(p string) (dir string, through bool) {
+	for {
+		// The match ends with the slash after the link, or at the end of p.
+		m := hostProcRoot.FindStringIndex(p)
+		if m == nil {
+			return p, through
+		}
+		p, through = normalizeHostPath("/"+p[m[1]:]), true
+	}
 }
 
 // checkGPUEnvBypass flags containers that set NVIDIA_VISIBLE_DEVICES by hand

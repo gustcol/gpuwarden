@@ -507,11 +507,11 @@ rules:
     remediation: Set secureSslMode to true for each cluster in the CSIScaleOperator object and give it the CA certificate with cacert.
 
   - id: GPW-072
-    title: Tenant pod mounts the host directories that hold other pods' volumes
+    title: Tenant pod or volume reaches the host directories that hold other pods' volumes
     severity: critical
     check: kubelet-volumes
     controls: ["tenant-isolation/storage"]
-    remediation: Remove the host path and use a PersistentVolumeClaim. These directories hold the mounted volumes and tokens of every pod on the node. A CSI node plugin in its own namespace needs --platform-namespaces. A kubelet with another root directory is not recognized.
+    remediation: Remove the host path and use a PersistentVolumeClaim, or remove the PersistentVolume that names it. These directories hold the mounted volumes and tokens of every pod on the node. A CSI node plugin in its own namespace needs --platform-namespaces. A kubelet with another root directory is not recognized.
 
   - id: GPW-300
     title: Pod in a confidential namespace does not use a confidential runtime class

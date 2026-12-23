@@ -1595,13 +1595,13 @@
             {
               "id": "GPW-072",
               "shortDescription": {
-                "text": "Tenant pod mounts the host directories that hold other pods' volumes"
+                "text": "Tenant pod or volume reaches the host directories that hold other pods' volumes"
               },
               "fullDescription": {
-                "text": "Remove the host path and use a PersistentVolumeClaim. These directories hold the mounted volumes and tokens of every pod on the node. A CSI node plugin in its own namespace needs --platform-namespaces. A kubelet with another root directory is not recognized."
+                "text": "Remove the host path and use a PersistentVolumeClaim, or remove the PersistentVolume that names it. These directories hold the mounted volumes and tokens of every pod on the node. A CSI node plugin in its own namespace needs --platform-namespaces. A kubelet with another root directory is not recognized."
               },
               "help": {
-                "text": "Remove the host path and use a PersistentVolumeClaim. These directories hold the mounted volumes and tokens of every pod on the node. A CSI node plugin in its own namespace needs --platform-namespaces. A kubelet with another root directory is not recognized."
+                "text": "Remove the host path and use a PersistentVolumeClaim, or remove the PersistentVolume that names it. These directories hold the mounted volumes and tokens of every pod on the node. A CSI node plugin in its own namespace needs --platform-namespaces. A kubelet with another root directory is not recognized."
               },
               "defaultConfiguration": {
                 "level": "error"

@@ -728,7 +728,7 @@
       },
       {
         "id": "GPW-072",
-        "title": "Tenant pod mounts the host directories that hold other pods' volumes",
+        "title": "Tenant pod or volume reaches the host directories that hold other pods' volumes",
         "severity": "critical",
         "platforms": [
           "kubernetes",
@@ -1270,7 +1270,7 @@
     {
       "ruleId": "GPW-072",
       "severity": "critical",
-      "title": "Tenant pod mounts the host directories that hold other pods' volumes",
+      "title": "Tenant pod or volume reaches the host directories that hold other pods' volumes",
       "namespace": "tenant-bad",
       "resource": {
         "kind": "Pod",
@@ -1279,7 +1279,7 @@
         "apiVersion": "v1"
       },
       "message": "mounts host path /var/lib/kubelet/pods, which reaches the volumes that other pods of the node have mounted",
-      "remediation": "Remove the host path and use a PersistentVolumeClaim. These directories hold the mounted volumes and tokens of every pod on the node. A CSI node plugin in its own namespace needs --platform-namespaces. A kubelet with another root directory is not recognized.",
+      "remediation": "Remove the host path and use a PersistentVolumeClaim, or remove the PersistentVolume that names it. These directories hold the mounted volumes and tokens of every pod on the node. A CSI node plugin in its own namespace needs --platform-namespaces. A kubelet with another root directory is not recognized.",
       "controls": [
         "tenant-isolation/storage"
       ],

@@ -1346,7 +1346,7 @@ file system, each in a directory of its own, are not reported.
 | GPW-069 | medium, low on OpenShift unless the driver is opened to more namespaces | CSIDriver of a shared file system (NFS, SMB, Azure Files and Blob, GCS FUSE, WEKA, VAST, EXAScaler, FSx and Azure Lustre, Storage Scale, BeeGFS, CephFS) that allows `Ephemeral` volumes. An unknown driver that allows them is listed as not judged |
 | GPW-070 | high, medium for fallback only | WEKA CSI plugin started with `--usenfs` or `--allownfsfailback` |
 | GPW-071 | medium | Storage Scale CSI driver with `secureSslMode` not true |
-| GPW-072 | critical, high where GPW-008 is already critical | tenant pod with a host path that is, is under or contains `/var/lib/kubelet/pods` or `/var/lib/kubelet/plugins/kubernetes.io`, directly or through `/proc/<pid>/root` |
+| GPW-072 | critical, high where GPW-008 is already critical | tenant pod with a host path, or a tenant's `hostPath` or `local` PersistentVolume, that is, is under or contains `/var/lib/kubelet/pods` or `/var/lib/kubelet/plugins/kubernetes.io`, directly or through `/proc/<pid>/root` or `cwd` |
 
 A volume is read only when its source says `readOnly`, or when it is
 `ReadOnlyMany` only and its `mountOptions` have `ro`. A driver can ignore
@@ -1357,7 +1357,8 @@ be: the namespaces `ibm-spectrum-scale-csi` and
 `ibm-spectrum-scale-csi-driver`, the namespace of a CSIScaleOperator object,
 system namespaces and those named with `--platform-namespaces`. Elsewhere it
 is listed as not judged. CSIScaleOperator objects are read from files only.
-Settings that name no clusters are not judged.
+Settings that name no clusters are not judged, and neither is a driver whose
+CSIDriver object is there without any settings.
 
 GPW-072 is high, not critical, for `/`, `/var`, `/var/lib` and
 `/var/lib/kubelet`, which GPW-008 already reports as critical. The sockets of
@@ -1381,17 +1382,17 @@ volume nobody claims is not judged. In a live scan neither is a `Released` or
 | `beegfs.csi.netapp.com` | management host in the handle | the path in the handle |
 
 - Two names for one server, or a name and its address, are never taken to be
-  one server, so such an overlap is missed. An IPv4 address written as IPv6
+  one server. An IPv4 address written as IPv6
   (`::ffff:10.0.0.1`) is the same address.
-- When two tenants name one CephFS directory under two `clusterID`s, or one
-  VAST directory under two VIP pools or cluster names, no finding is made and
-  the volumes are listed as not judged. The same overlap between a `cephfs`
-  volume and a `cephfs.csi.ceph.com` one is missed without a note.
+- Two tenants whose directories overlap under two server names, monitor
+  lists with nothing in common, `clusterID`s, VIP pools or VAST cluster names,
+  or under a `cephfs` volume and a `cephfs.csi.ceph.com` one, get no finding.
+  The volumes are listed as not judged.
 - A provisioner that keeps a PersistentVolume on the parent directory of all
   its volumes, such as nfs-subdir-external-provisioner, is reported against
   each of them. Name its namespace with `--platform-namespaces`.
-- A message names a few of the volumes that reach the directory, then says
-  that there are others.
+- A message names a few of the volumes that reach the directory, then how
+  many other namespaces there are.
 - Every other CSI driver and volume type is not judged, and the scan says so
   under "Settings not judged". That includes `exa.csi.ddn.com`, whose node
   plugin source is not published, and `azurelustre.csi.azure.com`.

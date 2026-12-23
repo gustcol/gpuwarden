@@ -5,6 +5,7 @@ package rules
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/netip"
 	"net/url"
@@ -36,7 +37,7 @@ func init() {
 		"shared-volume-dir":  {checkSharedDirectory, []string{kindPersistentVolume}, []string{"PersistentVolumeClaim"}},
 		"inline-fs-driver":   {checkInlineDriver, []string{kindCSIDriver}, nil},
 		"weka-nfs-mount":     {checkWekaNFS, []string{"Pod"}, []string{"DaemonSet"}},
-		"scale-gui-unverify": {checkScaleTLS, []string{"ConfigMap"}, nil},
+		"scale-gui-unverify": {checkScaleTLS, []string{"ConfigMap"}, []string{"CSIDriver"}},
 	} {
 		scanChecks[check] = scanCheck{run: c.run}
 		checkNeeds[check] = c.needs
@@ -53,13 +54,28 @@ type volumeDir struct {
 	ids  []string
 	// path is absolute and clean.
 	path string
-	// loose, when set, is what stays the same if one system is named in two
-	// ways. Such a pair is noted as not judged.
-	loose string
+	// Two names that are not known to be one system are noted, not judged: a
+	// volume is filed under joins and looks for others under looks.
+	joins, looks []string
 	// nodes are the only nodes a directory of a node's own disk is used on,
 	// nil for any node.
 	nodes []string
 }
+
+// The names under which volumes of one storage system may be written in two
+// ways.
+const (
+	cephMonitors = "cephfs monitors"
+	cephDrivers  = "cephfs drivers"
+	// maxMonitorLists bounds the lists of monitors compared at one directory.
+	// More than that is noted without comparing.
+	maxMonitorLists = 64
+)
+
+var (
+	nfsNames  = []string{"nfs"}
+	vastNames = []string{"VAST"}
+)
 
 // maxDirLength bounds the walk up the parents of a directory.
 const maxDirLength = 4096
@@ -164,7 +180,7 @@ func directoryOf(spec map[string]any) (d volumeDir, why string) {
 		if server == "" || dir == "" {
 			return d, unread + "nfs source"
 		}
-		d = volumeDir{kind: "nfs", ids: []string{serverName(server)}, path: cleanDir(dir)}
+		d = volumeDir{kind: "nfs", ids: []string{serverName(server)}, path: cleanDir(dir), joins: nfsNames, looks: nfsNames}
 	case "cephfs":
 		var ids []string
 		for _, mon := range model.Strings(m, "monitors") {
@@ -173,7 +189,8 @@ func directoryOf(spec map[string]any) (d volumeDir, why string) {
 		if len(ids) == 0 {
 			return d, unread + "cephfs source"
 		}
-		d = volumeDir{kind: "cephfs monitor", ids: ids, path: cleanDir(model.Str(m, "path"))}
+		d = volumeDir{kind: "cephfs monitor", ids: ids, path: cleanDir(model.Str(m, "path")),
+			joins: []string{cephMonitors}, looks: []string{cephDrivers}}
 	case "hostPath", "local":
 		dir := model.Str(m, "path")
 		if dir == "" {
@@ -220,7 +237,9 @@ func csiDirectory(csi map[string]any) (d volumeDir, why string) {
 		if a["server"] == "" || a["share"] == "" {
 			return d, unread
 		}
-		return dir("nfs", serverName(a["server"]), a["share"]+"/"+sub)
+		d, why := dir("nfs", serverName(a["server"]), a["share"]+"/"+sub)
+		d.joins, d.looks = nfsNames, nfsNames
+		return d, why
 	case driver == "csi.weka.io":
 		return wekaDirectory(handle, unread)
 	case driver == "csi.vastdata.com":
@@ -235,7 +254,9 @@ func csiDirectory(csi map[string]any) (d volumeDir, why string) {
 			return d, unread
 		}
 		d, why := dir("cephfs", a["clusterid"]+"/"+a["fsname"], p)
-		d.loose = "cephfs " + a["fsname"]
+		// The monitors of a cephfs volume do not say which file system.
+		system := cephDrivers + " " + a["fsname"]
+		d.joins, d.looks = []string{cephDrivers, system}, []string{cephMonitors, system}
 		return d, why
 	case driver == "fsx.csi.aws.com":
 		// https://github.com/kubernetes-sigs/aws-fsx-csi-driver/blob/v1.12.0/pkg/driver/node.go
@@ -318,7 +339,7 @@ func vastDirectory(handle string, a map[string]string, unread string) (volumeDir
 	system := "pool " + a["vip_pool_name"] + " " + serverName(a["vip_pool_fqdn"]) + " " + cluster
 	// Two volumes that name one path under two pools or clusters may be on
 	// one system.
-	return volumeDir{kind: "VAST", ids: []string{system}, path: cleanDir(p), loose: "VAST"}, ""
+	return volumeDir{kind: "VAST", ids: []string{system}, path: cleanDir(p), joins: vastNames, looks: vastNames}, ""
 }
 
 // scaleDirectory reads the three forms of a volume ID, all of which end in the
@@ -409,19 +430,36 @@ func readOnlyVolume(spec map[string]any) bool {
 	return ro
 }
 
-// claimants are the namespaces that claims bind to each volume by name.
-func claimants(c *scanInput) map[string][]string {
-	out := map[string][]string{}
-	for _, pvc := range c.sc.ofKind(c.all, "PersistentVolumeClaim") {
-		if name := model.Str(pvc, "spec", "volumeName"); name != "" {
-			out[name] = append(out[name], pvc.Namespace())
+// holdersOf are the tenant namespaces that hold a PersistentVolume, sorted: the
+// one of its claimRef, or without one those of the claims that name it.
+func (s *scope) holdersOf(all []model.Resource, pv model.Resource) []string {
+	var nss []string
+	if ns := model.Str(pv, "spec", "claimRef", "namespace"); ns != "" {
+		nss = []string{ns}
+	} else {
+		if s.claimedBy == nil {
+			s.claimedBy = map[string][]string{}
+			for _, pvc := range s.ofKind(all, "PersistentVolumeClaim") {
+				if name := model.Str(pvc, "spec", "volumeName"); name != "" {
+					s.claimedBy[name] = append(s.claimedBy[name], pvc.Namespace())
+				}
+			}
 		}
+		nss = slices.Clone(s.claimedBy[pv.Name()])
 	}
-	return out
+	nss = slices.DeleteFunc(nss, func(ns string) bool { return !s.workload(ns) })
+	sort.Strings(nss)
+	return slices.Compact(nss)
+}
+
+// released reports whether a volume has no claim any more. In a file the
+// status says nothing.
+func (s *scope) released(pv model.Resource) bool {
+	phase := model.Str(pv, "status", "phase")
+	return s.fromCluster && (phase == "Released" || phase == "Failed")
 }
 
 func tenantVolumes(c *scanInput) []tenantVolume {
-	claims := claimants(c)
 	var out []tenantVolume
 	unjudged := map[string][]string{} // why -> volumes
 	for _, r := range c.sc.ofKind(c.all, kindPersistentVolume) {
@@ -433,21 +471,14 @@ func tenantVolumes(c *scanInput) []tenantVolume {
 			continue
 		}
 		// A bound volume belongs to the claim it names, whatever other claims
-		// ask for. In a file the status says nothing.
-		if phase := model.Str(r, "status", "phase"); c.sc.fromCluster && (phase == "Released" || phase == "Failed") {
+		// ask for.
+		if c.sc.released(r) {
 			continue
 		}
-		var nss []string
-		if ns := model.Str(spec, "claimRef", "namespace"); ns != "" {
-			nss = []string{ns}
-		} else {
-			nss = slices.Clone(claims[r.Name()])
-		}
-		nss = slices.DeleteFunc(nss, func(ns string) bool { return !c.sc.workload(ns) })
+		nss := c.sc.holdersOf(c.all, r)
 		if len(nss) == 0 {
 			continue
 		}
-		sort.Strings(nss)
 		d, why := directoryOf(spec)
 		if why != "" {
 			unjudged[why] = append(unjudged[why], printable(r.Name()))
@@ -455,7 +486,7 @@ func tenantVolumes(c *scanInput) []tenantVolume {
 		if d.kind == "" || len(d.path) > maxDirLength {
 			continue
 		}
-		out = append(out, tenantVolume{res: r, nss: slices.Compact(nss), dir: d,
+		out = append(out, tenantVolume{res: r, nss: nss, dir: d,
 			readOnly: readOnlyVolume(spec)})
 	}
 	// One note per reason, however many volumes share it.
@@ -463,6 +494,33 @@ func tenantVolumes(c *scanInput) []tenantVolume {
 		c.sc.unknown("%s (PersistentVolume %s)", why, shortList(unjudged[why]))
 	}
 	return out
+}
+
+// heldAt is a directory that reaches the volume being judged. ownOnly is how
+// many of its namespaces hold nothing there but that volume.
+type heldAt struct {
+	*holders
+	ownOnly int
+}
+
+// countOthers says how many namespaces other than victim reach volume i.
+// Namespaces at two directories are not added up, since one can be at both.
+func countOthers(held []heldAt, i int, victim string, listed int) string {
+	most, places := listed, 0
+	for _, h := range held {
+		n := len(h.namespaces) - h.ownOnly
+		if slices.ContainsFunc(h.volumes[victim], func(j int) bool { return j != i }) {
+			n--
+		}
+		if n > 0 {
+			places++
+			most = max(most, n)
+		}
+	}
+	if places > 1 {
+		return fmt.Sprintf("at least %d other namespaces in all", most)
+	}
+	return fmt.Sprintf("%d other namespaces in all", most)
 }
 
 // GPW-068. A volume is reported once for each tenant that holds it, when
@@ -520,6 +578,7 @@ func checkSharedDirectory(c *scanInput) []hit {
 		// found is a few of the namespaces whose volumes reach v, one more
 		// than a message names besides the namespace it is about.
 		found := map[string]int{} // namespace -> volume
+		var held []heldAt
 		var writers, named []string
 		for p := v.dir.path; ; p = parent(p) {
 			for _, id := range v.dir.ids {
@@ -528,6 +587,13 @@ func checkSharedDirectory(c *scanInput) []hit {
 					if h == nil {
 						continue
 					}
+					at := heldAt{holders: h}
+					for _, ns := range v.nss {
+						if only := h.volumes[ns]; len(only) == 1 && only[0] == i {
+							at.ownOnly++
+						}
+					}
+					held = append(held, at)
 					taken := 0
 					for _, ns := range h.namespaces {
 						if taken > maxPlaces+1 {
@@ -575,7 +641,7 @@ func checkSharedDirectory(c *scanInput) []hit {
 			}
 			list := strings.Join(others, ", ")
 			if len(others) > maxPlaces {
-				list = strings.Join(others[:maxPlaces], ", ") + " and others"
+				list = strings.Join(others[:maxPlaces], ", ") + " and others; " + countOthers(held, i, victim, len(others))
 			}
 			severity := ""
 			if v.readOnly && !otherThan(writers, victim) {
@@ -591,31 +657,115 @@ func checkSharedDirectory(c *scanInput) []hit {
 	return out
 }
 
+// looseAt counts the pairs of system and namespace filed at a directory, so
+// that whether another tenant is there under another system takes no walk.
+type looseAt struct {
+	pairs          map[[2]string]bool
+	bySystem, byNS map[string]int
+}
+
+func (l *looseAt) add(system, ns string) {
+	if !l.pairs[[2]string{system, ns}] {
+		l.pairs[[2]string{system, ns}] = true
+		l.bySystem[system]++
+		l.byNS[ns]++
+	}
+}
+
+func (l *looseAt) otherThan(system string, nss []string) bool {
+	if l == nil {
+		return false
+	}
+	n := len(l.pairs) - l.bySystem[system]
+	for _, ns := range nss {
+		n -= l.byNS[ns]
+		if l.pairs[[2]string{system, ns}] {
+			n++
+		}
+	}
+	return n > 0
+}
+
+// monitorList is one list of cephfs monitors at a directory.
+type monitorList struct {
+	ids []string
+	nss map[string]bool
+}
+
 // noteLooseNames records the volumes that would share a directory if two
-// pool or cluster names meant one system, which is not guessed.
+// server, monitor, cluster or pool names meant one system, which is not
+// guessed. Volumes that do share a name are judged and left out here.
 func noteLooseNames(c *scanInput, volumes []tenantVolume) {
-	type place struct{ loose, path string }
-	// at holds, for each pool or cluster name at a path, up to two namespaces.
-	at := map[place]map[string][]string{}
+	type place struct{ name, path string }
+	at := map[place]*looseAt{}
+	monitors := map[string]map[string]*monitorList{} // path -> list -> it
+	system := func(d volumeDir) string { return d.kind + " " + strings.Join(d.ids, ",") }
+	systems := map[string]map[string]bool{} // name -> the systems filed under it
 	for _, v := range volumes {
-		if v.dir.loose == "" {
-			continue
+		for _, name := range v.dir.joins {
+			if systems[name] == nil {
+				systems[name] = map[string]bool{}
+			}
+			systems[name][system(v.dir)] = true
+			k := place{name, v.dir.path}
+			if at[k] == nil {
+				at[k] = &looseAt{map[[2]string]bool{}, map[string]int{}, map[string]int{}}
+			}
+			for _, ns := range v.nss {
+				at[k].add(system(v.dir), ns)
+			}
 		}
-		k := place{v.dir.loose, v.dir.path}
-		if at[k] == nil {
-			at[k] = map[string][]string{}
+		if v.dir.kind == "cephfs monitor" {
+			lists := monitors[v.dir.path]
+			if lists == nil {
+				lists = map[string]*monitorList{}
+				monitors[v.dir.path] = lists
+			}
+			l := lists[system(v.dir)]
+			if l == nil {
+				l = &monitorList{v.dir.ids, map[string]bool{}}
+				lists[system(v.dir)] = l
+			}
+			for _, ns := range v.nss {
+				l.nss[ns] = true
+			}
 		}
-		for _, ns := range v.nss {
-			at[k][v.dir.ids[0]] = upToTwo(at[k][v.dir.ids[0]], ns)
+	}
+	// otherMonitors reports whether another tenant is at a directory under a
+	// list with no monitor of v.
+	otherMonitors := func(v tenantVolume, p string) bool {
+		lists := monitors[p]
+		if len(lists) > maxMonitorLists {
+			return true
 		}
+		for _, l := range lists {
+			if slices.ContainsFunc(l.ids, func(id string) bool { return slices.Contains(v.dir.ids, id) }) {
+				continue
+			}
+			for ns := range l.nss {
+				if !slices.Contains(v.nss, ns) {
+					return true
+				}
+			}
+		}
+		return false
 	}
 	var names []string
 	for _, v := range volumes {
-		if v.dir.loose == "" {
+		if v.dir.looks == nil {
+			continue
+		}
+		own := system(v.dir)
+		// Where every volume names one system there is nothing to walk up for.
+		if !slices.ContainsFunc(v.dir.looks, func(name string) bool {
+			return len(systems[name]) > 1 || len(systems[name]) == 1 && !systems[name][own]
+		}) &&
+			!(v.dir.kind == "cephfs monitor" && len(systems[cephMonitors]) > 1) {
 			continue
 		}
 		for p := v.dir.path; ; p = parent(p) {
-			if otherTenantElsewhere(at[place{v.dir.loose, p}], v) {
+			if slices.ContainsFunc(v.dir.looks, func(name string) bool { return at[place{name, p}].otherThan(own, v.nss) }) ||
+				v.dir.kind == "cephfs monitor" && otherMonitors(v, p) {
 				names = append(names, printable(v.res.Name()))
 				break
 			}
@@ -625,20 +775,9 @@ func noteLooseNames(c *scanInput, volumes []tenantVolume) {
 		}
 	}
 	if len(names) > 0 {
-		c.sc.unknown("a volume of another tenant names the same directory or a parent of it under another cluster or VIP pool name; "+
+		c.sc.unknown("a volume of another tenant names the same directory or a parent of it under another server, monitor, cluster or pool name; "+
 			"whether both names are one storage system was not judged (PersistentVolume %s)", shortList(names))
 	}
-}
-
-// otherTenantElsewhere reports whether another tenant than those of v is at
-// a path under another pool or cluster name.
-func otherTenantElsewhere(at map[string][]string, v tenantVolume) bool {
-	for id, nss := range at {
-		if id != v.dir.ids[0] && slices.ContainsFunc(nss, func(ns string) bool { return !slices.Contains(v.nss, ns) }) {
-			return true
-		}
-	}
-	return false
 }
 
 // sharedFileDrivers are the CSI drivers of shared file systems that GPW-063
@@ -777,9 +916,11 @@ func checkScaleTLS(c *scanInput) []hit {
 			operated[r.Namespace()] = true
 		}
 	}
+	settings := false // whether any settings of the driver were seen
 	for _, r := range c.all {
 		switch {
 		case isOperator(r):
+			settings = true
 			judge(r, model.Map(r, "spec")["clusters"])
 		case r.Kind() == "ConfigMap" && r.Name() == scaleConfigMap:
 			// Written by the operator, read by the driver.
@@ -789,6 +930,7 @@ func checkScaleTLS(c *scanInput) []hit {
 					"if the driver runs there, name it with --platform-namespaces", scaleConfigMap, printable(ns))
 				continue
 			}
+			settings = true
 			var cfg struct {
 				Clusters any `json:"clusters"`
 			}
@@ -798,6 +940,10 @@ func checkScaleTLS(c *scanInput) []hit {
 			}
 			judge(r, cfg.Clusters)
 		}
+	}
+	installed := slices.ContainsFunc(c.sc.ofKind(c.all, kindCSIDriver), func(r model.Resource) bool { return r.Name() == "spectrumscale.csi.ibm.com" })
+	if installed && !settings {
+		c.sc.unknown("CSIDriver spectrumscale.csi.ibm.com is installed, but no settings of the driver are in the scan, so secureSslMode was not judged")
 	}
 	return out
 }
