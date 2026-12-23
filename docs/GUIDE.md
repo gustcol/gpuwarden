@@ -315,8 +315,11 @@ This has only run on synthetic recordings.
 
 ```
 gpuwarden correlate --telemetry agent.jsonl --sacct sacct.txt --flows flows.jsonl \
-  --lists lists.yaml
+  --lists lists.yaml --sacct-span 2026-03-02T06:00:00/2026-03-02T18:00:00
 ```
+
+`--sacct-span` repeats what `sacct -S` and `-E` were given, see
+[The period of the sacct output](#the-period-of-the-sacct-output).
 
 [docs/lists.example.yaml](lists.example.yaml) holds documentation addresses
 only:
@@ -343,12 +346,17 @@ and process entries add up, and `gpuShares` must be in one file. A missing
 file, a file that is not a regular file or is over 4 MiB, an unknown or
 repeated key, a wrong type, a tenant listed twice, a share below 0 or above
 1,000,000 and a malformed entry are errors. They name the file, and the line
-where there is one, and the command exits 2 without reading anything else.
+where there is one, and the command exits 2 without reading anything else. A
+message never quotes a line of a file that is not valid YAML. A share is a
+plain decimal such as `8` or `2.5`. Forms such as `010`, `0x10` or `1_000` are
+refused, because they are easy to read wrong.
 
 ### Pool entries
 
 An entry is an address, a block in CIDR form or a host name, each with an
-optional port. Put an IPv6 address or block in brackets to give it a port. A
+optional port. Put an IPv6 address or block in brackets to give it a port.
+Without brackets `2001:db8::1:4444` is one address, and because it looks like
+an address and a port it draws a warning. A
 block of length 0 is only accepted with a port, so `0.0.0.0/0:3333` is how to
 list a port alone. URLs and wildcards are refused.
 
@@ -375,6 +383,10 @@ An entry is a name or an absolute path. There are no patterns.
   ([proc_pid_exe(5)](https://man7.org/linux/man-pages/man5/proc_pid_exe.5.html))
   is ignored.
 
+**Do not list interpreters.** `python3`, `bash`, `sh`, `java`, `node`, `perl`,
+`ruby` and their like run ordinary training. Such an entry is taken with a
+warning, and a match on it does not count toward the severity.
+
 A listed process must show up in `--min-rounds` rounds (default 3) of one
 workload. The rounds of all listed names count together, so changing from one
 listed name to another does not reset the count.
@@ -399,14 +411,57 @@ follows the usual rule:
 A list never removes or lowers a finding. `--known-peers` and `--host-allow`
 do not apply to the lists.
 
-On a node without pods, a finding names a Slurm job and its account only when
-every matching record lies inside that one job and no other job held the node
-then. A job that sacct shows as running counts up to the last time in that
-file. Otherwise job and tenant are left empty and the finding says why.
+A finding about a node, not a pod, names a Slurm job and its account only when
+nothing leaves room for another owner:
+
+- every matching process is in the cgroup of that one job (`slurmJob` of the
+  agent record). A daemon, a login process or a process of another job leaves
+  the finding without a name;
+- matching flow records have only a node and a time. They name a job only on a
+  node without pods (a pod on the host network looks the same), when
+  `--sacct-span` covers them and every record lies inside one job that held the
+  node alone. A job shown as running counts up to the last time in its file.
+
+Otherwise job and tenant are left empty and the finding says why.
+
+A workload gets evidence of its own for its first 10 listed endpoints. Matches
+on further ones are summed up.
 
 A finding shows the list entry, its file and line, and the same short process
 name that other findings show. It does not print the executable path, which
 can hold a user name.
+
+### The period of the sacct output
+
+A `sacct` file cannot show what it leaves out. `sacct -S` lists every job that
+was eligible or running in the period, older ones with their real start, so
+the earliest time in the file says nothing about the jobs that ended before
+`-S`. State the period yourself:
+
+```
+TZ=UTC sacct -a -X -P -S 2026-03-02T06:00:00 -E 2026-03-02T18:00:00 \
+  -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES > sacct.txt
+
+gpuwarden correlate --sacct sacct.txt \
+  --sacct-span 2026-03-02T06:00:00/2026-03-02T18:00:00 ...
+```
+
+- Give the values of `-S` and `-E`, as `YYYY-MM-DDTHH:MM:SS` or `YYYY-MM-DD`
+  (midnight). They are read in `--sacct-tz`, like the times in the file. The
+  [sacct manual](https://slurm.schedmd.com/sacct.html) does not say in which
+  zone `sacct` reads them. Running it with `TZ=UTC`, as above, avoids the
+  question. Relative forms such as `now-1days` are not accepted. Without `-E`,
+  `sacct` uses the time it runs, so give that time.
+- The statement is that the file lists every job of every user, account,
+  partition and cluster in the period. Do not make it for a filtered export.
+- With several `--sacct` files give one `--sacct-span` for each, in the same
+  order. The window counts as covered by all of them together, so split an
+  export by time, not by account.
+- An end before the latest time in the file, or in the future, is refused. If
+  `sacct` printed a later time than `-E`, for a job that ended afterwards, take
+  the export again up to the present.
+- Without it no job is named from `sacct` alone and no tenant is judged to be
+  within its share from `sacct`. Use over the share is still reported.
 
 ### GPU share (XLR-006)
 
@@ -420,6 +475,9 @@ the inventory lists it. A Slurm job counts the GPUs of `AllocTRES` from start
 to end. This is what was allocated, not what was computed on. A tenant is over
 its share when the average is above the number, with no margin.
 
+A namespace and a Slurm account with the same name are one tenant here: their
+GPUs are added, and the finding or a note says so.
+
 **When a tenant is within its share.** Missing records can only make the sum
 smaller. So a tenant over its share in what was read is reported, whatever is
 missing, and the finding says the average is a lower bound. A tenant within its
@@ -430,17 +488,17 @@ judged, the rule is `degraded` and the run exits 3. It is not judged when:
   missing, or one gap XLR-005 would accept, and never more than 5%);
 - a node in the telemetry has no pod inventory and is not in `--slurm-nodes`,
   even if Slurm jobs ran on it;
-- the `sacct` files do not reach over the window, or leave a hole in it;
+- flow records show a pod, outside `--platform-tenants`, on a node without a
+  pod inventory;
+- `sacct` input is given without `--sacct-span`, or the stated periods do not
+  cover the window or leave a hole in it;
+- pod records of one round give one pod two different GPU requests. The
+  smaller one is counted, and a finding says which;
 - record times far from the rest were ignored when placing the window;
 - jobs with GPUs have no account and no user;
 - a GPU count is unknown: DRA claims that could not be resolved, `sacct` rows
   without a count or that contradict each other;
 - rows of the `sacct` output could not be read.
-
-For `sacct`, use `-S` with a time at or before the start of the window. The
-file only shows that it reaches its latest start or end time. On a quiet
-cluster where nothing started or ended in the last 1% of the window, tenants
-within their share are not judged.
 
 One pod record stands for at most 10 minutes, so with an agent `--interval`
 above that no pod node ever covers the window.
@@ -462,7 +520,8 @@ go run ./tools/synth -list
 
 The scenarios `list-pool`, `list-process`, `list-renamed`, `share-over-under`
 and `share-gap` write a `lists.yaml` next to the records. Pass
-`--slurm-nodes 'slurm-node-[0-1]' --platform-tenants monitoring` with them.
+`--slurm-nodes 'slurm-node-[0-1]' --platform-tenants monitoring` with them, and
+the `--sacct-span` that the first line of `lists.yaml` shows.
 
 ## Rules
 

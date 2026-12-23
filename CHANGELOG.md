@@ -13,6 +13,10 @@ the text of the GitHub release. The version rules are in
   the new rule XLR-006 reports tenants that were allocated more GPUs than
   agreed. Nothing is shipped or downloaded. Tried on synthetic recordings
   only.
+- `gpuwarden correlate --sacct-span <start>/<end>` states what `sacct -S` and
+  `-E` were given. A file cannot show which jobs it leaves out, so without it
+  no job is named from `sacct` alone and no tenant is judged to be within its
+  GPU share from `sacct`.
 
 ### Changed
 

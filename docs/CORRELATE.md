@@ -502,6 +502,8 @@ Not checked, confirm on lab cluster:
 With `--lists`, XLR-002 also reports matches on your pool and process lists,
 and XLR-006 compares the GPUs allocated to each tenant with the agreed share.
 Both are described in the guide, [Operator lists](GUIDE.md#operator-lists).
+They rely on `--sacct-span`, the period `sacct` was asked for
+([why](GUIDE.md#the-period-of-the-sacct-output)).
 Without `--lists` the output is what it was before. The evaluation below runs
 without lists.
 
