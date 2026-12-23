@@ -406,6 +406,25 @@ func TestB1RetriesReaderOnOtherMIGDevice(t *testing.T) {
 	}
 }
 
+func TestB1MIGReaderNeverMatchesSuggestsOneSlice(t *testing.T) {
+	f := newFake()
+	f.nodesJSON = oneGPUNode
+	f.logs = func(_, pod string) string {
+		switch {
+		case strings.Contains(pod, "selftest"):
+			return "UUID=aa\nWROTE bytes=1073741824\nRESULT FOUND hits=3 scanned=1073741824\n"
+		case strings.Contains(pod, "writer"):
+			return migLogs("write", "MIG-a")
+		}
+		return migLogs("read", "MIG-b")
+	}
+	e := f.env(t, func(o *Options) { o.ReaderTries = 2 })
+	r := e.RunProbe(context.Background(), mustProbe("b1"))
+	if r.Verdict != Inconclusive || !strings.Contains(r.Isolated.Detail, "one MIG slice") {
+		t.Fatalf("got %s %q", r.Verdict, r.Isolated.Detail)
+	}
+}
+
 func TestB1RunScriptReportsTheMIGDevice(t *testing.T) {
 	bin := t.TempDir()
 	smi := "#!/bin/sh\n[ \"$1\" = -L ] || exit 0\nprintf 'GPU 0: A100 (UUID: GPU-1)\\n  MIG 1g.10gb     Device  0: (UUID: MIG-abc-1)\\n'\n"

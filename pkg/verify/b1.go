@@ -362,8 +362,12 @@ func b1Isolated(ctx context.Context, e *Env) ModeResult {
 		e.logf("  reader %d used GPU %q, the writer used %q", n, rg.deviceID(), w.deviceID())
 	}
 	if mismatch {
-		r.Detail = fmt.Sprintf("INCONCLUSIVE: the writer used GPU %s but the reader ran on %s in all %d attempts, so the reader never looked at the writer's memory; run B1 on a node with a single GPU (--node)",
-			w.deviceID(), strings.Join(seen, ", "), n)
+		hint := "run B1 on a node with a single GPU (--node)"
+		if strings.HasPrefix(w.deviceID(), "MIG-") {
+			hint = "run B1 with one MIG slice on the GPU, so writer and reader get the same one"
+		}
+		r.Detail = fmt.Sprintf("INCONCLUSIVE: the writer used GPU %s but the reader ran on %s in all %d attempts, so the reader never looked at the writer's memory; %s",
+			w.deviceID(), strings.Join(seen, ", "), n, hint)
 	}
 	r.ReaderAttempts = n
 	r.Namespaces, r.Node = ns, e.Node
