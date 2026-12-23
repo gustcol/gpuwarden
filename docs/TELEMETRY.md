@@ -322,4 +322,6 @@ trade-off, and have not been tried here.
 - A test in a cluster with GPUs: pod labels on real exporter output, and a
   busy GPU under the new names.
 - A way to ship records off the node besides the log pipeline.
-- Alert routing. Findings are printed, nothing pages anyone.
+- Alert routing is up to your Alertmanager. `anomaly --metrics` and the example
+  rules ([INTEGRATIONS.md](INTEGRATIONS.md#prometheus-output)) have not run on a
+  cluster.

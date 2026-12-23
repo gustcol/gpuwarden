@@ -71,6 +71,8 @@ func run(args []string) int {
 		return runAnomaly(args[1:])
 	case "correlate":
 		return runCorrelate(args[1:])
+	case "exporter":
+		return runExporter(args[1:])
 	}
 	fmt.Fprintf(os.Stderr, "error: unknown command %q\n\n", args[0])
 	usage(os.Stderr)
@@ -95,10 +97,19 @@ Usage:
   gpuwarden correlate [--telemetry <jsonl>] [--sacct <file>] [--flows <jsonl>]
                                            join saved scheduler, GPU, network and host records and run the
                                            cross-layer rules (offline, see gpuwarden correlate -h)
+  gpuwarden exporter --file <metrics file>  serve the file written by --metrics on /metrics
   gpuwarden version                         print the version (also --version)
   gpuwarden help                            print this text on stdout, exit 0 (also -h, --help)
 
 With no command, or an unknown one, this text goes to stderr and the exit code is 2.
+
+Metrics (scan, anomaly and correlate):
+  --metrics <file>   also write rule ids, severities and counts in the Prometheus text
+                     format, replacing the file. A run that fails or is incomplete writes
+                     gpuwarden_run_complete 0. If the write fails, the exit code is not 0.
+                     A path that is not a regular file is refused
+  --metrics-namespaces  add counts by tenant namespace. Anyone who can read the metrics
+                     sees the namespace names
 
 Scan options:
   --rules <file>     use this catalogue instead of the built-in one
@@ -171,7 +182,7 @@ func listRules(args []string) int {
 	return 0
 }
 
-func scan(args []string) int {
+func scan(args []string) (code int) {
 	fs := flag.NewFlagSet("scan", flag.ExitOnError)
 	dir := fs.String("dir", "", "directory with manifests")
 	live := fs.Bool("live", false, "read from the cluster")
@@ -193,7 +204,9 @@ func scan(args []string) int {
 	kctx := fs.String("context", "", "kubeconfig context for --live (passed to the CLI as --context)")
 	configPath := fs.String("config", "", "scan config file (YAML, see docs/gpuwarden.example.yaml); flags override it")
 	profile := fs.String("profile", "", "preset of platform namespaces: "+profileNames())
+	metrics := metricsFlags(fs, "scan")
 	_ = fs.Parse(args)
+	defer func() { code = metrics.finish(code) }()
 
 	failOnSet := false
 	fs.Visit(func(f *flag.Flag) {
@@ -228,7 +241,8 @@ func scan(args []string) int {
 
 	if *slurmLive || *slurmDir != "" {
 		return scanSlurm(slurmScan{live: *slurmLive, dir: *slurmDir, otherSource: *dir != "" || *live,
-			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped})
+			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
+			metrics: metrics})
 	}
 	if (*dir == "") == !*live {
 		fmt.Fprintln(os.Stderr, "error: give exactly one of --dir or --live")
@@ -347,6 +361,7 @@ func scan(args []string) int {
 	}
 
 	printText(rep)
+	metrics.set(scanRun(rs, findings, skips, len(skippedInputs) == 0))
 	if *jsonPath != "" || *htmlPath != "" {
 		out := report.Build(report.Input{
 			Version: version, SourceType: sourceType, SourceLoc: sourceLoc,
@@ -367,7 +382,7 @@ func scan(args []string) int {
 		}
 	}
 	incomplete := rules.Incomplete(skips) || len(skippedInputs) > 0
-	code := exitCode(worst, threshold, incomplete, *allowSkipped)
+	code = exitCode(worst, threshold, incomplete, *allowSkipped)
 	if code == 3 {
 		fmt.Fprintln(os.Stderr, "error: some rules could not run, or some files were not read, so a clean result proves nothing (use --allow-skipped to accept that)")
 	}

@@ -1,0 +1,26 @@
+# For the Prometheus Operator. Your Prometheus object decides which
+# ServiceMonitors it picks up (serviceMonitorSelector): add the labels it asks
+# for.
+#
+# The relabelings keep the series the same when the exporter pod is replaced.
+# The alert that holds a finding through an incomplete run depends on that.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: gpuwarden-exporter
+  namespace: gpuwarden-system
+  labels:
+    app.kubernetes.io/name: gpuwarden-exporter
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gpuwarden-exporter
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 60s
+      relabelings:
+        - targetLabel: instance
+          replacement: gpuwarden-exporter
+        - action: labeldrop
+          regex: pod

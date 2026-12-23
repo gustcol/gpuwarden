@@ -89,7 +89,7 @@ func runAgent(args []string) int {
 	return 0
 }
 
-func runAnomaly(args []string) int {
+func runAnomaly(args []string) (code int) {
 	fs := flag.NewFlagSet("anomaly", flag.ExitOnError)
 	in := fs.String("in", "", "telemetry JSON lines file (- for stdin)")
 	format := fs.String("format", "text", "text or json")
@@ -100,9 +100,11 @@ func runAnomaly(args []string) int {
 	k := fs.Float64("k", d.K, "spike threshold in robust standard deviations (MAD based)")
 	ignore := fs.String("ignore-namespaces", "", "comma separated namespaces that every rule skips. Risky: a tenant who can create such a namespace hides its GPU use. Default: none")
 	hostAllow := fs.String("host-allow", "", "comma separated comm names or exe paths of host processes that may hold a GPU device (ANM-006). Default: none")
+	metrics := metricsFlags(fs, "anomaly")
 	_ = fs.Parse(args)
+	defer func() { code = metrics.finish(code) }()
 	if *in == "" || (*format != "text" && *format != "json") {
-		fmt.Fprintln(os.Stderr, "usage: gpuwarden anomaly --in <telemetry.jsonl> [--format text|json] [--fail-on low|medium|high]  (default fail-on: never)")
+		fmt.Fprintln(os.Stderr, "usage: gpuwarden anomaly --in <telemetry.jsonl> [--format text|json] [--fail-on low|medium|high] [--metrics <file> [--metrics-namespaces]]  (default fail-on: never)")
 		return 2
 	}
 	switch {
@@ -148,6 +150,7 @@ func runAnomaly(args []string) int {
 	cfg.IgnoreNamespaces = splitList(*ignore)
 	cfg.HostAllow = splitList(*hostAllow)
 	findings := anomaly.Analyze(recs, cfg)
+	metrics.set(anomalyRun(recs, cfg, findings))
 
 	if *format == "json" {
 		enc := json.NewEncoder(os.Stdout)

@@ -24,6 +24,7 @@ type slurmScan struct {
 	htmlPath     string
 	failOn       string
 	allowSkipped bool
+	metrics      *metricsOut
 }
 
 // scanSlurm runs a Slurm scan. It reuses the text output, the JSON report and
@@ -76,6 +77,7 @@ func scanSlurm(s slurmScan) int {
 		}
 	}
 	printText(rep)
+	s.metrics.set(scanRun(rs, findings, skips, true))
 	if s.jsonPath != "" || s.htmlPath != "" {
 		out := report.Build(report.Input{
 			Version: version, SourceType: sourceType, SourceLoc: sourceLoc,

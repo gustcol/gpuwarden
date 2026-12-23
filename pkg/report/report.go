@@ -228,7 +228,7 @@ func Build(in Input) Report {
 		}
 		findings = append(findings, Finding{
 			RuleID: f.RuleID, Severity: lower(f.Severity), Title: f.Title,
-			Namespace: affectedNamespace(f),
+			Namespace: AffectedNamespace(f),
 			Resource:  Resource{Kind: f.Kind, Namespace: f.Namespace, Name: f.Name, APIVersion: f.APIVersion},
 			Message:   f.Message, Remediation: f.Remediation, Controls: controls,
 		})
@@ -342,8 +342,8 @@ func sortFindings(fs []Finding) {
 	})
 }
 
-// affectedNamespace is the tenant namespace a finding is about.
-func affectedNamespace(f rules.Finding) string {
+// AffectedNamespace is the tenant namespace a finding is about.
+func AffectedNamespace(f rules.Finding) string {
 	if f.AffectedNamespace != "" {
 		return f.AffectedNamespace
 	}

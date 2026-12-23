@@ -1,0 +1,87 @@
+# A read-only scan every hour with the gpuwarden-scanner service account
+# (deploy/scanner-rbac.yaml: get and list only).
+#
+# The Job shows as Failed when the scan has a finding at or above --fail-on
+# (exit 1) or is incomplete (exit 3). That is expected: the metrics file is
+# written either way, and it is not retried (backoffLimit 0).
+#
+# If you change the schedule, change the stale alert in prometheusrule.yaml.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: gpuwarden-scan
+  namespace: gpuwarden-system
+  labels:
+    app.kubernetes.io/name: gpuwarden-scan
+spec:
+  schedule: "17 * * * *"
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: gpuwarden-scan
+        spec:
+          restartPolicy: Never
+          serviceAccountName: gpuwarden-scanner
+          automountServiceAccountToken: true
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      app.kubernetes.io/name: gpuwarden-exporter
+                  topologyKey: kubernetes.io/hostname
+          securityContext:
+            runAsNonRoot: true
+            # OpenShift: delete fsGroup, restricted-v2 assigns one.
+            fsGroup: 65532
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: scan
+              # Build it from Dockerfile.scanner and pin it by digest.
+              image: registry.example.com/gpuwarden-scanner:CHANGE-ME
+              args:
+                - scan
+                - --live
+                - --cli=kubectl
+                # OpenShift: add --platform=openshift. With auto, one failed
+                # API discovery call makes the scan Kubernetes and the SCC
+                # rules stop applying.
+                # - --platform=openshift
+                - --metrics=/metrics/scan.prom
+              env:
+                # kubectl keeps a discovery cache under HOME.
+                - name: HOME
+                  value: /tmp
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 100m
+                  memory: 128Mi
+                limits:
+                  cpu: "1"
+                  memory: 1Gi
+              volumeMounts:
+                - name: metrics
+                  mountPath: /metrics
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: metrics
+              persistentVolumeClaim:
+                claimName: gpuwarden-metrics
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi

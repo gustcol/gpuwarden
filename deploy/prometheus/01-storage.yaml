@@ -1,0 +1,17 @@
+# Holds one small file: the result of the latest scan. The CronJob writes it
+# and the exporter serves it. ReadWriteOnce is enough because the CronJob pod
+# is scheduled on the node of the exporter.
+#
+# Apply first: deploy/agent/00-namespace.yaml and deploy/scanner-rbac.yaml.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gpuwarden-metrics
+  namespace: gpuwarden-system
+  labels:
+    app.kubernetes.io/name: gpuwarden-exporter
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 16Mi

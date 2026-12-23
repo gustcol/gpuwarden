@@ -26,6 +26,7 @@ const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]..
                            [--skew 30s] [--sacct-tz UTC] [--platform-tenants a,b] [--slurm-nodes list] [--host-allow /path,name]
                            [--known-peers addr,addr:port] [--min-rounds 3] [--outflow-gib 5]
                            [--format text|json] [--json <file>] [--fail-on low|medium|high] [--allow-skipped]
+                           [--metrics <file> [--metrics-namespaces]]
 
 Joins saved records from four layers and runs the cross-layer rules XLR-001 to
 XLR-005 (docs/CORRELATE.md). It reads the files it is given and contacts
@@ -39,6 +40,10 @@ nothing. At least one input is required. Every input flag may be repeated.
                list (gpu[01-04],login1). Checks that need the inventory are reported as not
                applicable for them and no longer make the run incomplete. Nothing is inferred
                from missing data: an undeclared node without inventory keeps the run at exit 3.
+  --metrics    also write rule ids, severities and counts in the Prometheus text format. A rule
+               that was not evaluated is listed as such and reports no count, and the run is
+               marked incomplete, also with --allow-skipped. --metrics-namespaces adds counts
+               by tenant namespace, which anyone who can read the metrics then sees.
   --host-allow host processes that may hold a GPU outside a job. An absolute path matches the
                executable. A bare name matches comm only for records without exe, and is reported.
 
@@ -52,7 +57,7 @@ Exit codes:
      evaluated or ran degraded (a layer is absent, empty or covers other nodes or another
      time, or records could not be judged). --allow-skipped accepts that, unless no rule ran at all.`
 
-func runCorrelate(args []string) int {
+func runCorrelate(args []string) (code int) {
 	fs := flag.NewFlagSet("correlate", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var telem multiFlag
@@ -74,6 +79,8 @@ func runCorrelate(args []string) int {
 	allowSkipped := fs.Bool("allow-skipped", false, "")
 	outflowGiB := fs.Float64("outflow-gib", float64(d.OutflowBytes)/(1<<30), "")
 	minRounds := fs.Int("min-rounds", d.MinRounds, "")
+	metrics := metricsFlags(fs, "correlate")
+	defer func() { code = metrics.finish(code) }()
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
 			fmt.Println(correlateUsage)
@@ -139,6 +146,7 @@ func runCorrelate(args []string) int {
 		warn(ds.LoadFlows(p))
 	}
 	rep := correlate.Analyze(ds, cfg)
+	metrics.set(correlateRun(ds, rep))
 	out := correlateJSON{Report: rep, Tool: toolInfo{"gpuwarden", version}}
 
 	if *jsonPath != "" {
