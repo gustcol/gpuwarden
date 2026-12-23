@@ -129,6 +129,7 @@ Usage:
                                            save InfiniBand partitions, ports, switches and SM settings from UFM
                                            (GET only, see gpuwarden collect-ufm -h; not tried on a real UFM)
   gpuwarden scan --ufm-dir <dir>            scan what collect-ufm saved, with your tenants.yaml
+  gpuwarden scan --nfs-dir <saved>          scan the saved output of exportfs -v from an NFS server
   gpuwarden report --from <json> [--verify <json>] --html <file>  render a saved JSON report as HTML
   gpuwarden verify [b1|b2|b3|b4|b5|b6] [--cli oc|kubectl] [--node n] [--keep] [--json f]
                                            active isolation probes (lab only, see gpuwarden verify -h)
@@ -268,6 +269,11 @@ func listRules(args []string) int {
 			ufm, err = rules.DefaultUFM()
 			rs = addUnlisted(rs, ufm)
 		}
+		var nfs []rules.Rule
+		if err == nil {
+			nfs, err = rules.DefaultNFS()
+			rs = append(rs, nfs...)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -303,6 +309,7 @@ func scan(args []string) (code int) {
 	slurmDir := fs.String("slurm-dir", "", "directory with saved scontrol output and cgroup.conf/gres.conf")
 	fabricDir := fs.String("fabric-dir", "", "directory with saved InfiniBand files: partitions.conf, opensm.conf, tenants.yaml and smpquery-pkeys-*.txt")
 	ufmDir := fs.String("ufm-dir", "", "folder saved by gpuwarden collect-ufm, with tenants.yaml")
+	nfsDir := fs.String("nfs-dir", "", "directory with a saved "+collect.NFSFileExports+" from an NFS server and, optionally, "+collect.NFSFileAdminHosts)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file for --live (passed to the CLI as --kubeconfig)")
 	kctx := fs.String("context", "", "kubeconfig context for --live (passed to the CLI as --context)")
 	configPath := fs.String("config", "", "scan config file (YAML, see docs/gpuwarden.example.yaml); flags override it")
@@ -353,8 +360,8 @@ func scan(args []string) (code int) {
 		return 2
 	}
 
-	if *sarifPath != "" && (*live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "") {
-		fmt.Fprintln(os.Stderr, "error: --sarif works with --dir only: a finding from a live cluster, Slurm or InfiniBand has no file and line to point at")
+	if *sarifPath != "" && (*live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "") {
+		fmt.Fprintln(os.Stderr, "error: --sarif works with --dir only: a finding from a live cluster, Slurm, InfiniBand or an NFS server has no file and line to point at")
 		return 2
 	}
 	// A catalogue of the user's own may hold nothing for this source. Which of
@@ -367,6 +374,8 @@ func scan(args []string) (code int) {
 		}
 		platforms := []string{rules.PlatformKubernetes, rules.PlatformOpenShift}
 		switch {
+		case *nfsDir != "":
+			platforms = []string{rules.PlatformNFS}
 		case *fabricDir != "" || *ufmDir != "":
 			platforms = []string{rules.PlatformFabric}
 		case *slurmLive || *slurmDir != "":
@@ -387,6 +396,11 @@ func scan(args []string) (code int) {
 		}
 	}
 
+	if *nfsDir != "" {
+		return scanNFS(nfsScan{dir: *nfsDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "",
+			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
+			metrics: metrics, exports: exp})
+	}
 	if *fabricDir != "" {
 		return scanFabric(fabricScan{dir: *fabricDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *ufmDir != "",
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,

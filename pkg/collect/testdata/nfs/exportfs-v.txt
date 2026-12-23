@@ -1,0 +1,35 @@
+/srv/nfs/team-a
+		gpu1.example.com(sync,wdelay,hide,no_subtree_check,sec=sys,rw,secure,root_squash,no_all_squash)
+/srv/nfs/team-a
+		login.example.com(sync,wdelay,hide,no_subtree_check,sec=sys,rw,secure,no_root_squash,no_all_squash)
+/srv/nfs/team-b
+		192.0.2.12(sync,no_wdelay,hide,no_subtree_check,sec=krb5:sys,rw,secure,root_squash,no_all_squash,sec=none,ro,secure,root_squash,no_all_squash)
+/srv/nfs/sec  	192.0.2.13(sync,wdelay,hide,no_subtree_check,sec=sys,rw,secure,no_root_squash,no_all_squash,sec=krb5i,ro,insecure,root_squash,no_all_squash)
+/srv/nfs/sec  	192.0.2.14(sync,wdelay,hide,no_subtree_check,anonuid=0,anongid=0,sec=sys,rw,secure,root_squash,all_squash)
+/srv/nfs/sec  	192.0.2.15(sync,wdelay,hide,no_subtree_check,sec=sys,rw,secure,root_squash,no_all_squash,xprtsec=mtls)
+/srv/nfs/sec  	192.0.2.16(sync,wdelay,nohide,crossmnt,no_subtree_check,insecure_locks,nordirplus,security_label,no_acl,pnfs,fsid=7,sec=sys,rw,secure,root_squash,no_all_squash)
+/srv/nfs/with space
+		192.0.2.17(sync,wdelay,hide,no_subtree_check,sec=sys,rw,secure,root_squash,no_all_squash)
+/srv/nfs/a-much-longer-directory-name/models
+		192.0.2.18(sync,wdelay,hide,no_subtree_check,sec=sys,ro,secure,root_squash,all_squash)
+/srv/nfs/ro   	2001:db8::5(sync,wdelay,hide,no_subtree_check,sec=sys,ro,secure,root_squash,no_all_squash)
+/srv/nfs/data 	127.0.0.1(sync,wdelay,hide,no_subtree_check,sec=sys,rw,secure,no_root_squash,no_all_squash)
+/srv/nfs/data/private
+		192.0.2.99(sync,wdelay,hide,no_subtree_check,sec=sys,ro,secure,root_squash,no_all_squash)
+/srv/nfs/data/fsown
+		192.0.2.99(sync,wdelay,hide,no_subtree_check,sec=sys,ro,secure,root_squash,no_all_squash)
+/srv/nfs/scratch
+		192.0.0.0/8(sync,wdelay,hide,no_subtree_check,sec=sys,rw,secure,no_root_squash,no_all_squash)
+/srv/nfs/scratch
+		198.51.100.0/255.255.255.0(async,wdelay,hide,no_subtree_check,sec=sys,rw,insecure,root_squash,no_all_squash)
+/srv/nfs/scratch
+		2001:db8::/32(sync,wdelay,hide,no_subtree_check,sec=sys,ro,secure,root_squash,no_all_squash)
+/srv/nfs/team-b
+		192.0.2.0/24(sync,wdelay,hide,no_subtree_check,sec=krb5p,rw,secure,root_squash,no_all_squash)
+/srv/nfs/team-a
+		*.example.com(sync,wdelay,hide,sec=sys,ro,secure,root_squash,no_all_squash)
+/srv/nfs/team-a
+		@tenant-a(sync,wdelay,hide,no_subtree_check,sec=sys,rw,secure,root_squash,no_all_squash)
+/srv/nfs/public
+		<world>(sync,wdelay,hide,no_subtree_check,sec=sys,ro,secure,root_squash,no_all_squash)
+/srv/nfs/ro   	gss/krb5p(sync,wdelay,hide,no_subtree_check,sec=sys,rw,secure,root_squash,no_all_squash)

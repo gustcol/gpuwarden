@@ -98,6 +98,10 @@ func ruleRows() ([][4]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	nfs, err := rules.DefaultNFS()
+	if err != nil {
+		return nil, err
+	}
 	var rows [][4]string
 	listed := map[string]bool{} // rules that share an id are listed once
 	add := func(rs []rules.Rule, fallback string) {
@@ -117,6 +121,7 @@ func ruleRows() ([][4]string, error) {
 	add(slurm, "slurm")
 	add(fabric, "fabric")
 	add(ufm, "fabric")
+	add(nfs, "nfs")
 	return rows, nil
 }
 

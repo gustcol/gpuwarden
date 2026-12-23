@@ -233,6 +233,14 @@ without changing `schemaVersion`.
 GPW-202. Its findings are on `InfiniBandPartition` and `OpenSMConfig` (the
 subnet manager settings UFM reports).
 
+## NFS scans
+
+`gpuwarden scan --nfs-dir` uses the same layout with `platform: "nfs"` and rule
+ids GPW-073 to GPW-077. `source.type` is `dir`. In a finding, `resource.kind` is
+`NFSExport`, `resource.name` is the exported path and `namespace` is empty. The
+`nfs` value of `platform` and of a rule's `platforms` was added without changing
+`schemaVersion`.
+
 ## Skipped rules
 
 `skippedRules` has three kinds of entries. It means "did not run".

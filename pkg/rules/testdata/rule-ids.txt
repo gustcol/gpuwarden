@@ -100,3 +100,8 @@ GPW-320 enc-secrets
 GPW-321 enc-volumes
 GPW-322 enc-pod-network
 GPW-323 cc-unprotected-nets
+GPW-073 nfs-root-squash
+GPW-074 nfs-wide-export
+GPW-075 nfs-insecure-port
+GPW-076 nfs-sec-sys
+GPW-077 nfs-nested

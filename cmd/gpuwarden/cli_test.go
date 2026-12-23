@@ -19,20 +19,32 @@ func capture(t *testing.T, f func() int) (code int, stdout, stderr string) {
 	ro, wo, _ := os.Pipe()
 	re, we, _ := os.Pipe()
 	os.Stdout, os.Stderr = wo, we
-	done := make(chan [2]string)
-	go func() {
-		a, _ := io.ReadAll(ro)
-		b, _ := io.ReadAll(re)
-		done <- [2]string{string(a), string(b)}
-	}()
+	// Read both pipes at the same time. Reading one after the other blocks
+	// forever when f fills the second pipe first. The kernel can give a pipe
+	// less room than the usage text needs.
+	outc, errc := make(chan string, 1), make(chan string, 1)
+	go func() { b, _ := io.ReadAll(ro); outc <- string(b) }()
+	go func() { b, _ := io.ReadAll(re); errc <- string(b) }()
 	func() {
 		defer func() { os.Stdout, os.Stderr = oldOut, oldErr }()
 		code = f()
 		wo.Close()
 		we.Close()
 	}()
-	out := <-done
-	return code, out[0], out[1]
+	return code, <-outc, <-errc
+}
+
+// More than a pipe can hold, on either stream, must not block the helper.
+func TestCaptureReadsBothStreams(t *testing.T) {
+	big := strings.Repeat("x", 1<<20)
+	code, out, errOut := capture(t, func() int {
+		_, _ = os.Stderr.WriteString(big)
+		_, _ = os.Stdout.WriteString(big)
+		return 7
+	})
+	if code != 7 || out != big || errOut != big {
+		t.Errorf("exit %d, %d bytes on stdout, %d on stderr", code, len(out), len(errOut))
+	}
 }
 
 func TestHelpAndVersionExitZeroOnStdout(t *testing.T) {

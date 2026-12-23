@@ -21,6 +21,12 @@ the text of the GitHub release. The version rules are in
   `--openreports`. Tried in Policy Reporter 2.20.1 and 3.11.2
   ([what was seen](docs/INTEGRATIONS.md#what-was-tried-in-a-viewer)). Apply one
   of the two formats, not both.
+- `gpuwarden scan --nfs-dir` reads the saved output of `exportfs -v` from a
+  Linux NFS server and flags exports that weaken separation between tenants:
+  root access for clients that are not declared administration hosts (GPW-073),
+  exports to everyone or to very wide networks (GPW-074), `insecure` (GPW-075),
+  `sec=sys` (GPW-076) and a directory that gives more than a stricter export
+  inside it (GPW-077).
 
 ### Changed
 
