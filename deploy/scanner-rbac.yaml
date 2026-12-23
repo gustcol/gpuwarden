@@ -38,6 +38,7 @@ rules:
       - resourcequotas
       - replicationcontrollers
       - configmaps
+      - persistentvolumeclaims
     verbs: ["get", "list"]
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
@@ -57,6 +58,9 @@ rules:
   - apiGroups: ["node.k8s.io"]
     resources: ["runtimeclasses"]
     verbs: ["get", "list"]
+  - apiGroups: ["storage.k8s.io"]
+    resources: ["storageclasses"]
+    verbs: ["get", "list"]
   # OpenShift (optional)
   - apiGroups: ["apps.openshift.io"]
     resources: ["deploymentconfigs"]
@@ -66,6 +70,12 @@ rules:
     verbs: ["get", "list"]
   - apiGroups: ["project.openshift.io"]
     resources: ["projects"]
+    verbs: ["get", "list"]
+  - apiGroups: ["config.openshift.io"]
+    resources: ["apiservers"]
+    verbs: ["get", "list"]
+  - apiGroups: ["operator.openshift.io"]
+    resources: ["networks"]
     verbs: ["get", "list"]
   # NVIDIA GPU Operator (optional)
   - apiGroups: ["nvidia.com"]
@@ -78,6 +88,14 @@ rules:
   # Cilium (optional)
   - apiGroups: ["cilium.io"]
     resources: ["ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies"]
+    verbs: ["get", "list"]
+  # Calico (optional)
+  - apiGroups: ["crd.projectcalico.org"]
+    resources: ["felixconfigurations"]
+    verbs: ["get", "list"]
+  # Trustee operator (optional)
+  - apiGroups: ["confidentialcontainers.org"]
+    resources: ["kbsconfigs", "trusteeconfigs"]
     verbs: ["get", "list"]
   # Dynamic Resource Allocation (optional)
   - apiGroups: ["resource.k8s.io"]

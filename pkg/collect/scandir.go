@@ -170,7 +170,7 @@ func ScanDir(dir string) (DirResult, error) {
 		return out, fmt.Errorf("none of the %d manifest files under %s could be read", out.Files, dir)
 	}
 	// Same filter as a live scan, so both input paths see the same ConfigMaps.
-	out.Resources = OnlyGPUConfigMaps(out.Resources)
+	out.Resources = FilterConfigMaps(out.Resources)
 	return out, nil
 }
 

@@ -418,6 +418,10 @@ func VersionNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 			notes = slurmVersionNote(resources)
 		case "slurm-open-metrics":
 			own = slurmMetricsNotes(r.ID, resources)
+		case "slurm-tls":
+			if why := slurmTLSTooOld(resources); why != "" {
+				own = []Skip{{RuleID: r.ID, Reason: SkipPlatform, Detail: why, Explain: true}}
+			}
 		}
 		if s, skipped := o.skip(r); skipped && !s.Partial {
 			continue

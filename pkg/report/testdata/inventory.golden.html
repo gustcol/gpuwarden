@@ -67,7 +67,7 @@ thead{display:table-header-group}
 <dt>GPU operator</dt><dd>v25.3.0</dd>
 <dt>Scan started</dt><dd><time>2026-01-02T03:04:05Z</time></dd>
 <dt>Scan finished</dt><dd><time>2026-01-02T03:04:07Z</time></dd>
-<dt>Scanned</dt><dd>16 resources, 61 rules, 29 findings</dd>
+<dt>Scanned</dt><dd>16 resources, 75 rules, 29 findings</dd>
 <dt>Exit codes</dt><dd>
 <table aria-label="Exit code meaning" style="width:auto">
 <thead><tr><th scope="col">Code</th><th scope="col">Meaning</th></tr></thead>
@@ -242,7 +242,7 @@ thead{display:table-header-group}
 
 <section aria-labelledby="catalogue">
 <h2 id="catalogue">Appendix: rule catalogue</h2>
-<p class="muted">61 rules. </p>
+<p class="muted">75 rules. </p>
 <table>
 <thead><tr><th scope="col">Rule</th><th scope="col">Severity</th><th scope="col">Platforms</th><th scope="col">Ran</th><th scope="col">Findings</th><th scope="col">Title</th></tr></thead>
 <tbody>
@@ -307,6 +307,20 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-059</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenants share a secondary network segment</td></tr>
 <tr><th scope="row" class="mono">GPW-060</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>SR-IOV virtual function for tenants is trusted or not spoof checked</td></tr>
 <tr><th scope="row" class="mono">GPW-061</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant secondary network without a MultiNetworkPolicy</td></tr>
+<tr><th scope="row" class="mono">GPW-300</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Pod in a confidential namespace does not use a confidential runtime class</td></tr>
+<tr><th scope="row" class="mono">GPW-301</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Pod uses a development or debug confidential runtime class</td></tr>
+<tr><th scope="row" class="mono">GPW-302</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Confidential pod overrides the guest by annotation</td></tr>
+<tr><th scope="row" class="mono">GPW-303</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Confidential pod sets no agent policy</td></tr>
+<tr><th scope="row" class="mono">GPW-304</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>GPU node reports a broken confidential computing mode (experimental)</td></tr>
+<tr><th scope="row" class="mono">GPW-305</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Confidential GPU pod runs on a node that does not report the mode on (experimental)</td></tr>
+<tr><th scope="row" class="mono">GPW-306</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Kata sandbox workloads without the GPU confidential computing mode on (experimental)</td></tr>
+<tr><th scope="row" class="mono">GPW-307</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>GPU sharing on a node in confidential computing mode (experimental)</td></tr>
+<tr><th scope="row" class="mono">GPW-308</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Key broker runs inside the cluster it serves</td></tr>
+<tr><th scope="row" class="mono">GPW-309</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Confidential node offers both passthrough and ordinary GPU resources (experimental)</td></tr>
+<tr><th scope="row" class="mono">GPW-320</th><td class="sev-low"><span class="sev">low</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Secrets are stored in etcd without encryption</td></tr>
+<tr><th scope="row" class="mono">GPW-321</th><td class="sev-low"><span class="sev">low</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant volumes use a storage class without volume encryption</td></tr>
+<tr><th scope="row" class="mono">GPW-322</th><td class="sev-low"><span class="sev">low</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Pod network encryption is off</td></tr>
+<tr><th scope="row" class="mono">GPW-323</th><td class="sev-low"><span class="sev">low</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Confidential pod uses RDMA or a secondary network</td></tr>
 </tbody>
 </table>
 </section>

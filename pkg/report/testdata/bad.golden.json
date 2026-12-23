@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 61,
+    "ruleCount": 75,
     "bySeverity": {
       "critical": 9,
-      "high": 32,
-      "low": 3,
-      "medium": 17
+      "high": 34,
+      "low": 7,
+      "medium": 25
     },
     "rules": [
       {
@@ -625,17 +625,157 @@
           "openshift"
         ],
         "applied": true
+      },
+      {
+        "id": "GPW-300",
+        "title": "Pod in a confidential namespace does not use a confidential runtime class",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-301",
+        "title": "Pod uses a development or debug confidential runtime class",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-302",
+        "title": "Confidential pod overrides the guest by annotation",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-303",
+        "title": "Confidential pod sets no agent policy",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-304",
+        "title": "GPU node reports a broken confidential computing mode (experimental)",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-305",
+        "title": "Confidential GPU pod runs on a node that does not report the mode on (experimental)",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-306",
+        "title": "Kata sandbox workloads without the GPU confidential computing mode on (experimental)",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-307",
+        "title": "GPU sharing on a node in confidential computing mode (experimental)",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-308",
+        "title": "Key broker runs inside the cluster it serves",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-309",
+        "title": "Confidential node offers both passthrough and ordinary GPU resources (experimental)",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-320",
+        "title": "Secrets are stored in etcd without encryption",
+        "severity": "low",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-321",
+        "title": "Tenant volumes use a storage class without volume encryption",
+        "severity": "low",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-322",
+        "title": "Pod network encryption is off",
+        "severity": "low",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-323",
+        "title": "Confidential pod uses RDMA or a secondary network",
+        "severity": "low",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
       }
     ]
   },
   "summary": {
-    "resources": 84,
-    "findings": 225,
+    "resources": 101,
+    "findings": 254,
     "bySeverity": {
       "critical": 20,
-      "high": 63,
-      "low": 27,
-      "medium": 115
+      "high": 66,
+      "low": 33,
+      "medium": 135
     }
   },
   "findings": [
@@ -1073,6 +1213,23 @@
         "kind": "Namespace",
         "namespace": "",
         "name": "tenant-bad",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no NetworkPolicy",
+      "remediation": "Add a default-deny NetworkPolicy and allow only the flows the tenant needs.",
+      "controls": [
+        "tenant-isolation/network"
+      ]
+    },
+    {
+      "ruleId": "GPW-010",
+      "severity": "high",
+      "title": "Tenant namespace without NetworkPolicy",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "tenant-cc",
         "apiVersion": "v1"
       },
       "message": "namespace has no NetworkPolicy",
@@ -2051,6 +2208,42 @@
       ]
     },
     {
+      "ruleId": "GPW-302",
+      "severity": "high",
+      "title": "Confidential pod overrides the guest by annotation",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-override",
+        "apiVersion": "v1"
+      },
+      "message": "confidential pod sets these Kata options by annotation: kernel; whether the node accepts them depends on its Kata configuration, which was not read (evidence: configured)",
+      "remediation": "Remove the io.katacontainers.config annotations from the pod, except cc_init_data, the agent policy and sizing, and limit enable_annotations in the Kata configuration of the nodes. The guest kernel, image, initrd and firmware should come from the platform. The severity is high for an annotation that replaces a part of that base.",
+      "controls": [
+        "tenant-isolation/confidential"
+      ],
+      "evidence": "configured"
+    },
+    {
+      "ruleId": "GPW-305",
+      "severity": "high",
+      "title": "Confidential GPU pod runs on a node that does not report the mode on (experimental)",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-gpu",
+        "apiVersion": "v1"
+      },
+      "message": "confidential GPU pod runs on node \"cc-node-off\", which reports the confidential computing state \"off\" (evidence: reported by the node)",
+      "remediation": "Schedule confidential GPU pods only on nodes that report nvidia.com/cc.mode.state on or ppcie, for example with a node selector, and fix the mode on the node.",
+      "controls": [
+        "tenant-isolation/confidential"
+      ],
+      "evidence": "node-reported"
+    },
+    {
       "ruleId": "GPW-005",
       "severity": "medium",
       "title": "Container adds SYS_ADMIN, ALL or another powerful capability",
@@ -2246,6 +2439,23 @@
         "kind": "Namespace",
         "namespace": "",
         "name": "tenant-bad",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no ResourceQuota",
+      "remediation": "Add a ResourceQuota that caps GPU, CPU and memory for the tenant.",
+      "controls": [
+        "tenant-isolation/resources"
+      ]
+    },
+    {
+      "ruleId": "GPW-011",
+      "severity": "medium",
+      "title": "Tenant namespace without ResourceQuota",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "tenant-cc",
         "apiVersion": "v1"
       },
       "message": "namespace has no ResourceQuota",
@@ -2683,6 +2893,74 @@
       "ruleId": "GPW-012",
       "severity": "medium",
       "title": "Container can run as root",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-dev",
+        "apiVersion": "v1"
+      },
+      "message": "container app does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-gpu",
+        "apiVersion": "v1"
+      },
+      "message": "container train does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-override",
+        "apiVersion": "v1"
+      },
+      "message": "container app does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-plain",
+        "apiVersion": "v1"
+      },
+      "message": "container app does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
       "namespace": "tenant-dra",
       "resource": {
         "kind": "Pod",
@@ -3108,6 +3386,74 @@
       "ruleId": "GPW-013",
       "severity": "medium",
       "title": "Container allows privilege escalation",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-dev",
+        "apiVersion": "v1"
+      },
+      "message": "container app does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-gpu",
+        "apiVersion": "v1"
+      },
+      "message": "container train does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-override",
+        "apiVersion": "v1"
+      },
+      "message": "container app does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-plain",
+        "apiVersion": "v1"
+      },
+      "message": "container app does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
       "namespace": "tenant-dra",
       "resource": {
         "kind": "Pod",
@@ -3266,6 +3612,23 @@
         "kind": "Namespace",
         "namespace": "",
         "name": "tenant-bad",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no pod-security.kubernetes.io/enforce label",
+      "remediation": "Label the namespace pod-security.kubernetes.io/enforce=restricted (or baseline at the least). On OpenShift, SCC admission is the main control and this rule does not run when the platform is known.",
+      "controls": [
+        "tenant-isolation/pod-security"
+      ]
+    },
+    {
+      "ruleId": "GPW-022",
+      "severity": "medium",
+      "title": "Namespace without Pod Security Admission enforce label",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "tenant-cc",
         "apiVersion": "v1"
       },
       "message": "namespace has no pod-security.kubernetes.io/enforce label",
@@ -4006,6 +4369,186 @@
       ]
     },
     {
+      "ruleId": "GPW-301",
+      "severity": "medium",
+      "title": "Pod uses a development or debug confidential runtime class",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-dev",
+        "apiVersion": "v1"
+      },
+      "message": "runtime class \"kata-qemu-coco-dev\" uses handler \"kata-qemu-coco-dev\", a development class that runs without a trusted execution environment (evidence: configured)",
+      "remediation": "Use the release runtime class of the hardware you have. The coco-dev classes run without a trusted execution environment, and the debug and devkit variants are for development. The severity is high in a namespace declared confidential.",
+      "controls": [
+        "tenant-isolation/confidential"
+      ],
+      "evidence": "configured"
+    },
+    {
+      "ruleId": "GPW-303",
+      "severity": "medium",
+      "title": "Confidential pod sets no agent policy",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-dev",
+        "apiVersion": "v1"
+      },
+      "message": "confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)",
+      "remediation": "Give the pod an agent policy, in cc_init_data or the agent policy annotation, unless the guest image already has a restrictive one. Without a policy the host can ask the Kata agent to run commands in the pod. This finding is low on OpenShift, and the policy inside a guest image is not visible to the scan.",
+      "controls": [
+        "tenant-isolation/confidential"
+      ],
+      "evidence": "configured"
+    },
+    {
+      "ruleId": "GPW-303",
+      "severity": "medium",
+      "title": "Confidential pod sets no agent policy",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-gpu",
+        "apiVersion": "v1"
+      },
+      "message": "confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)",
+      "remediation": "Give the pod an agent policy, in cc_init_data or the agent policy annotation, unless the guest image already has a restrictive one. Without a policy the host can ask the Kata agent to run commands in the pod. This finding is low on OpenShift, and the policy inside a guest image is not visible to the scan.",
+      "controls": [
+        "tenant-isolation/confidential"
+      ],
+      "evidence": "configured"
+    },
+    {
+      "ruleId": "GPW-303",
+      "severity": "medium",
+      "title": "Confidential pod sets no agent policy",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-override",
+        "apiVersion": "v1"
+      },
+      "message": "confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)",
+      "remediation": "Give the pod an agent policy, in cc_init_data or the agent policy annotation, unless the guest image already has a restrictive one. Without a policy the host can ask the Kata agent to run commands in the pod. This finding is low on OpenShift, and the policy inside a guest image is not visible to the scan.",
+      "controls": [
+        "tenant-isolation/confidential"
+      ],
+      "evidence": "configured"
+    },
+    {
+      "ruleId": "GPW-304",
+      "severity": "medium",
+      "title": "GPU node reports a broken confidential computing mode (experimental)",
+      "namespace": "",
+      "resource": {
+        "kind": "Node",
+        "namespace": "",
+        "name": "cc-node-failed",
+        "apiVersion": "v1"
+      },
+      "message": "GPU node reports a failed confidential computing mode change (evidence: reported by the node)",
+      "remediation": "Look at the logs of the CC manager on the node and set nvidia.com/cc.mode again. A change can take a few minutes, so scan again before acting on a mismatch. Never run tenant data on a GPU in devtools mode.",
+      "controls": [
+        "tenant-isolation/confidential"
+      ],
+      "evidence": "node-reported"
+    },
+    {
+      "ruleId": "GPW-306",
+      "severity": "medium",
+      "title": "Kata sandbox workloads without the GPU confidential computing mode on (experimental)",
+      "namespace": "",
+      "resource": {
+        "kind": "ClusterPolicy",
+        "namespace": "",
+        "name": "cc-cluster-policy",
+        "apiVersion": "nvidia.com/v1"
+      },
+      "message": "Kata sandbox workloads are on and ccManager is not enabled, so the operator does not set the GPU confidential computing mode (evidence: configured)",
+      "remediation": "Set spec.ccManager.enabled to true and defaultMode to \"on\" in the ClusterPolicy. A label on a node overrides the default for that node only.",
+      "controls": [
+        "tenant-isolation/confidential"
+      ],
+      "evidence": "configured"
+    },
+    {
+      "ruleId": "GPW-307",
+      "severity": "medium",
+      "title": "GPU sharing on a node in confidential computing mode (experimental)",
+      "namespace": "",
+      "resource": {
+        "kind": "Node",
+        "namespace": "",
+        "name": "cc-node-shared",
+        "apiVersion": "v1"
+      },
+      "message": "GPU node reports confidential computing mode on together with 4 replicas per GPU (evidence: reported by the node)",
+      "remediation": "Set the MIG layout of the node to all-disabled and remove the sharing config. NVIDIA lists MIG and MPS as not supported in confidential computing configurations.",
+      "controls": [
+        "tenant-isolation/confidential"
+      ],
+      "evidence": "node-reported"
+    },
+    {
+      "ruleId": "GPW-308",
+      "severity": "medium",
+      "title": "Key broker runs inside the cluster it serves",
+      "namespace": "trustee-operator-system",
+      "resource": {
+        "kind": "KbsConfig",
+        "namespace": "trustee-operator-system",
+        "name": "kbsconfig",
+        "apiVersion": "confidentialcontainers.org/v1alpha1"
+      },
+      "message": "a key broker runs in the cluster that also runs confidential workloads, so whoever administers this cluster controls which keys are released (evidence: configured)",
+      "remediation": "Run the key broker service (Trustee, for example) in a separate cluster or host that the people who administer this cluster do not control.",
+      "controls": [
+        "tenant-isolation/confidential"
+      ],
+      "evidence": "configured"
+    },
+    {
+      "ruleId": "GPW-309",
+      "severity": "medium",
+      "title": "Confidential node offers both passthrough and ordinary GPU resources (experimental)",
+      "namespace": "",
+      "resource": {
+        "kind": "Node",
+        "namespace": "",
+        "name": "cc-node-shared",
+        "apiVersion": "v1"
+      },
+      "message": "node in confidential computing mode offers both nvidia.com/pgpu and nvidia.com/gpu (evidence: reported by the node)",
+      "remediation": "Keep nodes for confidential containers apart from nodes that run the ordinary device plugin, with the nvidia.com/gpu.workload.config node label.",
+      "controls": [
+        "tenant-isolation/confidential"
+      ],
+      "evidence": "node-reported"
+    },
+    {
+      "ruleId": "GPW-320",
+      "severity": "medium",
+      "title": "Secrets are stored in etcd without encryption",
+      "namespace": "",
+      "resource": {
+        "kind": "APIServer",
+        "namespace": "",
+        "name": "cluster",
+        "apiVersion": "config.openshift.io/v1"
+      },
+      "message": "the cluster stores Secrets in etcd without encryption (spec.encryption.type is not set or identity) (evidence: configured)",
+      "remediation": "Turn on encryption at rest, on OpenShift with spec.encryption.type of the APIServer and elsewhere with --encryption-provider-config. The default of kubeadm and OpenShift is off. The severity is medium where confidential computing is claimed.",
+      "controls": [
+        "tenant-isolation/encryption"
+      ],
+      "evidence": "configured"
+    },
+    {
       "ruleId": "GPW-017",
       "severity": "low",
       "title": "Service account token mounted into a tenant pod",
@@ -4315,6 +4858,74 @@
       "ruleId": "GPW-017",
       "severity": "low",
       "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-dev",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ]
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-gpu",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ]
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-override",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ]
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-cc",
+        "name": "cc-plain",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ]
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
       "namespace": "tenant-dra",
       "resource": {
         "kind": "Pod",
@@ -4463,6 +5074,42 @@
       "controls": [
         "tenant-isolation/admission"
       ]
+    },
+    {
+      "ruleId": "GPW-321",
+      "severity": "low",
+      "title": "Tenant volumes use a storage class without volume encryption",
+      "namespace": "",
+      "resource": {
+        "kind": "StorageClass",
+        "namespace": "",
+        "name": "longhorn-plain",
+        "apiVersion": "storage.k8s.io/v1"
+      },
+      "message": "tenant volumes use a StorageClass of provisioner \"driver.longhorn.io\" that does not turn on volume encryption; used by namespaces tenant-bad (evidence: configured)",
+      "remediation": "Use a storage class that encrypts volumes, for example encrypted: \"true\" with Ceph CSI or Longhorn and a key of your own. Self-encrypting drives are not visible to the scan. The severity is medium in a namespace declared confidential.",
+      "controls": [
+        "tenant-isolation/encryption"
+      ],
+      "evidence": "configured"
+    },
+    {
+      "ruleId": "GPW-322",
+      "severity": "low",
+      "title": "Pod network encryption is off",
+      "namespace": "kube-system",
+      "resource": {
+        "kind": "ConfigMap",
+        "namespace": "kube-system",
+        "name": "cilium-config",
+        "apiVersion": "v1"
+      },
+      "message": "Cilium transparent encryption is off (neither WireGuard nor IPsec is enabled), so pod traffic between nodes is not encrypted by the network plugin (evidence: configured)",
+      "remediation": "Turn on WireGuard or IPsec in Cilium, WireGuard in Calico or IPsec in OVN-Kubernetes if the network between nodes is not trusted. The severity is medium when confidential namespaces are declared.",
+      "controls": [
+        "tenant-isolation/encryption"
+      ],
+      "evidence": "configured"
     }
   ]
 }

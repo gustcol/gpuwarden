@@ -189,7 +189,7 @@ func TestSlurmSettingForms(t *testing.T) {
 // setting is never a finding. Every settings rule says the release was not
 // checked, and only real gaps make the scan incomplete.
 func TestSlurmUncheckedRelease(t *testing.T) {
-	const all = "GPW-100,GPW-101,GPW-102,GPW-103,GPW-104,GPW-105,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-111,GPW-112,GPW-114"
+	const all = "GPW-100,GPW-101,GPW-102,GPW-103,GPW-104,GPW-105,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-111,GPW-112,GPW-114,GPW-130"
 	for _, v := range []string{"27.05.0", "unknown", "(null)"} {
 		got, unjudged, unchecked := slurmVerdict(t, copyFixture(t, "current-good", release(v)))
 		if got != "" || unjudged != "" || unchecked != all {
@@ -203,7 +203,7 @@ func TestSlurmUncheckedRelease(t *testing.T) {
 	// A value that is printed is still judged. The bad cgroup.conf leaves
 	// ConstrainDevices out, so GPW-100 is not among them.
 	got, unjudged, _ := slurmVerdict(t, copyFixture(t, "current-bad", allOf(release("27.05.0"), without("MetricsType"))))
-	if want := "GPW-101,GPW-102,GPW-103,GPW-104,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-111,GPW-112"; got != want {
+	if want := "GPW-101,GPW-102,GPW-103,GPW-104,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-111,GPW-112,GPW-130"; got != want {
 		t.Errorf("27.05 bad: want %q, got %q", want, got)
 	}
 	if want := "GPW-100,GPW-105,GPW-114"; unjudged != want {

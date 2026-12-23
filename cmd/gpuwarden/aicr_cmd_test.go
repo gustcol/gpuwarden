@@ -88,7 +88,7 @@ func aicrFakeKubectl(args []string) int {
 		}
 		for _, r := range dr.Resources {
 			k := strings.ToLower(r.Kind())
-			if plural == k+"s" || plural == strings.TrimSuffix(k, "y")+"ies" || plural == k {
+			if plural == k+"s" || plural == k+"es" || plural == strings.TrimSuffix(k, "y")+"ies" || plural == k {
 				items = append(items, r)
 			}
 		}

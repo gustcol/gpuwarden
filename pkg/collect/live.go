@@ -183,6 +183,18 @@ var namespacedKinds = []kindSpec{
 	// that uses it, so it is part of the cluster view.
 	{arg: "network-attachment-definitions.k8s.cni.cncf.io", kind: "NetworkAttachmentDefinition", optionalAPI: true, clusterView: true},
 	{arg: "multi-networkpolicies.k8s.cni.cncf.io", kind: "MultiNetworkPolicy", optionalAPI: true, clusterView: true},
+	// Encryption settings (GPW-320 to GPW-322). Only the objects that hold the
+	// setting are read, never a Secret or a key.
+	{arg: "storageclasses.storage.k8s.io", kind: "StorageClass", clusterScoped: true},
+	{arg: "persistentvolumeclaims", kind: "PersistentVolumeClaim"},
+	{arg: "apiservers.config.openshift.io", kind: "APIServer", optionalAPI: true, clusterScoped: true},
+	{arg: "networks.operator.openshift.io", kind: "Network", optionalAPI: true, clusterScoped: true},
+	{arg: "felixconfigurations.crd.projectcalico.org", kind: "FelixConfiguration", optionalAPI: true, clusterScoped: true},
+	// The key broker operator (GPW-308), present only where it is installed.
+	// Both are read from all namespaces: a broker serves other namespaces than
+	// its own. Its Deployment is only seen in the scanned one.
+	{arg: "kbsconfigs.confidentialcontainers.org", kind: "KbsConfig", optionalAPI: true, allNamespaces: true},
+	{arg: "trusteeconfigs.confidentialcontainers.org", kind: "TrusteeConfig", optionalAPI: true, allNamespaces: true},
 	{arg: "replicasets", kind: "ReplicaSet", ownerOnly: true},
 	{arg: "replicationcontrollers", kind: "ReplicationController", ownerOnly: true},
 }
@@ -313,7 +325,7 @@ func Live(o Options) (*Result, error) {
 			case "ReplicaSet", "ReplicationController":
 				res = withoutScaledDown(res)
 			case "ConfigMap":
-				res = OnlyGPUConfigMaps(res)
+				res = FilterConfigMaps(res)
 			}
 			if len(res) > 0 && strings.HasPrefix(k.kind, "Cilium") {
 				// Not a finding: nothing is wrong. It tells the reader that
@@ -465,17 +477,38 @@ func multusConfigMap(r model.Resource) bool {
 	return ok && r.Name() == "multus-daemon-config"
 }
 
-// OnlyGPUConfigMaps drops every ConfigMap that is not a GPU config or the
-// Multus daemon config. Other kinds pass through.
-func OnlyGPUConfigMaps(res []model.Resource) []model.Resource {
+// ciliumKeys are the only settings of cilium-config the scan keeps (GPW-322).
+var ciliumKeys = []string{"enable-wireguard", "enable-ipsec", "enable-ztunnel", "encrypt-node"}
+
+// FilterConfigMaps drops every ConfigMap that is not a GPU config, the Multus
+// daemon config or the Cilium config, and cuts the Cilium config down to ciliumKeys. A GPU config is
+// kept whole whatever its name, so the cut can never remove a GPU finding.
+// Other kinds pass through.
+func FilterConfigMaps(res []model.Resource) []model.Resource {
 	out := res[:0]
 	for _, r := range res {
 		if r.Kind() == "ConfigMap" && !GPUConfigMap(r) && !multusConfigMap(r) {
-			continue
+			if !CiliumConfig(r) {
+				continue
+			}
+			data := map[string]any{}
+			for _, k := range ciliumKeys {
+				if v, ok := model.Map(r, "data")[k]; ok {
+					data[k] = v
+				}
+			}
+			r = model.Resource{"apiVersion": "v1", "kind": "ConfigMap",
+				"metadata": map[string]any{"name": r.Name(), "namespace": r.Namespace()}, "data": data}
 		}
 		out = append(out, r)
 	}
 	return out
+}
+
+// CiliumConfig says whether a ConfigMap is where Cilium keeps its settings.
+func CiliumConfig(r model.Resource) bool {
+	ns := r.Namespace()
+	return r.Name() == "cilium-config" && (ns == "kube-system" || ns == "cilium" || ns == "")
 }
 
 // withoutScaledDown drops ReplicaSets and ReplicationControllers kept only as

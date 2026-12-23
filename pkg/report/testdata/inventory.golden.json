@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 61,
+    "ruleCount": 75,
     "bySeverity": {
       "critical": 9,
-      "high": 32,
-      "low": 3,
-      "medium": 17
+      "high": 34,
+      "low": 7,
+      "medium": 25
     },
     "rules": [
       {
@@ -620,6 +620,146 @@
         "id": "GPW-061",
         "title": "Tenant secondary network without a MultiNetworkPolicy",
         "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-300",
+        "title": "Pod in a confidential namespace does not use a confidential runtime class",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-301",
+        "title": "Pod uses a development or debug confidential runtime class",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-302",
+        "title": "Confidential pod overrides the guest by annotation",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-303",
+        "title": "Confidential pod sets no agent policy",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-304",
+        "title": "GPU node reports a broken confidential computing mode (experimental)",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-305",
+        "title": "Confidential GPU pod runs on a node that does not report the mode on (experimental)",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-306",
+        "title": "Kata sandbox workloads without the GPU confidential computing mode on (experimental)",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-307",
+        "title": "GPU sharing on a node in confidential computing mode (experimental)",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-308",
+        "title": "Key broker runs inside the cluster it serves",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-309",
+        "title": "Confidential node offers both passthrough and ordinary GPU resources (experimental)",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-320",
+        "title": "Secrets are stored in etcd without encryption",
+        "severity": "low",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-321",
+        "title": "Tenant volumes use a storage class without volume encryption",
+        "severity": "low",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-322",
+        "title": "Pod network encryption is off",
+        "severity": "low",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-323",
+        "title": "Confidential pod uses RDMA or a secondary network",
+        "severity": "low",
         "platforms": [
           "kubernetes",
           "openshift"

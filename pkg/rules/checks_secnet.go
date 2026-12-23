@@ -62,10 +62,6 @@ const (
 	multusConfigMapName = "multus-daemon-config"
 )
 
-// SkipNotJudged marks what could not be judged and was not claimed. It
-// does not make the scan incomplete.
-const SkipNotJudged = "not-judged"
-
 // SecondaryNetworkNotes lists what GPW-058 to GPW-061 did not judge: CNI types
 // that are not modeled, configurations and annotations that cannot be read,
 // networks that are not in the input or have no namespace, and Multus settings

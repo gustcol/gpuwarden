@@ -24,7 +24,30 @@ func load(t *testing.T, dir string) []rules.Finding {
 	if len(res) == 0 {
 		t.Fatalf("no resources in %s", dir)
 	}
-	return rules.Evaluate(rs, res)
+	// The fixtures declare one confidential namespace, as a scan config would.
+	return rules.EvaluateWith(rs, res, rules.Options{ConfidentialNamespaces: []string{"tenant-cc"}})
+}
+
+// Without any claim of confidential computing the claim based rules stay quiet,
+// however unusual the cluster is.
+func TestNoClaimFixtureHasNoConfidentialFinding(t *testing.T) {
+	rs, _ := rules.Default()
+	res, err := collect.FromDir("../../test/fixtures/noclaim")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range rules.Evaluate(rs, res) {
+		t.Errorf("unexpected finding %s on %s/%s: %s", f.RuleID, f.Namespace, f.Name, f.Message)
+	}
+	said := map[string]bool{}
+	for _, s := range rules.WithSettingNotes(rules.Skips(rs, rules.Options{}), rs, res, rules.Options{}) {
+		said[s.RuleID] = said[s.RuleID] || s.Reason == rules.SkipNoClaim
+	}
+	for _, id := range confidentialIDs {
+		if !said[id] {
+			t.Errorf("%s is not listed as no-claim", id)
+		}
+	}
 }
 
 // A correctly isolated tenant must produce no findings at all.

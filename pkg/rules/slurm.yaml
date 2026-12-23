@@ -121,3 +121,12 @@ rules:
     platforms: [slurm]
     controls: ["tenant-isolation/visibility"]
     remediation: On 26.05 and newer, set MetricsAuthUsers to the users that collect metrics, or set PrivateData and remove ignore_private_data from MetricsParameters, which leaves access to root and SlurmUser. Either way nobody can log in until SlurmctldHttpAuthParameters is set, for example jwt_key= with the HS256 key that signs your tokens (AuthAltTypes=auth/jwt issues them). On 25.11, setting PrivateData closes the endpoints to everyone, the collector included. If nothing reads the metrics, remove MetricsType. Restrict who can reach the slurmctld port as well.
+
+  - id: GPW-130
+    title: Slurm does not use TLS for its own traffic
+    severity: low
+    check: slurm-tls
+    platforms: [slurm]
+    evidence: configured
+    controls: ["tenant-isolation/encryption"]
+    remediation: On Slurm 25.05 and newer, set TLSType=tls/s2n and give the daemons their certificates, or protect the network between them another way. See https://slurm.schedmd.com/tls.html.

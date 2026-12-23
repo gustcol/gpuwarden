@@ -1,0 +1,93 @@
+# The declared confidential namespace of test/fixtures/bad, set up as the
+# claim says: confidential runtime classes, an agent policy, GPU nodes with the
+# mode on and no key broker in the cluster.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-cc
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: tenant-cc}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: tenant-quota, namespace: tenant-cc}
+spec:
+  hard:
+    requests.nvidia.com/gpu: "1"
+    limits.cpu: "16"
+    limits.memory: 64Gi
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata: {name: kata-qemu-snp}
+handler: kata-qemu-snp
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata: {name: kata-qemu-nvidia-gpu-snp}
+handler: kata-qemu-nvidia-gpu-snp
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cc-app
+  namespace: tenant-cc
+  annotations:
+    io.katacontainers.config.hypervisor.cc_init_data: H4sIAAAAAAAAAw==
+spec:
+  runtimeClassName: kata-qemu-snp
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: app
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: cc-gpu
+  namespace: tenant-cc
+  annotations:
+    io.katacontainers.config.hypervisor.cc_init_data: H4sIAAAAAAAAAw==
+spec:
+  runtimeClassName: kata-qemu-nvidia-gpu-snp
+  nodeName: cc-node-good
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: train
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      resources: {limits: {nvidia.com/pgpu: 1}}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: cc-node-good
+  labels:
+    nvidia.com/cc.mode: "on"
+    nvidia.com/cc.mode.state: "on"
+    nvidia.com/cc.ready.state: "true"
+    nvidia.com/mig.config: all-disabled
+status:
+  allocatable: {nvidia.com/pgpu: "1"}

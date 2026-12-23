@@ -13,6 +13,7 @@ import (
 	"path"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -35,6 +36,8 @@ type textReport struct {
 	Findings  []rules.Finding
 	Platform  string
 	Skips     []rules.Skip
+	// OrdinaryHandlers are the ordinaryHandlers of the scan config.
+	OrdinaryHandlers []string
 	// SystemNamespaces were declared with --system-namespaces. The next two
 	// say what the scan left out because it is in a system namespace.
 	SystemNamespaces  []string
@@ -411,7 +414,9 @@ func scan(args []string) (code int) {
 	started := time.Now()
 	var resources []model.Resource
 	opts := rules.Options{IncludeSystem: *includeSystem, Explicit: *namespace, PlatformNamespaces: platformNS.list(),
-		TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers}
+		TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
+		ConfidentialNamespaces: eff.ConfidentialNamespaces, ConfidentialHandlers: eff.ConfidentialHandlers,
+		OrdinaryHandlers: eff.OrdinaryHandlers}
 	opts.FromCluster = *live
 	opts.SystemNamespaces = systemNS.list()
 	var clusterInfo collect.ClusterInfo
@@ -459,6 +464,7 @@ func scan(args []string) (code int) {
 				ignored.Count, quotedList(ignored.Examples), more)
 		}
 		resources, skippedInputs = dr.Resources, dr.Skipped
+		opts.InputsSkipped = len(skippedInputs) > 0
 		if countObjects(resources) == 0 {
 			fmt.Fprintf(os.Stderr, "warning: no Kubernetes objects were found under %s (%d manifest files), so nothing was checked; exit 3 (incomplete)\n", *dir, dr.Files)
 			return 3
@@ -522,6 +528,7 @@ func scan(args []string) (code int) {
 		}
 	}
 
+	rep.OrdinaryHandlers = eff.OrdinaryHandlers
 	printText(rep)
 	metrics.set(scanRun(rs, findings, skips, len(skippedInputs) == 0 && !emptyNamespace))
 	if *jsonPath != "" || *htmlPath != "" {
@@ -533,7 +540,9 @@ func scan(args []string) (code int) {
 			PlatformNamespaces: opts.PlatformNamespaces, SystemNamespaces: opts.SystemNamespaces,
 			SkippedResources: skippedResources, SkippedNamespaces: skippedNamespaces,
 			TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
-			SkippedInputs: reportInputs(skippedInputs), IgnoredFiles: ignored,
+			ConfidentialNamespaces: eff.ConfidentialNamespaces, ConfidentialHandlers: eff.ConfidentialHandlers,
+			OrdinaryHandlers: eff.OrdinaryHandlers,
+			SkippedInputs:    reportInputs(skippedInputs), IgnoredFiles: ignored,
 			FailOn: recordedFailOn, Profile: eff.Profile,
 			ClusterServer: clusterInfo.Server, ClusterContext: clusterInfo.Context,
 			Cluster:   report.BuildCluster(resources, serverVersion),
@@ -580,7 +589,8 @@ func collectedOptions(o *rules.Options, res *collect.Result, platformFlag string
 func allSkips(rs []rules.Rule, resources []model.Resource, o rules.Options) []rules.Skip {
 	skips := append(rules.Skips(rs, o), rules.CiliumNotes(rs, resources, o)...)
 	skips = append(skips, rules.VersionNotes(rs, resources, o)...)
-	return append(skips, rules.SecondaryNetworkNotes(rs, resources, o)...)
+	skips = append(skips, rules.SecondaryNetworkNotes(rs, resources, o)...)
+	return rules.WithSettingNotes(skips, rs, resources, o)
 }
 
 // hasNamespace reports whether any object is in ns, or is the Namespace itself.
@@ -750,6 +760,13 @@ func quotedList(names []string) string {
 func printText(rep textReport) {
 	fmt.Printf("gpuwarden %s  source=%s  resources=%d  rules=%d\n\n",
 		rep.Version, rep.Source, rep.Resources, rep.Rules)
+	if len(rep.OrdinaryHandlers) > 0 {
+		names := make([]string, len(rep.OrdinaryHandlers))
+		for i, h := range rep.OrdinaryHandlers {
+			names[i] = collect.Escaped(strconv.Quote(h))
+		}
+		fmt.Printf("Runtime handlers the config calls ordinary: %s\n\n", strings.Join(names, ", "))
+	}
 	printSkips(rep)
 	printNotChecked(rep)
 	if len(rep.Findings) == 0 {
@@ -791,7 +808,8 @@ func printNotChecked(rep textReport) {
 // because the scan is incomplete for them.
 func printSkips(rep textReport) {
 	var platform []string
-	var explained, missing, notes, versions, settings, releases, files []rules.Skip
+	var explained, missing, notes, versions, settings, releases, files, uncovered []rules.Skip
+	var noClaim []string
 	for _, s := range rep.Skips {
 		s.Detail = collect.Escaped(s.Detail)
 		switch s.Reason {
@@ -805,6 +823,10 @@ func printSkips(rep textReport) {
 			releases = append(releases, s)
 		case rules.SkipPartitionFile:
 			files = append(files, s)
+		case rules.SkipNoClaim:
+			noClaim = append(noClaim, s.RuleID)
+		case rules.SkipNotCovered:
+			uncovered = append(uncovered, s)
 		case rules.SkipCilium:
 			notes = append(notes, s)
 		default:
@@ -817,6 +839,9 @@ func printSkips(rep textReport) {
 	}
 	if len(platform) > 0 {
 		fmt.Printf("Not applicable on %s: %s\n", rep.Platform, strings.Join(platform, ", "))
+	}
+	if len(noClaim) > 0 {
+		fmt.Printf("Not applicable, no confidential computing claimed: %s\n", strings.Join(noClaim, ", "))
 	}
 	for _, s := range explained {
 		fmt.Printf("Not applicable: %s: %s\n", s.RuleID, s.Detail)
@@ -841,8 +866,17 @@ func printSkips(rep textReport) {
 	}
 	if len(settings) > 0 {
 		fmt.Println("Settings not judged (this is not a clean result for them):")
+		// Rules that could not be judged for one reason share a line.
+		var details []string
+		ids := map[string][]string{}
 		for _, s := range settings {
-			fmt.Printf("  %s: %s\n", s.RuleID, s.Detail)
+			if ids[s.Detail] == nil {
+				details = append(details, s.Detail)
+			}
+			ids[s.Detail] = append(ids[s.Detail], s.RuleID)
+		}
+		for _, d := range details {
+			fmt.Printf("  %s: %s\n", strings.Join(ids[d], ", "), d)
 		}
 	}
 	if len(releases) > 0 {
@@ -856,7 +890,13 @@ func printSkips(rep textReport) {
 	for _, s := range files {
 		fmt.Printf("Partition file: %s\n", s.Detail)
 	}
-	if len(platform)+len(explained)+len(missing)+len(notes)+len(versions)+len(settings)+len(releases)+len(files) > 0 {
+	if len(uncovered) > 0 {
+		fmt.Println("What a passing setting does not cover:")
+		for _, s := range uncovered {
+			fmt.Printf("  %s: %s\n", s.RuleID, s.Detail)
+		}
+	}
+	if len(platform)+len(explained)+len(missing)+len(notes)+len(versions)+len(settings)+len(releases)+len(files)+len(noClaim)+len(uncovered) > 0 {
 		fmt.Println()
 	}
 }

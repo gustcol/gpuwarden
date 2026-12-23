@@ -161,6 +161,8 @@ var (
 		"ClusterPolicy": {
 			{"spec", aMap}, {"spec.toolkit", aMap}, {"spec.toolkit.enabled", aBool}, {"spec.driver", aMap},
 			{"spec.driver.enabled", aBool}, {"spec.cdi", aMap}, {"spec.cdi.enabled", aBool},
+			{"spec.sandboxWorkloads", aMap}, {"spec.sandboxWorkloads.enabled", aBool},
+			{"spec.ccManager", aMap}, {"spec.ccManager.enabled", aBool},
 		},
 		"CiliumNetworkPolicy":            ciliumFields,
 		"CiliumClusterwideNetworkPolicy": ciliumFields,

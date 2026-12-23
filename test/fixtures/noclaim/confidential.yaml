@@ -1,0 +1,68 @@
+# Nothing here claims confidential computing: no declared namespace, no
+# confidential runtime class and no Kata mode in the GPU Operator. The things
+# the claim based rules would report under a claim are all present.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-plain
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: tenant-plain}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: tenant-quota, namespace: tenant-plain}
+spec:
+  hard:
+    requests.nvidia.com/gpu: "1"
+    limits.cpu: "16"
+    limits.memory: 64Gi
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata: {name: kata}
+handler: kata
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: app
+  namespace: tenant-plain
+  annotations:
+    io.katacontainers.config.hypervisor.kernel: /opt/kata/vmlinux-custom
+    k8s.v1.cni.cncf.io/networks: storage-net
+spec:
+  runtimeClassName: kata
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: app
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+---
+apiVersion: v1
+kind: Node
+metadata:
+  name: gpu-node-plain
+  labels:
+    nvidia.com/cc.mode: "off"
+    nvidia.com/cc.mode.state: "failed"
+    nvidia.com/gpu.replicas: "4"
+status:
+  allocatable: {nvidia.com/pgpu: "1", nvidia.com/gpu: "4"}
+---
+apiVersion: confidentialcontainers.org/v1alpha1
+kind: KbsConfig
+metadata: {name: kbsconfig, namespace: trustee-operator-system}

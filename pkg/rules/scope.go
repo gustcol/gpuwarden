@@ -62,6 +62,19 @@ type Options struct {
 	// GPUDrivers are the DRA driver names from the scan config. They count as
 	// GPU drivers next to the built-in NVIDIA one.
 	GPUDrivers []string
+	// ConfidentialNamespaces are the namespaces (names or path.Match globs)
+	// the operator says run confidential workloads. They are one way to claim
+	// confidential computing, and the rules for it fire only under a claim.
+	ConfidentialNamespaces []string
+	// ConfidentialHandlers are RuntimeClass handlers that count as
+	// confidential next to the built-in ones.
+	ConfidentialHandlers []string
+	// InputsSkipped says that some manifest files were not read, so the input
+	// cannot show that nothing claims confidential computing.
+	InputsSkipped bool
+	// OrdinaryHandlers are RuntimeClass handlers the scan config declares not
+	// confidential, so they do not leave a claim in doubt.
+	OrdinaryHandlers []string
 }
 
 func (o Options) openshift() bool { return o.Platform == PlatformOpenShift }
@@ -153,6 +166,11 @@ var sccGrantKinds = []string{"SecurityContextConstraints", "Role", "RoleBinding"
 const (
 	SkipPlatform     = "platform"      // the rule is for another platform: informational
 	SkipNotCollected = "not-collected" // an input could not be read: the scan is incomplete
+	// SkipNotJudged marks what an encryption or secondary network rule could
+	// not judge, or that it is not known whether confidential computing is
+	// claimed. It does not make the scan incomplete. The confidential rules
+	// report their gaps under a claim as SkipSetting, which does.
+	SkipNotJudged = "not-judged"
 )
 
 // Skip says that a rule did not run, and why.
@@ -270,6 +288,23 @@ type scope struct {
 	dra *model.DRAIndex
 	// gpuDrivers holds Options.GPUDrivers.
 	gpuDrivers []string
+	// confidentialPatterns, confidentialHandlers and includeSystem hold the
+	// options of the same names.
+	confidentialPatterns []string
+	confidentialHandlers []string
+	includeSystem        bool
+	// explicit holds Options.Explicit.
+	explicit string
+	// ordinaryHandlers holds Options.OrdinaryHandlers.
+	ordinaryHandlers []string
+	// unchecked says that a namespace is not checked, see systemFilter.
+	unchecked func(ns string) bool
+	// handlers caches the handlers of each RuntimeClass name.
+	handlers map[string][]string
+	// claim caches what the input claims about confidential computing.
+	claim *claim
+	// notes holds what the running scan check could not judge or cover.
+	notes []note
 	// versions holds what GPW-056 reports, see buildVersionReport.
 	versions *versionReport
 	// fab caches what GPW-201 needs about the tenant ports.
@@ -292,7 +327,14 @@ func newScope(resources []model.Resource, o Options) *scope {
 		}
 		looks = platformSystem(resources, claimed)
 	}
-	return &scope{system: system, looksPlatform: looks, platform: o.Platform, fromCluster: o.FromCluster, notCollected: o.NotCollected}
+	sc := &scope{system: system, looksPlatform: looks, unchecked: systemFilter(resources, o), platform: o.Platform,
+		fromCluster: o.FromCluster, notCollected: o.NotCollected, tenantPatterns: o.TenantNamespaces, gpuDrivers: o.GPUDrivers,
+		confidentialPatterns: o.ConfidentialNamespaces, confidentialHandlers: o.ConfidentialHandlers,
+		ordinaryHandlers: o.OrdinaryHandlers, includeSystem: o.IncludeSystem, explicit: o.Explicit, declared: map[string]bool{}}
+	for _, ns := range o.PlatformNamespaces {
+		sc.declared[ns] = true
+	}
+	return sc
 }
 
 // finished reports whether a pod has ended and holds nothing any more. In a
