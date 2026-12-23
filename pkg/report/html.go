@@ -30,7 +30,7 @@ func Parse(data []byte) (Report, error) {
 		if head.SchemaVersion == "" {
 			return Report{}, fmt.Errorf("not a gpuwarden report: schemaVersion is missing (this build reads version %q)", SchemaVersion)
 		}
-		return Report{}, fmt.Errorf("unsupported schemaVersion %q: this build reads version %q only", head.SchemaVersion, SchemaVersion)
+		return Report{}, fmt.Errorf("unsupported schemaVersion %q: this build reads version %q only", clean(head.SchemaVersion, 32), SchemaVersion)
 	}
 	var r Report
 	if err := json.Unmarshal(data, &r); err != nil {
@@ -53,7 +53,7 @@ func ParseVerify(data []byte) (verify.Report, error) {
 		return verify.Report{}, fmt.Errorf("not a gpuwarden verify report: %w", err)
 	}
 	if head.SchemaVersion != verify.SchemaVersion {
-		return verify.Report{}, fmt.Errorf("unsupported verify schemaVersion %q: this build reads version %q only", head.SchemaVersion, verify.SchemaVersion)
+		return verify.Report{}, fmt.Errorf("unsupported verify schemaVersion %q: this build reads version %q only", clean(head.SchemaVersion, 32), verify.SchemaVersion)
 	}
 	var v verify.Report
 	if err := json.Unmarshal(data, &v); err != nil {
