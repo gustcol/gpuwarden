@@ -48,12 +48,12 @@ func TestScanProcCountsWhatItCannotRead(t *testing.T) {
 		pods       int
 		hits       int
 	}{
-		"list refused":     {ScanOptions{ReadDir: denied(os.ReadDir, 1, syscall.EACCES, "200", "300")}, 2, 2, 1},
+		"list refused":     {ScanOptions{OpenDir: denied(openDir, 1, syscall.EACCES, "200", "300")}, 2, 2, 1},
 		"readlink refused": {ScanOptions{Readlink: denied(os.Readlink, 2, syscall.EPERM, "200", "300")}, 2, 2, 1},
-		"process is gone":  {ScanOptions{ReadDir: denied(os.ReadDir, 1, syscall.ENOENT, "200", "300")}, 0, 0, 1},
-		"process exits":    {ScanOptions{ReadDir: denied(os.ReadDir, 1, syscall.ESRCH, "200")}, 0, 0, 1},
+		"process is gone":  {ScanOptions{OpenDir: denied(openDir, 1, syscall.ENOENT, "200", "300")}, 0, 0, 1},
+		"process exits":    {ScanOptions{OpenDir: denied(openDir, 1, syscall.ESRCH, "200")}, 0, 0, 1},
 		"fd just closed":   {ScanOptions{Readlink: denied(os.Readlink, 2, syscall.ENOENT, "200")}, 0, 0, 1},
-		"other list error": {ScanOptions{ReadDir: denied(os.ReadDir, 1, syscall.EIO, "300")}, 1, 1, 2},
+		"other list error": {ScanOptions{OpenDir: denied(openDir, 1, syscall.EIO, "300")}, 1, 1, 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, err := ScanProcWith(blindRoot(t), tc.opt)
@@ -70,7 +70,7 @@ func TestScanProcCountsWhatItCannotRead(t *testing.T) {
 // The cgroup of a process stays readable, and it can be hostile or missing.
 func TestScanProcUnreadableWithoutUsableCgroup(t *testing.T) {
 	root := fakeProc(t, map[int][]string{1: {}, 2: {}}, map[int]string{2: "0::/kubepods/podnot-a-uid/x\n"})
-	res, err := ScanProcWith(root, ScanOptions{ReadDir: denied(os.ReadDir, 1, syscall.EACCES, "1", "2")})
+	res, err := ScanProcWith(root, ScanOptions{OpenDir: denied(openDir, 1, syscall.EACCES, "1", "2")})
 	if err != nil || res.Unreadable != 2 || len(res.UnreadablePods) != 0 {
 		t.Fatalf("scan = %+v, %v", res, err)
 	}
@@ -94,7 +94,7 @@ func blindAgent(t *testing.T, root string, status string, logs *[]string) (*Agen
 	a := NewAgent(Config{Node: "n", HostPID: true, ProcRoot: root, Pods: FilePods(pods), Out: &out,
 		Now:  func() time.Time { return time.Unix(1000, 0) },
 		Logf: func(f string, v ...any) { *logs = append(*logs, f) }})
-	a.scan = ScanOptions{ReadDir: denied(os.ReadDir, 1, syscall.EACCES, "200", "300")}
+	a.scan = ScanOptions{OpenDir: denied(openDir, 1, syscall.EACCES, "200", "300")}
 	return a, &out
 }
 
@@ -201,7 +201,7 @@ func TestAgentStatesPerRound(t *testing.T) {
 	}
 	// A gap is written even alone, since leaving it out would hide it.
 	alone := NewAgent(Config{Node: "n", HostPID: true, ProcRoot: blindRoot(t)})
-	alone.scan = ScanOptions{ReadDir: denied(os.ReadDir, 1, syscall.EACCES, "100", "200", "300")}
+	alone.scan = ScanOptions{OpenDir: denied(openDir, 1, syscall.EACCES, "100", "200", "300")}
 	if recs, err = alone.Collect(context.Background()); err != nil || len(states(recs)) != 2 || len(recs) != 2 {
 		t.Errorf("gap alone: %+v, %v", recs, err)
 	}

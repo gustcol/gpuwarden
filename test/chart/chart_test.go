@@ -366,6 +366,10 @@ func TestRenderedPodsAreHardened(t *testing.T) {
 				dig(sc, "seccompProfile", "type") != "RuntimeDefault" {
 				t.Errorf("%s: seccomp", id)
 			}
+			// The hostPID agent reads all of /proc.
+			if hostPID && !strings.Contains(name, "owncpu") && dig(c, "resources", "limits", "cpu") != "500m" {
+				t.Errorf("%s: cpu limit %v", id, dig(c, "resources", "limits", "cpu"))
+			}
 			for _, k := range []string{"requests", "limits"} {
 				if dig(c, "resources", k, "cpu") == nil || dig(c, "resources", k, "memory") == nil {
 					t.Errorf("%s: no resource %s", id, k)

@@ -63,7 +63,13 @@ What `/proc` shows depends on the pod:
   which one matched in `deviceMatch` (`device` or `path`). Non-Linux builds
   always use the path.
 - The pod mapping reads the cgroup path (systemd and cgroupfs drivers, cgroup
-  v1 and v2, containerd, CRI-O and Docker names). A path with `kubepods` but no
+  v1 and v2, containerd, CRI-O and Docker names). With the cgroupfs driver on
+  cgroup v2, the agent sees other pods as `/../../pod<uid>/<id>`, from inside
+  its own cgroup namespace and without the word `kubepods`. A path that climbs
+  out like that and starts with `pod<uid>`, or with `besteffort` or `burstable`
+  and then `pod<uid>`, is a pod. A `pod<uid>` anywhere else does not count, so
+  a cgroup made inside a pod cannot pass for another pod. Both drivers were
+  seen on kind. A path with `kubepods` but no
   UID the inventory knows is an unknown pod (ANM-006). Other layouts count as
   host processes, which are reported at low severity unless allowlisted.
 - For a process in a Slurm job cgroup the agent also records the job
@@ -79,7 +85,10 @@ could not scan `/proc` at all, gets `source_state`
 [records](telemetry-schema.md#source_state-source-proc) with the state `error`:
 one with the number for the node, and one for each pod whose processes were
 among them, found through `/proc/<pid>/cgroup`, which stays readable. A
-process that exited during the scan is not counted. The agent logs a line the
+process that exited during the scan is not counted. A process also counts when the agent
+gave up on part of it: the time ran out, it has more device names than are kept
+(64 GPU nodes and 64 others), or one name is longer than 256 bytes. The agent
+logs a line the
 first time, and `gpuwarden_agent_proc_unreadable_processes` holds the number.
 A round in which everything was read gets one `ok` record, next to its other
 records. A round with nothing else gets none, so that it does not look like a
@@ -120,9 +129,27 @@ that shows no GPU there, the agent also reads:
   device is closed. A mapping does not name the device number, so only the path
   can tell (`deviceMatch` is `path`).
 
-This look has a budget of 2 seconds a round, and processes with few threads go
-first. A process that did not fit counts as unreadable, is named with its pod,
-and is shown in `gpuwarden_agent_proc_budget_skipped_processes`.
+A thread can hand a device to a new thread and exit. So the agent lists the
+threads right before it reads them, and lists them again afterwards. If a
+listed thread was gone before it could be read, it lists once more. After four
+listings that each lost a thread, the process counts as unreadable. A program
+that starts threads all the time shares one table among them, so it is read.
+
+### How much the agent reads
+
+A tenant decides how many open files, threads and mappings its processes have.
+The agent reads fd and task directories 256 entries at a time and `maps` a
+line at a time, and it keeps only device names, within the limits above.
+
+The look at the fd directories of all processes has a budget of 4 seconds a
+round, and the closer look at pod processes has 2 seconds. Each pod, each Slurm
+job and the rest of the host get an equal part of the time that is left, and a
+different one goes first each round. What does not fit in its part gets another
+turn if the others left time. A process that still did not fit counts as
+unreadable, is named with its pod, and is shown in
+`gpuwarden_agent_proc_budget_skipped_processes`. So a pod can make itself
+unreadable, which is reported, but it should not take the whole round from the
+others.
 
 ### No unreadable process is not a complete view
 
@@ -135,7 +162,12 @@ saw every use of a GPU. It does not see:
   after the descriptor is closed;
 - the other threads and the mappings of processes outside pods (host and Slurm
   processes);
-- a device opened and closed between two rounds.
+- a device opened and closed between two rounds;
+- a device passed along a chain of short processes, each gone before it is
+  read. The list of processes is taken once, at the start of a round, and a
+  process that has exited is not counted;
+- a thread handoff that is never caught, for example one timed to the agent's
+  reads.
 
 The first two were not tested.
 

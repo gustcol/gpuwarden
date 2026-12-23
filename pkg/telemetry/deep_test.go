@@ -5,12 +5,12 @@ package telemetry
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"syscall"
 	"testing"
-	"time"
 )
 
 // thread adds /proc/<pid>/task/<tid>/fd with links to targets, and the entry
@@ -63,11 +63,11 @@ func TestScanProcSeesAThreadWithItsOwnFiles(t *testing.T) {
 func TestScanProcSeesThreadsOfAnExitedMainThread(t *testing.T) {
 	root := fakeProc(t, map[int][]string{100: {}}, map[int]string{100: podCgroup("cri-containerd")})
 	thread(t, root, 100, 101, "/dev/nvidia0")
-	for _, gone := range []ScanOptions{{Stat: nvStat}, {Stat: nvStat, ReadDir: func(p string) ([]os.DirEntry, error) {
+	for _, gone := range []ScanOptions{{Stat: nvStat}, {Stat: nvStat, OpenDir: func(p string) (Dir, error) {
 		if p == filepath.Join(root, "100", "fd") {
 			return nil, syscall.ENOENT
 		}
-		return os.ReadDir(p)
+		return openDir(p)
 	}}} {
 		res, err := ScanProcWith(root, gone)
 		if err != nil {
@@ -88,7 +88,7 @@ func TestScanProcSeesAMappedDevice(t *testing.T) {
 
 	// The main thread has exited: a live thread has the mappings.
 	setMaps(t, root, "100", "")
-	thread(t, root, 100, 101)
+	thread(t, root, 100, 101, "/dev/null")
 	setMaps(t, root, "100/task/101", "7a-7b rw-s 00000000 00:ece 19 /dev/nvidia0 (deleted)\n")
 	if res, err = ScanProcWith(root, ScanOptions{Stat: nvStat}); err != nil {
 		t.Fatal(err)
@@ -115,28 +115,28 @@ func TestScanProcSharedTableIsReadOnce(t *testing.T) {
 	listed := 0
 	res, err := ScanProcWith(root, ScanOptions{Stat: nvStat,
 		SameFiles: func(a, b int) bool { return a == 100 },
-		ReadDir:   func(p string) ([]os.DirEntry, error) { listed++; return os.ReadDir(p) }})
-	if err != nil || len(res.Hits) != 0 || listed != 2 {
+		OpenDir: func(p string) (Dir, error) {
+			if filepath.Base(p) == "fd" {
+				listed++
+			}
+			return openDir(p)
+		}})
+	if err != nil || len(res.Hits) != 0 || listed != 1 {
 		t.Errorf("listed %d directories, scan = %+v, %v", listed, res, err)
 	}
 }
 
 func TestScanProcRefusedThreadOrMaps(t *testing.T) {
 	root := fakeProc(t, map[int][]string{100: {}}, map[int]string{100: podCgroup("cri-containerd")})
-	thread(t, root, 100, 101)
+	thread(t, root, 100, 101, "/dev/null")
 	for name, opt := range map[string]ScanOptions{
-		"thread": {ReadDir: func(p string) ([]os.DirEntry, error) {
+		"thread": {OpenDir: func(p string) (Dir, error) {
 			if filepath.Base(filepath.Dir(p)) == "101" {
 				return nil, syscall.EACCES
 			}
-			return os.ReadDir(p)
+			return openDir(p)
 		}},
-		"maps": {ReadFile: func(p string) ([]byte, error) {
-			if filepath.Base(p) == "maps" {
-				return nil, syscall.EACCES
-			}
-			return os.ReadFile(p)
-		}},
+		"maps": {Open: func(string) (io.ReadCloser, error) { return nil, syscall.EACCES }},
 	} {
 		res, err := ScanProcWith(root, opt)
 		if err != nil || res.Unreadable != 1 || res.UnreadablePods[blindUID] != 1 || res.Skipped != 0 {
@@ -145,23 +145,12 @@ func TestScanProcRefusedThreadOrMaps(t *testing.T) {
 	}
 }
 
-// What the budget leaves out is unread, and a pod with many threads cannot
-// keep a smaller one from being looked at.
-func TestScanProcBudget(t *testing.T) {
-	root := fakeProc(t, map[int][]string{100: {}, 200: {}}, map[int]string{100: podCgroup("cri-containerd"), 200: podCgroup("cri-containerd")})
-	for tid := 101; tid < 140; tid++ {
-		thread(t, root, 100, tid)
-	}
-	setMaps(t, root, "200", nvMap)
-	clock := time.Unix(0, 0)
-	res, err := ScanProcWith(root, ScanOptions{Budget: 10 * time.Second, Now: func() time.Time {
-		clock = clock.Add(time.Second)
-		return clock
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if res.Skipped != 1 || res.Unreadable != 1 || res.UnreadablePods[blindUID] != 1 || len(res.Hits) != 1 || res.Hits[0].PID != 200 {
-		t.Errorf("scan = %+v", res)
+// What the budget leaves out is unread.
+func TestScanProcNoBudget(t *testing.T) {
+	root := fakeProc(t, map[int][]string{100: {}}, map[int]string{100: podCgroup("cri-containerd")})
+	setMaps(t, root, "100", nvMap)
+	res, err := ScanProcWith(root, ScanOptions{Budget: -1})
+	if err != nil || res.Skipped != 1 || res.Unreadable != 1 || res.UnreadablePods[blindUID] != 1 || len(res.Hits) != 0 {
+		t.Errorf("scan = %+v, %v", res, err)
 	}
 }

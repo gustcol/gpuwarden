@@ -131,8 +131,12 @@ spec:
             {{- else }}
             {{- include "gpuwarden.containerSecurity" . | nindent 12 }}
             {{- end }}
+          {{- $resources := deepCopy .Values.agent.resources }}
+          {{- if not (hasKey $resources.limits "cpu") }}
+          {{- $_ := set $resources.limits "cpu" (ternary "500m" "100m" .Values.agent.hostPID) }}
+          {{- end }}
           resources:
-            {{- toYaml .Values.agent.resources | nindent 12 }}
+            {{- toYaml $resources | nindent 12 }}
           {{- if not .Values.agent.hostPID }}
           readinessProbe:
             httpGet:

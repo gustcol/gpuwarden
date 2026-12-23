@@ -76,6 +76,13 @@ the text of the GitHub release. The version rules are in
   unshared its files, by exiting its main thread, or by closing the device
   after mapping it. The agent now looks for these in pod processes.
   [Not every way is covered](docs/TELEMETRY.md#no-unreadable-process-is-not-a-complete-view).
+- With the cgroupfs driver on cgroup v2, the hostPID agent took other pods for
+  host processes, which are only reported at low severity.
+- A tenant process with a very large number of open files or mappings could run
+  the agent out of memory, and the node then recorded nothing. The agent now
+  reads them a few at a time, keeps a bounded amount, and shares its time
+  between pods. The hostPID variant gets a CPU limit of 500m, in the manifest
+  and in the chart, where a limit you set yourself still counts.
 - The agent counted nothing when it could list a process's files but was
   refused the links. It now counts such a process as unreadable, and no longer
   counts a process that exited during the scan.

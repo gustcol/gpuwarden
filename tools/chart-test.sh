@@ -40,6 +40,8 @@ echo "== lint and render"
 render default "${images[@]}"
 render everything "${images[@]}" "${everything[@]}"
 render agent-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true
+render owncpu-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true --set agent.resources.limits.cpu=250m
+want_cpu=250m
 render apparmor-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true --set agent.appArmorUnconfined=true
 render openshift "${images[@]}" "${everything[@]}" --set platform=openshift
 # lint takes no --api-versions.
@@ -51,6 +53,8 @@ render agent-only --set image.repository=registry.example.com/gpuwarden --set im
 
 want() { grep -q -e "$2" "$work/render/$1/all.yaml" || { echo "$1: no line matches $2"; exit 1; }; }
 lacks() { ! grep -q -e "$2" "$work/render/$1/all.yaml" || { echo "$1: a line matches $2"; exit 1; }; }
+want owncpu-hostpid "cpu: $want_cpu"
+want agent-only 'cpu: 100m'
 want digest "image: \"registry.example.com/gpuwarden@$digest\""
 want digest "image: \"registry.example.com/gpuwarden-scanner@$digest\""
 lacks digest 'gpuwarden:test'

@@ -170,3 +170,24 @@ func TestUnreadNoteKeepsToTheNodeAndTheTime(t *testing.T) {
 		}
 	}
 }
+
+// The outflow rule says that no process of the pod held a device. With a gap
+// in the host view it says that too, and rates the finding the same.
+func TestUnreadProcessesInTheOutflowEvidence(t *testing.T) {
+	w := base()
+	w.pod(0, 120, "n1", "team-x", "etl", 1)
+	w.usage(0, 120, "n1", "team-x", "etl", flat(0))
+	for t := 30; t <= 70; t++ {
+		w.flow(t, "n1", "team-x", "etl", 1<<30, func(f *Flow) { f.Peer = "203.0.113.60" })
+	}
+	before := one(t, run(t, w.ds(t)), IDOutflow)
+	w.unread(40, 45, "n1")
+	after := one(t, run(t, w.ds(t)), IDOutflow)
+	said := false
+	for _, e := range after.Evidence {
+		said = said || (e.Layer == Host && strings.Contains(e.Reason, "could not read every process"))
+	}
+	if !said || after.Severity != before.Severity || layers(after) != layers(before) {
+		t.Errorf("%s %s: %+v", after.Severity, layers(after), after.Evidence)
+	}
+}

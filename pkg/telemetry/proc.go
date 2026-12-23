@@ -4,8 +4,12 @@
 package telemetry
 
 import (
+	"bufio"
+	"bytes"
 	"errors"
+	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -66,17 +70,23 @@ type DevNode struct {
 type ScanOptions struct {
 	// Stat follows the link at path and describes the file it ends at.
 	Stat func(path string) (DevNode, error)
-	// ReadFile reads a file such as /proc/devices.
+	// ReadFile reads the start of a small file such as /proc/devices.
 	ReadFile func(path string) ([]byte, error)
-	// ReadDir and Readlink list a process's fd directory and its links.
-	ReadDir  func(path string) ([]os.DirEntry, error)
+	// Open opens a maps file.
+	Open func(path string) (io.ReadCloser, error)
+	// OpenDir and Readlink list an fd or task directory and read its links.
+	OpenDir  func(path string) (Dir, error)
 	Readlink func(path string) (string, error)
 	// SameFiles says whether two threads share one file table. False when it
 	// cannot be told.
 	SameFiles func(a, b int) bool
-	// Budget bounds the closer look at pod processes, 2s if zero.
-	Budget time.Duration
-	Now    func() time.Time
+	// FilesBudget bounds the look at all fd directories, 4s if zero, and
+	// Budget the closer look at pod processes, 2s if zero. Below zero there
+	// is no time at all.
+	FilesBudget, Budget time.Duration
+	// Turn counts the rounds, so that another pod goes first each time.
+	Turn int
+	Now  func() time.Time
 }
 
 var errNoStat = errors.New("device stat not available")
@@ -100,6 +110,21 @@ var (
 	ctrIDRe  = regexp.MustCompile(`(?:^|[-/])([0-9a-f]{64})(?:\.scope)?(?:/|$)`)
 )
 
+// climbedPodRe is where the cgroupfs driver puts a pod, seen from another pod:
+// the climb leaves out the word kubepods. Only that place counts, so that a
+// cgroup made deeper down cannot pass for a pod.
+var climbedPodRe = regexp.MustCompile(`^/(?:(?:besteffort|burstable)/)?pod[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:/|$)`)
+
+// relativePod says whether a line of /proc/<pid>/cgroup is such a path.
+func relativePod(line string) bool {
+	f := strings.SplitN(line, ":", 3)
+	if len(f) != 3 {
+		return false
+	}
+	path, climbed := cgroupPath(f[2])
+	return climbed && climbedPodRe.MatchString(path)
+}
+
 // ParseCgroup extracts the pod UID and container ID from the contents of
 // /proc/<pid>/cgroup. It understands the systemd driver
 // (kubepods-burstable-pod<uid>.slice/cri-containerd-<id>.scope, crio-, docker-)
@@ -107,7 +132,7 @@ var (
 // and v2. Both values are empty for a process outside a pod.
 func ParseCgroup(content string) (podUID, containerID string) {
 	for _, line := range strings.Split(content, "\n") {
-		if !strings.Contains(line, "kubepods") {
+		if !strings.Contains(line, "kubepods") && !relativePod(line) {
 			continue
 		}
 		if m := podUIDRe.FindStringSubmatch(line); m != nil {
@@ -242,14 +267,17 @@ func ScanProc(root string) (ProcScan, error) {
 //
 // A process in a pod cgroup with no GPU among those files gets a closer look:
 // the files of threads that do not share the main thread's table, and the
-// device paths in maps, which stay after the descriptor is closed. That look
-// stops at Budget, processes with few threads first.
+// device paths in maps, which stay after the descriptor is closed.
+//
+// A tenant decides how many files, threads and mappings its processes have, so
+// all of them are read a few at a time, what is kept of them is bounded, and
+// both looks stop at a budget that the pods share.
 //
 // For a process of another user, listing /proc/<pid>/fd needs
 // CAP_DAC_READ_SEARCH and reading its links needs CAP_SYS_PTRACE, and a
-// security module can refuse the links anyway. A refusal, and a closer look
-// that did not fit in the budget, count the process in Unreadable. A process
-// that has exited is not counted.
+// security module can refuse the links anyway. A refusal, a look that did not
+// fit in the budget and a cut at one of the bounds count the process in
+// Unreadable. A process that has exited is not counted.
 func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 	opt.defaults()
 	var res ProcScan
@@ -261,49 +289,40 @@ func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 	if data, err := opt.ReadFile(filepath.Join(root, "devices")); err == nil {
 		s.majors, s.caps = nvidiaMajors(data), capsMajor(data)
 	}
-	var procs, pods []*process
+	var procs []*process
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil || !e.IsDir() {
 			continue
 		}
 		res.Scanned++
-		p := &process{pid: pid, dir: filepath.Join(root, e.Name()), seen: map[string]bool{},
-			minors: map[int]bool{}, capMinors: map[int]bool{}, match: MatchDevice}
-		cg, err := opt.ReadFile(filepath.Join(p.dir, "cgroup"))
-		p.cgroup, p.hasCgroup = string(cg), err == nil
+		p := &process{pid: pid, match: MatchDevice}
+		s.cgroup(p)
 		procs = append(procs, p)
-		s.files(p, filepath.Join(p.dir, "fd"))
-		// Only the cgroup says what a pod is: names and claims are the
-		// tenant's.
-		if uid, _ := ParseCgroup(p.cgroup); !p.blind && len(p.minors) == 0 && (uid != "" || strings.Contains(p.cgroup, "kubepods")) {
-			tasks, err := opt.ReadDir(filepath.Join(p.dir, "task"))
-			if err == nil {
-				for _, t := range tasks {
-					if tid, err := strconv.Atoi(t.Name()); err == nil && tid != pid {
-						p.threads = append(p.threads, tid)
-					}
-				}
-			}
-			pods = append(pods, p)
-		}
 	}
-	sort.SliceStable(pods, func(i, j int) bool { return len(pods[i].threads) < len(pods[j].threads) })
-	deadline := opt.Now().Add(opt.Budget)
-	for _, p := range pods {
-		if !s.closer(p, deadline) && !p.blind {
-			p.blind = true
-			res.Skipped++
+	s.share(groups(procs, func(*process) bool { return true }), opt.FilesBudget, func(p *process, deadline time.Time) bool {
+		return s.files(p, filepath.Join(s.dir(p), "fd"), deadline) != fdLate
+	})
+	pods := groups(procs, func(p *process) bool { return p.pod && !p.blind && len(p.minors) == 0 })
+	for _, g := range pods {
+		for _, p := range g {
+			p.threads = s.countThreads(p)
 		}
+		// Those with few threads first: they are quick.
+		sort.SliceStable(g, func(i, j int) bool { return g[i].threads < g[j].threads })
 	}
+	s.share(pods, opt.Budget, s.closer)
 	for _, p := range procs {
-		if p.blind {
+		if p.blind || p.late {
 			res.Unreadable++
-			if uid, _ := ParseCgroup(p.cgroup); uid != "" {
+			if p.late {
+				res.Skipped++
+			}
+			if p.uid != "" {
 				if res.UnreadablePods == nil {
 					res.UnreadablePods = map[string]int{}
 				}
-				res.UnreadablePods[uid]++
+				res.UnreadablePods[p.uid]++
 			}
 		}
 		if len(p.seen) > 0 {
@@ -314,18 +333,56 @@ func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 	return res, nil
 }
 
-// defaultBudget bounds the closer look of one round.
-const defaultBudget = 2 * time.Second
+// Bounds of one round.
+const (
+	filesBudget  = 4 * time.Second // the fd directories of all processes
+	closerBudget = 2 * time.Second // the closer look at pod processes
+	minShare     = 5 * time.Millisecond
+
+	dirBatch     = 256
+	maxSmall     = 16 << 10 // cgroup, comm, status and devices
+	maxMapsLine  = 16 << 10 // longer than a path can be
+	maxDevices   = 64       // device names kept of a process, GPUs and others each
+	maxDeviceLen = 256
+	maxNames     = 4 << 20 // bytes of device names and exe paths kept
+)
+
+// Dir is an open directory, read a batch at a time.
+type Dir interface {
+	ReadDir(n int) ([]os.DirEntry, error)
+	Close() error
+}
+
+func openDir(path string) (Dir, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	return f, nil
+}
+
+// readSmall reads the start of a file.
+func readSmall(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, maxSmall))
+}
 
 func (opt *ScanOptions) defaults() {
 	if opt.Stat == nil {
 		opt.Stat = statDevice
 	}
 	if opt.ReadFile == nil {
-		opt.ReadFile = os.ReadFile
+		opt.ReadFile = readSmall
 	}
-	if opt.ReadDir == nil {
-		opt.ReadDir = os.ReadDir
+	if opt.Open == nil {
+		opt.Open = func(path string) (io.ReadCloser, error) { return os.Open(path) }
+	}
+	if opt.OpenDir == nil {
+		opt.OpenDir = openDir
 	}
 	if opt.Readlink == nil {
 		opt.Readlink = os.Readlink
@@ -336,8 +393,11 @@ func (opt *ScanOptions) defaults() {
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
+	if opt.FilesBudget == 0 {
+		opt.FilesBudget = filesBudget
+	}
 	if opt.Budget == 0 {
-		opt.Budget = defaultBudget
+		opt.Budget = closerBudget
 	}
 }
 
@@ -346,120 +406,344 @@ type scanner struct {
 	opt    ScanOptions
 	majors map[uint32]bool
 	caps   uint32
+	names  int // bytes of names kept
 }
 
 type process struct {
 	pid               int
-	dir, cgroup       string
-	hasCgroup, blind  bool
-	threads           []int // other than the main one, of pod processes only
+	uid, container    string
+	slurmJob          string
+	pod, kubepods     bool
+	hasCgroup         bool
+	blind, late       bool // not all read; late: for lack of time
+	threads           int
 	match             string
 	seen              map[string]bool
+	gpuNames          int
 	minors, capMinors map[int]bool
+}
+
+func (s *scanner) dir(p *process) string { return filepath.Join(s.root, strconv.Itoa(p.pid)) }
+
+// cgroup keeps what the cgroup says, not its text. Only the cgroup says what
+// a pod is: names and claims are the tenant's.
+func (s *scanner) cgroup(p *process) {
+	data, err := s.opt.ReadFile(filepath.Join(s.dir(p), "cgroup"))
+	if err != nil {
+		return
+	}
+	cg := string(data)
+	p.hasCgroup = true
+	p.uid, p.container = ParseCgroup(cg)
+	p.kubepods = p.uid != "" || strings.Contains(cg, "kubepods")
+	p.pod = p.kubepods
+	if !p.kubepods {
+		p.slurmJob = ParseSlurmCgroup(cg)
+	}
+}
+
+// groups sorts the processes that want into those of one pod, of one Slurm
+// job, and the rest of the host.
+func groups(procs []*process, want func(*process) bool) [][]*process {
+	by := map[string][]*process{}
+	for _, p := range procs {
+		if want(p) {
+			key := p.uid
+			if key == "" && p.slurmJob != "" {
+				key = "job " + p.slurmJob
+			}
+			by[key] = append(by[key], p)
+		}
+	}
+	out := make([][]*process, 0, len(by))
+	for _, k := range slices.Sorted(maps.Keys(by)) {
+		out = append(out, by[k])
+	}
+	return out
+}
+
+// share visits every process within budget, each group having its part of
+// what is left, so that one cannot use up the time of the others. A group that
+// runs out goes on after the others with what they did not use. visit is false
+// when the deadline came first. Turn moves the group that goes first.
+func (s *scanner) share(todo [][]*process, budget time.Duration, visit func(*process, time.Time) bool) {
+	if len(todo) == 0 {
+		return
+	}
+	first := s.opt.Turn % len(todo)
+	todo = append(slices.Clone(todo[first:]), todo[:first]...)
+	end := s.opt.Now().Add(budget)
+	for again := false; len(todo) > 0 && budget > 0 && (!again || s.opt.Now().Before(end)); again = true {
+		var rest [][]*process
+		for i, g := range todo {
+			part := max(end.Sub(s.opt.Now())/time.Duration(len(todo)-i), minShare)
+			deadline := s.opt.Now().Add(part)
+			for j, p := range g {
+				if !s.opt.Now().Before(deadline) || !visit(p, deadline) {
+					rest = append(rest, g[j:])
+					break
+				}
+			}
+		}
+		todo = rest
+	}
+	for _, g := range todo {
+		for _, p := range g {
+			p.late = true
+		}
+	}
 }
 
 func gone(err error) bool { return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) }
 
-// files adds the NVIDIA devices among the links of one fd directory.
-func (s *scanner) files(p *process, dir string) {
-	fds, err := s.opt.ReadDir(dir)
+// each calls f with the entries of a directory until it says no.
+func (s *scanner) each(dir string, f func(name string) bool) error {
+	d, err := s.opt.OpenDir(dir)
 	if err != nil {
-		p.blind = p.blind || !gone(err)
+		return err
+	}
+	defer d.Close()
+	for {
+		entries, err := d.ReadDir(dirBatch)
+		for _, e := range entries {
+			if !f(e.Name()) {
+				return nil
+			}
+		}
+		if errors.Is(err, io.EOF) || (err == nil && len(entries) == 0) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+}
+
+// keep adds a device name to what is held of p, within the bounds. The names
+// of GPUs have room of their own, so that others cannot crowd them out.
+func (s *scanner) keep(p *process, name string, gpu bool) {
+	if p.seen[name] {
 		return
 	}
-	for _, fd := range fds {
-		link := filepath.Join(dir, fd.Name())
+	others := len(p.seen) - p.gpuNames
+	if len(name) > maxDeviceLen || (gpu && p.gpuNames >= maxDevices) || (!gpu && others >= maxDevices) ||
+		(len(p.seen) > 0 && s.names+len(name) > maxNames) {
+		p.blind = true
+		return
+	}
+	if p.seen == nil {
+		p.seen = map[string]bool{}
+	}
+	p.seen[name] = true
+	s.names += len(name)
+	if gpu {
+		p.gpuNames++
+	}
+}
+
+var gpuNameRe = regexp.MustCompile(`^/dev/nvidia[0-9]{1,5}$`)
+
+// What reading one fd directory gave.
+const (
+	fdRead  = iota
+	fdGone  // nothing was seen of its table
+	fdEmpty // no entries: an empty table, or a thread on its way out
+	fdLate
+)
+
+// files adds the NVIDIA devices among the links of one fd directory.
+func (s *scanner) files(p *process, dir string, deadline time.Time) int {
+	n, late := 0, false
+	err := s.each(dir, func(fd string) bool {
+		if late = !s.opt.Now().Before(deadline); late {
+			return false
+		}
+		n++
+		link := filepath.Join(dir, fd)
 		target, err := s.opt.Readlink(link)
 		if err != nil {
 			p.blind = p.blind || errors.Is(err, fs.ErrPermission)
-			continue
+			return true
 		}
 		node, err := s.opt.Stat(link)
 		switch {
 		case err == nil:
 			if node.CharDev && s.majors[node.Major] {
-				p.seen[target] = true
+				gpu := node.Major == nvidiaMajor && node.Minor < minorModeset
 				switch {
-				case node.Major == nvidiaMajor && node.Minor < minorModeset:
+				case gpu:
+					if p.minors == nil {
+						p.minors = map[int]bool{}
+					}
 					p.minors[int(node.Minor)] = true
-				case s.caps != 0 && node.Major == s.caps:
+				case s.caps != 0 && node.Major == s.caps && len(p.capMinors) < maxDevices:
+					if p.capMinors == nil {
+						p.capMinors = map[int]bool{}
+					}
 					p.capMinors[int(node.Minor)] = true
 				}
+				s.keep(p, target, gpu)
 			}
 		case strings.HasPrefix(target, "/dev/nvidia"):
-			p.seen[target] = true
+			s.keep(p, target, gpuNameRe.MatchString(target))
 			p.match = MatchPath
 		}
+		return true
+	})
+	switch {
+	case late:
+		return fdLate
+	case err != nil && !gone(err):
+		p.blind = true
+	case err != nil:
+		return fdGone
+	case n == 0:
+		return fdEmpty
 	}
+	return fdRead
+}
+
+// countThreads counts the threads of p, as far as it matters for the order.
+func (s *scanner) countThreads(p *process) int {
+	n := 0
+	_ = s.each(filepath.Join(s.dir(p), "task"), func(string) bool { n++; return n < 1000 })
+	return n
 }
 
 // closer reads the other threads' files and the mappings of a process. It is
 // false when the deadline came first.
 func (s *scanner) closer(p *process, deadline time.Time) bool {
-	late := func() bool { return !s.opt.Now().Before(deadline) }
-	if late() {
+	if !s.threadFiles(p, deadline) {
 		return false
-	}
-	// Threads that share a table already read need no second look.
-	read := []int{p.pid}
-	for _, tid := range p.threads {
-		if late() {
-			return false
-		}
-		if slices.ContainsFunc(read, func(r int) bool { return s.opt.SameFiles(r, tid) }) {
-			continue
-		}
-		s.files(p, filepath.Join(p.dir, "task", strconv.Itoa(tid), "fd"))
-		if len(read) < 4 {
-			read = append(read, tid)
-		}
 	}
 	if len(p.minors) > 0 {
 		return true
 	}
-	// An exited main thread has no mappings left; its threads do.
-	paths := []string{filepath.Join(p.dir, "maps")}
-	for _, tid := range p.threads {
-		paths = append(paths, filepath.Join(p.dir, "task", strconv.Itoa(tid), "maps"))
-	}
-	for _, path := range paths {
-		if late() {
-			return false
-		}
-		data, err := s.opt.ReadFile(path)
-		if err != nil {
-			p.blind = p.blind || !gone(err)
-			continue
-		}
-		if len(data) == 0 {
-			continue
-		}
-		for _, dev := range mappedDevices(string(data)) {
-			if !p.seen[dev] {
-				p.seen[dev] = true
-				p.match = MatchPath
-			}
-		}
-		break
-	}
-	return true
+	return s.mappings(p, deadline)
 }
 
-// mappedDevices returns the /dev/nvidia paths in the contents of a maps file.
-// A mapping names the file system of the node, not the device, so only the
-// path can tell.
-func mappedDevices(maps string) []string {
-	var out []string
-	for _, line := range strings.Split(maps, "\n") {
-		i := strings.Index(line, "/")
-		if i < 0 || len(strings.Fields(line[:i])) != 5 {
-			continue
-		}
-		if path := strings.TrimSuffix(line[i:], " (deleted)"); strings.HasPrefix(path, "/dev/nvidia") {
-			out = append(out, path)
+// threadFiles reads the file tables that the threads do not share with one
+// already read. A thread can hand a device on to a new one and exit, so the
+// threads are listed again after they were read. A listed thread that is gone
+// before it could be compared or read, or that shows no files, leaves a table
+// that may never have been seen (one still there and still empty at the next
+// listing has no files): the threads are listed once more, and after a few such listings the
+// process counts as unread. New threads that share a table already read, as
+// in a program that starts threads all the time, cost nothing.
+func (s *scanner) threadFiles(p *process, deadline time.Time) bool {
+	const listings = 4
+	task := filepath.Join(s.dir(p), "task")
+	done, read, empty := map[int]bool{p.pid: true}, []int{p.pid}, map[int]bool{}
+	for listing := 1; ; listing++ {
+		lost, late := false, false
+		err := s.each(task, func(name string) bool {
+			tid, err := strconv.Atoi(name)
+			if err != nil || done[tid] {
+				return true
+			}
+			if late = !s.opt.Now().Before(deadline); late {
+				return false
+			}
+			if !slices.ContainsFunc(read, func(r int) bool { return s.opt.SameFiles(r, tid) }) {
+				switch s.files(p, filepath.Join(task, name, "fd"), deadline) {
+				case fdLate:
+					late = true
+					return false
+				case fdGone:
+					lost = true
+					return true
+				case fdEmpty:
+					if !empty[tid] {
+						empty[tid], lost = true, true
+						return true
+					}
+				}
+				if len(read) < 4 {
+					read = append(read, tid)
+				}
+			}
+			done[tid] = true
+			return true
+		})
+		switch {
+		case late:
+			return false
+		case err != nil:
+			p.blind = p.blind || !gone(err)
+			return true
+		case listing > 1 && !lost:
+			return true
+		case listing == listings:
+			p.blind = true
+			return true
 		}
 	}
-	return out
+}
+
+// mappings adds the device paths of maps. An exited main thread has none left;
+// its threads do.
+func (s *scanner) mappings(p *process, deadline time.Time) bool {
+	found, ok := s.maps(p, filepath.Join(s.dir(p), "maps"), deadline)
+	if found || !ok {
+		return ok
+	}
+	task := filepath.Join(s.dir(p), "task")
+	_ = s.each(task, func(name string) bool {
+		if name != strconv.Itoa(p.pid) {
+			found, ok = s.maps(p, filepath.Join(task, name, "maps"), deadline)
+		}
+		return !found && ok
+	})
+	return ok
+}
+
+// maps reads one maps file, a line at a time. found says that it held any
+// line, ok is false when the deadline came first.
+func (s *scanner) maps(p *process, path string, deadline time.Time) (found, ok bool) {
+	f, err := s.opt.Open(path)
+	if err != nil {
+		p.blind = p.blind || !gone(err)
+		return false, true
+	}
+	defer f.Close()
+	r := bufio.NewReaderSize(f, maxMapsLine)
+	long := false // the rest of a line that did not fit
+	for {
+		if !s.opt.Now().Before(deadline) {
+			return found, false
+		}
+		line, err := r.ReadSlice('\n')
+		if len(line) > 0 && !long {
+			found = true
+			if dev := mappedDevice(line); dev != "" {
+				if errors.Is(err, bufio.ErrBufferFull) {
+					p.blind = true
+				} else if !p.seen[dev] {
+					s.keep(p, dev, gpuNameRe.MatchString(dev))
+					p.match = MatchPath
+				}
+			}
+		}
+		long = errors.Is(err, bufio.ErrBufferFull)
+		switch {
+		case errors.Is(err, io.EOF):
+			return found, true
+		case err != nil && !long:
+			p.blind = p.blind || !gone(err)
+			return found, true
+		}
+	}
+}
+
+// mappedDevice returns the /dev/nvidia path of a line of maps, or "". A
+// mapping names the file system of the node, not the device, so only the path
+// can tell.
+func mappedDevice(line []byte) string {
+	i := bytes.IndexByte(line, '/')
+	if i < 0 || !bytes.HasPrefix(line[i:], []byte("/dev/nvidia")) || len(bytes.Fields(line[:i])) != 5 {
+		return ""
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(string(line[i:]), "\n"), " (deleted)")
 }
 
 func (s *scanner) hit(p *process) ProcHit {
@@ -469,20 +753,23 @@ func (s *scanner) hit(p *process) ProcHit {
 	}
 	sort.Strings(hit.Devices)
 	if p.hasCgroup {
-		hit.PodUID, hit.ContainerID = ParseCgroup(p.cgroup)
-		if strings.Contains(p.cgroup, "kubepods") {
+		hit.PodUID, hit.ContainerID = p.uid, p.container
+		if p.kubepods {
 			hit.Cgroup = CgroupKubepods
 		} else {
 			// Only here: a pod is judged by its request, and its
 			// records stay as they were.
-			hit.SlurmJob = ParseSlurmCgroup(p.cgroup)
+			hit.SlurmJob = p.slurmJob
 			hit.GPUMinors, hit.CapMinors = sortedKeys(p.minors), sortedKeys(p.capMinors)
 		}
 	}
-	if b, err := s.opt.ReadFile(filepath.Join(p.dir, "comm")); err == nil {
+	if b, err := s.opt.ReadFile(filepath.Join(s.dir(p), "comm")); err == nil {
 		hit.Comm = strings.TrimSpace(string(b))
 	}
-	hit.Exe, _ = os.Readlink(filepath.Join(p.dir, "exe"))
+	if exe, err := os.Readlink(filepath.Join(s.dir(p), "exe")); err == nil && s.names+len(exe) <= maxNames {
+		hit.Exe = exe
+		s.names += len(exe)
+	}
 	return hit
 }
 

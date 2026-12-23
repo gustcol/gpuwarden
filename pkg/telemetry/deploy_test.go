@@ -127,6 +127,12 @@ func TestDeployManifests(t *testing.T) {
 				t.Error("appArmorProfile is an opt-in, commented out in the manifest")
 			}
 		}
+		if d["kind"] == "DaemonSet" {
+			c := dig(d, "spec", "template", "spec", "containers").([]any)[0]
+			if got := dig(c, "resources", "limits", "cpu"); got != "500m" {
+				t.Errorf("hostPID cpu limit = %v", got)
+			}
+		}
 		if d["kind"] == "SecurityContextConstraints" {
 			if got := fmt.Sprint(d["allowedCapabilities"]); got != "[DAC_READ_SEARCH SYS_PTRACE]" {
 				t.Errorf("SCC allowedCapabilities = %s", got)

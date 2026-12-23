@@ -52,7 +52,7 @@
         "appArmorUnconfined": {"type": "boolean"},
         "interval": {"type": "string", "pattern": "^[0-9]+(ms|s|m|h)$"},
         "dcgmURL": {"type": "string"},
-        "resources": {"$ref": "#/definitions/resources"},
+        "resources": {"$ref": "#/definitions/agentResources"},
         "nodeSelector": {"$ref": "#/definitions/stringMap"},
         "tolerations": {"$ref": "#/definitions/tolerations"}
       }
@@ -120,6 +120,25 @@
       "properties": {
         "requests": {"$ref": "#/definitions/amounts"},
         "limits": {"$ref": "#/definitions/amounts"}
+      }
+    },
+    "agentResources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requests", "limits"],
+      "properties": {
+        "requests": {"$ref": "#/definitions/amounts"},
+        "limits": {
+          "description": "Without a cpu limit the chart sets 100m, or 500m with hostPID.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["memory"],
+          "properties": {
+            "cpu": {"$ref": "#/definitions/quantity"},
+            "memory": {"$ref": "#/definitions/quantity"},
+            "ephemeral-storage": {"$ref": "#/definitions/quantity"}
+          }
+        }
       }
     },
     "stringMap": {"type": "object", "additionalProperties": {"type": "string"}},

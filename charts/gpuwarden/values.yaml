@@ -77,7 +77,9 @@ agent:
   dcgmURL: "http://$(NODE_IP):9400/metrics"
   resources:
     requests: {cpu: 10m, memory: 32Mi}
-    limits: {cpu: 100m, memory: 128Mi}
+    # Without a cpu limit here it is 100m, or 500m with hostPID, which reads
+    # all of /proc. A limit you set is used as it is.
+    limits: {memory: 128Mi}
   # Helm merges this map with yours. To drop the default label, set it to null.
   nodeSelector:
     nvidia.com/gpu.present: "true"

@@ -10,7 +10,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -44,6 +43,7 @@ type Agent struct {
 	// scrape that failed for another reason.
 	dcgmLacked string
 	scan       ScanOptions // replaced in tests
+	turn       int         // rounds scanned
 	blindSaid  bool        // the refused processes were logged
 	budgetSaid bool        // the processes left out by the budget were logged
 }
@@ -133,7 +133,10 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 		state := base
 		state.Type, state.Source, state.State = TypeSourceState, SourceProc, StateError
 		start := time.Now()
-		scan, err := ScanProcWith(a.cfg.ProcRoot, a.scan)
+		opt := a.scan
+		opt.Turn = a.turn
+		a.turn++
+		scan, err := ScanProcWith(a.cfg.ProcRoot, opt)
 		if err != nil {
 			failed++
 			a.fail(SourceProc, err)
@@ -149,7 +152,7 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 			}
 			if scan.Skipped > 0 && !a.budgetSaid {
 				a.budgetSaid = true
-				a.cfg.Logf("source %s: %d pod processes did not fit in the time budget, so the host view is incomplete", SourceProc, scan.Skipped)
+				a.cfg.Logf("source %s: %d processes did not fit in the time budget, so the host view is incomplete", SourceProc, scan.Skipped)
 			}
 			if scan.Unreadable > 0 {
 				r := state
@@ -235,7 +238,7 @@ const capDACOverride, capDACReadSearch, capSysPtrace = 1, 2, 19
 
 // blindReason says which capability is missing to read other users' processes.
 func (a *Agent) blindReason() string {
-	data, err := os.ReadFile(filepath.Join(a.cfg.ProcRoot, "self", "status"))
+	data, err := readSmall(filepath.Join(a.cfg.ProcRoot, "self", "status"))
 	if err == nil {
 		for _, line := range strings.Split(string(data), "\n") {
 			v, ok := strings.CutPrefix(line, "CapEff:")
