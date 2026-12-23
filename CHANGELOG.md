@@ -19,6 +19,10 @@ the text of the GitHub release. The version rules are in
   named from `sacct` alone and no tenant is judged to be within its GPU share
   from `sacct`. The same applies when a requeued job has one row and nothing
   in the file shows `-D`. What rests on a job shown as running says so.
+- `deploy/gcm/gpuwarden_check.py` runs `gpuwarden node-check` as a Meta GCM
+  health check, with GCM's arguments, logs, sinks and exit codes. It was run
+  inside GCM in a container with made-up node data, not on a GPU node or under
+  Slurm.
 
 ### Changed
 

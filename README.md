@@ -64,6 +64,7 @@ bin/gpuwarden scan --live --context my-cluster
 | Prometheus | `scan --metrics` and a small exporter, with example alerts |
 | NVIDIA AI Cluster Runtime | GPUWarden as a validator |
 | NVIDIA AI Cloud Validation Suite | GPUWarden as a step in the suite |
+| Meta GCM | `node-check` as a [GCM health check](docs/INTEGRATIONS.md#inside-meta-gcm), tried in a container with made-up node data |
 | Your own Go program | The [`pkg/scan`](docs/EMBEDDING.md) package |
 
 The [integrations page](docs/INTEGRATIONS.md) says how to set each one up and
