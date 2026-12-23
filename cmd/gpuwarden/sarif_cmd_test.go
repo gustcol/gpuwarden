@@ -690,7 +690,7 @@ func TestScanSARIFVersionIsInItsOwnFile(t *testing.T) {
 }
 
 func TestSARIFSharesNoPath(t *testing.T) {
-	for _, flag := range []string{"--json", "--html", "--defectdojo", "--openreports"} {
+	for _, flag := range []string{"--json", "--html", "--defectdojo", "--openreports", "--policyreport"} {
 		repo(t, map[string]string{"k/s.yaml": service})
 		if code := run([]string{"scan", "--dir", "k", "--sarif", "r.sarif.json", flag, "./r.sarif.json"}); code != 2 {
 			t.Errorf("%s: one path for two outputs: exit %d", flag, code)

@@ -20,11 +20,12 @@ import (
 // exports are the scan flags that write results for other products. They only
 // write files.
 type exports struct {
-	dojo        string
-	dojoPartial bool
-	accept      nameList // --accept-not-judged
-	openReports string
-	namespace   string // --namespace of the scan
+	dojo         string
+	dojoPartial  bool
+	accept       nameList // --accept-not-judged
+	openReports  string
+	policyReport string
+	namespace    string // --namespace of the scan
 }
 
 const exportUsage = `  --defectdojo <file>   (name ending in .json) also write DefectDojo Generic Findings Import JSON. Not written
@@ -34,16 +35,30 @@ const exportUsage = `  --defectdojo <file>   (name ending in .json) also write D
   --accept-not-judged <ids>  write the DefectDojo file although these rules did not judge
                      or cover everything; a reimport may close findings of theirs
   --openreports <file>  also write OpenReports objects as YAML (you apply them)
-                     Both replace only a file GPUWarden wrote; another file there is exit 2`
+  --policyreport <file>  also write the same as wgpolicyk8s.io/v1alpha2 PolicyReport objects,
+                     for viewers that do not read OpenReports. Apply one of the two, not both
+                     All three replace only a file GPUWarden wrote; another file there is exit 2`
 
 func (e *exports) register(fs *flag.FlagSet) {
 	fs.StringVar(&e.dojo, "defectdojo", "", "write DefectDojo Generic Findings Import JSON to this file")
 	fs.BoolVar(&e.dojoPartial, "defectdojo-partial", false, "write the DefectDojo file of an incomplete scan too")
 	fs.Var(&e.accept, "accept-not-judged", "rule ids whose not-judged parts do not stop the DefectDojo file; comma list, repeatable")
 	fs.StringVar(&e.openReports, "openreports", "", "write OpenReports YAML to this file")
+	fs.StringVar(&e.policyReport, "policyreport", "", "write wgpolicyk8s.io PolicyReport YAML to this file")
 }
 
-func (e exports) wanted() bool { return e.dojo != "" || e.openReports != "" }
+func (e exports) wanted() bool { return e.dojo != "" || e.reportObjects() != "" }
+
+// reportObjects is the flag that asks for Kubernetes report objects, if any.
+func (e exports) reportObjects() string {
+	switch {
+	case e.openReports != "":
+		return "--openreports"
+	case e.policyReport != "":
+		return "--policyreport"
+	}
+	return ""
+}
 
 // checkAccept refuses a rule id that no catalogue has, so that a typing
 // mistake is not read as an acceptance.
@@ -83,10 +98,13 @@ func (e exports) prepare(rulesPath string, otherOutputs ...string) error {
 	if err := e.checkAccept(rulesPath); err != nil {
 		return err
 	}
-	if err := distinct(e.dojo, append(otherOutputs, e.openReports)...); err != nil {
+	if err := distinct(e.dojo, append(otherOutputs, e.openReports, e.policyReport)...); err != nil {
 		return err
 	}
-	if err := distinct(e.openReports, otherOutputs...); err != nil {
+	if err := distinct(e.openReports, append(otherOutputs, e.policyReport)...); err != nil {
+		return err
+	}
+	if err := distinct(e.policyReport, otherOutputs...); err != nil {
 		return err
 	}
 	if e.dojo != "" {
@@ -101,7 +119,12 @@ func (e exports) prepare(rulesPath string, otherOutputs ...string) error {
 		}
 	}
 	if e.openReports != "" {
-		return replaceable("--openreports", e.openReports, report.IsOpenReportsExport)
+		if err := replaceable("--openreports", e.openReports, report.IsOpenReportsExport); err != nil {
+			return err
+		}
+	}
+	if e.policyReport != "" {
+		return replaceable("--policyreport", e.policyReport, report.IsPolicyReportExport)
 	}
 	return nil
 }
@@ -221,10 +244,16 @@ func (e exports) removeStale() error {
 // write writes the requested files. refused is true when the DefectDojo file
 // was asked for and not written because the scan is incomplete.
 func (e exports) write(rep report.Report) (refused bool, err error) {
-	if e.openReports != "" {
-		data, err := report.OpenReports(rep, report.OpenReportsOptions{Namespace: e.namespace})
+	for _, out := range []struct {
+		path   string
+		render func(report.Report, report.OpenReportsOptions) ([]byte, error)
+	}{{e.openReports, report.OpenReports}, {e.policyReport, report.PolicyReports}} {
+		if out.path == "" {
+			continue
+		}
+		data, err := out.render(rep, report.OpenReportsOptions{Namespace: e.namespace})
 		if err == nil {
-			err = writeExport(e.openReports, data)
+			err = writeExport(out.path, data)
 		}
 		if err != nil {
 			return false, err

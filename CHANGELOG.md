@@ -8,6 +8,12 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- `gpuwarden scan --policyreport <file>` writes the findings as
+  `wgpolicyk8s.io/v1alpha2` `PolicyReport` and `ClusterPolicyReport` objects,
+  for viewers that do not read OpenReports. It says the same as
+  `--openreports`. Tried in Policy Reporter 2.20.1 and 3.11.2
+  ([what was seen](docs/INTEGRATIONS.md#what-was-tried-in-a-viewer)). Apply one
+  of the two formats, not both.
 - `deploy/slurm/gpuwarden-sacct-export.sh` writes one `sacct` export per day,
   with a systemd service and timer. `correlate` reads the period and the flags
   from the file, so it needs no `--sacct-span`, and refuses a file that was

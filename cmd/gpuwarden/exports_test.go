@@ -90,8 +90,10 @@ func TestScanExports(t *testing.T) {
 		t.Fatal("removed a file it did not write")
 	}
 
-	if code := scan([]string{"--slurm-dir", "../../test/fixtures/slurm/bad", "--openreports", or}); code != 2 {
-		t.Fatalf("openreports with slurm: exit %d", code)
+	for _, flag := range []string{"--openreports", "--policyreport"} {
+		if code := scan([]string{"--slurm-dir", "../../test/fixtures/slurm/bad", flag, or}); code != 2 {
+			t.Fatalf("%s with slurm: exit %d", flag, code)
+		}
 	}
 	slurm := filepath.Join(out, "slurm.json")
 	scan([]string{"--slurm-dir", "../../test/fixtures/slurm/bad", "--defectdojo", slurm})
@@ -112,8 +114,10 @@ func TestFabricScansExportToDefectDojoOnly(t *testing.T) {
 		if b, err := os.ReadFile(out); err != nil || !strings.Contains(string(b), `"vuln_id_from_tool"`) {
 			t.Errorf("%s: no DefectDojo file: %v", flag, err)
 		}
-		if code := scan([]string{flag, dir, "--openreports", out + ".yaml"}); code != 2 {
-			t.Errorf("%s with --openreports: exit %d", flag, code)
+		for _, export := range []string{"--openreports", "--policyreport"} {
+			if code := scan([]string{flag, dir, export, out + ".yaml"}); code != 2 {
+				t.Errorf("%s with %s: exit %d", flag, export, code)
+			}
 		}
 	}
 }
