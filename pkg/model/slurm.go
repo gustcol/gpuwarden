@@ -40,6 +40,34 @@ func (r Resource) Setting(key string) string {
 	return v
 }
 
+// SlurmCluster is a Slurm cluster that an operator runs in Kubernetes, as far
+// as its custom resources and ConfigMaps describe it.
+type SlurmCluster struct {
+	// Object is the custom resource. Findings are reported on it.
+	Object Resource
+	// Config holds what the ConfigMaps say, as the Slurm rules read it.
+	Config []Resource
+	// Unjudged says why no setting of the cluster can be judged, NoConf why
+	// those of slurm.conf cannot, NoCgroup why those of cgroup.conf cannot,
+	// and NoGres why gres.conf cannot be read. Empty when they can.
+	Unjudged string
+	NoConf   string
+	NoCgroup string
+	NoGres   string
+	// Contradiction is set when the input has two different objects under one
+	// name that the cluster is read from, so the scan is incomplete.
+	Contradiction string
+	// Doubts say what may differ from Config on part of the cluster. They add
+	// to what is said and take no finding away.
+	Doubts []string
+	// GPU is set when the configuration or a NodeSet names a GPU. Without it
+	// there may still be one: privileged workers see the devices of the node.
+	GPU bool
+	// ClaimsDevices is set when a NodeSet claims devices (DRA), which may be
+	// GPUs.
+	ClaimsDevices bool
+}
+
 var bracketGroup = regexp.MustCompile(`\[([^\[\]]*)\]`)
 
 // ExpandHostlist expands a Slurm host list such as "gpu[01-04,07],cpu1" into

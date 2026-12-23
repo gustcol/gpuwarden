@@ -65,6 +65,17 @@ type Options struct {
 	// are still scanned like any other namespace. The list comes from the
 	// scanner's own input, which tenants cannot write.
 	PlatformNamespaces []string
+	// SlurmNamespaces are namespaces the operator declared (--slurm-namespaces)
+	// to hold a Slurm cluster and no Kubernetes tenant. A webhook served from
+	// one is not a tenant's (GPW-034), policy webhooks need not cover it
+	// (GPW-039), Slurm shares it out instead of a ResourceQuota (GPW-011, 045),
+	// and a privileged container in it is reported by GPW-004 without GPW-012
+	// and 013. Every other rule judges it like a tenant namespace. A namespace
+	// that holds no Slurm cluster of SlurmClusters is not exempted at all.
+	SlurmNamespaces []string
+	// SlurmClusters are the Slurm clusters found in the input, see
+	// collect.SlurmClusters and WithSlurmClusters.
+	SlurmClusters []model.SlurmCluster
 	// TenantNamespaces, when not empty, limits who counts as a tenant to the
 	// namespaces that match one of these names or path.Match globs.
 	TenantNamespaces []string
@@ -322,6 +333,9 @@ type scope struct {
 	system func(ns string) bool
 	// declared holds Options.PlatformNamespaces.
 	declared map[string]bool
+	// slurm holds Options.SlurmNamespaces, clusters Options.SlurmClusters.
+	slurm    map[string]bool
+	clusters []model.SlurmCluster
 	// tenantPatterns holds Options.TenantNamespaces. Empty means every
 	// non-system namespace is a tenant.
 	tenantPatterns []string
@@ -399,6 +413,10 @@ func newScope(resources []model.Resource, o Options) *scope {
 		ordinaryHandlers: o.OrdinaryHandlers, includeSystem: o.IncludeSystem, namespaces: o.Namespaces, declared: map[string]bool{}}
 	for _, ns := range o.PlatformNamespaces {
 		sc.declared[ns] = true
+	}
+	sc.clusters, sc.slurm = o.SlurmClusters, map[string]bool{}
+	for _, ns := range o.SlurmNamespaces {
+		sc.slurm[ns] = o.holdsSlurm(ns)
 	}
 	return sc
 }

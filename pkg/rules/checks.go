@@ -336,7 +336,7 @@ func checkNamespaceHas(kind, msg string) checkFunc {
 			return nil
 		}
 		name := res.Name()
-		if len(sc.ofKindIn(all, kind, name)) > 0 {
+		if kind == "ResourceQuota" && sc.slurm[name] || len(sc.ofKindIn(all, kind, name)) > 0 {
 			return nil
 		}
 		return []string{sc.absent(msg, kind)}
