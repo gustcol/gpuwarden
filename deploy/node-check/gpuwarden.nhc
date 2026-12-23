@@ -23,7 +23,7 @@ function check_gpuwarden_node() {
 
     # A check stuck in the kernel is not joined by another one.
     { read -r old since <"$stuck"; } 2>/dev/null
-    if [[ $old && $(gpuwarden_started "$old") == "$since" ]]; then
+    if [[ $old && $since && $(gpuwarden_started "$old") == "$since" ]]; then
         log "check_gpuwarden_node:  not run: an earlier node check (pid $old) is still stuck"
         return 0
     fi

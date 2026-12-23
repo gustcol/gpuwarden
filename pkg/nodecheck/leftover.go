@@ -14,6 +14,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/gustcol/gpuwarden/pkg/collect"
 )
 
 const (
@@ -185,6 +187,22 @@ func originOf(proc, base, name string) origin {
 	return genuine
 }
 
+// containerCgroup matches the groups that container runtimes and the kubelet
+// make.
+var containerCgroup = regexp.MustCompile(`/([^/]*kubepods[^/]*|docker|docker-[0-9a-f]+\.scope|(cri-containerd|crio|nerdctl)-[^/]+|libpod[^/]*|lxc[^/]*)(/|$)`)
+
+// contained says whether a /proc/<pid>/cgroup file places a process in a
+// container.
+func contained(content string) bool {
+	for _, line := range strings.Split(content, "\n") {
+		_, rest, _ := strings.Cut(line, ":")
+		if _, cg, _ := strings.Cut(rest, ":"); containerCgroup.MatchString(cg) {
+			return true
+		}
+	}
+	return false
+}
+
 // stepdJob returns the job whose slurmstepd a process in this cgroup is, or "".
 func stepdJob(content string) string {
 	for _, line := range strings.Split(content, "\n") {
@@ -306,6 +324,12 @@ func (h *host) readNode(list func() ([]process, error)) (slurmNode, error) {
 		}
 		if in := stepdJob(p.cgroup); in != "" && p.name == "slurmstepd" {
 			alive[in] = true
+			continue
+		}
+		if contained(p.cgroup) {
+			// Not this node's, unless Slurm itself runs in containers, and
+			// then its jobs must not look ended.
+			node.loose = node.loose || (p.name == "slurmstepd" && !p.placeholder)
 			continue
 		}
 		if p.origin == foreign {
@@ -443,7 +467,12 @@ func (h *host) strays(node slurmNode) []process {
 
 // fresh reads the processes and jobs again, to tell a leftover from a job that
 // started while the node was being read.
-func (h *host) fresh() (slurmNode, error) { return h.readNode(h.readProcs) }
+func (h *host) fresh() (slurmNode, error) {
+	if h.opt.rereading != nil {
+		h.opt.rereading()
+	}
+	return h.readNode(h.readProcs)
+}
 
 // populated says whether a cgroup of a job has processes, in it or below. With
 // cgroup v2 the kernel says so; with v1 every group is looked at.
@@ -516,7 +545,11 @@ func (h *host) leftoverProcesses() Result {
 	if err == nil && len(jobs) > 0 {
 		var now slurmNode
 		if now, err = h.fresh(); err == nil {
-			jobs, err = h.deadJobs(now)
+			var again []string
+			again, err = h.deadJobs(now)
+			// Only a job seen both times: with jobs starting all the time, each
+			// look can catch another one before its slurmstepd is in place.
+			jobs = slices.DeleteFunc(jobs, func(job string) bool { return !slices.Contains(again, job) })
 			node = now
 		}
 	}
@@ -575,7 +608,7 @@ func (h *host) leftoverShm() Result {
 			continue
 		}
 		if h.tenant(node, st.uid) {
-			found = append(found, object{st.uid, fmt.Sprintf("uid %d /dev/shm/%s", st.uid, strconv.QuoteToASCII(name))})
+			found = append(found, object{st.uid, fmt.Sprintf("uid %d /dev/shm/%s", st.uid, collect.Quoted(name))})
 		}
 	}
 	segments, _, err := h.read("proc/sysvipc/shm")

@@ -210,6 +210,15 @@ func TestNodeCheckHooksSayWhenTheyCannotRun(t *testing.T) {
 		if _, err := os.Stat(ran); err != nil {
 			t.Errorf("%s did not run after the stuck one was gone", name)
 		}
+		// A marker without a start time says nothing.
+		if err := os.WriteFile(marker, []byte("999999999\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(ran)
+		run(command, runDir)
+		if _, err := os.Stat(ran); err != nil {
+			t.Errorf("%s took a marker without a start time for a stuck check", name)
+		}
 	}
 
 	// A check that survives SIGKILL is remembered. A kill that does nothing

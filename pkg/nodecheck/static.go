@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/collect"
 )
 
 type host struct {
@@ -72,7 +74,7 @@ func (h *host) openToAll(paths []string, state State, risk string) Result {
 		case err != nil:
 			failed = failed || !missing(err)
 		case info.Mode().Perm()&0o006 != 0 && !info.IsDir():
-			open = append(open, fmt.Sprintf("/%s (mode %04o)", p, info.Mode().Perm()))
+			open = append(open, fmt.Sprintf("/%s (mode %04o)", collect.Quoted(p), info.Mode().Perm()))
 		}
 	}
 	if len(open) == 0 {

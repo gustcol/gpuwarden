@@ -1168,7 +1168,8 @@ whatever user it runs as.
 
 Other `slurmd` and `slurmstepd` processes are only believed when their program
 has that name and they are in the pid namespace of process 1, so one in a pod
-with its own is ignored. Zombies are ignored too. The mount namespace is not
+with its own is ignored, and so is one whose cgroup is a container's
+(`kubepods`, Docker, containerd, CRI-O, Podman, LXC). Zombies are ignored too. The mount namespace is not
 compared, because a `slurmstepd` can be in that of its job. While a
 `slurmstepd` of the node is outside its place, as happens for a moment when a
 job starts or ends, processes that could belong to a job are UNKNOWN. The
@@ -1180,7 +1181,8 @@ A process that keeps forking may never show up in the list of processes. Inside
 a job's cgroup it is still noticed, because `leftover-processes` also reports an
 ended job whose cgroup has processes (`cgroup.events` with cgroup v2,
 `cgroup.procs` with v1). The job whose Epilog runs is left out of this while its
-`slurmstepd` is there.
+`slurmstepd` is there. An ended job is only reported when it is seen in two
+looks at the node.
 
 `leftover-gpu` looks at the open files of each such process and of all its
 threads, and at its memory mappings, because a mapped device stays in use after
@@ -1189,7 +1191,10 @@ it. When the main thread has ended, another thread's mappings are read. It reads
 at most 4096 files per table, 65536 files and 512 threads per process, and
 131072 lines of mappings. Past that, when the time runs out first, when a thread
 ends while it is read, or when no mappings can be read, it reports UNKNOWN.
-What it found is still reported.
+A file that is closed or moved while it is looked at makes it look once more,
+then UNKNOWN. What it found is still reported. A process that moves an open
+device to another number after the list of numbers was read, and closes the old
+one before anything looked at it, can still be missed. A mapping stays put.
 
 The three `leftover` checks and `gpu-fencing` only apply where `slurmd`,
 `slurmstepd`, a Slurm job cgroup or the `slurmstepd.scope` cgroup is found. Users below ID 1000 (`--min-uid`),
@@ -1260,8 +1265,10 @@ Other options: `--root` for a container that has the node's `/` somewhere else,
 - Finding jobs needs `slurmstepd` in the job cgroups: cgroup v2 with
   `proctrack/cgroup` or `task/cgroup`, or cgroup v1 with `proctrack/cgroup`.
   Otherwise leftovers are reported as UNKNOWN. A `slurmd` set to run job steps
-  as another user than root is not handled. Slurm inside containers has other cgroup
-  paths and is not handled.
+  as another user than root is not handled. Slurm that runs inside containers
+  is not supported: `gpu-fencing` and the `leftover` checks show as not
+  applicable when the node has no other sign of Slurm. Where job cgroups are on
+  the node, leftovers are UNKNOWN while a `slurmstepd` in a container runs.
 - Outside the cgroups of jobs, a process that keeps forking can go unseen.
 - A user with any job on the node may have processes and files from an older
   one, and they are not reported.

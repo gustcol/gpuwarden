@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -71,7 +72,37 @@ func isNvidiaDevice(st fileStat) bool { return st.isCharDevice() && st.major == 
 func nvidiaPath(target string) bool { return strings.HasPrefix(target, "/dev/nvidia") }
 
 // errChanged is a part of a process that was gone while the process was not.
-var errChanged = errors.New("a thread ended while its process was read")
+var errChanged = errors.New("a part of the process went away while it was read")
+
+// vanished says whether a link went away between the listing and the look, as
+// when its file is closed or moved to another number.
+func vanished(link string, err error) bool {
+	if !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	_, err = os.Lstat(link)
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// lookAt opens the tables of a process and asks about each file. When a link
+// vanishes while the process lives, it looks once more, because the file may
+// now have another number. A second loss gives errChanged.
+func (s *gpuScan) lookAt(base string, ask func(link string, i int, thread bool) (bool, error)) (holds, more bool, err error) {
+	for again := false; ; again = true {
+		lost := false
+		holds, more, err = s.openTables(base, func(link string, i int, thread bool) bool {
+			found, err := ask(link, i, thread)
+			lost = lost || vanished(link, err)
+			return found
+		})
+		switch {
+		case holds || !lost || (err != nil && !errors.Is(err, errChanged)) || !running(base):
+			return holds, more, err
+		case again:
+			return false, more, errChanged
+		}
+	}
+}
 
 // running says whether a process still has a thread that runs.
 func running(base string) bool {
@@ -277,12 +308,12 @@ func (s *gpuScan) run(proc string, strays []process, stat func(string) (fileStat
 		if s.stop.Load() {
 			return
 		}
-		holds, more, err := s.openTables(base(p), func(link string, i int, thread bool) bool {
+		holds, more, err := s.lookAt(base(p), func(link string, i int, thread bool) (bool, error) {
 			if !thread && i < quickFDs {
-				return false // read in the first pass
+				return false, nil // read in the first pass
 			}
 			target, err := os.Readlink(link)
-			return err == nil && nvidiaPath(target)
+			return err == nil && nvidiaPath(target), err
 		})
 		moreMaps := false
 		if !holds && (err == nil || errors.Is(err, errChanged)) {
@@ -304,9 +335,9 @@ func (s *gpuScan) run(proc string, strays []process, stat func(string) (fileStat
 	for _, p := range last {
 		// Threads can have tables of their own with the same text in a link,
 		// so every file is asked.
-		holds, _, err := s.openTables(base(p), func(link string, _ int, _ bool) bool {
+		holds, _, err := s.lookAt(base(p), func(link string, _ int, _ bool) (bool, error) {
 			st, err := stat(link)
-			return err == nil && isNvidiaDevice(st)
+			return err == nil && isNvidiaDevice(st), err
 		})
 		if s.stop.Load() && !holds {
 			return
@@ -356,7 +387,7 @@ func (h *host) leftoverGPU() Result {
 	case s.overCap > 0:
 		return unknown(fmt.Sprintf("%d processes of users with no job have more open files, threads or mappings than are read", s.overCap))
 	case s.changed > 0:
-		return unknown(fmt.Sprintf("%d processes of users with no job ended threads while their files were read", s.changed))
+		return unknown(fmt.Sprintf("%d processes of users with no job closed files or ended threads while they were read", s.changed))
 	case s.unreadable > 0:
 		return unknown(fmt.Sprintf("the open files of %d processes could not be read (run as root)", s.unreadable))
 	}

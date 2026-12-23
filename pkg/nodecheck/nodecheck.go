@@ -65,6 +65,8 @@ type Options struct {
 	// one. Tests replace them, to stall or to give files to other users.
 	statFD    func(path string) (fileStat, error)
 	statEntry func(path string) (fileStat, error)
+	// rereading lets a test change the node before it is read a second time.
+	rereading func()
 }
 
 type check struct {

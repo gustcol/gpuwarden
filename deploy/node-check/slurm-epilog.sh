@@ -22,7 +22,7 @@ started() { # the start time of a process that still runs, or nothing
 }
 old='' since=''
 { read -r old since <"$stuck"; } 2>/dev/null
-if [[ $old && $(started "$old") == "$since" ]]; then
+if [[ $old && $since && $(started "$old") == "$since" ]]; then
   line="not run: an earlier node check (pid $old) is still stuck"
 elif ! out=$(mktemp "$run/gpuwarden.XXXXXX"); then
   line="not run: could not create a file in $run"

@@ -1024,3 +1024,115 @@ func TestJobThatStartsDuringTheScan(t *testing.T) {
 		t.Errorf("processes: %s %s", r.State, r.Message)
 	}
 }
+
+// With jobs starting all the time, each look can catch a different one between
+// its cgroup and its slurmstepd.
+func TestEndedJobCgroupMustBeSeenTwice(t *testing.T) {
+	const scope = "sys/fs/cgroup/system.slice/slurmstepd.scope/"
+	n := fenced(t)
+	n.file(scope+"job_7/cgroup.events", "populated 1\n", 0o444)
+	opt := n.options()
+	opt.rereading = func() {
+		if err := os.RemoveAll(n.path(scope + "job_7")); err != nil {
+			t.Error(err)
+		}
+		n.file(scope+"job_8/cgroup.events", "populated 1\n", 0o444)
+	}
+	h := newHost(opt)
+	if r := h.leftoverProcesses(); r.State != OK {
+		t.Errorf("%s %s", r.State, r.Message)
+	}
+}
+
+func TestSlurmInsideAContainerDoesNotMarkTheNode(t *testing.T) {
+	for _, cgroup := range []string{
+		"0::/kubepods.slice/kubepods-besteffort.slice/kubepods-besteffort-pod1.slice/cri-containerd-ab.scope",
+		"0::/system.slice/docker-0123abcd.scope",
+		"0::/machine.slice/libpod-0123abcd.scope/container",
+		"0::/system.slice/crio-0123abcd.scope",
+		"11:memory:/kubepods/besteffort/pod1/0123\n7:freezer:/kubepods/besteffort/pod1/0123",
+		"7:freezer:/docker/0123abcd",
+		"0::/lxc.payload.c1/system.slice/slurmd.service",
+	} {
+		for _, comm := range []string{"slurmd", "slurmstepd"} {
+			n := newNode(t)
+			n.proc(50, 0, comm, cgroup)
+			n.proc(200, 2000, "train", "0::/user.slice", "/dev/nvidia0")
+			if r := result(t, Run(n.options()), "leftover-gpu"); r.State != NotApplicable {
+				t.Errorf("%s in %s: %s %s", comm, cgroup, r.State, r.Message)
+			}
+		}
+	}
+
+	// The services of the node are not containers.
+	n := newNode(t)
+	n.proc(50, 0, "slurmd", "0::/system.slice/slurmd.service")
+	n.proc(200, 2000, "train", "0::/user.slice", "/dev/nvidia0")
+	want(t, Run(n.options()), "leftover-gpu", Critical)
+
+	// On a node with a job, a slurmstepd in a container may be its own, so
+	// nothing is certain.
+	n = fenced(t)
+	n.proc(100, 0, "slurmstepd", "7:freezer:/docker/0123abcd")
+	n.mkdir("sys/fs/cgroup/freezer/slurm/uid_2000/job_9")
+	n.proc(101, 2000, "train", "7:freezer:/slurm/uid_2000/job_9/step_0", "/dev/nvidia0")
+	want(t, Run(n.options()), "leftover-gpu", Unknown)
+}
+
+func TestFileThatVanishesWhileItIsRead(t *testing.T) {
+	for name, tc := range map[string]struct {
+		times int
+		state State
+	}{"once": {1, OK}, "every time": {100, Unknown}} {
+		n := fenced(t)
+		n.proc(100, 2000, "train", "0::/user.slice", "/tmp/f")
+		opt := n.options()
+		gone := 0
+		opt.statFD = func(path string) (fileStat, error) {
+			if gone < tc.times {
+				gone++
+				return n.reopen(path, gone)
+			}
+			return statPortable(path, true)
+		}
+		if r := result(t, Run(opt), "leftover-gpu"); r.State != tc.state {
+			t.Errorf("%s: %s %s", name, r.State, r.Message)
+		}
+	}
+
+	// The second look finds what the first one lost.
+	n := fenced(t)
+	n.proc(100, 2000, "train", "0::/user.slice", "/tmp/f")
+	opt := n.options()
+	calls := 0
+	opt.statFD = func(path string) (fileStat, error) {
+		if calls++; calls == 1 {
+			return n.reopen(path, calls)
+		}
+		return fileStat{mode: syscall.S_IFCHR, major: nvidiaMajor}, nil
+	}
+	want(t, Run(opt), "leftover-gpu", Critical)
+}
+
+func TestNamesFromTheNodeAreEscaped(t *testing.T) {
+	n := fenced(t)
+	n.shm("plain", 2000)
+	n.shm("##vso[task.complete]x", 2000)
+	opt := n.options()
+	opt.Details = true
+	details := strings.Join(result(t, Run(opt), "leftover-shm").Details, "\n")
+	if !strings.Contains(details, "/dev/shm/plain") || strings.Contains(details, "##") {
+		t.Errorf("details: %q", details)
+	}
+}
+
+// reopen closes the file of a link and opens it again under another number.
+func (n *node) reopen(link string, number int) (fileStat, error) {
+	if err := os.Remove(link); err != nil {
+		n.t.Error(err)
+	}
+	if err := os.Symlink("/tmp/f", filepath.Join(filepath.Dir(link), strconv.Itoa(100+number))); err != nil {
+		n.t.Error(err)
+	}
+	return fileStat{}, syscall.ENOENT
+}
