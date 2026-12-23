@@ -8,6 +8,7 @@
 package nodecheck
 
 import (
+	"os"
 	"slices"
 	"sync"
 	"time"
@@ -65,6 +66,9 @@ type Options struct {
 	// one. Tests replace them, to stall or to give files to other users.
 	statFD    func(path string) (fileStat, error)
 	statEntry func(path string) (fileStat, error)
+	// readLink reads where an open file points, in the second look at a
+	// process.
+	readLink func(path string) (string, error)
 	// rereading lets a test change the node before it is read a second time.
 	rereading func()
 }
@@ -117,6 +121,9 @@ func newHost(opt Options) *host {
 	}
 	if opt.statFD == nil {
 		opt.statFD = func(path string) (fileStat, error) { return statNoSync(path, true) }
+	}
+	if opt.readLink == nil {
+		opt.readLink = os.Readlink
 	}
 	if opt.statEntry == nil {
 		opt.statEntry = func(path string) (fileStat, error) { return statNoSync(path, false) }

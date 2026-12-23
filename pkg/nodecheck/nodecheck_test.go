@@ -1070,9 +1070,12 @@ func TestSlurmInsideAContainerDoesNotMarkTheNode(t *testing.T) {
 	n.proc(200, 2000, "train", "0::/user.slice", "/dev/nvidia0")
 	want(t, Run(n.options()), "leftover-gpu", Critical)
 
-	// On a node with a job, a slurmstepd in a container may be its own, so
-	// nothing is certain.
+	// With no slurmd of the node's own and a job on it, a slurmstepd in a
+	// container may be its own, so nothing is certain.
 	n = fenced(t)
+	if err := os.RemoveAll(n.path("proc/10")); err != nil {
+		t.Fatal(err)
+	}
 	n.proc(100, 0, "slurmstepd", "7:freezer:/docker/0123abcd")
 	n.mkdir("sys/fs/cgroup/freezer/slurm/uid_2000/job_9")
 	n.proc(101, 2000, "train", "7:freezer:/slurm/uid_2000/job_9/step_0", "/dev/nvidia0")
@@ -1135,4 +1138,79 @@ func (n *node) reopen(link string, number int) (fileStat, error) {
 		n.t.Error(err)
 	}
 	return fileStat{}, syscall.ENOENT
+}
+
+// A pod can name any program slurmstepd. That must not turn a finding into
+// UNKNOWN.
+func TestSlurmstepdInAPodCannotCastDoubt(t *testing.T) {
+	const pod = "0::/kubepods.slice/kubepods-besteffort.slice/cri-containerd-ab.scope"
+	for name, program := range map[string]string{"another program": "/usr/bin/sleep", "slurmstepd": "/usr/sbin/slurmstepd"} {
+		n := fenced(t)
+		n.proc(50, 0, "slurmstepd", pod)
+		n.relink("proc/50/exe", program)
+		n.proc(200, 2000, "train", "0::/user.slice", "/dev/nvidia0")
+		if r := result(t, Run(n.options()), "leftover-gpu"); r.State != Critical {
+			t.Errorf("%s next to the node's slurmd: %s %s", name, r.State, r.Message)
+		}
+	}
+
+	// Without the node's slurmd, only Slurm's own program counts, and only
+	// where there are job cgroups.
+	for name, tc := range map[string]struct {
+		program string
+		state   State
+	}{"another program": {"/usr/bin/sleep", Critical}, "slurmstepd": {"/usr/sbin/slurmstepd", Unknown}} {
+		n := newNode(t)
+		n.proc(50, 0, "slurmstepd", pod)
+		n.relink("proc/50/exe", tc.program)
+		n.mkdir("sys/fs/cgroup/freezer/slurm/uid_2000/job_9")
+		n.proc(200, 3000, "train", "0::/user.slice", "/dev/nvidia0")
+		if r := result(t, Run(n.options()), "leftover-gpu"); r.State != tc.state {
+			t.Errorf("%s: %s %s", name, r.State, r.Message)
+		}
+	}
+}
+
+// Opening and closing files must not hide one that stays open.
+func TestChurnDoesNotHideAnOpenDevice(t *testing.T) {
+	for name, device := range map[string]bool{"holder": true, "no device": false} {
+		state := map[bool]State{true: Critical, false: Unknown}[device]
+		asDevice := func(opt *Options) {
+			opt.statFD = func(path string) (fileStat, error) {
+				if device && !strings.Contains(path, "/task/") {
+					return fileStat{mode: syscall.S_IFCHR, major: nvidiaMajor}, nil
+				}
+				return fileStat{}, nil
+			}
+		}
+
+		// A file of a thread is closed and opened again at every look.
+		n := fenced(t)
+		n.proc(100, 2000, "train", "0::/user.slice", "/tmp/other-name")
+		n.link("proc/100/task/101/fd/0", "/tmp/f")
+		opt := n.options()
+		asDevice(&opt)
+		looks := 0
+		opt.readLink = func(path string) (string, error) {
+			if !strings.Contains(path, "/task/") {
+				return os.Readlink(path)
+			}
+			looks++
+			_, err := n.reopen(path, looks)
+			return "", err
+		}
+		if r := result(t, Run(opt), "leftover-gpu"); r.State != state {
+			t.Errorf("%s, a link that goes: %s %s", name, r.State, r.Message)
+		}
+
+		// A thread ends while it is read.
+		n = fenced(t)
+		n.proc(100, 2000, "train", "0::/user.slice", "/tmp/other-name")
+		n.mkdir("proc/100/task/101")
+		opt = n.options()
+		asDevice(&opt)
+		if r := result(t, Run(opt), "leftover-gpu"); r.State != state {
+			t.Errorf("%s, a thread that goes: %s %s", name, r.State, r.Message)
+		}
+	}
 }

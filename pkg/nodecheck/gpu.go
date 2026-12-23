@@ -29,7 +29,8 @@ const nvidiaMajor = 195
 // even when a tenant has made the scan slow.
 type gpuScan struct {
 	stop    atomic.Bool
-	devices map[fileID]bool // the node's /dev/nvidia*
+	devices map[fileID]bool              // the node's /dev/nvidia*
+	read    func(string) (string, error) // reads a link in the second pass
 
 	mu         sync.Mutex
 	found      []process
@@ -284,7 +285,12 @@ func (s *gpuScan) run(proc string, strays []process, stat func(string) (fileStat
 		})
 	}
 	base := func(p process) string { return filepath.Join(proc, strconv.Itoa(p.pid)) }
-	var rest, last []process
+	var rest []process
+	type pending struct {
+		process
+		lost error // errChanged when a part went away in the second pass
+	}
+	var last []pending
 	for _, p := range strays {
 		if s.stop.Load() {
 			return
@@ -312,15 +318,18 @@ func (s *gpuScan) run(proc string, strays []process, stat func(string) (fileStat
 			if !thread && i < quickFDs {
 				return false, nil // read in the first pass
 			}
-			target, err := os.Readlink(link)
+			target, err := s.read(link)
 			return err == nil && nvidiaPath(target), err
 		})
+		// A part that went away must not end the look at the rest, or a
+		// process that keeps closing files could hide one that stays open.
+		var lost error
+		if errors.Is(err, errChanged) {
+			lost, err = err, nil
+		}
 		moreMaps := false
-		if !holds && (err == nil || errors.Is(err, errChanged)) {
-			changed := err
-			if holds, moreMaps, err = s.mapped(base(p)); err == nil && !holds {
-				err = changed
-			}
+		if !holds && err == nil {
+			holds, moreMaps, err = s.mapped(base(p))
 		}
 		switch {
 		case holds || err != nil:
@@ -329,20 +338,23 @@ func (s *gpuScan) run(proc string, strays []process, stat func(string) (fileStat
 			if more || moreMaps {
 				s.update(func() { s.overCap++ })
 			}
-			last = append(last, p)
+			last = append(last, pending{p, lost})
 		}
 	}
 	for _, p := range last {
 		// Threads can have tables of their own with the same text in a link,
 		// so every file is asked.
-		holds, _, err := s.lookAt(base(p), func(link string, _ int, _ bool) (bool, error) {
+		holds, _, err := s.lookAt(base(p.process), func(link string, _ int, _ bool) (bool, error) {
 			st, err := stat(link)
 			return err == nil && isNvidiaDevice(st), err
 		})
 		if s.stop.Load() && !holds {
 			return
 		}
-		finish(p, holds, err)
+		if err == nil {
+			err = p.lost
+		}
+		finish(p.process, holds, err)
 	}
 }
 
@@ -359,7 +371,7 @@ func (h *host) leftoverGPU() Result {
 	if err != nil {
 		return unknown("/proc could not be read")
 	}
-	s := &gpuScan{unchecked: len(strays), devices: h.nvidiaNodes()}
+	s := &gpuScan{unchecked: len(strays), devices: h.nvidiaNodes(), read: h.opt.readLink}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)

@@ -46,6 +46,7 @@ type origin int
 const (
 	foreign    origin = iota // another program, or a container's
 	genuine                  // the program, in the pid namespace of process 1
+	apart                    // the program, in another pid namespace
 	unverified               // its program or namespace cannot be read
 )
 
@@ -182,7 +183,7 @@ func originOf(proc, base, name string) origin {
 	case err != nil || err1 != nil:
 		return unverified
 	case own != first:
-		return foreign
+		return apart
 	}
 	return genuine
 }
@@ -311,6 +312,7 @@ func (h *host) readNode(list func() ([]process, error)) (slurmNode, error) {
 	// ending a job, or this Slurm does not put it there. Then no job can be
 	// ruled out. The same holds when a process cannot be checked.
 	alive := map[string]bool{}
+	hostSlurmd, containedStepd := false, false
 	for _, p := range procs {
 		job, uid, hasUID := jobCgroup(p.cgroup)
 		if job != "" {
@@ -327,19 +329,23 @@ func (h *host) readNode(list func() ([]process, error)) (slurmNode, error) {
 			continue
 		}
 		if contained(p.cgroup) {
-			// Not this node's, unless Slurm itself runs in containers, and
-			// then its jobs must not look ended.
-			node.loose = node.loose || (p.name == "slurmstepd" && !p.placeholder)
+			// Not this node's. A pod can name any process slurmstepd, so only
+			// Slurm's own program is remembered, for after the loop.
+			containedStepd = containedStepd || (p.name == "slurmstepd" && p.origin != foreign && !p.placeholder)
 			continue
 		}
-		if p.origin == foreign {
+		if p.origin == foreign || p.origin == apart {
 			continue
 		}
 		node.isSlurm = true
+		hostSlurmd = hostSlurmd || (p.name == "slurmd" && p.origin == genuine)
 		if p.origin == unverified || (p.name == "slurmstepd" && !p.placeholder) {
 			node.loose = true
 		}
 	}
+	// Without a slurmd of the node's own, Slurm may run in containers, and then
+	// the jobs on the node must not look ended.
+	node.loose = node.loose || (containedStepd && !hostSlurmd && len(jobs) > 0)
 	node.isSlurm = node.isSlurm || len(jobs) > 0 || len(alive) > 0
 	if !node.isSlurm {
 		// With cgroup v2 the scope of the slurmstepd processes stays on an idle

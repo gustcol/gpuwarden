@@ -1169,7 +1169,8 @@ whatever user it runs as.
 Other `slurmd` and `slurmstepd` processes are only believed when their program
 has that name and they are in the pid namespace of process 1, so one in a pod
 with its own is ignored, and so is one whose cgroup is a container's
-(`kubepods`, Docker, containerd, CRI-O, Podman, LXC). Zombies are ignored too. The mount namespace is not
+(`kubepods`, Docker, containerd, CRI-O, Podman, LXC). Zombies are ignored too.
+The mount namespace is not
 compared, because a `slurmstepd` can be in that of its job. While a
 `slurmstepd` of the node is outside its place, as happens for a moment when a
 job starts or ends, processes that could belong to a job are UNKNOWN. The
@@ -1191,8 +1192,9 @@ it. When the main thread has ended, another thread's mappings are read. It reads
 at most 4096 files per table, 65536 files and 512 threads per process, and
 131072 lines of mappings. Past that, when the time runs out first, when a thread
 ends while it is read, or when no mappings can be read, it reports UNKNOWN.
-A file that is closed or moved while it is looked at makes it look once more,
-then UNKNOWN. What it found is still reported. A process that moves an open
+A file that is closed or moved while it is looked at makes it look once more.
+The rest of the process is still read, and UNKNOWN is only reported when no
+device is found in it. What it found is still reported. A process that moves an open
 device to another number after the list of numbers was read, and closes the old
 one before anything looked at it, can still be missed. A mapping stays put.
 
@@ -1268,7 +1270,8 @@ Other options: `--root` for a container that has the node's `/` somewhere else,
   as another user than root is not handled. Slurm that runs inside containers
   is not supported: `gpu-fencing` and the `leftover` checks show as not
   applicable when the node has no other sign of Slurm. Where job cgroups are on
-  the node, leftovers are UNKNOWN while a `slurmstepd` in a container runs.
+  the node and no `slurmd` of its own is found, a `slurmstepd` in a container
+  makes leftovers UNKNOWN.
 - Outside the cgroups of jobs, a process that keeps forking can go unseen.
 - A user with any job on the node may have processes and files from an older
   one, and they are not reported.

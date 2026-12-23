@@ -71,7 +71,7 @@ func nodeCheck(args []string) (code int) {
 	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Println("Usage: gpuwarden node-check [options]\n\nChecks tenant isolation on this node. Reads local files only and changes nothing.\n\nA slurmd or slurmstepd in a container is not taken as this node's. Where Slurm\nitself runs in containers, gpu-fencing and the leftover checks show as not\napplicable, or as UNKNOWN where the node has job cgroups.\n\nExit codes: 0 OK, 1 WARNING, 2 CRITICAL, 3 UNKNOWN (npd and nhc: see docs/GUIDE.md).\n\nOptions:")
+			fmt.Println("Usage: gpuwarden node-check [options]\n\nChecks tenant isolation on this node. Reads local files only and changes nothing.\n\nA slurmd or slurmstepd in a container is not taken as this node's. Where Slurm\nitself runs in containers, gpu-fencing and the leftover checks show as not\napplicable, or as UNKNOWN where the node has job cgroups and no slurmd.\n\nExit codes: 0 OK, 1 WARNING, 2 CRITICAL, 3 UNKNOWN (npd and nhc: see docs/GUIDE.md).\n\nOptions:")
 			fs.SetOutput(os.Stdout)
 			fs.PrintDefaults()
 			return 0
