@@ -44,7 +44,7 @@ func (r Rule) AppliesTo(platform string) bool {
 		return true
 	}
 	if len(r.Platforms) == 0 {
-		return platform != PlatformSlurm // unlisted means kubernetes and openshift
+		return platform != PlatformSlurm && platform != PlatformFabric // unlisted means kubernetes and openshift
 	}
 	for _, p := range r.Platforms {
 		if p == platform {
@@ -160,7 +160,7 @@ func Load(data []byte) ([]Rule, error) {
 			return nil, fmt.Errorf("rule %s: unknown check %q", r.ID, r.Check)
 		}
 		for _, p := range r.Platforms {
-			if p != PlatformKubernetes && p != PlatformOpenShift && p != PlatformSlurm {
+			if p != PlatformKubernetes && p != PlatformOpenShift && p != PlatformSlurm && p != PlatformFabric {
 				return nil, fmt.Errorf("rule %s: unknown platform %q", r.ID, p)
 			}
 		}

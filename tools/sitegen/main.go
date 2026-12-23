@@ -90,6 +90,10 @@ func ruleRows() ([][4]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	fabric, err := rules.DefaultFabric()
+	if err != nil {
+		return nil, err
+	}
 	var rows [][4]string
 	add := func(rs []rules.Rule, fallback string) {
 		for _, r := range rs {
@@ -102,6 +106,7 @@ func ruleRows() ([][4]string, error) {
 	}
 	add(base, "both")
 	add(slurm, "slurm")
+	add(fabric, "fabric")
 	return rows, nil
 }
 

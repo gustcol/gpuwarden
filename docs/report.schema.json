@@ -22,7 +22,7 @@
         "location": { "type": "string", "description": "Directory path for dir, CLI name (oc or kubectl) for live. A Slurm scan uses dir with the --slurm-dir path, or live with scontrol." }
       }
     },
-    "platform": { "enum": ["kubernetes", "openshift", "slurm", "unknown"] },
+    "platform": { "enum": ["kubernetes", "openshift", "slurm", "fabric", "unknown"] },
     "platformSource": {
       "enum": ["flag", "api-discovery", "scc-objects", "no-scc-api", "undetermined"],
       "description": "How the platform was decided: --platform flag, the live cluster serves the security.openshift.io API, SecurityContextConstraints found, live scan without that API, or not determined (every rule runs). A Slurm scan is always flag."
@@ -119,7 +119,7 @@
               "severity": { "$ref": "#/$defs/severity" },
               "platforms": {
                 "type": "array",
-                "items": { "enum": ["kubernetes", "openshift", "slurm"] }
+                "items": { "enum": ["kubernetes", "openshift", "slurm", "fabric"] }
               },
               "applied": { "type": "boolean", "description": "False when the rule did not run (see skippedRules)." }
             }
