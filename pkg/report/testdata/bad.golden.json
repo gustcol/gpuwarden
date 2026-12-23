@@ -1814,7 +1814,7 @@
         "apiVersion": "admissionregistration.k8s.io/v1"
       },
       "message": "webhook pods.conditions.example.com sees pod creation only when its matchConditions pass (\"skip-annotated-pods\"); a condition can depend on what the pod's author writes",
-      "remediation": "Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip.",
+      "remediation": "Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip. A webhook that serves one scheduler or one integration, such as slurm-bridge's, needs its condition. There, check that nothing it enforces is meant to hold for other pods, and enforce what is with a policy that every pod passes.",
       "controls": [
         "tenant-isolation/admission"
       ],
@@ -1832,7 +1832,7 @@
         "apiVersion": "admissionregistration.k8s.io/v1"
       },
       "message": "webhook pods.optin.example.com sees pod creation but only for pods selected by label (policy.example.com/enforce); whoever creates the pod sets its labels",
-      "remediation": "Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip.",
+      "remediation": "Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip. A webhook that serves one scheduler or one integration, such as slurm-bridge's, needs its condition. There, check that nothing it enforces is meant to hold for other pods, and enforce what is with a policy that every pod passes.",
       "controls": [
         "tenant-isolation/admission"
       ],

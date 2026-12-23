@@ -9,6 +9,11 @@ platformNamespaces:
   - cert-manager
   - kyverno
 
+# Namespaces that hold a Slurm cluster and no Kubernetes tenant. GPW-011, 034,
+# 039 and 045 do not judge them, nor GPW-012 and 013 their privileged containers.
+slurmNamespaces:
+  - slurm
+
 # When set, only these namespaces count as tenants. Names or globs.
 tenantNamespaces:
   - "team-*"

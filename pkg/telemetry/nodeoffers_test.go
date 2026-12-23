@@ -19,18 +19,19 @@ func TestAgentCountsWhatTheNodeOffers(t *testing.T) {
 		return `{"metadata":{"uid":"` + name + `","name":"` + name + `","namespace":"t"},"spec":{"nodeName":"n1","containers":[{"resources":{"limits":{"` + res + `":"1"}}}]}}`
 	}
 	pods := `{"items":[` + strings.Join([]string{pod("gpu", "nvidia.com/gpu"), pod("fake", "nvidia.com/mig-none"),
-		pod("mig", "nvidia.com/mig-1g.5gb"), pod("vgpu", "nvidia.com/vgpu"), pod("amd", "amd.com/gpu")}, ",") + `]}`
+		pod("mig", "nvidia.com/mig-1g.5gb"), pod("vgpu", "nvidia.com/vgpu"), pod("amd", "amd.com/gpu"),
+		pod("intel", "gpu.intel.com/none"), pod("renamed", "nvidia.com/gpu.a100")}, ",") + `]}`
 	for name, c := range map[string]struct {
 		status int
 		node   string
 		want   map[string]int
 		notice bool
 	}{
-		"node read": {200, `{"status":{"allocatable":{"nvidia.com/gpu":"8","nvidia.com/vgpu":"2"}}}`,
+		"node read": {200, `{"status":{"allocatable":{"nvidia.com/gpu":"8","nvidia.com/vgpu":"2","amd.com/gpu":"1"}}}`,
 			map[string]int{"gpu": 1, "vgpu": 1}, false},
-		"node refused":      {403, "no", map[string]int{"gpu": 1, "mig": 1, "amd": 1}, true},
-		"empty allocatable": {200, `{}`, map[string]int{"gpu": 1, "mig": 1, "amd": 1}, true},
-		"not JSON":          {200, `x`, map[string]int{"gpu": 1, "mig": 1, "amd": 1}, true},
+		"node refused":      {403, "no", map[string]int{"gpu": 1, "mig": 1, "renamed": 1}, true},
+		"empty allocatable": {200, `{}`, map[string]int{"gpu": 1, "mig": 1, "renamed": 1}, true},
+		"not JSON":          {200, `x`, map[string]int{"gpu": 1, "mig": 1, "renamed": 1}, true},
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch r.URL.Path {

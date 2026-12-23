@@ -40,11 +40,16 @@ func validExtendedResource(name string) bool {
 		!strings.Contains(strings.SplitN(name, "/", 2)[0], "kubernetes.io")
 }
 
-// trustsSharingConfig says whether a sharing config found there may excuse
+// trustsSharingConfig says whether a sharing config found in ns may excuse
 // anything. A tenant can run a DaemonSet with the device plugin's name in its
-// own namespace, with whatever config it likes.
-func (sc *scope) trustsSharingConfig(ns string) bool {
-	return sc.declared[ns] || sc.system(ns) || model.IsGPUOperatorNamespace(ns)
+// own namespace, with whatever config it likes, and the GPU operator's usual
+// namespace name is free for the taking on a cluster without the operator. So
+// the name counts only for the config a ClusterPolicy points at, and only when
+// no policy says where the operator runs. operator is what policies say, in a
+// live scan.
+func (sc *scope) trustsSharingConfig(ns string, fromPolicy bool, operator map[string]bool) bool {
+	return sc.declared[ns] || sc.namedPlatform(ns) || operator[ns] ||
+		fromPolicy && len(operator) == 0 && model.IsGPUOperatorNamespace(ns)
 }
 
 // trustedResources returns the resource names the sharing configs of platform
@@ -62,10 +67,16 @@ func (sc *scope) trustedResources(all []model.Resource) map[string]bool {
 			}
 		}
 	}
+	operator := map[string]bool{}
+	for _, p := range sc.ofKind(all, "ClusterPolicy") {
+		if ns := model.Str(p, "status", "namespace"); ns != "" && sc.fromCluster {
+			operator[ns] = true
+		}
+	}
 	seen := map[pluginConfig]bool{}
 	for _, res := range all {
 		at, want, _ := pluginConfigOf(res)
-		if len(want) == 0 || !at.platform && !sc.trustsSharingConfig(at.namespace) || seen[at] {
+		if len(want) == 0 || !at.platform && !sc.trustsSharingConfig(at.namespace, false, operator) || seen[at] {
 			continue
 		}
 		if sc.stopped() {
@@ -73,7 +84,7 @@ func (sc *scope) trustedResources(all []model.Resource) map[string]bool {
 		}
 		seen[at] = true
 		for _, cm := range sc.ofKind(all, "ConfigMap") {
-			if !want[cm.Name()] || at.platform && !sc.trustsSharingConfig(cm.Namespace()) || !at.platform && cm.Namespace() != at.namespace {
+			if !want[cm.Name()] || at.platform && !sc.trustsSharingConfig(cm.Namespace(), true, operator) || !at.platform && cm.Namespace() != at.namespace {
 				continue
 			}
 			only, _ := configKeysInForce(cm, at.defaultKey, sc.nodeConfigKeys(all))

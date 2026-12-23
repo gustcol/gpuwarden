@@ -40,6 +40,7 @@ echo "== lint and render"
 render default "${images[@]}"
 render everything "${images[@]}" "${everything[@]}"
 render agent-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true
+render agent-nodes "${images[@]}" --set agent.enabled=true --set agent.nodeAccess=true
 render openshift "${images[@]}" "${everything[@]}" --set platform=openshift
 # lint takes no --api-versions.
 template "$chart" "$work/render/openshift-auto" "${images[@]}" --api-versions security.openshift.io/v1
@@ -67,6 +68,8 @@ for s in openshift openshift-auto openshift-hostpid; do
   lacks "$s" 'SecurityContextConstraints$'
 done
 lacks agent-only '^kind: CronJob'
+want agent-nodes 'resources: \["nodes"\]'
+lacks everything 'resources: \["nodes"\]'
 # `helm upgrade --reuse-values` from a chart without the dashboard keeps the old
 # values, so the new keys are not there.
 template "$chart" "$work/old-values" "${images[@]}" --set grafanaDashboard=null

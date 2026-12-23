@@ -975,7 +975,8 @@ GPUs past the scheduler. Both are high.
   container that holds a GPU through DRA is left out. The value can be written
   in the spec, or come from a ConfigMap (`configMapKeyRef`, or `envFrom` with
   its `prefix`, applied in the order Kubernetes uses) or from an annotation,
-  label, name or namespace of the pod.
+  label, name or namespace of the pod. An optional reference to something that
+  is missing is skipped, as the kubelet does, so the earlier value stands.
 - A hostPath volume mounted below `/var/run/nvidia-container-devices`, with or
   without a GPU request. The toolkit reads a `/dev/null` mounted there as the
   name of a device (also the `cdi/` and `imex/` forms) when
@@ -1001,10 +1002,13 @@ handed out. The quantity must be above zero, and the name has to be one of:
 
 - `nvidia.com/gpu` or a MIG profile such as `nvidia.com/mig-1g.5gb`, either
   with `.shared`.
-- A name published by a sharing config of a platform namespace (`kube-*`, the
-  GPU operator namespaces, `openshift-*` on OpenShift, and those you name with
-  `--platform-namespaces`). A config in any other namespace does not count here,
-  so name the namespace of a device plugin you installed yourself.
+- A name published by a sharing config of a platform namespace: `kube-*`,
+  `openshift-*` on OpenShift, the namespace a ClusterPolicy reports in its
+  status, and those you name with `--platform-namespaces`. A ConfigMap a
+  ClusterPolicy points at also counts in `gpu-operator` or
+  `nvidia-gpu-operator` when no policy reports a namespace, as in a file. The
+  name of a namespace alone is not enough, so name the namespace of a device
+  plugin you installed yourself, whatever it is called.
 - In a live scan, a name a node offers that is an NVIDIA GPU:
   `nvidia.com/gpu.*`, `nvidia.com/mig-*`, `vgpu`, `pgpu`, a GPU model such as
   `a100` or `GA102GL_A10`, or `GRID_*`. NIC names such as `nvidia.com/rdma_*`
@@ -1443,6 +1447,8 @@ Things worth knowing about these rules:
   The list is printed on stderr and recorded in the JSON report
   (`scope.platformNamespaces`) and the HTML header. Without the flag nothing is
   exempted.
+- A namespace that holds a Slurm cluster is declared with `--slurm-namespaces`
+  instead, see [Slurm on Kubernetes](#slurm-on-kubernetes).
 - A GPU is `nvidia.com/gpu`, `nvidia.com/gpu.*`, `nvidia.com/mig-*`,
   `amd.com/gpu`, `gpu.intel.com/*`, any `rename` value of a sharing config in
   force, and `<name>.shared`. GPW-009 and GPW-047 are stricter, see above. A node is a
@@ -2124,6 +2130,112 @@ source. The guide describes 26.05 and newer. The 25.11 behavior, where
 The rule cannot see a firewall or network policy in front of the slurmctld
 port, so a finding means Slurm itself asks for no login. It was not tested
 against a running controller.
+
+## Slurm on Kubernetes
+
+A `--live` or `--dir` scan of Kubernetes also judges the Slurm clusters that run
+inside it, when an operator describes them with a custom resource. No name or
+label makes a Slurm cluster.
+
+| Operator | Resource | What is read |
+| --- | --- | --- |
+| [Slinky slurm-operator](https://github.com/SlinkyProject/slurm-operator/tree/v1.3.1) | `Controller`, `NodeSet` (`slinky.slurm.net`) | the ConfigMap `<name>-config`, the ConfigMaps of `configFileRefs`, the GPU requests and `extraConf` of the NodeSets |
+| [Soperator](https://github.com/nebius/soperator/tree/5.0.0) | `SlurmCluster` (`slurm.nebius.ai`) | the ConfigMap `<name>-slurm-configs` |
+
+The findings carry the ids of the [Slurm rules](#slurm) and are reported on the
+custom resource. The files are parsed like those of `--slurm-dir`, and `include`
+lines are followed among them. A setting that `slurm.conf` leaves out is read as
+its documented default.
+
+The scanner judges what it can read exactly, and lists the rest as not judged,
+with the reason. A doubt about one part of a cluster adds a note and takes no
+finding away from another part. Secrets are never read.
+
+Nothing of a cluster is judged when:
+
+- its main ConfigMap is not there, for example because the configuration is in
+  a Secret, or the controller runs outside Kubernetes (`external: true`)
+- the Controller's pod template gives `slurmctld` its own command, arguments,
+  environment, `envFrom` or `postStart` hook, mounts something over
+  `/etc/slurm` or `/usr/sbin`, or replaces the `slurm-etc` volume
+- the input has two different definitions of the Controller
+
+A file is not judged when it is not known what is in it:
+
+- two ConfigMaps with the same name give it different text
+- it is in `binaryData`
+- a ConfigMap that the Controller projects into `/etc/slurm` (`configFileRefs`
+  and the prolog and epilog script refs) is not in the input. It may replace
+  any file but `slurm.conf`, which the operator refuses there
+- such a ConfigMap has a `slurm.conf` of its own
+- it has an `include` line that cannot be followed
+
+The ConfigMaps are applied sorted by name and the last file wins, as the
+operator and the kubelet do it.
+
+A NodeSet that gives `slurmd` any of the things listed above for `slurmctld`,
+is named in a note. The findings from the
+cluster's own files stay, and the workers of that NodeSet may read something
+else.
+
+Also not judged:
+
+- `cgroup.conf` rules when no `cgroup.conf` is in the ConfigMaps
+- GPW-101 when `ProctrackType` is not set, since its default depends on the build
+- GPW-103, 104, 105, 112 (partitions) and 113 (version), which only `scontrol`
+  shows. Run `gpuwarden scan --slurm` inside the cluster for those
+- GPU rules when neither the configuration nor a NodeSet names a GPU, and the
+  workers may still see one: the cluster has GPU nodes or DRA ResourceSlices, a
+  NodeSet claims devices, or `gres.conf` cannot be read
+
+For Soperator only the ConfigMap is read. A `command` or `customEnv` that the
+`SlurmCluster` or a Soperator `NodeSet` gives a daemon is not looked at, so the
+findings are about the files and may not be what such a daemon reads. The same
+holds for an image that ignores the files, and for mounts over other paths than
+the ones above.
+
+Input that contradicts itself makes the scan incomplete: two different
+definitions under one name of the Controller or SlurmCluster, of one of its
+NodeSets, or of a ConfigMap it is read from. The exit code is 3, or 1 when a
+finding reaches `--fail-on`. The same object twice is one object. A list the
+API server refuses makes the scan incomplete too. The rest does not, because
+nothing the scanner may read would answer it. What changes a
+running cluster without showing in these objects, such as `scontrol
+reconfigure` with other files or an image that ignores them, is not seen. A
+catalogue given with `--rules` gets no Slurm rules added.
+
+Slurm's own pods are neither a tenant's workload nor a platform component.
+Declare their namespace with `--slurm-namespaces slurm` (config key
+`slurmNamespaces`) when no Kubernetes user can create objects in it. Then
+GPW-034 and GPW-039 do not treat it as a tenant namespace, GPW-011 and GPW-045
+do not ask it for a ResourceQuota (Slurm shares out the GPUs, see GPW-106), and
+GPW-012 and GPW-013 skip its privileged containers. A privileged `slurmd` is
+still GPW-004, critical: every user whose job runs there is one step from the
+node. Everything else is judged as in any namespace, so GPW-010, GPW-042 and the
+capability rules still report. The scanner does not check with RBAC that no
+Kubernetes user can create objects there: that is your statement, and the text
+output says so and lists every finding it quieted. The JSON report lists them
+in `slurmQuieted`, and `gpuwarden controls` counts the rules that skip these
+namespaces as gaps. A declared name that matches
+no namespace is warned about. A declared namespace that holds no Slurm cluster
+is warned about too, and nothing is quieted in it. Declare the namespace of the operator itself with
+`--platform-namespaces slinky`.
+
+Two webhooks of one configuration that split pods by scheduler name
+(`schedulerName ==` one name in one, `!=` in the other) are not reported by
+GPW-032 and GPW-041 when everything else in them is the same, the
+`namespaceSelector` included. Namespaces that neither selects are still named,
+by GPW-039 for validating webhooks and by GPW-041 for mutating ones. The pairs
+that slurm-bridge 1.3.1 installs select different namespaces, so they are
+reported.
+
+What was run and what was only read:
+
+- Run: Slinky slurm-operator, slurm and slurm-bridge charts 1.3.1 (Slurm
+  26.05.6) in a `kind` cluster without GPUs, with GPU capacity written into the
+  node status. The settings judged matched `scontrol show config`.
+- Read only, not run: Soperator 5.0.0, from its source.
+- CoreWeave SUNK is not public, and its configuration is not read.
 
 ## InfiniBand
 

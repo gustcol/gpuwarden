@@ -24,6 +24,13 @@ func eachContainer(res model.Resource, fn func(spec, c map[string]any) []string)
 	return out
 }
 
+// privilegedSlurm reports a privileged container in a declared Slurm
+// namespace, such as slurmd. It runs as root and cannot forbid escalation, and
+// GPW-004 already reports it as critical.
+func (s *scope) privilegedSlurm(res model.Resource, c map[string]any) bool {
+	return s.slurm[res.Namespace()] && model.Bool(c, "securityContext", "privileged")
+}
+
 func cname(c map[string]any) string { return model.Str(c, "name") }
 
 // secBool reads a bool from a container security context, falling back to
@@ -66,7 +73,7 @@ func rootReason(spec, c map[string]any) (msg string, unset bool) {
 func checkRunAsRoot(res model.Resource, all []model.Resource, sc *scope) []string {
 	return eachContainer(res, func(spec, c map[string]any) []string {
 		msg, unset := rootReason(spec, c)
-		if msg == "" {
+		if msg == "" || sc.privilegedSlurm(res, c) {
 			return nil
 		}
 		if unset && sc.templateRunsNonRoot(res, all) {
@@ -136,7 +143,7 @@ func accountRunsNonRoot(ns, saName string, ix *resIndex) bool {
 
 func checkPrivEsc(res model.Resource, _ []model.Resource, sc *scope) []string {
 	return eachContainer(res, func(_, c map[string]any) []string {
-		if v, ok := model.Map(c, "securityContext")["allowPrivilegeEscalation"].(bool); ok && !v {
+		if v, ok := model.Map(c, "securityContext")["allowPrivilegeEscalation"].(bool); ok && !v || sc.privilegedSlurm(res, c) {
 			return nil
 		}
 		return []string{fmt.Sprintf("container %s does not set allowPrivilegeEscalation to false", cname(c))}

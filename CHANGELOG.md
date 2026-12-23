@@ -44,6 +44,24 @@ the text of the GitHub release. The version rules are in
   `--openreports`. Tried in Policy Reporter 2.20.1 and 3.11.2
   ([what was seen](docs/INTEGRATIONS.md#what-was-tried-in-a-viewer)). Apply one
   of the two formats, not both.
+- A Kubernetes scan judges Slurm clusters that the Slinky slurm-operator or
+  Soperator run: it reads `slurm.conf`, `cgroup.conf` and `gres.conf` from
+  their ConfigMaps and applies the Slurm rules. Secrets are never read. What a
+  ConfigMap does not show is listed as not judged
+  ([how](docs/GUIDE.md#slurm-on-kubernetes)). Apply `deploy/scanner-rbac.yaml`
+  again to let the scanner list the custom resources. Two different
+  definitions of one of these objects in a file scan make it incomplete.
+- `--slurm-namespaces` (config key `slurmNamespaces`) declares namespaces that
+  hold a Slurm cluster and no Kubernetes tenant. In them GPW-011, 034, 039 and
+  045 no longer report, and GPW-012 and 013 skip privileged containers, which
+  GPW-004 still reports. The declaration is not checked against RBAC. The text
+  output and the JSON field `slurmQuieted` list what it quieted, and
+  `gpuwarden controls` shows those rules as gaps.
+- GPW-032 and GPW-041 no longer report two webhooks that split pods by
+  scheduler name and are otherwise the same. GPW-041 now also names tenant
+  namespaces that neither of such mutating webhooks selects.
+- The remediation of GPW-032 says what to do for a webhook that needs its
+  condition, such as slurm-bridge's.
 
 ### Changed
 
@@ -66,7 +84,7 @@ the text of the GitHub release. The version rules are in
   These rules now count a request only when it can be handed out: with
   `nodeName` the node has to offer it, without it the name has to be one the
   device plugin, a sharing config of a platform namespace or a live node
-  offers. If you installed the device plugin with renamed resources in a
+  offers. A namespace is not trusted for its name alone. If you installed the device plugin with renamed resources in a
   namespace of your own, name it with `--platform-namespaces`. GPW-009 also no
   longer accepts an AMD or Intel request as a reason for
   `NVIDIA_VISIBLE_DEVICES`.
@@ -76,10 +94,12 @@ the text of the GitHub release. The version rules are in
 - Also in 0.1.0: one container with a GPU kept GPW-047 quiet for the whole pod.
   Containers without a request that set the variable or run a CUDA or NVIDIA
   image are now reported as low.
-- Also in 0.1.0: the telemetry agent counted any `nvidia.com/mig-*` name as a
-  GPU, which could hide ANM-001. It now counts the names the device plugin
-  publishes. If it may read its Node, which the shipped RBAC does not allow, it
-  counts what the node offers.
+- Also in 0.1.0: the telemetry agent counted made-up `nvidia.com/mig-*` names
+  and AMD or Intel requests as GPU requests, which could hide ANM-001. It now
+  counts NVIDIA GPUs only. By default the agent cannot read its Node and takes
+  `nvidia.com/gpu`, `nvidia.com/gpu.*` and MIG profile names on trust, so a
+  request the node cannot serve can still hide ANM-001. Node access is a new
+  opt-in (`agent.nodeAccess` in the chart) that closes this.
 - `deviceclass.resource.kubernetes.io/gpu.nvidia.com` and names such as
   `nvidia.com/vgpu`, `pgpu` or `a100` that a live node offers no longer give
   false GPW-009 and GPW-047 findings.

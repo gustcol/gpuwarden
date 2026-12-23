@@ -231,7 +231,7 @@ rules:
     severity: high
     check: webhook-object-sel
     controls: ["tenant-isolation/admission"]
-    remediation: Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip.
+    remediation: Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip. A webhook that serves one scheduler or one integration, such as slurm-bridge's, needs its condition. There, check that nothing it enforces is meant to hold for other pods, and enforce what is with a policy that every pod passes.
 
   - id: GPW-033
     title: Validating webhook on pods skips namespaces by label

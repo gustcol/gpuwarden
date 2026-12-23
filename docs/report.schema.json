@@ -45,6 +45,11 @@
           "items": { "type": "string" },
           "description": "Sorted namespaces the operator declared to be platform components (--platform-namespaces, --config, --profile). They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066. GPU sharing configs in them count for GPW-009, 045 and 047."
         },
+        "slurmNamespaces": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Sorted namespaces the operator declared to hold a Slurm cluster and no Kubernetes tenant (--slurm-namespaces, --config). Those that hold a Slurm cluster are not judged in them by GPW-011 to 013, 034, 039, 041 and 045."
+        },
         "tenantNamespaces": {
           "type": "array",
           "items": { "type": "string" },
@@ -245,6 +250,21 @@
               "namespaces": { "type": "array", "items": { "type": "string" }, "description": "Tenant namespaces with a running pod on the node that asks for a GPU." }
             }
           }
+        }
+      }
+    },
+    "slurmQuieted": {
+      "type": "array",
+      "description": "The findings that --slurm-namespaces kept out of findings.",
+      "items": {
+        "type": "object",
+        "required": ["ruleId", "kind", "name", "message"],
+        "properties": {
+          "ruleId": { "type": "string" },
+          "kind": { "type": "string" },
+          "namespace": { "type": "string" },
+          "name": { "type": "string" },
+          "message": { "type": "string" }
         }
       }
     },

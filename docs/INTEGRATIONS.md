@@ -414,7 +414,7 @@ settings, and unknown keys are refused. Use the chart or the manifests in
 |---|---|---|
 | Scan CronJob | on | `get` and `list` on the kinds in `deploy/scanner-rbac.yaml`, cluster-wide. No Secrets |
 | Exporter | with the scan | Nothing. It has no token |
-| Agent (`agent.enabled`) | off | `get` and `list` on all pods and on three DRA kinds, see [RBAC scope](TELEMETRY.md#rbac-scope) |
+| Agent (`agent.enabled`) | off | `get` and `list` on all pods and on three DRA kinds; with `agent.nodeAccess`, off by default, also `get` on nodes. See [RBAC scope](TELEMETRY.md#rbac-scope) |
 | Agent with `agent.hostPID` | off | The same, plus root, `CAP_SYS_PTRACE` and the host PID namespace |
 
 `serviceMonitor.enabled` and `prometheusRule.enabled` add the objects for the

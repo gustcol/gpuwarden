@@ -18,7 +18,7 @@ import (
 
 // nvidiaImage matches images that commonly set NVIDIA_VISIBLE_DEVICES=all
 // themselves.
-var nvidiaImage = regexp.MustCompile(`cuda|(^|/)nvidia/`)
+var nvidiaImage = regexp.MustCompile(`(^|[^a-z])cuda([^a-z]|$)|(^|/)nvidia/`)
 
 var annotationOrLabel = regexp.MustCompile(`^metadata\.(annotations|labels)\['(.*)'\]$`)
 
@@ -50,33 +50,44 @@ func (sc *scope) configValue(ns, name, key string, all []model.Resource) (value 
 
 // referencedDevices resolves NVIDIA_VISIBLE_DEVICES of a container when it is
 // not written out: from is where a value that asks for GPUs comes from, and
-// unread says that it may come from somewhere that cannot be read. resolved is
-// true when the value is known to ask for no GPU. Kubernetes applies envFrom
-// first, in order, then env; a later entry wins. Secrets are never read, and
-// no ConfigMap content goes into a message.
+// unread says that it may come from somewhere that cannot be read. off is true
+// when the value is known to ask for no GPU. Kubernetes applies envFrom first,
+// in order, then env; a later entry wins, but an optional reference to
+// something that is missing is skipped, which leaves what came before. Secrets
+// are never read, and no ConfigMap content goes into a message.
 func (sc *scope) referencedDevices(res model.Resource, c map[string]any, all []model.Resource) (from string, unread, off bool) {
-	var last map[string]any
-	for _, e := range model.Slice(c, "env") {
-		if model.Str(e, "name") == model.VisibleDevicesEnv {
-			last = e
-		}
-	}
 	ns := res.Namespace()
-	if last != nil {
-		source := model.Map(last, "valueFrom")
+	env := model.Slice(c, "env")
+	for i := len(env) - 1; i >= 0; i-- {
+		if model.Str(env[i], "name") != model.VisibleDevicesEnv {
+			continue
+		}
+		source := model.Map(env[i], "valueFrom")
 		if source == nil {
-			return "", false, !model.VisibleDevicesGPU(model.Str(last, "value"))
+			return "", unread, !unread && !model.VisibleDevicesGPU(model.Str(env[i], "value"))
+		}
+		if ref := model.Map(source, "secretKeyRef"); ref != nil {
+			unread = true
+			if model.Bool(ref, "optional") {
+				continue
+			}
+			return "", true, false
 		}
 		if ref := model.Map(source, "configMapKeyRef"); ref != nil {
 			name, key := model.Str(ref, "name"), model.Str(ref, "key")
 			value, found, has := sc.configValue(ns, name, key, all)
+			optional := model.Bool(ref, "optional")
 			switch {
 			case has && model.VisibleDevicesGPU(value):
-				return fmt.Sprintf("key %s of ConfigMap %s", key, name), false, false
-			case found:
-				return "", false, true
+				return fmt.Sprintf("key %s of ConfigMap %s", key, name), unread, false
+			case has || found && !optional:
+				// Without the key the pod does not start.
+				return "", unread, !unread
+			case !optional:
+				return "", true, false
 			}
-			return "", !(sc.fromCluster && model.Bool(ref, "optional")), false
+			unread = unread || !found && !sc.configMapsKnown
+			continue
 		}
 		field := model.Str(source, "fieldRef", "fieldPath")
 		meta := templateMeta(res)
@@ -92,16 +103,17 @@ func (sc *scope) referencedDevices(res model.Resource, c map[string]any, all []m
 			return "", true, false
 		}
 		if model.VisibleDevicesGPU(value) {
-			return field + " of the pod", false, false
+			return field + " of the pod", unread, false
 		}
-		return "", false, true
+		return "", unread, !unread
 	}
+	skipped := unread
 	for _, src := range model.Slice(c, "envFrom") {
 		key, ok := strings.CutPrefix(model.VisibleDevicesEnv, model.Str(src, "prefix"))
 		if !ok || key == "" {
 			continue
 		}
-		if ref := model.Map(src, "secretRef"); ref != nil {
+		if model.Map(src, "secretRef") != nil {
 			unread = true
 			continue
 		}
@@ -113,14 +125,14 @@ func (sc *scope) referencedDevices(res model.Resource, c map[string]any, all []m
 		value, found, has := sc.configValue(ns, name, key, all)
 		switch {
 		case !found:
-			unread = unread || !(sc.fromCluster && model.Bool(ref, "optional"))
+			unread = unread || !(sc.configMapsKnown && model.Bool(ref, "optional"))
 		case has && model.VisibleDevicesGPU(value):
 			from, unread, off = fmt.Sprintf("key %s of ConfigMap %s", key, name), false, false
 		case has:
 			from, unread, off = "", false, true
 		}
 	}
-	return from, unread, off
+	return from, unread || skipped, off && !skipped
 }
 
 // nvidiaSigns says whether something besides the variable points at the NVIDIA

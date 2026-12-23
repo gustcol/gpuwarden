@@ -18,6 +18,12 @@ metadata:
     {{- include "gpuwarden.labels" $c | nindent 4 }}
 rules:
   {{- .Files.Get "files/agent-rules.yaml" | trim | nindent 2 }}
+  {{- if .Values.agent.nodeAccess }}
+  # Opt-in, see agent.nodeAccess. RBAC cannot limit get to the agent's own node.
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get"]
+  {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

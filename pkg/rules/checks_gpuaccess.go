@@ -141,14 +141,14 @@ func checkNvidiaRuntimeNoGPU(res model.Resource, all []model.Resource, sc *scope
 		return nil
 	}
 	list := shortList(without)
-	msg := fmt.Sprintf("runtimeClassName %s (handler %s) starts the NVIDIA runtime, and container %s requests no GPU but may be handed every GPU: it sets NVIDIA_VISIBLE_DEVICES or runs an image that usually sets it",
+	msg := fmt.Sprintf("runtimeClassName %s (handler %s) starts the NVIDIA runtime, and container %s requests no GPU but may be handed every GPU: it sets NVIDIA_VISIBLE_DEVICES or runs an image that may set it",
 		name, handler, list)
 	msg = sc.key(msg, "containers without a GPU request under the NVIDIA runtime: "+list)
 	return []string{sc.severity(msg, "low")}
 }
 
 // mayGetGPUs says whether there is a reason to think the NVIDIA runtime gives a
-// container GPUs: it sets the variable, or its image usually does. An ordinary
+// container GPUs: it sets the variable, or its image may. An ordinary
 // sidecar does neither.
 func (sc *scope) mayGetGPUs(res model.Resource, c map[string]any, all []model.Resource) bool {
 	for _, e := range model.Slice(c, "env") {

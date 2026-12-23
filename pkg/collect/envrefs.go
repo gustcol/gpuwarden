@@ -49,7 +49,7 @@ func deviceRefs(workloads []model.Resource) map[[2]string]map[string]bool {
 func verdicts(cm model.Resource, keys map[string]bool) model.Resource {
 	data := map[string]any{}
 	for k, v := range model.Map(cm, "data") {
-		if s, ok := v.(string); ok && (keys == nil || keys[k]) {
+		if s, ok := v.(string); ok && keys[k] {
 			data[k] = "none"
 			if model.VisibleDevicesGPU(s) {
 				data[k] = "all"
@@ -58,37 +58,4 @@ func verdicts(cm model.Resource, keys map[string]bool) model.Resource {
 	}
 	return model.Resource{"apiVersion": "v1", "kind": "ConfigMap",
 		"metadata": map[string]any{"name": cm.Name(), "namespace": cm.Namespace()}, "data": data}
-}
-
-// pending marks, during one directory scan, a ConfigMap that no other filter
-// keeps. No manifest can produce a value of this type.
-type pending struct{}
-
-const pendingKey = "pending"
-
-func pendingVerdicts(cm model.Resource) model.Resource {
-	r := verdicts(cm, nil)
-	r[pendingKey] = pending{}
-	return r
-}
-
-// settleVerdicts drops the pending ConfigMaps no workload refers to and cuts
-// the others down to the keys referred to.
-func settleVerdicts(out *DirResult) {
-	refs := deviceRefs(out.Resources)
-	kept, origins := out.Resources[:0], out.Origins[:0]
-	for i, r := range out.Resources {
-		if _, ok := r[pendingKey].(pending); ok {
-			keys, used := refs[[2]string{r.Namespace(), r.Name()}]
-			if !used {
-				continue
-			}
-			r = verdicts(r, keys)
-		}
-		kept = append(kept, r)
-		if i < len(out.Origins) {
-			origins = append(origins, out.Origins[i])
-		}
-	}
-	out.Resources, out.Origins = kept, origins
 }

@@ -328,12 +328,12 @@ func TestRuntimeClassContainersWithoutARequest(t *testing.T) {
 			"  - {name: train, resources: {limits: {nvidia.com/gpu: 1}}}\n  - {name: side, " + sidecar + "}\n---\n" +
 			"apiVersion: node.k8s.io/v1\nkind: RuntimeClass\nmetadata: {name: nvidia}\nhandler: nvidia\n---\n"
 	}
-	for _, quiet := range []string{"image: nginx", "image: docker.io/istio/proxyv2:1", "image: nvcr.io/nvidia/cuda:12, env: [{name: NVIDIA_VISIBLE_DEVICES, value: void}]"} {
+	for _, quiet := range []string{"image: nginx", "image: docker.io/istio/proxyv2:1", "image: acme/barracuda-agent:1", "image: nvcr.io/nvidia/cuda:12, env: [{name: NVIDIA_VISIBLE_DEVICES, value: void}]"} {
 		if got := run(t, "GPW-047", pod(quiet), rules.Options{}); len(got) != 0 {
 			t.Errorf("%s: %+v", quiet, got)
 		}
 	}
-	for _, loud := range []string{"image: nvcr.io/nvidia/cuda:12", "image: nginx, env: [{name: NVIDIA_VISIBLE_DEVICES, value: all}]"} {
+	for _, loud := range []string{"image: pytorch/pytorch:2.1-cuda12.1", "image: acme/cuda-worker", "image: nvcr.io/nvidia/cuda:12", "image: nginx, env: [{name: NVIDIA_VISIBLE_DEVICES, value: all}]"} {
 		got := run(t, "GPW-047", pod(loud), rules.Options{})
 		if len(got) != 1 || got[0].Severity != "low" || !strings.Contains(got[0].Message, "side") {
 			t.Errorf("%s: want one low finding naming the container, got %+v", loud, got)
@@ -350,5 +350,89 @@ func TestDRAClaimStatusCounts(t *testing.T) {
 	}
 	if got := run(t, "GPW-009", m, rules.Options{}); len(got) != 1 {
 		t.Errorf("a status in a file says nothing: %+v", got)
+	}
+}
+
+// The kubelet skips a missing optional reference, so what came before stays.
+func TestOptionalReferenceDoesNotHide(t *testing.T) {
+	cm := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: x, namespace: tenant-a}\ndata: {NVIDIA_VISIBLE_DEVICES: all, off: none}\n---\n"
+	pod := func(container string) string {
+		return "apiVersion: v1\nkind: Pod\nmetadata: {name: a, namespace: tenant-a}\nspec:\n  containers:\n  - {name: c, " + container + "}\n---\n"
+	}
+	ref := func(from string) string {
+		return "{name: NVIDIA_VISIBLE_DEVICES, valueFrom: " + from + "}"
+	}
+	from := "envFrom: [{configMapRef: {name: x}}], env: ["
+	noKey := ref("{configMapKeyRef: {name: x, key: nokey, optional: true}}")
+	noMap := ref("{configMapKeyRef: {name: gone, key: k, optional: true}}")
+	secret := ref("{secretKeyRef: {name: s, key: k, optional: true}}")
+	collected := rules.Options{FromCluster: true}
+	refused := rules.Options{FromCluster: true, NotCollected: map[string]bool{"ConfigMap": true}}
+	for _, tc := range []struct {
+		name, manifest string
+		o              rules.Options
+		want           int
+		note           bool
+	}{
+		{"missing key, file", pod(from+noKey+"]") + cm, rules.Options{}, 1, false},
+		{"missing key, live", pod(from+noKey+"]") + cm, collected, 1, false},
+		{"missing map, file", pod(from+noMap+"]") + cm, rules.Options{}, 1, true},
+		{"missing map, live", pod(from+noMap+"]") + cm, collected, 1, false},
+		{"missing map, not collected", pod(from+noMap+"]") + cm, refused, 1, true},
+		{"missing map, nothing before, not collected", pod("env: [" + noMap + "]"), refused, 0, true},
+		{"missing map, nothing before, live", pod("env: [" + noMap + "]"), collected, 0, false},
+		{"optional secret", pod(from+secret+"]") + cm, collected, 1, false},
+		{"optional secret, nothing before", pod("env: [" + secret + "]"), collected, 0, true},
+		{"falls back to the earlier entry", pod("env: ["+ref("{configMapKeyRef: {name: x, key: NVIDIA_VISIBLE_DEVICES}}")+", "+noKey+"]") + cm, collected, 1, false},
+		{"the earlier entry says none", pod("envFrom: [{configMapRef: {name: x}}], env: [{name: NVIDIA_VISIBLE_DEVICES, value: none}, "+noKey+"]") + cm, collected, 0, false},
+		{"a required key decides", pod(from+ref("{configMapKeyRef: {name: x, key: off}}")+"]") + cm, collected, 0, false},
+		{"only the own namespace", pod(from+"]") + strings.Replace(cm, "tenant-a", "tenant-b", 1), collected, 0, false},
+	} {
+		got := run(t, "GPW-009", tc.manifest, tc.o)
+		if len(got) != tc.want {
+			t.Errorf("%s: want %d, got %+v", tc.name, tc.want, got)
+		}
+		if n := notes(t, "GPW-009", tc.manifest, tc.o); tc.note && n == "" {
+			t.Errorf("%s: no note", tc.name)
+		}
+	}
+}
+
+// A namespace of the operator's name can be anybody's. A ClusterPolicy or a
+// declaration makes its config count.
+func TestSharingConfigNeedsMoreThanAName(t *testing.T) {
+	cm := func(ns, rename string) string {
+		return "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: c, namespace: " + ns + "}\ndata:\n  any: |\n    version: v1\n    sharing:\n      timeSlicing:\n        resources:\n        - {name: nvidia.com/gpu, replicas: 4, rename: " + rename + "}\n---\n"
+	}
+	ds := func(ns string) string {
+		return "apiVersion: apps/v1\nkind: DaemonSet\nmetadata: {name: nvidia-device-plugin, namespace: " + ns + "}\nspec: {template: {spec: {containers: [{name: c}], volumes: [{name: v, configMap: {name: c}}]}}}\n---\n"
+	}
+	policy := "apiVersion: nvidia.com/v1\nkind: ClusterPolicy\nmetadata: {name: p}\nspec: {devicePlugin: {config: {name: c}}}\n---\n"
+	rc := "apiVersion: node.k8s.io/v1\nkind: RuntimeClass\nmetadata: {name: nvidia}\nhandler: nvidia\n---\n"
+	const renamed = "example.com/slice"
+	pod := reqPod("", renamed, "1") + rc
+	for _, tc := range []struct {
+		name, input string
+		declared    []string
+		want        int
+	}{
+		{"planted in gpu-operator", ds("gpu-operator") + cm("gpu-operator", renamed), nil, 1},
+		{"declared", ds("gpu-operator") + cm("gpu-operator", renamed), []string{"gpu-operator"}, 0},
+		{"GPU operator install", policy + cm("gpu-operator", renamed), nil, 0},
+		{"tenant ConfigMap of the policy's name", policy + cm("tenant-a", renamed), nil, 1},
+	} {
+		for _, live := range []bool{false, true} {
+			for _, id := range []string{"GPW-009", "GPW-047"} {
+				o := rules.Options{FromCluster: live, PlatformNamespaces: tc.declared}
+				if got := run(t, id, pod+tc.input, o); len(got) != tc.want {
+					t.Errorf("%s %s live=%v: want %d, got %+v", id, tc.name, live, tc.want, got)
+				}
+			}
+		}
+	}
+	// Publishable names need neither.
+	plain := reqPod("", "nvidia.com/gpu", "1") + rc + ds("gpu-operator") + cm("gpu-operator", renamed)
+	if got := run(t, "GPW-009", plain, rules.Options{}); len(got) != 0 {
+		t.Errorf("file scan without ClusterPolicy: %+v", got)
 	}
 }

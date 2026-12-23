@@ -49,6 +49,7 @@
       "properties": {
         "enabled": {"type": "boolean"},
         "hostPID": {"type": "boolean"},
+        "nodeAccess": {"type": "boolean"},
         "interval": {"type": "string", "pattern": "^[0-9]+(ms|s|m|h)$"},
         "dcgmURL": {"type": "string"},
         "resources": {"$ref": "#/definitions/resources"},

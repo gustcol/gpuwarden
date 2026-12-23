@@ -397,15 +397,16 @@ func parsePodList(data []byte, node string, dra *model.DRAIndex, offered map[str
 	return out, nil
 }
 
-// nodeCounts says whether a resource name is a GPU on a node that offers what
-// offered lists. Without the node, the names NVIDIA's device plugin can publish
-// count, and those of other vendors.
+// nodeCounts says whether a resource name is an NVIDIA GPU, the only kind the
+// DCGM exporter reports use of. With the node, its name has to be one the node
+// offers. Without it, the names are taken on trust: what NVIDIA's device plugin
+// publishes and nvidia.com/gpu.*, which renamed GPUs often use.
 func nodeCounts(offered map[string]string, name string) bool {
 	if offered == nil {
-		return model.PluginResourceName(name) || !strings.HasPrefix(name, "nvidia.com/") && model.IsGPUResource(name, nil)
+		return model.PluginResourceName(name) || strings.HasPrefix(name, "nvidia.com/gpu.")
 	}
 	_, ok := offered[name]
-	return ok && (model.IsGPUResource(name, nil) || model.NvidiaGPUName(name))
+	return ok && model.NvidiaGPUName(name)
 }
 
 // gpuCount counts the GPU devices a container asks for, under every name that

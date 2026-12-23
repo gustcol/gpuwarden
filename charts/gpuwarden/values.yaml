@@ -65,6 +65,10 @@ agent:
   # namespace must allow the privileged Pod Security level. On OpenShift it
   # also needs an SCC that this chart does not create. See docs/TELEMETRY.md.
   hostPID: false
+  # Lets the agent read its Node (get on nodes, which RBAC cannot limit to one
+  # node), so that it counts only GPU resources the node offers. See
+  # docs/TELEMETRY.md.
+  nodeAccess: false
   interval: 15s
   # A DCGM exporter the pod can reach on its own node (hostPort 9400 or
   # hostNetwork). Empty records the pod inventory only.
