@@ -167,7 +167,7 @@
           "id": "rule-ib-files",
           "title": "InfiniBand settings from saved files",
           "summary": "Read saved OpenSM settings and partition tables, and flag tenants that share the default partition or a subnet manager with weak protection.",
-          "status": "active",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "The rules fire on a shared partition in saved files, stay quiet on a separated one, and never print a key."
@@ -846,7 +846,7 @@
         {
           "id": "int-ufm",
           "title": "NVIDIA UFM",
-          "summary": "Read partitions and their members from the UFM REST API, read only, and check whether tenants share one.",
+          "summary": "Read partitions and their members from the UFM REST API, read only, and check whether tenants share one. Works against a simulated UFM; a real one is still to be tried.",
           "status": "active",
           "scenarios": [],
           "needs": [],
