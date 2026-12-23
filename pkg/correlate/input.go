@@ -50,6 +50,9 @@ type Ref struct {
 type TRec struct {
 	telemetry.Record
 	Ref Ref
+	// dropped counts the GPU values of a gpu_usage record that were out of
+	// range and left out.
+	dropped int
 }
 
 // Flow is one network flow record (docs/flows-schema.md). It says that the
@@ -431,11 +434,37 @@ func (d *Dataset) Status(l Layer) LayerStatus {
 				st.Notes = append(st.Notes, fmt.Sprintf("%d job id(s) have rows that contradict each other; what they would explain is not judged", n))
 			}
 		}
+		if l == GPU {
+			if note := d.droppedNote(); note != "" {
+				degrade(note)
+				st.Notes = append(st.Notes, note)
+			}
+		}
 		if l == Host && d.truncated > 0 {
 			st.Notes = append(st.Notes, fmt.Sprintf("%d record(s) had a comm, exe or device path longer than %d bytes; the value was cut and ends in %q", d.truncated, maxPathBytes, truncMark))
 		}
 	}
 	return st
+}
+
+// droppedNote says how many GPU values were left out, and where the first of
+// them are. It is empty when none were.
+func (d *Dataset) droppedNote() string {
+	n := 0
+	var at []string
+	for _, r := range d.Telemetry {
+		if r.dropped == 0 {
+			continue
+		}
+		n += r.dropped
+		if len(at) < 5 {
+			at = append(at, d.RefString(r.Ref))
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d GPU value(s) were out of range and left out (%s), so GPU use may be underreported", n, strings.Join(at, ", "))
 }
 
 func lineScanner(r io.Reader, max int) *bufio.Scanner {
@@ -462,10 +491,13 @@ func tooLong(vs ...string) bool {
 
 // ReadTelemetry reads agent JSON lines like telemetry.ReadAll, and keeps the
 // line number of every record. Blank lines are skipped. Invalid JSON, another
-// schemaVersion, a record without time or node, a name longer than 1024
-// bytes, or a utilization outside 0 to 100 is an error that names the line
-// and does not quote it. Records of a type this version does not know are
-// skipped.
+// schemaVersion, a record without time or node, or a name longer than 1024
+// bytes is an error that names the line and does not quote it. Records of a
+// type this version does not know are skipped.
+//
+// A gpuUtilPercent outside 0 to 100, or an fbUsedMiB outside 0 to 1e9, does
+// not fail the file: the value is left out and counted, and the gpu layer is
+// degraded.
 //
 // comm, exe and device paths come from the tenant's process. A value longer
 // than 4096 bytes does not fail the file: it is cut and marked.
@@ -511,11 +543,17 @@ func readTelemetry(r io.Reader, src int) (out []TRec, truncated int, err error) 
 		if tooLong(rec.Node, rec.Namespace, rec.Pod, rec.PodUID, rec.Container, rec.GPU, rec.GPUUUID, rec.ContainerID) {
 			return nil, 0, fmt.Errorf("line %d: a field is too long", n)
 		}
+		dropped := 0
 		if u := rec.GPUUtilPercent; u != nil && !(*u >= 0 && *u <= 100) {
-			return nil, 0, fmt.Errorf("line %d: gpuUtilPercent must be between 0 and 100", n)
+			rec.GPUUtilPercent = nil
+			dropped++
 		}
 		if m := rec.FBUsedMiB; m != nil && !(*m >= 0 && *m <= 1e9) {
-			return nil, 0, fmt.Errorf("line %d: fbUsedMiB must be between 0 and 1e9", n)
+			rec.FBUsedMiB = nil
+			dropped++
+		}
+		if rec.Type != telemetry.TypeGPUUsage {
+			dropped = 0
 		}
 		switch rec.Type {
 		case telemetry.TypePod, telemetry.TypeGPUUsage, telemetry.TypeGPUProcess:
@@ -543,7 +581,7 @@ func readTelemetry(r io.Reader, src int) (out []TRec, truncated int, err error) 
 			return nil, 0, fmt.Errorf("line %d: more than %d records", n, maxRecords)
 		}
 		rec.Time = rec.Time.UTC()
-		out = append(out, TRec{Record: rec, Ref: Ref{src, n}})
+		out = append(out, TRec{Record: rec, Ref: Ref{src, n}, dropped: dropped})
 	}
 	if err := sc.Err(); err != nil {
 		return nil, 0, scanErr(err, n)
