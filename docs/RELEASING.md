@@ -1,14 +1,39 @@
 # Releasing
 
+Every new version has a signed tag, a dated section in `CHANGELOG.md` and a
+GitHub release. The workflow builds nothing without the first two.
+
+## Version numbers
+
+Versions are `MAJOR.MINOR.PATCH`. A break means that something which worked
+stops working: a command, flag or rule ID removed or renamed, an exit code that
+means something else, or a JSON field removed, renamed or changed in meaning.
+The HTML and text layouts are not stable and changing them is not a break.
+
+| Change | Before 1.0.0 | From 1.0.0 |
+|---|---|---|
+| Fixes only, including a rule that no longer reports a false finding | PATCH | PATCH |
+| New rules, new flags or commands, new fields in the output | MINOR | MINOR |
+| A break | MINOR, listed under Changed and marked "Breaking" | MAJOR |
+
+A new rule can turn a passing scan into a failing one, so it is listed under
+Added and never ships in a patch release. A suffix such as `-rc.1` marks a
+prerelease; it needs its own changelog section.
+
+## The workflow
+
 A tag like `v0.1.0` starts `.github/workflows/release.yml`. It runs four jobs:
 
-1. `build` fails unless the tagged commit is on `main`, runs `make check` and
-   builds the release files with `tools/release`, which also rejects a tag
-   that is not `vMAJOR.MINOR.PATCH` with an optional suffix. Its token is read
-   only.
+1. `build` fails unless the tag is signed and its commit is on `main`, runs
+   `make check` and builds the release files with `tools/release`. That tool
+   rejects a tag that is not `vMAJOR.MINOR.PATCH` with an optional suffix, and
+   a `CHANGELOG.md` with no dated section for the version, with an empty one,
+   with one that says it is not released, or with a newer version listed. Its
+   token is read only.
 2. `sbom` makes the SBOM from the binaries. Only the report goes on.
 3. `publish` checks the files against what `build` made, signs `SHA256SUMS`
-   and creates the GitHub release.
+   and creates the GitHub release. The release text is the changelog section and
+   a link to the verify steps, followed by GitHub's list of pull requests.
 4. `image` compiles again from the tagged commit, pushes the multi-arch image
    to `ghcr.io/gustcol/gpuwarden:<tag>` and signs it.
 
@@ -25,6 +50,7 @@ A release holds:
 |---|---|
 | `gpuwarden-<tag>-<os>-<arch>.tar.gz` | `gpuwarden`, `LICENSE` and `THIRD_PARTY_NOTICES`, for linux and darwin, amd64 and arm64 |
 | `gpuwarden.yaml` | krew manifest |
+| `release-notes.md` | the changelog section, as shown on the release page |
 | `gpuwarden.spdx.json` | SPDX SBOM of the four binaries |
 | `SHA256SUMS` | checksums of all the files above |
 | `SHA256SUMS.sigstore.json` | cosign signature of `SHA256SUMS` |
@@ -41,7 +67,7 @@ that the tagged commit was reviewed. A tag runs the workflow file of the tagged
 commit, so someone with write access can tag a commit whose workflow has no
 approval and no `main` check, and the signature looks the same.
 
-To close most of that, restrict who can create release tags. In Settings,
+This narrows who can do that: restrict who can create release tags. In Settings,
 Rules, Rulesets, add a new tag ruleset:
 
 - Name: `Restrict release tag creation`
@@ -52,13 +78,16 @@ Rules, Rulesets, add a new tag ruleset:
 
 Keep it apart from `Protect release tags`. A bypass applies to every rule in
 its ruleset, and nobody should be able to move or delete a release tag. An
-admin account, or a token that acts as one, can still create a tag or change
-the rule.
+admin account, or a token that acts as one, such as the owner's own, bypasses
+the rule and can also change it.
 
 ## Steps
 
-1. In a pull request, put the date in `CHANGELOG.md` and check that its list of
-   what is tested still matches the README. Merge it.
+1. In a pull request, move what is under "Unreleased" into a section headed
+   `## 0.1.0 - YYYY-MM-DD`, above the older versions, and leave "Unreleased"
+   empty on top. The section for 0.1.0 is already there: give it the date in
+   place of "(not released yet)". Check that its list of what is tested still
+   matches the README. Merge it.
 2. Update your copy and try the build. This signs and publishes nothing:
 
    ```bash
@@ -76,7 +105,9 @@ the rule.
 
    A `v*` tag can't be moved or deleted, so check the commit first. A tag with
    a suffix, such as `v0.1.0-rc.1`, makes a prerelease. It is a way to try the
-   workflow, but it is public and stays.
+   workflow, but it is public and stays. It needs its own section, for example
+   `## 0.1.0-rc.1 - YYYY-MM-DD`, and the build refuses it while the file lists
+   a newer version, `0.1.0` included.
 
 4. In the Actions tab, check that `build` passed, then approve `publish`, and
    later `image`. Approve only a tag that you pushed.
@@ -159,6 +190,24 @@ shasum -a 256 --check --ignore-missing SHA256SUMS    # macOS
 
 Both commands must succeed. A checksum match without the signature check only
 shows that the download is not damaged.
+
+The signature does not show that the tagged commit was reviewed. To check that
+the release was built from a commit on `main`:
+
+```bash
+git clone https://github.com/gustcol/gpuwarden && cd gpuwarden
+git merge-base --is-ancestor "refs/tags/$TAG^{commit}" refs/remotes/origin/main &&
+  echo "on main"
+cosign verify-blob --bundle ../SHA256SUMS.sigstore.json \
+  --certificate-identity "$ID" --certificate-oidc-issuer "$ISSUER" \
+  --certificate-github-workflow-sha "$(git rev-parse "refs/tags/$TAG^{commit}")" \
+  ../SHA256SUMS
+cd ..
+```
+
+The last command checks that the signing run was for the commit the tag points
+to. These commands have not been tried against a real release yet; there is
+none.
 
 For the image:
 

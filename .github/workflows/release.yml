@@ -1,7 +1,7 @@
 # Runs when a tag like v0.1.0 is pushed. It builds one archive per platform
 # (linux and darwin, amd64 and arm64), signs the checksums with cosign
-# (keyless), publishes a GitHub release with an SPDX SBOM and the krew
-# manifest, and pushes a multi-arch image to ghcr.io with provenance and an
+# (keyless), publishes a GitHub release with the CHANGELOG.md section, an SPDX
+# SBOM and the krew manifest, and pushes a multi-arch image to ghcr.io with provenance and an
 # SBOM. docs/RELEASING.md has the steps.
 #
 # Nothing here uses a shared cache: nothing from another run may end up in a
@@ -39,11 +39,23 @@ jobs:
           # All branches and their history, for the check below.
           fetch-depth: 0
           persist-credentials: false
+      # Every release has a signed tag. The API is asked, because checkout
+      # does not keep the tag object.
+      - name: The tag must be signed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          read -r type sha < <(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
+          if [ "$type" != tag ] || [ "$(gh api "repos/$GH_REPO/git/tags/$sha" --jq .verification.verified)" != true ]; then
+            echo "$TAG is not a signed tag that GitHub can verify: use git tag -s"; exit 1
+          fi
       # This stops a tag made by mistake on an unmerged commit. It can't stop
       # someone who also changes this file in that commit: see SECURITY.md.
       - name: The tagged commit must be on main
         run: |
-          if ! git merge-base --is-ancestor HEAD origin/main; then
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
             echo "$TAG is not on main"; exit 1
           fi
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -139,7 +151,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "$SUMS_SHA256  dist/SHA256SUMS" | sha256sum --check --strict
-          files=(gpuwarden.yaml)
+          files=(gpuwarden.yaml release-notes.md)
           for p in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
             files+=("gpuwarden-$TAG-$p.tar.gz")
           done
@@ -167,9 +179,9 @@ jobs:
           set -euo pipefail
           flags=()
           case "$TAG" in *-*) flags+=(--prerelease) ;; esac
-          gh release create "$TAG" dist/* --title "$TAG" --verify-tag --generate-notes \
-            --notes "What is tested and what is not: https://github.com/${GH_REPO}/blob/${TAG}/CHANGELOG.md" \
-            "${flags[@]}"
+          # The changelog section, then GitHub's list of pull requests.
+          gh release create "$TAG" dist/* --title "$TAG" --verify-tag \
+            --notes-file dist/release-notes.md --generate-notes "${flags[@]}"
 
   image:
     runs-on: ubuntu-latest

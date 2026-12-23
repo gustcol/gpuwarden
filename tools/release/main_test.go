@@ -168,7 +168,8 @@ func TestPublishExpectsEveryPlatform(t *testing.T) {
 	for _, p := range platforms {
 		names = append(names, p.OS+"-"+p.Arch)
 	}
-	for _, want := range []string{"for p in " + strings.Join(names, " ") + "; do", manifestFile} {
+	for _, want := range []string{"for p in " + strings.Join(names, " ") + "; do", manifestFile,
+		"--notes-file dist/" + notesFile} {
 		if !strings.Contains(string(data), want) {
 			t.Errorf("release.yml does not contain %q", want)
 		}

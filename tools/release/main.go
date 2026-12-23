@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command release builds the release files: one archive per platform with the
-// binary, LICENSE and THIRD_PARTY_NOTICES, SHA256SUMS over the archives, and
-// the krew manifest. With -notices it rewrites THIRD_PARTY_NOTICES instead.
+// binary, LICENSE and THIRD_PARTY_NOTICES, the krew manifest, the release text
+// from CHANGELOG.md and SHA256SUMS over all of them. A release tag without a
+// dated changelog section fails. With -notices it rewrites
+// THIRD_PARTY_NOTICES instead.
 // The release workflow and `make release-dry` both run it, from the
 // repository root. It signs and publishes nothing.
 //
@@ -148,6 +150,17 @@ func run(version, out string, release bool) error {
 	if err != nil {
 		return fmt.Errorf("run from the repository root: %w", err)
 	}
+	// Checked before the build, so a missing entry fails at once.
+	var notes []byte
+	if tagVersion.MatchString(version) {
+		changelog, err := os.ReadFile(changelogFile)
+		if err != nil {
+			return err
+		}
+		if notes, err = releaseNotes(string(changelog), version); err != nil {
+			return err
+		}
+	}
 	thirdParty, err := os.ReadFile(noticesFile)
 	if err != nil {
 		return err
@@ -192,9 +205,13 @@ func run(version, out string, release bool) error {
 		if err := os.WriteFile(filepath.Join(out, manifestFile), manifest, 0o644); err != nil {
 			return err
 		}
-		files = append(files, sum{manifestFile, fmt.Sprintf("%x", sha256.Sum256(manifest))})
+		if err := os.WriteFile(filepath.Join(out, notesFile), notes, 0o644); err != nil {
+			return err
+		}
+		files = append(files, sum{manifestFile, fmt.Sprintf("%x", sha256.Sum256(manifest))},
+			sum{notesFile, fmt.Sprintf("%x", sha256.Sum256(notes))})
 	} else {
-		fmt.Printf("no krew manifest: %s is not a release tag\n", version)
+		fmt.Printf("no krew manifest or release notes: %s is not a release tag\n", version)
 	}
 	sums := checksums(files)
 	fmt.Print(sums)

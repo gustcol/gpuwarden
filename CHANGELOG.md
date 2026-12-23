@@ -1,20 +1,38 @@
 # Changelog
 
+Changes that users notice. Each release has a dated section, and its text is
+the text of the GitHub release. The version rules are in
+[docs/RELEASING.md](docs/RELEASING.md#version-numbers).
+
+## Unreleased
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Security
+
 ## 0.1.0 (not released yet)
 
 The first release. This is early software: nothing has been validated in
 production.
 
-### What is in it
+### Added
 
-- `gpuwarden scan`: 71 rules for Kubernetes, OpenShift and Slurm. It reads a
+- `gpuwarden scan`: 72 rules for Kubernetes, OpenShift and Slurm. It reads a
   live cluster or saved files, changes nothing, and writes text, JSON or a
   single HTML page. A check it could not run is listed as skipped.
 - `gpuwarden verify`: probes that act as one tenant and try to reach another
   through GPU memory, shared memory, scratch files, the network or a GPU it
   never asked for. For lab clusters only: it creates pods, some privileged.
 - `gpuwarden agent` and `gpuwarden anomaly`: record which pod uses each GPU on
-  a node, then look for GPU use that nobody requested.
+  a node, then look for GPU use that nobody requested. The agent reads the
+  dcgm-exporter metric names used up to 4.8.4 and the ones introduced in 4.9.0,
+  and reports GPU use as unknown when it finds neither.
+- GPW-114: Slurm metrics that can be read without a login, on Slurm 25.11 and
+  newer.
 - `gpuwarden correlate`: joins scheduler, GPU, network and host records.
   Experimental.
 - Downloads for linux and darwin (amd64 and arm64), with signed checksums and
@@ -42,6 +60,9 @@ production.
 - `correlate` misses the slow leak and the paused variant in its own synthetic
   evaluation, and reports a planned agent outage as an attack. See
   [docs/CORRELATE.md](docs/CORRELATE.md).
+- GPW-114 has not been tried against a running Slurm controller.
+- The dcgm-exporter names were checked on recorded output from 4.8.4 and
+  4.10.0 with an idle GPU and no pod labels.
 - MIG has not been tested with the agent or the GPU memory probe.
 - The lab tests above were run before this release. They were not repeated
   with the published downloads, and installing through krew has not been tried
