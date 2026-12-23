@@ -628,6 +628,9 @@ each project documents it:
   container other tenants can reach. A NetworkPolicy field of the wrong type
   leaves the scan incomplete (exit 3). When no other namespace can reach the
   pod on any port, none of these is listed.
+- The work is limited per container (32 launches, 64 KiB of command text), per
+  pod and per namespace, so that a tenant can't hold up the scan. What goes over
+  a limit is listed as not judged. Other namespaces are not affected.
 - In saved files the rule needs the `Namespace` object or a NetworkPolicy of
   the namespace. Without either, the input may just leave the policies out,
   and the server is listed as not judged.
