@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/anomaly"
+	"github.com/gustcol/gpuwarden/pkg/lists"
 )
 
 // SchemaVersion is the value of schemaVersion in the JSON report.
@@ -248,6 +249,10 @@ type Config struct {
 	GapMin         time.Duration // a gap is at least this long
 	GapFactor      float64       // and at least this many collection intervals
 	MismatchRounds int           // rounds two layers must disagree before it is reported
+
+	// Lists are the operator's own lists. Nil means none. Their pool and
+	// process entries only ever add evidence or findings to XLR-002.
+	Lists *lists.Lists
 }
 
 // DefaultConfig returns the defaults documented in docs/CORRELATE.md. They are
