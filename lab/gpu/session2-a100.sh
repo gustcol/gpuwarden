@@ -15,6 +15,8 @@ SESSION_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH
 . "$KIT_DIR/gpu.sh"
 # shellcheck source=k8s.sh
 . "$KIT_DIR/k8s.sh"
+# shellcheck source=migcross.sh
+. "$KIT_DIR/migcross.sh"
 # shellcheck source=slurm.sh
 . "$KIT_DIR/slurm.sh"
 
@@ -45,6 +47,7 @@ step slurm-install 900 fetch,build        -      "Slurm on this node"
 step slurm-gpu     600 slurm-install      -      "ConstrainDevices off and on, GPW-100"
 step slurm-epilog  300 slurm-gpu          -      "node-check in a job epilog"
 step mig           900 mig-check,gpu-operator - "MIG (last)"
+step mig-cross     1500 mig-check,gpu-operator  -      "two MIG slices: can one read the other"
 step versions       60 -                  always "versions"
 step sanitize      120 -                  always "copy without host names, addresses and ids"
 

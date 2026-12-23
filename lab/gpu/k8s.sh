@@ -160,6 +160,8 @@ run_neb() {
   [ -n "$line" ] || cant "no result for $id (exit $RC)"
   verdict="$(printf '%s' "$line" | cut -f5)"
   text="$(printf '%s' "$line" | cut -f6)"
+  # An extra condition a step puts on a good result.
+  if [ -n "${NEB_CHECK:-}" ] && [ "$verdict" = PASS ]; then "$NEB_CHECK"; fi
   case "$verdict" in
     PASS) pass "$text" ;;
     FAIL) fail "$text" ;;
@@ -227,6 +229,7 @@ spec:
         limits: {cpu: "1", memory: 1Gi, nvidia.com/gpu: "1"}
 YAML
 }
+gpus_are() { [ "$(gpu_allocatable)" = "$1" ]; }
 replicas_are() { [ "$(node_label nvidia.com/gpu.replicas)" = "$1" ] && [ "$(gpu_allocatable)" = "$1" ]; }
 replicas_back() { [ "$(node_label nvidia.com/gpu.replicas)" != 4 ]; }
 ts_cleanup() {
@@ -260,9 +263,9 @@ YAML
   until_ok 300 replicas_are $((n * 4)) || cant "the node did not advertise 4 replicas per GPU in 5 minutes"
   note "nvidia.com/gpu.replicas=$(node_label nvidia.com/gpu.replicas), sharing strategy '$(node_label nvidia.com/gpu.sharing-strategy)'"
   ts_pod tenant-a
+  until_ok 180 kc wait --for=condition=Ready -n tenant-a pod/gpw-share --timeout=10s || cant "the tenant-a pod did not start"
   gw_scan "$STEP_DIR/one-tenant.json"
   ts_pod tenant-b
-  until_ok 180 kc wait --for=condition=Ready -n tenant-a pod/gpw-share --timeout=10s || cant "the tenant-a pod did not start"
   until_ok 180 kc wait --for=condition=Ready -n tenant-b pod/gpw-share --timeout=10s || cant "the tenant-b pod did not start"
   gw_scan "$STEP_DIR/two-tenants.json"
   ! has_rule "$STEP_DIR/one-tenant.json" GPW-048 || fail "GPW-048 fired with one tenant on the node"
@@ -272,7 +275,7 @@ YAML
 
 # --- GPU metrics exposure: GPW-067 and verify b6 ---
 fetch_metrics() { # NAMESPACE NAME: 0 when a pod there reads GPU metrics
-  kc create namespace "$1" --dry-run=client -o yaml | kc apply -f - >/dev/null
+  kc get namespace "$1" >/dev/null 2>&1 || kc create namespace "$1" >/dev/null
   kc -n "$1" delete pod "$2" --ignore-not-found --wait=true >/dev/null
   kc -n "$1" run "$2" --image="$IMAGE_BUSYBOX" --restart=Never --command -- \
     sh -c "wget -T 10 -qO- $DCGM_SVC_URL | grep -m 3 '^DCGM_FI_'" >/dev/null
@@ -289,7 +292,7 @@ metrics_cleanup() {
 }
 
 step_gpu_metrics() {
-  local open=no closed=no b6="not in this build" scan067=no
+  local open=no closed=no allowed=no again=no b6="not in this build" scan067=no
   trap metrics_cleanup EXIT
   kc -n "$GPU_NS" get svc nvidia-dcgm-exporter >/dev/null || cant "there is no nvidia-dcgm-exporter service"
   kc apply -f "$REPO_ROOT/lab/e2-tenants.yaml"
@@ -321,8 +324,18 @@ YAML
   sleep 10
   if fetch_metrics gpw-lab-open after; then closed=no; else closed=yes; fi
   note "with an ingress policy on the exporter the fetch is blocked: $closed"
+  # A blocked fetch means little unless the exporter still serves: ask from a pod
+  # the policy allows, then take the policy away and ask from the first one again.
+  if fetch_metrics "$GPU_NS" gpw-lab-allowed; then allowed=yes; fi
+  note "a pod the policy allows still reads them: $allowed"
+  kc -n "$GPU_NS" delete networkpolicy gpw-lab-exporter
+  sleep 10
+  if fetch_metrics gpw-lab-open again; then again=yes; fi
+  note "with the policy removed the open namespace reads them again: $again"
   [ "$open" = yes ] || cant "the exporter was not readable even without a policy, so nothing was tested"
   [ "$closed" = yes ] || fail "the ingress policy did not block the fetch"
+  [ "$allowed" = yes ] && [ "$again" = yes ] \
+    || cant "the exporter stopped answering during the test, so the blocked fetch may not be the policy's doing"
   [ "$scan067" != "not in this build" ] && [ "$b6" != "not in this build" ] \
     || cant "GPW-067 or verify b6 is not in this build (commit $(repo_commit)): run this step again with a newer one"
   [ "$b6" != INCONCLUSIVE ] || cant "verify b6 could not tell, see b6.json"
@@ -355,11 +368,26 @@ with tarfile.open(out, "w") as t:
 PY
 }
 
+# A run in which the GPU never did anything shows nothing about the detectors.
+load_seen() {
+  local f
+  f="$(ls "$STEP_DIR"/run/*/T6-telemetry.jsonl 2>/dev/null | head -n 1)"
+  python3 -I - "${f:-/dev/null}" <<'PY' || cant "no tenant-a usage record with a GPU load above 0%"
+import json, sys
+for line in open(sys.argv[1]):
+    r = json.loads(line)
+    if r.get("namespace") == "tenant-a" and (r.get("gpuUtilPercent") or 0) > 0:
+        sys.exit(0)
+sys.exit(1)
+PY
+}
+
 step_telemetry() {
   [ "$(gpu_allocatable)" -ge 1 ] || cant "no allocatable nvidia.com/gpu"
   agent_image "$LAB_HOME/agent.tar"
   run k3s ctr -n k8s.io images import "$LAB_HOME/agent.tar"
   export AGENT_IMAGE="$AGENT_TAG"
+  NEB_CHECK=load_seen
   run_neb T6 0
 }
 
@@ -386,7 +414,14 @@ step_mig() {
     || cant "the node does not advertise the slices"
   note "allocatable nvidia.com/gpu: $(gpu_allocatable), replicas label '$(node_label nvidia.com/gpu.replicas)'"
   kc apply -f "$REPO_ROOT/lab/e2-tenants.yaml"
+  # The sharing rules judge running pods: give each tenant a slice first.
+  local ns
+  for ns in tenant-a tenant-b; do
+    ts_pod "$ns"
+    until_ok 240 kc wait --for=condition=Ready -n "$ns" pod/gpw-share --timeout=10s || cant "the $ns pod did not get a slice"
+  done
   gw_scan "$STEP_DIR/scan.json"
+  for ns in tenant-a tenant-b; do kc -n "$ns" delete pod gpw-share --wait=true --timeout=90s; done
   note "GPU sharing rules in the scan: $(python3 -I -c 'import json,sys
 print(" ".join(sorted({f["ruleId"] for f in json.load(open(sys.argv[1]))["findings"] if "GPW-035" <= f["ruleId"] <= "GPW-049"})) or "none")' "$STEP_DIR/scan.json")"
   # What the exporter serves for MIG instances, which TELEMETRY.md has not seen.
