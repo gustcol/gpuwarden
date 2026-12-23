@@ -571,6 +571,9 @@ func TestPlatformNamespacesLeaveOnlyTheirRulesOpen(t *testing.T) {
 		"SP 800-53 AC-3":  {"GPW-009", "GPW-047", "GPW-053", "GPW-066"},
 		"SP 800-53 AC-6":  {"GPW-042", "GPW-051", "GPW-054"},
 		"SP 800-53 SC-39": nil,
+		// Volumes and pods of a declared namespace are no tenant's.
+		"SP 800-53 SC-4": {"GPW-035", "GPW-036", "GPW-048", "GPW-065", "GPW-068", "GPW-072"},
+		"SP 800-53 CM-6": {"GPW-039"},
 	} {
 		var open []string
 		for _, g := range find(t, res, control).Gaps {
@@ -599,7 +602,8 @@ func TestPlatformRulesMatchTheSchema(t *testing.T) {
 		t.Error("docs/report.schema.json leaves out the rules a sharing config changes")
 	}
 	for id, want := range map[string]bool{"GPW-033": false, "GPW-034": true, "GPW-039": true, "GPW-040": false,
-		"GPW-042": true, "GPW-047": false, "GPW-055": false, "GPW-056": true, "GPW-066": true, "GPW-067": false} {
+		"GPW-042": true, "GPW-047": false, "GPW-055": false, "GPW-056": true, "GPW-066": true, "GPW-067": false,
+		"GPW-068": true, "GPW-069": false, "GPW-070": false, "GPW-071": false, "GPW-072": true} {
 		if skipsPlatformNamespaces(id) != want {
 			t.Errorf("%s: %v", id, !want)
 		}
@@ -712,6 +716,24 @@ func TestIncompleteScanIsSaid(t *testing.T) {
 	}
 }
 
+// A storage rule that could not judge something keeps its control from the
+// best result.
+func TestStorageNotesLeaveControlsOpen(t *testing.T) {
+	m := load(t)
+	data := []string{"SP 800-53 SC-4", "BSI C5:2026 OPS-31"}
+	settings := []string{"SP 800-53 CM-6", "NIS2 (EU) 2024/2690 Annex 6.3", "BSI C5:2026 OPS-26"}
+	for id, controls := range map[string][]string{"GPW-068": data, "GPW-069": settings,
+		"GPW-070": settings, "GPW-071": settings, "GPW-072": data} {
+		skips := []rules.Skip{{RuleID: id, Reason: rules.SkipNotJudged, Partial: true, Detail: "d"}}
+		for _, control := range controls {
+			a := find(t, Assess(m, scanReport(t, skips), allProbes(verify.Pass, verify.NotFound)), control)
+			if slices.Contains(a.Clean, id) || !slices.ContainsFunc(a.Gaps, func(g Gap) bool { return g.ID == id }) || a.Rank() == RankNothing {
+				t.Errorf("%s: %s %+v", id, control, a)
+			}
+		}
+	}
+}
+
 // A declared Slurm namespace leaves open the rules that do not judge it as a
 // tenant, like a declared platform namespace.
 func TestSlurmNamespacesLeaveOnlyTheirRulesOpen(t *testing.T) {
@@ -766,7 +788,7 @@ func TestTenantGroupingLeavesItsRulesOpen(t *testing.T) {
 			aiAccess:             nil,
 			"SP 800-53 AC-6":     nil,
 			"SP 800-53 AC-4(21)": {"GPW-058", "GPW-059"},
-			"SP 800-53 SC-4":     {"GPW-035", "GPW-036", "GPW-048", "GPW-065"},
+			"SP 800-53 SC-4":     {"GPW-035", "GPW-036", "GPW-048", "GPW-065", "GPW-068"},
 		} {
 			a := find(t, res, control)
 			var open []string
