@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# GPUs held through DRA. Admission cannot resolve a claim, see the guide.
+---
+{"apiVersion": "node.k8s.io/v1", "kind": "RuntimeClass", "metadata": {"name": "nvidia"}, "handler": "nvidia"}
+---
+{"apiVersion": "resource.k8s.io/v1", "kind": "DeviceClass", "metadata": {"name": "gpu.nvidia.com"}, "spec": {"selectors": [{"cel": {"expression": "device.driver == 'gpu.nvidia.com'"}}]}}
+---
+{"apiVersion": "resource.k8s.io/v1", "kind": "ResourceClaimTemplate", "metadata": {"name": "one-gpu", "namespace": "gpwt-team"}, "spec": {"spec": {"devices": {"requests": [{"name": "g", "exactly": {"deviceClassName": "gpu.nvidia.com"}}]}}}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "dra-env", "namespace": "gpwt-team"}, "spec": {"resourceClaims": [{"name": "g", "resourceClaimTemplateName": "one-gpu"}], "containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "env": [{"name": "NVIDIA_VISIBLE_DEVICES", "value": "all"}], "resources": {"claims": [{"name": "g"}]}}]}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "dra-runtime", "namespace": "gpwt-team"}, "spec": {"runtimeClassName": "nvidia", "resourceClaims": [{"name": "g", "resourceClaimTemplateName": "one-gpu"}], "containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "resources": {"claims": [{"name": "g"}]}}]}}

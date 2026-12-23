@@ -10,7 +10,7 @@ VERSION ?= $(shell tag=$$(git describe --tags --exact-match 2>/dev/null); \
 	  if [ -z "$$h" ]; then echo "$(BASE_VERSION)"; \
 	  else d=""; git diff --quiet HEAD 2>/dev/null || d=".dirty"; echo "$(BASE_VERSION)+$$h$$d"; fi; fi)
 
-.PHONY: build test vet fmt check clean release-dry notices demo correlate-eval
+.PHONY: build test test-policies vet fmt check clean release-dry notices demo correlate-eval
 
 build:
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/gpuwarden ./cmd/gpuwarden
@@ -24,7 +24,13 @@ vet:
 fmt:
 	@test -z "$$(gofmt -l cmd pkg test tools)" || (echo "run gofmt on:"; gofmt -l cmd pkg test tools; exit 1)
 
-check: fmt vet test
+check: fmt vet test test-policies
+
+# The policy tests are a module of their own: they need a CEL library that the
+# tool does not. -count=1 because they read files outside their module, which
+# the test cache does not watch.
+test-policies:
+	cd test/policies && go vet ./... && go test -count=1 ./...
 
 clean:
 	rm -rf bin out dist demo

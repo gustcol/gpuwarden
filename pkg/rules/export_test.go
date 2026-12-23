@@ -56,3 +56,11 @@ func SetNFSBudget(t interface{ Cleanup(func()) }, n int) {
 	nfsBudget = n
 	t.Cleanup(func() { nfsBudget = old })
 }
+
+// The policy pack in deploy/policies holds copies of these.
+var (
+	GPUHostDirs      = gpuHostDirs
+	GPUDriverClasses = gpuDriverClasses
+)
+
+const DRAClassPrefix = draClassPrefix

@@ -1,0 +1,406 @@
+# SPDX-License-Identifier: Apache-2.0
+# GPUWarden checks as Compliance Operator CustomRules (schema of 1.9.2).
+# Not yet run by the operator on a cluster.
+# See docs/GUIDE.md, "Admission and compliance policies".
+apiVersion: compliance.openshift.io/v1alpha1
+kind: CustomRule
+metadata:
+  name: gpuwarden-gpw-001-host-ipc
+  namespace: openshift-compliance
+  annotations:
+    gpuwarden.io/rule: GPW-001
+spec:
+  id: GPW-001
+  title: "Pod shares the host IPC namespace"
+  description: "GPW-001: the pod sets hostIPC. It can read the shared memory of other pods on the node, GPU pods included. Remove hostIPC."
+  failureReason: "GPW-001: the pod sets hostIPC. It can read the shared memory of other pods on the node, GPU pods included. Remove hostIPC. Run gpuwarden scan to see which objects."
+  severity: high
+  checkType: Platform
+  scannerType: CEL
+  inputs:
+    - name: pods
+      kubernetesInputSpec:
+        apiVersion: v1
+        resource: pods
+    - name: deployments
+      kubernetesInputSpec:
+        group: apps
+        apiVersion: v1
+        resource: deployments
+    - name: statefulsets
+      kubernetesInputSpec:
+        group: apps
+        apiVersion: v1
+        resource: statefulsets
+    - name: daemonsets
+      kubernetesInputSpec:
+        group: apps
+        apiVersion: v1
+        resource: daemonsets
+    - name: jobs
+      kubernetesInputSpec:
+        group: batch
+        apiVersion: v1
+        resource: jobs
+    - name: cronjobs
+      kubernetesInputSpec:
+        group: batch
+        apiVersion: v1
+        resource: cronjobs
+  # The first list below holds the platform namespaces that are not judged,
+  # besides openshift and openshift-*. Add the GPU Operator's namespace
+  # (nvidia-gpu-operator) there.
+  expression: |-
+    !([['kube-system', 'kube-public', 'kube-node-lease']].exists(platform,
+      (pods.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec) +
+      deployments.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec.template.spec) +
+      statefulsets.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec.template.spec) +
+      daemonsets.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec.template.spec) +
+      jobs.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec.template.spec) +
+      cronjobs.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec.jobTemplate.spec.template.spec)).exists(s,
+        has(s.hostIPC) && s.hostIPC)))
+---
+apiVersion: compliance.openshift.io/v1alpha1
+kind: CustomRule
+metadata:
+  name: gpuwarden-gpw-007-host-shm
+  namespace: openshift-compliance
+  annotations:
+    gpuwarden.io/rule: GPW-007
+spec:
+  id: GPW-007
+  title: "Host shared memory mounted into the pod"
+  description: "GPW-007: a hostPath volume mounts the host's /dev/shm. Use an emptyDir with medium Memory instead. A path over 512 characters, or a hostPath among more than 64 volumes, is reported without being read."
+  failureReason: "GPW-007: a hostPath volume mounts the host's /dev/shm. Use an emptyDir with medium Memory instead. A path over 512 characters, or a hostPath among more than 64 volumes, is reported without being read. Run gpuwarden scan to see which objects."
+  severity: high
+  checkType: Platform
+  scannerType: CEL
+  inputs:
+    - name: pods
+      kubernetesInputSpec:
+        apiVersion: v1
+        resource: pods
+    - name: deployments
+      kubernetesInputSpec:
+        group: apps
+        apiVersion: v1
+        resource: deployments
+    - name: statefulsets
+      kubernetesInputSpec:
+        group: apps
+        apiVersion: v1
+        resource: statefulsets
+    - name: daemonsets
+      kubernetesInputSpec:
+        group: apps
+        apiVersion: v1
+        resource: daemonsets
+    - name: jobs
+      kubernetesInputSpec:
+        group: batch
+        apiVersion: v1
+        resource: jobs
+    - name: cronjobs
+      kubernetesInputSpec:
+        group: batch
+        apiVersion: v1
+        resource: cronjobs
+  # The first list below holds the platform namespaces that are not judged,
+  # besides openshift and openshift-*. Add the GPU Operator's namespace
+  # (nvidia-gpu-operator) there.
+  expression: |-
+    !([['kube-system', 'kube-public', 'kube-node-lease']].exists(platform,
+      (pods.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec) +
+      deployments.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec.template.spec) +
+      statefulsets.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec.template.spec) +
+      daemonsets.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec.template.spec) +
+      jobs.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec.template.spec) +
+      cronjobs.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec.jobTemplate.spec.template.spec)).exists(s,
+        has(s.volumes) && s.volumes.exists(v, has(v.hostPath) &&
+          (size(s.volumes) > 64 || size(v.hostPath.path) > 512 ||
+          v.hostPath.path.matches(r'(?s)^(/+\.)*/+dev(/+\.)*/+shm(/.*)?$'))))))
+---
+apiVersion: compliance.openshift.io/v1alpha1
+kind: CustomRule
+metadata:
+  name: gpuwarden-gpw-008-gpu-device-hostpath
+  namespace: openshift-compliance
+  annotations:
+    gpuwarden.io/rule: GPW-008
+spec:
+  id: GPW-008
+  title: "GPU, InfiniBand or IPMI device path mounted directly"
+  description: "GPW-008: a hostPath volume reaches a GPU, InfiniBand, IPMI or GPU driver path on the host. Request devices through a device plugin resource or a claim instead. A path over 512 characters, or a hostPath among more than 64 volumes, is reported without being read."
+  failureReason: "GPW-008: a hostPath volume reaches a GPU, InfiniBand, IPMI or GPU driver path on the host. Request devices through a device plugin resource or a claim instead. A path over 512 characters, or a hostPath among more than 64 volumes, is reported without being read. Run gpuwarden scan to see which objects."
+  severity: high
+  checkType: Platform
+  scannerType: CEL
+  inputs:
+    - name: pods
+      kubernetesInputSpec:
+        apiVersion: v1
+        resource: pods
+    - name: deployments
+      kubernetesInputSpec:
+        group: apps
+        apiVersion: v1
+        resource: deployments
+    - name: statefulsets
+      kubernetesInputSpec:
+        group: apps
+        apiVersion: v1
+        resource: statefulsets
+    - name: daemonsets
+      kubernetesInputSpec:
+        group: apps
+        apiVersion: v1
+        resource: daemonsets
+    - name: jobs
+      kubernetesInputSpec:
+        group: batch
+        apiVersion: v1
+        resource: jobs
+    - name: cronjobs
+      kubernetesInputSpec:
+        group: batch
+        apiVersion: v1
+        resource: cronjobs
+  # The first list below holds the platform namespaces that are not judged,
+  # besides openshift and openshift-*. Add the GPU Operator's namespace
+  # (nvidia-gpu-operator) there.
+  expression: |-
+    !([['kube-system', 'kube-public', 'kube-node-lease']].exists(platform,
+      (pods.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec) +
+      deployments.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec.template.spec) +
+      statefulsets.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec.template.spec) +
+      daemonsets.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec.template.spec) +
+      jobs.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec.template.spec) +
+      cronjobs.items.filter(o, !(o.metadata.namespace in platform ||
+          o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, o.spec.jobTemplate.spec.template.spec)).exists(s,
+        has(s.volumes) && s.volumes.exists(v, has(v.hostPath) &&
+          (size(s.volumes) > 64 || size(v.hostPath.path) > 512 ||
+          v.hostPath.path.matches(r'(?s)^((/+\.?)+$|(/+\.)*/+(dev((/+\.?)*$|(/+\.)*/+((nvidia|dri).*$|infiniband(/.*)?$|ipmi(dev)?((?-s:/.*)$|[0-9]*(/+\.?)*$)))|var((/+\.?)*$|(/+\.)*/+lib((/+\.?)*$|(/+\.)*/+kubelet((/+\.?)*$|(/+\.)*/+(device-plugins|pod-resources)(/.*)?$)))|(var(/+\.)*/+)?run((/+\.?)*$|(/+\.)*/+(nvidia|nvidia-container-devices)(/.*)?$)|proc(/+\.)*/+driver(/+\.)*/+nvidia(/.*)?$))'))))))
+---
+apiVersion: compliance.openshift.io/v1alpha1
+kind: CustomRule
+metadata:
+  name: gpuwarden-gpw-009-visible-devices
+  namespace: openshift-compliance
+  annotations:
+    gpuwarden.io/rule: GPW-009
+spec:
+  id: GPW-009
+  title: "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES or a device mount"
+  description: "GPW-009: a container sets NVIDIA_VISIBLE_DEVICES, or takes it from a reference that can't be read here, and requests no NVIDIA GPU that counts. Remove the variable and request the GPU as a resource. More than 64 containers or 256 variables are reported without being read. GPW-009: a hostPath volume is mounted under /var/run/nvidia-container-devices, which asks NVIDIA's container toolkit for devices past the scheduler, with a GPU request too. Remove the mount and request the GPU as a resource. A path over 128 characters, more than 4 such mounts or 64 mounts in a container, or more than 64 containers are reported without being read."
+  failureReason: "GPW-009: a container sets NVIDIA_VISIBLE_DEVICES, or takes it from a reference that can't be read here, and requests no NVIDIA GPU that counts. Remove the variable and request the GPU as a resource. More than 64 containers or 256 variables are reported without being read. GPW-009: a hostPath volume is mounted under /var/run/nvidia-container-devices, which asks NVIDIA's container toolkit for devices past the scheduler, with a GPU request too. Remove the mount and request the GPU as a resource. A path over 128 characters, more than 4 such mounts or 64 mounts in a container, or more than 64 containers are reported without being read. Run gpuwarden scan to see which objects."
+  severity: high
+  checkType: Platform
+  scannerType: CEL
+  inputs:
+    - name: pods
+      kubernetesInputSpec:
+        apiVersion: v1
+        resource: pods
+    - name: deployments
+      kubernetesInputSpec:
+        group: apps
+        apiVersion: v1
+        resource: deployments
+    - name: statefulsets
+      kubernetesInputSpec:
+        group: apps
+        apiVersion: v1
+        resource: statefulsets
+    - name: daemonsets
+      kubernetesInputSpec:
+        group: apps
+        apiVersion: v1
+        resource: daemonsets
+    - name: jobs
+      kubernetesInputSpec:
+        group: batch
+        apiVersion: v1
+        resource: jobs
+    - name: cronjobs
+      kubernetesInputSpec:
+        group: batch
+        apiVersion: v1
+        resource: cronjobs
+  # The first list below holds the platform namespaces that are not judged,
+  # besides openshift and openshift-*. Add the GPU Operator's namespace
+  # (nvidia-gpu-operator) there.
+  expression: |-
+    !([['kube-system', 'kube-public', 'kube-node-lease']].exists(platform,
+      [[]].exists(extra,
+        (pods.items.filter(o, !(o.metadata.namespace in platform ||
+            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec, false]) +
+        deployments.items.filter(o, !(o.metadata.namespace in platform ||
+            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true]) +
+        statefulsets.items.filter(o, !(o.metadata.namespace in platform ||
+            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true]) +
+        daemonsets.items.filter(o, !(o.metadata.namespace in platform ||
+            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true]) +
+        jobs.items.filter(o, !(o.metadata.namespace in platform ||
+            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true]) +
+        cronjobs.items.filter(o, !(o.metadata.namespace in platform ||
+            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.jobTemplate.spec.template.spec, true])).exists(w,
+          [w[1] && has(w[0].nodeName) && w[0].nodeName != ''].exists(pinned,
+            [w[0]].exists(s,
+              ([
+                has(s.containers) ? s.containers : [],
+                has(s.initContainers) ? s.initContainers : [],
+                has(s.ephemeralContainers) ? s.ephemeralContainers : []].exists(l,
+                l.exists(c,
+                  has(c.env) && (size(l) > 64 ||
+                  !(!pinned && has(c.resources) && has(c.resources.limits) &&
+                    size(c.resources.limits) <= 16 && (c.resources.limits.exists(k,
+                      (k in extra ||
+                      k in ['deviceclass.resource.kubernetes.io/gpu.nvidia.com', 'deviceclass.resource.kubernetes.io/mig.nvidia.com', 'deviceclass.resource.kubernetes.io/vfio.gpu.nvidia.com']) &&
+                      string(c.resources.limits[k]) != '0') ||
+                    [c.resources.limits.filter(k, k.startsWith('nvidia.com/'))].exists(n,
+                      size(n) <= 4 && n.exists(k,
+                        k.matches(r'^nvidia\.com/(gpu|mig-([0-9]+c\.)?[0-9]+g\.[0-9]+gb(\.me(\.all)?|-me|\.gfx)?)(\.shared)?$') &&
+                        string(c.resources.limits[k]) != '0')))) &&
+                  (size(c.env) > 256 || c.env.exists(e, e.name == 'NVIDIA_VISIBLE_DEVICES' &&
+                    (has(e.valueFrom) || has(e.value) && !(e.value in ['', 'none', 'void'])))))))) ||
+              (has(s.volumes) && s.volumes.exists(v, has(v.hostPath)) &&
+                [size(s.volumes) > 64 ? [] : s.volumes.map(v, has(v.hostPath), v.name)].exists(hosts,
+                  [
+                has(s.containers) ? s.containers : [],
+                has(s.initContainers) ? s.initContainers : [],
+                has(s.ephemeralContainers) ? s.ephemeralContainers : []].exists(l,
+                    l.exists(c,
+                      has(c.volumeMounts) && (size(l) > 64 || size(c.volumeMounts) > 64 ||
+                      [c.volumeMounts.map(m,
+                        m.mountPath.contains('nvidia-container-devices') &&
+                        (size(s.volumes) > 64 || m.name in hosts) &&
+                        !(has(m.subPath) && m.subPath != '') &&
+                        !(has(m.subPathExpr) && m.subPathExpr != ''),
+                        m.mountPath)].exists(p,
+                          size(p) > 4 || p.exists(t, size(t) > 128 ||
+                            t.contains('..') && t.matches(r'(^|/)\.\.(/|$)') ||
+                            t.matches(r'(?s)^(\.?/)*var(/+\.)*/+run(/+\.)*/+nvidia-container-devices([^/]|(/+\.)*/+([^/.]|\.[^/]))'))))))))))))))
+---
+apiVersion: compliance.openshift.io/v1alpha1
+kind: CustomRule
+metadata:
+  name: gpuwarden-gpw-047-nvidia-runtime
+  namespace: openshift-compliance
+  annotations:
+    gpuwarden.io/rule: GPW-047
+spec:
+  id: GPW-047
+  title: "Workload uses the NVIDIA runtime class without requesting a GPU"
+  description: "GPW-047: the pod uses an NVIDIA RuntimeClass and no container requests an NVIDIA GPU. Remove runtimeClassName or request a GPU resource. In a new pod or a template that sets nodeName, a request does not count."
+  failureReason: "GPW-047: the pod uses an NVIDIA RuntimeClass and no container requests an NVIDIA GPU. Remove runtimeClassName or request a GPU resource. In a new pod or a template that sets nodeName, a request does not count. Run gpuwarden scan to see which objects."
+  severity: high
+  checkType: Platform
+  scannerType: CEL
+  inputs:
+    - name: pods
+      kubernetesInputSpec:
+        apiVersion: v1
+        resource: pods
+    - name: deployments
+      kubernetesInputSpec:
+        group: apps
+        apiVersion: v1
+        resource: deployments
+    - name: statefulsets
+      kubernetesInputSpec:
+        group: apps
+        apiVersion: v1
+        resource: statefulsets
+    - name: daemonsets
+      kubernetesInputSpec:
+        group: apps
+        apiVersion: v1
+        resource: daemonsets
+    - name: jobs
+      kubernetesInputSpec:
+        group: batch
+        apiVersion: v1
+        resource: jobs
+    - name: cronjobs
+      kubernetesInputSpec:
+        group: batch
+        apiVersion: v1
+        resource: cronjobs
+  # The first list below holds the platform namespaces that are not judged,
+  # besides openshift and openshift-*. Add the GPU Operator's namespace
+  # (nvidia-gpu-operator) there.
+  expression: |-
+    !([['kube-system', 'kube-public', 'kube-node-lease']].exists(platform,
+      [[]].exists(extra,
+        [['nvidia', 'nvidia-cdi', 'nvidia-legacy']].exists(classes,
+          (pods.items.filter(o, !(o.metadata.namespace in platform ||
+              o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec, false]) +
+          deployments.items.filter(o, !(o.metadata.namespace in platform ||
+              o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true]) +
+          statefulsets.items.filter(o, !(o.metadata.namespace in platform ||
+              o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true]) +
+          daemonsets.items.filter(o, !(o.metadata.namespace in platform ||
+              o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true]) +
+          jobs.items.filter(o, !(o.metadata.namespace in platform ||
+              o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true]) +
+          cronjobs.items.filter(o, !(o.metadata.namespace in platform ||
+              o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.jobTemplate.spec.template.spec, true])).exists(w,
+            [w[1] && has(w[0].nodeName) && w[0].nodeName != ''].exists(pinned,
+              [w[0]].exists(s,
+                has(s.runtimeClassName) && s.runtimeClassName in classes &&
+                  ![
+                  has(s.containers) ? s.containers : [],
+                  has(s.initContainers) ? s.initContainers : [],
+                  has(s.ephemeralContainers) ? s.ephemeralContainers : []].exists(l,
+                    size(l) <= 64 && l.exists(c,
+                      !pinned && has(c.resources) && has(c.resources.limits) &&
+                      size(c.resources.limits) <= 16 && (c.resources.limits.exists(k,
+                        (k in extra ||
+                        k in ['deviceclass.resource.kubernetes.io/gpu.nvidia.com', 'deviceclass.resource.kubernetes.io/mig.nvidia.com', 'deviceclass.resource.kubernetes.io/vfio.gpu.nvidia.com']) &&
+                        string(c.resources.limits[k]) != '0') ||
+                      [c.resources.limits.filter(k, k.startsWith('nvidia.com/'))].exists(n,
+                        size(n) <= 4 && n.exists(k,
+                          k.matches(r'^nvidia\.com/(gpu|mig-([0-9]+c\.)?[0-9]+g\.[0-9]+gb(\.me(\.all)?|-me|\.gfx)?)(\.shared)?$') &&
+                          string(c.resources.limits[k]) != '0'))))))))))))
+---
+apiVersion: compliance.openshift.io/v1alpha1
+kind: TailoredProfile
+metadata:
+  name: gpuwarden
+  namespace: openshift-compliance
+spec:
+  title: GPUWarden single-object checks
+  description: Checks of GPU tenant isolation that one object is enough to judge.
+  enableRules:
+    - kind: CustomRule
+      name: gpuwarden-gpw-001-host-ipc
+      rationale: GPUWarden GPW-001
+    - kind: CustomRule
+      name: gpuwarden-gpw-007-host-shm
+      rationale: GPUWarden GPW-007
+    - kind: CustomRule
+      name: gpuwarden-gpw-008-gpu-device-hostpath
+      rationale: GPUWarden GPW-008
+    - kind: CustomRule
+      name: gpuwarden-gpw-009-visible-devices
+      rationale: GPUWarden GPW-009
+    - kind: CustomRule
+      name: gpuwarden-gpw-047-nvidia-runtime
+      rationale: GPUWarden GPW-047

@@ -8,6 +8,12 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- `deploy/policies/` holds GPW-001, 007, 008, 009 and 047 as
+  ValidatingAdmissionPolicies, Kyverno policies and Compliance Operator custom
+  rules. They only report by default. The first two forms were tried on a kind
+  cluster without GPUs. The Compliance Operator form has not been run by the
+  operator
+  ([Admission and compliance policies](docs/GUIDE.md#admission-and-compliance-policies)).
 - Five rules on shared storage between tenants
   ([what they read](docs/GUIDE.md#shared-storage-gpw-068-to-gpw-072)):
   GPW-068 for volumes of two tenants on one directory, GPW-069 for a shared
