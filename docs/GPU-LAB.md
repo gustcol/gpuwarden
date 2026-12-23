@@ -171,6 +171,11 @@ Without a GPU or SEV-SNP, on an Ubuntu 24.04 VM under KVM:
   download and checksum, the Go build, k3s, T0 to T4 and T7, the container
   toolkit, installing the GPU Operator chart, and Slurm with `ConstrainDevices`
   on and off against a device file with no driver behind it.
+- With stand-ins on k3s: GPW-048 with time slicing against made-up GPU capacity,
+  GPW-067 and `verify b6` against a made-up exporter, and the telemetry agent
+  starting from the image the kit builds.
+- The real `nvattest` package installing and running up to the point where it
+  needs a driver.
 - With made-up parts: sessions 1 and 3 with a fake `nvidia-smi`, and
   `snpguest`, `nvattest` and `gpuwarden` replaced by a test binary that signs
   evidence with test keys. The verify code was the real one.
