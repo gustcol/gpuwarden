@@ -8,6 +8,11 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- `deploy/slurm/gpuwarden-sacct-export.sh` writes one `sacct` export per day,
+  with a systemd service and timer. `correlate` reads the period and the flags
+  from the file, so it needs no `--sacct-span`, and refuses a file that was
+  cut, joined or edited. Tried with a stand-in `sacct`, not on a cluster.
+
 - `gpuwarden correlate --lists <file>` reads your own lists of mining pool
   endpoints, process names and agreed GPU shares. Matches add to XLR-002, and
   the new rule XLR-006 reports tenants that were allocated more GPUs than

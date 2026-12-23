@@ -64,7 +64,7 @@ jobs:
           HELM: ${{ runner.temp }}/chart-tools/helm
           KUBECONFORM: ${{ runner.temp }}/chart-tools/kubeconform
         run: |
-          shellcheck -x tools/chart-test.sh
+          shellcheck -x tools/chart-test.sh deploy/slurm/gpuwarden-sacct-export.sh
           tools/chart-test.sh
 
   # The release pushes these images. Build them here, so that a missing folder

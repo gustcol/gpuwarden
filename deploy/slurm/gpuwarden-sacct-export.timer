@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily sacct export for gpuwarden correlate
+
+[Timer]
+# Shortly after midnight UTC, whatever the time zone of the host. Persistent
+# runs it after the next boot when the host was down.
+OnCalendar=*-*-* 00:20:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target

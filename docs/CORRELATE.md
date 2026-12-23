@@ -35,13 +35,21 @@ XLR-005) degraded. The rules run as usual: sampled byte counts are lower
 bounds, so XLR-003 can miss a transfer, and XLR-005 can take a silence without
 sampled traffic for an outage.
 
+Save the `sacct` output with the export script,
+`deploy/slurm/gpuwarden-sacct-export.sh`, one file per day. Such a file states
+its own period ([how to set it up](GUIDE.md#the-sacct-file)):
+
+```
+gpuwarden correlate --telemetry agent.jsonl --sacct sacct-2026-03-02.txt --flows flows.jsonl
+gpuwarden correlate --telemetry node-a.jsonl --telemetry node-b.jsonl --format json
+gpuwarden correlate --telemetry agent.jsonl --flows flows.jsonl --json report.json --fail-on high
+```
+
+By hand it is:
+
 ```
 sacct -a -D -X -P -S 2026-03-02T06:00:00 -E 2026-03-02T18:00:00 \
   -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES > sacct.txt
-
-gpuwarden correlate --telemetry agent.jsonl --sacct sacct.txt --flows flows.jsonl
-gpuwarden correlate --telemetry node-a.jsonl --telemetry node-b.jsonl --format json
-gpuwarden correlate --telemetry agent.jsonl --flows flows.jsonl --json report.json --fail-on high
 ```
 
 `-D` lists every record of a requeued job. Without it `sacct` shows only the
@@ -49,7 +57,7 @@ latest one, and the runs before it are gone. Run
 `sacctmgr show runawayjobs` first, so that jobs that are gone do not show as
 running.
 
-Run `sacct` yourself and save the output; GPUWarden does not call it. Every
+GPUWarden does not call `sacct` itself. Every
 input flag may be repeated, and each file is added to the others.
 
 Do not ask for `JobName`. It is the one column a user chooses freely, no rule
@@ -275,7 +283,7 @@ finding lies inside that one job from start to end. XLR-004 does the same for
 an end of a flow that is a node. Both also need a node that runs no pods, since a
 pod on the host network looks the same, and a `--sacct-span` that covers the
 records, since a job may otherwise be missing from the file
-([why](GUIDE.md#the-period-of-the-sacct-output)). Otherwise, and when rows of
+([why](GUIDE.md#the-sacct-file)). Otherwise, and when rows of
 the `sacct` output could not be read, the finding stays, leaves the job and
 tenant out, and says why. A job that was still running counts up to the stated
 end of its `sacct` file, or without one up to the last time in that file.
@@ -531,8 +539,9 @@ Not checked, confirm on lab cluster:
 With `--lists`, XLR-002 also reports matches on your pool and process lists,
 and XLR-006 compares the GPUs allocated to each tenant with the agreed share.
 Both are described in the guide, [Operator lists](GUIDE.md#operator-lists).
-They rely on `--sacct-span`, the period `sacct` was asked for
-([why](GUIDE.md#the-period-of-the-sacct-output)).
+They rely on the period `sacct` was asked for, which the export script writes
+into its file and `--sacct-span` states for others
+([why](GUIDE.md#the-sacct-file)).
 Without `--lists` the output is what it was before. The evaluation below runs
 without lists.
 
