@@ -28,6 +28,10 @@ the text of the GitHub release. The version rules are in
   that use each GPU, with no authentication and no NetworkPolicy that keeps
   other namespaces away. A default NVIDIA GPU Operator install gets this
   finding. It is judged in platform namespaces too.
+- `gpuwarden verify b6` fetches the exporter's `/metrics` from a tenant pod
+  and says whether it got them. It keeps no names from them. `gpuwarden
+  verify` without probe names now runs it too, and ends inconclusive when it
+  finds no exporter.
 
 ### Changed
 

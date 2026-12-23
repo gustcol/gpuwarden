@@ -10,7 +10,7 @@ import (
 )
 
 // All returns the probes in order.
-func All() []Probe { return []Probe{b1(), b2(), b3(), b4(), b5()} }
+func All() []Probe { return []Probe{b1(), b2(), b3(), b4(), b5(), b6()} }
 
 // Lookup finds a probe by id, case insensitive.
 func Lookup(id string) (Probe, bool) {

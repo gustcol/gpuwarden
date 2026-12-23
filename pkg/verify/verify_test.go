@@ -32,6 +32,8 @@ type fake struct {
 	podStatus  func(ns, pod string) string // "Phase/Ready"
 	logs       func(ns, pod string) string
 	applyErr   error
+	podList    string // JSON of "get pods -A"
+	podListErr error
 	applied    []map[string]any
 	appliedNS  []string
 	deletedSel []string
@@ -40,7 +42,7 @@ type fake struct {
 func newFake() *fake {
 	f := &fake{missingNS: map[string]bool{}}
 	f.podStatus = func(ns, pod string) string {
-		if strings.Contains(pod, "-server-") {
+		if strings.Contains(pod, "-server-") || strings.Contains(pod, "-stub-") {
 			return "Running/True"
 		}
 		return "Succeeded/False"
@@ -75,6 +77,12 @@ func (f *fake) run(_ context.Context, stdin []byte, name string, args ...string)
 		}
 	case args[0] == "get" && args[1] == "nodes":
 		return []byte(f.nodesJSON), nil, nil
+	case args[0] == "get" && args[1] == "pods":
+		if f.podListErr != nil {
+			return nil, []byte(f.podListErr.Error()), f.podListErr
+		}
+		// The label selectors find the same pods twice.
+		return []byte(f.podList), nil, nil
 	case args[0] == "get" && args[1] == "pod":
 		pod := args[2]
 		switch {

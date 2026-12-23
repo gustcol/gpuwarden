@@ -70,6 +70,9 @@ type Options struct {
 	// RuntimeClass is the runtimeClassName of the B5 variant that tests it.
 	// Empty skips that variant.
 	RuntimeClass string
+	// MetricsTarget is the exporter B6 fetches, as host:port. Empty looks for
+	// dcgm-exporter pods.
+	MetricsTarget string
 	// Token returns random hex. Tests replace it to get fixed markers.
 	Token func() string
 }
@@ -92,6 +95,8 @@ type Env struct {
 	Schedule     bool
 	Tolerations  []Toleration
 	RuntimeClass string
+
+	MetricsTarget string
 
 	nodes      []NodeInfo
 	nodesTried bool
@@ -132,7 +137,8 @@ func NewEnv(ctx context.Context, c *Cluster, o Options) (*Env, error) {
 	e := &Env{
 		GPUResource: o.GPUResource, CapMiB: o.CapMiB, ReaderTries: o.ReaderTries,
 		Schedule: o.Schedule, Tolerations: o.Tolerations, RuntimeClass: o.RuntimeClass,
-		C: c, RunID: o.RunID, Node: o.Node, Keep: o.Keep, Images: o.Images,
+		MetricsTarget: o.MetricsTarget,
+		C:             c, RunID: o.RunID, Node: o.Node, Keep: o.Keep, Images: o.Images,
 		Timeout: o.Timeout, Log: o.Log, Token: o.Token, used: map[string]bool{},
 	}
 	if e.RunID == "" {
@@ -389,6 +395,8 @@ type Probe struct {
 	Needs    func(ctx context.Context, e *Env) error
 	Broken   func(ctx context.Context, e *Env) ModeResult
 	Isolated func(ctx context.Context, e *Env) ModeResult
+	// LeakReason replaces the reason of a LEAK for a probe with no marker.
+	LeakReason string
 }
 
 // RunProbe runs the broken mode and then the isolated mode, cleans up, and
@@ -412,6 +420,9 @@ func (e *Env) RunProbe(ctx context.Context, p Probe) ProbeResult {
 	e.reportCleanup(e.Cleanup())
 	res.Broken, res.Isolated = &b, &i
 	res.Verdict, res.Reason = Decide(res.Broken, res.Isolated)
+	if res.Verdict == Leak && p.LeakReason != "" {
+		res.Reason = p.LeakReason + i.Detail
+	}
 	return res
 }
 
@@ -432,7 +443,7 @@ func nsOrEmpty(ns []string) []string {
 	return ns
 }
 
-// parseOutcome reads the last "RESULT FOUND" or "RESULT NOT_FOUND" line.
+// parseOutcome reads the last RESULT line: FOUND, NOT_FOUND or ERROR.
 func parseOutcome(logs string) (Outcome, string) {
 	lines := strings.Split(strings.TrimSpace(logs), "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -443,6 +454,8 @@ func parseOutcome(logs string) (Outcome, string) {
 				return Found, strings.Join(f[2:], " ")
 			case "NOT_FOUND":
 				return NotFound, strings.Join(f[2:], " ")
+			case "ERROR":
+				return Errored, strings.Join(f[2:], " ")
 			}
 		}
 	}

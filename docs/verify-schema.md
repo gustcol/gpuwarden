@@ -25,7 +25,7 @@ Read the version first and refuse versions you do not know.
 | `summary` | object | `pass`, `leak`, `inconclusive` counts |
 | `exitCode` | integer | `0` all pass, `1` a leak, `4` inconclusive (1 wins over 4) |
 
-A probe has `id` (`B1` to `B5`), `name`, `verdict` (`PASS`, `LEAK`,
+A probe has `id` (`B1` to `B6`), `name`, `verdict` (`PASS`, `LEAK`,
 `INCONCLUSIVE`), `reason`, and `broken` and `isolated`, each `outcome`
 (`FOUND`, `NOT_FOUND`, `ERROR`), `detail`, `namespaces` and `node` (the node
 the run used, when known). Only `outcome`, `detail` and `namespaces` are

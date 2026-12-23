@@ -40,7 +40,8 @@ bin/gpuwarden verify b3 --context lab --node <worker>
 bin/gpuwarden verify b4 --context lab
 bin/gpuwarden verify b1 --context lab               # needs a node with nvidia.com/gpu
 bin/gpuwarden verify b5 --context lab               # same, GPU not requested by the tenant pods
-bin/gpuwarden verify --context lab                  # all five
+bin/gpuwarden verify b6 --context lab               # GPU metrics exporter, no GPU needed
+bin/gpuwarden verify --context lab                  # all six
 bin/gpuwarden verify b2 b3 --context lab --json verify.json    # JSON, see verify-schema.md
 ```
 
@@ -73,6 +74,9 @@ lab platform.
 - Pods are named `sv-<probe>-<role>-<run id>` and carry
   `app.kubernetes.io/managed-by=gpuwarden-verify`,
   `gpuwarden.brainiacs/verify-run=<run id>` and `gpuwarden.brainiacs/probe`.
+- B6 also reads outside the three namespaces: it lists pods in all namespaces
+  with the labels of dcgm-exporter, to find the exporter. It writes nothing
+  there. With `--metrics-target` it lists nothing.
 - Cleanup deletes pods with the selector `managed-by=gpuwarden-verify,verify-run=<id>`
   and nothing else. It also never deletes the namespaces. Pods left by an
   earlier run that crashed are not touched: remove them with
@@ -275,6 +279,54 @@ What it proves: on this node, with these three pod shapes, an unrequested pod
 has no GPU. It does not cover other ways to get a GPU (DRA claims, a
 privileged pod, `hostPath` on `/dev`, a different RuntimeClass); the scanner
 flags those configurations.
+
+## B6, GPU metrics
+
+Question: can a tenant pod fetch `/metrics` from the GPU metrics exporter?
+The metrics name the namespace and pod that use each GPU. The scanner reports
+the same thing from the configuration as GPW-067.
+
+- Broken (control): a stub exporter (busybox httpd) and a client, both in
+  `gpuwarden-e4`. The client must get the metrics and see the made-up
+  namespace label of the stub.
+- Isolated: a client in `tenant-b` fetches `http://<pod IP>:<port>/metrics`
+  from the ready dcgm-exporter pods (labels `app=nvidia-dcgm-exporter` or
+  `app.kubernetes.io/name=dcgm-exporter`), at most 16 of them, taken from the
+  namespaces in turn. For another exporter, or a Service or node address, pass
+  `--metrics-target host:port`.
+
+| Isolated result | Meaning |
+| --- | --- |
+| FOUND (LEAK) | the pod got metrics. The detail says whether pod labels of other namespaces were in them at that moment |
+| NOT_FOUND (PASS) | the exporter asked for a password (401 or 403), or gave no answer while a stub in `gpuwarden-e4` did answer the same pod |
+| ERROR (INCONCLUSIVE) | could not tell: no ready exporter pod found, the pods could not be listed, the answer was not metrics (for example TLS), a name did not resolve, only part of the exporter pods were tried, or the pod could not reach the stub either |
+
+The client reads the answer as a stream and keeps none of it. Only the address
+and the yes or no about other namespaces reach the logs, the output and the
+JSON. No name of another tenant does.
+
+**Egress in the lab.** `lab/e2-tenants.yaml` denies `tenant-b` all egress, so
+there B6 says it could not tell: the pod cannot send anything, which shows
+nothing about the exporter. To test the exporter's own protection, allow
+egress from `tenant-b` for the run, and remove the policy afterwards:
+
+```
+kubectl --context lab -n tenant-b create -f - <<'YAML'
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: b6-egress, namespace: tenant-b}
+spec: {podSelector: {}, policyTypes: [Egress], egress: [{}]}
+YAML
+```
+
+A tenant that may write NetworkPolicies, or has none, can send from its own
+namespace, so egress rules in a tenant namespace do not protect the exporter.
+
+Limits: B6 tests one tenant namespace and the pod network only, not node
+ports or load balancers unless you name one with `--metrics-target`. With a
+target you type, "no answer" also covers a wrong address. The probe is unit
+tested with the real script against a stub server. It has not run on a
+cluster.
 
 ## GPU flags (B1 and B5)
 

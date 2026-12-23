@@ -28,7 +28,8 @@ rule details and known limits.
   NVIDIA UFM, see [below](#infiniband-through-nvidia-ufm). They have not run
   against a real UFM.
 - `gpuwarden verify` runs active probes for GPU memory (B1), shared memory
-  (B2), scratch (B3), network (B4) and GPU access without a request (B5). Each has a positive control that must
+  (B2), scratch (B3), network (B4), GPU access without a request (B5) and the
+  GPU metrics exporter (B6). Each has a positive control that must
   leak and an isolated run that must not; a probe whose control fails is
   inconclusive, never a pass. Lab only, see [docs/VERIFY.md](VERIFY.md).
 - `gpuwarden agent` is a read-only node agent (DaemonSet manifests in
@@ -2285,7 +2286,7 @@ and `--timeout` (default 2s).
    tagging, the JSON schema (M1), the HTML report, the Slurm collector and the
    admission webhook, GPU sharing and node rules (GPW-030 to GPW-041) are in.
 2. Verifier: probes for GPU memory, shared memory, scratch, network and GPU
-   access without a request, with a positive control for each (`gpuwarden verify`). B2 to B4 passed on k3s
+   access without a request, and the GPU metrics exporter, with a positive control for each (`gpuwarden verify`). B2 to B4 passed on k3s
    and OKD, and B1 passed on an RTX A6000 in Docker mode. Still open: B1
    inside a cluster, on a datacenter GPU and with MIG, and B5 on a GPU node.
 3. Telemetry agent and anomaly model. A first version exists (`gpuwarden agent`,
