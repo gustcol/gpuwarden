@@ -114,7 +114,7 @@ func TestB6ClientScript(t *testing.T) {
 		"own, then silent stays": {[]Target{{ownOnly, proofLive}, {silent, proofLive}}, control, Found, "no pod labels of other"},
 	} {
 		start := time.Now()
-		out, err := exec.Command("sh", "-c", b6ClientScript(c.targets, c.control, 1, time.Minute)).Output()
+		out, err := exec.Command("sh", "-c", b6ClientScript(c.targets, c.control, 1, time.Minute, 0)).Output()
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}

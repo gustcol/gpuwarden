@@ -294,19 +294,42 @@ func TestAnnotationLevels(t *testing.T) {
 	annotated := func(annotations string) []string {
 		return changed(t, cl, "  namespace: t\n", "  namespace: t\n  annotations: {"+annotations+"}\n")
 	}
-	for _, key := range []string{"kubernetes.io/config.source", "kubernetes.io/config.hash", "kubernetes.io/config.seen",
-		"kubernetes.io/config.mirror", "kubernetes.io/limit-ranger", "k8s.v1.cni.cncf.io/network-status", "k8s.ovn.org/pod-networks",
-		"cni.projectcalico.org/containerID", "cni.projectcalico.org/podIP", "cni.projectcalico.org/podIPs",
-		"vpc.amazonaws.com/pod-ips", "openshift.io/scc", "security.openshift.io/validated-scc-subject-type"} {
+	for _, key := range []string{"kubernetes.io/limit-ranger", "k8s.v1.cni.cncf.io/network-status", "k8s.ovn.org/pod-networks",
+		"cni.projectcalico.org/containerID", "openshift.io/scc", "security.openshift.io/validated-scc-subject-type"} {
 		got, note := merged(t, "kubernetes", cl.top, annotated(key+": x")...)
 		if slices.Contains(got, "Pod/ds-abcde") || note != "" {
 			t.Errorf("%s: %v, note %q", key, got, note)
 		}
 	}
-	for _, key := range []string{"example.com/anything", "cni.projectcalico.org/ipAddrs", "openshift.io/deployment.name"} {
+	for _, key := range []string{"example.com/anything", "cni.projectcalico.org/ipAddrs", "openshift.io/deployment.name",
+		"kubernetes.io/config.source", "kubernetes.io/config.hash", "kubernetes.io/config.seen", "kubernetes.io/config.mirror"} {
 		got, note := merged(t, "kubernetes", cl.top, annotated(key+": SECRETVALUE")...)
 		if want := "1: ds-abcde metadata.annotations[" + key + "]"; slices.Contains(got, "Pod/ds-abcde") || note != want {
 			t.Errorf("%s: %v, note %q", key, got, note)
+		}
+	}
+	// An address a network plugin notes has to be one the pod has.
+	for _, c := range []struct {
+		key, value string
+		silent     bool
+	}{
+		{"cni.projectcalico.org/podIP", "10.1.0.7/32", true},
+		{"cni.projectcalico.org/podIPs", "'10.1.0.7/32,fd00::7/128'", true},
+		{"vpc.amazonaws.com/pod-ips", "10.1.0.7", true},
+		{"cni.projectcalico.org/podIP", "10.1.0.8/32", false},
+		{"cni.projectcalico.org/podIPs", "'10.1.0.7/32,10.1.0.8/32'", false},
+		{"cni.projectcalico.org/podIP", "10.1.0.0/24", false},
+		{"vpc.amazonaws.com/pod-ips", "SECRETVALUE", false},
+		{"cni.projectcalico.org/podIP", "''", false},
+	} {
+		docs := annotated(c.key + ": " + c.value)
+		docs[1] += "status: {podIP: 10.1.0.7, podIPs: [{ip: 10.1.0.7}, {ip: 'fd00:0:0::7'}]}\n"
+		want := "1: ds-abcde metadata.annotations[" + c.key + "]"
+		if c.silent {
+			want = ""
+		}
+		if _, note := merged(t, "kubernetes", cl.top, docs...); note != want {
+			t.Errorf("%s: %s: note %q", c.key, c.value, note)
 		}
 	}
 	// Set otherwise than the template says, or missing from the pod.
@@ -325,5 +348,28 @@ func TestAnnotationLevels(t *testing.T) {
 	docs = changed(t, job, "  namespace: t\n", "  namespace: t\n  annotations: {batch.kubernetes.io/job-completion-index: '0'}\n")
 	if _, note := merged(t, "kubernetes", job.top, docs...); note != "" {
 		t.Errorf("completion index: note %q", note)
+	}
+}
+
+// Only a Pod, ReplicaSet, Job or ReplicationController is a replica of a
+// workload. Anything else that names a controller keeps its findings.
+func TestOnlyReplicasMergeIntoAnOwner(t *testing.T) {
+	workload := func(kind, name, owners string) string {
+		spec := "{template: {spec: {hostPID: true, containers: [{name: c}]}}}"
+		if kind == "CronJob" {
+			spec = "{jobTemplate: {spec: " + spec + "}}"
+		}
+		return fmt.Sprintf("---\nkind: %s\nmetadata: {name: %s, namespace: t, uid: %s%s}\nspec: %s\n", kind, name, name, owners, spec)
+	}
+	for _, kind := range []string{"Deployment", "DaemonSet", "StatefulSet", "CronJob", "DeploymentConfig", "ReplicaSet", "Job", "ReplicationController"} {
+		top := workload(kind, "top", "")
+		claim := ", ownerReferences: " + ref(kind, "top", "top")
+		want := []string{kind + "/child", kind + "/top"}
+		if kind == "ReplicaSet" || kind == "Job" || kind == "ReplicationController" {
+			want = []string{kind + "/top"}
+		}
+		if got := mergedNames(t, top, workload(kind, "child", claim)); !slices.Equal(got, want) {
+			t.Errorf("%s: %v", kind, got)
+		}
 	}
 }

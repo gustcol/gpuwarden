@@ -68,6 +68,17 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- `gpuwarden verify b6` could say LEAK in one run and INCONCLUSIVE in the next
+  on the same setup, because a tenant's egress policy started late on the new
+  client pod. It now looks right after the pod starts and again 30 seconds
+  later, and says LEAK when only the first look reached the exporter. A run
+  takes about 30 seconds longer.
+- Only a Pod, ReplicaSet, Job or ReplicationController is merged into an owner,
+  as the guide said. A Deployment or other workload that named a controller of
+  its own kind was merged too.
+- `kubernetes.io/config.*` annotations are no longer ignored on differing pods,
+  and the pod addresses noted by Calico and the AWS VPC CNI only while they
+  match the pod's status.
 - `gpuwarden verify b1` on a MIG GPU could PASS without writer and reader
   having used the same slice, because every slice reports the whole GPU's UUID.
   It now compares the MIG device UUIDs and is INCONCLUSIVE without a match.

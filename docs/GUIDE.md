@@ -118,7 +118,9 @@ merged into its owner's identical finding only when the owner chain up to it is
 verified by uid and the pod spec of both was read and compared. Objects of any
 other kind, such as a RayCluster, a RoleBinding or a
 NetworkAttachmentDefinition, keep their findings whatever controller they name.
-A ReplicaSet or Job has to hold the same pod spec as the owner's template. A pod
+Only a Pod, ReplicaSet, Job or ReplicationController is merged.
+A ReplicaSet, Job or ReplicationController has to hold the same pod spec as the
+owner's template. A pod
 may differ from it in these ways only:
 
 - scheduling: node selector, affinity, tolerations, node name, scheduler,
@@ -158,7 +160,9 @@ attachment, a CDI device or an AppArmor profile.
 
 Other annotations don't stop a merge, because no finding rests on them. The ones
 that the control plane and common network plugins write, such as
-`k8s.v1.cni.cncf.io/network-status` or `openshift.io/scc`, are ignored. For any
+`k8s.v1.cni.cncf.io/network-status` or `openshift.io/scc`, are ignored. The pod
+addresses that Calico and the AWS VPC CNI note are ignored while they match
+`status.podIPs`. For any
 other annotation that the template lacks or sets differently, the pod counts as
 differing and the note names its key, never its value. The list of runtime
 annotations can't be complete, so look at these keys if your nodes run software
@@ -1117,6 +1121,19 @@ spec:
         - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
       ports: [{protocol: TCP, port: 9400}]
 ```
+
+The policy has to be an ingress policy on the exporter's pods. An egress policy
+in a tenant namespace does not protect the exporter, and the rule does not
+count it. A tenant that writes its own policies, or has none, can send anyway,
+and a policy that is there can start late on a new pod. On k3s with its built-in network policy controller, we saw
+new pods under a default-deny egress policy read the metrics for up to about 2
+seconds before they were blocked, and a tenant can repeat that with new pods.
+With an ingress policy on the exporter, they were blocked from the first try.
+Other network plugins were not tested. Kubernetes says that a plugin needs time
+to handle a new policy and that nothing in the API tells when it is done, see
+[Pod lifecycle](https://kubernetes.io/docs/concepts/services-networking/network-policies/#pod-lifecycle).
+`gpuwarden verify b6` looks both right after its pod starts and 30 seconds later,
+see [docs/VERIFY.md](VERIFY.md).
 
 | Exporter | Recognized by | Listens on by default | Quiet when |
 | --- | --- | --- | --- |

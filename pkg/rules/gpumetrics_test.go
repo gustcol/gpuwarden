@@ -266,3 +266,25 @@ func TestGPUMetricsWork(t *testing.T) {
 		t.Errorf("read %d services and %d config files", services, configs)
 	}
 }
+
+// A tenant's egress policy closes nothing on the exporter, and it can start late
+// on new pods, so it does not quiet the rule. Only ingress rules for the
+// exporter's pods do.
+func TestGPUMetricsEgressIsNoProtection(t *testing.T) {
+	policy := func(ns, spec string) string {
+		return "apiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: {name: e, namespace: " + ns + "}\nspec: " + spec + "\n---\n"
+	}
+	tenant := "apiVersion: v1\nkind: Namespace\nmetadata: {name: team-a}\n---\n" + policy("team-a", "{podSelector: {}, policyTypes: [Egress]}")
+	def := exporter(dcgmImage, operatorEnv+podRes, "")
+	for name, m := range map[string]string{
+		"tenant denies egress":               gmNS + tenant + def,
+		"exporter's namespace denies egress": gmNS + policy("gpu-operator", "{podSelector: {}, policyTypes: [Egress]}") + def,
+	} {
+		if got := run(t, "GPW-067", m, rules.Options{FromCluster: true}); len(got) != 1 {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+	if got := run(t, "GPW-067", gmNS+tenant+def+monitoringOnly, rules.Options{FromCluster: true}); len(got) != 0 {
+		t.Errorf("ingress on the exporter: %v", got)
+	}
+}

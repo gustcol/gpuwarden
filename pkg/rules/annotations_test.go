@@ -61,7 +61,7 @@ func TestEveryAnnotationARuleReadsIsKnown(t *testing.T) {
 		t.Fatal(err)
 	}
 	known := func(name string) bool {
-		return slices.Contains(readAnnotationKeys, name) || slices.Contains(notPodAnnotations, name) || slices.Contains(writtenAnnotations, name) ||
+		return slices.Contains(readAnnotationKeys, name) || slices.Contains(notPodAnnotations, name) || slices.Contains(writtenAnnotations, name) || slices.Contains(addressAnnotations, name) ||
 			slices.Contains(controllerAnnotations["DeploymentConfig"], name) ||
 			slices.ContainsFunc(append(slices.Clone(readAnnotationPrefixes), runtimeAnnotationPrefixes...), func(p string) bool { return strings.HasPrefix(name, p) })
 	}
