@@ -68,6 +68,17 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- `gpuwarden verify b6` could say LEAK in one run and INCONCLUSIVE in the next
+  on the same setup, because a tenant's egress policy started late on the new
+  client pod. It now looks right after the pod starts and again 30 seconds
+  later, and says LEAK when only the first look reached the exporter. A run
+  takes about 30 seconds longer.
+- Only a Pod, ReplicaSet, Job or ReplicationController is merged into an owner,
+  as the guide said. A Deployment or other workload that named a controller of
+  its own kind was merged too.
+- `kubernetes.io/config.*` annotations are no longer ignored on differing pods,
+  and the pod addresses noted by Calico and the AWS VPC CNI only while they
+  match the pod's status.
 - `scontrol listpids` output with a `-1` PID on an `extern` step, or with only
   `No job steps exist on this node.`, is no longer counted as unreadable.
 - XLR-003 no longer says that no Slurm job held a node when a long flow record
