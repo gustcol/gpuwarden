@@ -324,7 +324,7 @@ func (p *tomlParser) escape(out *strings.Builder, long bool) error {
 			return errTOML
 		}
 		n, err := strconv.ParseUint(string(p.data[p.pos:p.pos+digits]), 16, 32)
-		if err != nil || !utf8.ValidRune(rune(n)) {
+		if err != nil || n > utf8.MaxRune || !utf8.ValidRune(rune(n)) {
 			return errTOML
 		}
 		p.pos += digits
