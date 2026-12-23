@@ -7,8 +7,9 @@ the [SARIF output](#sarif-output), the NetObserv converter, the
 [Meta GCM health check](#inside-meta-gcm), the
 [AI Cluster Runtime validator](#nvidia-ai-cluster-runtime-validator), the
 step for the [AI Cloud Validation Suite](#nvidia-ai-cloud-validation-suite) and
-the [DefectDojo](#defectdojo) and [OpenReports](#openreports) files are built,
-and so is a [Helm chart](#helm-chart).
+the [DefectDojo](#defectdojo), [OpenReports](#openreports) and
+[PolicyReport](#policyreport-wgpolicyk8sio) files are built, and so is a
+[Helm chart](#helm-chart).
 The validator has not run inside AI Cluster Runtime yet. The rest is not built.
 The
 [roadmap](https://www.gpuwarden.com/roadmap) shows the status of each item.
@@ -48,7 +49,7 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
 |---|---|
 | Prometheus metrics and alerts | On-call teams, on Kubernetes and OpenShift |
 | OpenTelemetry logs | Search and security tools the operator already has |
-| [OpenReports](https://github.com/openreports/reports-api) objects | Clusters that show policy results from several tools |
+| [OpenReports](https://github.com/openreports/reports-api) or [PolicyReport](#policyreport-wgpolicyk8sio) objects | Clusters that show policy results from several tools |
 | SARIF | Manifests checked in a pull request |
 
 ## Order of work
@@ -1011,27 +1012,38 @@ A cluster that always has such a gap gets no new reports this way. The `error`
 results in the file say what is missing.
 
 Without the delete, the report of a namespace that is now clean keeps its old
-findings. With `--namespace`, leave the delete out, or it removes the reports of
-every other namespace.
+findings.
+
+With `--namespace`, the file holds the `Report` of that namespace and nothing
+else, so delete only that one. In the script, add `--namespace "$ns"` to the
+scan and replace the two `kubectl delete` lines with this one:
+
+```bash
+kubectl delete reports.openreports.io -n "$ns" -l "$label" || exit
+```
+
+Findings on cluster scoped objects and in other namespaces are not in that file.
+A result named `outside-namespace` says how many of them this scan reported. A
+full scan may find more, and only a scan without `--namespace` updates them.
 
 | Result | Meaning |
 | --- | --- |
 | `fail` | A finding. `policy` is the rule id, `resources` the object |
 | `pass` | The rule ran on everything it reads and found nothing. Not written with `--namespace`, when manifest files were skipped or when no objects were read |
-| `skip` | The rule does not apply (another platform, or no claim), did not judge everything, or says what a passing setting does not cover |
+| `skip` | The rule does not apply (another platform, or no claim), did not judge everything, or says what a passing setting does not cover. Also `system-namespaces` when some were left out, and `outside-namespace` with `--namespace` |
 | `error` | The rule could not run, or files or objects were not read |
 
 The objects are named `gpuwarden`, and `gpuwarden-2` and so on when one would
-grow past about 512 KiB. Findings on cluster scoped objects, and on namespace
-names that Kubernetes would refuse, are in the `ClusterReport`. A `Report` can
-only be applied where its namespace exists.
+grow past about 512 KiB. Without `--namespace`, findings on cluster scoped
+objects, and on namespace names that Kubernetes would refuse, are in the
+`ClusterReport`. A `Report` can only be applied where its namespace exists.
 
 Who can read reports in a tenant namespace can read what is weak there, so check
 your roles first. Who can write them can change them, so treat them as a view
 and keep the JSON report as the record.
 
 [Policy Reporter](https://github.com/kyverno/policy-reporter) reads these
-objects. We have not tried its display with GPUWarden yet. Its own quick start:
+objects. Its own quick start:
 
 ```bash
 helm repo add policy-reporter https://kyverno.github.io/policy-reporter
@@ -1040,6 +1052,90 @@ helm install policy-reporter policy-reporter/policy-reporter \
   -n policy-reporter --create-namespace --set ui.enabled=true
 kubectl port-forward service/policy-reporter-ui 8082:8080 -n policy-reporter
 ```
+
+See [what was tried in a viewer](#what-was-tried-in-a-viewer).
+
+## PolicyReport (wgpolicyk8s.io)
+
+Many viewers still read the older `wgpolicyk8s.io/v1alpha2` kinds and not
+OpenReports. `scan --policyreport <file>` writes a `PolicyReport` for each
+namespace with findings and a `ClusterPolicyReport`. The results, names, size
+limits and rules for incomplete scans are the ones described for
+[OpenReports](#openreports). The one difference in content is that these
+objects have no `source` of their own, only one in each result.
+
+Use one of the two formats in a cluster, not both. See below for why.
+
+Install the definitions once. Skip this if the cluster has them already, for
+example because Kyverno installed them:
+
+```bash
+base=https://raw.githubusercontent.com/kubernetes-sigs/wg-policy-prototypes/ed0ca5a1c7788055074c7500915b76fc4518ed33/policy-report/crd/wgpolicyk8s.io/v1alpha2
+kubectl apply --server-side -f $base/wgpolicyk8s.io_policyreports.yaml -f $base/wgpolicyk8s.io_clusterpolicyreports.yaml
+```
+
+That file also serves `v1beta1` and stores objects as `v1beta1`, with the same
+fields as `v1alpha2`. The output was checked against both. We have not tried it
+with the definitions that Kyverno or other products install.
+
+Then, after each scan:
+
+```bash
+rm -f gpuwarden-policyreports.yaml
+rc=0
+gpuwarden scan --live --policyreport gpuwarden-policyreports.yaml || rc=$?
+case $rc in 0|1|3) ;; *) exit "$rc" ;; esac
+label=app.kubernetes.io/managed-by=gpuwarden
+if [ ! -s gpuwarden-policyreports.yaml ]; then
+  echo "nothing applied: the scan wrote no file (exit $rc)" >&2
+  exit 1
+fi
+# A scan that could not check everything must not replace the old results.
+if grep -q 'result: "error"' gpuwarden-policyreports.yaml; then
+  echo "nothing applied: the scan could not check everything (exit $rc)" >&2
+  exit 1
+fi
+kubectl delete policyreports.wgpolicyk8s.io -A -l "$label" || exit
+kubectl delete clusterpolicyreports.wgpolicyk8s.io -l "$label" || exit
+kubectl apply --server-side -f gpuwarden-policyreports.yaml
+```
+
+With `--namespace`, do as described for OpenReports and delete only
+`policyreports.wgpolicyk8s.io -n "$ns"`.
+
+### Which viewers read what
+
+This comes from reading the source of each release.
+
+| Viewer | Reads | Results with source `gpuwarden` |
+| --- | --- | --- |
+| [Policy Reporter](https://github.com/kyverno/policy-reporter/tree/v3.11.2) 3.11.2 | Both groups, whichever is installed | Shown. The default source filter names Kyverno sources only |
+| [Policy Reporter](https://github.com/kyverno/policy-reporter/tree/v2.20.2) 2.20.2 | `wgpolicyk8s.io` only | Shown |
+| [Headlamp Kyverno plugin](https://github.com/headlamp-k8s/plugins/tree/kyverno-0.1.0/kyverno) 0.1.0 | `wgpolicyk8s.io/v1alpha2` only | Shown in the report lists and details |
+| [Headlamp Kyverno plugin](https://github.com/headlamp-k8s/plugins/tree/kyverno-0.2.0-alpha/kyverno) 0.2.0-alpha | `wgpolicyk8s.io/v1alpha2` only | Shown in the report and violation pages. The pages for one Kyverno policy count only source `kyverno`, and the Overview page asks for Kyverno's own definitions |
+
+The Headlamp plugin has not been run with GPUWarden.
+
+### What was tried in a viewer
+
+We used a throwaway `kind` cluster (Kubernetes 1.35.8), with the objects from
+a scan of the broken manifests in `test/fixtures/bad` applied with
+`kubectl apply --server-side`.
+
+| Viewer | Format | What was seen |
+| --- | --- | --- |
+| Policy Reporter 3.11.2 (chart 3.11.2) | OpenReports | The REST API had as many results as the file for each status, counted separately for cluster and namespace results. The web UI showed findings, severities, and `pass` and `skip` rules |
+| Policy Reporter 3.11.2 (chart 3.11.2) | PolicyReport | Same counts, this time with an unread manifest, so with an `error` result. Web UI not opened |
+| Policy Reporter 2.20.1 (chart 2.24.1) | PolicyReport | Same counts. The web UI showed `fail`, `error` and `skip` results with their severities |
+
+The API server returned every PolicyReport object with the results and summary
+that were in the file.
+
+With both formats applied at once, Policy Reporter 3.11.2 showed each result
+once, not twice. But after the PolicyReport objects were deleted it showed
+nothing at all, although the OpenReports objects were still there. So apply one
+format only. If you switch, delete the old objects first, then apply the new
+ones.
 
 ## SARIF output
 
