@@ -6,6 +6,8 @@ cluster), where it matched 40 GPU processes to their devices by device
 number. It has not run as a DaemonSet in a cluster with GPU nodes, and the
 anomaly thresholds were not tuned on real tenant traffic. Treat them as
 starting values, and the DCGM parsing as checked only against that one host.
+The metric names of dcgm-exporter 4.9.0 and later were not tried there or on
+any live exporter, see [DCGM metric names](#dcgm-metric-names).
 
 ## What it is
 
@@ -62,6 +64,48 @@ What `/proc` shows depends on the pod:
   UID the inventory knows is an unknown pod (ANM-006). Other layouts count as
   host processes, which are reported at low severity unless allowlisted.
 
+## DCGM metric names
+
+dcgm-exporter 4.9.0 renamed the two metrics the agent reads and changed their
+units. The agent reads both sets and takes the unit from the name, never from
+the size of the value.
+
+| Exporter | Memory | Utilization |
+|---|---|---|
+| up to 4.8.4 | `DCGM_FI_DEV_FB_USED`, MiB | `DCGM_FI_DEV_GPU_UTIL`, percent |
+| 4.9.0 and later (checked through 4.10.0) | `DCGM_FI_DEV_FB_USED_BYTES`, bytes | `DCGM_FI_DEV_GPU_UTIL_RATIO`, 0 to 1 |
+
+The names come from `etc/default-counters.csv` at the tags 4.8.4, 4.9.0 and
+4.10.0 of NVIDIA/dcgm-exporter, and the unit change from the 4.9.0 release
+notes. GPU Operator v26.7.3 is set to use exporter 4.9.0, v26.7.2 uses 4.8.4.
+An exporter with its own metric list serves whatever names that list has.
+The handling of the new names was tested on text written by hand after those
+files, not on a live exporter.
+
+The records keep MiB and percent whatever the source was. How odd input is
+treated:
+
+- A GPU with a metric under both names: the new name wins. The old one is used
+  only if the new one is unusable.
+- A negative value under a new name, or NaN or infinity under any name, is
+  dropped and counted in `gpuwarden_agent_dcgm_invalid_samples`.
+- A ratio above 1 becomes 100 percent. From 4.9.0 the exporter adds up the
+  processes of a pod, so a pod's ratio can pass 1.
+- Values under the old names are passed through as before.
+- Only memory or only utilization: the record holds the one that is there and
+  leaves the other field out. The agent logs it once, not every round, and
+  `gpuwarden_agent_dcgm_missing_metrics` is 1.
+- Neither: the scrape fails. The agent logs that GPU coverage is missing,
+  counts a `dcgm` source error and sets
+  `gpuwarden_agent_dcgm_missing_metrics` to 2. With `--once` and no other
+  source, it exits 1.
+
+The recording itself has no field for missing coverage. `gpuwarden anomaly`
+over a recording made while the exporter served nothing usable finds no GPU
+usage and cannot tell why, so watch the agent's log and `/metrics`.
+`gpuwarden anomaly` also counts a missing utilization or memory value as 0 in
+its baselines.
+
 ## What it cannot see
 
 - DCGM attributes GPUs to pods through the kubelet pod-resources API, so it
@@ -73,7 +117,12 @@ What `/proc` shows depends on the pod:
 - Time slicing and MPS: several pods share one GPU, DCGM reports per process
   differently depending on the setup. Attribution can be missing or merged.
 - MIG: counted in the GPU request, but per-instance DCGM labels differ between
-  versions. Not tested.
+  versions. Not tested. The agent joins samples by GPU index, not by instance
+  (`GPU_I_ID`), so two instances of one GPU held by one container end up in
+  one record with the values of only one of them.
+- An exporter started with the old Kubernetes label names (`pod_name`,
+  `pod_namespace`, `container_name`): the agent does not read those, so all
+  usage shows up unattributed.
 - Processes that open the device and close it between two rounds (15s).
 - Network, CPU and disk use. This is GPU only.
 - Anything inside a VM-based runtime (Kata): the host `/proc` does not show the
@@ -247,12 +296,14 @@ trade-off, and have not been tried here.
 `gpuwarden_agent_source_errors_total{source}`,
 `gpuwarden_agent_last_collection_timestamp_seconds`,
 `gpuwarden_agent_dcgm_unattributed_samples`,
+`gpuwarden_agent_dcgm_invalid_samples`,
+`gpuwarden_agent_dcgm_missing_metrics`,
 `gpuwarden_agent_proc_scanned_processes`,
 `gpuwarden_agent_proc_unreadable_processes`.
 
 ## Not done yet
 
 - Streaming the model (it runs offline over a file only).
-- A real GPU test, and DCGM label checks across exporter versions.
+- A real GPU test, and a test against a live exporter 4.9.0 or later.
 - A way to ship records off the node besides the log pipeline.
 - Alert routing. Findings are printed, nothing pages anyone.
