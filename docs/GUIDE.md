@@ -3014,6 +3014,266 @@ and `--timeout` (default 2s).
 - A port check sees the address, not the program or whether a login was set up.
   A port bound to one network address is not reported.
 
+## Admission and compliance policies
+
+`deploy/policies/` holds five GPUWarden checks that one object is enough to
+judge, written in CEL, so a cluster can report or stop them with tools it
+already runs. They don't replace the scan. Everything that compares objects or
+tenants is only in the scanner.
+
+| Rule | Reports |
+|---|---|
+| GPW-001 | `hostIPC: true` |
+| GPW-007 | the host's `/dev/shm` mounted into a pod |
+| GPW-008 | a GPU, InfiniBand, IPMI or GPU driver path mounted from the host, or a directory above one |
+| GPW-009 | GPUs asked for past the scheduler: `NVIDIA_VISIBLE_DEVICES` without a GPU request, or a device mount |
+| GPW-047 | an NVIDIA RuntimeClass on a pod that requests no NVIDIA GPU |
+
+GPW-001 and GPW-007 apply to every tenant pod, with or without a GPU, as in the
+scan: the pod that reads another pod's shared memory needs no GPU itself.
+
+The same checks come in three forms. Use the one that matches your cluster.
+
+| File | For | Existing objects | Result |
+|---|---|---|---|
+| `validatingadmissionpolicy.yaml` | Kubernetes 1.30 and later | not checked until they change | warning to the client and an audit log annotation |
+| `kyverno.yaml` | Kyverno | checked by background scans | warning to the client and policy reports |
+| `compliance-operator.yaml` | OpenShift with the Compliance Operator | checked by each scan | one pass or fail per rule |
+
+All of them only report. Nothing is rejected until you change that.
+
+The first two forms judge a new object, and an update that changes its pod
+spec, ephemeral containers and images included. An update that leaves the pod
+spec as it was is let through without a warning.
+
+Expect warnings from node agents. Anything that mounts `/`, `/dev`, `/run` or
+`/var/lib/kubelet` from the host is reported under GPW-008, monitoring, log and
+storage agents among them, unless its namespace is left out.
+
+### Platform namespaces
+
+The policies leave out `kube-system`, `kube-public` and `kube-node-lease`.
+Platform components that need host access, such as the GPU Operator, have to be
+added by you, before you enforce anything:
+
+- In the first two files, uncomment or add names under
+  `key: kubernetes.io/metadata.name`. The API server sets that label from the
+  namespace name, so a tenant can't change it to leave a policy. List exact
+  names, and only of namespaces that exist: whoever can create a namespace
+  could otherwise create one with a listed name.
+- In the Compliance Operator file, add names to the first list of each
+  expression.
+
+This list is separate from the scan's `--platform-namespaces`.
+
+On OpenShift the Compliance Operator rules also leave out `openshift` and
+`openshift-*`. The first two files don't, because on plain Kubernetes anyone
+who can create a namespace can use such a name. On OpenShift you can add this
+to each ValidatingAdmissionPolicy and ValidatingPolicy under `spec` (not tried
+on OpenShift):
+
+```yaml
+matchConditions:
+  - name: not-openshift
+    expression: "!(request.namespace == 'openshift' || request.namespace.startsWith('openshift-'))"
+```
+
+### Install
+
+ValidatingAdmissionPolicy:
+
+```bash
+kubectl apply -f deploy/policies/validatingadmissionpolicy.yaml
+```
+
+The warnings show on `kubectl apply`. A pod made by a controller gets its
+warning in the controller, where you don't see it, which is why Deployments,
+StatefulSets, DaemonSets, ReplicaSets, ReplicationControllers, Jobs and
+CronJobs are matched too. The `Audit` action only helps if API audit logging is
+on.
+
+Kyverno, after it is installed:
+
+```bash
+kubectl apply -f deploy/policies/kyverno.yaml
+kubectl get policyreports -A
+```
+
+The file also holds a ClusterRole that lets Kyverno's reports controller read
+`pods/ephemeralcontainers`.
+
+Compliance Operator:
+
+```bash
+oc apply -f deploy/policies/compliance-operator.yaml
+oc get customrules,tailoredprofiles -n openshift-compliance
+```
+
+Then bind the profile to a scan setting:
+
+```yaml
+apiVersion: compliance.openshift.io/v1alpha1
+kind: ScanSettingBinding
+metadata:
+  name: gpuwarden
+  namespace: openshift-compliance
+profiles:
+  - apiGroup: compliance.openshift.io/v1alpha1
+    kind: TailoredProfile
+    name: gpuwarden
+settingsRef:
+  apiGroup: compliance.openshift.io/v1alpha1
+  kind: ScanSetting
+  name: default
+```
+
+### When a policy can't be evaluated
+
+`failurePolicy` says what happens then. The files ship with `Ignore`.
+
+| | `Ignore` | `Fail` |
+|---|---|---|
+| ValidatingAdmissionPolicy | An evaluation error or a broken policy setup lets the object in with no warning and no audit annotation | An evaluation error follows the binding's actions. A setup error rejects the request, even with `Warn` and `Audit` only |
+| Kyverno | A webhook that fails or takes over 2 seconds is skipped, and the object gets in with no warning. Background scans report it later | Matched writes are rejected while Kyverno is down or slow |
+
+With Kyverno's webhook not answering, each matched create or update waits the 2
+seconds before it goes through.
+
+A very large object can exhaust the memory of Kyverno's admission controller.
+Under `Ignore` it can get in unreported. Under `Fail`, matched writes are
+rejected until Kyverno is back. These policies can't prevent that. Raise the
+admission controller's memory limit and run more than one replica. In the
+Kyverno Helm chart these are
+`admissionController.container.resources.limits.memory` and
+`admissionController.replicas`
+([values.yaml of 1.20.0](https://github.com/kyverno/kyverno/blob/v1.20.0/charts/kyverno/values.yaml)).
+Neither measure was tested.
+
+### Enforce
+
+Do this after the warnings and reports have been quiet for a while.
+
+- ValidatingAdmissionPolicy: in each binding, set
+  `validationActions: ["Deny", "Audit"]`, and in each policy
+  `failurePolicy: Fail`.
+- Kyverno: in each policy, set `validationActions: ["Deny"]` and
+  `failurePolicy: Fail`. With `Fail`, pods can't be created while Kyverno is
+  down.
+- The Compliance Operator only reports.
+
+Set both settings. `Deny` with `Ignore` still lets a pod in when a policy can't
+be evaluated. An object over the bounds under [Limits](#limits), such as a
+container with 300 variables, is rejected under `Deny`.
+
+Objects that already break a rule stay. Updates that leave their pod spec
+alone still work, so they can be scaled, and they and their namespace can be
+deleted. A change to their pod spec is rejected. So is every new pod they make,
+after a restart or an eviction too.
+
+### Limits
+
+- A tenant chooses how big an object is, and the API server gives each
+  expression a fixed budget. So the policies stop reading at a bound and report
+  what is over it, and the scan has no such bounds:
+  - GPW-007 and 008: a host path longer than 512 characters, or a host path in
+    a pod with more than 64 volumes (the volume of the service account token
+    counts).
+  - GPW-009: more than 64 containers in one list, more than 256 variables in
+    one container without a counted request, and, in a pod with a host path,
+    more than 64 mounts in one container (the service account token
+    that a pod gets counts), more than 4 whose path holds
+    `nvidia-container-devices`, or one of those over 128 characters.
+  - A request is not counted in a container with more than 16 limits or more
+    than 4 `nvidia.com/` names, and for GPW-047 in a list of more than 64
+    containers.
+- A request counts for GPW-009 and GPW-047 when the limit is above zero and the
+  name is one NVIDIA's device plugin publishes (`nvidia.com/gpu` or a MIG
+  profile, either with `.shared`), or
+  `deviceclass.resource.kubernetes.io/` followed by `gpu.nvidia.com`,
+  `mig.nvidia.com` or `vfio.gpu.nvidia.com`. Add what else is a GPU in your
+  cluster to `extraGPUResources` (in the Compliance Operator file, the list
+  bound to `extra`): `nvidia.com/vgpu`, `nvidia.com/pgpu`, model names such as
+  `nvidia.com/a100`, and names your device plugin config renames. The scan
+  reads the sharing config and the nodes for these.
+- In a new pod or a workload template that sets `nodeName`, no request counts:
+  the scheduler is skipped, and the kubelet drops a resource its node lacks.
+  The scan looks the node up, so it can accept what these policies report. Pod
+  updates, Kyverno background scans and pods read by the Compliance Operator
+  count requests, since a running pod always has a `nodeName`.
+- Without a counted request, GPW-009 reports `NVIDIA_VISIBLE_DEVICES` with any
+  `valueFrom`, because the value can't be read here. The scan resolves
+  ConfigMaps and fields of the pod. A variable that comes from `envFrom` or
+  from the image is not seen, and neither is a host path behind a
+  PersistentVolume.
+- GPW-009 reports a host path mounted under
+  `/var/run/nvidia-container-devices` with a GPU request too. A mount with a
+  `subPath` is left alone. A mount path with `..` that names that directory is
+  reported without being resolved.
+- The low GPW-047 finding, for a container without a request next to one that
+  has one, comes from the scan only.
+- Admission can't look up a ResourceClaim. A container that holds its GPU
+  through DRA and also sets `NVIDIA_VISIBLE_DEVICES` is reported under GPW-009.
+  The scan resolves the claim and accepts it.
+- GPW-047 goes by the RuntimeClass name: `nvidia`, `nvidia-cdi` or
+  `nvidia-legacy`. The scan reads the class's handler. If your classes have
+  other names, change `nvidiaRuntimeClasses` (in the Compliance Operator file,
+  the list bound to `classes`). A cluster where the NVIDIA runtime is the
+  default needs no RuntimeClass, and these policies don't see that. See
+  GPW-046 and `gpuwarden verify`.
+- Other workload kinds, DeploymentConfigs included, are judged when their pods
+  are created.
+- Kyverno as installed skips ReplicaSets at admission, and skips its own and
+  the `kube-*` namespaces. Its background scan still reports ReplicaSets.
+- Kyverno installs roles that let a namespace admin edit policy reports and
+  create PolicyExceptions in their namespace. Exceptions are off by default. If
+  you turn them on, never set `--exceptionNamespace` to `*` or to a namespace a
+  tenant can write to. Don't treat a report in a tenant namespace as
+  tamper-proof.
+- The Compliance Operator rules give one result per rule and don't name the
+  objects. Run `gpuwarden scan` to find them. They read pods, Deployments,
+  StatefulSets, DaemonSets, Jobs and CronJobs. A ReplicaSet,
+  ReplicationController or DeploymentConfig is judged through its pods.
+
+### Remove
+
+```bash
+kubectl delete -f deploy/policies/validatingadmissionpolicy.yaml
+kubectl delete -f deploy/policies/kyverno.yaml
+oc delete scansettingbinding gpuwarden -n openshift-compliance
+oc delete -f deploy/policies/compliance-operator.yaml
+```
+
+Run only the lines for what you installed.
+
+### What has been tried
+
+On Kubernetes 1.35.8 in kind, with ValidatingAdmissionPolicy and with Kyverno
+1.20.0:
+
+- The fixtures in `test/fixtures/policies` got the same answers as the scan,
+  apart from the DRA case above and the ReplicaSet that Kyverno skips at
+  admission.
+- Under `Deny` a new object and a changed pod spec were rejected, and objects
+  made before could be scaled and deleted, with their namespace.
+- Pods built to be as expensive as possible, up to about 1.2 MB, were reported
+  by both, except for the memory case above under Kyverno.
+- With Kyverno's processes stopped, a matched create took about 2 seconds.
+
+Kubernetes 1.30 to 1.34 were not tried.
+
+`test/policies` evaluates the expressions of all three forms on the fixtures
+with the CEL library cel-go, and `make check` runs it. It does not stand in for
+a cluster.
+
+**Not tested: OpenShift, the Compliance Operator itself, real GPUs, and a
+cluster with the GPU Operator.** The Compliance Operator objects were accepted
+by the CustomRule and TailoredProfile CRDs of release 1.9.2, and their
+expressions were evaluated with the CEL library that release uses
+([compliance-sdk](https://github.com/ComplianceAsCode/compliance-sdk)) against
+the `caught` and `pass` fixtures, read back from a kind cluster one object at a
+time. Each got the answer the scan gives. ReplicaSets and
+ReplicationControllers were left out, since these rules don't read them.
+
 ## Roadmap
 
 1. Scanner: more rules (service account level settings). Rules, platform

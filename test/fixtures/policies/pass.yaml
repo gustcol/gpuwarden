@@ -1,0 +1,32 @@
+# SPDX-License-Identifier: Apache-2.0
+# No workload here may be reported by the admission policy pack.
+---
+{"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": "gpwt-team"}}
+---
+{"apiVersion": "node.k8s.io/v1", "kind": "RuntimeClass", "metadata": {"name": "nvidia"}, "handler": "nvidia"}
+---
+{"apiVersion": "node.k8s.io/v1", "kind": "RuntimeClass", "metadata": {"name": "plain"}, "handler": "runc"}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "gpu-env", "namespace": "gpwt-team"}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "env": [{"name": "NVIDIA_VISIBLE_DEVICES", "value": "all"}], "resources": {"limits": {"nvidia.com/gpu": "1"}}}]}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "gpu-env-mig", "namespace": "gpwt-team"}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "env": [{"name": "NVIDIA_VISIBLE_DEVICES", "value": "all"}], "resources": {"limits": {"nvidia.com/mig-1g.5gb": "1"}}}]}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "env-off", "namespace": "gpwt-team"}, "spec": {"containers": [{"name": "a", "image": "registry.k8s.io/pause:3.10", "env": [{"name": "NVIDIA_VISIBLE_DEVICES", "value": "void"}]}, {"name": "b", "image": "registry.k8s.io/pause:3.10", "env": [{"name": "NVIDIA_VISIBLE_DEVICES", "value": "none"}]}, {"name": "d", "image": "registry.k8s.io/pause:3.10", "env": [{"name": "NVIDIA_VISIBLE_DEVICES", "value": ""}]}]}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "runtime-gpu", "namespace": "gpwt-team"}, "spec": {"runtimeClassName": "nvidia", "containers": [{"name": "train", "image": "registry.k8s.io/pause:3.10", "resources": {"limits": {"nvidia.com/gpu.shared": "1"}}}, {"name": "sidecar", "image": "registry.k8s.io/pause:3.10"}]}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "runtime-plain", "namespace": "gpwt-team"}, "spec": {"runtimeClassName": "plain", "containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10"}]}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "ipc-off", "namespace": "gpwt-team"}, "spec": {"hostIPC": false, "containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10"}]}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "shm-emptydir", "namespace": "gpwt-team"}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "volumeMounts": [{"name": "s", "mountPath": "/dev/shm"}]}], "volumes": [{"name": "s", "emptyDir": {"medium": "Memory"}}]}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "other-paths", "namespace": "gpwt-team"}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10"}], "volumes": [{"name": "v0", "hostPath": {"path": "/var/log"}}, {"name": "v1", "hostPath": {"path": "/proc"}}, {"name": "v2", "hostPath": {"path": "/sys"}}, {"name": "v3", "hostPath": {"path": "/mnt/dev/shm"}}, {"name": "v4", "hostPath": {"path": "/var/lib/kubelet/pods"}}, {"name": "v5", "hostPath": {"path": "/run/containerd-shim"}}]}}
+---
+{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "gpu-train", "namespace": "gpwt-team"}, "spec": {"selector": {"matchLabels": {"app": "gpu-train"}}, "template": {"metadata": {"labels": {"app": "gpu-train"}}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "resources": {"limits": {"nvidia.com/gpu": "1"}}}]}}, "replicas": 0}}
+---
+{"apiVersion": "batch/v1", "kind": "CronJob", "metadata": {"name": "plain-cron", "namespace": "gpwt-team"}, "spec": {"schedule": "0 0 1 1 *", "suspend": true, "jobTemplate": {"spec": {"template": {"metadata": {"labels": {"app": "plain-cron"}}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10"}], "restartPolicy": "Never"}}}}}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "mount-subpath", "namespace": "gpwt-team"}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "volumeMounts": [{"name": "d", "mountPath": "/var/run/nvidia-container-devices/all", "subPath": "x"}]}], "volumes": [{"name": "d", "hostPath": {"path": "/dev/null"}}]}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "mount-emptydir", "namespace": "gpwt-team"}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "volumeMounts": [{"name": "d", "mountPath": "/var/run/nvidia-container-devices/all"}]}], "volumes": [{"name": "d", "emptyDir": {}}]}}

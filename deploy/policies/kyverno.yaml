@@ -1,0 +1,487 @@
+# SPDX-License-Identifier: Apache-2.0
+# GPUWarden checks as Kyverno ValidatingPolicy (tried with Kyverno 1.20.0).
+# See docs/GUIDE.md, "Admission and compliance policies".
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: gpuwarden-gpw-001-host-ipc
+  annotations:
+    gpuwarden.io/rule: GPW-001
+    policies.kyverno.io/title: "Pod shares the host IPC namespace"
+spec:
+  # Report only. To enforce, set validationActions to [Deny] and
+  # failurePolicy to Fail.
+  validationActions: ["Warn", "Audit"]
+  # Ignore: a Kyverno outage must not stop pods while the policy only reports.
+  failurePolicy: Ignore
+  # A Kyverno that does not answer delays each matched write by this long.
+  webhookConfiguration:
+    timeoutSeconds: 2
+  evaluation:
+    background:
+      enabled: true
+  # The controller kinds are matched below, with the same expressions as the
+  # other two forms of this pack.
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        # The platform namespaces the policy does not judge. The API server sets
+        # this label from the namespace name and nobody can change it.
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            # - gpu-operator
+            # - nvidia-gpu-operator
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "replicationcontrollers"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods/ephemeralcontainers"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs", "cronjobs"]
+  variables:
+    - name: spec
+      expression: |-
+        dyn(object).kind == 'Pod' ? dyn(object).spec :
+        dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec :
+        has(dyn(object).spec.template) ? dyn(object).spec.template.spec : {}
+    # An update that leaves the pod spec as it was is let through, so that
+    # finalizers can be removed and namespaces deleted.
+    - name: unchanged
+      expression: |-
+        oldObject != null && has(dyn(oldObject).kind) &&
+        variables.spec == (
+        dyn(oldObject).kind == 'Pod' ? dyn(oldObject).spec :
+        dyn(oldObject).kind == 'CronJob' ? dyn(oldObject).spec.jobTemplate.spec.template.spec :
+        has(dyn(oldObject).spec.template) ? dyn(oldObject).spec.template.spec : {})
+  validations:
+    - expression: |-
+        variables.unchanged || !([variables.spec].exists(s,
+          has(s.hostIPC) && s.hostIPC))
+      message: "GPW-001: the pod sets hostIPC. It can read the shared memory of other pods on the node, GPU pods included. Remove hostIPC."
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: gpuwarden-gpw-007-host-shm
+  annotations:
+    gpuwarden.io/rule: GPW-007
+    policies.kyverno.io/title: "Host shared memory mounted into the pod"
+spec:
+  # Report only. To enforce, set validationActions to [Deny] and
+  # failurePolicy to Fail.
+  validationActions: ["Warn", "Audit"]
+  # Ignore: a Kyverno outage must not stop pods while the policy only reports.
+  failurePolicy: Ignore
+  # A Kyverno that does not answer delays each matched write by this long.
+  webhookConfiguration:
+    timeoutSeconds: 2
+  evaluation:
+    background:
+      enabled: true
+  # The controller kinds are matched below, with the same expressions as the
+  # other two forms of this pack.
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        # The platform namespaces the policy does not judge. The API server sets
+        # this label from the namespace name and nobody can change it.
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            # - gpu-operator
+            # - nvidia-gpu-operator
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "replicationcontrollers"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods/ephemeralcontainers"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs", "cronjobs"]
+  variables:
+    - name: spec
+      expression: |-
+        dyn(object).kind == 'Pod' ? dyn(object).spec :
+        dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec :
+        has(dyn(object).spec.template) ? dyn(object).spec.template.spec : {}
+    # An update that leaves the pod spec as it was is let through, so that
+    # finalizers can be removed and namespaces deleted.
+    - name: unchanged
+      expression: |-
+        oldObject != null && has(dyn(oldObject).kind) &&
+        variables.spec == (
+        dyn(oldObject).kind == 'Pod' ? dyn(oldObject).spec :
+        dyn(oldObject).kind == 'CronJob' ? dyn(oldObject).spec.jobTemplate.spec.template.spec :
+        has(dyn(oldObject).spec.template) ? dyn(oldObject).spec.template.spec : {})
+  validations:
+    - expression: |-
+        variables.unchanged || !([variables.spec].exists(s,
+          has(s.volumes) && s.volumes.exists(v, has(v.hostPath) &&
+            (size(s.volumes) > 64 || size(v.hostPath.path) > 512 ||
+            v.hostPath.path.matches(r'(?s)^(/+\.)*/+dev(/+\.)*/+shm(/.*)?$')))))
+      message: "GPW-007: a hostPath volume mounts the host's /dev/shm. Use an emptyDir with medium Memory instead. A path over 512 characters, or a hostPath among more than 64 volumes, is reported without being read."
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: gpuwarden-gpw-008-gpu-device-hostpath
+  annotations:
+    gpuwarden.io/rule: GPW-008
+    policies.kyverno.io/title: "GPU, InfiniBand or IPMI device path mounted directly"
+spec:
+  # Report only. To enforce, set validationActions to [Deny] and
+  # failurePolicy to Fail.
+  validationActions: ["Warn", "Audit"]
+  # Ignore: a Kyverno outage must not stop pods while the policy only reports.
+  failurePolicy: Ignore
+  # A Kyverno that does not answer delays each matched write by this long.
+  webhookConfiguration:
+    timeoutSeconds: 2
+  evaluation:
+    background:
+      enabled: true
+  # The controller kinds are matched below, with the same expressions as the
+  # other two forms of this pack.
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        # The platform namespaces the policy does not judge. The API server sets
+        # this label from the namespace name and nobody can change it.
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            # - gpu-operator
+            # - nvidia-gpu-operator
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "replicationcontrollers"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods/ephemeralcontainers"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs", "cronjobs"]
+  variables:
+    - name: spec
+      expression: |-
+        dyn(object).kind == 'Pod' ? dyn(object).spec :
+        dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec :
+        has(dyn(object).spec.template) ? dyn(object).spec.template.spec : {}
+    # An update that leaves the pod spec as it was is let through, so that
+    # finalizers can be removed and namespaces deleted.
+    - name: unchanged
+      expression: |-
+        oldObject != null && has(dyn(oldObject).kind) &&
+        variables.spec == (
+        dyn(oldObject).kind == 'Pod' ? dyn(oldObject).spec :
+        dyn(oldObject).kind == 'CronJob' ? dyn(oldObject).spec.jobTemplate.spec.template.spec :
+        has(dyn(oldObject).spec.template) ? dyn(oldObject).spec.template.spec : {})
+  validations:
+    - expression: |-
+        variables.unchanged || !([variables.spec].exists(s,
+          has(s.volumes) && s.volumes.exists(v, has(v.hostPath) &&
+            (size(s.volumes) > 64 || size(v.hostPath.path) > 512 ||
+            v.hostPath.path.matches(r'(?s)^((/+\.?)+$|(/+\.)*/+(dev((/+\.?)*$|(/+\.)*/+((nvidia|dri).*$|infiniband(/.*)?$|ipmi(dev)?((?-s:/.*)$|[0-9]*(/+\.?)*$)))|var((/+\.?)*$|(/+\.)*/+lib((/+\.?)*$|(/+\.)*/+kubelet((/+\.?)*$|(/+\.)*/+(device-plugins|pod-resources)(/.*)?$)))|(var(/+\.)*/+)?run((/+\.?)*$|(/+\.)*/+(nvidia|nvidia-container-devices)(/.*)?$)|proc(/+\.)*/+driver(/+\.)*/+nvidia(/.*)?$))')))))
+      message: "GPW-008: a hostPath volume reaches a GPU, InfiniBand, IPMI or GPU driver path on the host. Request devices through a device plugin resource or a claim instead. A path over 512 characters, or a hostPath among more than 64 volumes, is reported without being read."
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: gpuwarden-gpw-009-visible-devices
+  annotations:
+    gpuwarden.io/rule: GPW-009
+    policies.kyverno.io/title: "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES or a device mount"
+spec:
+  # Report only. To enforce, set validationActions to [Deny] and
+  # failurePolicy to Fail.
+  validationActions: ["Warn", "Audit"]
+  # Ignore: a Kyverno outage must not stop pods while the policy only reports.
+  failurePolicy: Ignore
+  # A Kyverno that does not answer delays each matched write by this long.
+  webhookConfiguration:
+    timeoutSeconds: 2
+  evaluation:
+    background:
+      enabled: true
+  # The controller kinds are matched below, with the same expressions as the
+  # other two forms of this pack.
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        # The platform namespaces the policy does not judge. The API server sets
+        # this label from the namespace name and nobody can change it.
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            # - gpu-operator
+            # - nvidia-gpu-operator
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "replicationcontrollers"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods/ephemeralcontainers"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs", "cronjobs"]
+  variables:
+    # Other resource names that are NVIDIA GPUs here, for example a name set by the device plugin's sharing config.
+    - name: extraGPUResources
+      expression: "[]"
+    - name: spec
+      expression: |-
+        dyn(object).kind == 'Pod' ? dyn(object).spec :
+        dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec :
+        has(dyn(object).spec.template) ? dyn(object).spec.template.spec : {}
+    # The scheduler checks that a node has what a pod asks for. A nodeName skips it,
+    # and the kubelet drops a resource its node lacks. A pod that exists already
+    # has a nodeName, so there its requests count: on a pod update, and in a
+    # Kyverno background scan, which shows a pod as a create by no user. A create
+    # can carry a made-up resourceVersion, so that is read only without a user.
+    - name: pinned
+      expression: |-
+        has(variables.spec.nodeName) && variables.spec.nodeName != '' &&
+        (dyn(object).kind != 'Pod' || request.operation == 'CREATE' &&
+        (has(request.userInfo.username) && request.userInfo.username != '' ||
+        !(has(dyn(object).metadata.resourceVersion) &&
+        size(dyn(object).metadata.resourceVersion) < 20 &&
+        dyn(object).metadata.resourceVersion.matches('^0*[1-9][0-9]{0,18}$'))))
+    # An update that leaves the pod spec as it was is let through, so that
+    # finalizers can be removed and namespaces deleted.
+    - name: unchanged
+      expression: |-
+        oldObject != null && has(dyn(oldObject).kind) &&
+        variables.spec == (
+        dyn(oldObject).kind == 'Pod' ? dyn(oldObject).spec :
+        dyn(oldObject).kind == 'CronJob' ? dyn(oldObject).spec.jobTemplate.spec.template.spec :
+        has(dyn(oldObject).spec.template) ? dyn(oldObject).spec.template.spec : {})
+  validations:
+    - expression: |-
+        variables.unchanged || !([variables.pinned].exists(pinned,
+          [variables.extraGPUResources].exists(extra,
+            [variables.spec].exists(s,
+              [
+                has(s.containers) ? s.containers : [],
+                has(s.initContainers) ? s.initContainers : [],
+                has(s.ephemeralContainers) ? s.ephemeralContainers : []].exists(l,
+                l.exists(c,
+                  has(c.env) && (size(l) > 64 ||
+                  !(!pinned && has(c.resources) && has(c.resources.limits) &&
+                    size(c.resources.limits) <= 16 && (c.resources.limits.exists(k,
+                      (k in extra ||
+                      k in ['deviceclass.resource.kubernetes.io/gpu.nvidia.com', 'deviceclass.resource.kubernetes.io/mig.nvidia.com', 'deviceclass.resource.kubernetes.io/vfio.gpu.nvidia.com']) &&
+                      string(c.resources.limits[k]) != '0') ||
+                    [c.resources.limits.filter(k, k.startsWith('nvidia.com/'))].exists(n,
+                      size(n) <= 4 && n.exists(k,
+                        k.matches(r'^nvidia\.com/(gpu|mig-([0-9]+c\.)?[0-9]+g\.[0-9]+gb(\.me(\.all)?|-me|\.gfx)?)(\.shared)?$') &&
+                        string(c.resources.limits[k]) != '0')))) &&
+                  (size(c.env) > 256 || c.env.exists(e, e.name == 'NVIDIA_VISIBLE_DEVICES' &&
+                    (has(e.valueFrom) || has(e.value) && !(e.value in ['', 'none', 'void'])))))))))))
+      message: "GPW-009: a container sets NVIDIA_VISIBLE_DEVICES, or takes it from a reference that can't be read here, and requests no NVIDIA GPU that counts. Remove the variable and request the GPU as a resource. More than 64 containers or 256 variables are reported without being read."
+    - expression: |-
+        variables.unchanged || !([variables.pinned].exists(pinned,
+          [variables.extraGPUResources].exists(extra,
+            [variables.spec].exists(s,
+              has(s.volumes) && s.volumes.exists(v, has(v.hostPath)) &&
+                [size(s.volumes) > 64 ? [] : s.volumes.map(v, has(v.hostPath), v.name)].exists(hosts,
+                  [
+                has(s.containers) ? s.containers : [],
+                has(s.initContainers) ? s.initContainers : [],
+                has(s.ephemeralContainers) ? s.ephemeralContainers : []].exists(l,
+                    l.exists(c,
+                      has(c.volumeMounts) && (size(l) > 64 || size(c.volumeMounts) > 64 ||
+                      [c.volumeMounts.map(m,
+                        m.mountPath.contains('nvidia-container-devices') &&
+                        (size(s.volumes) > 64 || m.name in hosts) &&
+                        !(has(m.subPath) && m.subPath != '') &&
+                        !(has(m.subPathExpr) && m.subPathExpr != ''),
+                        m.mountPath)].exists(p,
+                          size(p) > 4 || p.exists(t, size(t) > 128 ||
+                            t.contains('..') && t.matches(r'(^|/)\.\.(/|$)') ||
+                            t.matches(r'(?s)^(\.?/)*var(/+\.)*/+run(/+\.)*/+nvidia-container-devices([^/]|(/+\.)*/+([^/.]|\.[^/]))')))))))))))
+      message: "GPW-009: a hostPath volume is mounted under /var/run/nvidia-container-devices, which asks NVIDIA's container toolkit for devices past the scheduler, with a GPU request too. Remove the mount and request the GPU as a resource. A path over 128 characters, more than 4 such mounts or 64 mounts in a container, or more than 64 containers are reported without being read."
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: gpuwarden-gpw-047-nvidia-runtime
+  annotations:
+    gpuwarden.io/rule: GPW-047
+    policies.kyverno.io/title: "Workload uses the NVIDIA runtime class without requesting a GPU"
+spec:
+  # Report only. To enforce, set validationActions to [Deny] and
+  # failurePolicy to Fail.
+  validationActions: ["Warn", "Audit"]
+  # Ignore: a Kyverno outage must not stop pods while the policy only reports.
+  failurePolicy: Ignore
+  # A Kyverno that does not answer delays each matched write by this long.
+  webhookConfiguration:
+    timeoutSeconds: 2
+  evaluation:
+    background:
+      enabled: true
+  # The controller kinds are matched below, with the same expressions as the
+  # other two forms of this pack.
+  autogen:
+    podControllers:
+      controllers: []
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        # The platform namespaces the policy does not judge. The API server sets
+        # this label from the namespace name and nobody can change it.
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values:
+            - kube-system
+            - kube-public
+            - kube-node-lease
+            # - gpu-operator
+            # - nvidia-gpu-operator
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods", "replicationcontrollers"]
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["UPDATE"]
+        resources: ["pods/ephemeralcontainers"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
+      - apiGroups: ["batch"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["jobs", "cronjobs"]
+  variables:
+    # Names of the RuntimeClasses whose handler is the NVIDIA runtime.
+    - name: nvidiaRuntimeClasses
+      expression: "['nvidia', 'nvidia-cdi', 'nvidia-legacy']"
+    # Other resource names that are NVIDIA GPUs here, for example a name set by the device plugin's sharing config.
+    - name: extraGPUResources
+      expression: "[]"
+    - name: spec
+      expression: |-
+        dyn(object).kind == 'Pod' ? dyn(object).spec :
+        dyn(object).kind == 'CronJob' ? dyn(object).spec.jobTemplate.spec.template.spec :
+        has(dyn(object).spec.template) ? dyn(object).spec.template.spec : {}
+    # The scheduler checks that a node has what a pod asks for. A nodeName skips it,
+    # and the kubelet drops a resource its node lacks. A pod that exists already
+    # has a nodeName, so there its requests count: on a pod update, and in a
+    # Kyverno background scan, which shows a pod as a create by no user. A create
+    # can carry a made-up resourceVersion, so that is read only without a user.
+    - name: pinned
+      expression: |-
+        has(variables.spec.nodeName) && variables.spec.nodeName != '' &&
+        (dyn(object).kind != 'Pod' || request.operation == 'CREATE' &&
+        (has(request.userInfo.username) && request.userInfo.username != '' ||
+        !(has(dyn(object).metadata.resourceVersion) &&
+        size(dyn(object).metadata.resourceVersion) < 20 &&
+        dyn(object).metadata.resourceVersion.matches('^0*[1-9][0-9]{0,18}$'))))
+    # An update that leaves the pod spec as it was is let through, so that
+    # finalizers can be removed and namespaces deleted.
+    - name: unchanged
+      expression: |-
+        oldObject != null && has(dyn(oldObject).kind) &&
+        variables.spec == (
+        dyn(oldObject).kind == 'Pod' ? dyn(oldObject).spec :
+        dyn(oldObject).kind == 'CronJob' ? dyn(oldObject).spec.jobTemplate.spec.template.spec :
+        has(dyn(oldObject).spec.template) ? dyn(oldObject).spec.template.spec : {})
+  validations:
+    - expression: |-
+        variables.unchanged || !([variables.pinned].exists(pinned,
+          [variables.extraGPUResources].exists(extra,
+            [variables.nvidiaRuntimeClasses].exists(classes,
+              [variables.spec].exists(s,
+                has(s.runtimeClassName) && s.runtimeClassName in classes &&
+                  ![
+                  has(s.containers) ? s.containers : [],
+                  has(s.initContainers) ? s.initContainers : [],
+                  has(s.ephemeralContainers) ? s.ephemeralContainers : []].exists(l,
+                    size(l) <= 64 && l.exists(c,
+                      !pinned && has(c.resources) && has(c.resources.limits) &&
+                      size(c.resources.limits) <= 16 && (c.resources.limits.exists(k,
+                        (k in extra ||
+                        k in ['deviceclass.resource.kubernetes.io/gpu.nvidia.com', 'deviceclass.resource.kubernetes.io/mig.nvidia.com', 'deviceclass.resource.kubernetes.io/vfio.gpu.nvidia.com']) &&
+                        string(c.resources.limits[k]) != '0') ||
+                      [c.resources.limits.filter(k, k.startsWith('nvidia.com/'))].exists(n,
+                        size(n) <= 4 && n.exists(k,
+                          k.matches(r'^nvidia\.com/(gpu|mig-([0-9]+c\.)?[0-9]+g\.[0-9]+gb(\.me(\.all)?|-me|\.gfx)?)(\.shared)?$') &&
+                          string(c.resources.limits[k]) != '0'))))))))))
+      message: "GPW-047: the pod uses an NVIDIA RuntimeClass and no container requests an NVIDIA GPU. Remove runtimeClassName or request a GPU resource. In a new pod or a template that sets nodeName, a request does not count."
+---
+# Read access for Kyverno's reports controller to a matched resource that its
+# own role does not cover. Without it the policies are not ready for
+# background reports.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gpuwarden-kyverno-reports
+  labels:
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups: [""]
+    resources: ["pods/ephemeralcontainers"]
+    verbs: ["get", "list", "watch"]
