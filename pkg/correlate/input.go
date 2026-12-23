@@ -125,8 +125,11 @@ type Job struct {
 type Dataset struct {
 	Sources   []string // file labels used in references
 	Telemetry []TRec
-	Jobs      []Job // from sacct only; pods are derived from Telemetry
-	Flows     []Flow
+	// States are the source_state records. They are no rounds and no
+	// evidence, so the rules do not see them.
+	States []TRec
+	Jobs   []Job // from sacct only; pods are derived from Telemetry
+	Flows  []Flow
 
 	sacctRead    bool           // a sacct file was read, even if it held no job
 	sacctSkipped int            // sacct rows that could not be read and were left out
@@ -247,9 +250,34 @@ func (d *Dataset) LoadTelemetry(path string) error {
 		d.fail(d.Sources[src], layers, err)
 		return fmt.Errorf("%s: %w", SafeText(path), err)
 	}
-	d.Telemetry = append(d.Telemetry, recs...)
+	for _, r := range recs {
+		d.addRecord(r)
+	}
 	d.truncated += cut
 	return nil
+}
+
+func (d *Dataset) addRecord(r TRec) {
+	if r.Type == telemetry.TypeSourceState {
+		d.States = append(d.States, r)
+		return
+	}
+	d.Telemetry = append(d.Telemetry, r)
+}
+
+// hostRecords are the process and state records, which say what the host
+// view covers.
+func (d *Dataset) hostRecords() []telemetry.Record {
+	var recs []telemetry.Record
+	for _, r := range d.States {
+		recs = append(recs, r.Record)
+	}
+	for _, r := range d.Telemetry {
+		if r.Type == telemetry.TypeGPUProcess {
+			recs = append(recs, r.Record)
+		}
+	}
+	return recs
 }
 
 // LoadSacct reads saved sacct output. Times without a zone are read in loc.
@@ -376,7 +404,7 @@ func (d *Dataset) AddTelemetry(label string, recs []telemetry.Record) {
 	d.given["telemetry"] = true
 	src := d.source(label)
 	for i, r := range recs {
-		d.Telemetry = append(d.Telemetry, TRec{Record: r, Ref: Ref{src, i + 1}})
+		d.addRecord(TRec{Record: r, Ref: Ref{src, i + 1}})
 	}
 }
 
@@ -431,6 +459,9 @@ func (d *Dataset) Without(l Layer) *Dataset {
 	}
 	if l != Network {
 		c.Flows = d.Flows
+	}
+	if l != Host {
+		c.States = d.States
 	}
 	for _, r := range d.Telemetry {
 		if !drop[r.Type] {
@@ -498,6 +529,29 @@ func (d *Dataset) Status(l Layer) LayerStatus {
 		}
 	default:
 		st.Status = LayerPresent
+	}
+	// Unread processes leave a hole in the host layer. With no process record
+	// at all there is no layer to run a rule on.
+	if l == Host && !d.removed[l] {
+		recs := d.hostRecords()
+		gaps := telemetry.ProcGaps(recs)
+		for _, p := range gaps.Pods {
+			st.UnreadPods = append(st.UnreadPods, SafeText(p))
+		}
+		if note := SafeText(telemetry.NoStateNote(recs)); note != "" {
+			st.Notes = append(st.Notes, note)
+		}
+		if gap := SafeText(gaps.String()); gap != "" {
+			switch st.Status {
+			case LayerPresent:
+				st.Status, st.Reason = LayerDegraded, gap
+			case LayerDegraded:
+				st.Reason += "; " + gap
+			case LayerEmpty:
+				st.Status, st.Reason = LayerUnreadable, gap
+			}
+			st.Notes = append(st.Notes, gap)
+		}
 	}
 	// Also for a day without jobs, which leaves the layer empty.
 	if l == Scheduler && !d.removed[l] {
@@ -662,7 +716,7 @@ func readTelemetry(r io.Reader, src int) (out []TRec, truncated int, err error) 
 			dropped, capped = 0, false
 		}
 		switch rec.Type {
-		case telemetry.TypePod, telemetry.TypeGPUUsage, telemetry.TypeGPUProcess:
+		case telemetry.TypePod, telemetry.TypeGPUUsage, telemetry.TypeGPUProcess, telemetry.TypeSourceState:
 		default:
 			continue
 		}

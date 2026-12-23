@@ -60,11 +60,17 @@ scan:
 agent:
   enabled: false
   # A second opt-in, with host access. The agent then runs as root in the host
-  # PID namespace with CAP_SYS_PTRACE and the spc_t SELinux type. It can list
-  # the open files of every process on the node and attach to them. The
-  # namespace must allow the privileged Pod Security level. On OpenShift it
+  # PID namespace with CAP_DAC_READ_SEARCH, CAP_SYS_PTRACE and the spc_t
+  # SELinux type. It can read any file it can reach on the node, so weigh it.
+  # The namespace must allow the privileged Pod Security level. On OpenShift it
   # also needs an SCC that this chart does not create. See docs/TELEMETRY.md.
   hostPID: false
+  # A third opt-in, only with hostPID and Kubernetes 1.30 or later. On a node
+  # with AppArmor the default profile hides host processes and unconfined or
+  # privileged pods from the agent, which records them as unreadable. true runs
+  # the agent without a profile. It can then attach to host processes and read
+  # their files, so a compromised agent is a compromised node.
+  appArmorUnconfined: false
   # Lets the agent read its Node (get on nodes, which RBAC cannot limit to one
   # node), so that it counts only GPU resources the node offers. See
   # docs/TELEMETRY.md.
@@ -75,7 +81,9 @@ agent:
   dcgmURL: "http://$(NODE_IP):9400/metrics"
   resources:
     requests: {cpu: 10m, memory: 32Mi}
-    limits: {cpu: 100m, memory: 128Mi}
+    # Without a cpu limit here it is 100m, or 500m with hostPID, which reads
+    # all of /proc. A limit you set is used as it is.
+    limits: {memory: 128Mi}
   # Helm merges this map with yours. To drop the default label, set it to null.
   nodeSelector:
     nvidia.com/gpu.present: "true"

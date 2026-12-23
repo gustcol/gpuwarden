@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -141,8 +142,15 @@ func runAnomaly(args []string) (code int) {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
-	if len(recs) == 0 {
-		fmt.Fprintln(os.Stderr, "warning: no telemetry records were read, so nothing was checked; exit 3 (incomplete)")
+	if !slices.ContainsFunc(recs, func(r telemetry.Record) bool { return r.Type != telemetry.TypeSourceState }) {
+		why := "no telemetry records were read"
+		if len(recs) > 0 {
+			why = "only source_state records were read"
+			if gap := telemetry.ProcGaps(recs).String(); gap != "" {
+				why += " (" + gap + ")"
+			}
+		}
+		fmt.Fprintln(os.Stderr, "warning: "+safeText(why)+", so nothing was checked; exit 3 (incomplete)")
 		return 3
 	}
 	cfg := d
@@ -152,15 +160,34 @@ func runAnomaly(args []string) (code int) {
 	findings := anomaly.Analyze(recs, cfg)
 	metrics.set(anomalyRun(recs, cfg, findings))
 
+	// The findings cannot speak for processes that were not read.
+	var notes []string
+	gaps := telemetry.ProcGaps(recs)
+	if gap := gaps.String(); gap != "" {
+		notes = append(notes, "the host view is incomplete: "+gap+". ANM-002, ANM-006 and ANM-007 did not judge them.")
+	}
+	if note := telemetry.NoStateNote(recs); note != "" {
+		notes = append(notes, note)
+	}
 	if *format == "json" {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if findings == nil {
 			findings = []anomaly.Finding{}
 		}
-		_ = enc.Encode(map[string]any{"schemaVersion": "1", "records": len(recs), "findings": findings})
+		out := map[string]any{"schemaVersion": "1", "records": len(recs), "findings": findings}
+		if notes != nil {
+			out["notes"] = notes
+		}
+		if len(gaps.Pods) > 0 {
+			out["unreadPods"] = gaps.Pods
+		}
+		_ = enc.Encode(out)
 	} else {
 		fmt.Printf("%d records, %d findings\n", len(recs), len(findings))
+		for _, n := range notes {
+			fmt.Printf("\nnote: %s\n", safeText(n))
+		}
 		for _, f := range findings {
 			where := f.Namespace
 			if f.Pod != "" {

@@ -6,6 +6,7 @@ package telemetry
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -116,9 +117,34 @@ func TestDeployManifests(t *testing.T) {
 	for _, d := range loadDocs(t, "../../deploy/agent/optional/*.yaml") {
 		if d["kind"] == "DaemonSet" && dig(d, "spec", "template", "spec", "hostPID") == true {
 			hostPID = true
+			c := dig(d, "spec", "template", "spec", "containers").([]any)[0]
+			// Listing another user's fd directory needs DAC_READ_SEARCH,
+			// reading its links needs SYS_PTRACE. Nothing else is granted.
+			if got := fmt.Sprint(dig(c, "securityContext", "capabilities", "add")); got != "[DAC_READ_SEARCH SYS_PTRACE]" {
+				t.Errorf("hostPID capabilities = %s", got)
+			}
+			if dig(c, "securityContext", "appArmorProfile") != nil {
+				t.Error("appArmorProfile is an opt-in, commented out in the manifest")
+			}
+		}
+		if d["kind"] == "DaemonSet" {
+			c := dig(d, "spec", "template", "spec", "containers").([]any)[0]
+			if got := dig(c, "resources", "limits", "cpu"); got != "500m" {
+				t.Errorf("hostPID cpu limit = %v", got)
+			}
+		}
+		if d["kind"] == "SecurityContextConstraints" {
+			if got := fmt.Sprint(d["allowedCapabilities"]); got != "[DAC_READ_SEARCH SYS_PTRACE]" {
+				t.Errorf("SCC allowedCapabilities = %s", got)
+			}
 		}
 	}
 	if !hostPID {
 		t.Error("optional overlay should hold the hostPID DaemonSet")
+	}
+	// The opt-in is there to uncomment.
+	data, err := os.ReadFile("../../deploy/agent/optional/hostpid.yaml")
+	if err != nil || !bytes.Contains(data, []byte("# appArmorProfile:\n            #   type: Unconfined")) {
+		t.Errorf("no commented appArmorProfile block: %v", err)
 	}
 }

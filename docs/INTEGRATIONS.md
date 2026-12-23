@@ -415,7 +415,7 @@ settings, and unknown keys are refused. Use the chart or the manifests in
 | Scan CronJob | on | `get` and `list` on the kinds in `deploy/scanner-rbac.yaml`, cluster-wide. No Secrets |
 | Exporter | with the scan | Nothing. It has no token |
 | Agent (`agent.enabled`) | off | `get` and `list` on all pods and on three DRA kinds; with `agent.nodeAccess`, off by default, also `get` on nodes. See [RBAC scope](TELEMETRY.md#rbac-scope) |
-| Agent with `agent.hostPID` | off | The same, plus root, `CAP_SYS_PTRACE` and the host PID namespace |
+| Agent with `agent.hostPID` | off | The same, plus root, `CAP_DAC_READ_SEARCH`, `CAP_SYS_PTRACE` and the host PID namespace. It can read any file on the node. `agent.appArmorUnconfined` (off) also removes the AppArmor profile, see [the risk](TELEMETRY.md#hostpid-variant-opt-in) |
 
 `serviceMonitor.enabled` and `prometheusRule.enabled` add the objects for the
 Prometheus Operator, with the [alerts](#alerts) listed above. They need its
@@ -446,7 +446,7 @@ A scan of the rendered chart reports these, and they are expected:
 - GPW-017 (low) on the scan and agent pods: they mount a service account token,
   because both call the API. The exporter mounts none.
 - With `agent.hostPID` also GPW-002, GPW-005 and GPW-012: host PID namespace,
-  `SYS_PTRACE` and root are what that option asks for.
+  `SYS_PTRACE`, `DAC_READ_SEARCH` and root are what that option asks for.
 
 It also lists some encryption settings as not judged, since rendered files don't
 show them. The volume claim names no StorageClass. Set

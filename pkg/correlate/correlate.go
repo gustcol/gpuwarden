@@ -152,6 +152,9 @@ type LayerStatus struct {
 	Sources []string `json:"sources,omitempty"`
 	Reason  string   `json:"reason,omitempty"`
 	Notes   []string `json:"notes,omitempty"`
+	// UnreadPods are the pods whose processes the agent could not all read,
+	// namespace/pod, only on the host layer.
+	UnreadPods []string `json:"unreadPods,omitempty"`
 }
 
 // Layer states.

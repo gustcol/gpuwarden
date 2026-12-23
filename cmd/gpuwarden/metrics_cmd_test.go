@@ -271,6 +271,8 @@ func TestInputTimesInMetrics(t *testing.T) {
 	recs := []telemetry.Record{
 		{SchemaVersion: "1", Type: telemetry.TypePod, Time: old.Add(-time.Minute), Node: "n", Namespace: "a", Pod: "p", GPURequest: &one},
 		{SchemaVersion: "1", Type: telemetry.TypePod, Time: old, Node: "n", Namespace: "a", Pod: "p", GPURequest: &one},
+		// A node that sends only states is not a newer recording.
+		{SchemaVersion: "1", Type: telemetry.TypeSourceState, Source: telemetry.SourceProc, Time: old.Add(time.Hour), Node: "s", State: telemetry.StateOK},
 		// A clock far ahead must not hide that the recording is old.
 		{SchemaVersion: "1", Type: telemetry.TypePod, Time: time.Now().Add(24 * time.Hour), Node: "m", Namespace: "a", Pod: "q", GPURequest: &one},
 	}

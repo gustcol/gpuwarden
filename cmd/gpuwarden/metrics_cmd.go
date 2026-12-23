@@ -127,7 +127,9 @@ func anomalyRun(recs []telemetry.Record, cfg anomaly.Config, findings []anomaly.
 	}
 	var in newest
 	for _, rec := range recs {
-		in.add(rec.Time)
+		if rec.Type != telemetry.TypeSourceState {
+			in.add(rec.Time)
+		}
 	}
 	r.Inputs = []findingmetrics.Input{{Newest: in.t}}
 	r.Complete = r.Complete && !in.onlyFuture()

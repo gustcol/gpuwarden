@@ -29,7 +29,8 @@
         "records": { "type": "integer", "minimum": 0 },
         "sources": { "type": "array", "items": { "enum": ["telemetry", "sacct", "flows"] }, "description": "The inputs that were given for this layer." },
         "reason": { "type": "string", "description": "Why the layer is not present, or why it is degraded." },
-        "notes": { "type": "array", "items": { "type": "string" }, "description": "Counts of rows that were left out and of values that were cut." }
+        "notes": { "type": "array", "items": { "type": "string" }, "description": "Counts of rows that were left out and of values that were cut." },
+        "unreadPods": { "type": "array", "items": { "type": "string" }, "description": "Host layer only: namespace/pod whose processes the agent could not all read." }
       },
       "additionalProperties": false
     },

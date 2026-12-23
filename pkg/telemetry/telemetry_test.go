@@ -150,8 +150,12 @@ func TestScanProc(t *testing.T) {
 		200: {"/dev/null"},
 		300: {"/dev/nvidia-uvm"},
 	}, map[int]string{100: podCgroup("cri-containerd"), 300: "0::/system.slice/nvidia-persistenced.service\n"})
-	// a process whose fd directory cannot be read
+	// a process whose fd directory cannot be read (a file in its place, since
+	// a mode does not stop root)
 	if err := os.MkdirAll(filepath.Join(root, "400"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "400", "fd"), nil, 0o000); err != nil {
 		t.Fatal(err)
 	}
 	res, err := ScanProc(root)
@@ -307,7 +311,7 @@ func TestSchemaMatchesRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	full := Record{SchemaVersion: "1", Type: "x", Source: "x", Node: "n", GPURequest: ip(1), FBUsedMiB: fp(1), GPUUtilPercent: fp(1),
-		PID: ip(1), Devices: []string{"d"}, Namespace: "n", Pod: "p", PodUID: "u", Container: "c", GPU: "0", GPUUUID: "g", ContainerID: "c", OwnerKind: "DaemonSet", UnresolvedClaims: 1, Match: "device", Cgroup: "host", Comm: "c", Exe: "/x", SlurmJob: "1", GPUMinors: []int{0}, CapMinors: []int{12}}
+		PID: ip(1), Devices: []string{"d"}, Namespace: "n", Pod: "p", PodUID: "u", Container: "c", GPU: "0", GPUUUID: "g", ContainerID: "c", OwnerKind: "DaemonSet", UnresolvedClaims: 1, Match: "device", Cgroup: "host", Comm: "c", Exe: "/x", SlurmJob: "1", GPUMinors: []int{0}, CapMinors: []int{12}, State: StateError, UnreadableProcesses: 1}
 	raw, _ := json.Marshal(full)
 	var fields map[string]any
 	_ = json.Unmarshal(raw, &fields)

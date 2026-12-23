@@ -97,6 +97,11 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 	var newest int64
 	now := time.Now().Add(5 * time.Minute)
 	for _, r := range recs {
+		// A state says something about a round, it is not the node
+		// reporting.
+		if r.Type == telemetry.TypeSourceState {
+			continue
+		}
 		k := tick{r.Time.UnixNano(), r.Node}
 		if rounds[r.Node] == nil {
 			rounds[r.Node] = map[int64]bool{}
@@ -241,6 +246,13 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 	claims := max(usageInv, procInv)
 	if claims == covFull && min(usageInv, procInv) != covFull {
 		claims = covPartial
+	}
+
+	// Processes the agent could not read: the host view has holes, however
+	// many processes it did list.
+	if telemetry.ProcGaps(recs).Rounds > 0 {
+		procInv, holder = min(procInv, covPartial), min(holder, covPartial)
+		claims = min(claims, covPartial)
 	}
 
 	var c Coverage

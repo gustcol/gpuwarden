@@ -61,11 +61,14 @@ What `/proc` shows depends on the pod:
 - Without hostPID (the default), `/proc` only has the agent's own container.
   The `/proc` source is useless there, so it is off unless you pass
   `--host-pid`. The agent does not claim anything about other pods.
-- With hostPID, `/proc` lists every process on the node. Reading
-  `/proc/<pid>/fd` of other users' processes needs root or `CAP_SYS_PTRACE`.
-  Processes the agent cannot inspect are counted in
-  `gpuwarden_agent_proc_unreadable_processes`. If that number is not near zero,
-  the process view is incomplete.
+- With hostPID, `/proc` lists every process on the node. For a process of
+  another user the agent needs root and two capabilities:
+  `CAP_DAC_READ_SEARCH` to list `/proc/<pid>/fd` (the directory has mode 0500
+  and belongs to the process's user) and `CAP_SYS_PTRACE` to read the links in
+  it ([proc_pid_fd(5)](https://man7.org/linux/man-pages/man5/proc_pid_fd.5.html)).
+  Root with only one of them misses every process that does not run as root.
+  Processes the agent cannot inspect are recorded, see
+  [When processes cannot be read](#when-processes-cannot-be-read).
 - A file descriptor counts as an NVIDIA device by what it points at, not by
   its name. The agent calls `stat` on `/proc/<pid>/fd/<n>` (which follows the
   link), and requires a character device with major 195 (`nvidia*`,
@@ -77,7 +80,15 @@ What `/proc` shows depends on the pod:
   which one matched in `deviceMatch` (`device` or `path`). Non-Linux builds
   always use the path.
 - The pod mapping reads the cgroup path (systemd and cgroupfs drivers, cgroup
-  v1 and v2, containerd, CRI-O and Docker names). A path with `kubepods` but no
+  v1 and v2, containerd, CRI-O and Docker names). With the cgroupfs driver on
+  cgroup v2, the agent sees other pods as `/../../pod<uid>/<id>`, from inside
+  its own cgroup namespace and without the word `kubepods`. A path that climbs
+  out like that and starts with `pod<uid>`, or with `besteffort` or `burstable`
+  and then `pod<uid>`, is a pod. A `pod<uid>` anywhere else does not count, so
+  a cgroup made inside a pod cannot pass for another pod. A privileged
+  container can write the node's cgroups and so pass as another pod, but it
+  already controls the node. Both drivers were seen on kind. A path with
+  `kubepods` but no
   UID the inventory knows is an unknown pod (ANM-006). Other layouts count as
   host processes, which are reported at low severity unless allowlisted.
 - For a process in a Slurm job cgroup the agent also records the job
@@ -85,6 +96,104 @@ What `/proc` shows depends on the pod:
   `--scontrol-jobs`, see [CORRELATE.md](CORRELATE.md#slurm-which-job-holds-which-gpu).
   The agent has done this on the nodes of a Slurm 25.11.9 in containers, with
   made-up GPU device files, not on a node with GPUs.
+
+## When processes cannot be read
+
+A round in which the agent could not read all open files of every process, or
+could not scan `/proc` at all, gets `source_state`
+[records](telemetry-schema.md#source_state-source-proc) with the state `error`:
+one with the number for the node, and one for each pod whose processes were
+among them, found through `/proc/<pid>/cgroup`, which stays readable. A
+process that exited during the scan is not counted. A process also counts when the agent
+gave up on part of it: the time ran out, it has more device names than are kept
+(64 GPU nodes and 64 others), or one name is longer than 256 bytes. The agent
+logs a line the
+first time, and `gpuwarden_agent_proc_unreadable_processes` holds the number.
+A round in which everything was read gets one `ok` record, next to its other
+records. A round with nothing else gets none, so that it does not look like a
+round with records. An `error` record is written even then, because leaving it
+out would hide the gap.
+
+A host view with an `error` is incomplete. It is never a clean result and never
+a finding by itself:
+
+- `gpuwarden anomaly` prints a note with the pods concerned (all of them in the
+  JSON field `unreadPods`), and counts ANM-002, ANM-006 and ANM-007 as run over
+  part of the data at best (`--metrics` shows that). A recording with nothing
+  but state records exits 3. Otherwise the exit code does not change.
+- `gpuwarden correlate` marks the host layer `degraded`, or `unreadable` when
+  no GPU process was recorded at all, so the run exits 3. Where a finding says
+  that no process of a pod held a GPU, the text adds that not every process
+  could be read. Findings and severities stay as they are, because a tenant
+  must not lower them by being unreadable.
+
+A pod that is unread round after round, while others are read, deserves a look:
+a tenant can cause this on purpose. A script that relies on the exit code of
+`anomaly` will not notice it, because that code does not change. `correlate`
+exits 3, unless you pass `--allow-skipped`, or 1 when `--fail-on` is met.
+
+Both also note a node that has GPU process records and no state record at all,
+as in a recording from a 0.1.0 agent.
+
+Version 0.1.0 of `anomaly` and `correlate` does not know these records.
+`anomaly` 0.1.0 counts them in its record total and judges nothing from them,
+so a recording of nothing but states exits 0 there. Upgrade the reader with the
+agent.
+
+### The closer look at pods
+
+`/proc/<pid>/fd` shows the file table of the main thread only, and only what is
+open. For a process in a pod cgroup (the pod's name and claims play no part)
+that shows no GPU there, the agent also reads:
+
+- the files of its other threads that do not share that table (`kcmp` tells,
+  and without it every thread is read). This covers a thread that unshared its
+  table, and a main thread that exited;
+- the `/dev/nvidia*` paths in `/proc/<pid>/maps`, which stay after a mapped
+  device is closed. A mapping does not name the device number, so only the path
+  can tell (`deviceMatch` is `path`).
+
+A thread can hand a device to a new thread and exit. So the agent lists the
+threads right before it reads them, and lists them again afterwards. If a
+listed thread was gone before it could be read, it lists once more. After four
+listings that each lost a thread, the process counts as unreadable. A program
+that starts threads all the time shares one table among them, so it is read.
+
+### How much the agent reads
+
+A tenant decides how many open files, threads and mappings its processes have.
+The agent reads fd and task directories 256 entries at a time and `maps` a
+line at a time, and it keeps only device names, within the limits above.
+
+The look at the fd directories of all processes has a budget of 4 seconds a
+round, and the closer look at pod processes has 2 seconds. Each pod, each Slurm
+job and the rest of the host get an equal part of the time that is left, and a
+different one goes first each round. What does not fit in its part gets another
+turn if the others left time. A process that still did not fit counts as
+unreadable, is named with its pod, and is shown in
+`gpuwarden_agent_proc_budget_skipped_processes`. So a pod can make itself
+unreadable, which is reported, but it should not take the whole round from the
+others.
+
+### No unreadable process is not a complete view
+
+`gpuwarden_agent_proc_unreadable_processes` at 0 does not prove that the agent
+saw every use of a GPU. It does not see:
+
+- a descriptor held only as an io_uring registered file, or in flight over a
+  Unix socket;
+- a mapping of a device node whose path does not start with `/dev/nvidia`,
+  after the descriptor is closed;
+- the other threads and the mappings of processes outside pods (host and Slurm
+  processes);
+- a device opened and closed between two rounds;
+- a device passed along a chain of short processes, each gone before it is
+  read. The list of processes is taken once, at the start of a round, and a
+  process that has exited is not counted;
+- a thread handoff that is never caught, for example one timed to the agent's
+  reads.
+
+The first two were not tested.
 
 ## DCGM metric names
 
@@ -139,7 +248,7 @@ treated:
   logged every round, with `gpuwarden_agent_dcgm_missing_metrics` at 2 and the
   other two DCGM gauges at 0.
 
-The recording itself has no field for missing coverage. `gpuwarden anomaly`
+The recording has no field for missing DCGM coverage. `gpuwarden anomaly`
 over a recording made while the exporter served nothing usable finds no GPU
 usage and cannot tell why, so watch the agent's log and `/metrics`.
 `gpuwarden anomaly` also counts a missing utilization or memory value as 0 in
@@ -164,11 +273,14 @@ its baselines.
 - Network, CPU and disk use. This is GPU only.
 - Anything inside a VM-based runtime (Kata): the host `/proc` does not show the
   guest's processes.
+- Some ways of holding a device, listed under
+  [No unreadable process is not a complete view](#no-unreadable-process-is-not-a-complete-view).
 
 ## Privacy
 
 Records hold names and numbers: node, namespace, pod name, pod UID, container
-name, GPU index and UUID, PID, device file names, memory and utilization. The
+name, GPU index and UUID, PID, device file names, memory and utilization, and
+how many processes of a pod could not be read. The
 agent reads, for processes that hold a GPU device, the short process name
 (`/proc/<pid>/comm`) and the executable path (the `/proc/<pid>/exe` link), so
 that host processes can be allowlisted. It does not read command lines,
@@ -285,22 +397,51 @@ image's own user is 65532.
 ### hostPID variant (opt in)
 
 `deploy/agent/optional/hostpid.yaml` adds `gpuwarden-agent-hostpid`: hostPID,
-root, `CAP_SYS_PTRACE` only, SELinux type `spc_t`, and relabels the namespace
-`privileged`. Delete the default DaemonSet first so a node does not run two
-agents.
+root, `CAP_DAC_READ_SEARCH` and `CAP_SYS_PTRACE` only, SELinux type `spc_t`,
+and relabels the namespace `privileged`. Delete the default DaemonSet first so
+a node does not run two agents.
 
-The risk: this pod can inspect every process on the node. A compromised agent
-is then a good foothold. The code only does `readlink` on `/proc/<pid>/fd` and
-reads `/proc/<pid>/cgroup`, but the pod's power is larger than the code's
-use of it. No hostPath mount is needed, hostPID already exposes `/proc`.
+The risk is large. Weigh it before you turn this on.
+
+- `CAP_DAC_READ_SEARCH` lets the pod read any file it can reach, whatever the
+  file's permissions. The runtime's default seccomp profile also allows
+  `open_by_handle_at` with this capability
+  ([containerd](https://github.com/containerd/containerd/blob/v2.1.4/contrib/seccomp/seccomp_default.go)).
+- `CAP_SYS_PTRACE` lets it read the memory of, and attach to, the processes it
+  may inspect.
+
+The code only reads under `/proc`, but the pod's power is larger than the
+code's use of it. No hostPath mount is needed.
+
+#### Nodes with AppArmor
+
+The default profile of
+[containerd](https://github.com/containerd/containerd/blob/v2.1.4/contrib/apparmor/template.go)
+and of Docker lets a process inspect only processes under the same profile. So
+on a node with AppArmor, both capabilities are not enough: host processes, and
+pods under another profile or none, privileged ones included, cannot be read.
+The agent records them, and the view is reported as incomplete. In one test on
+a node with containerd's profile, 2344 of 5449 processes stayed unreadable, and
+0 with no profile.
+
+You can run the agent without a profile: uncomment the `appArmorProfile` block
+in the manifest, or set the chart value `agent.appArmorUnconfined=true`
+(Kubernetes 1.30 or later). **With `Unconfined` the agent can attach to host
+processes and read their files, so a compromised agent is a compromised node.**
+It is off unless you turn it on. Seccomp `RuntimeDefault` stays on either way
+and did not get in the way.
+
+The variant was checked on a kind cluster with Kubernetes 1.35, without a GPU
+and without AppArmor. The match with a real GPU was not repeated.
 
 OpenShift: apply `deploy/agent/optional/openshift-scc.yaml` as a cluster
 admin. It creates a narrow SCC `gpuwarden-agent-hostpid` (host PID, RunAsAny,
-`SYS_PTRACE`, no privileged, no host network, IPC or paths) bound to the
+`DAC_READ_SEARCH` and `SYS_PTRACE`, no privileged, no host network, IPC or paths) bound to the
 `gpuwarden-agent` service account. The SELinux part (`spc_t`) is a best guess
 from how container_t policy works and has not been tried on a cluster, so
 check `oc get events -n gpuwarden-system` and the AVC log if the agent reports
-many unreadable processes.
+many unreadable processes. The variant with `DAC_READ_SEARCH` has not been applied
+to an OpenShift cluster.
 
 ## RBAC scope
 
@@ -337,6 +478,8 @@ trade-off, and have not been tried here.
 `gpuwarden_agent_dcgm_invalid_samples`,
 `gpuwarden_agent_dcgm_missing_metrics`,
 `gpuwarden_agent_proc_scanned_processes`,
+`gpuwarden_agent_proc_scan_seconds`,
+`gpuwarden_agent_proc_budget_skipped_processes`,
 `gpuwarden_agent_proc_unreadable_processes`.
 
 ## Not done yet
@@ -348,3 +491,4 @@ trade-off, and have not been tried here.
 - Alert routing is up to your Alertmanager. `anomaly --metrics` and the example
   rules ([INTEGRATIONS.md](INTEGRATIONS.md#prometheus-output)) have not run on a
   cluster.
+- An option for `anomaly` to exit 3 when its view of the host is incomplete.

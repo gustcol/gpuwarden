@@ -56,6 +56,11 @@ the text of the GitHub release. The version rules are in
   `--openreports`. Tried in Policy Reporter 2.20.1 and 3.11.2
   ([what was seen](docs/INTEGRATIONS.md#what-was-tried-in-a-viewer)). Apply one
   of the two formats, not both.
+- Recordings say whether every process was read, in `source_state` records,
+  with the pods concerned. `anomaly` and `correlate` treat a host view with a
+  gap as incomplete, and `anomaly` exits 3 on a recording with nothing but
+  state records. Version 0.1.0 of the readers judges nothing from them.
+- The chart value `agent.appArmorUnconfined`, off by default.
 - A Kubernetes scan judges Slurm clusters that the Slinky slurm-operator or
   Soperator run: it reads `slurm.conf`, `cgroup.conf` and `gres.conf` from
   their ConfigMaps and applies the Slurm rules. Secrets are never read. What a
@@ -89,6 +94,29 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- The hostPID agent of 0.1.0 (`deploy/agent/optional/hostpid.yaml` and the
+  chart's `agent.hostPID`) could miss GPU use. It could not see processes that
+  did not run as root, missed some other ways a pod can hold a GPU, took other
+  pods for host processes with the cgroupfs driver on cgroup v2, and a tenant
+  could make it run out of memory, after which the node recorded nothing. The
+  default agent does not run this scan and is not affected.
+
+  If you use this variant: apply the new manifest or upgrade the chart, upgrade
+  the agent and `anomaly` and `correlate` together, on OpenShift apply the SCC
+  file again, and do not read "no finding" from earlier recordings as clean.
+  The variant now also adds `CAP_DAC_READ_SEARCH`, which lets the pod read any
+  file it can reach on the node, so weigh that first. Its CPU limit is now
+  500m. `helm upgrade --reuse-values` keeps the old limit of 100m, even if you
+  never set it, so add `--set agent.resources.limits.cpu=500m`, or use
+  `--reset-then-reuse-values`.
+  [Not every way is covered](docs/TELEMETRY.md#no-unreadable-process-is-not-a-complete-view).
+- On nodes with AppArmor the variant still cannot read host processes and
+  unconfined or privileged pods. It now records that. Running it without a
+  profile is a separate opt-in
+  ([the risk](docs/TELEMETRY.md#nodes-with-apparmor)).
+- The agent counted nothing when it could list a process's files but was
+  refused the links. It now counts such a process as unreadable, and no longer
+  counts a process that exited during the scan.
 - Applying the OpenReports file of a `--namespace` scan could drop findings from
   other namespaces and from the `ClusterReport`, because those objects held only
   part of them.

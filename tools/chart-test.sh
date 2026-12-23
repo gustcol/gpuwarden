@@ -40,7 +40,12 @@ echo "== lint and render"
 render default "${images[@]}"
 render everything "${images[@]}" "${everything[@]}"
 render agent-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true
+render owncpu-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true --set agent.resources.limits.cpu=250m
+want_cpu=250m
+render apparmor-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true --set agent.appArmorUnconfined=true
 render agent-nodes "${images[@]}" --set agent.enabled=true --set agent.nodeAccess=true
+render nodes-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true --set agent.nodeAccess=true
+render nodes-apparmor-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true --set agent.nodeAccess=true --set agent.appArmorUnconfined=true
 render openshift "${images[@]}" "${everything[@]}" --set platform=openshift
 # lint takes no --api-versions.
 template "$chart" "$work/render/openshift-auto" "${images[@]}" --api-versions security.openshift.io/v1
@@ -51,6 +56,8 @@ render agent-only --set image.repository=registry.example.com/gpuwarden --set im
 
 want() { grep -q -e "$2" "$work/render/$1/all.yaml" || { echo "$1: no line matches $2"; exit 1; }; }
 lacks() { ! grep -q -e "$2" "$work/render/$1/all.yaml" || { echo "$1: a line matches $2"; exit 1; }; }
+want owncpu-hostpid "cpu: $want_cpu"
+want agent-only 'cpu: 100m'
 want digest "image: \"registry.example.com/gpuwarden@$digest\""
 want digest "image: \"registry.example.com/gpuwarden-scanner@$digest\""
 lacks digest 'gpuwarden:test'
@@ -70,6 +77,13 @@ done
 lacks agent-only '^kind: CronJob'
 want agent-nodes 'resources: \["nodes"\]'
 lacks everything 'resources: \["nodes"\]'
+# nodeAccess and appArmorUnconfined are separate opt-ins: all four ways.
+for s in agent-hostpid:no:no nodes-hostpid:yes:no apparmor-hostpid:no:yes nodes-apparmor-hostpid:yes:yes; do
+  IFS=: read -r name nodes apparmor <<<"$s"
+  want "$name" 'cpu: 500m'
+  if [ "$nodes" = yes ]; then want "$name" 'resources: \["nodes"\]'; else lacks "$name" 'resources: \["nodes"\]'; fi
+  if [ "$apparmor" = yes ]; then want "$name" 'appArmorProfile:'; else lacks "$name" 'appArmorProfile:'; fi
+done
 # `helm upgrade --reuse-values` from a chart without the dashboard keeps the old
 # values, so the new keys are not there.
 template "$chart" "$work/old-values" "${images[@]}" --set grafanaDashboard=null
@@ -108,6 +122,7 @@ refuse 'need scan.enabled' "${images[@]}" --set scan.enabled=false --set service
 refuse 'need scan.enabled' "${images[@]}" --set scan.enabled=false --set prometheusRule.enabled=true
 refuse 'labels' "${images[@]}" --set grafanaDashboard.labels.x=1
 refuse 'needs agent.enabled' "${images[@]}" --set agent.hostPID=true
+refuse 'needs agent.hostPID' "${images[@]}" --set agent.enabled=true --set agent.appArmorUnconfined=true
 
 echo "== kubeconform"
 # Pinned commits of the schema repositories.

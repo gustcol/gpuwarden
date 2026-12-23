@@ -1,9 +1,12 @@
 # OpenShift only, and only for the hostPID variant (optional/hostpid.yaml).
 # The default agent runs under restricted-v2 and needs none of this.
 #
-# This is a narrow SCC for one service account: host PID, root, SYS_PTRACE and
-# the spc_t SELinux type, and nothing else (no privileged, no host network, no
-# host paths, no host IPC). Cluster admin only. Review it before you apply it.
+# This is a narrow SCC for one service account: host PID, root, two
+# capabilities and the spc_t SELinux type, and nothing else (no privileged, no
+# host network, no host paths, no host IPC). DAC_READ_SEARCH lets the pod read
+# any file it can reach on the node and SYS_PTRACE lets it attach to any
+# process, so it is not a small grant. Cluster admin only. Review it before you
+# apply it.
 #
 #   oc apply -f deploy/agent/optional/openshift-scc.yaml
 #
@@ -20,6 +23,7 @@ allowHostPorts: false
 allowPrivilegeEscalation: false
 allowPrivilegedContainer: false
 allowedCapabilities:
+  - DAC_READ_SEARCH
   - SYS_PTRACE
 defaultAddCapabilities: null
 requiredDropCapabilities:

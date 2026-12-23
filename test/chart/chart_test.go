@@ -241,7 +241,7 @@ func TestRenderedRulesMatchDeploy(t *testing.T) {
 			want := scannerRules(t)
 			if dig(d, "metadata", "labels", "app.kubernetes.io/component") == "agent" {
 				want = agentRules(t)
-				if name == "agent-nodes" {
+				if name == "agent-nodes" || strings.HasPrefix(name, "nodes-") {
 					// The one opt-in: get, and nothing else, on nodes.
 					want = append(slices.Clone(want.([]any)), map[string]any{
 						"apiGroups": []any{""}, "resources": []any{"nodes"}, "verbs": []any{"get"}})
@@ -356,12 +356,24 @@ func TestRenderedPodsAreHardened(t *testing.T) {
 			}
 			added := strs(dig(sc, "capabilities", "add"))
 			if (!hostPID && (len(added) != 0 || dig(sc, "runAsUser") != nil)) ||
-				(hostPID && !slices.Equal(added, []string{"SYS_PTRACE"})) {
+				(hostPID && !slices.Equal(added, []string{"DAC_READ_SEARCH", "SYS_PTRACE"})) {
 				t.Errorf("%s: capabilities %v, runAsUser %v", id, added, dig(sc, "runAsUser"))
+			}
+			// AppArmor is off only where it was asked for.
+			var want any
+			if strings.Contains(name, "apparmor") && component == "agent" {
+				want = "Unconfined"
+			}
+			if apparmor := dig(sc, "appArmorProfile", "type"); apparmor != want || dig(spec, "securityContext", "appArmorProfile") != nil {
+				t.Errorf("%s: appArmorProfile %v", id, apparmor)
 			}
 			if dig(spec, "securityContext", "seccompProfile", "type") != "RuntimeDefault" &&
 				dig(sc, "seccompProfile", "type") != "RuntimeDefault" {
 				t.Errorf("%s: seccomp", id)
+			}
+			// The hostPID agent reads all of /proc.
+			if hostPID && !strings.Contains(name, "owncpu") && dig(c, "resources", "limits", "cpu") != "500m" {
+				t.Errorf("%s: cpu limit %v", id, dig(c, "resources", "limits", "cpu"))
 			}
 			for _, k := range []string{"requests", "limits"} {
 				if dig(c, "resources", k, "cpu") == nil || dig(c, "resources", k, "memory") == nil {

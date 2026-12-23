@@ -169,3 +169,51 @@ func TestAssessTolerances(t *testing.T) {
 		t.Errorf("node silent for over five minutes: %+v", c)
 	}
 }
+
+// Processes the agent could not read leave the process rules short of data,
+// however much else it listed. Nothing is found because of it.
+func TestAssessUnreadableProcesses(t *testing.T) {
+	cfg := DefaultConfig()
+	recs := rounds("n", 20, func(int, string) bool { return true })
+	state := telemetry.Record{Type: telemetry.TypeSourceState, Source: telemetry.SourceProc, Time: recs[0].Time, Node: "n",
+		State: telemetry.StateError, UnreadableProcesses: 14}
+	before, c := Analyze(recs, cfg), Assess(append(slices.Clone(recs), state), cfg)
+	for _, id := range []string{IDProcessNoRequest, IDUnknownHolder, IDUnresolvedClaims} {
+		if !slices.Contains(c.Partial, id) || slices.Contains(c.Evaluated, id) {
+			t.Errorf("%s: %+v", id, c)
+		}
+	}
+	if !slices.Contains(c.Evaluated, IDUsageNoRequest) {
+		t.Errorf("usage rules do not read the host view: %+v", c)
+	}
+	if after := Analyze(append(slices.Clone(recs), state), cfg); len(after) != len(before) {
+		t.Errorf("findings changed: %+v", after)
+	}
+	// State records alone are no process view.
+	c = Assess([]telemetry.Record{state}, cfg)
+	if len(c.Evaluated)+len(c.Partial) != 0 {
+		t.Errorf("state only: %+v", c)
+	}
+}
+
+// State records are not a node reporting: one that sends only those has
+// stopped.
+func TestAssessStatesDoNotHideAStoppedNode(t *testing.T) {
+	cfg := DefaultConfig()
+	recs := rounds("a", 200, func(int, string) bool { return true })
+	recs = append(recs, rounds("b", 100, func(int, string) bool { return true })...)
+	want := Assess(recs, cfg)
+	if !slices.Contains(want.Partial, IDUsageNoRequest) {
+		t.Fatalf("b stopped: %+v", want)
+	}
+	for i := 100; i < 200; i++ {
+		recs = append(recs, telemetry.Record{Type: telemetry.TypeSourceState, Source: telemetry.SourceProc,
+			Time: time.Unix(int64(100000+15*i), 0).UTC(), Node: "b", State: telemetry.StateOK})
+	}
+	got := Assess(recs, cfg)
+	for _, id := range []string{IDUsageNoRequest, IDSpike, IDRise, IDOtherNode} {
+		if !slices.Contains(got.Partial, id) {
+			t.Errorf("%s: %+v", id, got)
+		}
+	}
+}
