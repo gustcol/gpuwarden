@@ -19,7 +19,7 @@ Read the version first and refuse versions you do not know.
 | `tool` | object | `name` (`gpuwarden`) and `version` |
 | `skewSeconds` | number | the `--skew` used for joins on time |
 | `layers` | array | one entry per layer, in the order scheduler, gpu, network, host |
-| `rules` | array | one entry per rule, in id order |
+| `rules` | array | one entry per rule, in id order. XLR-006 is there only when `--lists` holds GPU shares, and its `scenario` is `waste` |
 | `findings` | array | most severe first; empty when there are none |
 
 A layer has `layer`, `status` (`present`, `degraded`, `absent`, `empty`,

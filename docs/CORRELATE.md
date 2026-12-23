@@ -497,6 +497,14 @@ Not checked, confirm on lab cluster:
 - The command reads everything into memory and works on a finished
   recording. It is not a streaming detector.
 
+## Operator lists and XLR-006
+
+With `--lists`, XLR-002 also reports matches on your pool and process lists,
+and XLR-006 compares the GPUs allocated to each tenant with the agreed share.
+Both are described in the guide, [Operator lists](GUIDE.md#operator-lists).
+Without `--lists` the output is what it was before. The evaluation below runs
+without lists.
+
 ## Synthetic scenarios
 
 `tools/synth` writes deterministic recordings of a made-up cluster: four

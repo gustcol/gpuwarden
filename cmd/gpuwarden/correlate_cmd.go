@@ -33,8 +33,9 @@ const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]..
                            [--metrics <file> [--metrics-namespaces]]
 
 Joins saved records from four layers and runs the cross-layer rules XLR-001 to
-XLR-005 (docs/CORRELATE.md), and XLR-006 with GPU shares in --lists. It reads the files it is given and contacts
-nothing. At least one input is required. Every input flag may be repeated.
+XLR-005 (docs/CORRELATE.md), and XLR-006 when --lists holds GPU shares. It
+reads the files it is given and contacts nothing. At least one input is
+required. Every input flag may be repeated.
 
   --telemetry  agent telemetry (JSON lines of gpuwarden agent): pod inventory (scheduler
                layer), gpu_usage (gpu layer), gpu_process (host layer)

@@ -8,6 +8,12 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- `gpuwarden correlate --lists <file>` reads your own lists of mining pool
+  endpoints, process names and agreed GPU shares. Matches add to XLR-002, and
+  the new rule XLR-006 reports tenants that were allocated more GPUs than
+  agreed. Nothing is shipped or downloaded. Tried on synthetic recordings
+  only.
+
 ### Changed
 
 ### Fixed

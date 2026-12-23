@@ -38,7 +38,7 @@
       "required": ["id", "scenario", "title", "status", "findings"],
       "properties": {
         "id": { "type": "string", "description": "XLR-001 onwards." },
-        "scenario": { "type": "string", "description": "The scenario of the threat catalogue the rule covers, S2 to S7." },
+        "scenario": { "type": "string", "description": "The scenario of the threat catalogue the rule covers, S2 to S7. \"waste\" for XLR-006, which is not about an attack." },
         "title": { "type": "string" },
         "status": { "enum": ["evaluated", "degraded", "not_evaluated"], "description": "degraded: the rule ran, but a layer is missing or degraded, the layers do not cover the same nodes and time, or records could not be judged. not_evaluated: a layer the rule needs is missing. Neither is a clean result." },
         "reason": { "type": "string", "description": "Set when the status is not evaluated: every cause, separated by semicolons." },
