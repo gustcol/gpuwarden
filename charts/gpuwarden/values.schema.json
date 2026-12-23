@@ -73,6 +73,14 @@
         "labels": {"$ref": "#/definitions/stringMap"}
       }
     },
+    "grafanaDashboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "labels": {"$ref": "#/definitions/stringMap"}
+      }
+    },
     "prometheusRule": {
       "type": "object",
       "additionalProperties": false,

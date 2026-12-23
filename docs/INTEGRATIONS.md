@@ -57,9 +57,10 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
 1. **NetObserv input.** `gpuwarden flows --from netobserv` converts exports
    ([details](flows-schema.md#netobserv-input)). Next is a run against a live
    FlowCollector on Kubernetes and on OpenShift.
-2. **Prometheus output.** Built, see below. Not yet run on a cluster.
-3. **Helm chart.** Built, see [below](#helm-chart). Not yet installed on a
-   cluster.
+2. **Prometheus output.** Built, with a [Grafana dashboard](#grafana-dashboard).
+   Run on a lab cluster. Not yet with the Prometheus Operator.
+3. **Helm chart.** Built, see [below](#helm-chart). Installed on OKD and on
+   plain Kubernetes in a lab, not on a production cluster.
 4. **Slurm sources and SARIF.** SARIF is built and was tried on GitHub, see
    below. The Slurm sources are not in it.
 5. **OpenTelemetry, OpenReports, Hubble and Tetragon**, when a user asks for one.
@@ -76,10 +77,11 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
 ## Prometheus output
 
 `scan`, `anomaly` and `correlate` take `--metrics <file>` and write the result
-of the run in the Prometheus text format. Nothing here has run against a live
-cluster, a Prometheus Operator, OpenShift or a node exporter. The format and the
-alert rules were checked with `promtool`, and the exporter with plain HTTP
-requests. The scanner image and the manifests have not been built or applied.
+of the run in the Prometheus text format. The scheduled scan, the exporter and
+the scanner image ran on a lab cluster through the [Helm chart](#what-was-tested),
+and a plain Prometheus scraped them. The manifests in `deploy/prometheus/` have
+not been applied, and nothing has run with a Prometheus Operator or a node
+exporter. The alert rules were only checked with `promtool`.
 
 | Metric | Labels | Meaning |
 |---|---|---|
@@ -260,6 +262,65 @@ absent(gpuwarden_last_run_timestamp_seconds{command="anomaly", instance="node-a:
 Test the rules with
 `cd deploy/prometheus/promtool && promtool test rules alerts.test.yaml`.
 
+### Grafana dashboard
+
+[`deploy/prometheus/grafana/gpuwarden.json`](../deploy/prometheus/grafana/gpuwarden.json)
+is one dashboard. Import it in Grafana, or let the chart create a ConfigMap for
+the dashboard sidecar:
+
+```bash
+helm upgrade gpuwarden charts/gpuwarden -n gpuwarden-system --reuse-values \
+  --set grafanaDashboard.enabled=true
+```
+
+The ConfigMap is labeled `grafana_dashboard: "1"`, the
+[default label of the Grafana chart's sidecar](https://github.com/grafana-community/helm-charts/blob/main/charts/grafana/values.yaml).
+Change it with `grafanaDashboard.labels`. The sidecar has to search the
+GPUWarden namespace (`sidecar.dashboards.searchNamespace`) and needs to read
+ConfigMaps there, which this chart does not grant.
+
+It shows, top to bottom: the state and age of the last run, findings by severity
+and over time, the rules and namespaces with the most findings, and what was
+skipped. Variables pick the data source, the command (`scan` by default), the
+instance, and after how many seconds a result counts as old (10800).
+
+The state is one of these:
+
+| State | Meaning |
+|---|---|
+| NO DATA | No result, or one that was there in the last day is gone |
+| INCOMPLETE OR FAILED | `gpuwarden_run_complete` is 0 |
+| STALE | The run, or its newest input record, is older than the limit |
+| Complete, but some rules are partial | The run counts as complete and `gpuwarden_rule_partial` has series |
+| Complete | None of the above |
+
+A count shows 0 only for a full, current result. Otherwise it shows UNKNOWN, or
+what was last reported with a note that it is partial or old. The graph over
+time has a gap there, and draws what was reported as a dashed line. An old or
+incomplete count can be higher or lower than the truth.
+
+Limits:
+
+- With several instances selected, one bad result marks all counts.
+- An instance that is gone for more than a day drops off the dashboard. The
+  state shows NO DATA only when no instance at all has been seen for a day.
+- Keep the `instance` label stable. The chart's `ServiceMonitor` does. If your
+  scrape config names the pod address, a replaced exporter shows as a gone
+  instance for a day.
+- The namespace table needs `--metrics-namespaces`. See
+  [what the metrics give away](#what-the-metrics-give-away) first.
+
+It was tried with Grafana 13.3.4 and Prometheus 3.17.0, loaded by
+`kiwigrid/k8s-sidecar` 2.18.1 from the chart's ConfigMap. Every panel query ran
+through Grafana's `/api/ds/query` with a complete scan, an incomplete one (the
+scanner account could not list NetworkPolicies), a failed one (a namespace that
+does not exist), a gone exporter and a command that never ran. The stale case
+and the complete case without a partial rule used a real result file with its
+time and counts edited. The `anomaly` and `correlate` input times were not tried
+with real data, and neither was an older Grafana. Several clusters with one
+instance name, told apart by `cluster` or `namespace` labels, were only tried
+with `promtool` on made-up series.
+
 ### OpenShift
 
 A cluster administrator has to
@@ -318,15 +379,13 @@ A cluster administrator has to
 - The exporter speaks plain HTTP with no authentication. The NetworkPolicy is
   the only guard, and it needs a network plugin that enforces it.
 - If the node of the exporter can't take the scan pod, scans stop until it can.
-- There is no Grafana dashboard. We had no way to check one here, so we left it
-  out.
 
 ## Helm chart
 
 [`charts/gpuwarden`](../charts/gpuwarden) installs the scheduled scan with its
 exporter, and the node agent if you ask for it. It was installed, upgraded and
-removed on OKD 4.20, where every pod ran under `restricted-v2` and nothing was
-left behind. It has not been installed on plain Kubernetes yet.
+removed on OKD 4.20, where every pod ran under `restricted-v2`, and on plain
+Kubernetes ([what was tested](#what-was-tested)).
 
 No image is published, so build and push your own first. The scan needs a
 second image with `kubectl` in it:
@@ -392,10 +451,40 @@ A scan of the rendered chart reports these, and they are expected:
 It also lists some encryption settings as not judged, since rendered files don't
 show them. The volume claim names no StorageClass. Set
 `scan.persistence.storageClassName` if the result has to be on an encrypted one.
-A live scan reports on the install namespace too, for example that it has no
-quota.
+A live scan reports on the install namespace too, as on any other. On plain
+Kubernetes it reported no ResourceQuota (GPW-011), and no default deny for
+ingress (GPW-043) and egress (GPW-044): the chart's NetworkPolicies cover its
+own pods, not the whole namespace.
 
 `tools/chart-test.sh` runs the chart checks without a cluster.
+
+### What was tested
+
+On a two node [kind](https://kind.sigs.k8s.io/) 0.33.0 cluster with Kubernetes
+1.35.8, containerd 2.3.4 and Helm 3.20.1, with images built from this repository
+and the namespace at the `restricted` Pod Security level:
+
+- Install, a scan started from the CronJob and one started by its schedule, and
+  the metrics read from the exporter.
+- The exporter and agent ports answered from the `monitoring` namespace and not
+  from another one.
+- Upgrades that changed the image tag, the schedule, scan arguments, the agent
+  and the dashboard.
+- Uninstall: the list of all objects in the cluster was the same as before the
+  install, and the volume was gone.
+- The agent, on a node labeled `nvidia.com/gpu.present=true` without a GPU. It
+  wrote pod records and counted the errors for the DCGM exporter that was not
+  there.
+- The agent with `hostPID`: refused under `restricted`, running under
+  `privileged`. It read the open files of some processes and reported 7 as
+  unreadable: processes that don't run as root can't be read without
+  `DAC_READ_SEARCH`.
+- `serviceMonitor.enabled` without the Prometheus Operator CRDs makes the
+  upgrade fail with "no matches for kind".
+
+Not tested: anything with a GPU, the `ServiceMonitor` and `PrometheusRule`
+objects with an Operator, other network plugins, other storage classes and a
+managed Kubernetes service.
 
 ## NVIDIA AI Cluster Runtime validator
 

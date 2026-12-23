@@ -98,3 +98,12 @@ serviceMonitor:
 prometheusRule:
   enabled: false
   labels: {}
+
+# A ConfigMap with the Grafana dashboard, for the sidecar that loads dashboards
+# by label. The sidecar has to search the release namespace. The dashboard reads
+# the metrics of the scan, so something still has to scrape the exporter.
+grafanaDashboard:
+  enabled: false
+  # What your sidecar selects ConfigMaps by. Helm merges this map with yours.
+  labels:
+    grafana_dashboard: "1"
