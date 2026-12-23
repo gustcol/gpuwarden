@@ -108,5 +108,8 @@ func allSkips(ctx context.Context, rs []Rule, resources []model.Resource, o Opti
 	out = append(out, VersionNotes(rs, resources, o)...)
 	out = append(out, secondaryNetworkNotes(ctx, rs, resources, o)...)
 	out = append(out, SettingNotes(rs, resources, o)...)
+	out = append(out, VGPUNotes(rs, resources, o)...)
+	out = append(out, VolumeNotes(rs, resources, o)...)
+	out = append(out, InferenceNotes(rs, resources, o)...)
 	return withSettingNotes(ctx, out, rs, resources, o)
 }

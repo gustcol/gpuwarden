@@ -67,7 +67,7 @@ thead{display:table-header-group}
 <dt>GPU operator</dt><dd>v25.3.0</dd>
 <dt>Scan started</dt><dd><time>2026-01-02T03:04:05Z</time></dd>
 <dt>Scan finished</dt><dd><time>2026-01-02T03:04:07Z</time></dd>
-<dt>Scanned</dt><dd>16 resources, 75 rules, 29 findings</dd>
+<dt>Scanned</dt><dd>16 resources, 79 rules, 29 findings</dd>
 <dt>Exit codes</dt><dd>
 <table aria-label="Exit code meaning" style="width:auto">
 <thead><tr><th scope="col">Code</th><th scope="col">Meaning</th></tr></thead>
@@ -242,7 +242,7 @@ thead{display:table-header-group}
 
 <section aria-labelledby="catalogue">
 <h2 id="catalogue">Appendix: rule catalogue</h2>
-<p class="muted">75 rules. </p>
+<p class="muted">79 rules. </p>
 <table>
 <thead><tr><th scope="col">Rule</th><th scope="col">Severity</th><th scope="col">Platforms</th><th scope="col">Ran</th><th scope="col">Findings</th><th scope="col">Title</th></tr></thead>
 <tbody>
@@ -301,12 +301,16 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-053</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>RayCluster runs without token authentication</td></tr>
 <tr><th scope="row" class="mono">GPW-054</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant identity can write DRA driver status, ResourceSlices or DeviceClasses</td></tr>
 <tr><th scope="row" class="mono">GPW-055</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Every user can create or change batch workloads cluster wide</td></tr>
-<tr><th scope="row" class="mono">GPW-056</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>GPU stack runs a version with a known isolation flaw</td></tr>
+<tr><th scope="row" class="mono">GPW-056</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>GPU stack, scheduler or inference server runs a version with a known isolation flaw</td></tr>
 <tr><th scope="row" class="mono">GPW-057</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant pod can reach MIG capabilities</td></tr>
 <tr><th scope="row" class="mono">GPW-058</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant pod attaches a network from another tenant&#39;s namespace</td></tr>
 <tr><th scope="row" class="mono">GPW-059</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenants share a secondary network segment</td></tr>
 <tr><th scope="row" class="mono">GPW-060</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>SR-IOV virtual function for tenants is trusted or not spoof checked</td></tr>
 <tr><th scope="row" class="mono">GPW-061</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant secondary network without a MultiNetworkPolicy</td></tr>
+<tr><th scope="row" class="mono">GPW-062</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant pod turns off the GPU memory or core limits of HAMi or Volcano vGPU</td></tr>
+<tr><th scope="row" class="mono">GPW-063</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant pod mounts a network volume written straight into the pod</td></tr>
+<tr><th scope="row" class="mono">GPW-064</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Inference server turns on an administration or development interface</td></tr>
+<tr><th scope="row" class="mono">GPW-065</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenants share GPUs through HAMi, Volcano vGPU or KAI fractions</td></tr>
 <tr><th scope="row" class="mono">GPW-300</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Pod in a confidential namespace does not use a confidential runtime class</td></tr>
 <tr><th scope="row" class="mono">GPW-301</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Pod uses a development or debug confidential runtime class</td></tr>
 <tr><th scope="row" class="mono">GPW-302</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Confidential pod overrides the guest by annotation</td></tr>

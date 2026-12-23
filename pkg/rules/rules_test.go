@@ -119,6 +119,10 @@ func TestFindingsPointAtTheRightObject(t *testing.T) {
 		"GPW-049": "gpu-node-2",
 		"GPW-050": "tenant-dra",
 		"GPW-051": "inspect-all-gpus",
+		"GPW-062": "vgpu-limits-off",
+		"GPW-063": "inline-nfs",
+		"GPW-064": "vllm-dev",
+		"GPW-065": "vgpu-neighbor",
 	}
 	got := map[string]bool{}
 	for _, f := range load(t, "../../test/fixtures/bad") {

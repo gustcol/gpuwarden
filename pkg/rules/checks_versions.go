@@ -40,6 +40,68 @@ var componentNames = map[string]string{
 	advisory.GPUDriver:        "NVIDIA GPU driver",
 	advisory.KAIScheduler:     "KAI Scheduler",
 	advisory.Slurm:            "Slurm",
+	advisory.VLLM:             "vLLM",
+	advisory.SGLang:           "SGLang",
+	advisory.Triton:           "NVIDIA Triton Inference Server",
+	advisory.Dynamo:           "NVIDIA Dynamo",
+	advisory.YuniKorn:         "Apache YuniKorn",
+	advisory.Volcano:          "Volcano",
+	advisory.ArgoWorkflows:    "Argo Workflows",
+}
+
+// officialImages are the image repositories of the schedulers and inference
+// servers, under any registry mirror. Their tag is the version. They are read
+// in every namespace, since these run outside platform namespaces; a tenant
+// that names its own image after one of them only adds a finding about itself.
+// Sources: each project's install manifests and docs; confirm on lab cluster.
+var officialImages = map[string]string{
+	"vllm/vllm-openai":                advisory.VLLM,
+	"lmsysorg/sglang":                 advisory.SGLang,
+	"nvidia/tritonserver":             advisory.Triton,
+	"ai-dynamo/vllm-runtime":          advisory.Dynamo,
+	"ai-dynamo/sglang-runtime":        advisory.Dynamo,
+	"ai-dynamo/trtllm-runtime":        advisory.Dynamo,
+	"ai-dynamo/tensorrtllm-runtime":   advisory.Dynamo,
+	"ai-dynamo/dynamo-frontend":       advisory.Dynamo,
+	"ai-dynamo/kubernetes-operator":   advisory.Dynamo,
+	"apache/yunikorn":                 advisory.YuniKorn,
+	"volcanosh/vc-scheduler":          advisory.Volcano,
+	"volcanosh/vc-controller-manager": advisory.Volcano,
+	"volcanosh/vc-webhook-manager":    advisory.Volcano,
+	"argoproj/workflow-controller":    advisory.ArgoWorkflows,
+	"argoproj/argocli":                advisory.ArgoWorkflows,
+}
+
+// inferenceServers are the components a tenant runs for itself: they are
+// reported per namespace.
+var inferenceServers = map[string]bool{
+	advisory.VLLM: true, advisory.SGLang: true, advisory.Triton: true, advisory.Dynamo: true,
+}
+
+// schedulers decide for the whole cluster when the platform runs them.
+var schedulers = map[string]bool{advisory.YuniKorn: true, advisory.Volcano: true, advisory.ArgoWorkflows: true}
+
+// officialImage says which scheduler or inference server an image is, and its
+// version tag. YuniKorn publishes every part under one repository and names it
+// in the tag (scheduler-1.10.0); its web UI is not judged.
+func officialImage(repo, tag string) (component, version string) {
+	for name, c := range officialImages {
+		if repo != name && !strings.HasSuffix(repo, "/"+name) {
+			continue
+		}
+		if c == advisory.YuniKorn && tag != "" {
+			if strings.HasPrefix(tag, "web-") {
+				return "", ""
+			}
+			for _, p := range []string{"scheduler-plugin-", "scheduler-", "admission-"} {
+				if rest, ok := strings.CutPrefix(tag, p); ok {
+					return c, rest
+				}
+			}
+		}
+		return c, tag
+	}
+	return "", ""
 }
 
 // The list is embedded and validated by its tests, so a failure to load it is
@@ -130,6 +192,11 @@ func gpuSightings(all []model.Resource, system func(string) bool, declared map[s
 		platform := system(ns) || declared[ns]
 		for _, c := range model.Containers(spec) {
 			repo, tag, digest := advisory.SplitImage(model.Str(c, "image"))
+			if server, version := officialImage(repo, tag); server != "" {
+				v, why := imageVersion(version, digest)
+				add(server, v, why, r)
+				continue
+			}
 			component := imageComponent(repo)
 			switch {
 			case component == "":
@@ -247,7 +314,14 @@ type versionReport struct {
 	notes    []string
 }
 
-type versionMessage struct{ text, severity, key string }
+type versionMessage struct {
+	text, severity, key string
+	// server is set on a finding about an inference server and scheduler on
+	// one about a scheduler; namespace is where it runs.
+	server    bool
+	scheduler bool
+	namespace string
+}
 
 // anchorRank picks the object a cluster wide finding is reported on: the
 // ClusterPolicy, then a Node, then a workload.
@@ -279,7 +353,7 @@ func shortList(items []string) string {
 func flawMessage(component, version, places string, r advisory.Result) versionMessage {
 	msg := fmt.Sprintf("%s %s%s has known isolation flaws: %s; fixed in %s. Source: %s (checked %s)",
 		componentNames[component], version, places, strings.Join(r.CVEs(), ", "), r.Fixed(),
-		strings.ReplaceAll(strings.Join(r.Sources(), " "), "https://", ""), r.Checked())
+		strings.ReplaceAll(shortList(r.Sources()), "https://", ""), r.Checked())
 	if c := r.Conditions(); len(c) > 0 {
 		msg += ". Note: " + strings.Join(c, "; ")
 	}
@@ -298,7 +372,7 @@ func flawMessage(component, version, places string, r advisory.Result) versionMe
 			key += " pre-release"
 		}
 	}
-	return versionMessage{msg, sev, key}
+	return versionMessage{text: msg, severity: sev, key: key}
 }
 
 func buildVersionReport(all []model.Resource, system func(string) bool, declared map[string]bool) *versionReport {
@@ -315,6 +389,7 @@ func buildVersionReport(all []model.Resource, system func(string) bool, declared
 		component, version string
 		result             advisory.Result
 		anchor             model.Resource
+		namespace          string
 		places             []string
 	}
 	var order []string
@@ -333,10 +408,16 @@ func buildVersionReport(all []model.Resource, system func(string) bool, declared
 				if !ok || v.Pre {
 					shown = s.version
 				}
-				key := fmt.Sprintf("%s|%s|%v", s.component, v.Numbers(), v.Pre)
+				// Servers and schedulers are read in every namespace, so they are
+				// grouped per namespace and never merged across them.
+				ns := ""
+				if inferenceServers[s.component] || schedulers[s.component] {
+					ns = s.res.Namespace()
+				}
+				key := fmt.Sprintf("%s|%s|%v|%s", s.component, v.Numbers(), v.Pre, ns)
 				g := groups[key]
 				if g == nil {
-					g = &group{component: s.component, version: shown, result: result, anchor: s.res}
+					g = &group{component: s.component, version: shown, result: result, anchor: s.res, namespace: ns}
 					groups[key] = g
 					order = append(order, key)
 				}
@@ -354,7 +435,9 @@ func buildVersionReport(all []model.Resource, system func(string) bool, declared
 		if _, ok := rep.messages[id]; !ok {
 			rep.anchors = append(rep.anchors, g.anchor)
 		}
-		rep.messages[id] = append(rep.messages[id], flawMessage(g.component, g.version, " ("+shortList(g.places)+")", g.result))
+		m := flawMessage(g.component, g.version, " ("+shortList(g.places)+")", g.result)
+		m.server, m.scheduler, m.namespace = inferenceServers[g.component], schedulers[g.component], g.namespace
+		rep.messages[id] = append(rep.messages[id], m)
 	}
 	for key, places := range unread {
 		component, why, _ := strings.Cut(key, "|")
@@ -373,8 +456,34 @@ func checkGPUVersions(res model.Resource, _ []model.Resource, sc *scope) []strin
 	var out []string
 	id := identity(res)
 	for _, m := range sc.versions.messages[id] {
-		if m.severity != "" {
-			sc.severity(m.text, m.severity)
+		sev := m.severity
+		// Anyone can run a scheduler's image. It is the cluster's scheduler
+		// only where the platform or the user says so.
+		elsewhere := m.scheduler && !sc.system(m.namespace) && !sc.declared[m.namespace]
+		if elsewhere {
+			m.text += ". If this is the cluster's own scheduler, name its namespace with --platform-namespaces"
+		}
+		if m.server || elsewhere {
+			// A flaw in one tenant's own server stays with that server and its
+			// users, so it is not ranked with a flaw of the node's GPU stack.
+			if sc.workload(m.namespace) {
+				sc.affects(m.text, m.namespace)
+				if sev == "critical" {
+					sev = "high"
+				}
+			}
+			if sc.local == nil {
+				sc.local = map[string]bool{}
+			}
+			sc.local[m.text] = true
+		}
+		if sev != "" {
+			sc.severity(m.text, sev)
+		}
+		// The fingerprint leaves the object of this rule out, so a finding
+		// that stays in one namespace has to say which.
+		if m.server || elsewhere {
+			m.key += " in " + m.namespace
 		}
 		out = append(out, sc.key(m.text, m.key))
 	}

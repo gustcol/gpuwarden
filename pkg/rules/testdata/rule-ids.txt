@@ -62,6 +62,10 @@ GPW-058 secnet-cross-namespace
 GPW-059 secnet-shared-segment
 GPW-060 secnet-vf
 GPW-061 secnet-no-policy
+GPW-062 vgpu-limits-off
+GPW-063 inline-network-volume
+GPW-064 inference-admin-switch
+GPW-065 gpu-share-tenants
 GPW-100 slurm-constrain-devices
 GPW-101 slurm-proctrack
 GPW-102 slurm-task-cgroup

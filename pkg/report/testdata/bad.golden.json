@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 75,
+    "ruleCount": 79,
     "bySeverity": {
       "critical": 9,
-      "high": 34,
+      "high": 36,
       "low": 7,
-      "medium": 25
+      "medium": 27
     },
     "rules": [
       {
@@ -568,7 +568,7 @@
       },
       {
         "id": "GPW-056",
-        "title": "GPU stack runs a version with a known isolation flaw",
+        "title": "GPU stack, scheduler or inference server runs a version with a known isolation flaw",
         "severity": "high",
         "platforms": [
           "kubernetes",
@@ -619,6 +619,46 @@
       {
         "id": "GPW-061",
         "title": "Tenant secondary network without a MultiNetworkPolicy",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-062",
+        "title": "Tenant pod turns off the GPU memory or core limits of HAMi or Volcano vGPU",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-063",
+        "title": "Tenant pod mounts a network volume written straight into the pod",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-064",
+        "title": "Inference server turns on an administration or development interface",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-065",
+        "title": "Tenants share GPUs through HAMi, Volcano vGPU or KAI fractions",
         "severity": "medium",
         "platforms": [
           "kubernetes",
@@ -769,13 +809,13 @@
     ]
   },
   "summary": {
-    "resources": 101,
-    "findings": 254,
+    "resources": 105,
+    "findings": 292,
     "bySeverity": {
       "critical": 20,
-      "high": 66,
-      "low": 33,
-      "medium": 135
+      "high": 77,
+      "low": 37,
+      "medium": 158
     }
   },
   "findings": [
@@ -1618,7 +1658,7 @@
         "name": "gpu-cluster-policy",
         "apiVersion": "nvidia.com/v1"
       },
-      "message": "ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -1636,7 +1676,7 @@
         "name": "nvdp-nvidia-device-plugin",
         "apiVersion": "apps/v1"
       },
-      "message": "ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 6 tenant namespaces use GPUs",
       "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -1654,7 +1694,7 @@
         "name": "nvdp-nvidia-device-plugin",
         "apiVersion": "apps/v1"
       },
-      "message": "ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -1672,7 +1712,7 @@
         "name": "gpu-cluster-policy",
         "apiVersion": "nvidia.com/v1"
       },
-      "message": "ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -1690,7 +1730,7 @@
         "name": "nvdp-nvidia-device-plugin",
         "apiVersion": "apps/v1"
       },
-      "message": "ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 6 tenant namespaces use GPUs",
       "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -1708,7 +1748,7 @@
         "name": "nvdp-nvidia-device-plugin",
         "apiVersion": "apps/v1"
       },
-      "message": "ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -1726,7 +1766,7 @@
         "name": "gpu-cluster-policy",
         "apiVersion": "nvidia.com/v1"
       },
-      "message": "ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -1744,7 +1784,7 @@
         "name": "nvdp-nvidia-device-plugin",
         "apiVersion": "apps/v1"
       },
-      "message": "ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 6 tenant namespaces use GPUs",
       "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -1762,12 +1802,120 @@
         "name": "nvdp-nvidia-device-plugin",
         "apiVersion": "apps/v1"
       },
-      "message": "ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
       "controls": [
         "tenant-isolation/gpu-sharing"
       ],
       "fingerprint": "v1:ea469f1fda71aabe87182edc90ca2878176779422447238fb94bf8c4f04aca7c"
+    },
+    {
+      "ruleId": "GPW-035",
+      "severity": "high",
+      "title": "GPUs are time-sliced between tenants",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "ClusterPolicy",
+        "namespace": "",
+        "name": "gpu-cluster-policy",
+        "apiVersion": "nvidia.com/v1"
+      },
+      "message": "ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 6 tenant namespaces use GPUs",
+      "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:42bcf895b4242bf97a9d85a05350496bf2167d03d2caf0a80b74e71002cc8676"
+    },
+    {
+      "ruleId": "GPW-035",
+      "severity": "high",
+      "title": "GPUs are time-sliced between tenants",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "nvdp-nvidia-device-plugin",
+        "apiVersion": "apps/v1"
+      },
+      "message": "ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 6 tenant namespaces use GPUs",
+      "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:10e501f126e66916cbef98c1bd5ed1c41ccdc77ae8bf8fe0949eed51c7cb78a5"
+    },
+    {
+      "ruleId": "GPW-035",
+      "severity": "high",
+      "title": "GPUs are time-sliced between tenants",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "nvdp-nvidia-device-plugin",
+        "apiVersion": "apps/v1"
+      },
+      "message": "ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs",
+      "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:af93149353d55a1920ffb13a3c0ee1731c7323ef8f9e46367fba6b6ddd070e27"
+    },
+    {
+      "ruleId": "GPW-035",
+      "severity": "high",
+      "title": "GPUs are time-sliced between tenants",
+      "namespace": "tenant-platform-b",
+      "resource": {
+        "kind": "ClusterPolicy",
+        "namespace": "",
+        "name": "gpu-cluster-policy",
+        "apiVersion": "nvidia.com/v1"
+      },
+      "message": "ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 6 tenant namespaces use GPUs",
+      "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:a2e2219593626e1c3d7cdce78aff661eeb213b30e3252ae60b67b4519102c917"
+    },
+    {
+      "ruleId": "GPW-035",
+      "severity": "high",
+      "title": "GPUs are time-sliced between tenants",
+      "namespace": "tenant-platform-b",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "nvdp-nvidia-device-plugin",
+        "apiVersion": "apps/v1"
+      },
+      "message": "ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 6 tenant namespaces use GPUs",
+      "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:48ee40ed1a4d9f2359123a588185f617862e8b33d2e4f600b69e777d0f605d86"
+    },
+    {
+      "ruleId": "GPW-035",
+      "severity": "high",
+      "title": "GPUs are time-sliced between tenants",
+      "namespace": "tenant-platform-b",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "nvdp-nvidia-device-plugin",
+        "apiVersion": "apps/v1"
+      },
+      "message": "ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs",
+      "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:6b0636baa1d5a5df3f62d2092db9ebf708e2998bed95b10673a6c9f47a8d6cc2"
     },
     {
       "ruleId": "GPW-035",
@@ -1780,7 +1928,7 @@
         "name": "gpu-cluster-policy",
         "apiVersion": "nvidia.com/v1"
       },
-      "message": "ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -1798,7 +1946,7 @@
         "name": "nvdp-nvidia-device-plugin",
         "apiVersion": "apps/v1"
       },
-      "message": "ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 6 tenant namespaces use GPUs",
       "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -1816,7 +1964,7 @@
         "name": "nvdp-nvidia-device-plugin",
         "apiVersion": "apps/v1"
       },
-      "message": "ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -2133,6 +2281,42 @@
       "ruleId": "GPW-052",
       "severity": "high",
       "title": "GPU workload outside the Kueue or Volcano queue and without a GPU quota",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-platform",
+        "name": "vgpu-limits-off",
+        "apiVersion": "v1"
+      },
+      "message": "GPU workload has no valid label kueue.x-k8s.io/queue-name, and namespace tenant-platform has no GPU ResourceQuota: nothing in the queueing system limits its GPUs. Require the queue with an admission policy or add a GPU ResourceQuota",
+      "remediation": "Make every GPU workload go through the queue. For Kueue, require the kueue.x-k8s.io/queue-name label with an admission policy; for Volcano, require schedulerName volcano. Add a GPU ResourceQuota (requests.nvidia.com/gpu) to each tenant namespace as a second limit. A ClusterQueue needs a namespaceSelector that names the tenant namespaces; an empty selector ({}) matches every namespace.",
+      "controls": [
+        "tenant-isolation/gpu"
+      ],
+      "fingerprint": "v1:ad8bfbeffbe3391c986e86888913ffdd1dda82c888dbea74cf08d9a8a07abee0"
+    },
+    {
+      "ruleId": "GPW-052",
+      "severity": "high",
+      "title": "GPU workload outside the Kueue or Volcano queue and without a GPU quota",
+      "namespace": "tenant-platform-b",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-platform-b",
+        "name": "vgpu-neighbor",
+        "apiVersion": "v1"
+      },
+      "message": "GPU workload has no valid label kueue.x-k8s.io/queue-name, and namespace tenant-platform-b has no GPU ResourceQuota: nothing in the queueing system limits its GPUs. Require the queue with an admission policy or add a GPU ResourceQuota",
+      "remediation": "Make every GPU workload go through the queue. For Kueue, require the kueue.x-k8s.io/queue-name label with an admission policy; for Volcano, require schedulerName volcano. Add a GPU ResourceQuota (requests.nvidia.com/gpu) to each tenant namespace as a second limit. A ClusterQueue needs a namespaceSelector that names the tenant namespaces; an empty selector ({}) matches every namespace.",
+      "controls": [
+        "tenant-isolation/gpu"
+      ],
+      "fingerprint": "v1:29732f63c087b954b9ac9a5486c953e833c1900e5a6c2d962992fa48eb7601a3"
+    },
+    {
+      "ruleId": "GPW-052",
+      "severity": "high",
+      "title": "GPU workload outside the Kueue or Volcano queue and without a GPU quota",
       "namespace": "tenant-queue",
       "resource": {
         "kind": "Pod",
@@ -2186,7 +2370,7 @@
     {
       "ruleId": "GPW-056",
       "severity": "high",
-      "title": "GPU stack runs a version with a known isolation flaw",
+      "title": "GPU stack, scheduler or inference server runs a version with a known isolation flaw",
       "namespace": "",
       "resource": {
         "kind": "Node",
@@ -2194,8 +2378,8 @@
         "name": "gpu-node-1",
         "apiVersion": "v1"
       },
-      "message": "NVIDIA GPU driver 580.105.08 (Node gpu-node-1) has known isolation flaws: CVE-2025-33219, CVE-2025-33220, CVE-2025-33221, CVE-2026-24182, CVE-2026-24187, CVE-2026-24190, CVE-2026-24192, CVE-2026-24193, CVE-2026-24194, CVE-2026-24196, CVE-2026-24197, CVE-2026-24198, CVE-2026-24199, CVE-2026-47489, CVE-2026-47491, CVE-2026-47492, CVE-2026-47494, CVE-2026-47500, CVE-2026-47501, CVE-2026-47502, CVE-2026-47504, CVE-2026-47507, CVE-2026-47508, CVE-2026-47509, CVE-2026-47510, CVE-2026-47511, CVE-2026-47512, CVE-2026-47513, CVE-2026-47514, CVE-2026-47515, CVE-2026-47516, CVE-2026-47517, CVE-2026-47518, CVE-2026-47522, CVE-2026-47523, CVE-2026-47524, CVE-2026-47525, CVE-2026-47526, CVE-2026-47527, CVE-2026-47528, CVE-2026-47529, CVE-2026-47530, CVE-2026-47531, CVE-2026-47532, CVE-2026-47533, CVE-2026-47534, CVE-2026-47537, CVE-2026-47538, CVE-2026-47540, CVE-2026-47542, CVE-2026-47543, CVE-2026-47545, CVE-2026-47546, CVE-2026-47547, CVE-2026-47548, CVE-2026-47551, CVE-2026-47552, CVE-2026-47553, CVE-2026-47554, CVE-2026-47555, CVE-2026-47556, CVE-2026-47557, CVE-2026-47558, CVE-2026-47559, CVE-2026-47560, CVE-2026-47561, CVE-2026-47562, CVE-2026-47563, CVE-2026-47565, CVE-2026-47566, CVE-2026-47567, CVE-2026-47568, CVE-2026-47569, CVE-2026-47572, CVE-2026-47587, CVE-2026-47588, CVE-2026-47589, CVE-2026-47590, CVE-2026-47591, CVE-2026-47592, CVE-2026-47594, CVE-2026-47595, CVE-2026-47596, CVE-2026-47597, CVE-2026-47598, CVE-2026-47599, CVE-2026-47600, CVE-2026-47601, CVE-2026-47602, CVE-2026-47603, CVE-2026-47604, CVE-2026-65152; fixed in 580.196.11. Source: github.com/NVIDIA/product-security/blob/main/2026/5747/5747.md github.com/NVIDIA/product-security/blob/main/2026/5821/5821.md github.com/NVIDIA/product-security/blob/main/2026/5861/5861.md github.com/NVIDIA/product-security/blob/main/2026/5950/5950.md (checked 2026-12-22)",
-      "remediation": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
+      "message": "NVIDIA GPU driver 580.105.08 (Node gpu-node-1) has known isolation flaws: CVE-2025-33219, CVE-2025-33220, CVE-2025-33221, CVE-2026-24182, CVE-2026-24187, CVE-2026-24190, CVE-2026-24192, CVE-2026-24193, CVE-2026-24194, CVE-2026-24196, CVE-2026-24197, CVE-2026-24198, CVE-2026-24199, CVE-2026-47489, CVE-2026-47491, CVE-2026-47492, CVE-2026-47494, CVE-2026-47500, CVE-2026-47501, CVE-2026-47502, CVE-2026-47504, CVE-2026-47507, CVE-2026-47508, CVE-2026-47509, CVE-2026-47510, CVE-2026-47511, CVE-2026-47512, CVE-2026-47513, CVE-2026-47514, CVE-2026-47515, CVE-2026-47516, CVE-2026-47517, CVE-2026-47518, CVE-2026-47522, CVE-2026-47523, CVE-2026-47524, CVE-2026-47525, CVE-2026-47526, CVE-2026-47527, CVE-2026-47528, CVE-2026-47529, CVE-2026-47530, CVE-2026-47531, CVE-2026-47532, CVE-2026-47533, CVE-2026-47534, CVE-2026-47537, CVE-2026-47538, CVE-2026-47540, CVE-2026-47542, CVE-2026-47543, CVE-2026-47545, CVE-2026-47546, CVE-2026-47547, CVE-2026-47548, CVE-2026-47551, CVE-2026-47552, CVE-2026-47553, CVE-2026-47554, CVE-2026-47555, CVE-2026-47556, CVE-2026-47557, CVE-2026-47558, CVE-2026-47559, CVE-2026-47560, CVE-2026-47561, CVE-2026-47562, CVE-2026-47563, CVE-2026-47565, CVE-2026-47566, CVE-2026-47567, CVE-2026-47568, CVE-2026-47569, CVE-2026-47572, CVE-2026-47587, CVE-2026-47588, CVE-2026-47589, CVE-2026-47590, CVE-2026-47591, CVE-2026-47592, CVE-2026-47594, CVE-2026-47595, CVE-2026-47596, CVE-2026-47597, CVE-2026-47598, CVE-2026-47599, CVE-2026-47600, CVE-2026-47601, CVE-2026-47602, CVE-2026-47603, CVE-2026-47604, CVE-2026-65152; fixed in 580.196.11. Source: github.com/NVIDIA/product-security/blob/main/2026/5747/5747.md, github.com/NVIDIA/product-security/blob/main/2026/5821/5821.md, github.com/NVIDIA/product-security/blob/main/2026/5861/5861.md, github.com/NVIDIA/product-security/blob/main/2026/5950/5950.md (checked 2026-12-22)",
+      "remediation": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
       "controls": [
         "tenant-isolation/patching"
       ],
@@ -2204,7 +2388,7 @@
     {
       "ruleId": "GPW-056",
       "severity": "high",
-      "title": "GPU stack runs a version with a known isolation flaw",
+      "title": "GPU stack, scheduler or inference server runs a version with a known isolation flaw",
       "namespace": "gpu-operator",
       "resource": {
         "kind": "DaemonSet",
@@ -2213,7 +2397,7 @@
         "apiVersion": "apps/v1"
       },
       "message": "NVIDIA Container Toolkit 1.19.0 (DaemonSet gpu-operator/nvidia-container-toolkit-daemonset) has known isolation flaws: CVE-2026-24260; fixed in 1.19.1. Source: github.com/NVIDIA/product-security/blob/main/2026/5850/5850.md (checked 2026-12-22)",
-      "remediation": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
+      "remediation": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
       "controls": [
         "tenant-isolation/patching"
       ],
@@ -2222,7 +2406,7 @@
     {
       "ruleId": "GPW-056",
       "severity": "high",
-      "title": "GPU stack runs a version with a known isolation flaw",
+      "title": "GPU stack, scheduler or inference server runs a version with a known isolation flaw",
       "namespace": "gpu-operator",
       "resource": {
         "kind": "Deployment",
@@ -2231,11 +2415,29 @@
         "apiVersion": "apps/v1"
       },
       "message": "NVIDIA GPU Operator 26.3.1 (Deployment gpu-operator/gpu-operator) has known isolation flaws: CVE-2026-24260; fixed in 26.3.2. Source: github.com/NVIDIA/product-security/blob/main/2026/5850/5850.md (checked 2026-12-22)",
-      "remediation": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
+      "remediation": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
       "controls": [
         "tenant-isolation/patching"
       ],
       "fingerprint": "v1:af86cf727e4281c3c9ef781ab9b1761fa9f5fca74630af9de685757ae9ee71f6"
+    },
+    {
+      "ruleId": "GPW-056",
+      "severity": "high",
+      "title": "GPU stack, scheduler or inference server runs a version with a known isolation flaw",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "tenant-platform",
+        "name": "vllm-dev",
+        "apiVersion": "apps/v1"
+      },
+      "message": "vLLM 0.21.0 (Deployment tenant-platform/vllm-dev) has known isolation flaws: CVE-2026-105752, CVE-2026-114054, CVE-2026-116176, CVE-2026-137475, CVE-2026-48746, CVE-2026-53923, GHSA-gjxg-fg82-xghr, GHSA-mcj5-2fwq-8jq4; fixed in 0.35.0. Source: github.com/vllm-project/vllm/security/advisories/GHSA-5jv2-g5wq-cmr4, github.com/vllm-project/vllm/security/advisories/GHSA-935w-9g4m-p28p, github.com/vllm-project/vllm/security/advisories/GHSA-94f4-hr76-p5j6, github.com/vllm-project/vllm/security/advisories/GHSA-fpch-3xrf-7q96, github.com/vllm-project/vllm/security/advisories/GHSA-gjxg-fg82-xghr and 3 more (checked 2026-12-23). Note: CVE-2026-105752 matters where requests carry cache_salt; CVE-2026-116176 needs the P2pNcclConnector; CVE-2026-137475 needs the V1 model runner; CVE-2026-48746 does not affect a server behind an RFC-conforming web server such as nginx; CVE-2026-53923 needs a GGUF model; GHSA-gjxg-fg82-xghr needs an overlapping --root-path",
+      "remediation": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
+      "controls": [
+        "tenant-isolation/patching"
+      ],
+      "fingerprint": "v1:8d33b88bafd0f61f5ad520af68539e1eaabab1e317626f4122acace06138c49e"
     },
     {
       "ruleId": "GPW-057",
@@ -2290,6 +2492,42 @@
         "tenant-isolation/network"
       ],
       "fingerprint": "v1:66776ebabd01315532a9f146a41dd3d5a75ef6b5476b87642a501eada0ced758"
+    },
+    {
+      "ruleId": "GPW-062",
+      "severity": "high",
+      "title": "Tenant pod turns off the GPU memory or core limits of HAMi or Volcano vGPU",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-platform",
+        "name": "vgpu-limits-off",
+        "apiVersion": "v1"
+      },
+      "message": "container c sets CUDA_DISABLE_CONTROL to true: HAMi then does not load HAMi-core, so the GPU memory and core limits are off",
+      "remediation": "Remove CUDA_DISABLE_CONTROL, GPU_CORE_UTILIZATION_POLICY, the CUDA_DEVICE_MEMORY_LIMIT and CUDA_DEVICE_SM_LIMIT variables and any mount over /etc/ld.so.preload or /overrideEnv from tenant workloads, and deny them, with the hami.io/limit-delivery annotation, by an admission policy in tenant namespaces. The limits are cooperative even when on, so put tenants that do not trust each other on separate GPUs or MIG instances.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:674d803938b3c0ab88c832cee1463fec52b0571b2e8ace191e5c60f129f8ef02"
+    },
+    {
+      "ruleId": "GPW-063",
+      "severity": "high",
+      "title": "Tenant pod mounts a network volume written straight into the pod",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-platform",
+        "name": "inline-nfs",
+        "apiVersion": "v1"
+      },
+      "message": "volume data mounts nfs nas.example.com:/export/projects, written straight into the pod, past the PersistentVolume and claim where the platform decides who mounts what. The export's own settings are not visible to the scan",
+      "remediation": "Move the mount to a PersistentVolumeClaim bound to a volume the platform created. The restricted Pod Security Standard rejects the built-in types and flexVolume but allows inline CSI, so reject those with an admission policy, or remove Ephemeral from the volumeLifecycleModes of the driver's CSIDriver object. NFS is reported at high severity, the other types at medium. A storage provisioner in its own namespace needs --platform-namespaces.",
+      "controls": [
+        "tenant-isolation/storage"
+      ],
+      "fingerprint": "v1:e8d92005ca04a2746e21a06ad18fe2762e01f6093181ba3f10e8b6a14aeb827b"
     },
     {
       "ruleId": "GPW-302",
@@ -3181,6 +3419,42 @@
       "title": "Container can run as root",
       "namespace": "tenant-platform",
       "resource": {
+        "kind": "Deployment",
+        "namespace": "tenant-platform",
+        "name": "vllm-dev",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container vllm does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:ab756d95ecac65f23935a74515aef7e48c057680bc3877abbea21d54882f7183"
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-platform",
+        "name": "inline-nfs",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:8898975c1984d3d76e5efbae538a1e40678719225b7951bcd5ec733c30b9769e"
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-platform",
+      "resource": {
         "kind": "Pod",
         "namespace": "tenant-platform",
         "name": "mig-peeker",
@@ -3192,6 +3466,42 @@
         "tenant-isolation/privilege"
       ],
       "fingerprint": "v1:de5ef1310aca1847a3ae8cdce1bf5e0d10efb529b0e95ee884b4f4c15a211c24"
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-platform",
+        "name": "vgpu-limits-off",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:7f88c6cecf2ddf75e084bbcd6b6ff91913991f00da548357c9e738e988b5b298"
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-platform-b",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-platform-b",
+        "name": "vgpu-neighbor",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:204ee7cb7201b95c82772b3ed22d82990c9b8ea14509da9145d501a85c49ae98"
     },
     {
       "ruleId": "GPW-012",
@@ -3703,6 +4013,42 @@
       "title": "Container allows privilege escalation",
       "namespace": "tenant-platform",
       "resource": {
+        "kind": "Deployment",
+        "namespace": "tenant-platform",
+        "name": "vllm-dev",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container vllm does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:3a96da6e1ccf9c9c03daa3261dae1551ad45299eb1b118fe30c056a9a3910bb1"
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-platform",
+        "name": "inline-nfs",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:9cd8f4b46dd84313b3547b496b72164a0a0285cd1cb9e102713c1f08776e4e1e"
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-platform",
+      "resource": {
         "kind": "Pod",
         "namespace": "tenant-platform",
         "name": "mig-peeker",
@@ -3714,6 +4060,42 @@
         "tenant-isolation/privilege"
       ],
       "fingerprint": "v1:a5a73d34aad79755866ec6e978d8cc3d056d16d91bf925c440e9ef3730f1d016"
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-platform",
+        "name": "vgpu-limits-off",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:9828f71113d02537ce79eded1580881aed9d870c6aca18d624bf69d75528a7dc"
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-platform-b",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-platform-b",
+        "name": "vgpu-neighbor",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:999f956909ff73475690f50135e84ce79093af8601739739d22d41739cba618f"
     },
     {
       "ruleId": "GPW-013",
@@ -3942,7 +4324,7 @@
         "name": "gpu-cluster-policy",
         "apiVersion": "nvidia.com/v1"
       },
-      "message": "ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "MPS clients share one GPU context and a fault in one can take down the others. Limit MPS to the pods of one tenant, or use MIG partitions per tenant.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -3960,7 +4342,7 @@
         "name": "nvdp-nvidia-device-plugin",
         "apiVersion": "apps/v1"
       },
-      "message": "ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "MPS clients share one GPU context and a fault in one can take down the others. Limit MPS to the pods of one tenant, or use MIG partitions per tenant.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -3978,7 +4360,7 @@
         "name": "gpu-cluster-policy",
         "apiVersion": "nvidia.com/v1"
       },
-      "message": "ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "MPS clients share one GPU context and a fault in one can take down the others. Limit MPS to the pods of one tenant, or use MIG partitions per tenant.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -3996,7 +4378,7 @@
         "name": "nvdp-nvidia-device-plugin",
         "apiVersion": "apps/v1"
       },
-      "message": "ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "MPS clients share one GPU context and a fault in one can take down the others. Limit MPS to the pods of one tenant, or use MIG partitions per tenant.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -4014,7 +4396,7 @@
         "name": "gpu-cluster-policy",
         "apiVersion": "nvidia.com/v1"
       },
-      "message": "ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "MPS clients share one GPU context and a fault in one can take down the others. Limit MPS to the pods of one tenant, or use MIG partitions per tenant.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -4032,12 +4414,84 @@
         "name": "nvdp-nvidia-device-plugin",
         "apiVersion": "apps/v1"
       },
-      "message": "ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "MPS clients share one GPU context and a fault in one can take down the others. Limit MPS to the pods of one tenant, or use MIG partitions per tenant.",
       "controls": [
         "tenant-isolation/gpu-sharing"
       ],
       "fingerprint": "v1:39c6d3ac963607029a5b16846d391e92170047a39c0cb53ea354d06109fce3b3"
+    },
+    {
+      "ruleId": "GPW-036",
+      "severity": "medium",
+      "title": "GPUs are shared between tenants with MPS",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "ClusterPolicy",
+        "namespace": "",
+        "name": "gpu-cluster-policy",
+        "apiVersion": "nvidia.com/v1"
+      },
+      "message": "ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs",
+      "remediation": "MPS clients share one GPU context and a fault in one can take down the others. Limit MPS to the pods of one tenant, or use MIG partitions per tenant.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:d1889915f2e3276545c34f647fa9cf6e7f7ce0f6ebac33a4f5daf3efd83ce04a"
+    },
+    {
+      "ruleId": "GPW-036",
+      "severity": "medium",
+      "title": "GPUs are shared between tenants with MPS",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "nvdp-nvidia-device-plugin",
+        "apiVersion": "apps/v1"
+      },
+      "message": "ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 6 tenant namespaces use GPUs",
+      "remediation": "MPS clients share one GPU context and a fault in one can take down the others. Limit MPS to the pods of one tenant, or use MIG partitions per tenant.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:e6c8d166356ec93ee32a3e5a1e7a679af0093e038433a332e8c4ee1f07d46f0c"
+    },
+    {
+      "ruleId": "GPW-036",
+      "severity": "medium",
+      "title": "GPUs are shared between tenants with MPS",
+      "namespace": "tenant-platform-b",
+      "resource": {
+        "kind": "ClusterPolicy",
+        "namespace": "",
+        "name": "gpu-cluster-policy",
+        "apiVersion": "nvidia.com/v1"
+      },
+      "message": "ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs",
+      "remediation": "MPS clients share one GPU context and a fault in one can take down the others. Limit MPS to the pods of one tenant, or use MIG partitions per tenant.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:6309f4078e028b65cc986805d3b31ad6a705c1ee3068ef79aa09169e298cf306"
+    },
+    {
+      "ruleId": "GPW-036",
+      "severity": "medium",
+      "title": "GPUs are shared between tenants with MPS",
+      "namespace": "tenant-platform-b",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "nvdp-nvidia-device-plugin",
+        "apiVersion": "apps/v1"
+      },
+      "message": "ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 6 tenant namespaces use GPUs",
+      "remediation": "MPS clients share one GPU context and a fault in one can take down the others. Limit MPS to the pods of one tenant, or use MIG partitions per tenant.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:29b7e337a805192e55aae133db485b0447f82d1872408a35d6f7692ef552f024"
     },
     {
       "ruleId": "GPW-036",
@@ -4050,7 +4504,7 @@
         "name": "gpu-cluster-policy",
         "apiVersion": "nvidia.com/v1"
       },
-      "message": "ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "MPS clients share one GPU context and a fault in one can take down the others. Limit MPS to the pods of one tenant, or use MIG partitions per tenant.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -4068,7 +4522,7 @@
         "name": "nvdp-nvidia-device-plugin",
         "apiVersion": "apps/v1"
       },
-      "message": "ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 4 tenant namespaces use GPUs",
+      "message": "ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 6 tenant namespaces use GPUs",
       "remediation": "MPS clients share one GPU context and a fault in one can take down the others. Limit MPS to the pods of one tenant, or use MIG partitions per tenant.",
       "controls": [
         "tenant-isolation/gpu-sharing"
@@ -4290,6 +4744,150 @@
         "tenant-isolation/gpu-sharing"
       ],
       "fingerprint": "v1:dec9c7605de154266838b88069d96ab5b73923a75335b5ed44fdf103be1b6ee0"
+    },
+    {
+      "ruleId": "GPW-037",
+      "severity": "medium",
+      "title": "Shared GPUs are advertised as nvidia.com/gpu",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "ClusterPolicy",
+        "namespace": "",
+        "name": "gpu-cluster-policy",
+        "apiVersion": "nvidia.com/v1"
+      },
+      "message": "ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) shares nvidia.com/gpu (4 replicas per GPU) without renaming it, so tenants cannot tell a shared GPU from a whole one",
+      "remediation": "Set renameByDefault to true (or rename the resource) in the device plugin sharing config, so shared GPUs show up as nvidia.com/gpu.shared and a request for nvidia.com/gpu always means a whole GPU.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:83ff2abd6f62b6ba0a741630e45fc6e017dfa7c4476e210dc800a91455a24582"
+    },
+    {
+      "ruleId": "GPW-037",
+      "severity": "medium",
+      "title": "Shared GPUs are advertised as nvidia.com/gpu",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "nvdp-nvidia-device-plugin",
+        "apiVersion": "apps/v1"
+      },
+      "message": "ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared and not renamed",
+      "remediation": "Set renameByDefault to true (or rename the resource) in the device plugin sharing config, so shared GPUs show up as nvidia.com/gpu.shared and a request for nvidia.com/gpu always means a whole GPU.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:c9e988624045ff2afdd97b65534f2a4397f38711c997d532183803ce760ea76f"
+    },
+    {
+      "ruleId": "GPW-037",
+      "severity": "medium",
+      "title": "Shared GPUs are advertised as nvidia.com/gpu",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "nvdp-nvidia-device-plugin",
+        "apiVersion": "apps/v1"
+      },
+      "message": "ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force shares nvidia.com/gpu (3 replicas per GPU) without renaming it, so tenants cannot tell a shared GPU from a whole one",
+      "remediation": "Set renameByDefault to true (or rename the resource) in the device plugin sharing config, so shared GPUs show up as nvidia.com/gpu.shared and a request for nvidia.com/gpu always means a whole GPU.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:00dbffcf6943b203684f5e2f74dd0e2960b51cf4f59acba8838491a064177e65"
+    },
+    {
+      "ruleId": "GPW-037",
+      "severity": "medium",
+      "title": "Shared GPUs are advertised as nvidia.com/gpu",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "nvdp-nvidia-device-plugin",
+        "apiVersion": "apps/v1"
+      },
+      "message": "ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force shares nvidia.com/gpu (2 replicas per GPU) without renaming it, so tenants cannot tell a shared GPU from a whole one",
+      "remediation": "Set renameByDefault to true (or rename the resource) in the device plugin sharing config, so shared GPUs show up as nvidia.com/gpu.shared and a request for nvidia.com/gpu always means a whole GPU.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:df5d0f71fe3506de285075cf4add4bb45d87c29343daf6a09f6910f57e1630a6"
+    },
+    {
+      "ruleId": "GPW-037",
+      "severity": "medium",
+      "title": "Shared GPUs are advertised as nvidia.com/gpu",
+      "namespace": "tenant-platform-b",
+      "resource": {
+        "kind": "ClusterPolicy",
+        "namespace": "",
+        "name": "gpu-cluster-policy",
+        "apiVersion": "nvidia.com/v1"
+      },
+      "message": "ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) shares nvidia.com/gpu (4 replicas per GPU) without renaming it, so tenants cannot tell a shared GPU from a whole one",
+      "remediation": "Set renameByDefault to true (or rename the resource) in the device plugin sharing config, so shared GPUs show up as nvidia.com/gpu.shared and a request for nvidia.com/gpu always means a whole GPU.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:d999bd4a405291ca6bb99af594465633de6e0da2ff6a82c5c337ebd49ac89e1b"
+    },
+    {
+      "ruleId": "GPW-037",
+      "severity": "medium",
+      "title": "Shared GPUs are advertised as nvidia.com/gpu",
+      "namespace": "tenant-platform-b",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "nvdp-nvidia-device-plugin",
+        "apiVersion": "apps/v1"
+      },
+      "message": "ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared and not renamed",
+      "remediation": "Set renameByDefault to true (or rename the resource) in the device plugin sharing config, so shared GPUs show up as nvidia.com/gpu.shared and a request for nvidia.com/gpu always means a whole GPU.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:29a158ae5b43b505448d3d4b6359c1495d3826886cc4a57bfee76902b163bc9c"
+    },
+    {
+      "ruleId": "GPW-037",
+      "severity": "medium",
+      "title": "Shared GPUs are advertised as nvidia.com/gpu",
+      "namespace": "tenant-platform-b",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "nvdp-nvidia-device-plugin",
+        "apiVersion": "apps/v1"
+      },
+      "message": "ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force shares nvidia.com/gpu (3 replicas per GPU) without renaming it, so tenants cannot tell a shared GPU from a whole one",
+      "remediation": "Set renameByDefault to true (or rename the resource) in the device plugin sharing config, so shared GPUs show up as nvidia.com/gpu.shared and a request for nvidia.com/gpu always means a whole GPU.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:807ccb397339e0eeb11851b6f371d56c7f951d114d92ec03110d92b856c0b70c"
+    },
+    {
+      "ruleId": "GPW-037",
+      "severity": "medium",
+      "title": "Shared GPUs are advertised as nvidia.com/gpu",
+      "namespace": "tenant-platform-b",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "kube-system",
+        "name": "nvdp-nvidia-device-plugin",
+        "apiVersion": "apps/v1"
+      },
+      "message": "ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force shares nvidia.com/gpu (2 replicas per GPU) without renaming it, so tenants cannot tell a shared GPU from a whole one",
+      "remediation": "Set renameByDefault to true (or rename the resource) in the device plugin sharing config, so shared GPUs show up as nvidia.com/gpu.shared and a request for nvidia.com/gpu always means a whole GPU.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:38f7f4ccbb3a14bff7804744118d3a30fc643cd94c83cbe95faa200fb3b8b02a"
     },
     {
       "ruleId": "GPW-037",
@@ -4578,6 +5176,60 @@
         "tenant-isolation/network"
       ],
       "fingerprint": "v1:36c07d4d0d5c6bb03e0b22636247184cc46100591a5a3ec846a280a33cfa3bb7"
+    },
+    {
+      "ruleId": "GPW-064",
+      "severity": "medium",
+      "title": "Inference server turns on an administration or development interface",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "tenant-platform",
+        "name": "vllm-dev",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container vllm sets VLLM_SERVER_DEV_MODE: vLLM adds development endpoints on its serving port that run engine calls, reset caches and change model weights",
+      "remediation": "Turn the switch off where callers are not trusted. Where it is needed (reinforcement learning with vLLM, model reload with Triton), let only the trainer or an administrator reach the port with a NetworkPolicy or an authenticating proxy, and do not serve other users from that server.",
+      "controls": [
+        "tenant-isolation/network"
+      ],
+      "fingerprint": "v1:2030abd17ae67612d4f06016fee3d41f400440b60648c45bb70c793556a4da02"
+    },
+    {
+      "ruleId": "GPW-065",
+      "severity": "medium",
+      "title": "Tenants share GPUs through HAMi, Volcano vGPU or KAI fractions",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-platform",
+        "name": "vgpu-limits-off",
+        "apiVersion": "v1"
+      },
+      "message": "container c asks HAMi for part of a GPU. HAMi-core enforces the limit inside the container, which protects against overuse, not against a hostile tenant. Tenant namespaces that do the same, and can share its card: tenant-platform, tenant-platform-b",
+      "remediation": "A software memory limit protects against overuse, not against a hostile tenant. Keep GPU shares to one tenant per node pool, or give tenants MIG instances or whole GPUs.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:05c9d1a97d037ffb24dad0472ac12a88834132ed28ee18dc97a323c8c4b20776"
+    },
+    {
+      "ruleId": "GPW-065",
+      "severity": "medium",
+      "title": "Tenants share GPUs through HAMi, Volcano vGPU or KAI fractions",
+      "namespace": "tenant-platform-b",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-platform-b",
+        "name": "vgpu-neighbor",
+        "apiVersion": "v1"
+      },
+      "message": "container c asks HAMi for part of a GPU. HAMi-core enforces the limit inside the container, which protects against overuse, not against a hostile tenant. Tenant namespaces that do the same, and can share its card: tenant-platform, tenant-platform-b",
+      "remediation": "A software memory limit protects against overuse, not against a hostile tenant. Keep GPU shares to one tenant per node pool, or give tenants MIG instances or whole GPUs.",
+      "controls": [
+        "tenant-isolation/gpu-sharing"
+      ],
+      "fingerprint": "v1:fe564432ae7ecf4145403f1ac49df53fd981b228e907bf948c1385c670e2a9aa"
     },
     {
       "ruleId": "GPW-301",
@@ -5261,6 +5913,42 @@
       "title": "Service account token mounted into a tenant pod",
       "namespace": "tenant-platform",
       "resource": {
+        "kind": "Deployment",
+        "namespace": "tenant-platform",
+        "name": "vllm-dev",
+        "apiVersion": "apps/v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ],
+      "fingerprint": "v1:005e5f60336dad1b0d9cfb485945af45a4903b7debf17d5124c7833eb71eace4"
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-platform",
+        "name": "inline-nfs",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ],
+      "fingerprint": "v1:17991fd3bf0df3b3307a291d53ed8935bc858ed28fc34d5e45c93240dcde3c33"
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-platform",
+      "resource": {
         "kind": "Pod",
         "namespace": "tenant-platform",
         "name": "mig-peeker",
@@ -5272,6 +5960,42 @@
         "tenant-isolation/identity"
       ],
       "fingerprint": "v1:36dcc645f2ca2351ccf0f64683036287ce25e1477863fda67078981a51a0e7e3"
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-platform",
+        "name": "vgpu-limits-off",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ],
+      "fingerprint": "v1:9f70bd07ba704c733a7b05ecbdb17b9b95116549ba3945f7529203b00f7341a7"
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-platform-b",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-platform-b",
+        "name": "vgpu-neighbor",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ],
+      "fingerprint": "v1:76cc08c2f653ef5e50899aed0f1d28d7a925ac86ac5e299cec2c80f5998eded7"
     },
     {
       "ruleId": "GPW-017",

@@ -1,0 +1,61 @@
+# Schedulers and inference servers: GPW-062 to GPW-065, and version entries of
+# GPW-056.
+# GPW-062: the tenant turns the HAMi limits off.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vgpu-limits-off         # GPW-062, GPW-065
+  namespace: tenant-platform
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      env: [{name: CUDA_DISABLE_CONTROL, value: "true"}]
+      resources:
+        limits: {nvidia.com/gpu: 1, nvidia.com/gpumem: 3000}
+---
+# GPW-065: a second tenant asks HAMi for a share too.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vgpu-neighbor           # GPW-065
+  namespace: tenant-platform-b
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      resources:
+        limits: {nvidia.com/gpu: 1, nvidia.com/gpucores: 30}
+---
+# GPW-063: an NFS export named in the pod, with no claim.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: inline-nfs              # GPW-063
+  namespace: tenant-platform
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      volumeMounts: [{name: data, mountPath: /data}]
+  volumes:
+    - name: data
+      nfs: {server: nas.example.com, path: /export/projects}
+---
+# GPW-064: development endpoints on. GPW-056: a vLLM with known flaws.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-dev                # GPW-064, GPW-056
+  namespace: tenant-platform
+spec:
+  selector:
+    matchLabels: {app: vllm-dev}
+  template:
+    metadata:
+      labels: {app: vllm-dev}
+    spec:
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:v0.21.0
+          env: [{name: VLLM_SERVER_DEV_MODE, value: "1"}]

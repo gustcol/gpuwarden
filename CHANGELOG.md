@@ -35,13 +35,19 @@ production.
 - `gpuwarden aicr`: the live scan as an external validator for NVIDIA AI Cluster
   Runtime, written against the source of v1.5.0. It has never run inside AI
   Cluster Runtime.
-- `gpuwarden scan`: 93 rules for Kubernetes, OpenShift, Slurm and InfiniBand.
+- `gpuwarden scan`: 97 rules for Kubernetes, OpenShift, Slurm and InfiniBand.
   It reads a live cluster (not for InfiniBand) or saved files, changes nothing,
   and writes text, JSON or a single HTML page. A check it could not run is
   listed as skipped.
 - GPW-058 to GPW-061: secondary networks on Kubernetes and OpenShift (Multus,
   SR-IOV, macvlan and others). They read manifests and live objects, say what
   they cannot judge, and have not been tried on a real cluster.
+- GPW-062 to GPW-065, for tenant namespaces: HAMi or Volcano vGPU limits turned
+  off from the pod spec, network volumes written straight into a pod,
+  administration and development switches on inference servers, and GPU shares
+  held by more than one tenant.
+- GPW-056 judges the versions of YuniKorn, Volcano, Argo Workflows, vLLM,
+  SGLang, Triton and Dynamo images too.
 - `gpuwarden verify`: probes that act as one tenant and try to reach another
   through GPU memory, shared memory, scratch files, the network or a GPU it
   never asked for. For lab clusters only: it creates pods, some privileged.

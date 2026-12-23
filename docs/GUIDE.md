@@ -490,7 +490,66 @@ GPW-056 checks the versions of the GPU stack (see
 
 | Rule | Severity | What it reports |
 | --- | --- | --- |
-| GPW-056 | high, critical when a matched flaw is rated critical | Container Toolkit, GPU Operator, GPU driver or KAI Scheduler at a version with a published isolation flaw. One finding per component and version |
+| GPW-056 | high, critical when a matched flaw is rated critical | Container Toolkit, GPU Operator, GPU driver, KAI Scheduler, YuniKorn, Volcano, Argo Workflows, vLLM, SGLang, Triton or Dynamo at a version with a published isolation flaw. One finding per component and version; inference servers, and schedulers outside system and `--platform-namespaces` namespaces, get one per namespace and never more than high in a tenant namespace |
+
+Rules GPW-062 to GPW-065 cover GPU sharing layers, network volumes and inference
+servers. They judge tenant namespaces only, not platform ones:
+
+| Rule | Severity | What it reports |
+| --- | --- | --- |
+| GPW-062 | high, medium in two cases | container that uses HAMi or Volcano vGPU and sets `CUDA_DISABLE_CONTROL` (HAMi: a value read as true; Volcano: any value), which leaves HAMi-core out. Also a container that writes `CUDA_DEVICE_MEMORY_LIMIT_<n>`, `CUDA_DEVICE_SM_LIMIT` or `CUDA_DEVICE_SM_LIMIT_<n>` itself, or mounts over `/etc/ld.so.preload` or, on HAMi, `/overrideEnv` (neither mount was tried on a node). Medium: the unindexed `CUDA_DEVICE_MEMORY_LIMIT`, `GPU_CORE_UTILIZATION_POLICY=disable` on a core share of 1 to 99, or `CUDA_DISABLE_CONTROL=true` on a plain `nvidia.com/gpu` request on a cluster where a node carries HAMi's registration |
+| GPW-063 | high for NFS, medium for the other types | pod volume of type `nfs`, `cephfs`, `rbd`, `iscsi`, `glusterfs`, `fc`, `quobyte`, `scaleIO`, `storageos`, `azureFile`, `azureDisk`, `awsElasticBlockStore`, `gcePersistentDisk`, `cinder`, `vsphereVolume` or `portworxVolume`; an inline `csi` volume of `nfs.csi.k8s.io`, `smb.csi.k8s.io`, `file.csi.azure.com`, `blob.csi.azure.com` or `gcsfuse.csi.storage.gke.io`; a `flexVolume` of `fstab/cifs` or `microsoft.com/smb`. All with no claim in between |
+| GPW-064 | medium | inference server that sets `VLLM_SERVER_DEV_MODE` to a number other than 0; `VLLM_ALLOW_RUNTIME_LORA_UPDATING` with `--enable-lora`; `DYN_ENABLE_FRONTEND_ADMIN_API` with a `DYN_FRONTEND_ADMIN_HOST` that is not loopback or comes from `status.podIP` or `status.hostIP`; or Triton `--model-control-mode=explicit` without restricting `model-repository` on each protocol that is on |
+| GPW-065 | medium | two or more tenant namespaces ask the same product (HAMi, Volcano vGPU or KAI Scheduler) for part of a GPU |
+
+Notes on these four:
+
+- Values from a ConfigMap, a Secret, a field reference or `envFrom` are not
+  judged. The one exception is Volcano and `CUDA_DISABLE_CONTROL`, where the
+  name alone decides.
+- HAMi 2.11 and later also write the limits to `/overrideEnv`, which HAMi-core
+  loads over the pod's variables, unless the pod sets
+  `hami.io/limit-delivery: env` or the whole cluster is set to
+  `limitDelivery: env`. The scan reads the annotation, not the cluster setting.
+  An indexed core limit is not in that file, so it always stays.
+- HAMi and Volcano resource names are the chart defaults. A cluster that renamed
+  them is not judged. Pods in `mig` mode are left alone, since the hardware
+  limits them. KAI HamiCore is not covered by GPW-062.
+- GPW-063 cannot see export settings, Kerberos or an export that belongs to one
+  tenant. Declare a storage provisioner's namespace with
+  `--platform-namespaces`.
+- An inline `csi` or `flexVolume` driver that is not in the list is not judged.
+  The scan names it under "Settings not judged" (a `not-judged` note
+  in the JSON report). Restricted Pod Security rejects `flexVolume` but allows
+  inline CSI. To block that, use an admission policy on `spec.volumes[].csi`, or
+  remove `Ephemeral` from the CSIDriver's `volumeLifecycleModes`.
+  `csi.cert-manager.io` and `secrets-store.csi.k8s.io` are known to stay on the
+  node and are not listed.
+- GPW-064 says what a switch opens. It does not check who can reach the port.
+  It reads the pod spec, not image defaults or config files. It looks for an
+  interface left on by mistake. Someone who writes their own command can hide
+  it, so no finding is no proof that it is off.
+- In a command, GPW-064 finds `sh`, `bash`, `dash`, `ash`, `zsh` or `ksh` at
+  any word, and reads the script only after short flags from `e l u x i` with
+  `c` among them, with `-o pipefail` and `--` allowed, up to three quoted
+  commands deep. A script file is not read. These are listed as not judged
+  (`not-judged` in the JSON report): a shell followed by any other `-` or
+  `+` word or by a redirection, a shell in a script with no script and no file
+  (`curl ... | sh`, except after `command -v`, `which` and `type`), `su` or
+  `runuser` with an option other than `-` or `-l`, `eval`, `env` with an option
+  other than `-i` or `-u NAME`, a very long command and an open quote. Not
+  read, and not listed: other interpreters (`python -c`, `fish -c`),
+  `source <(...)`, `trap`, `flock -c`, `$(...)` inside double quotes and
+  variables. An admin address from another reference is listed too
+  (`not-judged`).
+- GPW-062 does not read variables that come from `envFrom` or a reference. It
+  lists such vGPU containers as not judged (`not-judged`), and never reads a
+  Secret. `VLLM_SERVER_DEV_MODE` is read as vLLM reads it, with Python's
+  `int()`, and a value it cannot read is listed too.
+- Volcano Jobs (`batch.volcano.sh`) in saved files are not read by these
+  rules; in a live cluster their pods are.
+- GPW-065 does not check that the pods land on the same card. KAI's sharing mode
+  is not read.
 
 Things worth knowing about these rules:
 
@@ -1223,7 +1282,7 @@ Not covered:
 GPW-056 and GPW-113 compare versions with a list built into the binary,
 `pkg/advisory/advisories.yaml`. The scan makes no network call for it.
 
-The list is a snapshot, checked on 2026-12-22. It does not follow new
+The list is a snapshot, checked on 2026-12-22 and 2026-12-23. It does not follow new
 bulletins, it does not cover every product or every old flaw, and an empty
 result does not mean a version is safe.
 
@@ -1236,6 +1295,14 @@ Where versions come from:
   `spec.driver.version` of the ClusterPolicy.
 - KAI Scheduler: image tags under `kai-scheduler/`, in the `kai-scheduler`
   namespace or a platform namespace.
+- YuniKorn, Volcano, Argo Workflows, vLLM, SGLang, Triton and Dynamo: the tag
+  of an image from the project's official repository (`vllm/vllm-openai`,
+  `lmsysorg/sglang`, `nvidia/tritonserver`, `ai-dynamo/...`, `apache/yunikorn`,
+  `volcanosh/vc-...`, `argoproj/workflow-controller` and `argocli`), under any
+  registry, in every namespace. Rebuilt or renamed images are not seen.
+  A scheduler counts for the whole cluster only in a system namespace or one
+  named with `--platform-namespaces`. Anywhere else the finding stays with that
+  namespace, so declare the namespace of your own scheduler.
 - Slurm: `SLURM_VERSION` of `scontrol show config`, which is the controller.
   The versions of the slurmd nodes are not checked.
 
@@ -1250,15 +1317,21 @@ Some limits worth knowing. A version number cannot show a fix that a
 distribution backported. Some flaws only apply in one configuration (CDI mode,
 say), and the finding says so instead of checking it. Driver entries follow the
 Linux Tesla rows of NVIDIA's bulletins; vGPU Manager hosts are not checked.
+The vLLM and Argo Workflows entries are a selection: both projects have
+published more advisories than are listed, and serious ones may be missing.
+Ollama is not in the list.
 
 To update the list:
 
 1. Open the vendor's own advisory (for NVIDIA,
    [product-security](https://github.com/NVIDIA/product-security); for Slurm,
-   the SchedMD announcement and the CHANGELOG of each branch).
+   the SchedMD announcement and the CHANGELOG of each branch; for schedulers
+   and inference servers, the project's security advisories).
 2. Add one entry per component and fixed version, with the CVE ids, the
    source's wording of the affected range, the URL and the date you checked it.
-   Add the branch for drivers and Slurm, and update `branches.current`.
+   A `condition` starts with the id it limits.
+   Add the branch for drivers and Slurm, and update `branches.current`. For
+   the others, add `from` when the source names an oldest affected version.
 3. Add the new boundaries to `pkg/advisory/advisory_test.go` and run
    `go test ./pkg/advisory/`. The loader rejects unknown fields and incomplete
    entries.

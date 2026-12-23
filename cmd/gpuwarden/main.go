@@ -809,12 +809,12 @@ func printSkips(rep textReport) {
 		fmt.Printf("Not applicable, no confidential computing claimed: %s\n", strings.Join(noClaim, ", "))
 	}
 	for _, s := range explained {
-		fmt.Printf("Not applicable: %s: %s\n", s.RuleID, s.Detail)
+		fmt.Printf("Not applicable: %s: %s\n", s.RuleID, collect.Escaped(s.Detail))
 	}
 	if len(missing) > 0 {
 		fmt.Println("Skipped, input not readable:")
 		for _, s := range missing {
-			fmt.Printf("  %s: %s\n", s.RuleID, s.Detail)
+			fmt.Printf("  %s: %s\n", s.RuleID, collect.Escaped(s.Detail))
 		}
 	}
 	if len(notes) > 0 {
@@ -826,7 +826,7 @@ func printSkips(rep textReport) {
 	if len(versions) > 0 {
 		fmt.Println("Versions not judged (this is not a clean result for them):")
 		for _, s := range versions {
-			fmt.Printf("  %s: %s\n", s.RuleID, s.Detail)
+			fmt.Printf("  %s: %s\n", s.RuleID, collect.Escaped(s.Detail))
 		}
 	}
 	if len(settings) > 0 {
@@ -841,7 +841,7 @@ func printSkips(rep textReport) {
 			ids[s.Detail] = append(ids[s.Detail], s.RuleID)
 		}
 		for _, d := range details {
-			fmt.Printf("  %s: %s\n", strings.Join(ids[d], ", "), d)
+			fmt.Printf("  %s: %s\n", strings.Join(ids[d], ", "), collect.Escaped(d))
 		}
 	}
 	if len(releases) > 0 {
@@ -858,7 +858,7 @@ func printSkips(rep textReport) {
 	if len(uncovered) > 0 {
 		fmt.Println("What a passing setting does not cover:")
 		for _, s := range uncovered {
-			fmt.Printf("  %s: %s\n", s.RuleID, s.Detail)
+			fmt.Printf("  %s: %s\n", s.RuleID, collect.Escaped(s.Detail))
 		}
 	}
 	if len(platform)+len(explained)+len(missing)+len(notes)+len(versions)+len(settings)+len(releases)+len(files)+len(noClaim)+len(uncovered) > 0 {
