@@ -23,7 +23,8 @@ failed, and it is reported as LEAK.
 Exit codes: `0` every probe passes, `1` at least one leak in isolated mode,
 `2` usage error or the cluster could not be reached, `4` at least one probe is
 inconclusive. When both a leak and an inconclusive probe occur, the exit code
-is 1.
+is 1. B6 is inconclusive on a cluster where it finds no exporter, so a run of
+all probes then exits 4.
 
 LAB ONLY. The broken modes run privileged pods with host paths. Use this only
 on a cluster you operate or may test. B2, B3 and B4 passed on k3s and on OKD
@@ -291,34 +292,43 @@ the same thing from the configuration as GPW-067.
   namespace label of the stub.
 - Isolated: a client in `tenant-b` fetches `http://<pod IP>:<port>/metrics`
   from the ready dcgm-exporter pods (labels `app=nvidia-dcgm-exporter` or
-  `app.kubernetes.io/name=dcgm-exporter`). It tries every declared port, the
-  one named `metrics` first, at most 24 addresses, taken from the namespaces in
-  turn, and fewer with a short `--timeout`. Each address gets 5 seconds and at
-  most 8 MiB. For another exporter, or a Service or node address, pass
-  `--metrics-target host:port`.
+  `app.kubernetes.io/name=dcgm-exporter`). It tries every declared TCP port of
+  every container of such a pod, those of the exporter's container first, the
+  one named `metrics` ahead. Addresses are taken from the namespaces in turn,
+  at most 64, and fewer with a short `--timeout`. Each address gets 5 seconds
+  to answer, 4 more to be read, and at most 8 MiB. For another exporter, or a
+  Service or node address, pass `--metrics-target host:port`.
 
-The client first tests the TCP connect with `nc`, then fetches. A connection
-that opens proves the port is reachable, whatever comes back. A dropped connect
-only means blocked when something shows that the exporter serves on that port.
-The probe takes the pod's `readinessProbe` (`httpGet` or `tcpSocket`) for
-that: the kubelet reaches the port and the pod is Ready. The GPU Operator and
-the dcgm-exporter chart both set one. The exporter's container is the one whose
-image is named `dcgm-exporter`; in a pod with no such image, such as a renamed
-mirror, no port counts as shown.
+The client first tests the TCP connect with `nc`, then sends one request with
+it. No redirect is followed. A connection that opens proves the port is
+reachable, whatever comes back. A dropped connect only means blocked when
+something shows that the exporter serves on that port. The probe takes the
+pod's `readinessProbe` (`httpGet` or `tcpSocket`) for that: the kubelet
+reaches the port and the pod is Ready. The exporter's container is the one
+whose image name ends in `dcgm-exporter`; in a pod with no such image no port
+counts as shown.
 
 | Isolated result | Meaning |
 | --- | --- |
-| FOUND (LEAK) | the pod got metrics. The detail says whether pod labels of other namespaces were in them at that moment |
-| NOT_FOUND (PASS) | for every address tried, the connect timed out on a port the kubelet probes, or the identified exporter asked for a password (401). After a timeout, the same pod must also reach a stub in `gpuwarden-e4` |
-| ERROR (INCONCLUSIVE) | everything else: no ready exporter pod or the pods could not be listed; the connection opened and gave no metrics (nothing, another status, other content, TLS, or cut off); the connection was refused; a timeout on a port nothing shows to be live; a name that did not resolve; only some of the ports were tried; or the pod could not reach the stub either |
+| FOUND (LEAK) | the pod got GPU metrics (`DCGM_FI_`, `gpu_` or `xpum_` names). The detail says whether pod labels of other namespaces were in them at that moment |
+| NOT_FOUND (PASS) | for every address tried, the connect timed out on a port the kubelet probes, or the identified exporter asked for a password (401). After a timeout, the same pod must also reach a stub in `gpuwarden-e4`. Every labeled pod was ready and tried, and the pods were the same when the probe ended |
+| ERROR (INCONCLUSIVE) | everything else: no ready exporter pod or the pods could not be listed; a labeled pod that is not ready; pods that changed while the probe ran; the connection opened and gave no GPU metrics (nothing, a redirect or another status, other metrics, other content, TLS, or cut off); the connection was refused; a timeout on a port nothing shows to be live, such as a second port of the pod; a name that did not resolve; only some of the ports were tried; or the pod could not reach the stub either |
 
-A network plugin that rejects a connection instead of dropping it gives a
-refused connection, which looks the same as nothing listening, so B6 says it
-could not tell there.
+The detail names the pods that were tested.
+
+**What B6 cannot call blocked.** The hardened setup of the dcgm-exporter 4.10
+chart has its readiness probe on a health port, 9401, so nothing shows that
+9400 is live, and a pod that drops 9400 ends in "could not tell". The same
+goes for any pod that declares more ports than the one the kubelet probes. A
+network plugin that rejects a connection instead of dropping it gives a
+refused connection, which looks the same as nothing listening.
 
 The client reads the answer as a stream and keeps none of it. Only the address,
 a three digit status and the yes or no about other namespaces reach the logs,
 the output and the JSON. No name of another tenant does.
+
+Without an exporter pod with those labels B6 has nothing to test. It is
+inconclusive, and `gpuwarden verify` then exits 4.
 
 **Egress in the lab.** `lab/e2-tenants.yaml` denies `tenant-b` all egress, so
 there B6 says it could not tell: the pod cannot send anything, which shows
@@ -340,10 +350,8 @@ namespace, so egress rules in a tenant namespace do not protect the exporter.
 Limits: B6 tests one tenant namespace and the pod network only, not node
 ports or load balancers unless you name one with `--metrics-target`. Nothing
 shows that a target you type is live, so it can report a leak or a password,
-but never "blocked" for a timeout. A pod that declares more ports than the one
-the kubelet probes does not pass on timeouts either. The script is tested with
-GNU and BusyBox tools against a stub server. The probe has not run on a
-cluster.
+but never "blocked" for a timeout. The script is tested with GNU and BusyBox
+tools against a stub server. The probe has not run on a cluster.
 
 ## GPU flags (B1 and B5)
 

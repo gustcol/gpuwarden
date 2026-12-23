@@ -40,7 +40,8 @@ import (
 // be removed). AMD GPU Operator v1.5.1: internal/metricsexporter (port 5000,
 // kube-rbac-proxy only when rbacConfig enables it).
 // Intel XPU Manager V1.2.38: rest/xpum_rest_main.py (basic auth unless
-// XPUM_EXPORTER_NO_AUTH=1), rest/prometheus_exporter (kube_pod,
+// XPUM_EXPORTER_NO_AUTH=1), rest/views/exporter.py (pod names only with
+// XPUM_EXPORTER_POD=1), rest/prometheus_exporter (kube_pod,
 // kube_namespace, kube_container) and deployment/kubernetes/daemonset/base
 // (gunicorn on 29999, no authentication). The xpumd of XPU Manager 2.x puts no
 // pod names on its metrics and is not judged.

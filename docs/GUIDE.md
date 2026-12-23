@@ -218,7 +218,8 @@ MultiNetworkPolicies), and with the old role a scan of a cluster that has them
 skips those rules and exits 3. GPW-066 reads the admin network policies of
 `policy.networking.k8s.io`. Without that permission, on a cluster that serves
 them, it runs, says it is incomplete and the scan exits 3. GPW-067 reads
-Services. With the old role the scan exits 3.
+Services. With the old role the scan exits 3, and applying the current
+`deploy/scanner-rbac.yaml` again fixes it.
 
 ### SARIF for code scanning
 
@@ -920,7 +921,8 @@ and platform namespaces are judged too.
 
 A default NVIDIA GPU Operator install gets this finding: it runs dcgm-exporter
 on port 9400 with the Kubernetes mapping on, sets no web config and creates no
-NetworkPolicy. The fix is a NetworkPolicy in the operator's namespace:
+NetworkPolicy. The fix is a NetworkPolicy in the operator's namespace. Put the
+name of your own monitoring namespace in it, or Prometheus loses the metrics:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -937,12 +939,17 @@ spec:
 
 | Exporter | Recognized by | Listens on by default | Quiet when |
 | --- | --- | --- | --- |
-| dcgm-exporter | image or command named `dcgm-exporter` | every address, port 9400 | loopback `--address` or `DCGM_EXPORTER_LISTEN`, Kubernetes mapping off, no pod-resources mount |
+| dcgm-exporter | image whose name ends in `dcgm-exporter`, a `DCGM_EXPORTER_*` variable, or the command | every address, port 9400 | loopback `--address` or `DCGM_EXPORTER_LISTEN`, Kubernetes mapping off, no pod-resources mount |
 | AMD device-metrics-exporter | image of that name | every address, port 5000 | loopback `--bind`, `-enable-k8s-scl=false`, no pod-resources mount |
-| Intel XPU Manager 1.x | `intel/xpumanager` image or `xpum_rest_main` | where gunicorn's `--bind` says | no `XPUM_EXPORTER_NO_AUTH=1` (it then asks for a password), loopback |
+| Intel XPU Manager 1.x | `intel/xpumanager` image or `xpum_rest_main` | where gunicorn's `--bind` says | `XPUM_EXPORTER_POD` not 1 (no pod names), no `XPUM_EXPORTER_NO_AUTH=1` (it then asks for a password), loopback |
 
 All three are also quiet when a NetworkPolicy lets no other namespace reach
-the port, or when nothing serves. Limits:
+the port, or when nothing serves. Another container of the pod that serves on a
+port other namespaces reach may pass the metrics on, so then the exporter is
+listed as not judged instead. Limits:
+
+- Authentication is a second layer, not the first. The GPU Operator has no
+  field to mount a web config file into dcgm-exporter.
 
 - A web config file of dcgm-exporter (`--web-config-file`,
   `DCGM_EXPORTER_WEB_CONFIG_FILE` or `web_config_file` in its config file) may
@@ -956,9 +963,8 @@ the port, or when nothing serves. Limits:
   `externalIPs`, is named in the finding. When NetworkPolicy closes the pod
   but one of these opens the port, the exporter is listed as not judged:
   whether NetworkPolicy limits that traffic depends on the network plugin.
-- A kube-rbac-proxy next to an exporter that listens on loopback counts as
-  authentication, unless it sets `--ignore-paths`. Any other container that
-  serves in front of it is listed as not judged.
+- A kube-rbac-proxy beside the exporter counts as authentication, unless it
+  sets `--ignore-paths`.
 - In a `--namespace` scan, exporters in other namespaces are listed as not
   judged, because their NetworkPolicies and Services were not read. In saved
   files the rule needs the `Namespace` object or a NetworkPolicy of the
@@ -1111,7 +1117,9 @@ The JSON report has a versioned schema, see
 see [docs/verify-schema.md](verify-schema.md).
 
 `gpuwarden verify` exit codes: 0 all probes pass, 1 a leak in isolated mode,
-2 usage or cluster error, 4 inconclusive.
+2 usage or cluster error, 4 inconclusive. On a cluster with no dcgm-exporter
+pod to find, B6 is inconclusive, so a run of all probes ends with 4. Name the
+probes you want to leave it out.
 
 ## Confidential computing checks
 
