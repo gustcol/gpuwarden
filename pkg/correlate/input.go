@@ -140,6 +140,7 @@ type Dataset struct {
 	proven       map[int]bool   // by source: files that show -D was used
 	exported     map[int]export // by source: the header of an export
 	cluster      string         // the cluster the exports are of
+	twoClusters  bool           // exports of two clusters were given: none is used
 	skippedAt    []string
 	truncated    int // gpu_process records with a comm, exe or device path that was cut
 	problems     map[Layer]string
@@ -305,6 +306,12 @@ func (d *Dataset) addJobs(src int, jobs []Job, skipped []int, named bool) {
 	}
 }
 
+// dropSacct forgets what every sacct file said.
+func (d *Dataset) dropSacct() {
+	d.Jobs, d.spans, d.hidden, d.proven, d.exported = nil, nil, nil, nil, nil
+	d.sacctRead, d.sacctName, d.sacctSkipped, d.skippedAt = false, false, 0, nil
+}
+
 // LoadFlows reads a flow file.
 func (d *Dataset) LoadFlows(path string) error {
 	d.given["flows"] = true
@@ -381,6 +388,7 @@ func (d *Dataset) Without(l Layer) *Dataset {
 	}
 	if l != Scheduler {
 		c.Jobs, c.spans, c.hidden, c.proven, c.exported, c.cluster = d.Jobs, d.spans, d.hidden, d.proven, d.exported, d.cluster
+		c.twoClusters = d.twoClusters
 	}
 	if l != Network {
 		c.Flows = d.Flows

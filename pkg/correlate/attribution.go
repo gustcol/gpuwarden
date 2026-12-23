@@ -99,6 +99,8 @@ func (a *attribution) owner(f *Finding, node string) ([]*Job, string) {
 // noSacct says why the sacct output as a whole cannot name the job of a node.
 func (a *attribution) noSacct(node string) string {
 	switch {
+	case a.ix.ds.twoClusters:
+		return "the exports are of two clusters, so no job of them says who held " + node
 	case !a.ix.hasSacct:
 		return "there is no sacct output to say which job held " + node
 	case a.ix.ds.sacctSkipped > 0:

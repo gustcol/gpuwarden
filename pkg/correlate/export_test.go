@@ -195,17 +195,48 @@ func TestExportFromTheFutureIsRefused(t *testing.T) {
 	}
 }
 
-// Node names repeat between clusters, so their exports are not mixed.
-func TestExportsOfTwoClustersAreRefused(t *testing.T) {
-	next := exportHeader(day2, "2026-03-03T00:00:00Z", "2026-03-03T00:15:00Z", allFlags)
-	other := "8|u|a|gpu|COMPLETED|2026-03-02T01:00:00|2026-03-02T03:00:00|s1|gres/gpu=2|d|0"
-	d := NewDataset()
-	if err := d.AddSacct("one.txt", goodExport(), time.UTC); err != nil {
-		t.Fatal(err)
-	}
-	err := d.AddSacct("two.txt", exportFile(next, other), time.UTC)
-	if err == nil || !strings.Contains(err.Error(), "cluster") || len(d.Jobs) != 1 {
-		t.Errorf("%v, %d jobs", err, len(d.Jobs))
+// Node names repeat between clusters. Once exports of two are seen, no job of
+// either is used, whichever file came first.
+func TestExportsOfTwoClustersNameNobody(t *testing.T) {
+	const day3 = "2026-03-03T00:00:00Z"
+	next := exportHeader(day2, day3, "2026-03-03T00:15:00Z", allFlags)
+	one := goodExport()
+	two := exportFile(next, "8|u|b|gpu|COMPLETED|2026-03-02T01:00:00|2026-03-02T03:00:00|s1|gres/gpu=2|d|0")
+	more := exportFile(exportHeader(day3, "2026-03-04T00:00:00Z", "2026-03-04T00:15:00Z", allFlags),
+		"9|u|a|gpu|COMPLETED|2026-03-03T01:00:00|2026-03-03T03:00:00|s1|gres/gpu=2|c|0")
+	for name, files := range map[string][]string{"c first": {one, two, more}, "d first": {two, one, more}} {
+		d := NewDataset()
+		if err := d.AddSacct("one.txt", files[0], time.UTC); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range files[1:] {
+			if err := d.AddSacct("more.txt", f, time.UTC); err == nil || !strings.Contains(err.Error(), "two clusters") {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		// 12 beacons of a node without pods, inside the job of either export.
+		w := &world{}
+		for i := range 12 {
+			w.flow(70+i, "s1", "", "", 100, nil)
+		}
+		d.AddFlows("flows.jsonl", w.flows)
+		cfg := DefaultConfig()
+		cfg.Lists = opLists(t, "gpuShares:\n  window: 24h\n  tenants: {a: 0.01, b: 0.01}\n")
+		rep := Analyze(d, cfg)
+		if len(d.Jobs) != 0 || len(d.spans) != 0 {
+			t.Errorf("%s: %d jobs, %d periods", name, len(d.Jobs), len(d.spans))
+		}
+		for _, f := range rep.Findings {
+			if f.Entities.Job != "" || f.Entities.Tenant != "" {
+				t.Errorf("%s: %s names %+v", name, f.ID, f.Entities)
+			}
+		}
+		if f := minerFinding(t, rep); !strings.Contains(strings.Join(f.Notes, "; "), "two clusters") {
+			t.Errorf("%s: %v", name, f.Notes)
+		}
+		if st, _ := ruleStatus(rep, IDOverShare); st.Status == StatusEvaluated {
+			t.Errorf("%s: %+v", name, st)
+		}
 	}
 }
 
