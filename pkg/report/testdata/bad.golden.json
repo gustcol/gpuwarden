@@ -30,7 +30,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "host-ipc"
       },
       {
         "id": "GPW-002",
@@ -40,7 +41,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "host-pid"
       },
       {
         "id": "GPW-003",
@@ -50,7 +52,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "host-network"
       },
       {
         "id": "GPW-004",
@@ -60,7 +63,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "privileged"
       },
       {
         "id": "GPW-005",
@@ -70,7 +74,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "cap-sys-admin"
       },
       {
         "id": "GPW-006",
@@ -80,7 +85,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "hostpath"
       },
       {
         "id": "GPW-007",
@@ -90,7 +96,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "host-shm"
       },
       {
         "id": "GPW-008",
@@ -100,7 +107,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-device-hostpath"
       },
       {
         "id": "GPW-009",
@@ -110,7 +118,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-env-bypass"
       },
       {
         "id": "GPW-010",
@@ -120,7 +129,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "ns-no-networkpolicy"
       },
       {
         "id": "GPW-011",
@@ -130,7 +140,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "ns-no-quota"
       },
       {
         "id": "GPW-012",
@@ -140,7 +151,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "run-as-root"
       },
       {
         "id": "GPW-013",
@@ -150,7 +162,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "priv-escalation"
       },
       {
         "id": "GPW-014",
@@ -160,7 +173,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "host-port"
       },
       {
         "id": "GPW-015",
@@ -170,7 +184,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "proc-mount"
       },
       {
         "id": "GPW-016",
@@ -180,7 +195,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "seccomp-unconfined"
       },
       {
         "id": "GPW-017",
@@ -190,7 +206,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "automount-token"
       },
       {
         "id": "GPW-018",
@@ -200,7 +217,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "runtime-socket"
       },
       {
         "id": "GPW-019",
@@ -210,7 +228,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-no-limit"
       },
       {
         "id": "GPW-020",
@@ -220,7 +239,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-shared-env"
       },
       {
         "id": "GPW-021",
@@ -230,7 +250,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "broad-admin-binding"
       },
       {
         "id": "GPW-022",
@@ -239,7 +260,8 @@
         "platforms": [
           "kubernetes"
         ],
-        "applied": true
+        "applied": true,
+        "check": "psa-missing"
       },
       {
         "id": "GPW-023",
@@ -249,7 +271,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "psa-privileged"
       },
       {
         "id": "GPW-024",
@@ -259,7 +282,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "psa-baseline"
       },
       {
         "id": "GPW-025",
@@ -268,7 +292,8 @@
         "platforms": [
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "scc-dangerous"
       },
       {
         "id": "GPW-026",
@@ -277,7 +302,8 @@
         "platforms": [
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "scc-broad-groups"
       },
       {
         "id": "GPW-027",
@@ -286,7 +312,8 @@
         "platforms": [
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "scc-runasany"
       },
       {
         "id": "GPW-028",
@@ -295,7 +322,8 @@
         "platforms": [
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "scc-restricted-loose"
       },
       {
         "id": "GPW-029",
@@ -304,7 +332,8 @@
         "platforms": [
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "scc-grant-tenant"
       },
       {
         "id": "GPW-030",
@@ -314,7 +343,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "webhook-val-fail-open"
       },
       {
         "id": "GPW-031",
@@ -324,7 +354,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "webhook-mut-fail-open"
       },
       {
         "id": "GPW-032",
@@ -334,7 +365,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "webhook-object-sel"
       },
       {
         "id": "GPW-033",
@@ -344,7 +376,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "webhook-ns-sel"
       },
       {
         "id": "GPW-034",
@@ -354,7 +387,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "webhook-tenant-svc"
       },
       {
         "id": "GPW-035",
@@ -364,7 +398,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-time-slicing"
       },
       {
         "id": "GPW-036",
@@ -374,7 +409,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-mps"
       },
       {
         "id": "GPW-037",
@@ -384,7 +420,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-share-not-renamed"
       },
       {
         "id": "GPW-038",
@@ -394,7 +431,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-node-shared"
       },
       {
         "id": "GPW-039",
@@ -404,7 +442,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "webhook-ns-coverage"
       },
       {
         "id": "GPW-040",
@@ -414,7 +453,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "webhook-ip-url"
       },
       {
         "id": "GPW-041",
@@ -424,7 +464,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "webhook-mut-object-sel"
       },
       {
         "id": "GPW-042",
@@ -434,7 +475,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "tenant-cluster-grant"
       },
       {
         "id": "GPW-043",
@@ -444,7 +486,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "netpol-ingress"
       },
       {
         "id": "GPW-044",
@@ -454,7 +497,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "netpol-egress"
       },
       {
         "id": "GPW-045",
@@ -464,7 +508,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-no-quota"
       },
       {
         "id": "GPW-046",
@@ -474,7 +519,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-toolkit-envvar"
       },
       {
         "id": "GPW-047",
@@ -484,7 +530,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-nvidia-runtime"
       },
       {
         "id": "GPW-048",
@@ -494,7 +541,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-node-replicas"
       },
       {
         "id": "GPW-049",
@@ -504,7 +552,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-node-mig-state"
       },
       {
         "id": "GPW-050",
@@ -514,7 +563,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "dra-no-quota"
       },
       {
         "id": "GPW-051",
@@ -524,7 +574,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "dra-admin-access"
       },
       {
         "id": "GPW-052",
@@ -534,7 +585,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-queue-bypass"
       },
       {
         "id": "GPW-053",
@@ -544,7 +596,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "ray-no-auth"
       },
       {
         "id": "GPW-054",
@@ -554,7 +607,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "dra-write"
       },
       {
         "id": "GPW-055",
@@ -564,7 +618,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "batch-for-all"
       },
       {
         "id": "GPW-056",
@@ -574,7 +629,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-vulnerable-version"
       },
       {
         "id": "GPW-057",
@@ -584,7 +640,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "mig-capability"
       },
       {
         "id": "GPW-058",
@@ -594,7 +651,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "secnet-cross-namespace"
       },
       {
         "id": "GPW-059",
@@ -604,7 +662,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "secnet-shared-segment"
       },
       {
         "id": "GPW-060",
@@ -614,7 +673,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "secnet-vf"
       },
       {
         "id": "GPW-061",
@@ -624,7 +684,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "secnet-no-policy"
       },
       {
         "id": "GPW-062",
@@ -634,7 +695,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "vgpu-limits-off"
       },
       {
         "id": "GPW-063",
@@ -644,7 +706,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "inline-network-volume"
       },
       {
         "id": "GPW-064",
@@ -654,7 +717,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "inference-admin-switch"
       },
       {
         "id": "GPW-065",
@@ -664,7 +728,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-share-tenants"
       },
       {
         "id": "GPW-066",
@@ -674,7 +739,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "inference-open-server"
       },
       {
         "id": "GPW-067",
@@ -684,7 +750,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "gpu-metrics-open"
       },
       {
         "id": "GPW-068",
@@ -694,7 +761,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "shared-volume-dir"
       },
       {
         "id": "GPW-069",
@@ -704,7 +772,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "inline-fs-driver"
       },
       {
         "id": "GPW-070",
@@ -714,7 +783,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "weka-nfs-mount"
       },
       {
         "id": "GPW-071",
@@ -724,7 +794,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "scale-gui-unverify"
       },
       {
         "id": "GPW-072",
@@ -734,7 +805,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "kubelet-volumes"
       },
       {
         "id": "GPW-300",
@@ -744,7 +816,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "cc-runtime-class"
       },
       {
         "id": "GPW-301",
@@ -754,7 +827,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "cc-dev-class"
       },
       {
         "id": "GPW-302",
@@ -764,7 +838,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "cc-annotations"
       },
       {
         "id": "GPW-303",
@@ -774,7 +849,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "cc-agent-policy"
       },
       {
         "id": "GPW-304",
@@ -784,7 +860,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "cc-node-mode"
       },
       {
         "id": "GPW-305",
@@ -794,7 +871,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "cc-pod-on-node"
       },
       {
         "id": "GPW-306",
@@ -804,7 +882,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "cc-operator-mode"
       },
       {
         "id": "GPW-307",
@@ -814,7 +893,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "cc-gpu-sharing"
       },
       {
         "id": "GPW-308",
@@ -824,7 +904,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "cc-broker-inside"
       },
       {
         "id": "GPW-309",
@@ -834,7 +915,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "cc-two-gpu-plugins"
       },
       {
         "id": "GPW-320",
@@ -844,7 +926,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "enc-secrets"
       },
       {
         "id": "GPW-321",
@@ -854,7 +937,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "enc-volumes"
       },
       {
         "id": "GPW-322",
@@ -864,7 +948,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "enc-pod-network"
       },
       {
         "id": "GPW-323",
@@ -874,7 +959,8 @@
           "kubernetes",
           "openshift"
         ],
-        "applied": true
+        "applied": true,
+        "check": "cc-unprotected-nets"
       }
     ]
   },

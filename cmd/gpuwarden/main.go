@@ -85,6 +85,8 @@ func run(args []string) int {
 		return withProfile(func() int { return scan(args[1:]) })
 	case "rules":
 		return listRules(args[1:])
+	case "controls":
+		return runControls(args[1:])
 	case "report":
 		return renderReport(args[1:])
 	case "verify":
@@ -133,6 +135,9 @@ Usage:
   gpuwarden verify [b1|b2|b3|b4|b5|b6] [--cli oc|kubectl] [--node n] [--keep] [--json f]
                                            active isolation probes (lab only, see gpuwarden verify -h)
   gpuwarden rules                           list the rule catalogue
+  gpuwarden controls [--results <json> [--verify <json>]]
+                                           which published controls the rules and probes are evidence
+                                           toward, and what saved results show for each
   gpuwarden agent [--dcgm-url <url>] [--out <file>]   node telemetry agent (read only), JSON lines
   gpuwarden anomaly --in <telemetry.jsonl> [--fail-on low|medium|high]
                                            find anomalies in recorded telemetry (--fail-on default: never, exit 0)
@@ -296,7 +301,7 @@ func scan(args []string) (code int) {
 	platformFlag := fs.String("platform", "auto", "kubernetes, openshift or auto")
 	openshift := fs.Bool("openshift", false, "alias for --platform openshift")
 	var platformNS nameList
-	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047 and 052; comma list, repeatable")
+	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068 and 072, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047 and 052; comma list, repeatable")
 	var systemNS nameList
 	fs.Var(&systemNS, "system-namespaces", "namespaces to leave out as system namespaces, names or globs; comma list, repeatable")
 	slurmLive := fs.Bool("slurm", false, "scan a Slurm cluster with scontrol (read only)")
@@ -464,7 +469,7 @@ func scan(args []string) (code int) {
 	var skippedInputs []collect.SkippedInput
 	var ignored *report.IgnoredFiles
 	if len(opts.PlatformNamespaces) > 0 {
-		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066: %s\n",
+		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068 and 072: %s\n",
 			strings.Join(opts.PlatformNamespaces, ", "))
 	}
 	source, sourceType, sourceLoc := "dir:"+*dir, "dir", *dir
@@ -583,6 +588,7 @@ func scan(args []string) (code int) {
 			SkippedInputs:    reportInputs(skippedInputs), IgnoredFiles: ignored,
 			FailOn: recordedFailOn, Profile: eff.Profile,
 			ClusterServer: clusterInfo.Server, ClusterContext: clusterInfo.Context,
+			Namespace: namespace,
 			Cluster:   report.BuildCluster(resources, serverVersion),
 			Inventory: report.BuildInventory(resources, opts),
 		})

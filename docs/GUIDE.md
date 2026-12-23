@@ -322,6 +322,17 @@ the findings filter box, and without it the box stays hidden. It is a view of th
 is the stable contract; the HTML layout can change between releases, so do not
 parse it.
 
+### Controls
+
+```
+bin/gpuwarden controls --results report.json --verify verify.json
+```
+
+For each published control in the map, this lists the findings that speak
+against it, the rules and probes that ran and found nothing, and those that
+were skipped, partial or not run. It is evidence for the objects scanned on one
+day, not a statement about the control. See [CONTROLS.md](CONTROLS.md).
+
 ### Prometheus metrics and alerts
 
 ```
@@ -1227,8 +1238,8 @@ Things worth knowing about these rules:
   list is your own input, tenants cannot change it. Those namespaces are
   scanned like any other one, and unlike system namespaces they are not
   skipped. What changes for them:
-  - They are not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056
-    to 066: they are not counted among the tenants that use GPUs or share a
+  - They are not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056
+    to 066, 068 and 072: they are not counted among the tenants that use GPUs or share a
     network, their workloads and service accounts do not get the tenant
     findings, and a flawed component in them is ranked as part of the platform.
   - GPU sharing configs and the Multus config in them are read as the

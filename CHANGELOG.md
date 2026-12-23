@@ -15,8 +15,19 @@ the text of the GitHub release. The version rules are in
   NFS mode, GPW-071 for a Storage Scale driver that does not verify
   certificates and GPW-072 for a tenant host path or node volume that reaches
   the kubelet's volume directories. They were tried on made-up objects only.
+  `gpuwarden controls` counts them toward SP 800-53 SC-4 and CM-6. With
+  declared platform namespaces, GPW-068 and 072 are not fully judged.
 - A live scan now lists PersistentVolumes and CSIDrivers. Apply
   `deploy/scanner-rbac.yaml` again, or the scan exits 3.
+- `gpuwarden controls` lists which rules and probes are evidence toward NIST
+  SP 800-234, SP 800-53 Rev 5 and the Kubernetes AI Conformance requirement
+  `secure_accelerator_access`, and what each one leaves open. With
+  `--results scan.json` and `--verify verify.json` it says for each control
+  what speaks against it, what ran and found nothing and what was not judged
+  ([controls](docs/CONTROLS.md)).
+- The JSON report records `scope.namespace`, the value of `--namespace`, and
+  `check` for each rule in `catalogue.rules`. A Kubernetes or OpenShift report
+  now always has a `scope` object.
 - A Grafana dashboard for the metrics, in
   `deploy/prometheus/grafana/gpuwarden.json`. A missing, failed, incomplete or
   old result shows as such and never as zero findings. The Helm chart can
