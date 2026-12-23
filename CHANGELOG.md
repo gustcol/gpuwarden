@@ -48,8 +48,9 @@ production.
   partition and subnet manager settings, and `smpquery` P_Key tables, for ports
   that let one tenant reach another. Experimental, not tried on a real fabric.
 - `--metrics` on `scan`, `anomaly` and `correlate` writes the result as
-  Prometheus metrics, and `gpuwarden exporter` serves that file. Example
-  manifests and alert rules are in `deploy/`. Not yet tried on a live cluster.
+  Prometheus metrics, and `gpuwarden exporter` serves that file, for every
+  source `scan` reads, InfiniBand files included. Example manifests and alert
+  rules are in `deploy/`. Not yet tried on a live cluster.
 - Downloads for linux and darwin (amd64 and arm64), with signed checksums and
   an SBOM, a multi-arch container image, and a krew manifest so it can run as
   `kubectl gpuwarden`.

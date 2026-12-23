@@ -23,6 +23,7 @@ type fabricScan struct {
 	htmlPath     string
 	failOn       string
 	allowSkipped bool
+	metrics      *metricsOut
 }
 
 // scanFabric scans saved InfiniBand files. Text output, JSON report and exit
@@ -67,6 +68,7 @@ func scanFabric(s fabricScan) int {
 		}
 	}
 	printText(rep)
+	s.metrics.set(scanRun(rs, findings, skips, true))
 	if s.jsonPath != "" || s.htmlPath != "" {
 		out := report.Build(report.Input{
 			Version: version, SourceType: "dir", SourceLoc: s.dir,
