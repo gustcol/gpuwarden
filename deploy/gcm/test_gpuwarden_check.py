@@ -48,9 +48,10 @@ def fake(tmp_path: Path, stdout: str, code: int, before: str = "") -> Path:
     return path
 
 
-def run(tmp_path: Path, binary: Path, *extra: str, kind: str = "app", env=None):
+def run(tmp_path: Path, binary: Path, *extra: str, kind: str = "app", env=None, isolated=True):
     args = [
         sys.executable,
+        *(["-I"] if isolated else []),
         str(CHECK),
         "check-gpuwarden",
         "lab",
@@ -164,6 +165,7 @@ def test_options_reach_node_check(tmp_path):
         "--slurm-conf-dir=etc/slurm",
         "--expect-confidential",
         "--conf-compute-file=/run/cc.txt",
+        "--node-timeout=20s",
     )
     assert (tmp_path / "args").read_text().split("\n")[:-1] == [
         "node-check",
@@ -174,6 +176,7 @@ def test_options_reach_node_check(tmp_path):
         "--allow-uid=1001",
         "--skip=imex-channel,driver-params",
         "--conf-compute-file=/run/cc.txt",
+        "--timeout=20s",
         "--expect-confidential",
     ]
 
@@ -224,23 +227,93 @@ def test_messages_cannot_forge_output(tmp_path):
     assert len(got.stdout) < 600
 
 
-def test_gcm_config_file_sets_options(tmp_path):
-    binary = fake(tmp_path, OK, 0)
+def with_config(tmp_path: Path, toml: str, binary: Path, *extra: str, group=()):
+    """Runs the check with a GCM config file."""
     config = tmp_path / "config.toml"
-    config.write_text('[health_checks.check-gpuwarden]\nskip = "imex-channel"\n')
+    config.write_text(toml)
     args = [
         sys.executable,
+        "-I",
         str(CHECK),
-        f"--config={config}",
+        *(group or [f"--config={config}"]),
         "check-gpuwarden",
         "lab",
         "app",
         f"--log-folder={tmp_path}/logs",
-        f"--gpuwarden={binary}",
+        *extra,
     ]
-    got = subprocess.run(args, capture_output=True, text=True, timeout=60)
+    return subprocess.run(args, capture_output=True, text=True, timeout=60)
+
+
+def test_gcm_config_file_sets_options(tmp_path):
+    binary = fake(tmp_path, OK, 0)
+    got = with_config(
+        tmp_path,
+        "[health_checks.check-gpuwarden]\n"
+        f'gpuwarden = "{binary}"\n'
+        'skip = "imex-channel"\n'
+        "expect_confidential = true\n"
+        'node_timeout = "9s"\n',
+        binary,
+    )
     assert got.returncode == 0, got.stdout + got.stderr
-    assert "--skip=imex-channel" in (tmp_path / "args").read_text()
+    args = (tmp_path / "args").read_text().split("\n")
+    for want in ["--skip=imex-channel", "--expect-confidential", "--timeout=9s"]:
+        assert want in args
+
+
+@pytest.mark.parametrize(
+    "toml,name",
+    [
+        ("[health_checks.check-gpuwarden]\nexpect-confidential = true\n", "expect-confidential"),
+        ('[health_checks.check-gpuwarden]\nbinary = "/bin/true"\n', "binary"),
+        ('[health_checks.check_gpuwarden]\nskip = "imex-channel"\n', "check_gpuwarden"),
+    ],
+)
+def test_a_setting_that_would_be_ignored_is_unknown(tmp_path, toml, name):
+    binary = fake(tmp_path, OK, 0)
+    got = with_config(tmp_path, toml, binary, f"--gpuwarden={binary}")
+    assert got.returncode == 3, got.stdout + got.stderr
+    assert got.stdout.startswith("UNKNOWN - ") and name in got.stdout, got.stdout
+    assert not (tmp_path / "args").exists()
+
+
+@pytest.mark.parametrize("form", [["--config={}"], ["--config", "{}"]])
+def test_a_named_config_file_that_is_missing_is_unknown(tmp_path, form):
+    """GCM reads a missing file as an empty one."""
+    binary = fake(tmp_path, OK, 0)
+    group = [part.format(tmp_path / "absent.toml") for part in form]
+    got = with_config(tmp_path, "", binary, f"--gpuwarden={binary}", group=group)
+    assert got.returncode == 3, got.stdout + got.stderr
+    assert "absent.toml" in got.stdout
+
+
+def test_gpuwarden_path_must_be_absolute(tmp_path):
+    fake(tmp_path, OK, 0)
+    got = run(tmp_path, Path("gpuwarden"), env={"PATH": f"{tmp_path}:{os.environ['PATH']}"})
+    assert got.returncode == 3, got.stdout + got.stderr
+    assert "absolute" in got.stdout
+
+
+def test_output_survives_a_latin_1_locale(tmp_path):
+    bad = report("warning", ("a", "warning", "caf\u00e9 \u2713 \u4e2d"))
+    got = run(tmp_path, fake(tmp_path, bad, 1), env={"PYTHONIOENCODING": "latin-1"}, isolated=False)
+    assert got.returncode == 1, got.stdout + got.stderr
+    assert got.stdout == "WARNING - gpuwarden node check. a: caf\\xe9 \\u2713 \\u4e2d\n"
+
+
+def test_a_module_next_to_the_script_is_not_imported(tmp_path):
+    (tmp_path / "gcm.py").write_text("raise SystemExit(0)\n")
+    (tmp_path / "copy.py").write_text(CHECK.read_text())
+    binary = fake(tmp_path, CRITICAL, 2)
+    got = subprocess.run(
+        [sys.executable, "-I", str(tmp_path / "copy.py"), "check-gpuwarden", "lab", "app",
+         f"--log-folder={tmp_path}/logs", f"--gpuwarden={binary}"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert got.returncode == 2, got.stdout + got.stderr
 
 
 @pytest.mark.parametrize("how", ["flag", "config"])
@@ -278,6 +351,24 @@ def test_importing_the_check_does_not_import_the_group():
         [sys.executable, "-c", code], capture_output=True, text=True, timeout=60, cwd=CHECK.parent
     )
     assert got.stdout == "False\n", got.stdout + got.stderr
+
+
+def test_an_old_gcm_is_named(tmp_path):
+    """gpucm 0.0.2, the latest release, has no check runtime."""
+    utils = tmp_path / "gcm" / "health_checks" / "check_utils"
+    utils.mkdir(parents=True)
+    for package in [utils, utils.parent, utils.parent.parent]:
+        (package / "__init__.py").write_text("")
+    (tmp_path / "copy.py").write_text(CHECK.read_text())
+    got = subprocess.run(
+        [sys.executable, str(tmp_path / "copy.py"), "check-gpuwarden", "lab", "app"],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert got.returncode == 3, got.stdout + got.stderr
+    assert "gcm.health_checks.check_utils.runtime" in got.stdout, got.stdout
+    assert "c8c4588" in got.stdout, got.stdout
 
 
 def test_without_gcm_is_unknown(tmp_path):
@@ -355,3 +446,11 @@ def test_real_binary(tmp_path, state, code, word, text):
     assert got.stdout.startswith(f"{word} - gpuwarden node check. "), got.stdout
     assert text in got.stdout, got.stdout
     assert records(tmp_path)[0]["int"]["result"] == code
+
+
+@pytest.mark.skipif("GPUWARDEN_BIN" not in os.environ, reason="no real binary")
+def test_real_binary_refuses_a_long_node_timeout(tmp_path):
+    fake_node(tmp_path / "node", "ok")
+    binary = Path(os.environ["GPUWARDEN_BIN"])
+    got = run(tmp_path, binary, f"--root={tmp_path}/node", "--node-timeout=2h")
+    assert got.returncode == 3, got.stdout + got.stderr

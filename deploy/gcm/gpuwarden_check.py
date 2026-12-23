@@ -7,9 +7,10 @@ GCM keeps its checks in a fixed list and loads none from outside. This file
 imports an installed GCM, adds one command to its health_checks group and runs
 the group, so the check has GCM's arguments, config file, logs and sinks:
 
-    gpuwarden_check.py check-gpuwarden CLUSTER {prolog,epilog,nagios,app}
+    python3 -I gpuwarden_check.py check-gpuwarden CLUSTER {prolog,epilog,nagios,app}
 
-Run it with the Python that GCM is installed in. Only a report that node-check
+Run it with the Python that GCM is installed in. It needs GCM from source at
+commit c8c4588: the released gpucm 0.0.2 has no check runtime. Only a report that node-check
 printed in full, and whose exit code agrees with it, can be OK, WARNING or
 CRITICAL. Everything else is UNKNOWN.
 """
@@ -25,12 +26,28 @@ from functools import partial
 from typing import cast, Collection, List, NoReturn, Optional, Tuple
 
 TITLE = "gpuwarden node check"
+MAX_MESSAGE = 480
+
+
+def clean(text: str) -> str:
+    """One line of printable ASCII without "|", which starts Nagios metrics.
+
+    Anything else is escaped, so no locale can fail to print it.
+    """
+    text = "".join(c if c.isprintable() else " " for c in text.replace("|", "/"))
+    text = text.encode("ascii", "backslashreplace").decode("ascii")
+    return text if len(text) <= MAX_MESSAGE else text[: MAX_MESSAGE - 3] + "..."
 
 
 def unknown(why: str) -> NoReturn:
     """For failures that happen before GCM can report them."""
-    print(f"UNKNOWN - {TITLE}. {why}"[:480])
+    print(clean(f"UNKNOWN - {TITLE}. {why}"))
     sys.exit(3)
+
+
+def no_gcm(e: Exception) -> NoReturn:
+    what = f"{type(e).__name__} {getattr(e, 'name', None) or ''}".strip()
+    unknown(f"GCM cannot be imported ({what}). It needs GCM from source, commit c8c4588")
 
 
 try:
@@ -45,7 +62,7 @@ try:
     from gcm.monitoring.click import heterogeneous_cluster_v1_option
     from gcm.schemas.health_check.health_check_name import HealthCheckName
 except Exception as e:  # an uncaught exception exits 1, which reads as WARNING
-    unknown(f"GCM cannot be imported: {type(e).__name__}")
+    no_gcm(e)
 
 
 class Name(Enum):
@@ -63,13 +80,6 @@ STATES = {
 # Worst last, as node-check orders them.
 RANKS = {"not_applicable": 0, "skipped": 0, "ok": 0, "unknown": 1, "warning": 2, "critical": 3}
 MAX_REPORT = 1 << 20
-MAX_MESSAGE = 480
-
-
-def clean(text: str) -> str:
-    """One line, no control characters and no "|", which starts Nagios metrics."""
-    text = "".join(c if c.isprintable() else " " for c in text.replace("|", "/"))
-    return text if len(text) <= MAX_MESSAGE else text[: MAX_MESSAGE - 3] + "..."
 
 
 def parse_report(data: bytes, returncode: int) -> Tuple[ExitCode, str]:
@@ -130,6 +140,29 @@ def node_check(argv: List[str], timeout: int) -> Tuple[ExitCode, str]:
         return parse_report(out.read(MAX_REPORT + 1), returncode)
 
 
+def reject_ignored_settings() -> None:
+    """GCM's config file drops a key it does not know without a word."""
+    ctx = click.get_current_context()
+    wrong = set(ctx.default_map or {}) - {p.name for p in ctx.command.params}
+    group = ctx.parent.default_map if ctx.parent else None
+    wrong |= {"table check_gpuwarden"} if "check_gpuwarden" in (group or {}) else set()
+    if wrong:
+        names = ", ".join(sorted(wrong))
+        raise click.UsageError(f"the config file sets what this check does not know: {names}")
+
+
+def reject_missing_config(args: List[str]) -> None:
+    """GCM reads a --config file that is not there as an empty one."""
+    for i, arg in enumerate(args):
+        flag, equals, path = arg.partition("=")
+        if flag != "--config":
+            continue
+        if not equals:
+            path = args[i + 1] if i + 1 < len(args) else ""
+        if path != os.devnull and not os.path.isfile(path):
+            unknown(f"no config file at {path}")
+
+
 @click.command()
 @common_arguments
 @timeout_argument
@@ -137,10 +170,9 @@ def node_check(argv: List[str], timeout: int) -> Tuple[ExitCode, str]:
 @heterogeneous_cluster_v1_option
 @click.option(
     "--gpuwarden",
-    "binary",
     default="/usr/local/bin/gpuwarden",
     show_default=True,
-    help="The gpuwarden program.",
+    help="The gpuwarden program, as an absolute path.",
 )
 @click.option("--root", help="node-check --root: where the node's / is mounted.")
 @click.option("--slurm-conf-dir", help="node-check --slurm-conf-dir.")
@@ -149,6 +181,7 @@ def node_check(argv: List[str], timeout: int) -> Tuple[ExitCode, str]:
 @click.option("--skip", help="node-check --skip.")
 @click.option("--conf-compute-file", help="node-check --conf-compute-file.")
 @click.option("--expect-confidential", is_flag=True, help="node-check --expect-confidential.")
+@click.option("--node-timeout", help="node-check --timeout: 2s unless set, at most 30s.")
 def check_gpuwarden(
     cluster: str,
     type: CHECK_TYPE,
@@ -159,7 +192,7 @@ def check_gpuwarden(
     sink_opts: Collection[str],
     verbose_out: bool,
     heterogeneous_cluster_v1: bool,
-    binary: str,
+    gpuwarden: str,
     root: Optional[str],
     slurm_conf_dir: Optional[str],
     min_uid: Optional[int],
@@ -167,11 +200,15 @@ def check_gpuwarden(
     skip: Optional[str],
     conf_compute_file: Optional[str],
     expect_confidential: bool,
+    node_timeout: Optional[str],
 ) -> None:
     """Check the tenant isolation settings of this node with gpuwarden node-check."""
+    reject_ignored_settings()
+    if not os.path.isabs(gpuwarden):
+        raise click.UsageError("--gpuwarden must be an absolute path")
     if timeout <= 0:
         raise click.UsageError("--timeout must be above 0")
-    argv = [binary, "node-check", "--format=json"]
+    argv = [gpuwarden, "node-check", "--format=json"]
     for flag, value in (
         ("--root", root),
         ("--slurm-conf-dir", slurm_conf_dir),
@@ -179,6 +216,7 @@ def check_gpuwarden(
         ("--allow-uid", allow_uid),
         ("--skip", skip),
         ("--conf-compute-file", conf_compute_file),
+        ("--timeout", node_timeout),
     ):
         if value is not None:
             argv.append(f"{flag}={value}")
@@ -226,12 +264,13 @@ def main() -> None:
     try:
         from gcm.health_checks.cli.health_checks import health_checks
     except Exception as e:
-        unknown(f"GCM cannot be imported: {type(e).__name__}")
+        no_gcm(e)
     health_checks.add_command(check_gpuwarden)
     # GCM's --detach returns 0 before the check has run. Stay in the foreground.
     setattr(health_checks, "invoke", partial(click.Group.invoke, health_checks))
     if len(sys.argv) < 2:
         unknown("no command given, use check-gpuwarden")
+    reject_missing_config(sys.argv[1:])
     try:
         # Not standalone: click would exit 2 for a usage error, which is CRITICAL.
         code = health_checks.main(standalone_mode=False)
