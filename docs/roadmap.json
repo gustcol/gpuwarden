@@ -313,7 +313,7 @@
         {
           "id": "node-check",
           "title": "Node check for existing health tools",
-          "summary": "A quick, read-only check of one node with the exit codes that Meta GCM, Node Health Check, Slurm and Node Problem Detector expect.",
+          "summary": "A quick, read-only check of one node with the exit codes that Meta GCM, Node Health Check, Slurm and Node Problem Detector expect. The check is in; runs inside those tools are still to come.",
           "status": "active",
           "scenarios": [
             "S3"
@@ -664,8 +664,8 @@
         {
           "id": "cc-scan",
           "title": "Confidential workload settings in cluster objects",
-          "summary": "Rules that flag confidential setups that are off, in a development mode or half configured: runtime classes, guest overrides, GPU mode labels, and a key broker run by the operator (GPW-300 to GPW-309). A label is reported as a label, never as proof.",
-          "status": "active",
+          "summary": "Rules that flag confidential setups that are off, in a development mode or half configured: runtime classes, guest overrides, GPU mode labels, and a key broker run by the operator (GPW-300 to GPW-309). A label is reported as a label, never as proof. Not tried yet on a cluster with confidential hardware.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "Each rule fires on a bad fixture and stays quiet on a good one, and a cluster with no confidential claim gets no finding from these rules."
@@ -674,7 +674,7 @@
           "id": "cc-encryption-scan",
           "title": "Encryption settings for secrets, volumes and networks",
           "summary": "Rules that report where encryption is not configured for stored secrets, tenant volumes, the pod network and Slurm traffic (GPW-320 to GPW-323, GPW-130), and that name the paths no setting covers, such as RDMA.",
-          "status": "active",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "The rules pass their fixtures, and an unknown network plugin or storage driver is reported as not judged."
@@ -682,8 +682,8 @@
         {
           "id": "cc-node",
           "title": "Confidential computing state on a node",
-          "summary": "The node check reads local files and reports what the node says about memory encryption, guest type, Kata settings, GPU binding, swap and disks. Results are marked as reported by the node.",
-          "status": "later",
+          "summary": "The node check reads local files and reports what the node says about memory encryption, guest type, Kata settings, GPU binding, swap and disks. Results are marked as reported by the node. Not tried yet on a host with this hardware.",
+          "status": "done",
           "scenarios": [],
           "needs": [
             "Node check for existing health tools"
