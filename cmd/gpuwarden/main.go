@@ -135,7 +135,7 @@ Usage:
   gpuwarden verify [b1|b2|b3|b4|b5|b6] [--cli oc|kubectl] [--node n] [--keep] [--json f]
                                            active isolation probes (lab only, see gpuwarden verify -h)
   gpuwarden rules                           list the rule catalogue
-  gpuwarden controls [--results <json> [--verify <json>]]
+  gpuwarden controls [--framework <list>] [--results <json> [--verify <json>]]
                                            which published controls the rules and probes are evidence
                                            toward, and what saved results show for each
   gpuwarden agent [--dcgm-url <url>] [--out <file>]   node telemetry agent (read only), JSON lines

@@ -909,6 +909,24 @@
           "done_when": "Each result names its control and what it does not show, and a skipped rule is listed as not judged."
         },
         {
+          "id": "int-controls-eu",
+          "title": "NIS2 and BSI C5",
+          "summary": "gpuwarden controls can also show points of the NIS2 Implementing Regulation (EU) 2024/2690 and criteria of BSI C5:2026. Nobody who audits against them has reviewed the map yet. A result is evidence, not a statement of compliance.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Each result names its point or criterion and what it does not show, and someone who audits against these texts has reviewed the map."
+        },
+        {
+          "id": "int-controls-iso",
+          "title": "ISO/IEC 27001 and 27017",
+          "summary": "A map of our own to ISO/IEC 27001:2022 and ISO/IEC 27017:2026. It needs the standards, a license for this use and a review by someone who knows them. Today the tool only repeats the ISO/IEC 27001:2022 identifiers that NIST's crosswalk lists.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The standards are licensed for this use, the map is written from their text and someone who knows them has reviewed it."
+        },
+        {
           "id": "int-ai-conformance",
           "title": "Kubernetes AI Conformance",
           "summary": "That program asks for safe GPU sharing but has no isolation test for it yet. The idea is to offer one, based on the memory probe.",

@@ -13,19 +13,26 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/verify"
 )
 
-const controlsUsage = `usage: gpuwarden controls [--results <scan.json> [--verify <verify.json>]]
+const controlsUsage = `usage: gpuwarden controls [--framework <list>] [--results <scan.json> [--verify <verify.json>]]
 
 Without --results it lists which rules and probes are evidence toward which
 published control. With the file of scan --json, and optionally the one of
 verify --json, it says for each control which findings speak against it, what
 ran and found nothing, and what was skipped, partial or not run. It reads files
-only. Exit 0 when it could read them, whatever they hold, else 2.`
+only. Exit 0 when it could read them, whatever they hold, else 2.
+
+--framework <list>  nist, ai-conformance, nis2, c5, iso27001 or all; comma list,
+                    repeatable. Without it: nist,ai-conformance. iso27001 adds no
+                    result: it shows the identifiers NIST's crosswalk lists for
+                    the SP 800-53 controls.`
 
 func runControls(args []string) int {
 	fs := flag.NewFlagSet(prog+" controls", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	results := fs.String("results", "", "")
 	verifyPath := fs.String("verify", "", "")
+	var frameworks nameList
+	fs.Var(&frameworks, "framework", "")
 	err := fs.Parse(args)
 	if err == flag.ErrHelp {
 		fmt.Println(asProg(controlsUsage))
@@ -46,8 +53,14 @@ func runControls(args []string) int {
 	if given["verify"] && !given["results"] {
 		return fail(fmt.Errorf("--verify needs --results"))
 	}
+	if given["framework"] && len(frameworks) == 0 {
+		return fail(fmt.Errorf("--framework needs a framework name"))
+	}
 	m, err := controls.Default()
 	if err != nil {
+		return fail(err)
+	}
+	if m, err = m.Select(frameworks); err != nil {
 		return fail(err)
 	}
 	if !given["results"] {

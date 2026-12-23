@@ -14,6 +14,11 @@ the text of the GitHub release. The version rules are in
   `--results scan.json` and `--verify verify.json` it says for each control
   what speaks against it, what ran and found nothing and what was not judged
   ([controls](docs/CONTROLS.md)).
+- `gpuwarden controls --framework` adds points of the Annex to NIS2
+  Implementing Regulation (EU) 2024/2690 and criteria of BSI C5:2026, and can
+  show the ISO/IEC 27001:2022 identifiers that NIST's crosswalk lists for the
+  SP 800-53 controls. Without the flag the output does not change
+  ([frameworks](docs/CONTROLS.md#frameworks)).
 - The JSON report records `scope.namespace`, the value of `--namespace`, and
   `check` for each rule in `catalogue.rules`. A Kubernetes or OpenShift report
   now always has a `scope` object.

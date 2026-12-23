@@ -131,7 +131,7 @@ names first.
 - [Isolation probes](docs/VERIFY.md) and the [lab walkthrough](docs/LAB.md)
 - [Node agent and telemetry](docs/TELEMETRY.md)
 - [Cross-layer rules](docs/CORRELATE.md), with their evaluation and limits
-- [Controls](docs/CONTROLS.md): which results are evidence toward NIST and AI Conformance items
+- [Controls](docs/CONTROLS.md): which results are evidence toward NIST, AI Conformance, NIS2 and BSI C5 items
 - [Integrations](docs/INTEGRATIONS.md) with other tools, and what is planned
 - [Use it from your own program](docs/EMBEDDING.md)
 - [Attestation evidence](docs/GUIDE.md#attestation-evidence)
