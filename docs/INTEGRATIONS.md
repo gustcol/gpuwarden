@@ -535,6 +535,12 @@ than a regular file is refused. In a script, delete the old file first and stop
 on any exit code but 0, 1 (findings) and 3 (incomplete): a mistyped flag exits 2
 before GPUWarden can remove anything.
 
+Run the scripts in a folder only you can write to, not in `/tmp`. GPUWarden
+replaces only a file it wrote itself; any other file at the path is exit 2, and
+so is one path for two outputs. The exports follow your umask (`umask 077` keeps
+them private) and a file that exists keeps its mode. A scan killed while writing
+can leave a `.gpuwarden-*.tmp` file in that folder. Delete it.
+
 First upload. Keep the `test_id` from the answer:
 
 ```bash
@@ -542,12 +548,14 @@ rm -f gpuwarden.json
 rc=0
 gpuwarden scan --live --defectdojo gpuwarden.json || rc=$?
 case $rc in 0|1|3) ;; *) exit "$rc" ;; esac
-if [ -s gpuwarden.json ]; then
-  curl -sS -H "Authorization: Token $DD_TOKEN" "$DD_URL/api/v2/import-scan/" \
-    -F scan_type="Generic Findings Import" -F file=@gpuwarden.json \
-    -F product_type_name="Clusters" -F product_name="cluster-a" \
-    -F engagement_name="GPUWarden" -F auto_create_context=true
+if [ ! -s gpuwarden.json ]; then
+  echo "nothing uploaded: the scan wrote no file (exit $rc)" >&2
+  exit 1
 fi
+curl -sS --fail-with-body -H "Authorization: Token $DD_TOKEN" "$DD_URL/api/v2/import-scan/" \
+  -F scan_type="Generic Findings Import" -F file=@gpuwarden.json \
+  -F product_type_name="Clusters" -F product_name="cluster-a" \
+  -F engagement_name="GPUWarden" -F auto_create_context=true
 ```
 
 Every later scan goes into the same test:
@@ -557,10 +565,12 @@ rm -f gpuwarden.json
 rc=0
 gpuwarden scan --live --defectdojo gpuwarden.json || rc=$?
 case $rc in 0|1|3) ;; *) exit "$rc" ;; esac
-if [ -s gpuwarden.json ]; then
-  curl -sS -H "Authorization: Token $DD_TOKEN" "$DD_URL/api/v2/reimport-scan/" \
-    -F scan_type="Generic Findings Import" -F file=@gpuwarden.json -F test="$TEST_ID"
+if [ ! -s gpuwarden.json ]; then
+  echo "nothing uploaded: the scan wrote no file (exit $rc)" >&2
+  exit 1
 fi
+curl -sS --fail-with-body -H "Authorization: Token $DD_TOKEN" "$DD_URL/api/v2/reimport-scan/" \
+  -F scan_type="Generic Findings Import" -F file=@gpuwarden.json -F test="$TEST_ID"
 ```
 
 A reimport closes, by default, every finding in the test that the file no longer
@@ -601,9 +611,9 @@ findings by hand.
 
 | DefectDojo field | Value |
 | --- | --- |
-| `title` | Rule id, kind, namespace and name. DefectDojo changes the capitals |
-| `description` | Rule id, object and fingerprint, with the exact names |
-| `impact` | The finding's message |
+| `title` | Rule id, kind, namespace and name. For a finding about the whole cluster, such as GPW-056, "on the cluster". DefectDojo changes the capitals |
+| `description` | Rule id, object and fingerprint, with the exact names. No object for the whole cluster |
+| `impact` | The finding's message, and for the whole cluster the object it was seen on |
 | `severity` | `Critical`, `High`, `Medium` or `Low`, as the rule says |
 | `mitigation` | The rule's remediation |
 | `severity_justification` | Rule title and controls |
@@ -642,15 +652,22 @@ rc=0
 gpuwarden scan --live --openreports gpuwarden-reports.yaml || rc=$?
 case $rc in 0|1|3) ;; *) exit "$rc" ;; esac
 label=app.kubernetes.io/managed-by=gpuwarden
-if [ -s gpuwarden-reports.yaml ]; then
-  # Keep the old results when this scan could not check everything.
-  if ! grep -q 'result: "error"' gpuwarden-reports.yaml; then
-    kubectl delete reports.openreports.io -A -l "$label"
-    kubectl delete clusterreports.openreports.io -l "$label"
-  fi
-  kubectl apply --server-side -f gpuwarden-reports.yaml
+if [ ! -s gpuwarden-reports.yaml ]; then
+  echo "nothing applied: the scan wrote no file (exit $rc)" >&2
+  exit 1
 fi
+# A scan that could not check everything must not replace the old results.
+if grep -q 'result: "error"' gpuwarden-reports.yaml; then
+  echo "nothing applied: the scan could not check everything (exit $rc)" >&2
+  exit 1
+fi
+kubectl delete reports.openreports.io -A -l "$label" || exit
+kubectl delete clusterreports.openreports.io -l "$label" || exit
+kubectl apply --server-side -f gpuwarden-reports.yaml
 ```
+
+A cluster that always has such a gap gets no new reports this way. The `error`
+results in the file say what is missing.
 
 Without the delete, the report of a namespace that is now clean keeps its old
 findings. With `--namespace`, leave the delete out, or it removes the reports of
