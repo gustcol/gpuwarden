@@ -218,15 +218,34 @@ func TestConflictingSacctRowsAreNotWithinTheShare(t *testing.T) {
 	}
 }
 
-// Nothing after the stated end is counted, whether the job ended or not.
+// Nothing after the stated end is counted, also when other records move the
+// window past it.
 func TestNothingAfterTheStatedEndIsCounted(t *testing.T) {
 	const day = 24 * 60
 	w := &world{}
 	w.job("1", "a", "s1", day-60, day+600)
+	w.pod(day, day+120, "n1", "c", "q", 0)
 	w.span(0, day)
 	fs, _ := shareRun(t, w, "gpuShares:\n  tenants: {a: 0.01}\n")
 	if len(fs) != 1 || !strings.Contains(reasons(fs[0]), " 2.0 GPU-hours") {
 		t.Errorf("%+v", fs)
+	}
+}
+
+// listpids says which job a PID belonged to when it was run, not when the
+// process was seen. It names no one by itself.
+func TestJobKnownOnlyFromListPidsIsNotNamed(t *testing.T) {
+	w := &world{}
+	w.proc(10, 30, "s1", "", "", "listedminer")
+	w.job("1", "a", "s1", 0, 60)
+	w.span(0, 90)
+	d := w.ds(t)
+	if err := d.AddListPids("s1", "pids.txt", "PID JOBID STEPID LOCALID GLOBALID\n4011 1 0 0 0\n"); err != nil {
+		t.Fatal(err)
+	}
+	f := minerFinding(t, withLists(t, d, miningLists))
+	if f.Entities.Job != "" || f.Entities.Tenant != "" || !strings.Contains(strings.Join(f.Notes, "; "), "job cgroup") {
+		t.Errorf("%+v %q", f.Entities, f.Notes)
 	}
 }
 
