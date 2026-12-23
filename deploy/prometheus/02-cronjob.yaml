@@ -52,6 +52,10 @@ spec:
                 - scan
                 - --live
                 - --cli=kubectl
+                # OpenShift: add --platform=openshift. With auto, one failed
+                # API discovery call makes the scan Kubernetes and the SCC
+                # rules stop applying.
+                # - --platform=openshift
                 - --metrics=/metrics/scan.prom
               env:
                 # kubectl keeps a discovery cache under HOME.

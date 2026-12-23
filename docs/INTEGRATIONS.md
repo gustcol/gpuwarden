@@ -64,6 +64,7 @@ requests. The scanner image and the manifests have not been built or applied.
 | `gpuwarden_rule_not_evaluated` | `command`, `rule` | The rule did not run for lack of input |
 | `gpuwarden_rule_partial` | `command`, `rule` | The rule ran but did not judge everything |
 | `gpuwarden_rule_not_applicable` | `command`, `rule` | The rule is for another platform |
+| `gpuwarden_input_newest_timestamp_seconds` | `command`, and `layer` for `correlate` | Time of the newest record read. `anomaly` and `correlate` only |
 | `gpuwarden_run_complete` | `command` | 1 when all input was read and every applicable rule ran |
 | `gpuwarden_last_run_timestamp_seconds` | `command` | When the last run wrote the file |
 
@@ -71,12 +72,33 @@ How it avoids looking clean:
 
 - A run that fails still writes the file, with `gpuwarden_run_complete 0` and no
   finding counts. An incomplete run writes 0 there too, also with
-  `--allow-skipped`.
+  `--allow-skipped`, and so does any run that exits 2.
 - A rule that did not run, or ran over part of its input, never reports 0.
 - If the file cannot be written, the exit code is 2 (or stays 1 or 3).
+  `--metrics` refuses a path that exists and is not a regular file, such as a
+  symlink.
 - A run that is killed writes nothing. The old file stays and the stale alert
   catches it.
 - The file is replaced in one step, so a scrape never reads half of it.
+- A fresh run over an old recording shows in the input time, not in the run
+  time. Records dated more than five minutes ahead don't count for it.
+
+### When `anomaly` calls a recording partial
+
+`anomaly` looks at each node in each collection round (records with the same
+node and time):
+
+- A round has a pod that requests a GPU and no `gpu_usage` record.
+- A GPU is in use (utilization, or 100 MiB of memory or more) and there is no
+  `gpu_process` record.
+- A node's records end more than a few rounds before the newest record. This
+  only applies to nodes that send pod or usage records.
+
+The first two count after more than 4 rounds in a row, one minute at the default
+interval, so a pod starting or stopping and one failed scrape are tolerated. A
+node where every round lacks usage is partial however short the recording is. So
+is a node with a GPU in use and no process record at all, which is what an agent
+without hostPID looks like.
 
 ### What the metrics give away
 
@@ -123,9 +145,46 @@ Setup on a cluster:
    put their digests in `02-cronjob.yaml` and `03-exporter.yaml`.
 2. Set the monitoring namespace in `04-networkpolicy.yaml`.
 3. Apply `deploy/agent/00-namespace.yaml`, `deploy/scanner-rbac.yaml`, then
-   `deploy/prometheus/`.
+   `deploy/prometheus/`. Without the Prometheus Operator CRDs, `kubectl apply`
+   of the folder ends in an error for `05-servicemonitor.yaml` and
+   `prometheusrule.yaml`. The other files are applied. Apply `01` to `04` one by
+   one if you don't run the Operator.
 4. Run the first scan by hand:
    `kubectl -n gpuwarden-system create job --from=cronjob/gpuwarden-scan first-scan`
+
+A stock kube-prometheus may only look for targets in `default`, `kube-system`
+and `monitoring`
+([its manifests](https://github.com/prometheus-operator/kube-prometheus/blob/main/manifests/prometheus-roleSpecificNamespaces.yaml)).
+Give its service account the same access in `gpuwarden-system`:
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: prometheus-k8s
+  namespace: gpuwarden-system
+rules:
+  - apiGroups: ["discovery.k8s.io"]
+    resources: ["endpointslices"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["services", "pods"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: prometheus-k8s
+  namespace: gpuwarden-system
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: prometheus-k8s
+subjects:
+  - kind: ServiceAccount
+    name: prometheus-k8s
+    namespace: monitoring
+```
 
 The Job shows as failed when there are findings or the scan is incomplete,
 because the exit codes are unchanged. A live scan also reports on
@@ -137,16 +196,38 @@ because the exit codes are unchanged. A live scan also reports on
 
 | Alert | Fires when |
 |---|---|
-| `GPUWardenCriticalFinding` | a critical finding is open |
-| `GPUWardenHighFinding` | a high finding is open. `anomaly` and `correlate` rate nothing above high |
+| `GPUWardenCriticalFinding` | a critical finding is open, or was in the last day |
+| `GPUWardenHighFinding` | the same for high. `anomaly` and `correlate` rate nothing above high |
 | `GPUWardenRunIncomplete` | the last run failed or was incomplete |
+| `GPUWardenRulePartial` | a rule did not judge everything, also when the run counts as complete |
 | `GPUWardenRunStale` | no new result for three hours |
+| `GPUWardenInputStale` | the newest input record is over three hours old |
+| `GPUWardenMetricsGone` | a result that was there in the last day is gone |
 | `GPUWardenScanMissing` | there are no scan metrics at all |
 
-A finding alert clears when a complete run no longer counts the finding. When
-the finding drops out of the metrics for any other reason (a failed run, a
-skipped rule, the exporter gone), the alert holds for one day. After that only
-the incomplete, stale or missing alert remains. Test the rules with
+A finding alert clears at once when a run writes 0 for it, which only happens
+when the rule saw all its input. When the series is just gone (a failed run, a
+rule that turned partial or stopped applying, no exporter), the last count
+stands for one day. This has a cost. A finding you fixed while its rule is
+partial or skipped keeps alerting for up to a day, and so does one under a rule
+that only judges part of your cluster all the time, such as GPW-056 with an
+image tagged `latest`. After the day, only the other alerts remain.
+
+A rule can turn partial because of something a tenant does. Creating a
+CiliumNetworkPolicy does it to GPW-010. Treat `GPUWardenRulePartial` as a loss
+of coverage, not as noise.
+
+`GPUWardenMetricsGone` compares all labels, so it works with several clusters,
+hosts and commands in one Prometheus. It gives up after a day. If a source must
+always be there, add an `absent()` rule for each one, for example:
+
+```
+absent(gpuwarden_last_run_timestamp_seconds{command="anomaly", instance="node-a:9100"})
+```
+
+`GPUWardenScanMissing` covers only "no scan anywhere".
+
+Test the rules with
 `cd deploy/prometheus/promtool && promtool test rules alerts.test.yaml`.
 
 ### OpenShift
@@ -163,6 +244,10 @@ A cluster administrator has to
   Keep the rule in `gpuwarden-system`, next to the exporter.
 - A namespace labeled `openshift.io/user-monitoring=false` is
   [left out](https://github.com/openshift/openshift-docs/blob/main/modules/monitoring-excluding-a-user-defined-project-from-monitoring.adoc).
+- Add `--platform=openshift` to the scan arguments in `02-cronjob.yaml`. With
+  `auto`, a failed API discovery call can turn the scan into a Kubernetes scan,
+  and the SCC rules then don't apply. A finding they had stays for a day, and no
+  alert says the rules stopped.
 - In `04-networkpolicy.yaml` use `openshift-user-workload-monitoring`, and delete
   the two `fsGroup` lines.
 - People who may read this project's metrics or alerts see the findings by rule.
@@ -177,11 +262,21 @@ A cluster administrator has to
   records can't run its network rules. Both are then incomplete every time, and
   the incomplete alert keeps firing. Silence it for that `command` if you accept
   the gap.
-- `anomaly` judges coverage from the kinds of records it finds. It can't tell a
-  broken source from a quiet one. A namespace with fewer samples than
-  `--min-samples` makes the two baseline rules partial.
-- The stale alert is set for an hourly run. An `anomaly` or `correlate` file that
-  you write once in a while will be reported as stale.
+- `anomaly` can't tell a broken source from a quiet one. A GPU pod that DCGM
+  can't attribute, as with time slicing, reads as a lost source. A namespace with
+  fewer samples than `--min-samples` makes the two baseline rules partial. A
+  node removed from the cluster during the recording makes it partial.
+- `anomaly` can't see a source that stops on a node with no GPU pod, or a whole
+  Slurm node that goes quiet, or an agent that was down for a while in the
+  middle of a recording.
+- `GPUWardenInputStale` can fire on a healthy `correlate` setup: with no job
+  starting or ending, no GPU in use or no traffic for three hours, that layer's
+  newest record is old. A sacct job that still runs counts from its start.
+  Silence the layer or raise the limit.
+- A Job started by hand can overlap the scheduled one. The one that finishes
+  last wins, even if it read the cluster first, and its timestamp looks fresh.
+- Both stale alerts are set for an hourly run. An `anomaly` or `correlate` file
+  that you write once in a while will be reported as stale.
 - A command line with a mistyped flag may stop before `--metrics` is read. Then
   nothing is written and only the stale alert tells you.
 - A scan with `--namespace` writes only that scope, over whatever was in the file.

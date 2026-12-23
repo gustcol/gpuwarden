@@ -12,36 +12,25 @@ spec:
   groups:
     - name: gpuwarden
       rules:
-        # The second half holds the alert when the finding is gone but nothing
-        # says it was fixed: the latest run is incomplete or failed, or there
-        # are no metrics at all. It holds for one day.
+        # A rule that ran over all its input writes an explicit 0, and that
+        # clears the alert at once. When the series is just gone (a failed run, a
+        # rule that turned partial or does not apply, no exporter), nothing says
+        # the finding was fixed, so the last count stands for one day.
         - alert: GPUWardenCriticalFinding
-          expr: |
-            gpuwarden_findings{severity="critical"} > 0
-            or
-            (
-              last_over_time(gpuwarden_findings{severity="critical"}[1d]) > 0
-              unless on (job, instance, command) (gpuwarden_run_complete == 1)
-            )
+          expr: last_over_time(gpuwarden_findings{severity="critical"}[1d]) > 0
           labels:
             severity: critical
           annotations:
-            summary: "GPUWarden {{ $labels.command }}: critical finding {{ $labels.rule }} is open"
-            description: "Open count {{ $value }}. The metrics carry no names: run the command again to see which objects."
+            summary: "GPUWarden {{ $labels.command }}: critical finding {{ $labels.rule }} is open, or was in the last day"
+            description: "Last count {{ $value }}. The metrics carry no names: run the command again to see which objects."
         # anomaly and correlate findings are never rated above high.
         - alert: GPUWardenHighFinding
-          expr: |
-            gpuwarden_findings{severity="high"} > 0
-            or
-            (
-              last_over_time(gpuwarden_findings{severity="high"}[1d]) > 0
-              unless on (job, instance, command) (gpuwarden_run_complete == 1)
-            )
+          expr: last_over_time(gpuwarden_findings{severity="high"}[1d]) > 0
           labels:
             severity: warning
           annotations:
-            summary: "GPUWarden {{ $labels.command }}: high finding {{ $labels.rule }} is open"
-            description: "Open count {{ $value }}. The metrics carry no names: run the command again to see which objects."
+            summary: "GPUWarden {{ $labels.command }}: high finding {{ $labels.rule }} is open, or was in the last day"
+            description: "Last count {{ $value }}. The metrics carry no names: run the command again to see which objects."
         - alert: GPUWardenRunIncomplete
           expr: gpuwarden_run_complete == 0
           for: 15m
@@ -50,6 +39,14 @@ spec:
           annotations:
             summary: "GPUWarden {{ $labels.command }}: the last run failed or was incomplete"
             description: "Not everything was checked, so no open finding does not mean clean. See the log of the run and gpuwarden_rule_not_evaluated."
+        - alert: GPUWardenRulePartial
+          expr: gpuwarden_rule_partial == 1
+          for: 15m
+          labels:
+            severity: info
+          annotations:
+            summary: "GPUWarden {{ $labels.command }}: rule {{ $labels.rule }} did not judge everything"
+            description: "No finding from this rule does not mean clean. The run can still count as complete."
         # Three missed hourly runs. Change it with the schedule.
         - alert: GPUWardenRunStale
           expr: time() - gpuwarden_last_run_timestamp_seconds > 10800
@@ -59,6 +56,28 @@ spec:
           annotations:
             summary: "GPUWarden {{ $labels.command }}: no new result for three hours"
             description: "The scheduled run has stopped or cannot write its result. The numbers shown are old."
+        # anomaly and correlate read recordings, so a fresh run proves nothing
+        # when the agent or another source stopped. Three hours, as above.
+        - alert: GPUWardenInputStale
+          expr: time() - gpuwarden_input_newest_timestamp_seconds > 10800
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "GPUWarden {{ $labels.command }} {{ $labels.layer }}: the newest input record is over three hours old"
+            description: "The source of the recording may have stopped. Findings and zeros describe the past."
+        # Any command, any host or cluster: a result that was there in the last
+        # day and is gone. absent() cannot see one of several sources go.
+        - alert: GPUWardenMetricsGone
+          expr: |
+            last_over_time(gpuwarden_last_run_timestamp_seconds[1d])
+            unless gpuwarden_last_run_timestamp_seconds
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "GPUWarden {{ $labels.command }}: metrics that were there are gone"
+            description: "An exporter, a textfile or a scrape target disappeared. This alert itself ends a day after the last sample."
         - alert: GPUWardenScanMissing
           expr: absent(gpuwarden_last_run_timestamp_seconds{command="scan"})
           for: 30m
