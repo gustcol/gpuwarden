@@ -2,7 +2,7 @@
 
 This is mostly a plan. The agent's own `/metrics` endpoint, its DCGM exporter
 input, the UFM collector below, the [Prometheus output](#prometheus-output), the
-NetObserv converter and the
+NetObserv converter, the [node check](#node-check) and the
 [AI Cluster Runtime validator](#nvidia-ai-cluster-runtime-validator) are built.
 The validator has not run inside AI Cluster Runtime yet. The rest is not built.
 The
@@ -447,3 +447,61 @@ describe weak points of your cluster, so share them with that in mind.
 AICR keeps the last 1000 lines and cuts lines at 512 characters. With its
 default redaction, a signed evidence bundle drops this text and keeps the
 pass or fail status.
+
+## Node check
+
+[`gpuwarden node-check`](GUIDE.md#node-check) runs where health checks already
+run. The examples are in [`deploy/node-check`](../deploy/node-check) and expect
+the binary at `/usr/local/bin/gpuwarden`.
+
+They follow the documented contract of each tool. The scripts and the NHC
+function are tested with stand-in binaries. None of them has run inside Slurm,
+NHC, Node Problem Detector or GCM yet.
+
+| Slot | What the tool does with a failure | Example |
+|---|---|---|
+| Slurm [`HealthCheckProgram`](https://slurm.schedmd.com/slurm.conf.html#OPT_HealthCheckProgram) | Nothing unless the script acts; it is killed after 60 s | `slurm-healthcheck.sh` |
+| Slurm [`Prolog` and `Epilog`](https://slurm.schedmd.com/prolog_epilog.html) | A non-zero exit drains the node; a failed Prolog also requeues the job | `slurm-prolog.sh`, `slurm-epilog.sh` |
+| [LBNL NHC](https://github.com/mej/nhc) | A failed check marks the node offline, unless `MARK_OFFLINE=0` | `gpuwarden.nhc` |
+| [Node Problem Detector](https://github.com/kubernetes/node-problem-detector) custom plugin | Exit 1 sets the condition, other non-zero codes mean unknown | `npd-gpuwarden.json` |
+| Nagios compatible monitors | Exit 0 to 3 | the binary itself |
+
+### Slurm
+
+Copy the scripts to `/etc/slurm/gpuwarden/`, owned by root, and add the lines
+from `slurm.conf.example`. The scripts write to syslog with the tag
+`gpuwarden-node-check` and always exit 0.
+
+### NHC
+
+Copy `gpuwarden.nhc` to the NHC scripts folder and add one line to `nhc.conf`:
+
+```
+* || check_gpuwarden_node
+```
+
+This only logs. Once the output is quiet on your nodes,
+`* || check_gpuwarden_node --fail-on critical` lets NHC act on it. A setting
+that is wrong on every node, such as missing device fencing, would then take
+every node offline.
+
+### Node Problem Detector
+
+Pass `npd-gpuwarden.json` to `--config.custom-plugin-monitor`. The binary must
+be in the NPD container, or on the host for an NPD service. In a container, run
+it with `hostPID` and root, mount the node's `/` read only at `/host`, and keep
+`--root /host`. For an NPD service on the host, remove the two `--root`
+arguments. The condition is `GPUIsolationProblem`, and by default only
+CRITICAL sets it.
+
+### Next to Meta GCM
+
+[GCM](https://github.com/facebookresearch/gcm) health checks use the same exit
+codes, so the node check fits beside them without any change in GCM.
+
+- On Slurm, add `slurm-epilog.sh` or the NHC line next to the GCM checks you
+  already call.
+- On Kubernetes, GCM's chart runs its own Node Problem Detector, and its
+  `healthChecks.extraChecks` value only starts GCM commands. Run
+  `npd-gpuwarden.json` in the node's own NPD or in a second one, with a
+  different metrics port.

@@ -1126,6 +1126,101 @@ To update the list:
    `go test ./pkg/advisory/`. The loader rejects unknown fields and incomplete
    entries.
 
+## Node check
+
+`gpuwarden node-check` looks at the node it runs on and prints one line. It is
+made for the health check slots that cluster tools already have: Slurm hooks,
+LBNL Node Health Check (NHC), Kubernetes Node Problem Detector (NPD) and
+anything that reads Nagios plugin codes. How to wire each one is in
+[INTEGRATIONS.md](INTEGRATIONS.md#node-check).
+
+```bash
+sudo gpuwarden node-check
+# GPUWARDEN CRITICAL - bmc-device: /dev/ipmi0 (mode 0666) is open to every user: any tenant can talk to the BMC
+```
+
+It reads local files under `/proc`, `/sys`, `/dev` and the Slurm configuration
+folder. It opens no network connection, runs no command and reads no process
+environment. It never drains, kills, resets or deletes anything. Run it as
+root, because another user's open files can't be read otherwise.
+
+### Checks
+
+| Check | Reports | State | Why it matters |
+|---|---|---|---|
+| `gpu-fencing` | On a Slurm node with GPUs, `ConstrainDevices` is not `yes` or `TaskPlugin` has no `task/cgroup` | CRITICAL | A job can open GPUs it was not given |
+| `bmc-device` | An IPMI device file every user can read or write | CRITICAL | A tenant can talk to the BMC |
+| `dpu-device` | An RShim device file every user can read or write | CRITICAL | A tenant can reflash or take over the BlueField DPU |
+| `ib-management-device` | `/dev/infiniband/umad*` or `issm*` open to every user | CRITICAL | A tenant can send fabric management datagrams |
+| `imex-channel` | An IMEX channel open to every user | WARNING | Jobs that share a channel can share GPU memory across nodes |
+| `driver-params` | NVIDIA driver with profiling open to all users, or with system memory clearing turned off | WARNING | Performance counters leak what others run; memory may keep old data |
+| `monitoring-ports` | Port 9400 (DCGM exporter), 5555 (DCGM host engine) or 1778 (dynolog) listening on every address | WARNING | By default these answer without a login |
+| `leftover-processes` | Processes of users with no job on the node | WARNING | Left over from a job, or started outside the scheduler |
+| `leftover-gpu` | Such a process holds an NVIDIA device | CRITICAL | The next tenant shares the GPU with it |
+| `leftover-shm` | POSIX or System V shared memory of users with no job | WARNING | Data a later process may read |
+
+The three `leftover` checks and `gpu-fencing` only apply where `slurmd`,
+`slurmstepd` or a Slurm job cgroup is found. Users below ID 1000 (`--min-uid`),
+`nobody` and systemd dynamic users are treated as system accounts. Name
+administrators and site services with `--allow-uid`.
+
+Some things are left out on purpose because a healthy node has them: GPU and
+`uverbs` device files with mode 0666 (NVIDIA's and RDMA's defaults, fencing is
+done with device cgroups) and ports bound to loopback.
+
+### States and exit codes
+
+| State | Meaning | Exit code |
+|---|---|---|
+| OK | Nothing found | 0 |
+| WARNING | A weak setting or a leftover | 1 |
+| CRITICAL | A tenant boundary is open | 2 |
+| UNKNOWN | Something needed could not be read, or the time ran out | 3 |
+
+A check that does not apply to the node is `not_applicable`. The overall state
+is the worst one, with UNKNOWN above OK and below WARNING. A usage error is
+also 3. An unreadable input is never OK.
+
+`--format npd` and `--format nhc` use what those tools understand, which has no
+warning level. `--fail-on` picks what counts as a problem there: `critical`
+(default), `warning`, `unknown` or `never`.
+
+| Format | 0 | 1 | 3 |
+|---|---|---|---|
+| `npd` | Healthy | A check at or above `--fail-on` | Otherwise, a check is UNKNOWN |
+| `nhc` | Everything else, UNKNOWN too | A check at or above `--fail-on` | Not used |
+
+`--always-exit-zero` reports and exits 0 whatever happens, including a typo in
+another flag. Use it in a Slurm Prolog or Epilog, where a non-zero exit drains
+the node.
+
+`--format json` gives one object with `state` and a `checks` list of `id`,
+`state` and `message`. The one line formats are cut at 480 bytes (80 for
+`npd`, its default message limit). Counts are shown, not who: `--details` adds
+process IDs, user IDs and shared memory file names to the JSON. User names and
+command lines are never printed.
+
+Other options: `--root` for a container that has the node's `/` somewhere else,
+`--slurm-conf-dir` (relative to the root), `--skip` to turn checks off,
+`--ending-job` for the Epilog, and `--timeout` (default 2s).
+
+### Limits
+
+- Tested on made up `/proc`, `/sys` and `/dev` trees, and run once on a Linux
+  host without Slurm or a GPU. It has not run on a GPU node, on a live Slurm
+  cluster or inside NHC, NPD or GCM.
+- `gpu-fencing` reads the configuration. It does not prove the kernel filter is
+  attached, and it does not read included files or `gres.conf`.
+- Finding jobs needs `proctrack/cgroup` or `task/cgroup`. Without job cgroups,
+  leftovers are reported as UNKNOWN. Slurm inside containers has other cgroup
+  paths and is not handled.
+- A user with any job on the node may have processes and files from an older
+  one, and they are not reported.
+- `/tmp`, scratch folders and GPU memory are not checked. Use
+  [`verify`](VERIFY.md) in a lab to test what a new job can read.
+- A port check sees the address, not the program or whether a login was set up.
+  A port bound to one network address is not reported.
+
 ## Roadmap
 
 1. Scanner: more rules (service account level settings). Rules, platform
