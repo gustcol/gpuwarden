@@ -146,7 +146,7 @@ func runCorrelate(args []string) (code int) {
 		warn(ds.LoadFlows(p))
 	}
 	rep := correlate.Analyze(ds, cfg)
-	metrics.set(correlateRun(rep))
+	metrics.set(correlateRun(ds, rep))
 	out := correlateJSON{Report: rep, Tool: toolInfo{"gpuwarden", version}}
 
 	if *jsonPath != "" {

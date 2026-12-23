@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -36,6 +37,12 @@ type Finding struct {
 	Rule, Severity, Namespace string
 }
 
+// Input is how recent one input of a run was.
+type Input struct {
+	Layer  string    // empty when the command has a single input
+	Newest time.Time // time of the newest record; zero when there was none
+}
+
 // Run is the outcome of one run.
 type Run struct {
 	Command string // scan, anomaly or correlate
@@ -52,13 +59,16 @@ type Run struct {
 	// NotEvaluated did not run for lack of input. Partial ran but did not
 	// judge everything. NotApplicable is for another platform.
 	NotEvaluated, Partial, NotApplicable []string
+	// Inputs is set by the commands that read recordings. A fresh run over an
+	// old recording is only visible through it.
+	Inputs []Input
 	// Namespaces adds gpuwarden_namespace_findings.
 	Namespaces bool
 }
 
 type series struct {
-	rule, severity, namespace string
-	n                         int
+	rule, severity, namespace, layer string
+	n                                int
 }
 
 var severityRank = map[string]int{"critical": 4, "high": 3, "medium": 2, "low": 1}
@@ -142,6 +152,9 @@ func family(b *bytes.Buffer, name, help, command string, ss []series) {
 		if s.namespace != "" {
 			l += `,tenant_namespace="` + escape(s.namespace) + `"`
 		}
+		if s.layer != "" {
+			l += `,layer="` + escape(s.layer) + `"`
+		}
 		lines = append(lines, fmt.Sprintf("%s} %d\n", l, s.n))
 	}
 	slices.Sort(lines)
@@ -204,6 +217,13 @@ func Render(r Run) []byte {
 	family(&b, "gpuwarden_rule_not_evaluated", "Rules that did not run for lack of input.", r.Command, ruleSeries(r.NotEvaluated))
 	family(&b, "gpuwarden_rule_partial", "Rules that ran but did not judge everything.", r.Command, ruleSeries(r.Partial))
 	family(&b, "gpuwarden_rule_not_applicable", "Rules that do not apply to the scanned platform.", r.Command, ruleSeries(r.NotApplicable))
+	var inputs []series
+	for _, in := range r.Inputs {
+		if !in.Newest.IsZero() {
+			inputs = append(inputs, series{layer: in.Layer, n: int(in.Newest.Unix())})
+		}
+	}
+	family(&b, "gpuwarden_input_newest_timestamp_seconds", "Time of the newest input record of the last run.", r.Command, inputs)
 	complete := 0
 	if r.Complete {
 		complete = 1
@@ -218,7 +238,15 @@ func Render(r Run) []byte {
 // WriteFile replaces path with data in one step: a temporary file in the same
 // folder, then a rename. A reader sees the old content or the new, never half.
 // The temporary name does not end in .prom, so the node exporter ignores it.
+// An existing path that is not a regular file is refused: a rename would put a
+// file where a symlink or, run as root, a device entry was.
 func WriteFile(path string, data []byte) (err error) {
+	switch st, err := os.Lstat(path); {
+	case err == nil && !st.Mode().IsRegular():
+		return fmt.Errorf("%s exists and is not a regular file", path)
+	case err != nil && !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
 	f, err := os.CreateTemp(filepath.Dir(path), ".gpuwarden-*.tmp")
 	if err != nil {
 		return err

@@ -221,3 +221,38 @@ func TestHandlerServesOnlyTheMetrics(t *testing.T) {
 		t.Errorf("foreign file: %d %q", w.Code, w.Body.String())
 	}
 }
+
+func TestInputTimesAreRendered(t *testing.T) {
+	r := Run{Command: "correlate", Time: at, Inputs: []Input{{Layer: "network", Newest: at.Add(-time.Hour)}, {Layer: "gpu", Newest: at}, {Layer: "host"}}}
+	got := string(Render(r))
+	want := `# TYPE gpuwarden_input_newest_timestamp_seconds gauge
+gpuwarden_input_newest_timestamp_seconds{command="correlate",layer="gpu"} 1767323045
+gpuwarden_input_newest_timestamp_seconds{command="correlate",layer="network"} 1767319445
+`
+	if !strings.Contains(got, want) || strings.Contains(got, `layer="host"`) {
+		t.Errorf("got:\n%s", got)
+	}
+}
+
+func TestWriteFileRefusesWhatIsNotARegularFile(t *testing.T) {
+	dir := t.TempDir()
+	real := filepath.Join(dir, "real")
+	link := filepath.Join(dir, "scan.prom")
+	if err := os.WriteFile(real, []byte("keep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{link, os.DevNull, dir} {
+		if err := WriteFile(p, []byte("new\n")); err == nil || !strings.Contains(err.Error(), "not a regular file") {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+	if st, err := os.Lstat(link); err != nil || st.Mode()&os.ModeSymlink == 0 {
+		t.Error("the symlink was replaced")
+	}
+	if b, _ := os.ReadFile(real); string(b) != "keep\n" {
+		t.Errorf("target holds %q", b)
+	}
+}

@@ -4,7 +4,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -220,7 +224,7 @@ func TestCorrelateMetrics(t *testing.T) {
 		"--platform-tenants", "monitoring", "--slurm-nodes", "slurm-node-[0-1]", "--metrics", path)
 	out := readMetrics(t, path)
 	has(t, out, `command="correlate",rule="XLR-002"`, "gpuwarden_run_complete")
-	checkLabels(t, out)
+	checkLabels(t, out, "layer")
 
 	// Only one layer: rules are not evaluated, never clean.
 	code, _, _ := correlateCode(t, "--sacct", sacct, "--metrics", path, "--allow-skipped")
@@ -241,5 +245,90 @@ func TestExporterUsage(t *testing.T) {
 	code, _, errOut := capture(t, func() int { return run([]string{"exporter"}) })
 	if code != 2 || !strings.Contains(errOut, "--file") {
 		t.Errorf("exit %d, %q", code, errOut)
+	}
+}
+
+func TestExitTwoIsNeverComplete(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing", "out")
+	code, out, _ := scanMetrics(t, "--dir", "../../test/fixtures/good", "--json", missing)
+	if code != 2 {
+		t.Fatalf("exit %d", code)
+	}
+	has(t, out, `gpuwarden_run_complete{command="scan"} 0`)
+
+	_, sacct, _ := writeScenarioFiles(t, "benign-idle")
+	path := filepath.Join(t.TempDir(), "c.prom")
+	code, _, _ = correlateCode(t, "--sacct", sacct, "--json", missing, "--metrics", path)
+	if code != 2 {
+		t.Fatalf("correlate exit %d", code)
+	}
+	has(t, readMetrics(t, path), `gpuwarden_run_complete{command="correlate"} 0`)
+}
+
+func TestInputTimesInMetrics(t *testing.T) {
+	old := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	one := 1
+	recs := []telemetry.Record{
+		{SchemaVersion: "1", Type: telemetry.TypePod, Time: old.Add(-time.Minute), Node: "n", Namespace: "a", Pod: "p", GPURequest: &one},
+		{SchemaVersion: "1", Type: telemetry.TypePod, Time: old, Node: "n", Namespace: "a", Pod: "p", GPURequest: &one},
+		// A clock far ahead must not hide that the recording is old.
+		{SchemaVersion: "1", Type: telemetry.TypePod, Time: time.Now().Add(24 * time.Hour), Node: "m", Namespace: "a", Pod: "q", GPURequest: &one},
+	}
+	var lines []byte
+	for _, rec := range recs {
+		b, _ := json.Marshal(rec)
+		lines = append(append(lines, b...), '\n')
+	}
+	dir := t.TempDir()
+	in, path := filepath.Join(dir, "t.jsonl"), filepath.Join(dir, "a.prom")
+	if err := os.WriteFile(in, lines, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	capture(t, func() int { return run([]string{"anomaly", "--in", in, "--metrics", path}) })
+	has(t, readMetrics(t, path), fmt.Sprintf(`gpuwarden_input_newest_timestamp_seconds{command="anomaly"} %d`, old.Unix()))
+
+	telem, sacct, flows := writeScenarioFiles(t, "benign-training")
+	path = filepath.Join(dir, "c.prom")
+	correlateCode(t, "--telemetry", telem, "--sacct", sacct, "--flows", flows, "--metrics", path)
+	out := readMetrics(t, path)
+	for _, layer := range []string{"scheduler", "gpu", "host", "network"} {
+		has(t, out, `gpuwarden_input_newest_timestamp_seconds{command="correlate",layer="`+layer+`"} `)
+	}
+	checkLabels(t, out, "layer")
+	correlateCode(t, "--sacct", sacct, "--metrics", path)
+	if out = readMetrics(t, path); strings.Contains(out, `layer="gpu"`) {
+		t.Errorf("a layer that was not given has a time:\n%s", out)
+	}
+}
+
+// The exporter must not exit while a scrape is still being answered.
+func TestServeWaitsForRequestsInFlight(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+	})}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- serveUntil(ctx, srv, ln) }()
+	go func() {
+		if resp, err := http.Get("http://" + ln.Addr().String() + "/metrics"); err == nil {
+			resp.Body.Close()
+		}
+	}()
+	<-started
+	cancel()
+	select {
+	case <-done:
+		t.Fatal("returned with a request in flight")
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Error(err)
 	}
 }

@@ -106,7 +106,8 @@ With no command, or an unknown one, this text goes to stderr and the exit code i
 Metrics (scan, anomaly and correlate):
   --metrics <file>   also write rule ids, severities and counts in the Prometheus text
                      format, replacing the file. A run that fails or is incomplete writes
-                     gpuwarden_run_complete 0. If the write fails, the exit code is not 0
+                     gpuwarden_run_complete 0. If the write fails, the exit code is not 0.
+                     A path that is not a regular file is refused
   --metrics-namespaces  add counts by tenant namespace. Anyone who can read the metrics
                      sees the namespace names
 

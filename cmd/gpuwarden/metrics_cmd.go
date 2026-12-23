@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -64,6 +65,10 @@ func (m *metricsOut) finish(code int) int {
 		r = *m.run
 	}
 	r.Command, r.Time, r.Namespaces = m.command, time.Now(), *m.namespaces
+	// Exit 2 says the command could not do its job, whatever it had checked.
+	if code == 2 {
+		r.Complete = false
+	}
 	if err := findingmetrics.WriteFile(*m.path, findingmetrics.Render(r)); err != nil {
 		fmt.Fprintf(os.Stderr, "error: could not write the metrics file, so it does not show this run: %v\n", err)
 		if code == 0 {
@@ -112,16 +117,58 @@ func anomalyRun(recs []telemetry.Record, cfg anomaly.Config, findings []anomaly.
 		Severities: []string{"high", "medium", "low"},
 		Evaluated:  c.Evaluated, Partial: c.Partial, NotEvaluated: c.NotEvaluated,
 	}
+	var in newest
+	for _, rec := range recs {
+		in.add(rec.Time)
+	}
+	r.Inputs = []findingmetrics.Input{{Newest: in.t}}
 	for _, f := range findings {
 		r.Findings = append(r.Findings, findingmetrics.Finding{Rule: f.ID, Severity: string(f.Severity), Namespace: f.Namespace})
 	}
 	return r
 }
 
-func correlateRun(rep correlate.Report) findingmetrics.Run {
+// newest keeps the latest record time it sees. Times ahead of this clock are
+// ignored: one of them would make an old recording look current for ever.
+type newest struct{ t time.Time }
+
+func (n *newest) add(t time.Time) {
+	if t.After(n.t) && t.Before(time.Now().Add(5*time.Minute)) {
+		n.t = t
+	}
+}
+
+// layerTimes is the newest record of each layer that was read.
+func layerTimes(ds *correlate.Dataset) []findingmetrics.Input {
+	var sched, gpu, host, network newest
+	for _, r := range ds.Telemetry {
+		switch r.Type {
+		case telemetry.TypePod:
+			sched.add(r.Time)
+		case telemetry.TypeGPUUsage:
+			gpu.add(r.Time)
+		case telemetry.TypeGPUProcess:
+			host.add(r.Time)
+		}
+	}
+	for _, j := range ds.Jobs {
+		sched.add(j.Start)
+		sched.add(j.End)
+	}
+	for _, f := range ds.Flows {
+		network.add(f.Time.Add(time.Duration(f.DurationSeconds * float64(time.Second))))
+	}
+	return []findingmetrics.Input{
+		{Layer: string(correlate.Scheduler), Newest: sched.t}, {Layer: string(correlate.GPU), Newest: gpu.t},
+		{Layer: string(correlate.Host), Newest: host.t}, {Layer: string(correlate.Network), Newest: network.t},
+	}
+}
+
+func correlateRun(ds *correlate.Dataset, rep correlate.Report) findingmetrics.Run {
 	r := findingmetrics.Run{
 		Complete:   !rep.Incomplete() && !rep.NothingEvaluated(),
 		Severities: []string{"high", "medium", "low"},
+		Inputs:     layerTimes(ds),
 	}
 	inputsRead := true
 	for _, l := range rep.Layers {
@@ -170,21 +217,34 @@ func runExporter(args []string) int {
 		return 2
 	}
 	srv := &http.Server{
-		Addr: *listen, Handler: findingmetrics.Handler(*file),
+		Handler:           findingmetrics.Handler(*file),
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 10 * time.Second, IdleTimeout: time.Minute, MaxHeaderBytes: 16 << 10,
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go func() {
-		<-ctx.Done()
-		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		_ = srv.Shutdown(c)
-	}()
-	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
+	ln, err := net.Listen("tcp", *listen)
+	if err == nil {
+		err = serveUntil(ctx, srv, ln)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 1
 	}
 	return 0
+}
+
+// serveUntil serves until ctx ends and then returns only when the requests in
+// flight are answered, or after five seconds.
+func serveUntil(ctx context.Context, srv *http.Server, ln net.Listener) error {
+	failed := make(chan error, 1)
+	go func() { failed <- srv.Serve(ln) }()
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+	c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	return srv.Shutdown(c)
 }
