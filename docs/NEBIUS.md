@@ -16,8 +16,9 @@ this page.
 
 The k3s and OKD labs had no GPU, so a lot is still unproven:
 
-- B1 (GPU memory) has only run as docker containers on a workstation card (RTX
-  A6000), never as pods in a cluster, never on a datacenter GPU.
+- B1 (GPU memory) has run as docker containers on a workstation card (RTX
+  A6000) and as pods on a one node k3s with an A100
+  ([GPU-LAB.md](GPU-LAB.md)), never on a managed cluster.
 - The scanner has never seen a GPU node, a device plugin or a GPU Operator
   ClusterPolicy for real. GPW-035 to GPW-038 have run live only on
   clusters without a GPU node, so they have fired only on fixtures.
@@ -26,7 +27,8 @@ The k3s and OKD labs had no GPU, so a lot is still unproven:
 - A managed control plane is new. On k3s and OKD we owned the webhooks and
   add-ons. Here the provider installs things, and we find out which namespaces
   and webhooks are theirs (the `--platform-namespaces` question).
-- MIG and Slurm (planned below, T8 and T9) have never been run at all.
+- MIG and Slurm (planned below, T8 and T9) have only run on a single VM
+  ([GPU-LAB.md](GPU-LAB.md)), not with these scripts.
 
 What it will not prove: that a production cluster is safe. One node means B1's
 writer and reader share the one GPU, which is what we want, but it says nothing
