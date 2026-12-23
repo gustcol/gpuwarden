@@ -34,7 +34,9 @@ import (
 //   - with a clusterNetwork set, every pod outside systemNamespaces
 //     (kube-system when unset) also gets the defaultNetworks, each looked up
 //     as a NetworkAttachmentDefinition in multusNamespace and then as a file
-//     on the node (multus-cni pkg/k8sclient GetDefaultNetworks);
+//     on the node (multus-cni pkg/k8sclient GetDefaultNetworks). With
+//     multusConfigFile "auto" the daemon sets the clusterNetwork itself
+//     (multus-cni v4.3.2 pkg/server/config/manager.go);
 //   - an empty spec means the CNI configuration is a file on the node
 //     (network-attachment-definition-client);
 //   - macvlan and ipvlan use the default route interface without a master
@@ -44,6 +46,10 @@ import (
 //     spoofchk) and ib-sriov (pkey) are from those projects' types;
 //   - a MultiNetworkPolicy applies to pods of its own namespace and names
 //     networks in the policy-for annotation (multi-networkpolicy-iptables).
+//
+// In a scan of files nothing may lower or remove a finding: a status ends
+// nothing, and a Multus ConfigMap neither turns isolation on nor exempts a
+// namespace (see Options.FromCluster).
 const (
 	kindNetDef          = "NetworkAttachmentDefinition"
 	kindMultiNetPolicy  = "MultiNetworkPolicy"
@@ -60,21 +66,35 @@ const (
 // does not make the scan incomplete.
 const SkipNotJudged = "not-judged"
 
-// SecondaryNetworkNotes lists what GPW-058 to GPW-061 did not judge and
-// cannot turn into a finding about one object: CNI types that are not modeled,
-// Multus settings that cannot be followed and networks without a namespace.
-// The entries are Partial and the scan is not incomplete for them.
+// SecondaryNetworkNotes lists what GPW-058 to GPW-061 did not judge: CNI types
+// that are not modeled, configurations and annotations that cannot be read,
+// networks that are not in the input or have no namespace, and Multus settings
+// that cannot be followed. The entries are Partial and the scan is not
+// incomplete for them.
 func SecondaryNetworkNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
-	sc := &scope{system: platformSystem(resources, o), platform: o.Platform,
-		tenantPatterns: o.TenantNamespaces, declared: map[string]bool{}}
+	sc := newScope(resources, o)
+	sc.tenantPatterns = o.TenantNamespaces
+	sc.gpuDrivers = o.GPUDrivers
+	sc.declared = map[string]bool{}
 	for _, ns := range o.PlatformNamespaces {
 		sc.declared[ns] = true
 	}
 	ix := sc.secnetIndex(resources)
 
-	// Network notes, only for networks that tenants can use.
+	var (
+		config  = []string{"secnet-cross-namespace", "secnet-shared-segment", "secnet-no-policy"}
+		network = []string{"secnet-shared-segment", "secnet-vf", "secnet-no-policy"}
+	)
+	// Networks, only the ones that tenants can use.
 	byType := map[string]map[string]bool{}
+	byProblem := map[string]map[string]bool{}
 	nameless := map[string]bool{}
+	add := func(m map[string]map[string]bool, key, value string) {
+		if m[key] == nil {
+			m[key] = map[string]bool{}
+		}
+		m[key][value] = true
+	}
 	for key, d := range ix.defs {
 		ns, name, _ := strings.Cut(key, "/")
 		attachers := ix.attachers[key]
@@ -82,15 +102,29 @@ func SecondaryNetworkNotes(rs []Rule, resources []model.Resource, o Options) []S
 			continue
 		}
 		if ns == "" {
-			nameless[name] = true
+			nameless[plain(name)] = true
 		} else if len(attachers) == 0 && !sc.workload(ns) {
 			continue
 		}
+		shown := plain(strings.TrimPrefix(key, "/"))
 		for _, typ := range d.unmodeled {
-			if byType[typ] == nil {
-				byType[typ] = map[string]bool{}
-			}
-			byType[typ][strings.TrimPrefix(key, "/")] = true
+			add(byType, plain(typ), shown)
+		}
+		for _, problem := range d.problems {
+			add(byProblem, problem, shown)
+		}
+	}
+	// What pods ask for.
+	missing := map[string]bool{}
+	for key, namespaces := range ix.missing {
+		if o.Explicit == "" || namespaces[o.Explicit] {
+			missing[plain(key)] = true
+		}
+	}
+	refused := map[string]bool{}
+	for workload, ns := range ix.badAnnotations {
+		if o.Explicit == "" || ns == o.Explicit {
+			refused[plain(workload)] = true
 		}
 	}
 
@@ -109,19 +143,32 @@ func SecondaryNetworkNotes(rs []Rule, resources []model.Resource, o Options) []S
 		for _, typ := range types {
 			parts = append(parts, fmt.Sprintf("%s (%s)", typ, shortList(sortedKeys(byType[typ]))))
 		}
-		gaps = append(gaps, gap{[]string{"secnet-shared-segment", "secnet-vf", "secnet-no-policy"},
-			"tenant isolation is not judged on networks of CNI types GPUWarden does not model: " + strings.Join(parts, ", ")})
+		gaps = append(gaps, gap{network, "tenant isolation is not judged on networks of CNI types GPUWarden does not model: " + strings.Join(parts, ", ")})
+	}
+	problems := make([]string, 0, len(byProblem))
+	for problem := range byProblem {
+		problems = append(problems, problem)
+	}
+	sort.Strings(problems)
+	for _, problem := range problems {
+		gaps = append(gaps, gap{network, fmt.Sprintf("tenant isolation is not judged on %s: %s", shortList(sortedKeys(byProblem[problem])), problem)})
+	}
+	if len(missing) > 0 {
+		gaps = append(gaps, gap{network, "tenant isolation is not judged on networks that pods attach but that are not in the scanned objects: " + shortList(sortedKeys(missing))})
+	}
+	if len(refused) > 0 {
+		gaps = append(gaps, gap{append([]string{"secnet-cross-namespace"}, network...),
+			"networks are not judged where Multus would refuse the network annotation: " + shortList(sortedKeys(refused))})
 	}
 	if len(nameless) > 0 {
 		gaps = append(gaps, gap{[]string{"secnet-shared-segment", "secnet-no-policy"},
 			"networks with no namespace in the file, so tenants are not compared on them: " + shortList(sortedKeys(nameless))})
 	}
-	for _, text := range sortedKeys(ix.unreadableConfig) {
-		gaps = append(gaps, gap{[]string{"secnet-cross-namespace", "secnet-shared-segment", "secnet-no-policy"},
-			text + " cannot be read, so its isolation setting and default networks are not judged"})
+	for _, text := range sortedKeys(ix.configGaps) {
+		gaps = append(gaps, gap{config, text})
 	}
 	for _, text := range sortedKeys(ix.unfollowed) {
-		gaps = append(gaps, gap{[]string{"secnet-shared-segment", "secnet-vf", "secnet-no-policy"}, text})
+		gaps = append(gaps, gap{network, text})
 	}
 
 	var out []Skip
@@ -136,6 +183,17 @@ func SecondaryNetworkNotes(rs []Rule, resources []model.Resource, o Options) []S
 		}
 	}
 	return out
+}
+
+var plainName = regexp.MustCompile(`^[A-Za-z0-9._/-]*( [a-z0-9]+)?$`)
+
+// plain is a name from the input as a note shows it, quoted when it could be
+// read as something else.
+func plain(name string) string {
+	if len(name) <= 120 && plainName.MatchString(name) {
+		return name
+	}
+	return strconv.QuoteToASCII(fmt.Sprintf("%.120s", name))
 }
 
 // secnetChecks are the checks that compare networks and the pods that use
@@ -157,6 +215,15 @@ type netDef struct {
 	segments  []segment
 	vfs       []virtualFunction
 	ip        bool // carries IP traffic that a MultiNetworkPolicy could filter
+	count     int  // definitions of this network in the input
+}
+
+// repeated ends a finding about a network that the input defines more than once.
+func (d *netDef) repeated(key string) string {
+	if d.count < 2 {
+		return ""
+	}
+	return fmt.Sprintf(" (the input holds %d definitions of %s, and what any of them allows is reported)", d.count, key)
 }
 
 func (d *netDef) problem(text string) {
@@ -177,12 +244,14 @@ func (d *netDef) merge(o *netDef) {
 	d.segments = append(d.segments, o.segments...)
 	d.vfs = append(d.vfs, o.vfs...)
 	d.ip = d.ip || o.ip
+	d.count += o.count
 }
 
 // chainPlugins change an interface another plugin made and put no pod on a
-// wire (containernetworking/plugins plugins/meta, openshift/route-override-cni).
+// wire (containernetworking/plugins plugins/meta, openshift/route-override-cni,
+// k8snetworkplumbingwg/rdma-cni).
 var chainPlugins = map[string]bool{"tuning": true, "bandwidth": true, "portmap": true,
-	"firewall": true, "sbr": true, "vrf": true, "route-override": true}
+	"firewall": true, "sbr": true, "vrf": true, "route-override": true, "rdma": true}
 
 // cniKeys are the keys read from the configuration of each modeled type. A
 // plugin ignores the others, whatever they hold.
@@ -309,14 +378,13 @@ func templateAnnotations(res model.Resource) map[string]any {
 	return model.Map(res, "spec", "template", "metadata", "annotations")
 }
 
-// finished reports whether a pod or Job has run to its end. Other workloads
-// have no end, whatever their status says.
-func finished(res model.Resource) bool {
+// ended reports whether a pod or Job has run to its end. Other workloads have
+// no end, and a status in a file ends nothing.
+func (sc *scope) ended(res model.Resource) bool {
 	if res.Kind() == "Pod" {
-		p := model.Str(res, "status", "phase")
-		return p == "Succeeded" || p == "Failed"
+		return sc.finished(res)
 	}
-	if res.Kind() != "Job" {
+	if !sc.fromCluster || res.Kind() != "Job" {
 		return false
 	}
 	for _, c := range model.Slice(res, "status", "conditions") {
@@ -334,7 +402,7 @@ func (sc *scope) networksOf(res model.Resource, ix *secnetIndex) (podNetRefs, bo
 	if !ok || !sc.workload(res.Namespace()) || model.Bool(spec, "hostNetwork") {
 		return out, false
 	}
-	if finished(res) {
+	if sc.ended(res) {
 		return out, false
 	}
 	for _, d := range ix.defaults {
@@ -352,7 +420,7 @@ func (sc *scope) networksOf(res model.Resource, ix *secnetIndex) (podNetRefs, bo
 		// An unqualified default network lives in the Multus namespace.
 		def := res.Namespace()
 		if key == annDefaultNetwork {
-			def = ix.multusNS
+			def = ""
 		}
 		refs, parsed := parseNetworks(text, def)
 		if !isText || !parsed {
@@ -360,7 +428,7 @@ func (sc *scope) networksOf(res model.Resource, ix *secnetIndex) (podNetRefs, bo
 			continue
 		}
 		if key == annDefaultNetwork {
-			out.primary = refs
+			out.primary = ix.inMultusNamespace(refs)
 		} else {
 			out.extra = refs
 		}
@@ -386,7 +454,7 @@ type cniPlugin struct {
 // parseNetDef reads the CNI configuration of a NetworkAttachmentDefinition.
 // macvlan, ipvlan, vlan, sriov, ib-sriov and ipoib are modeled.
 func parseNetDef(res model.Resource) *netDef {
-	d := &netDef{}
+	d := &netDef{count: 1}
 	raw, set := model.Map(res, "spec")["config"]
 	text, isText := raw.(string)
 	switch {
@@ -439,10 +507,10 @@ func parseNetDef(res model.Resource) *netDef {
 		keys, modeled := cniKeys[head.Type]
 		if !modeled {
 			var topology string
-			_ = json.Unmarshal(head.Topology, &topology)
+			noTopology := head.Topology == nil || (json.Unmarshal(head.Topology, &topology) == nil && topology == "")
 			switch {
 			case chainPlugins[head.Type] || head.Type == "loopback":
-			case head.Type == "ovn-k8s-cni-overlay" && head.Topology == nil: // the cluster network
+			case head.Type == "ovn-k8s-cni-overlay" && noTopology: // the cluster network
 			case head.Type == "ovn-k8s-cni-overlay" && topology != "":
 				d.unmodeled = append(d.unmodeled, head.Type+" "+topology)
 			default:
@@ -552,9 +620,10 @@ type secnetIndex struct {
 	defs   map[string]*netDef
 	// defaults are the networks Multus adds to every pod by itself.
 	defaults []defaultNet
-	// unreadableConfig and unfollowed hold what of the Multus ConfigMaps
-	// cannot be judged.
+	// unreadableConfig names the Multus ConfigMaps that cannot be read.
+	// configGaps and unfollowed say what of the ConfigMaps is not judged.
 	unreadableConfig map[string]bool
+	configGaps       map[string]bool
 	unfollowed       map[string]bool
 	// reported keeps two definitions of a network from saying the same twice.
 	reported  map[string]bool
@@ -564,9 +633,17 @@ type secnetIndex struct {
 	// attachedSegments holds, per segment, the tenants that attach it with a
 	// pod or template, not only define a network for it.
 	attachedSegments map[string]map[string]bool
-	multusNS         string
-	policies         map[string][]model.Resource     // "pod namespace|network"
-	uncovered        map[string]map[string]*podCount // network -> pod namespace
+	// multusNS holds every multusNamespace a config names.
+	multusNS []string
+	// claimsOn names a ConfigMap in the files that turns isolation on.
+	claimsOn string
+	// missing holds, per network that is not in the input, the tenant
+	// namespaces attaching it, and badAnnotations the namespace per workload
+	// whose annotation Multus would refuse.
+	missing        map[string]map[string]bool
+	badAnnotations map[string]string
+	policies       map[string][]model.Resource     // "pod namespace|network"
+	uncovered      map[string]map[string]*podCount // network -> pod namespace
 }
 
 // defaultNet is one of the defaultNetworks of a Multus ConfigMap.
@@ -638,6 +715,7 @@ type multusConfig struct {
 	NamespaceIsolation bool     `json:"namespaceIsolation"`
 	GlobalNamespaces   string   `json:"globalNamespaces"`
 	MultusNamespace    string   `json:"multusNamespace"`
+	MultusConfigFile   string   `json:"multusConfigFile"`
 	ClusterNetwork     string   `json:"clusterNetwork"`
 	DefaultNetworks    []string `json:"defaultNetworks"`
 	SystemNamespaces   []string `json:"systemNamespaces"`
@@ -648,74 +726,131 @@ type readConfig struct {
 	from string
 }
 
+// globals are the namespaces whose networks every pod may use under isolation.
+func (c multusConfig) globals() map[string]bool {
+	if c.GlobalNamespaces == "" {
+		return map[string]bool{"default": true}
+	}
+	out := map[string]bool{}
+	for _, ns := range strings.Split(c.GlobalNamespaces, ",") {
+		out[strings.TrimSpace(ns)] = true
+	}
+	return out
+}
+
 // readMultusConfig takes the settings from the thick plugin's ConfigMaps. Only
 // platform namespaces, found or declared, count: a tenant can create a
 // ConfigMap of that name in its own. Isolation that any of them leaves off is
-// off, and one that cannot be read makes it unknown.
+// off, one that cannot be read makes it unknown, and only a cluster can show
+// that it is on.
 func (ix *secnetIndex) readMultusConfig(all []model.Resource, sc *scope) []readConfig {
 	ix.shared = map[string]bool{"default": true}
-	ix.multusNS = "kube-system"
 	var read []readConfig
+	namespaces := map[string]bool{}
 	for _, cm := range sc.ofKind(all, "ConfigMap") {
-		if cm.Name() != multusConfigMapName || !(sc.system(cm.Namespace()) || sc.declared[cm.Namespace()]) {
+		if cm.Name() != multusConfigMapName {
 			continue
 		}
-		c := readConfig{from: "ConfigMap " + cm.Namespace() + "/" + cm.Name()}
+		c := readConfig{from: "ConfigMap " + plain(cm.Namespace()) + "/" + cm.Name()}
+		if !sc.system(cm.Namespace()) && !sc.declared[cm.Namespace()] {
+			if cm.Namespace() == "openshift-multus" {
+				ix.configGaps[c.from+" is not read without --platform openshift, so its isolation setting and default networks are not judged"] = true
+			}
+			continue
+		}
 		text, _ := model.Map(cm, "data")["daemon-config.json"].(string)
 		if json.Unmarshal([]byte(text), &c.multusConfig) != nil {
 			ix.unreadableConfig[c.from] = true
+			ix.configGaps[c.from+" cannot be read, so its isolation setting and default networks are not judged"] = true
 			continue
 		}
 		read = append(read, c)
-		if c.MultusNamespace != "" {
-			ix.multusNS = c.MultusNamespace
+		if c.MultusNamespace == "" {
+			namespaces["kube-system"] = true
+		} else {
+			namespaces[c.MultusNamespace] = true
 		}
 	}
+	// A file may name another namespace than the cluster uses.
+	if len(namespaces) == 0 || !sc.fromCluster {
+		namespaces["kube-system"] = true
+	}
+	ix.multusNS = sortedKeys(namespaces)
+
 	off := slices.IndexFunc(read, func(c readConfig) bool { return !c.NamespaceIsolation })
 	switch {
 	case len(ix.unreadableConfig) > 0 || len(read) == 0:
 	case off >= 0:
 		ix.isolation, ix.configFrom = isolationOff, read[off].from
+	case !sc.fromCluster:
+		ix.claimsOn = read[0].from
 	default:
-		last := read[len(read)-1]
-		ix.isolation, ix.configFrom = isolationOn, last.from
-		if last.GlobalNamespaces != "" {
-			ix.shared = map[string]bool{}
-			for _, ns := range strings.Split(last.GlobalNamespaces, ",") {
-				ix.shared[strings.TrimSpace(ns)] = true
+		ix.isolation, ix.configFrom = isolationOn, read[0].from
+		ix.shared = read[0].globals()
+		for _, c := range read[1:] {
+			other := c.globals()
+			for ns := range ix.shared {
+				if !other[ns] {
+					delete(ix.shared, ns)
+				}
 			}
 		}
 	}
 	return read
 }
 
+// inMultusNamespace looks the references without a namespace up in every
+// multusNamespace. One that is in none is kept once, to be reported as missing.
+func (ix *secnetIndex) inMultusNamespace(refs []netRef) []netRef {
+	var out []netRef
+	for _, r := range refs {
+		if r.ns != "" {
+			out = append(out, r)
+			continue
+		}
+		found := ix.find(r.name)
+		if len(found) == 0 {
+			found = []netRef{{ix.multusNS[0], r.name}}
+		}
+		out = append(out, found...)
+	}
+	return out
+}
+
+func (ix *secnetIndex) find(name string) []netRef {
+	var out []netRef
+	for _, ns := range ix.multusNS {
+		if ref := (netRef{ns, name}); ix.defs[ref.key()] != nil {
+			out = append(out, ref)
+		}
+	}
+	return out
+}
+
 // followDefaultNetworks finds the definitions behind defaultNetworks and notes
 // the ones it cannot follow.
-func (ix *secnetIndex) followDefaultNetworks(configs []readConfig) {
+func (ix *secnetIndex) followDefaultNetworks(configs []readConfig, sc *scope) {
 	for _, c := range configs {
 		if len(c.DefaultNetworks) == 0 {
 			continue
 		}
-		if c.ClusterNetwork == "" {
+		if c.ClusterNetwork == "" && c.MultusConfigFile != "auto" {
 			ix.unfollowed[c.from+" sets defaultNetworks without a clusterNetwork, so whether Multus attaches them is not judged"] = true
 			continue
 		}
-		exempt := c.SystemNamespaces
-		if exempt == nil {
-			exempt = []string{"kube-system"}
-		}
-		ns := c.MultusNamespace
-		if ns == "" {
-			ns = "kube-system"
+		exempt := []string{"kube-system"}
+		if sc.fromCluster && c.SystemNamespaces != nil {
+			exempt = c.SystemNamespaces
 		}
 		var missing []string
 		for _, name := range c.DefaultNetworks {
-			ref := netRef{ns, name}
-			if ix.defs[ref.key()] == nil {
+			found := ix.find(name)
+			if len(found) == 0 {
 				missing = append(missing, fmt.Sprintf("%.80q", name))
-				continue
 			}
-			ix.defaults = append(ix.defaults, defaultNet{ref, exempt})
+			for _, ref := range found {
+				ix.defaults = append(ix.defaults, defaultNet{ref, exempt})
+			}
 		}
 		if len(missing) > 0 {
 			ix.unfollowed[fmt.Sprintf("%s attaches default networks that are not in the scanned objects (a file on the node, or not read), so they are not judged: %s",
@@ -731,7 +866,8 @@ func (sc *scope) secnetIndex(all []model.Resource) *secnetIndex {
 	ix := &secnetIndex{defs: map[string]*netDef{}, attachers: map[string]map[string]bool{},
 		members: map[string]map[string]bool{}, attachedSegments: map[string]map[string]bool{}, summary: map[string]string{},
 		policies: map[string][]model.Resource{}, uncovered: map[string]map[string]*podCount{},
-		unreadableConfig: map[string]bool{}, unfollowed: map[string]bool{}, reported: map[string]bool{}}
+		unreadableConfig: map[string]bool{}, configGaps: map[string]bool{},
+		missing: map[string]map[string]bool{}, badAnnotations: map[string]string{}, unfollowed: map[string]bool{}, reported: map[string]bool{}}
 	sc.secnet = ix
 	configs := ix.readMultusConfig(all, sc)
 	add := func(m map[string]map[string]bool, key, ns string) {
@@ -750,7 +886,7 @@ func (sc *scope) secnetIndex(all []model.Resource) *secnetIndex {
 			}
 		}
 	}
-	ix.followDefaultNetworks(configs)
+	ix.followDefaultNetworks(configs, sc)
 	for _, p := range sc.ofKind(all, kindMultiNetPolicy) {
 		if !strings.HasPrefix(p.APIVersion(), cniAPIGroup) {
 			continue
@@ -770,11 +906,17 @@ func (sc *scope) secnetIndex(all []model.Resource) *secnetIndex {
 			continue
 		}
 		ns := r.Namespace()
+		for _, annotation := range refs.unreadable {
+			ix.badAnnotations[ns+"/"+r.Name()+" "+annotation] = ns
+		}
 		var labels map[string]string
 		for _, ref := range refs.attached(ix, ns) {
 			key := ref.key()
 			add(ix.attachers, key, ns)
 			d := ix.defs[key]
+			if d == nil {
+				add(ix.missing, key, ns)
+			}
 			if d == nil || !d.ip {
 				continue
 			}
@@ -882,8 +1024,11 @@ func checkCrossNamespaceNetwork(res model.Resource, all []model.Resource, sc *sc
 			out = append(out, fmt.Sprintf("%s; %s leaves namespaceIsolation off, so Multus allows it", msg, ix.configFrom))
 		default:
 			why := ""
-			if len(ix.unreadableConfig) > 0 {
+			switch {
+			case len(ix.unreadableConfig) > 0:
 				why = " (" + shortList(sortedKeys(ix.unreadableConfig)) + " cannot be read)"
+			case ix.claimsOn != "":
+				why = " (" + ix.claimsOn + " in the files turns it on, which a scan of files does not take as proof)"
 			}
 			out = append(out, msg+"; the scan cannot see the Multus namespaceIsolation setting"+why+", which is off by default. If it is on, Multus refuses this pod")
 		}
@@ -898,11 +1043,9 @@ func checkCrossNamespaceNetwork(res model.Resource, all []model.Resource, sc *sc
 }
 
 // checkSharedSegment (GPW-059) flags networks that, going by the Kubernetes
-// objects, put several tenants on one segment, and says what it cannot judge.
+// objects, put several tenants on one segment. What it cannot judge is in
+// SecondaryNetworkNotes.
 func checkSharedSegment(res model.Resource, all []model.Resource, sc *scope) []string {
-	if res.Kind() != kindNetDef {
-		return sc.unjudgedAttachments(res, all)
-	}
 	d, affected := sc.tenantNetDef(res, all)
 	if d == nil {
 		return nil
@@ -912,9 +1055,6 @@ func checkSharedSegment(res model.Resource, all []model.Resource, sc *scope) []s
 		return nil
 	}
 	var out []string
-	for _, p := range d.problems {
-		out = append(out, sc.affects(sc.severity("tenant isolation on this network is not judged: "+p, "low"), affected...))
-	}
 	// A network in a shared namespace that no tenant attaches adds nobody to
 	// a segment.
 	if ix.shared[res.Namespace()] && len(ix.attachers[res.Namespace()+"/"+res.Name()]) == 0 {
@@ -928,31 +1068,11 @@ func checkSharedSegment(res model.Resource, all []model.Resource, sc *scope) []s
 		}
 		seen[s.key] = true
 		msg := fmt.Sprintf("%s: the Kubernetes objects %s on this segment. They do not show switch port VLANs, an overlay on a DPU or subnet manager partitions, so confirm on the fabric whether these tenants can reach each other",
-			s.label, who)
+			s.label, who) + d.repeated(res.Namespace()+"/"+res.Name())
 		if s.tagged {
 			msg = sc.severity(msg, "high")
 		}
 		out = append(out, sc.affects(msg, affected...))
-	}
-	return out
-}
-
-// unjudgedAttachments reports the attachments of a tenant pod that no rule
-// can look into, so they do not pass for clean.
-func (sc *scope) unjudgedAttachments(res model.Resource, all []model.Resource) []string {
-	ix := sc.secnetIndex(all)
-	refs, ok := sc.networksOf(res, ix)
-	if !ok {
-		return nil
-	}
-	var out []string
-	for _, key := range refs.unreadable {
-		out = append(out, sc.severity(fmt.Sprintf("annotation %s cannot be read, so the networks it names are not judged", key), "low"))
-	}
-	for _, r := range refs.attached(ix, res.Namespace()) {
-		if ix.defs[r.key()] == nil {
-			out = append(out, sc.severity(fmt.Sprintf("network %s is not in the scanned objects, so tenant isolation on it is not judged", r.key()), "low"))
-		}
 	}
 	return out
 }
@@ -965,6 +1085,7 @@ func checkVirtualFunction(res model.Resource, all []model.Resource, sc *scope) [
 		return nil
 	}
 	var out []string
+	more := d.repeated(res.Namespace() + "/" + res.Name())
 	seen := map[virtualFunction]bool{}
 	trusted := false
 	for _, vf := range d.vfs {
@@ -974,10 +1095,10 @@ func checkVirtualFunction(res model.Resource, all []model.Resource, sc *scope) [
 		seen[vf] = true
 		if vf.trust == "on" && !trusted {
 			trusted = true
-			out = append(out, sc.affects("SR-IOV network sets trust on: a tenant's virtual function may enter promiscuous mode and change its MAC address", affected...))
+			out = append(out, sc.affects("SR-IOV network sets trust on: a tenant's virtual function may enter promiscuous mode and change its MAC address"+more, affected...))
 		}
 		if vf.spoofChk != "" && vf.spoofChk != "on" {
-			msg := fmt.Sprintf("SR-IOV network sets spoofchk to %.20q, which sriov-cni treats as off: a tenant can send frames with any source MAC address", vf.spoofChk)
+			msg := fmt.Sprintf("SR-IOV network sets spoofchk to %.20q, which sriov-cni treats as off: a tenant can send frames with any source MAC address", vf.spoofChk) + more
 			out = append(out, sc.affects(sc.severity(msg, "medium"), affected...))
 		}
 	}
@@ -1005,7 +1126,7 @@ func checkNoMultiNetworkPolicy(res model.Resource, all []model.Resource, sc *sco
 	var out []string
 	for _, ns := range namespaces {
 		msg := fmt.Sprintf("network %s has no MultiNetworkPolicy that limits ingress for %s attaching it in namespace %s; NetworkPolicy does not filter secondary interfaces",
-			key, *byNS[ns], ns)
+			key, *byNS[ns], ns) + ix.defs[key].repeated(key)
 		out = append(out, sc.affects(msg, ns))
 	}
 	return out

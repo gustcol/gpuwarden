@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 57,
+    "ruleCount": 61,
     "bySeverity": {
       "critical": 9,
-      "high": 30,
+      "high": 32,
       "low": 3,
-      "medium": 15
+      "medium": 17
     },
     "rules": [
       {
@@ -94,7 +94,7 @@
       },
       {
         "id": "GPW-008",
-        "title": "GPU device or driver path mounted directly",
+        "title": "GPU, InfiniBand or IPMI device path mounted directly",
         "severity": "critical",
         "platforms": [
           "kubernetes",
@@ -580,6 +580,46 @@
         "id": "GPW-057",
         "title": "Tenant pod can reach MIG capabilities",
         "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-058",
+        "title": "Tenant pod attaches a network from another tenant's namespace",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-059",
+        "title": "Tenants share a secondary network segment",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-060",
+        "title": "SR-IOV virtual function for tenants is trusted or not spoof checked",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-061",
+        "title": "Tenant secondary network without a MultiNetworkPolicy",
+        "severity": "medium",
         "platforms": [
           "kubernetes",
           "openshift"

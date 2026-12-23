@@ -88,9 +88,9 @@ func TestCrossNamespaceNetworkForms(t *testing.T) {
 		{"cronjob template", "apiVersion: batch/v1\nkind: CronJob\nmetadata: {name: j, namespace: team-a}\nspec: {jobTemplate: {spec: {template: {metadata: {annotations: {k8s.v1.cni.cncf.io/networks: team-b/net}}, spec: {containers: [{name: c}]}}}}}\n", rules.Options{}, 1, "high", "team-b/net"},
 		{"setting not visible is said", netPod("team-a", "p", "team-b/net"), rules.Options{}, 1, "high", "cannot see"},
 		{"isolation off is said", netPod("team-a", "p", "team-b/net") + multusConfig("kube-system", `{"namespaceIsolation":false}`), rules.Options{}, 1, "high", "namespaceIsolation off"},
-		{"isolation on lowers it", netPod("team-a", "p", "team-b/net") + multusConfig("kube-system", `{"namespaceIsolation":true}`), rules.Options{}, 1, "low", "should refuse"},
-		{"isolation on openshift", netPod("team-a", "p", "team-b/net") + multusConfig("openshift-multus", `{"namespaceIsolation":true,"globalNamespaces":"default,openshift-multus"}`), rules.Options{Platform: "openshift"}, 1, "low", "should refuse"},
-		{"global namespace is shared", netPod("team-a", "p", "shared/net") + multusConfig("kube-system", `{"namespaceIsolation":true,"globalNamespaces":"default, shared"}`), rules.Options{}, 0, "", ""},
+		{"isolation on lowers it", netPod("team-a", "p", "team-b/net") + multusConfig("kube-system", `{"namespaceIsolation":true}`), rules.Options{FromCluster: true}, 1, "low", "should refuse"},
+		{"isolation on openshift", netPod("team-a", "p", "team-b/net") + multusConfig("openshift-multus", `{"namespaceIsolation":true,"globalNamespaces":"default,openshift-multus"}`), rules.Options{Platform: "openshift", FromCluster: true}, 1, "low", "should refuse"},
+		{"global namespace is shared", netPod("team-a", "p", "shared/net") + multusConfig("kube-system", `{"namespaceIsolation":true,"globalNamespaces":"default, shared"}`), rules.Options{FromCluster: true}, 0, "", ""},
 		{"tenant configmap is not trusted", netPod("team-a", "p", "team-b/net") + multusConfig("team-a", `{"namespaceIsolation":true}`), rules.Options{}, 1, "high", "cannot see"},
 		{"unreadable multus config", netPod("team-a", "p", "team-b/net") + multusConfig("kube-system", `{`), rules.Options{}, 1, "high", "cannot see"},
 		{"default network annotation skips isolation", annotatedPod("team-a", "p", "v1.multus-cni.io/default-network", "team-b/net") + multusConfig("kube-system", `{"namespaceIsolation":true}`), rules.Options{}, 1, "high", "default-network"},
@@ -181,9 +181,15 @@ func TestSharedSegmentNotJudged(t *testing.T) {
 		"invalid short form":         {netPod("team-a", "a", "a/b/c"), "annotation"},
 	}
 	for name, c := range cases {
-		got := run(t, ruleSegment, c.manifest, rules.Options{})
-		if len(got) != 1 || got[0].Severity != "low" || !strings.Contains(got[0].Message, c.contains) || !strings.Contains(got[0].Message, "not judged") {
-			t.Errorf("%s: want one low finding containing %q%s", name, c.contains, describe(got))
+		if got := run(t, ruleSegment, c.manifest, rules.Options{}); len(got) != 0 {
+			t.Errorf("%s: must not be a finding%s", name, describe(got))
+		}
+		notes := secnetNotes(t, c.manifest, rules.Options{})
+		if got := noteOf(notes, ruleSegment); !strings.Contains(got, c.contains) || !strings.Contains(got, "not judged") {
+			t.Errorf("%s: want a note containing %q, got %q", name, c.contains, got)
+		}
+		if rules.Incomplete(notes) {
+			t.Errorf("%s: must not make the scan incomplete", name)
 		}
 	}
 }
@@ -202,9 +208,9 @@ func TestSharedSegmentFalseAlarms(t *testing.T) {
 		"declared platform namespace": {pair("", macvlan("ens1f0"), "", macvlan("ens1f0")), rules.Options{PlatformNamespaces: []string{"team-b"}}},
 		"outside the tenant patterns": {pair("", macvlan("ens1f0"), "", macvlan("ens1f0")), rules.Options{TenantNamespaces: []string{"team-a"}}},
 		"finished pod": {nad("default", "net", "", macvlan("ens1f0")) + netPod("team-a", "a", "default/net") +
-			"apiVersion: v1\nkind: Pod\nmetadata: {name: b, namespace: team-b, annotations: {k8s.v1.cni.cncf.io/networks: default/net}}\nspec: {containers: [{name: c}]}\nstatus: {phase: Succeeded}\n", rules.Options{}},
+			"apiVersion: v1\nkind: Pod\nmetadata: {name: b, namespace: team-b, annotations: {k8s.v1.cni.cncf.io/networks: default/net}}\nspec: {containers: [{name: c}]}\nstatus: {phase: Succeeded}\n", rules.Options{FromCluster: true}},
 		"attachment that multus refuses": {nad("team-a", "net", "", macvlan("ens1f0")) + netPod("team-b", "b", "team-a/net") +
-			multusConfig("kube-system", `{"namespaceIsolation":true}`), rules.Options{}},
+			multusConfig("kube-system", `{"namespaceIsolation":true}`), rules.Options{FromCluster: true}},
 		"pod without annotation": {"apiVersion: v1\nkind: Pod\nmetadata: {name: p, namespace: team-a}\nspec: {containers: [{name: c}]}\n", rules.Options{}},
 	}
 	for name, c := range cases {
@@ -340,7 +346,7 @@ func TestFabricDevicePaths(t *testing.T) {
 func TestRDMADevicePluginIsNotFlagged(t *testing.T) {
 	consumer := "apiVersion: v1\nkind: Pod\nmetadata: {name: train, namespace: team-a}\nspec:\n  containers:\n    - name: c\n      resources: {limits: {rdma/rdma_shared_device_a: 1}}\n"
 	plugin := "apiVersion: apps/v1\nkind: DaemonSet\nmetadata: {name: rdma-shared-dp-ds, namespace: kube-system}\nspec: {template: {spec: {containers: [{name: c, securityContext: {privileged: true}}], volumes: [{name: devs, hostPath: {path: /dev/}}, {name: dp, hostPath: {path: /var/lib/kubelet/device-plugins}}]}}}\n"
-	if got := run(t, "GPW-008", consumer+"---\n"+plugin, rules.Options{}); len(got) != 0 {
+	if got := run(t, "GPW-008", consumer+"---\n"+plugin, rules.Options{FromCluster: true}); len(got) != 0 {
 		t.Errorf("unexpected%s", describe(got))
 	}
 }

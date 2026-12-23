@@ -242,6 +242,9 @@ func EvaluateWith(rs []Rule, resources []model.Resource, opts Options) []Finding
 		if secnetChecks[rule.Check] && !opts.IncludeSystem {
 			ts = append(append([]model.Resource(nil), targets...), secnetAnchors(resources, opts, sc)...)
 		}
+		if sc.secnet != nil {
+			clear(sc.secnet.reported) // one finding per network and rule
+		}
 		if rule.Check == "gpu-vulnerable-version" {
 			// Reads platform namespaces and reports once for the cluster.
 			sc.versions = buildVersionReport(resources, sc.looksPlatform, sc.declared)

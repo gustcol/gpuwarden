@@ -402,7 +402,7 @@ to the pod network. NetworkPolicy does not reach them.
 | Rule | Severity | What it reports |
 | --- | --- | --- |
 | GPW-058 | high, low when the Multus ConfigMap turns `namespaceIsolation` on | tenant pod or workload template that names a NetworkAttachmentDefinition of another tenant namespace, in `k8s.v1.cni.cncf.io/networks` (both forms) or `v1.multus-cni.io/default-network` |
-| GPW-059 | medium, high when the same VLAN or partition key is declared, low when not judged | networks that put two or more tenant namespaces on one segment: macvlan or ipvlan on the same master, vlan with the same master and VLAN id, the same SR-IOV resource and VLAN (or no VLAN), the same InfiniBand P_Key (or none, or 0x7fff), IPoIB on the same interface. Also what cannot be judged |
+| GPW-059 | medium, high when the same VLAN or partition key is declared | networks that put two or more tenant namespaces on one segment: macvlan or ipvlan on the same master, vlan with the same master and VLAN id, the same SR-IOV resource and VLAN (or no VLAN), the same InfiniBand P_Key (or none, or 0x7fff), IPoIB on the same interface |
 | GPW-060 | high for `trust: on`, medium for spoof checking off (any set value but `on`) | SR-IOV network that tenants can use |
 | GPW-061 | medium | macvlan, ipvlan or SR-IOV network (SR-IOV only with IPAM) that pods of a tenant namespace attach with no MultiNetworkPolicy limiting their ingress. Once per network and namespace, with the number of pods |
 
@@ -423,34 +423,43 @@ Notes on these four:
   install configured by flags or by a file on the node cannot be seen, and
   GPW-058 says so. It also says the setting is unknown when one of the
   ConfigMaps cannot be read.
+- In a scan of files nothing in a file lowers or removes a finding. A pod or
+  Job status ends nothing. A Multus ConfigMap that turns `namespaceIsolation`
+  on does not lower GPW-058, its `globalNamespaces` publish nothing, its
+  `systemNamespaces` exempt no pod from default networks, and an unqualified
+  network is looked up in `kube-system` and in every `multusNamespace` named.
+  A live scan takes the ConfigMaps at their word: isolation is on when all of
+  them turn it on, and only the `globalNamespaces` they all share are
+  published.
+- `openshift-multus` is a platform namespace only on OpenShift. Without
+  `--platform openshift`, a scan of files says it did not read its ConfigMap.
 - GPW-059 reports what the Kubernetes objects say. Switch port VLANs, VXLAN on
   a DPU and P_Keys that the subnet manager assigns by GUID can separate tenants
   and are not visible. A declared P_Key is applied by ib-kubernetes, not by the
   CNI, and is not verified here. With `ibKubernetesEnabled`, the key is
   read from the `mellanox.infiniband.pkey` annotation. The same master name on two nodes is assumed
   to be the same network.
-- "Not judged" findings (low) cover: `spec.config` that is missing (the file
-  is on the node) or cannot be read, an SR-IOV network without the
-  `resourceName` annotation, an annotation Multus would refuse, and a
-  referenced network that is not in the scanned objects. Low findings do not
-  change the exit code by default.
+- What cannot be judged is not a finding. It is listed as `not-judged` in the
+  report and leaves the exit code alone: `spec.config` that is missing (the
+  file is on the node) or cannot be read, an SR-IOV network without the
+  `resourceName` annotation, an annotation Multus would refuse, a referenced
+  network that is not in the scanned objects, and the cases below.
 - The CNI types macvlan, ipvlan, vlan, sriov, ib-sriov and ipoib are judged.
-  tuning, bandwidth, portmap, firewall, sbr, vrf, route-override and loopback
+  tuning, bandwidth, portmap, firewall, sbr, vrf, route-override, rdma and loopback
   put no pod on a wire and are ignored, as is `ovn-k8s-cni-overlay` without a
   `topology`, which is the cluster network. Every other type that tenants can
   use (ovs, cnv-bridge, bridge, host-device, bond, OVN-Kubernetes localnet and
-  layer2, and so on) is listed as `not-judged` in the report. That is not a
-  finding and does not change the exit code.
+  layer2, and so on) is listed as `not-judged`.
 - Operator objects (SriovNetwork, SriovIBNetwork, MacvlanNetwork,
   IPoIBNetwork) are not read: the scan reads the NetworkAttachmentDefinition
   they create, so a directory that holds only the operator objects shows
   nothing for them.
-- `defaultNetworks` in the Multus ConfigMap, together with `clusterNetwork`,
-  attaches networks to every pod outside `systemNamespaces`. Those with a
+- `defaultNetworks` in the Multus ConfigMap, together with `clusterNetwork`
+  or `multusConfigFile: "auto"`, attaches networks to every pod outside `systemNamespaces`. Those with a
   NetworkAttachmentDefinition in `multusNamespace` are judged like any other
   attachment, and the rest are listed as `not-judged`.
 - Two definitions of one network in the files are combined, so what either of
-  them allows counts. A network without a namespace is judged for its own
+  them allows counts, and the finding says so. A network without a namespace is judged for its own
   settings, and tenants are not compared on it.
 - Segments are matched by name only. Overlapping IPAM ranges are not matched,
   and neither is the same wire under different names, such as the interface

@@ -66,11 +66,11 @@ func TestMultiNetworkPolicyMustCoverThePod(t *testing.T) {
 
 func TestMultusConfigInDeclaredNamespace(t *testing.T) {
 	cfg := netPod("team-a", "p", "team-b/net") + multusConfig("netops", `{"namespaceIsolation":true}`)
-	got := run(t, ruleCrossNet, cfg, rules.Options{PlatformNamespaces: []string{"netops"}})
+	got := run(t, ruleCrossNet, cfg, rules.Options{FromCluster: true, PlatformNamespaces: []string{"netops"}})
 	if len(got) != 1 || got[0].Severity != "low" {
 		t.Errorf("declared:%s", describe(got))
 	}
-	if got := run(t, ruleCrossNet, cfg, rules.Options{}); len(got) != 1 || got[0].Severity != "high" {
+	if got := run(t, ruleCrossNet, cfg, rules.Options{FromCluster: true}); len(got) != 1 || got[0].Severity != "high" {
 		t.Errorf("not declared is a tenant:%s", describe(got))
 	}
 }
@@ -82,14 +82,14 @@ func TestUnqualifiedDefaultNetwork(t *testing.T) {
 		"kube-system": "",
 		"netops":      multusConfig("kube-system", `{"multusNamespace":"netops","namespaceIsolation":true}`),
 	} {
-		got := run(t, ruleSegment, nad(ns, "fast", "", macvlan("ens1f0"))+pods+config, rules.Options{PlatformNamespaces: []string{"netops"}})
+		got := run(t, ruleSegment, nad(ns, "fast", "", macvlan("ens1f0"))+pods+config, rules.Options{FromCluster: true, PlatformNamespaces: []string{"netops"}})
 		if len(got) != 2 || got[0].Namespace != ns || got[0].Severity != "medium" {
 			t.Errorf("%s:%s", ns, describe(got))
 		}
 	}
-	got := run(t, ruleSegment, annotatedPod("team-a", "a", ann, "fast"), rules.Options{})
-	if len(got) != 1 || !strings.Contains(got[0].Message, "kube-system/fast") || !strings.Contains(got[0].Message, "not judged") {
-		t.Errorf("missing:%s", describe(got))
+	note := noteOf(secnetNotes(t, annotatedPod("team-a", "a", ann, "fast"), rules.Options{FromCluster: true}), ruleSegment)
+	if !strings.Contains(note, "kube-system/fast") || !strings.Contains(note, "not judged") {
+		t.Errorf("missing: %q", note)
 	}
 }
 
@@ -120,11 +120,11 @@ func TestFinishedJobIsNotAttached(t *testing.T) {
 			"status: {conditions: [{type: " + condition + ", status: 'True'}]}\n"
 	}
 	for _, c := range []string{"Complete", "Failed"} {
-		if got := run(t, ruleSegment, job(c), rules.Options{}); len(got) != 0 {
+		if got := run(t, ruleSegment, job(c), rules.Options{FromCluster: true}); len(got) != 0 {
 			t.Errorf("%s:%s", c, describe(got))
 		}
 	}
-	if got := run(t, ruleSegment, job("Suspended"), rules.Options{}); len(got) != 2 {
+	if got := run(t, ruleSegment, job("Suspended"), rules.Options{FromCluster: true}); len(got) != 2 {
 		t.Errorf("unfinished:%s", describe(got))
 	}
 }
@@ -163,12 +163,12 @@ func TestChainedMacvlanUsesDefaultRoute(t *testing.T) {
 }
 
 func TestSegmentWordingSaysWhoAttaches(t *testing.T) {
-	defs := nad("team-a", "n", "", macvlan("ens1f0")) + nad("team-b", "n", "", macvlan("ens1f0"))
+	defs := nad("team-a", "net1", "", macvlan("ens1f0")) + nad("team-b", "net1", "", macvlan("ens1f0"))
 	got := run(t, ruleSegment, defs, rules.Options{})
 	if len(got) != 2 || !strings.Contains(got[0].Message, "define networks for 2 tenant namespaces") {
 		t.Errorf("unattached:%s", describe(got))
 	}
-	got = run(t, ruleSegment, defs+netPod("team-a", "a", "n")+netPod("team-b", "b", "n"), rules.Options{})
+	got = run(t, ruleSegment, defs+netPod("team-a", "a", "net1")+netPod("team-b", "b", "net1"), rules.Options{})
 	if len(got) != 2 || !strings.Contains(got[0].Message, "put 2 tenant namespaces") {
 		t.Errorf("attached:%s", describe(got))
 	}

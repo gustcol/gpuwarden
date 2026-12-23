@@ -107,7 +107,7 @@ func TestMultusDefaultNetworks(t *testing.T) {
 	}
 	// Pods in systemNamespaces and host network pods get none of them.
 	listed := multusConfig("kube-system", `{"clusterNetwork":"ovn","defaultNetworks":["fast"],"systemNamespaces":["team-a","team-b"]}`)
-	if got := run(t, ruleNoMNP, listed+fast+plainPod("team-a", "a")+plainPod("team-b", "b"), rules.Options{}); len(got) != 0 {
+	if got := run(t, ruleNoMNP, listed+fast+plainPod("team-a", "a")+plainPod("team-b", "b"), rules.Options{FromCluster: true}); len(got) != 0 {
 		t.Errorf("systemNamespaces:%s", describe(got))
 	}
 	host := "apiVersion: v1\nkind: Pod\nmetadata: {name: h, namespace: team-a}\nspec: {hostNetwork: true, containers: [{name: c}]}\n"
@@ -152,7 +152,7 @@ func TestOneUnreadableMultusConfigIsUnknown(t *testing.T) {
 func TestPhaseCountsOnPodsOnly(t *testing.T) {
 	m := nad("team-b", "net", "", macvlan("ens1f0")) +
 		"apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: d, namespace: team-a}\nspec: {template: {metadata: {annotations: {k8s.v1.cni.cncf.io/networks: team-b/net}}, spec: {containers: [{name: c}]}}}\nstatus: {phase: Succeeded}\n"
-	if got := run(t, ruleCrossNet, m, rules.Options{}); len(got) != 1 {
+	if got := run(t, ruleCrossNet, m, rules.Options{FromCluster: true}); len(got) != 1 {
 		t.Errorf("deployment:%s", describe(got))
 	}
 }
@@ -203,7 +203,7 @@ func TestUnmodeledCNITypesAreNotJudged(t *testing.T) {
 }
 
 func TestNetworkWithoutNamespaceInAFile(t *testing.T) {
-	m := "apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata: {name: n, annotations: {k8s.v1.cni.cncf.io/resourceName: r}}\nspec: {config: '{\"type\":\"sriov\",\"vlan\":5,\"trust\":\"on\"}'}\n"
+	m := "apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata: {name: net1, annotations: {k8s.v1.cni.cncf.io/resourceName: r}}\nspec: {config: '{\"type\":\"sriov\",\"vlan\":5,\"trust\":\"on\"}'}\n"
 	if got := run(t, ruleVF, m, rules.Options{}); len(got) != 1 {
 		t.Errorf("trust:%s", describe(got))
 	}

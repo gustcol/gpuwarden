@@ -416,11 +416,11 @@ rules:
     remediation: Define the network in the pod's own namespace, or publish one meant for everyone in a namespace listed in globalNamespaces. Turn namespaceIsolation on in the Multus configuration so Multus refuses cross namespace references, and do not rely on it for the v1.multus-cni.io/default-network annotation.
 
   - id: GPW-059
-    title: Tenants share a secondary network segment, or a tenant network cannot be judged
+    title: Tenants share a secondary network segment
     severity: medium
     check: secnet-shared-segment
     controls: ["tenant-isolation/network"]
-    remediation: Give each tenant its own VLAN (or a VLAN sub-interface as macvlan or ipvlan master) or InfiniBand partition key, and check that the switches and the subnet manager enforce it. If the fabric already separates the tenants by port or GUID, confirm that and treat the finding as accepted. For a network that is not judged, put a readable CNI configuration in spec.config.
+    remediation: Give each tenant its own VLAN (or a VLAN sub-interface as macvlan or ipvlan master) or InfiniBand partition key, and check that the switches and the subnet manager enforce it. If the fabric already separates the tenants by port or GUID, confirm that and treat the finding as accepted.
 
   - id: GPW-060
     title: SR-IOV virtual function for tenants is trusted or not spoof checked
