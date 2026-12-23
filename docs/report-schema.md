@@ -53,7 +53,7 @@ use the schema in this repository, or open the objects in your copy.
 | `startedAt`, `finishedAt` | string | RFC 3339, UTC |
 | `catalogue` | object | `ruleCount`, `bySeverity`, and `rules`: id, severity, platforms and `applied` for each rule |
 | `summary` | object | `resources` in scope (see below), `findings` count, `bySeverity` (all four keys always present) |
-| `scope` | object | What the operator told the scanner. Left out when nothing was declared (no namespaces, config, profile, `--fail-on`, or live cluster). All fields are optional: `platformNamespaces` (sorted namespaces declared to be platform components, from `--platform-namespaces`, `--config` or `--profile`; not tenants for GPW-034 to GPW-039, still scanned otherwise), `systemNamespaces` (names and globs from `--system-namespaces`, not tenants and not scanned), `tenantNamespaces` (when set, only these names or globs are tenants), `gpuDrivers`, `confidentialNamespaces`, `confidentialHandlers`, `ordinaryHandlers`, `failOn` (effective threshold, recorded only when `--fail-on` or the config file set it, not for the default), `profile`, and `cluster` with `server` (API server URL) and `context` for a live scan. The effective values are recorded after the config file, profile and flags are combined. The kubeconfig path is not recorded |
+| `scope` | object | What the operator told the scanner. Left out when nothing was declared (no namespaces, config, profile, `--fail-on`, or live cluster). All fields are optional: `platformNamespaces` (sorted namespaces declared to be platform components, from `--platform-namespaces`, `--config` or `--profile`; still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066), `systemNamespaces` (names and globs from `--system-namespaces`, not tenants and not scanned), `tenantNamespaces` (when set, only these names or globs are tenants), `gpuDrivers`, `confidentialNamespaces`, `confidentialHandlers`, `ordinaryHandlers`, `failOn` (effective threshold, recorded only when `--fail-on` or the config file set it, not for the default), `profile`, and `cluster` with `server` (API server URL) and `context` for a live scan. The effective values are recorded after the config file, profile and flags are combined. The kubeconfig path is not recorded |
 | `findings` | array | Always an array, `[]` when clean |
 | `cluster` | object | Optional, see below |
 | `inventory` | object | Optional, see below |
@@ -130,6 +130,15 @@ finding in every scan, see
 before the field was added don't have it. `unconfirmed` is only there, and true,
 when the finding says that something is missing and it may be in input that was
 not read.
+
+`differingPods` is only there when pods were merged into the finding although
+they differ from the template in scheduling, resources or an annotation that no
+rule or runtime is known to read, or hold a token volume that could not be
+checked because the ServiceAccount was not read: `count`, and `pods`, at most five,
+each with its `name`, the `fields` that differ (paths, never values, at most
+eight) and `omitted`, the number of fields left out. See
+[the guide](GUIDE.md) for what may differ. It is not part of the message or the
+fingerprint.
 
 Findings of GPW-300 to GPW-309, GPW-320 to GPW-323 and GPW-130 also have `evidence`: `configured` for a setting somebody wrote, `node-reported` for something a component on the node wrote. Neither is attestation, and the message ends with the same words.
 

@@ -4,12 +4,16 @@
 package rules
 
 import (
+	"cmp"
 	"context"
+	"fmt"
+	"maps"
 	"path"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/gustcol/gpuwarden/pkg/correlate"
 	"github.com/gustcol/gpuwarden/pkg/model"
 )
 
@@ -55,11 +59,11 @@ type Options struct {
 	// Run keeps only the findings that reach one of them.
 	Namespaces []string
 	// PlatformNamespaces are namespaces the operator declared (--platform-namespaces)
-	// to be platform components: a policy engine, cert-manager. They are not
-	// tenants for the webhook service rule (GPW-034), for counting the tenants
-	// that use GPUs (GPW-035 to GPW-038) or for the namespace selector coverage
-	// (GPW-039). They are still scanned like any other namespace. The list comes
-	// from the scanner's own input, which tenants cannot write.
+	// to be platform components: a policy engine, cert-manager. The rules that
+	// compare or judge tenants do not count them (see scope.workload), and the
+	// GPU sharing and Multus configs in them are read as the platform's. They
+	// are still scanned like any other namespace. The list comes from the
+	// scanner's own input, which tenants cannot write.
 	PlatformNamespaces []string
 	// TenantNamespaces, when not empty, limits who counts as a tenant to the
 	// namespaces that match one of these names or path.Match globs.
@@ -472,7 +476,7 @@ func (s *scope) absent(msg string, kinds ...string) string {
 }
 
 // workload reports whether ns is a tenant that counts for the rules that
-// compare tenants and judge who serves a webhook: a tenant namespace that the
+// compare or judge tenants: a tenant namespace that the
 // operator did not declare a platform namespace.
 func (s *scope) workload(ns string) bool { return s.tenant(ns) && !s.declared[ns] }
 
@@ -653,29 +657,122 @@ func inScope(resources []model.Resource, o Options) []model.Resource {
 // Only the finding is merged, never the object: every pod is still evaluated
 // on its own spec. A finding is dropped only when an ancestor, reached through
 // controller ownerReferences that match a collected object by uid, kind, name and
-// namespace, carries the same rule and the same message. If the chain cannot
-// be followed (an owner was not collected, the uid does not match), the
-// finding stays. Anyone who can create pods can write any ownerReference, so
-// the worst a forged one can do is merge a finding into an ancestor that
-// reports the very same thing. Pods with ephemeral containers are never
-// merged: those containers are added after creation and the owner's template
-// does not describe them.
-func mergeOwned(findings []Finding, subjects []model.Resource, ix *ownerIndex) []Finding {
-	for i, f := range findings {
+// namespace, carries the same rule, severity, key, affected namespace and
+// message. A link that cannot be
+// verified ends the chain there: nothing above it counts. That is normal for a
+// workload that an operator owns through a custom resource the scan does not
+// read, and its pods still merge into it. Anyone who can create pods can write
+// any ownerReference, so the worst a forged one can do is merge a finding into
+// an ancestor that reports the very same thing.
+//
+// The rule: an object merges only when it runs the same as the owner's template
+// and the owner reports the same finding, equally confirmed. A pod may also
+// differ in where it runs and in how much cpu and memory it has; the owner's
+// finding then names it. A pod with any other difference, an added sidecar
+// included, keeps all its findings, since nobody can list all that such a part
+// gets from the pod (see compare). Only an object whose pod spec was read and
+// compared can merge: a RayCluster, a binding or a network definition that
+// names a controller keeps its findings, since nothing shows that it is a copy.
+// Pods with ephemeral containers are never merged.
+func mergeOwned(findings []Finding, subjects []model.Resource, ix *ownerIndex, o Options) []Finding {
+	ix.openshift = o.Platform == PlatformOpenShift
+	confirmed := func(i int) bool { return !o.unconfirmed(findings[i].Absent) }
+	// The whole of what a finding says, so that no two that differ are taken
+	// for one.
+	key := func(i int) string {
+		f := findings[i]
+		return fmt.Sprintf("%q", []string{f.RuleID, f.Severity, f.Key, f.AffectedNamespace, f.Message})
+	}
+	for i := range findings {
 		id := identity(subjects[i])
 		if ix.reported[id] == nil {
-			ix.reported[id] = map[string]bool{}
+			ix.reported[id] = map[string]int{}
 		}
-		ix.reported[id][f.RuleID+"|"+f.Message] = true
+		if j, seen := ix.reported[id][key(i)]; !seen || !confirmed(j) && confirmed(i) {
+			ix.reported[id][key(i)] = i
+		}
+	}
+
+	// into is the finding that takes in finding i, or -1 when i stays. Only a
+	// finding that stays takes another in, and it is compared with that one
+	// directly, so nothing is lost on the way up a chain.
+	into := map[int]int{}
+	differs := map[int]map[string][]string{} // by finding: pod name to fields
+	var target func(i int) int
+	target = func(i int) int {
+		if j, known := into[i]; known {
+			return j
+		}
+		into[i] = -1
+		res := subjects[i]
+		if len(model.Slice(model.Map(res, "spec"), "ephemeralContainers")) != 0 {
+			return -1
+		}
+		best := -1
+		var fields []string
+		exact := false
+		for _, owner := range ix.ancestors(res) {
+			j, reports := ix.reported[identity(owner)][key(i)]
+			if !reports || confirmed(i) && !confirmed(j) || target(j) >= 0 {
+				continue
+			}
+			d := ix.compare(owner, res)
+			if d.code {
+				continue
+			}
+			// The highest owner that runs the same, else the highest of all.
+			if same := len(d.fields) == 0; same || !exact {
+				best, fields, exact = j, d.fields, same
+			}
+		}
+		into[i] = best
+		if best >= 0 && len(fields) > 0 {
+			if differs[best] == nil {
+				differs[best] = map[string][]string{}
+			}
+			differs[best][res.Name()] = fields
+		}
+		return best
+	}
+	for i := range findings {
+		target(i)
 	}
 	out := findings[:0:0]
 	for i, f := range findings {
-		res := subjects[i]
-		if len(model.Slice(model.Map(res, "spec"), "ephemeralContainers")) == 0 &&
-			ix.ancestorReports(res, f.RuleID+"|"+f.Message) {
+		if into[i] >= 0 {
 			continue
 		}
+		if pods := differs[i]; pods != nil {
+			f.Differing = differing(pods)
+		}
 		out = append(out, f)
+	}
+	return out
+}
+
+// The most pods a finding names, and the most fields it gives for one.
+const maxDifferingPods, maxDifferingFields = 5, 8
+
+// differing names the pods whose resources differ first, then the others, so
+// that many pods placed elsewhere cannot push those out.
+func differing(pods map[string][]string) *Differing {
+	rank := func(name string) int {
+		if strings.HasSuffix(pods[name][0], "resources") || pods[name][0] == "spec.overhead" {
+			return 0
+		}
+		return 1
+	}
+	names := slices.SortedFunc(maps.Keys(pods), func(a, b string) int {
+		return cmp.Or(rank(a)-rank(b), strings.Compare(a, b))
+	})
+	out := &Differing{Count: len(pods)}
+	for _, name := range names[:min(len(names), maxDifferingPods)] {
+		p := DifferingPod{Name: correlate.SafeText(name)}
+		for _, field := range pods[name][:min(len(pods[name]), maxDifferingFields)] {
+			p.Fields = append(p.Fields, correlate.SafeText(field))
+		}
+		p.Omitted = len(pods[name]) - len(p.Fields)
+		out.Pods = append(out.Pods, p)
 	}
 	return out
 }
@@ -683,11 +780,28 @@ func mergeOwned(findings []Finding, subjects []model.Resource, ix *ownerIndex) [
 // newOwnerIndex indexes the resources by uid for the owner chain walks.
 func newOwnerIndex(all []model.Resource) *ownerIndex {
 	ix := &ownerIndex{
-		byUID:    map[string]model.Resource{},
-		dup:      map[string]bool{},
-		reported: map[string]map[string]bool{},
+		byUID:     map[string]model.Resource{},
+		dup:       map[string]bool{},
+		reported:  map[string]map[string]int{},
+		covers:    map[[2]uintptr]difference{},
+		templates: map[uintptr]map[string]any{},
+		accounts:  map[string]bool{},
+		ranges:    map[string]sccRanges{},
 	}
 	for _, r := range all {
+		switch r.Kind() {
+		case "ServiceAccount":
+			at := r.Namespace() + "/" + r.Name()
+			mounts, read := ix.accounts[at]
+			ix.accounts[at] = (!read || mounts) && r["automountServiceAccountToken"] != false
+		case "Namespace", "Project":
+			// Two copies that disagree say nothing.
+			got := namespaceRanges(r)
+			if had, read := ix.ranges[r.Name()]; read && had != got {
+				got = sccRanges{}
+			}
+			ix.ranges[r.Name()] = got
+		}
 		uid := model.Str(r, "metadata", "uid")
 		if uid == "" {
 			continue
@@ -707,8 +821,17 @@ type ownerIndex struct {
 	// one cannot be told apart from a forged one, so it is unverifiable.
 	dup map[string]bool
 	// reported holds "rule|message" per exact object, keyed by identity and
-	// not by the bare uid.
-	reported map[string]map[string]bool
+	// not by the bare uid. The value is the finding, a confirmed one if any.
+	reported map[string]map[string]int
+	// covers remembers compare per owner and object, which has many findings,
+	// and templates what each owner's template runs.
+	covers    map[[2]uintptr]difference
+	templates map[uintptr]map[string]any
+	// accounts says for each ServiceAccount that was read whether it mounts a
+	// token where the pod says nothing, and ranges what each namespace got.
+	accounts  map[string]bool
+	ranges    map[string]sccRanges
+	openshift bool
 }
 
 // identity names one exact object, so two objects that share a uid still get
@@ -717,25 +840,25 @@ func identity(r model.Resource) string {
 	return r.Namespace() + "/" + r.Kind() + "/" + r.Name() + "/" + model.Str(r, "metadata", "uid")
 }
 
-// ancestorReports follows the controller chain up from res. It answers true
-// only when the chain is a clean line that ends at a root (an object with no
-// controller owner) and that root reports key. A root is never merged into
-// anything, so its finding always survives in the output; whatever is merged
-// into it is covered by it.
+// ancestors follows the verified controller chain up from res and returns the
+// objects on it, the nearest first, without res. The chain ends at an object
+// with no controller owner, or at the first link that cannot be verified: more
+// than one controller reference, or an owner that was not collected, shares its
+// uid or does not match on uid, kind, name and namespace.
 //
-// Anything else is unverifiable and returns false, so the finding is kept:
-// more than one controller reference, an owner that was not collected or does
-// not match on uid, kind, name and namespace, a reference back to the object
-// itself, or any loop (A owns B owns A). Loops are forged by definition, and
-// without a root no finding in them would be left standing.
-func (ix *ownerIndex) ancestorReports(res model.Resource, key string) bool {
+// Merging needs the chain to end. A loop (A owns B owns A, or an object that
+// owns itself) is forged by definition, and merging along one could drop every
+// finding in it, so a loop or a chain too long to follow to its end has no
+// ancestors.
+func (ix *ownerIndex) ancestors(res model.Resource) []model.Resource {
 	onChain := map[string]bool{}
 	if uid := model.Str(res, "metadata", "uid"); uid != "" {
 		if ix.dup[uid] {
-			return false
+			return nil
 		}
 		onChain[uid] = true
 	}
+	var found []model.Resource
 	cur := res
 	for depth := 0; depth < 8; depth++ {
 		var ctrl []map[string]any
@@ -747,23 +870,25 @@ func (ix *ownerIndex) ancestorReports(res model.Resource, key string) bool {
 				}
 			}
 		}
-		if len(ctrl) == 0 {
-			// Reached the top. The first object is the subject itself, which
-			// has nothing above it to merge into.
-			return depth > 0 && ix.reported[identity(cur)][key]
+		// The first object is the subject itself.
+		if depth > 0 {
+			found = append(found, cur)
 		}
 		if len(ctrl) != 1 {
-			return false
+			return found
 		}
 		uid, _ := ctrl[0]["uid"].(string)
 		kind, _ := ctrl[0]["kind"].(string)
 		name, _ := ctrl[0]["name"].(string)
 		owner, ok := ix.byUID[uid]
-		if !ok || ix.dup[uid] || onChain[uid] || owner.Kind() != kind || owner.Name() != name || owner.Namespace() != cur.Namespace() {
-			return false
+		if onChain[uid] {
+			return nil
+		}
+		if !ok || ix.dup[uid] || owner.Kind() != kind || owner.Name() != name || owner.Namespace() != cur.Namespace() {
+			return found
 		}
 		onChain[uid] = true
 		cur = owner
 	}
-	return false
+	return nil
 }

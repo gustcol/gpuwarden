@@ -151,9 +151,51 @@ type Finding struct {
 	Evidence    string   `json:"evidence,omitempty"`
 	Controls    []string `json:"controls,omitempty"`
 	Remediation string   `json:"remediation,omitempty"`
+	// Differing names the pods whose copy of this finding was merged into it
+	// although they differ from the template. It is in neither
+	// the message nor the fingerprint, which have to stay the same from scan
+	// to scan.
+	Differing *Differing `json:"differingPods,omitempty"`
 	// Subject is the object the finding is reported on, the same map as in the
 	// input, so a caller can tell which file it came from.
 	Subject model.Resource `json:"-"`
+}
+
+// Differing is how many pods differ from the template of their owner, and up
+// to five of them, by name.
+type Differing struct {
+	Count int            `json:"count"`
+	Pods  []DifferingPod `json:"pods"`
+}
+
+// String is the sentence that the text and HTML reports show.
+func (d Differing) String() string {
+	names := make([]string, len(d.Pods))
+	for i, p := range d.Pods {
+		fields := strings.Join(p.Fields, ", ")
+		if p.Omitted > 0 {
+			fields += fmt.Sprintf(", and %d more fields", p.Omitted)
+		}
+		names[i] = p.Name + " (" + fields + ")"
+	}
+	noun := "pods differ"
+	if d.Count == 1 {
+		noun = "pod differs"
+	}
+	out := fmt.Sprintf("%d %s from the template: %s", d.Count, noun, strings.Join(names, "; "))
+	if more := d.Count - len(d.Pods); more > 0 {
+		out += fmt.Sprintf("; and %d more", more)
+	}
+	return out
+}
+
+// DifferingPod is one pod and the fields where it differs: paths, never
+// values. Resources come first, then placement.
+// Omitted counts the fields left out.
+type DifferingPod struct {
+	Name    string   `json:"name"`
+	Fields  []string `json:"fields"`
+	Omitted int      `json:"omitted,omitempty"`
 }
 
 type catalogue struct {
@@ -351,7 +393,7 @@ func evaluate(ctx context.Context, rs []Rule, resources []model.Resource, opts O
 			}
 		}
 	}
-	out = mergeOwned(out, subjects, owners)
+	out = mergeOwned(out, subjects, owners, opts)
 	sort.SliceStable(out, func(i, j int) bool {
 		a, b := out[i], out[j]
 		if ra, rb := SeverityRank(a.Severity), SeverityRank(b.Severity); ra != rb {

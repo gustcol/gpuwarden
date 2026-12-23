@@ -146,13 +146,18 @@ A live scan does not collect Succeeded and Failed pods, so they are not evaluate
 no longer run, but a finished pod from a privileged Job will not show up in
 the report either.
 
-Every pod is checked on its own spec. To avoid one finding per replica, a pod
-finding is merged into the finding on its owner only when the two have the
-same rule and message and the owner chain (Pod, ReplicaSet or Job, then
-Deployment or CronJob) is verified: every link must be a `controller: true`
-ownerReference whose uid, kind, name and namespace match a collected object. If an
-owner was not collected or does not match, the pod finding stays. Pods with
-ephemeral containers are never merged.
+Every pod is checked on its own spec. To avoid one finding per replica, a
+finding on a pod, ReplicaSet or Job is merged into the finding on an owner only
+when the two have the same rule and message and the owner chain up to it (Pod,
+ReplicaSet or Job, then Deployment or CronJob) is verified. Every link must be a
+`controller: true` ownerReference whose uid, kind, name and namespace match a
+collected object. The chain ends at the first link that does not: what is below
+it can still merge, and what owns the workload does not matter. A pod that
+differs from the owner's template only in scheduling or in cpu and memory is
+merged and named on the owner's finding. A pod with any other difference, a
+mesh sidecar included, keeps all its findings (see [the guide](GUIDE.md) for the
+whole rule). Pods with ephemeral containers are never merged, and a confirmed
+finding is not merged into an unconfirmed one.
 
 Exit codes: 0 clean, 1 a finding at or above `--fail-on`, 2 the scan could not
 run, 3 no failing finding but some rules were skipped.

@@ -111,9 +111,68 @@ kind cannot be read (for example NetworkPolicy), the scan warns, skips the
 rules that need it or marks them as run on partial input, and exits 3. An API
 the cluster does not have is not a gap. On OpenShift, a login that can't
 list namespaces reads the projects it can see; that is incomplete too, unless
-`--namespace` names the one you want. Every pod is checked on its own spec;
-a pod finding is merged into its owner's identical finding only when the
-owner chain is verified by uid.
+`--namespace` names the one you want.
+
+Every pod is checked on its own spec. A finding on a pod, ReplicaSet or Job is
+merged into its owner's identical finding only when the owner chain up to it is
+verified by uid and the pod spec of both was read and compared. Objects of any
+other kind, such as a RayCluster, a RoleBinding or a
+NetworkAttachmentDefinition, keep their findings whatever controller they name.
+A ReplicaSet or Job has to hold the same pod spec as the owner's template. A pod
+may differ from it in these ways only:
+
+- scheduling: node selector, affinity, tolerations, node name, scheduler,
+  priority, topology spread and scheduling gates;
+- cpu, memory, ephemeral storage and huge pages, and the pod overhead. A GPU or
+  any other device resource, and a resource claim, is not one of them.
+
+What the control plane adds where the template is silent is not a difference:
+the node name, priority, pull secrets, the default tolerations, the service
+account token volume, what the DaemonSet and StatefulSet controllers set and API
+defaults. The token volume is a difference when the template or, where the
+template says nothing, the ServiceAccount turns `automountServiceAccountToken`
+off. If the ServiceAccount was not read, the pod still merges and the note names
+`spec.volumes`.
+
+With `--platform openshift`, what SCC admission fills in is not a difference
+either. The SELinux level, the user ID and the `fsGroup` have to be the ones
+that the `openshift.io/sa.scc.*` annotations of the namespace give. If they are
+not, or the namespace was not read, the pod keeps its findings. On a pod
+of an indexed Job it is also the host name `<job>-<index>` and the variable
+`JOB_COMPLETION_INDEX`, when the label or annotation it reads holds a number
+below `spec.completions` (not where the container has `envFrom`).
+
+The owner's finding then says how many pods differ, names up to five and lists
+the fields that differ, without any value. Pods with other resources come first.
+This is in `differingPods` in the JSON report, in the result properties in
+SARIF, and under the finding in the text and HTML reports. It is not part of the
+message or the fingerprint.
+
+A pod with any other difference keeps all its findings, as if it had no owner.
+That covers an added, removed or changed container of any kind, its image,
+command, arguments, probes, lifecycle, environment and mounts, the volumes, the
+security context and any field the scanner does not know. So do labels that
+differ from the template's, other than the ones its controller writes, and
+annotations that a rule or a container runtime reads, such as a network
+attachment, a CDI device or an AppArmor profile.
+
+Other annotations don't stop a merge, because no finding rests on them. The ones
+that the control plane and common network plugins write, such as
+`k8s.v1.cni.cncf.io/network-status` or `openshift.io/scc`, are ignored. For any
+other annotation that the template lacks or sets differently, the pod counts as
+differing and the note names its key, never its value. The list of runtime
+annotations can't be complete, so look at these keys if your nodes run software
+that acts on annotations of its own.
+
+Expect these findings for each pod on some clusters: a service mesh that injects
+a sidecar, a webhook that injects a variable, a volume or a label, an image
+rewrite, and the pods of an older rollout. The scanner does not try to work out
+which findings an added container shares with the template.
+
+A confirmed finding is not merged into an unconfirmed one, and pods with
+ephemeral containers are never merged. What owns the workload does not matter:
+the pods of an operator's DaemonSet merge into the DaemonSet, though the scan
+does not read the operator's custom resource.
 
 ### What a file scan trusts
 
@@ -138,8 +197,8 @@ the same under `skippedNamespaces`. This is a flag and not a config key, so a
 change to a config file in the scanned repository cannot switch it on. The
 service accounts of those namespaces do not count as tenants either, except in
 `kube-public` and `kube-node-lease`, where nothing of Kubernetes runs.
-`--platform-namespaces` is different: those namespaces are not tenants, but
-they are still checked.
+`--platform-namespaces` is different: the rules that compare or judge tenants
+do not count those namespaces, but they are still checked.
 
 `--config` and `--rules` files are trusted. If they live in the repository you
 scan, have changes to them reviewed, or read them from the main branch.
@@ -1140,15 +1199,25 @@ Things worth knowing about these rules:
 - GPW-030 to GPW-034, GPW-040 and GPW-041 report one finding per webhook configuration
   (and, for GPW-034, per service namespace) and list the webhook names, so a
   policy engine with a dozen webhooks is one line.
-- GPW-034 and the tenant counting of GPW-035 to GPW-039 treat every namespace
-  that is not a platform namespace as a tenant. On a real cluster, pass the
+- The rules that compare or judge tenants treat every namespace that is not a
+  platform namespace as a tenant. On a real cluster, pass the
   namespaces of your policy engine, cert-manager and the like with
   `--platform-namespaces kyverno,cert-manager` (comma list, repeatable). The
-  list is your own input, tenants cannot change it. Those namespaces are not
-  tenants for GPW-034 to GPW-039, but they are scanned like any other one, and
-  unlike system namespaces they are not skipped. The list is printed on stderr
-  and recorded in the JSON report (`scope.platformNamespaces`) and the HTML
-  header. Without the flag nothing is exempted.
+  list is your own input, tenants cannot change it. Those namespaces are
+  scanned like any other one, and unlike system namespaces they are not
+  skipped. What changes for them:
+  - They are not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056
+    to 066: they are not counted among the tenants that use GPUs or share a
+    network, their workloads and service accounts do not get the tenant
+    findings, and a flawed component in them is ranked as part of the platform.
+  - GPU sharing configs and the Multus config in them are read as the
+    platform's, which can change GPW-009, 035 to 038, 045, 047, 052 and 058 to 061.
+  - GPW-042 rates a RoleBinding inside one as critical, since it gives a tenant
+    power in a platform namespace.
+
+  The list is printed on stderr and recorded in the JSON report
+  (`scope.platformNamespaces`) and the HTML header. Without the flag nothing is
+  exempted.
 - A GPU is any `nvidia.com/*` resource, `amd.com/gpu`, `gpu.intel.com/*`, any
   `rename` value of a sharing config in force, and `<name>.shared`. A node is a
   GPU node when one of them is allocatable with a positive quantity, and a pod

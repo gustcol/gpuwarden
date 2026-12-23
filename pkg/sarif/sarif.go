@@ -170,6 +170,15 @@ type Result struct {
 	Message             Message           `json:"message"`
 	Locations           []Place           `json:"locations"`
 	PartialFingerprints map[string]string `json:"partialFingerprints"`
+	Properties          *ResultProperties `json:"properties,omitempty"`
+}
+
+// ResultProperties is what a result says beside its message.
+type ResultProperties struct {
+	// DifferingPods names the pods merged into the finding although they differ
+	// from the template. It is not in the message, so that the
+	// alert stays the same.
+	DifferingPods *rules.Differing `json:"differingPods"`
 }
 
 // Place is a location in SARIF form.
@@ -396,6 +405,9 @@ func Build(in Input) (Log, error) {
 		}
 		if err := add(f.RuleID, f.Severity, text, l, problem, id, fingerprint); err != nil {
 			return Log{}, err
+		}
+		if f.Differing != nil {
+			entries[len(entries)-1].result.Properties = &ResultProperties{DifferingPods: f.Differing}
 		}
 	}
 

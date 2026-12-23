@@ -39,7 +39,7 @@
         "platformNamespaces": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Sorted namespaces the operator declared to be platform components (--platform-namespaces, --config, --profile). They are not tenants for GPW-034 to GPW-039 and are still scanned otherwise."
+          "description": "Sorted namespaces the operator declared to be platform components (--platform-namespaces, --config, --profile). They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066."
         },
         "tenantNamespaces": {
           "type": "array",
@@ -232,7 +232,28 @@
           "controls": { "type": "array", "items": { "type": "string" } },
           "evidence": { "enum": ["configured", "node-reported"], "description": "Optional. What a confidential computing or encryption finding rests on: a setting somebody wrote, or something a component on the node reported. Neither is attestation." },
           "fingerprint": { "type": "string", "pattern": "^v1:[0-9a-f]{64}$", "description": "Names the same finding in every scan. See docs/EMBEDDING.md. Reports from before this field was added do not have it." },
-          "unconfirmed": { "type": "boolean", "description": "True when the finding says that something is missing and it may be in input that was not read. Left out when false." }
+          "unconfirmed": { "type": "boolean", "description": "True when the finding says that something is missing and it may be in input that was not read. Left out when false." },
+          "differingPods": {
+            "type": "object",
+            "description": "Optional. Pods whose copy of this finding was merged into it although they differ from the template.",
+            "required": ["count", "pods"],
+            "properties": {
+              "count": { "type": "integer", "minimum": 1 },
+              "pods": {
+                "type": "array",
+                "maxItems": 5,
+                "items": {
+                  "type": "object",
+                  "required": ["name", "fields"],
+                  "properties": {
+                    "name": { "type": "string" },
+                    "fields": { "type": "array", "maxItems": 8, "items": { "type": "string" }, "description": "Field paths, never values." },
+                    "omitted": { "type": "integer", "minimum": 1, "description": "Fields left out of the list." }
+                  }
+                }
+              }
+            }
+          }
         }
       }
     }
