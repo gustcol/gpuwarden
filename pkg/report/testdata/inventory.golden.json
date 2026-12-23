@@ -112,7 +112,7 @@
       },
       {
         "id": "GPW-009",
-        "title": "NVIDIA_VISIBLE_DEVICES set without a GPU request",
+        "title": "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES or a device mount",
         "severity": "high",
         "platforms": [
           "kubernetes",

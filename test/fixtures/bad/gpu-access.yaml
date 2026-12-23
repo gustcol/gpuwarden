@@ -44,6 +44,43 @@ spec:
       image: nvcr.io/nvidia/cuda:12.4.1-base-ubi9
       command: ["sleep", "3600"]
 ---
+# A MIG name no plugin publishes. With nodeName the kubelet drops it and starts
+# the pod, so it does not excuse the variable or the runtime class.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: made-up-gpu             # GPW-009, GPW-047
+  namespace: tenant-bad
+spec:
+  nodeName: gpu-node-1
+  runtimeClassName: nvidia
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      env:
+        - {name: NVIDIA_VISIBLE_DEVICES, value: all}
+      resources:
+        limits:
+          nvidia.com/mig-none: 1
+---
+# The device list asked for as a mount.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: device-list-mount       # GPW-009
+  namespace: tenant-bad
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      volumeMounts:
+        - {name: devices, mountPath: /var/run/nvidia-container-devices/all}
+  volumes:
+    - name: devices
+      hostPath: {path: /dev/null}
+---
 # Kueue is installed. This ClusterQueue takes every namespace (GPW-052, medium).
 apiVersion: kueue.x-k8s.io/v1beta1
 kind: ClusterQueue

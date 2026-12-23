@@ -71,6 +71,10 @@ agent:
   # the agent without a profile. It can then attach to host processes and read
   # their files, so a compromised agent is a compromised node.
   appArmorUnconfined: false
+  # Lets the agent read its Node (get on nodes, which RBAC cannot limit to one
+  # node), so that it counts only GPU resources the node offers. See
+  # docs/TELEMETRY.md.
+  nodeAccess: false
   interval: 15s
   # A DCGM exporter the pod can reach on its own node (hostPort 9400 or
   # hostNetwork). Empty records the pod inventory only.

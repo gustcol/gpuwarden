@@ -129,6 +129,11 @@ func TestFindingsPointAtTheRightObject(t *testing.T) {
 	for _, f := range load(t, "../../test/fixtures/bad") {
 		got[f.RuleID+"/"+f.Name] = true
 	}
+	for _, key := range []string{"GPW-009/made-up-gpu", "GPW-047/made-up-gpu", "GPW-009/device-list-mount"} {
+		if !got[key] {
+			t.Errorf("want a finding %s", key)
+		}
+	}
 	for id, name := range want {
 		if !got[id+"/"+name] {
 			t.Errorf("%s: want a finding on %q", id, name)

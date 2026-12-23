@@ -428,7 +428,7 @@ func TestGPUCountUsesGPUResourcesAndQuantities(t *testing.T) {
 		{"limit and request count once", mk(map[string]string{"nvidia.com/gpu": "1"}, map[string]string{"nvidia.com/gpu": "1"}), 1},
 	}
 	for _, tc := range cases {
-		if got := gpuCount(tc.c); got != tc.want {
+		if got := gpuCount(tc.c, func(_, n string) bool { return nodeCounts(nil, n) }); got != tc.want {
 			t.Errorf("%s: got %d, want %d", tc.name, got, tc.want)
 		}
 	}

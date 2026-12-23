@@ -46,6 +46,8 @@ type Agent struct {
 	turn       int         // rounds scanned
 	blindSaid  bool        // the refused processes were logged
 	budgetSaid bool        // the processes left out by the budget were logged
+	// nodeNotice is the last notice of the pod source, see KubePods.
+	nodeNotice string
 }
 
 // NewAgent returns an Agent.
@@ -83,6 +85,12 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 	if a.cfg.Pods != nil {
 		enabled++
 		pods, err := a.cfg.Pods.Pods(ctx)
+		if n, ok := a.cfg.Pods.(interface{ NodeNotice() string }); ok && n.NodeNotice() != a.nodeNotice {
+			a.nodeNotice = n.NodeNotice()
+			if a.nodeNotice != "" {
+				a.cfg.Logf("%s", a.nodeNotice)
+			}
+		}
 		if err != nil {
 			failed++
 			a.fail(SourceKube, err)

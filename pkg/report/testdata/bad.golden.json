@@ -112,7 +112,7 @@
       },
       {
         "id": "GPW-009",
-        "title": "NVIDIA_VISIBLE_DEVICES set without a GPU request",
+        "title": "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES or a device mount",
         "severity": "high",
         "platforms": [
           "kubernetes",
@@ -965,13 +965,13 @@
     ]
   },
   "summary": {
-    "resources": 115,
-    "findings": 320,
+    "resources": 117,
+    "findings": 332,
     "bySeverity": {
       "critical": 22,
-      "high": 81,
-      "low": 41,
-      "medium": 176
+      "high": 86,
+      "low": 43,
+      "medium": 181
     }
   },
   "findings": [
@@ -1446,7 +1446,25 @@
     {
       "ruleId": "GPW-009",
       "severity": "high",
-      "title": "NVIDIA_VISIBLE_DEVICES set without a GPU request",
+      "title": "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES or a device mount",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "device-list-mount",
+        "apiVersion": "v1"
+      },
+      "message": "container c mounts /dev/null at /var/run/nvidia-container-devices/all: where NVIDIA's container toolkit accepts device lists from volume mounts, this gives it every GPU on the node past the scheduler and the GPU quota",
+      "remediation": "Remove the variable, and any hostPath mount under /var/run/nvidia-container-devices, and request the GPU as a resource, so the scheduler and quotas see it. A request counts only under a name that can be handed out on the pod's node. The mounts need a hostPath volume, so keep tenants from using one (the Pod Security baseline level does). Where volume mounts are accepted, turning the variable off for unprivileged pods does not stop them.",
+      "controls": [
+        "tenant-isolation/gpu"
+      ],
+      "fingerprint": "v1:9db594f85651a59c826dad4da2157be2ee129e3b4d7e2ac7b560426aff702d29"
+    },
+    {
+      "ruleId": "GPW-009",
+      "severity": "high",
+      "title": "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES or a device mount",
       "namespace": "tenant-bad",
       "resource": {
         "kind": "Pod",
@@ -1455,11 +1473,29 @@
         "apiVersion": "v1"
       },
       "message": "container c sets NVIDIA_VISIBLE_DEVICES=all without requesting a GPU resource",
-      "remediation": "Remove the variable and request the GPU as a resource, so the scheduler and quotas see it.",
+      "remediation": "Remove the variable, and any hostPath mount under /var/run/nvidia-container-devices, and request the GPU as a resource, so the scheduler and quotas see it. A request counts only under a name that can be handed out on the pod's node. The mounts need a hostPath volume, so keep tenants from using one (the Pod Security baseline level does). Where volume mounts are accepted, turning the variable off for unprivileged pods does not stop them.",
       "controls": [
         "tenant-isolation/gpu"
       ],
       "fingerprint": "v1:5e344f2105a9656cfd0409b796ae0e6f83e542e1c1bc28d581dfa6e23dc0c097"
+    },
+    {
+      "ruleId": "GPW-009",
+      "severity": "high",
+      "title": "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES or a device mount",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "made-up-gpu",
+        "apiVersion": "v1"
+      },
+      "message": "container c sets NVIDIA_VISIBLE_DEVICES=all without requesting a GPU resource (the request for nvidia.com/mig-none does not count: it is not an NVIDIA GPU that a node or the device plugin in this input can hand out)",
+      "remediation": "Remove the variable, and any hostPath mount under /var/run/nvidia-container-devices, and request the GPU as a resource, so the scheduler and quotas see it. A request counts only under a name that can be handed out on the pod's node. The mounts need a hostPath volume, so keep tenants from using one (the Pod Security baseline level does). Where volume mounts are accepted, turning the variable off for unprivileged pods does not stop them.",
+      "controls": [
+        "tenant-isolation/gpu"
+      ],
+      "fingerprint": "v1:2867082a2706f06e411355231a52486bc26a1f34c60ae5570aa70097828356d4"
     },
     {
       "ruleId": "GPW-010",
@@ -2293,6 +2329,24 @@
       "ruleId": "GPW-045",
       "severity": "high",
       "title": "Tenant namespace runs GPU workloads without a ResourceQuota on that GPU resource",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "tenant-bad",
+        "apiVersion": "v1"
+      },
+      "message": "workloads request nvidia.com/mig-none but no ResourceQuota sets requests.nvidia.com/mig-none; the namespace has no ResourceQuota",
+      "remediation": "Add requests.\u003cgpu resource\u003e to a ResourceQuota of the namespace, for every GPU resource the workloads ask for. A quota on nvidia.com/gpu does not cap nvidia.com/gpu.shared or a renamed shared resource; each name needs its own line. A quota on CPU and memory alone does not limit GPUs.",
+      "controls": [
+        "tenant-isolation/resources"
+      ],
+      "fingerprint": "v1:6bd9ededd575415b5cd4ae73724c9d7dd62cce3f56b4842c9410fe73cd20f800"
+    },
+    {
+      "ruleId": "GPW-045",
+      "severity": "high",
+      "title": "Tenant namespace runs GPU workloads without a ResourceQuota on that GPU resource",
       "namespace": "tenant-gpu-b",
       "resource": {
         "kind": "Namespace",
@@ -2319,7 +2373,7 @@
         "apiVersion": "nvidia.com/v1"
       },
       "message": "container toolkit is enabled with toolkit env DEVICE_LIST_STRATEGY=volume-mounts and does not set ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false: an unprivileged pod with NVIDIA_VISIBLE_DEVICES=all (set in the pod or baked into the image) gets every GPU on the node without requesting one, past the device plugin and the GPU quota. Set toolkit.env ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false",
-      "remediation": "In the ClusterPolicy set toolkit.env ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false while the device list strategy is volume-mounts or CDI. Otherwise an unprivileged pod with NVIDIA_VISIBLE_DEVICES=all, set in the pod or baked into the image (nvidia/cuda images do this), gets every GPU without requesting one and skips the device plugin and the GPU quota. An image that sets the variable cannot be seen in the manifest, so confirm the fix with an active probe (a pod with no GPU request that runs nvidia-smi -L). Without a ClusterPolicy (drivers installed on the host) this rule reports nothing and the probe is the only check.",
+      "remediation": "In the ClusterPolicy set toolkit.env ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false while the device list strategy is volume-mounts or CDI. Otherwise an unprivileged pod with NVIDIA_VISIBLE_DEVICES=all, set in the pod or baked into the image (nvidia/cuda images do this), gets every GPU without requesting one and skips the device plugin and the GPU quota. An image that sets the variable cannot be seen in the manifest, so confirm the fix with an active probe (a pod with no GPU request that runs nvidia-smi -L). Without a ClusterPolicy (drivers installed on the host) this rule reports nothing and the probe is the only check. Where volume mounts are accepted, also keep tenants from using hostPath volumes, since a mount of /dev/null asks for GPUs the same way (GPW-009).",
       "controls": [
         "tenant-isolation/gpu"
       ],
@@ -2337,11 +2391,29 @@
         "apiVersion": "v1"
       },
       "message": "runtimeClassName nvidia (handler nvidia) starts the NVIDIA runtime but no container requests an NVIDIA GPU (a quantity above zero): the runtime can hand out GPUs the scheduler never assigned",
-      "remediation": "Remove runtimeClassName from the workload, or request a GPU resource so the scheduler accounts for it. Enforce this with an admission policy that rejects the NVIDIA RuntimeClass on pods without a GPU request. Under that runtime NVIDIA_VISIBLE_DEVICES decides which GPUs the container sees, not the device plugin.",
+      "remediation": "Remove runtimeClassName from the workload, or request a GPU resource so the scheduler accounts for it. Enforce this with an admission policy that rejects the NVIDIA RuntimeClass on pods without a GPU request. Under that runtime NVIDIA_VISIBLE_DEVICES decides which GPUs the container sees, not the device plugin. In a pod where one container requests a GPU, set NVIDIA_VISIBLE_DEVICES=void on the others that do not need one.",
       "controls": [
         "tenant-isolation/gpu"
       ],
       "fingerprint": "v1:928c18327852f2e7fb95be85c965cf40b8fe03f50b9d60a67feed4c8a793d705"
+    },
+    {
+      "ruleId": "GPW-047",
+      "severity": "high",
+      "title": "Workload uses the NVIDIA runtime class without requesting a GPU",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "made-up-gpu",
+        "apiVersion": "v1"
+      },
+      "message": "runtimeClassName nvidia (handler nvidia) starts the NVIDIA runtime but no container requests an NVIDIA GPU (a quantity above zero): the runtime can hand out GPUs the scheduler never assigned (the request for nvidia.com/mig-none does not count: it is not an NVIDIA GPU that a node or the device plugin in this input can hand out)",
+      "remediation": "Remove runtimeClassName from the workload, or request a GPU resource so the scheduler accounts for it. Enforce this with an admission policy that rejects the NVIDIA RuntimeClass on pods without a GPU request. Under that runtime NVIDIA_VISIBLE_DEVICES decides which GPUs the container sees, not the device plugin. In a pod where one container requests a GPU, set NVIDIA_VISIBLE_DEVICES=void on the others that do not need one.",
+      "controls": [
+        "tenant-isolation/gpu"
+      ],
+      "fingerprint": "v1:53dbf68053544ba1fc77dde7938a4cc1702399f429c3c089d40e3c8c94e0a18a"
     },
     {
       "ruleId": "GPW-048",
@@ -2468,6 +2540,24 @@
         "tenant-isolation/gpu"
       ],
       "fingerprint": "v1:56d3f302733ed2a9fb303697ac788f564a32b453acc9c323c359da02c60bc0d0"
+    },
+    {
+      "ruleId": "GPW-052",
+      "severity": "high",
+      "title": "GPU workload outside the Kueue or Volcano queue and without a GPU quota",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "made-up-gpu",
+        "apiVersion": "v1"
+      },
+      "message": "GPU workload has no valid label kueue.x-k8s.io/queue-name, and namespace tenant-bad has no GPU ResourceQuota: nothing in the queueing system limits its GPUs. Require the queue with an admission policy or add a GPU ResourceQuota",
+      "remediation": "Make every GPU workload go through the queue. For Kueue, require the kueue.x-k8s.io/queue-name label with an admission policy; for Volcano, require schedulerName volcano. Add a GPU ResourceQuota (requests.nvidia.com/gpu) to each tenant namespace as a second limit. A ClusterQueue needs a namespaceSelector that names the tenant namespaces; an empty selector ({}) matches every namespace.",
+      "controls": [
+        "tenant-isolation/gpu"
+      ],
+      "fingerprint": "v1:ff7326a36172eaeeaf8f3b5279d3ff64f3e3f65d363aed3053a3a240b7dba6bc"
     },
     {
       "ruleId": "GPW-052",
@@ -2965,6 +3055,24 @@
       "resource": {
         "kind": "Pod",
         "namespace": "tenant-bad",
+        "name": "device-list-mount",
+        "apiVersion": "v1"
+      },
+      "message": "mounts host path /dev/null",
+      "remediation": "Use a PersistentVolumeClaim or an emptyDir. Host paths outlive the pod and are shared by every tenant on the node.",
+      "controls": [
+        "tenant-isolation/storage"
+      ],
+      "fingerprint": "v1:857489f55c39ceea34ee33a34a88d003fda87d9b3f4aaf40f846cd7e64139011"
+    },
+    {
+      "ruleId": "GPW-006",
+      "severity": "medium",
+      "title": "Host path volume",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
         "name": "host-shm",
         "apiVersion": "v1"
       },
@@ -3451,6 +3559,24 @@
       "resource": {
         "kind": "Pod",
         "namespace": "tenant-bad",
+        "name": "device-list-mount",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:57bac5b23b90bd9ca944d6db30eec4638d0e8d2a60cc2c10d2fc0f5e6018714c"
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
         "name": "gpu-env",
         "apiVersion": "v1"
       },
@@ -3568,6 +3694,24 @@
         "tenant-isolation/privilege"
       ],
       "fingerprint": "v1:b468169dbda2728dcf8ad1d12c7e7e52476fd9bc184ab3a81ff51332145fa6ae"
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "made-up-gpu",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:c4655582961b1f43c179eb88cc0cf9b2a9c76b9a1af10355b897cbd2a15d2066"
     },
     {
       "ruleId": "GPW-012",
@@ -4135,6 +4279,24 @@
       "resource": {
         "kind": "Pod",
         "namespace": "tenant-bad",
+        "name": "device-list-mount",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:9f917817280157a13da75ad0011baa800ad17f8ad452010440f061adf0bb17a2"
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
         "name": "gpu-env",
         "apiVersion": "v1"
       },
@@ -4252,6 +4414,24 @@
         "tenant-isolation/privilege"
       ],
       "fingerprint": "v1:a6f0e7eafcb2261baf9dacf23a03301c56952b4ceec116741d37b25bb36db7eb"
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "made-up-gpu",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:73d6a9349a3914825397e1278b092121bd355d041bb272487d2178f8b4dd5c94"
     },
     {
       "ruleId": "GPW-013",
@@ -6215,6 +6395,24 @@
       "resource": {
         "kind": "Pod",
         "namespace": "tenant-bad",
+        "name": "device-list-mount",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ],
+      "fingerprint": "v1:207506d023a62d2acea3e5d5e90b8540793653723e687a0f301c0957d4b0cfce"
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
         "name": "gpu-env",
         "apiVersion": "v1"
       },
@@ -6332,6 +6530,24 @@
         "tenant-isolation/identity"
       ],
       "fingerprint": "v1:80835e55d0c879d9fb77271f7327d5c0787c0a882465e71088362e74996e250b"
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "made-up-gpu",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ],
+      "fingerprint": "v1:450ecd4b79577cac028a9e914ac1d4e208522dc64b5c8f871454820675711c45"
     },
     {
       "ruleId": "GPW-017",

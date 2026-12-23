@@ -114,6 +114,7 @@ func TestRulesArePartialWithoutTheKindsTheyRead(t *testing.T) {
 		"ResourceSlice":         {"gpu-node-shared", "gpu-node-replicas", "gpu-node-mig-state"},
 		"DeviceClass":           {"dra-no-quota", "gpu-env-bypass"},
 		"ConfigMap":             {"gpu-no-quota", "gpu-node-shared"},
+		"Node":                  {"gpu-env-bypass", "gpu-nvidia-runtime"},
 		"Namespace":             {"psa-missing", "psa-privileged", "psa-baseline", "gpu-queue-bypass"},
 	} {
 		said := map[string]bool{}

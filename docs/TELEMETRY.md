@@ -35,9 +35,26 @@ resource. See [RBAC scope](#rbac-scope).
 
 | Source | Needs | Gives |
 |---|---|---|
-| Pod inventory | in-cluster service account, or `--pods-file` | pods on the node and their GPU request (`nvidia.com/gpu`, `nvidia.com/mig-*`) |
+| Pod inventory | in-cluster service account, or `--pods-file` | pods on the node and their GPU request (see below) |
 | DCGM exporter | `--dcgm-url` | GPU memory and utilization per pod, container and GPU |
 | `/proc` | `--host-pid`, and `hostPID: true` on the pod | processes that hold an NVIDIA device open, mapped to a pod by cgroup path |
+
+A GPU request counts NVIDIA GPUs only, the kind the DCGM exporter reports use
+of, and resources the scheduler backed with a DRA claim. A pod with `nodeName`
+can ask for a resource its node does not have, so a name alone does not prove a
+GPU.
+
+- With node access the agent counts an NVIDIA GPU name only when its node
+  offers it.
+- Without node access, which is the default, it takes these names on trust:
+  `nvidia.com/gpu`, MIG profiles, either with `.shared`, and `nvidia.com/gpu.*`.
+  **The limit:** a request the node cannot serve can still count as a GPU
+  request, and then ANM-001 is not raised for that pod. Other renamed resources
+  and vGPU names count as no request, which can raise ANM-001 where none is due.
+
+Node access is opt-in: `agent.nodeAccess=true` in the Helm chart, or the
+commented block in `deploy/agent/02-rbac.yaml`. Without it the agent asks for
+its Node once, logs that it was refused and goes on.
 
 What `/proc` shows depends on the pod:
 
@@ -435,7 +452,9 @@ service account token could list all pods. Treat a compromise of the agent as
 a read of all pod specs, and protect the token accordingly (the pod runs with
 a projected, rotating token and no extra mounts).
 
-The nodes rule that earlier manifests carried was unused and is removed.
+With node access (opt-in, see [What it sees](#what-it-sees)) the ClusterRole
+also has `get` on `nodes`. RBAC cannot limit that to the agent's own node, so
+the token can read any Node object by name.
 
 A narrower option for later is to not use the API server for the inventory:
 the kubelet's PodResources API (a local unix socket) lists the pods and

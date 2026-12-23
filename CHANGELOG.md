@@ -129,6 +129,36 @@ the text of the GitHub release. The version rules are in
   result named `system-namespaces`.
 - With two report files, one that cannot be written no longer leaves the other
   already replaced.
+- Also in 0.1.0: a tenant who can create pods could keep GPW-009 and GPW-047
+  quiet by requesting a GPU resource that does not exist, such as
+  `nvidia.com/mig-none`, on a pod with `nodeName`. Kubernetes starts such a pod.
+  These rules now count a request only when it can be handed out: with
+  `nodeName` the node has to offer it, without it the name has to be one the
+  device plugin, a sharing config of a platform namespace or a live node
+  offers. A namespace is not trusted for its name alone. If you installed the device plugin with renamed resources in a
+  namespace of your own, name it with `--platform-namespaces`. GPW-009 also no
+  longer accepts an AMD or Intel request as a reason for
+  `NVIDIA_VISIBLE_DEVICES`.
+- Also in 0.1.0: GPW-009 did not see `NVIDIA_VISIBLE_DEVICES` set through a
+  ConfigMap (`valueFrom` or `envFrom`) or a field of the pod. It does now. What
+  it cannot read, such as a Secret, is listed as not judged.
+- Also in 0.1.0: one container with a GPU kept GPW-047 quiet for the whole pod.
+  Containers without a request that set the variable or run a CUDA or NVIDIA
+  image are now reported as low.
+- Also in 0.1.0: the telemetry agent counted made-up `nvidia.com/mig-*` names
+  and AMD or Intel requests as GPU requests, which could hide ANM-001. It now
+  counts NVIDIA GPUs only. By default the agent cannot read its Node and takes
+  `nvidia.com/gpu`, `nvidia.com/gpu.*` and MIG profile names on trust, so a
+  request the node cannot serve can still hide ANM-001. Node access is a new
+  opt-in (`agent.nodeAccess` in the chart) that closes this.
+- `deviceclass.resource.kubernetes.io/gpu.nvidia.com` and names such as
+  `nvidia.com/vgpu`, `pgpu` or `a100` that a live node offers no longer give
+  false GPW-009 and GPW-047 findings.
+- Also in 0.1.0: GPW-009 did not see GPUs asked for through a mount of
+  `/dev/null` below `/var/run/nvidia-container-devices`. It does now. This
+  matters where NVIDIA's container toolkit accepts device lists from volume
+  mounts and tenants may use hostPath volumes. Scan again if that is your
+  cluster.
 
 ## 0.1.0 - 2026-12-23
 

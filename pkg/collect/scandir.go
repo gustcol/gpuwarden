@@ -203,12 +203,12 @@ func (b *Budget) ScanDir(ctx context.Context, dir string) (DirResult, error) {
 	}
 	// Same filter as a live scan, so both input paths see the same ConfigMaps.
 	// It runs once all files are read: which ConfigMaps matter depends on the
-	// custom resources, which may be in other files.
-	refs := slurmRefs(out.Resources)
+	// custom resources and workloads, which may be in other files.
+	refs, devices := slurmRefs(out.Resources), deviceRefs(out.Resources)
 	kept, origins := out.Resources[:0], out.Origins[:0]
 	for i, r := range out.Resources {
 		// One at a time, since each needs its origin.
-		for _, k := range filterConfigMaps([]model.Resource{r}, refs) {
+		for _, k := range filterConfigMaps([]model.Resource{r}, refs, devices) {
 			kept = append(kept, k)
 			if len(out.Origins) > 0 {
 				origins = append(origins, out.Origins[i])

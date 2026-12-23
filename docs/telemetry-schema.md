@@ -26,7 +26,7 @@ This is the reference the anomaly rules compare usage against.
 
 | Field | Type | Notes |
 |---|---|---|
-| `gpuRequest` | integer | sum over containers of `nvidia.com/gpu` and `nvidia.com/mig-*` (limit, else request); an init container counts if it is larger than the sum. 0 is written explicitly. |
+| `gpuRequest` | integer | sum over containers of their GPU resources (limit, else request), see [what counts](TELEMETRY.md#what-it-sees); an init container counts if it is larger than the sum. 0 is written explicitly. |
 | `unresolvedClaims` | integer | number of the pod's DRA claims (`spec.resourceClaims`) that could not be resolved to a DeviceClass, so they are not counted in `gpuRequest`. Omitted when 0. Optional, older recordings lack it. |
 | `ownerKind` | string | kind of the owner with `controller: true` (for example `DaemonSet`), `None` if there is none. Optional, older recordings lack it. |
 

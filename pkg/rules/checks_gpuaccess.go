@@ -104,21 +104,6 @@ func hasGPURequest(spec map[string]any, all []model.Resource, sc *scope) bool {
 	return false
 }
 
-// hasNvidiaGPURequest reports whether a container asks for more than zero of
-// an NVIDIA GPU resource (nvidia.com/gpu, nvidia.com/gpu.*, nvidia.com/mig-*,
-// or a name a sharing config advertises). A zero quantity, a quantity that
-// cannot be read, or an AMD or Intel resource does not count: none of them
-// takes a GPU from the NVIDIA device plugin.
-func hasNvidiaGPURequest(spec map[string]any, all []model.Resource, sc *scope) bool {
-	extra := sc.gpuResources(all)
-	for _, c := range model.Containers(spec) {
-		if model.RequestsNvidiaGPU(c, extra) {
-			return true
-		}
-	}
-	return false
-}
-
 // checkNvidiaRuntimeNoGPU flags a workload that runs under the NVIDIA runtime
 // class without requesting a GPU. The runtime injects the GPUs named by
 // NVIDIA_VISIBLE_DEVICES (often all, from the image), and the scheduler never
@@ -128,18 +113,51 @@ func checkNvidiaRuntimeNoGPU(res model.Resource, all []model.Resource, sc *scope
 	if !ok {
 		return nil
 	}
-	name := model.Str(spec, "runtimeClassName")
-	if name == "" || hasNvidiaGPURequest(spec, all, sc) {
+	handler := sc.nvidiaRuntime(spec, all)
+	if handler == "" {
 		return nil
 	}
-	for _, rc := range sc.index(all).byKindName["RuntimeClass"][name] {
-		handler := model.Str(rc, "handler")
-		if strings.HasPrefix(strings.ToLower(handler), runtimeHandlerPrefix) {
-			return []string{sc.absent(fmt.Sprintf("runtimeClassName %s (handler %s) starts the NVIDIA runtime but no container requests an NVIDIA GPU (a quantity above zero): the runtime can hand out GPUs the scheduler never assigned",
-				name, handler), gpuNameKinds...)}
+	name := model.Str(spec, "runtimeClassName")
+	dra := sc.draIndex(all)
+	var rejected, without []string
+	requested := false
+	for _, c := range model.Containers(spec) {
+		ok, names := sc.nvidiaRequest(res, spec, c, all)
+		if ok || dra.ContainerUsesGPU(res.Namespace(), spec, c) {
+			requested = requested || ok
+			continue
+		}
+		rejected = append(rejected, names...)
+		if sc.mayGetGPUs(res, c, all) {
+			without = append(without, cname(c))
 		}
 	}
-	return nil
+	if !requested {
+		msg := fmt.Sprintf("runtimeClassName %s (handler %s) starts the NVIDIA runtime but no container requests an NVIDIA GPU (a quantity above zero): the runtime can hand out GPUs the scheduler never assigned",
+			name, handler)
+		return []string{sc.absent(sc.rejectedRequest(msg, rejected), gpuNameKinds...)}
+	}
+	if len(without) == 0 {
+		return nil
+	}
+	list := shortList(without)
+	msg := fmt.Sprintf("runtimeClassName %s (handler %s) starts the NVIDIA runtime, and container %s requests no GPU but may be handed every GPU: it sets NVIDIA_VISIBLE_DEVICES or runs an image that may set it",
+		name, handler, list)
+	msg = sc.key(msg, "containers without a GPU request under the NVIDIA runtime: "+list)
+	return []string{sc.severity(msg, "low")}
+}
+
+// mayGetGPUs says whether there is a reason to think the NVIDIA runtime gives a
+// container GPUs: it sets the variable, or its image may. An ordinary
+// sidecar does neither.
+func (sc *scope) mayGetGPUs(res model.Resource, c map[string]any, all []model.Resource) bool {
+	for _, e := range model.Slice(c, "env") {
+		if model.Str(e, "name") == model.VisibleDevicesEnv && model.VisibleDevicesGPU(model.Str(e, "value")) {
+			return true
+		}
+	}
+	from, _, off := sc.referencedDevices(res, c, all)
+	return from != "" || !off && nvidiaImage.MatchString(model.Str(c, "image"))
 }
 
 // queueNames returns the Kueue queue names the object, its pod template, or

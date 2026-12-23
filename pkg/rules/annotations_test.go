@@ -19,6 +19,8 @@ import (
 // that are not annotations a rule reads from a pod: resources, labels, API
 // groups, images and annotations of other objects.
 var notPodAnnotations = []string{
+	// The prefix of the extended resources of DeviceClasses.
+	"deviceclass.resource.kubernetes.io/",
 	// Annotations of NetworkAttachmentDefinitions, policies, StorageClasses,
 	// claims, nodes and namespaces.
 	annPolicyFor, annResourceName, annIBPartitionKey, claimClassAnnotation, hamiNodeAnnotation,
