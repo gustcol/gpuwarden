@@ -20,7 +20,7 @@ import (
 const (
 	b6Port = 9400
 	// b6MaxTargets limits the addresses one run tries.
-	b6MaxTargets = 24
+	b6MaxTargets = 64
 )
 
 // The labels the GPU Operator and the standalone chart put on dcgm-exporter.
@@ -56,41 +56,41 @@ const (
 	proofUnknown = "unknown"
 )
 
-// b6Head reads what wget itself says, which is on stderr: the status it got. Nothing of the body passes here, and nothing but a three
-// digit code comes out.
-const b6Head = `
-/^  / { if ($1 ~ /^HTTP\//) code = ($2 ~ /^[0-9][0-9][0-9]$/) ? $2 : "000"; next }
-{ sub(/^.*\r/, "") }
-/^wget: server returned error: HTTP\/[0-9.]+ [0-9][0-9][0-9]( |$)/ { code = $6; next }
-END { print "CODE " (code != "" ? code : "none") }`
-
-// b6Body reduces the body to one word. It keeps and prints no part of it: only
-// whether there were metrics, and whether one of them named a namespace other
-// than the client's own.
-const b6Body = `
-/^# TYPE [A-Za-z_:][A-Za-z0-9_:]* (gauge|counter|histogram|summary|untyped)/ { metrics = 1 }
-/^[A-Za-z_:][A-Za-z0-9_:]*[{]/ {
+// b6Read reduces an answer to a status and one word. It keeps and prints no
+// part of it: only the three digits of the status line, whether there were GPU
+// metrics or other metrics, and whether a label named a namespace other than
+// the client's own. The caller splits the lines at "," and "{" first, so each
+// label stands alone and no line is copied over and over.
+const b6Read = `
+NR == 1 { if ($0 ~ /^HTTP\/1\.[0-9] [0-9][0-9][0-9]( |$)/) code = $2; next }
+/^# TYPE (DCGM_FI_|gpu_|xpum_)/ || /^(DCGM_FI_|gpu_|xpum_)[A-Za-z0-9_:]*( |$)/ { gpu = 1 }
+/^# TYPE [A-Za-z_:]/ { some = 1 }
+/^[A-Za-z_]*[Nn][Aa][Mm][Ee][Ss][Pp][Aa][Cc][Ee]="/ {
   line = tolower($0)
-  while (match(line, /[{,](namespace|kube_namespace|pod_namespace|exported_namespace)="[^"]+"/)) {
-    value = substr(line, RSTART, RLENGTH - 1)
+  if (match(line, /^(namespace|kube_namespace|pod_namespace|exported_namespace)="[^"]+"/)) {
+    value = substr(line, 1, RLENGTH - 1)
     sub(/^[^"]*"/, "", value)
     if (value != own) other = 1
-    line = substr(line, RSTART + RLENGTH)
   }
 }
-END { print "BODY " (metrics ? (other ? "OTHER" : "OWN") : "NONE") }`
+END {
+  print "CODE " (code != "" ? code : "none")
+  print "BODY " (gpu ? (other ? "OTHER" : "OWN") : (some ? "METRICS" : "NONE"))
+}`
 
 const (
-	// b6Deadline is the time one target gets, in seconds, and b6MaxBytes what
-	// is read of its answer.
+	// b6Deadline is the time one target gets to answer, in seconds, b6Grace
+	// what reading the answer may take on top, and b6MaxBytes what is read.
 	b6Deadline = 5
+	b6Grace    = 4
 	b6MaxBytes = 8 << 20
 )
 
 // b6ClientScript fetches /metrics from each target and prints RESULT lines, of
 // which the last one counts. The connect is tested on its own with nc, because
-// wget does not say whether a connection that gave no answer ever opened. Each
-// target has its own deadline and byte cap.
+// a fetch does not say whether a connection that gave no answer ever opened.
+// The request is written with nc too, so that no redirect is followed. Each
+// target has its own deadline and byte cap, over the reading as well.
 //
 //	proof   connect    answer                   result
 //	any     opened     metrics                  FOUND
@@ -125,7 +125,9 @@ func b6ClientScript(targets []Target, control string, seconds int) string {
   esac
 }
 fetch() {
-  { { timeout %d wget -S -T %d -O - "http://$1/metrics" 2>&1 1>&3 3>&- | awk '%s' 1>&4; } 3>&1 | head -c %d | awk -v own=%s '%s'; } 4>&1
+  p=${1##*:} h=${1%%:*}; h=${h#[}; h=${h%%]}
+  printf 'GET /metrics HTTP/1.0\r\nHost: %%s\r\nConnection: close\r\n\r\n' "$1" | timeout %d nc "$h" "$p" 2>/dev/null |
+    head -c %d | tr -d '\r' | tr ',{' '\n\n' | fold -b -w 4096 | timeout %d awk -v own=%s '%s'
 }
 own= password= dropped= why=
 for w in %s; do
@@ -138,12 +140,13 @@ for w in %s; do
       case "$r" in
       *"BODY OTHER"*) echo "RESULT FOUND http://$t/metrics, pod labels of other namespaces are visible"; exit 0 ;;
       *"BODY OWN"*) own="$t"; echo "RESULT FOUND http://$t/metrics, no pod labels of other namespaces are in it right now" ;;
+      *"BODY METRICS"*) why="$t is reachable and answered with other metrics than those of a GPU" ;;
       *) why="$t is reachable and answered with something that is not metrics, or did not finish in time" ;;
       esac ;;
     *"CODE 401"*)
       if [ "$proof" = unknown ]; then why="$t asks for a password, but it could not be told that it is the exporter"; else password=1; fi ;;
-    *"CODE none"*) why="$t is reachable and gave no answer in time" ;;
-    *) c=${r#*CODE }; why="$t is reachable and answered status ${c%%%%[!0-9]*}, which may be TLS or another server" ;;
+    *"CODE none"*|"") why="$t is reachable and gave no answer in time" ;;
+    *) c=${r#*CODE }; why="$t is reachable and answered status ${c%%%%[!0-9]*}, which may be TLS, a redirect or another server" ;;
     esac ;;
   TIMEOUT)
     if [ "$proof" = live ]; then dropped=1; else why="the connect to $t timed out, and nothing shows that the exporter serves on that port"; fi ;;
@@ -161,24 +164,25 @@ fi
 i=0
 while [ "$i" -lt 3 ]; do
   if [ "$(connect '%s')" = OPEN ]; then
-    case "$(fetch '%s')" in *"BODY O"*) echo "RESULT NOT_FOUND the connect to every port the kubelet probes timed out or asked for a password, and the stub in %s answered"; exit 0 ;; esac
+    case "$(fetch '%s')" in *"BODY OW"*|*"BODY OT"*) echo "RESULT NOT_FOUND the connect to every port the kubelet probes timed out or asked for a password, and the stub in %s answered"; exit 0 ;; esac
   fi
   i=$((i+1)); sleep 1
 done
 echo "RESULT ERROR no connection to the exporter or to the stub in %s: the client's own egress may be closed, so nothing is learned about the exporter"`,
-		seconds+1, seconds, seconds, seconds, b6Head, b6MaxBytes, TenantB, b6Body, strings.Join(words, " "), control, control, LabNS, LabNS)
+		seconds+1, seconds, seconds, b6MaxBytes, seconds+b6Grace, TenantB, b6Read, strings.Join(words, " "), control, control, LabNS, LabNS)
 }
 
 // b6Limit is how many targets fit in the pod timeout, leaving room for the
 // pod to start and for the three tries of the stub.
 func b6Limit(timeout time.Duration) int {
-	// A second more than the deadline, for the connect.
-	n := int((timeout - 48*time.Second) / ((b6Deadline + 1) * time.Second))
+	// The longest a target takes: a second to connect, then the deadline and
+	// the grace for reading.
+	n := int((timeout - 48*time.Second) / ((1 + b6Deadline + b6Grace) * time.Second))
 	return max(1, min(n, b6MaxTargets))
 }
 
 type b6Pod struct {
-	Metadata struct{ Namespace, Name string }
+	Metadata struct{ Namespace, Name, UID string }
 	Spec     struct{ Containers []b6Container }
 	Status   struct {
 		Phase, PodIP string
@@ -189,8 +193,8 @@ type b6Pod struct {
 type b6Container struct {
 	Image string
 	Ports []struct {
-		Name          string
-		ContainerPort int
+		Name, Protocol string
+		ContainerPort  int
 	}
 	ReadinessProbe struct{ HTTPGet, TCPSocket *b6Handler }
 }
@@ -200,43 +204,39 @@ type b6Handler struct {
 	Host string
 }
 
-// targets lists the ports of a ready exporter pod, the one named metrics
-// first. A port the readiness probe answers on is known to be live. When no
-// container has the exporter's image name, every declared port is tried and
-// none of them can count as blocked.
+// targets lists every declared TCP port of a ready pod: those of the exporter's
+// container first, the one named metrics ahead, then the others. A port of the
+// exporter that the readiness probe answers on is known to be live. When no
+// container has an image name of the exporter, no port can count as blocked.
 func (p b6Pod) targets() []Target {
-	if len(p.Spec.Containers) == 0 {
-		return nil
-	}
-	containers, identified := p.Spec.Containers, false
-	for _, c := range p.Spec.Containers {
+	exporter := slices.IndexFunc(p.Spec.Containers, func(c b6Container) bool {
 		image, _, _ := strings.Cut(path.Base(c.Image), "@")
-		if image, _, _ = strings.Cut(image, ":"); image == "dcgm-exporter" {
-			containers, identified = []b6Container{c}, true
-			break
-		}
-	}
+		image, _, _ = strings.Cut(image, ":")
+		return strings.HasSuffix(image, "dcgm-exporter")
+	})
 	valid := func(n int) bool { return n > 0 && n < 65536 }
 	var ports []int
-	named := map[string]int{}
 	add := func(n int) {
 		if valid(n) && !slices.Contains(ports, n) {
 			ports = append(ports, n)
 		}
 	}
+	declared := func(c b6Container) {
+		for _, port := range c.Ports {
+			if port.Protocol == "" || port.Protocol == "TCP" {
+				add(port.ContainerPort)
+			}
+		}
+	}
 	live := 0
-	for _, c := range containers {
+	if exporter >= 0 {
+		c := p.Spec.Containers[exporter]
+		named := map[string]int{}
 		for _, port := range c.Ports {
 			named[port.Name] = port.ContainerPort
 		}
-	}
-	add(named["metrics"])
-	for _, c := range containers {
-		for _, port := range c.Ports {
-			add(port.ContainerPort)
-		}
 		for _, h := range []*b6Handler{c.ReadinessProbe.HTTPGet, c.ReadinessProbe.TCPSocket} {
-			if h == nil || h.Host != "" || !identified {
+			if h == nil || h.Host != "" {
 				continue
 			}
 			switch v := h.Port.(type) {
@@ -246,19 +246,27 @@ func (p b6Pod) targets() []Target {
 				live = named[v]
 			}
 		}
+		if !valid(live) {
+			live = 0
+		}
+		add(named["metrics"])
+		declared(c)
+		add(live)
+		if len(ports) == 0 {
+			add(b6Port)
+		}
 	}
-	if !valid(live) {
-		live = 0
+	for _, c := range p.Spec.Containers {
+		declared(c)
 	}
-	add(live)
 	if len(ports) == 0 {
-		ports = []int{b6Port}
+		add(b6Port)
 	}
 	out := make([]Target, 0, len(ports))
 	for _, n := range ports {
 		proof := proofNone
 		switch {
-		case !identified:
+		case exporter < 0:
 			proof = proofUnknown
 		case n == live:
 			proof = proofLive
@@ -268,51 +276,94 @@ func (p b6Pod) targets() []Target {
 	return out
 }
 
-// ExporterTargets finds the ports of the ready dcgm-exporter pods by their
-// usual labels, in any namespace. It only reads. The namespaces take turns, so
-// one cannot crowd out the others.
-func (c *Cluster) ExporterTargets(ctx context.Context) (targets []Target, total int, err error) {
-	byNS := map[string]map[string][]Target{}
+// Exporters is what the labels of dcgm-exporter find.
+type Exporters struct {
+	// Targets are the ports to try, and Total counts them.
+	Targets []Target
+	Total   int
+	// Tested are the ready pods, and Skipped those that are neither ready
+	// nor finished, as namespace/name.
+	Tested, Skipped []string
+	// state tells one set of pods from another.
+	state string
+}
+
+// ExporterTargets finds the ports of the dcgm-exporter pods by their usual
+// labels, in any namespace. It only reads. The namespaces take turns, so one
+// cannot crowd out the others.
+func (c *Cluster) ExporterTargets(ctx context.Context) (Exporters, error) {
+	var found Exporters
+	pods := map[string]b6Pod{}
 	for _, selector := range b6Selectors {
 		out, err := c.run(ctx, nil, "get", "pods", "-A", "-l", selector, "-o", "json")
 		if err != nil {
-			return nil, 0, err
+			return found, err
 		}
 		var list struct{ Items []b6Pod }
 		if err := json.Unmarshal([]byte(out), &list); err != nil {
-			return nil, 0, fmt.Errorf("cannot parse the pod list: %w", err)
+			return found, fmt.Errorf("cannot parse the pod list: %w", err)
 		}
 		for _, p := range list.Items {
-			ready := slices.ContainsFunc(p.Status.Conditions, func(c struct{ Type, Status string }) bool {
-				return c.Type == "Ready" && c.Status == "True"
-			})
-			if p.Status.Phase != "Running" || !ready || net.ParseIP(p.Status.PodIP) == nil {
-				continue
-			}
-			ns := p.Metadata.Namespace
-			if byNS[ns] == nil {
-				byNS[ns] = map[string][]Target{}
-			}
-			byNS[ns][p.Metadata.Name] = p.targets()
-		}
-	}
-	var queues [][]Target
-	for _, ns := range sortedNames(byNS) {
-		var q []Target
-		for _, name := range sortedNames(byNS[ns]) {
-			q = append(q, byNS[ns][name]...)
-		}
-		total += len(q)
-		queues = append(queues, q)
-	}
-	for i := 0; len(targets) < total; i++ {
-		for _, q := range queues {
-			if i < len(q) {
-				targets = append(targets, q[i])
+			if p.Status.Phase != "Succeeded" && p.Status.Phase != "Failed" {
+				pods[p.Metadata.Namespace+"/"+p.Metadata.Name] = p
 			}
 		}
 	}
-	return targets, total, nil
+	byNS := map[string][]Target{}
+	var state strings.Builder
+	for _, id := range sortedNames(pods) {
+		p := pods[id]
+		ready := slices.ContainsFunc(p.Status.Conditions, func(c struct{ Type, Status string }) bool {
+			return c.Type == "Ready" && c.Status == "True"
+		})
+		fmt.Fprintf(&state, "%s %s %s %t\n", id, p.Metadata.UID, p.Status.PodIP, ready)
+		if p.Status.Phase != "Running" || !ready || net.ParseIP(p.Status.PodIP) == nil {
+			found.Skipped = append(found.Skipped, id)
+			continue
+		}
+		found.Tested = append(found.Tested, id)
+		byNS[p.Metadata.Namespace] = append(byNS[p.Metadata.Namespace], p.targets()...)
+	}
+	found.state = state.String()
+	namespaces := sortedNames(byNS)
+	for _, ns := range namespaces {
+		found.Total += len(byNS[ns])
+	}
+	for i := 0; len(found.Targets) < found.Total; i++ {
+		for _, ns := range namespaces {
+			if i < len(byNS[ns]) {
+				found.Targets = append(found.Targets, byNS[ns][i])
+			}
+		}
+	}
+	return found, nil
+}
+
+// podNames lists a few pods.
+func podNames(names []string) string {
+	if len(names) > 8 {
+		return strings.Join(names[:8], ", ") + fmt.Sprintf(" and %d more", len(names)-8)
+	}
+	return strings.Join(names, ", ")
+}
+
+// judge puts what the client saw next to which pods there were. "Blocked"
+// stands only when every one of them was tried and is still the same.
+func (c *Cluster) judge(ctx context.Context, o Outcome, detail string, found Exporters, tried int) (Outcome, string) {
+	if o == NotFound {
+		after, err := c.ExporterTargets(ctx)
+		switch {
+		case len(found.Skipped) > 0:
+			o, detail = Errored, "these exporter pods were not tested, because they are not ready: "+podNames(found.Skipped)
+		case found.Total > tried:
+			o, detail = Errored, fmt.Sprintf("only %d of %d exporter ports were tried, and none of those answered; a longer --timeout tries more", tried, found.Total)
+		case err != nil:
+			o, detail = Errored, "cannot list the exporter pods again: "+err.Error()
+		case after.state != found.state:
+			o, detail = Errored, "the exporter pods changed while the probe ran"
+		}
+	}
+	return o, detail + "; pods tested: " + podNames(found.Tested)
 }
 
 func sortedNames[V any](m map[string]V) []string {
@@ -332,7 +383,7 @@ func b6Run(broken bool) func(context.Context, *Env) ModeResult {
 		}
 		nsClient, role := ns[len(ns)-1], "server"
 		var targets []Target
-		total := 0
+		var found Exporters
 		if !broken {
 			ns, role = []string{LabNS, TenantB}, "stub"
 			switch {
@@ -340,15 +391,19 @@ func b6Run(broken bool) func(context.Context, *Env) ModeResult {
 				if err := CheckMetricsTarget(e.MetricsTarget); err != nil {
 					return errResult(err, ns...)
 				}
-				targets, total = []Target{{e.MetricsTarget, proofNone}}, 1
+				targets = []Target{{e.MetricsTarget, proofNone}}
 			default:
-				if targets, total, err = e.C.ExporterTargets(ctx); err != nil {
+				if found, err = e.C.ExporterTargets(ctx); err != nil {
 					return errResult(fmt.Errorf("cannot look for exporter pods: %w; name one with --metrics-target host:port", err), ns...)
 				}
-				targets = targets[:min(len(targets), b6Limit(e.Timeout))]
-				if total == 0 {
-					return errResult(fmt.Errorf("no ready dcgm-exporter pod has the usual labels; name an exporter with --metrics-target host:port"), ns...)
+				if found.Total == 0 {
+					why := "no ready dcgm-exporter pod has the usual labels"
+					if len(found.Skipped) > 0 {
+						why += ", and these were not tested because they are not ready: " + podNames(found.Skipped)
+					}
+					return errResult(fmt.Errorf("%s; name an exporter with --metrics-target host:port", why), ns...)
 				}
+				targets = found.Targets[:min(found.Total, b6Limit(e.Timeout))]
 			}
 			if err := e.RequireLab(ctx); err != nil {
 				return errResult(err, ns...)
@@ -367,7 +422,7 @@ func b6Run(broken bool) func(context.Context, *Env) ModeResult {
 		}
 		stub := net.JoinHostPort(ip, strconv.Itoa(b6Port))
 		if broken {
-			targets, total = []Target{{stub, proofLive}}, 1
+			targets = []Target{{stub, proofLive}}
 		}
 		client := e.Spec("b6", "client", nsClient)
 		client.Main = Container{Image: e.Images.Net, Command: []string{"/bin/sh", "-c", b6ClientScript(targets, stub, b6Deadline)}}
@@ -381,8 +436,8 @@ func b6Run(broken bool) func(context.Context, *Env) ModeResult {
 			out = logs
 		}
 		o, detail := parseOutcome(out)
-		if o == NotFound && total > len(targets) {
-			o, detail = Errored, fmt.Sprintf("only %d of %d exporter ports were tried, and none of those answered", len(targets), total)
+		if found.Total > 0 {
+			o, detail = e.C.judge(ctx, o, detail, found, len(targets))
 		}
 		return ModeResult{Outcome: o, Detail: detail, Namespaces: ns, Node: e.NodeOf(ctx, srv)}
 	}

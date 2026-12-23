@@ -48,7 +48,7 @@ func closedAddress(t *testing.T) string {
 
 // The real script, run with sh, wget and awk against a stub exporter.
 func TestB6ClientScript(t *testing.T) {
-	for _, tool := range []string{"sh", "wget", "awk", "timeout", "head", "nc"} {
+	for _, tool := range []string{"sh", "awk", "timeout", "head", "tr", "fold", "nc"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip(tool + " is not installed")
 		}
@@ -245,7 +245,8 @@ func TestB6(t *testing.T) {
 		}
 	}
 
-	if r := runB6(t, b6Fake(pods, "RESULT NOT_FOUND no answer\n"), nil); r.Verdict != Pass {
+	ready := exporterPod("gpu-operator", "e1", "10.0.0.1", "True")
+	if r := runB6(t, b6Fake(ready, "RESULT NOT_FOUND no answer\n"), nil); r.Verdict != Pass {
 		t.Errorf("blocked: %+v", r)
 	}
 	if r := runB6(t, b6Fake(pods, "RESULT ERROR tenant-b could not send\n"), nil); r.Verdict != Inconclusive || !strings.Contains(r.Reason, "could not send") {
@@ -313,9 +314,9 @@ func TestB6Proof(t *testing.T) {
 		"probe of another host":           {pod(`[]`, `,"readinessProbe":{"httpGet":{"port":9400,"host":"x"}}`), []Target{{"10.0.0.1:9400", proofNone}}},
 	} {
 		f := b6Fake(c.pod, "")
-		got, total, err := f.env(t, nil).C.ExporterTargets(context.Background())
-		if err != nil || total != len(c.want) || !slices.Equal(got, c.want) {
-			t.Errorf("%s: %v %d %v", name, got, total, err)
+		got, err := f.env(t, nil).C.ExporterTargets(context.Background())
+		if err != nil || got.Total != len(c.want) || !slices.Equal(got.Targets, c.want) {
+			t.Errorf("%s: %+v %v", name, got, err)
 		}
 	}
 }

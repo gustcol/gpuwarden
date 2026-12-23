@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -34,9 +35,11 @@ type fake struct {
 	applyErr   error
 	podList    string // JSON of "get pods -A"
 	podListErr error
-	applied    []map[string]any
-	appliedNS  []string
-	deletedSel []string
+	// podListLater, when set, answers once the client ran.
+	podListLater string
+	applied      []map[string]any
+	appliedNS    []string
+	deletedSel   []string
 }
 
 func newFake() *fake {
@@ -82,6 +85,9 @@ func (f *fake) run(_ context.Context, stdin []byte, name string, args ...string)
 			return nil, []byte(f.podListErr.Error()), f.podListErr
 		}
 		// The label selectors find the same pods twice.
+		if f.podListLater != "" && slices.ContainsFunc(f.calls, func(c call) bool { return c.args[0] == "logs" && c.args[3] == TenantB }) {
+			return []byte(f.podListLater), nil, nil
+		}
 		return []byte(f.podList), nil, nil
 	case args[0] == "get" && args[1] == "pod":
 		pod := args[2]

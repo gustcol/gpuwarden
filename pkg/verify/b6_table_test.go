@@ -16,26 +16,25 @@ import (
 // host name "<connect>-<answer>". The connect outcomes cannot all be had from
 // a test server: a dropped connect needs a firewall.
 const fakeNC = `#!/bin/sh
-for a; do h=$p; p=$a; done
+connect=
+for a; do [ "$a" = -z ] && connect=1; h=$p; p=$a; done
+if [ -n "$connect" ]; then
+  case "$h" in
+  refused-*) exit 1 ;;
+  timedout-*) echo "nc: $h ($h:$p): Connection timed out" >&2; exit 1 ;;
+  *) echo "$h ($h:$p) open" >&2; exit 0 ;;
+  esac
+fi
+cat >/dev/null
+status() { printf 'HTTP/1.1 %s\r\n\r\n' "$1"; }
 case "$h" in
-refused-*) exit 1 ;;
-timedout-*) echo "nc: $h ($h:$p): Connection timed out" >&2; exit 1 ;;
-*) echo "$h ($h:$p) open" >&2; exit 0 ;;
-esac`
-
-const fakeWget = `#!/bin/sh
-for a; do url=$a; done
-h=${url#http://}; h=${h%%:*}
-status() { printf '  HTTP/1.1 %s\r\n' "$1" >&2; }
-case "$h" in
-refused-*) echo "wget: can't connect to remote host ($h): Connection refused" >&2; exit 1 ;;
-timedout-*) echo "wget: download timed out" >&2; exit 1 ;;
-*-metrics) status "200 OK"; printf '%s\n' '# TYPE m gauge' 'm{namespace="other"} 1' ;;
-*-status) status "500 Oops"; echo "wget: server returned error: HTTP/1.1 500 Oops" >&2; exit 1 ;;
-*-password) status "401 Unauthorized"; echo "wget: server returned error: HTTP/1.1 401 Unauthorized" >&2; exit 1 ;;
+refused-*|timedout-*) exit 1 ;;
+*-metrics) status "200 OK"; printf '%s\n' '# TYPE gpu_m gauge' 'gpu_m{namespace="other"} 1' ;;
+*-status) status "500 Oops" ;;
+*-password) status "401 Unauthorized" ;;
 *-content) status "200 OK"; echo '<html></html>' ;;
-*-none) echo "wget: download timed out" >&2; exit 1 ;;
-*-cut) status "200 OK"; echo 'half a li'; sleep 5 ;;
+*-none) exit 1 ;;
+*-cut) status "200 OK"; printf 'half a li'; exec sleep 5 ;;
 esac`
 
 // NOT_FOUND has two rows only: a connect that times out on a live port, and a
@@ -43,7 +42,7 @@ esac`
 // metrics is "could not tell".
 func TestB6Table(t *testing.T) {
 	dir := t.TempDir()
-	for name, script := range map[string]string{"nc": fakeNC, "wget": fakeWget} {
+	for name, script := range map[string]string{"nc": fakeNC} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -101,7 +100,8 @@ func TestB6Table(t *testing.T) {
 // containers never counts as blocked.
 func TestB6Unidentified(t *testing.T) {
 	pod := `{"metadata":{"namespace":"mon","name":"e"},"spec":{"containers":[{"image":"mirror/gpu-telemetry:1","ports":[{"containerPort":9400}],"readinessProbe":{"httpGet":{"port":9400}}},{"image":"other","ports":[{"containerPort":8080}]}]},"status":{"phase":"Running","podIP":"10.0.0.1","conditions":[{"type":"Ready","status":"True"}]}}`
-	got, total, err := b6Fake(pod, "").env(t, nil).C.ExporterTargets(context.Background())
+	found, err := b6Fake(pod, "").env(t, nil).C.ExporterTargets(context.Background())
+	got, total := found.Targets, found.Total
 	want := []Target{{"10.0.0.1:9400", "unknown"}, {"10.0.0.1:8080", "unknown"}}
 	if err != nil || total != 2 || len(got) != 2 || got[0] != want[0] || got[1] != want[1] {
 		t.Errorf("%v %d %v", got, total, err)
