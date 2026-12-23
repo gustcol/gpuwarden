@@ -50,10 +50,10 @@ func Printable(s string) string {
 	return Quoted(s)
 }
 
-// ciMarker starts a command in some CI logs, Azure Pipelines among them, also in
-// the middle of a line. A command that starts with "::" needs a line of its own,
+// ciMarker starts a command in the logs of several CI systems, such as ##vso[ or
+// ##teamcity[, also in the middle of a line. A command that starts with "::" needs a line of its own,
 // and a line end never gets through.
-var ciMarker = regexp.MustCompile(`(?i)##(vso)?\[`)
+var ciMarker = regexp.MustCompile(`##+`)
 
 // Quoted is a name taken from the input, such as a file name, quoted when
 // Escaped would change it.

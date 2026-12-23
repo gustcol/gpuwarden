@@ -164,13 +164,15 @@ func TestScanDirMalformedObjectsAreSkipped(t *testing.T) {
 func TestNamesForTextOutput(t *testing.T) {
 	for _, c := range []struct{ name, quoted, escaped string }{
 		{"pod.yaml", "pod.yaml", "pod.yaml"},
-		{"é #1 ## a::b [x]", "é #1 ## a::b [x]", "é #1 ## a::b [x]"},
+		{"é #1 # a::b [x]", "é #1 # a::b [x]", "é #1 # a::b [x]"},
+		{"a ## b", `"a \x23\x23 b"`, `a \x23\x23 b`},
+		{"##teamcity[x 'y']", `"\x23\x23teamcity[x 'y']"`, `\x23\x23teamcity[x 'y']`},
 		{"a\n::error::x", `"a\n::error::x"`, `a\n::error::x`},
 		{"\x1b[31m\u202e", `"\x1b[31m\u202e"`, `\x1b[31m\u202e`},
 		{"a ##vso[task.x]b", `"a \x23\x23vso[task.x]b"`, `a \x23\x23vso[task.x]b`},
 		{"##VsO[x]", `"\x23\x23VsO[x]"`, `\x23\x23VsO[x]`},
 		{"##[error]x", `"\x23\x23[error]x"`, `\x23\x23[error]x`},
-		{"###[error]##[x", `"#\x23\x23[error]\x23\x23[x"`, `#\x23\x23[error]\x23\x23[x`},
+		{"###[error]##[x", `"\x23\x23\x23[error]\x23\x23[x"`, `\x23\x23\x23[error]\x23\x23[x`},
 		{"#\u200b#[x]", `"#\u200b#[x]"`, `#\u200b#[x]`},
 	} {
 		if got := Quoted(c.name); got != c.quoted {

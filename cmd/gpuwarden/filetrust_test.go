@@ -444,12 +444,12 @@ func TestJSONPatchIsNotIgnored(t *testing.T) {
 // Names come from whoever wrote the files. One with a line end could start a
 // workflow command in a CI log.
 func TestNamesCannotForgeLines(t *testing.T) {
-	const evil = "x\n::error::forged\x1b[31m\u202e##vso[x]##[error]"
+	const evil = "x\n::error::forged\x1b[31m\u202e##vso[x]##[error]##teamcity[x]"
 	dir := t.TempDir()
 	writeFile(t, dir, "ok.yaml", okPod)
 	writeFile(t, dir, evil+"-values.yaml", "replicas: 1\n")
 	writeFile(t, dir, evil+"-bad.yaml", "a: [\n")
-	writeFile(t, dir, "pod.yaml", "apiVersion: v1\nkind: Pod\nmetadata:\n  name: \"x\\n::error::forged\\e[31m\\u202e##VSO[x]##[error]\"\n  namespace: \"n\\n::error::forged\"\n"+
+	writeFile(t, dir, "pod.yaml", "apiVersion: v1\nkind: Pod\nmetadata:\n  name: \"x\\n::error::forged\\e[31m\\u202e##VSO[x]##[error]##teamcity[x]\"\n  namespace: \"n\\n::error::forged\"\n"+
 		"spec:\n  hostPID: true\n  containers: [{name: \"c\\n::error::forged\", securityContext: {privileged: true}}]\n")
 	for _, args := range [][]string{{"--dir", dir}, {"--dir", dir, "--system-namespaces", "n*"}} {
 		_, out, errOut := capture(t, func() int { return scan(args) })
