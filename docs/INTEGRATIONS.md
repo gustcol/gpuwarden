@@ -55,8 +55,8 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
    FlowCollector on Kubernetes and on OpenShift.
 2. **Prometheus output.** Built, see below. Not yet run on a cluster.
 3. **Helm chart.** Trying the agent on a cluster should take one command.
-4. **Slurm sources and SARIF.** SARIF is built, see below. No upload from a real
-   repository has been tried.
+4. **Slurm sources and SARIF.** SARIF is built and was tried on GitHub, see
+   below. The Slurm sources are not in it.
 5. **OpenTelemetry, OpenReports, Hubble and Tetragon**, when a user asks for one.
 
 ## Rules every integration follows
@@ -730,8 +730,9 @@ kubectl port-forward service/policy-reporter-ui 8082:8080 -n policy-reporter
 code scanning can show findings for manifests. A workflow to copy is in
 [examples/gpuwarden-code-scanning.yml](examples/gpuwarden-code-scanning.yml).
 It uses the composite action in [action.yml](../action.yml), which builds
-GPUWarden from the source at the commit you pin. No upload from a real
-repository has been tried yet.
+GPUWarden from the source at the commit you pin. The workflow was tried once in a
+pull request on GitHub: each finding showed up at the first line of its object, a
+fixed one closed on its own, and an incomplete scan was not uploaded.
 
 The action needs Go on the runner. `ubuntu-latest` has it and `ubuntu-slim`
 does not. It does not install Go or change `PATH` or `GOTOOLCHAIN` for your other
