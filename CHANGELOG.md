@@ -29,6 +29,12 @@ the text of the GitHub release. The version rules are in
 
 - `correlate` took more than 64 runs of one job ID as contradicting rows, so a
   job requeued that often lost its XLR-004 finding.
+- `correlate`: XLR-003 and XLR-004 could name the wrong Slurm job and tenant
+  for traffic of a node. XLR-003 took the only job that overlapped the
+  transfer, even one that held the node for part of it, and XLR-004 took the
+  job at the start of a flow record that ran on past it. The findings are still
+  reported, now without a job or tenant when the records do not all fall inside
+  one job, the node also runs pods, or `--sacct-span` does not cover them.
 
 ### Security
 

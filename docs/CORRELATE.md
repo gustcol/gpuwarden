@@ -257,6 +257,17 @@ case. It is not a probability and was not calibrated.
 
 XLR-004 can only draw on two layers, so it never rates above medium.
 
+A flow record can cover a long time, and jobs come and go on a node. XLR-003
+names a Slurm job and tenant for a node only when every flow record behind the
+finding lies inside that one job from start to end. XLR-004 does the same for
+an end of a flow that is a node. Both also need a node that runs no pods, since a
+pod on the host network looks the same, and a `--sacct-span` that covers the
+records, since a job may otherwise be missing from the file
+([why](GUIDE.md#the-period-of-the-sacct-output)). Otherwise, and when rows of
+the `sacct` output could not be read, the finding stays, leaves the job and
+tenant out, and says why. A job that was still running counts only up to the
+last time in its own `sacct` file.
+
 ### Rules that could not run, or not fully
 
 A rule that lacks a layer it needs is listed as `not_evaluated` with the

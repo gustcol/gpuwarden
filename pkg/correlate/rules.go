@@ -738,6 +738,7 @@ func ruleOutflow(ix *index) ruleOut {
 	limit := float64(ix.cfg.OutflowBytes)
 	var out ruleOut
 	burst := 0
+	owner := ix.attribution(ix.sacctSeen())
 	for _, k := range keys {
 		// A record no longer than the window counts in full at its start. A
 		// longer one is an aggregate: its bytes are spread evenly over the
@@ -829,7 +830,7 @@ func ruleOutflow(ix *index) ruleOut {
 				}
 			}
 			if len(idx) > 0 {
-				out.findings = append(out.findings, ix.outflowFinding(k, idx, from, to, detect, firstSeen, seenKey, flowStart))
+				out.findings = append(out.findings, ix.outflowFinding(k, idx, from, to, detect, firstSeen, seenKey, flowStart, owner))
 			}
 		}
 		for n, t := range cands {
@@ -862,7 +863,7 @@ func ruleOutflow(ix *index) ruleOut {
 	return out
 }
 
-func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, firstSeen map[string]time.Time, seenKey func(Flow) string, flowStart time.Time) Finding {
+func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, firstSeen map[string]time.Time, seenKey func(Flow) string, flowStart time.Time, owner *attribution) Finding {
 	var total int64
 	perPeer := map[string]int64{}
 	var refs []Ref
@@ -914,8 +915,14 @@ func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, f
 	switch {
 	case k.Pod == "":
 		js := ix.slurmAt(k.Node, start, end)
-		if len(js) == 1 {
-			f.Entities.Job, f.Entities.Tenant = js[0].ID, js[0].Tenant
+		if ix.hasSacct {
+			// Over the whole of every record, not only the episode: a
+			// record may run on past the job.
+			first, last := ix.flows[idx[0]].Time, flowEnd(ix.flows[idx[0]])
+			for _, i := range idx[1:] {
+				first, last = minTime(first, ix.flows[i].Time), maxTime(last, flowEnd(ix.flows[i]))
+			}
+			owner.nameFlows(&f, k.Node, first, last, "flow records")
 		}
 		if len(js) == 0 && ix.hasSacct && !ix.inventory(k.Node) {
 			f.Evidence = append(f.Evidence, ix.absence(Scheduler,
@@ -1006,7 +1013,9 @@ func ruleCrossTenant(ix *index) ruleOut {
 		refs                   []Ref
 		first, last, detect    time.Time
 		ambiguous, established bool
+		past                   map[string]string // ends whose job cannot be named, and why
 	}
+	owner := ix.attribution(ix.sacctSeen())
 	accs := map[pair]*acc{}
 	var order []pair
 	unresolved, noTenant, shared, disputed := 0, 0, 0, 0
@@ -1065,9 +1074,20 @@ func ruleCrossTenant(ix *index) ruleOut {
 		}
 		a := accs[p]
 		if a == nil {
-			a = &acc{src: sk, dst: dk, srcJobs: src, dstJobs: dst, first: f.Time}
+			a = &acc{src: sk, dst: dk, srcJobs: src, dstJobs: dst, first: f.Time, past: map[string]string{}}
 			accs[p] = a
 			order = append(order, p)
+		}
+		for _, e := range []struct {
+			k    wkey
+			jobs []*Job
+		}{{sk, src}, {dk, dst}} {
+			key := e.k.String() + "|" + jobIDs(e.jobs)
+			if e.k.Pod == "" && a.past[key] == "" {
+				if why := owner.flowEndOwner(e.k.Node, e.jobs, f.Time, flowEnd(f)); why != "" {
+					a.past[key] = why
+				}
+			}
 		}
 		a.flows++
 		a.bytes = addBytes(a.bytes, addBytes(f.BytesOut, f.BytesIn))
@@ -1093,12 +1113,28 @@ func ruleCrossTenant(ix *index) ruleOut {
 		if !a.established {
 			f.DetectableAt = a.first
 		}
+		// end says who held one end, or why that is not said.
+		end := func(k wkey, jobs []*Job, verb string, job, tenant *string) string {
+			why := a.past[k.String()+"|"+jobIDs(jobs)]
+			if why == "" {
+				return fmt.Sprintf("%s %sto tenant %s", jobIDs(jobs), verb, *tenant)
+			}
+			*job, *tenant = "", ""
+			f.Notes = append(f.Notes, why+", so no job or tenant is named for that end")
+			return fmt.Sprintf("the job behind the flows of %s cannot be told", k.Node)
+		}
+		who := end(a.src, a.srcJobs, "belongs ", &f.Entities.Job, &f.Entities.Tenant)
+		verb := ""
+		if f.Entities.Job == "" {
+			verb = "belongs " // there is no first half to carry the verb
+		}
+		who += " and " + end(a.dst, a.dstJobs, verb, &f.Entities.PeerJob, &f.Entities.PeerTenant)
 		var jrefs []Ref
 		for _, j := range append(append([]*Job{}, a.srcJobs...), a.dstJobs...) {
 			jrefs = append(jrefs, j.Ref)
 		}
 		f.Evidence = []Evidence{
-			ix.evidence(Scheduler, fmt.Sprintf("%s belongs to tenant %s and %s to tenant %s", jobIDs(a.srcJobs), st, jobIDs(a.dstJobs), dt), jrefs),
+			ix.evidence(Scheduler, who, jrefs),
 			ix.evidence(Network, fmt.Sprintf("%d flows, %d bytes in total, between %s and %s", a.flows, a.bytes, a.src, a.dst), a.refs),
 		}
 		if a.ambiguous {

@@ -489,6 +489,7 @@ func TestCrossTenantBenign(t *testing.T) {
 		f.Time = at(60).Add(10 * time.Second)
 		f.PeerScope, f.PeerNode = ScopeCluster, "s1"
 	})
+	w.span(0, 120) // without it no Slurm end is named
 	cfg := DefaultConfig()
 	cfg.PlatformTenants = []string{"monitoring"}
 	rep := Analyze(w.ds(t), cfg)
