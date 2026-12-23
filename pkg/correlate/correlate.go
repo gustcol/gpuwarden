@@ -207,6 +207,11 @@ type Config struct {
 	// a node that merely sends no inventory may have a failed or stopped
 	// agent.
 	SlurmNodes []string
+	// GPUIndexNodes are nodes on which the operator says that Slurm GPU index
+	// N is the device /dev/nvidiaN and DCGM GPU N. Slurm numbers GPUs by PCI
+	// bus (or by gres.conf), the kernel numbers devices on its own, so this is
+	// not assumed. It matters only with scontrol input.
+	GPUIndexNodes []string
 	// Exemptions are platform pods that hold a GPU without a request.
 	Exemptions []anomaly.Exemption
 
