@@ -361,7 +361,12 @@ func ruleHiddenMiner(ix *index) ruleOut {
 	byPeer := map[peerKey][]int{}
 	known := 0
 	for i, f := range ix.flows {
-		if f.PeerScope != ScopeExternal || f.Peer == "" || f.BytesOut+f.BytesIn > ix.cfg.BeaconMaxBytes {
+		// A sampled record holds about one byte in N of what was sent.
+		small := ix.cfg.BeaconMaxBytes
+		if s := f.Sampling; s != nil && *s > 1 {
+			small /= *s
+		}
+		if f.PeerScope != ScopeExternal || f.Peer == "" || f.BytesOut+f.BytesIn > small {
 			continue
 		}
 		if contains(ix.cfg.KnownPeers, f.Peer) || contains(ix.cfg.KnownPeers, fmt.Sprintf("%s:%d", f.Peer, f.PeerPort)) {

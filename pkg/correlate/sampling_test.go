@@ -71,3 +71,31 @@ func TestReadFlowsSamplingRange(t *testing.T) {
 		}
 	}
 }
+
+// A sampled record holds about one byte in N of what was sent, so the limit
+// for a "small" flow of XLR-002 has to allow for that.
+func TestBeaconSizeOfSampledFlows(t *testing.T) {
+	n := func(v int64) *int64 { return &v }
+	beacons := func(bytes int64, sampling *int64) int {
+		w := &world{}
+		for i := range 30 {
+			w.flow(i, "gpu-node-0", "tenant-a", "train-0", bytes, func(f *Flow) { f.Sampling = sampling })
+		}
+		return len(findings(run(t, w.ds(t)), IDHiddenMiner))
+	}
+	const small, big = 4 << 10, 600 << 10
+	for _, c := range []struct {
+		name     string
+		bytes    int64
+		sampling *int64
+		found    int
+	}{
+		{"not stated", big, nil, 1}, {"every packet", big, n(1), 1}, {"unknown", big, n(0), 1},
+		{"sampled, large before sampling", big, n(50), 0}, {"sampled, small", small, n(50), 1},
+		{"huge interval", 1 << 50, n(1 << 30), 0},
+	} {
+		if got := beacons(c.bytes, c.sampling); got != c.found {
+			t.Errorf("%s: %d findings, want %d", c.name, got, c.found)
+		}
+	}
+}
