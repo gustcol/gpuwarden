@@ -234,16 +234,59 @@ func TestVolumeClassResolution(t *testing.T) {
 		opts     rules.Options
 		want     int
 	}{
-		"annotation wins over the field":  {docs(plain, sealed, claim(ann("plain"), "storageClassName: sealed")), rules.Options{}, 1},
-		"annotation wins, other way":      {docs(plain, sealed, claim(ann("sealed"), "storageClassName: plain")), rules.Options{}, 0},
-		"an empty annotation is no class": {docs(def("d", ga, ""), claim(ann(""), "")), rules.Options{}, 0},
-		"template annotation":             {docs(plain, sealed, set(ann("plain"))), rules.Options{}, 1},
-		"beta default annotation":         {docs(def("d", beta, ""), claim("", "")), rules.Options{}, 1},
-		"all default classes are judged":  {docs(def("a", ga, "encrypted: 'true'"), def("b", beta, ""), claim("", "")), rules.Options{}, 1},
-		"live template with named class":  {docs(plain, sealed, set(ann("plain")), pvc("team", "d-s-0", "sealed")), rules.Options{FromCluster: true}, 1},
+		"annotation wins over the field":          {docs(plain, sealed, claim(ann("plain"), "storageClassName: sealed")), rules.Options{}, 1},
+		"both are judged when they differ":        {docs(plain, sealed, claim(ann("sealed"), "storageClassName: plain")), rules.Options{}, 1},
+		"also on a cluster":                       {docs(plain, sealed, claim(ann("sealed"), "storageClassName: plain")), rules.Options{FromCluster: true}, 1},
+		"an empty annotation hides nothing":       {docs(plain, claim(ann(""), "storageClassName: plain")), rules.Options{}, 1},
+		"nor on a cluster":                        {docs(plain, claim(ann(""), "storageClassName: plain")), rules.Options{FromCluster: true}, 1},
+		"empty annotation, no field":              {docs(def("d", ga, ""), claim(ann(""), "")), rules.Options{}, 1},
+		"empty annotation on a template":          {docs(plain, strings.Replace(set(ann("")), "sealed", "plain", 1)), rules.Options{}, 1},
+		"empty annotation on an ephemeral volume": {docs(plain, pod("team", "a", "", "", "volumes: [{name: v, ephemeral: {volumeClaimTemplate: {metadata: {annotations: {volume.beta.kubernetes.io/storage-class: ''}}, spec: {storageClassName: plain}}}}]")), rules.Options{}, 1},
+		"template annotation":                     {docs(plain, sealed, set(ann("plain"))), rules.Options{}, 1},
+		"beta default annotation":                 {docs(def("d", beta, ""), claim("", "")), rules.Options{}, 1},
+		"all default classes are judged":          {docs(def("a", ga, "encrypted: 'true'"), def("b", beta, ""), claim("", "")), rules.Options{}, 1},
+		"live template with named class":          {docs(plain, sealed, set(ann("plain")), pvc("team", "d-s-0", "sealed")), rules.Options{FromCluster: true}, 1},
 	} {
 		if f := judge(t, c.manifest, c.opts).of("GPW-321"); len(f) != c.want {
 			t.Errorf("%s: %d findings, want %d: %+v", name, len(f), c.want, f)
+		}
+	}
+}
+
+// A claim that asks for no class is said, not passed over.
+func TestVolumeClaimWithoutClass(t *testing.T) {
+	const want = "asks for no StorageClass"
+	for name, manifest := range map[string]string{
+		"empty field":            pvc("team", "a", "''"),
+		"bound by volume name":   "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: c, namespace: team}\nspec: {storageClassName: '', volumeName: pv}",
+		"empty annotation alone": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: c, namespace: team, annotations: {volume.beta.kubernetes.io/storage-class: ''}}\nspec: {}",
+		"not a name":             pvc("team", "a", "5"),
+		"ephemeral volume":       pod("team", "a", "", "", "volumes: [{name: v, ephemeral: {volumeClaimTemplate: {spec: {storageClassName: ''}}}}]"),
+		"statefulset template":   "apiVersion: apps/v1\nkind: StatefulSet\nmetadata: {name: s, namespace: team}\nspec: {volumeClaimTemplates: [{spec: {storageClassName: ''}}]}",
+	} {
+		got := judge(t, manifest, rules.Options{})
+		if !strings.Contains(got.said("GPW-321", rules.SkipNotJudged), want) {
+			t.Errorf("%s: %+v", name, got.skips)
+		}
+	}
+}
+
+// An encryption flag without a file is no encryption.
+func TestEmptyEncryptionFlag(t *testing.T) {
+	const f = "--encryption-provider-config"
+	for name, c := range map[string]struct {
+		flags string
+		want  int
+	}{
+		"empty value":        {", '" + f + "='", 1},
+		"last one wins":      {", '" + f + "=/etc/e', '" + f + "='", 1},
+		"nothing follows":    {", '" + f + "'", 1},
+		"a flag follows":     {", '" + f + "', '--v=4'", 1},
+		"value as next word": {", '" + f + "', /etc/e", 0},
+		"set after empty":    {", '" + f + "=', '" + f + "=/etc/e'", 0},
+	} {
+		if got := judge(t, kubeAPIServer("a", "kube-system", c.flags), rules.Options{}).of("GPW-320"); len(got) != c.want {
+			t.Errorf("%s: %d findings, want %d", name, len(got), c.want)
 		}
 	}
 }

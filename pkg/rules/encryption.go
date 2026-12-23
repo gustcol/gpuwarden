@@ -5,6 +5,7 @@ package rules
 
 import (
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -88,13 +89,24 @@ func checkSecretsAtRest(c *scanInput) []hit {
 	return out
 }
 
-// hasFlag reports whether a container of the pod is started with flag.
+// hasFlag reports whether a container of the pod is started with flag and a
+// value for it. As in kube-apiserver, the last occurrence counts.
 func hasFlag(pod model.Resource, flag string) bool {
 	for _, ctr := range model.Containers(model.Map(pod, "spec")) {
-		for _, a := range append(model.Strings(ctr, "command"), model.Strings(ctr, "args")...) {
-			if a == flag || strings.HasPrefix(a, flag+"=") {
-				return true
+		words := append(model.Strings(ctr, "command"), model.Strings(ctr, "args")...)
+		value := ""
+		for i, a := range words {
+			if v, ok := strings.CutPrefix(a, flag+"="); ok {
+				value = v
+			} else if a == flag {
+				value = ""
+				if i+1 < len(words) && !strings.HasPrefix(words[i+1], "-") {
+					value = words[i+1]
+				}
 			}
+		}
+		if value != "" {
+			return true
 		}
 	}
 	return false
@@ -148,17 +160,26 @@ var defaultClassAnnotations = []string{"storageclass.kubernetes.io/is-default-cl
 
 const claimClassAnnotation = "volume.beta.kubernetes.io/storage-class"
 
-// claimClass is the class a claim or a claim template asks for, resolved like
-// GetPersistentVolumeClaimClass: the beta annotation first, then the field.
-// named is false when it asks for none and gets the default. An empty name
-// that is named means no class at all.
+// claimClasses are the classes a claim or a claim template asks for. Kubernetes
+// takes the beta annotation before the field:
 // https://github.com/kubernetes/component-helpers/blob/v0.34.0/storage/volume/helpers.go
-func claimClass(claim map[string]any) (class string, named bool) {
-	if v, ok := model.Map(claim, "metadata", "annotations")[claimClassAnnotation].(string); ok {
-		return v, true
+// An annotation can be added to a claim that is already bound, so it never
+// hides the field: when both name a class, both are judged, and an empty
+// annotation is ignored. named is false when the claim gets the default class.
+// none says that it asks for no class, so nothing shows what is behind it.
+func claimClasses(claim map[string]any) (names []string, named, none bool) {
+	annotation, annotated := model.Map(claim, "metadata", "annotations")[claimClassAnnotation]
+	field, set := model.Map(claim, "spec")["storageClassName"]
+	fromAnnotation, _ := annotation.(string)
+	fromField, _ := field.(string)
+	if fromAnnotation != "" {
+		names = append(names, fromAnnotation)
 	}
-	v, ok := model.Map(claim, "spec")["storageClassName"].(string)
-	return v, ok
+	if fromField != "" && fromField != fromAnnotation {
+		names = append(names, fromField)
+	}
+	none = set && fromField == "" || !set && annotated && fromAnnotation == ""
+	return names, set || fromAnnotation != "", none
 }
 
 type volumeClaim struct {
@@ -205,7 +226,7 @@ func (c *scanInput) volumeClaims() []volumeClaim {
 // A template that names its class is judged either way.
 func (c *scanInput) claimsRead(set model.Resource, template map[string]any) bool {
 	// In files anybody can add a claim, which must not remove a finding.
-	if _, named := claimClass(template); named || !c.sc.fromCluster {
+	if _, named, _ := claimClasses(template); named || !c.sc.fromCluster {
 		return false
 	}
 	replicas, first := 1.0, 0.0
@@ -220,7 +241,7 @@ func (c *scanInput) claimsRead(set model.Resource, template map[string]any) bool
 		claims[pvc.Name()] = true
 	}
 	// The count of claims bounds the loop, whatever replicas says.
-	if replicas < 1 || replicas > float64(len(claims)) {
+	if replicas < 1 || replicas > float64(len(claims)) || first < 0 || first > math.MaxInt32 {
 		return false
 	}
 	prefix := model.Str(template, "metadata", "name") + "-" + set.Name() + "-"
@@ -246,14 +267,13 @@ func checkVolumeClasses(c *scanInput) []hit {
 	users := map[string]map[string]bool{} // class name -> tenant namespaces
 	for _, claim := range c.volumeClaims() {
 		ns := claim.namespace
-		var names []string
-		if v, named := claimClass(claim.claim); named {
-			if v != "" {
-				names = []string{v}
-			}
-		} else {
+		names, named, none := claimClasses(claim.claim)
+		if none {
+			c.sc.unknown("a volume claim asks for no StorageClass; the volume behind it was not judged")
+		}
+		if !named {
 			names = defaults
-			if len(names) == 0 {
+			if len(names) == 0 && !none {
 				c.sc.unknown("a volume claim names no StorageClass and no default one was read")
 			}
 		}

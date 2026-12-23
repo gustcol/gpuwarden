@@ -399,6 +399,9 @@ arguments in the catalog entry:
 - `--profile`, `--platform` and `--fail-on` work as they do in `scan`.
 
 A `--config` file can't be used, because AICR mounts no file of yours.
+So `aicr` can't be told about confidential namespaces or handlers yet. Its
+confidential computing rules run only when the cluster itself makes the claim,
+through a runtime class, a node label or the GPU Operator.
 
 ### What it checks and what it doesn't
 

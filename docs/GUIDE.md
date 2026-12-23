@@ -716,13 +716,13 @@ your own with `confidentialHandlers`.
 | --- | --- | --- | --- |
 | GPW-300 | high | configured | pod or workload in a declared namespace with no runtime class, or with a handler that is not confidential |
 | GPW-301 | medium, high in a declared namespace | configured | pod on a development or debug confidential class |
-| GPW-302 | medium, high for path, kernel, image, initrd, firmware, firmware_volume, jailer_path, virtio_fs_daemon or guest_hook_path | configured | confidential pod with any `io.katacontainers.config.*` annotation other than `cc_init_data`, the agent policy and the sizing ones (`default_vcpus`, `default_max_vcpus`, `default_memory`, `memory_slots`, `default_gpus`, `default_gpu_model`). That includes `kernel_params`, which some Confidential Containers guides use. Only the names are shown, never their values |
+| GPW-302 | medium, high for path, kernel, image, initrd, firmware, firmware_volume, jailer_path, virtio_fs_daemon or guest_hook_path | configured | confidential pod with any `io.katacontainers.config.*` annotation other than `cc_init_data`, the agent policy and the sizing ones (`default_vcpus`, `default_max_vcpus`, `default_memory`, `memory_slots`, `default_gpus`, `default_gpu_model`). That includes `kernel_params`, which some Confidential Containers guides use. Only the names are shown, high ones first, never their values. Not looked at: `io.katacontainers.enable_vcpus_pinning`, `asset_hash_type`, `container.resource.*` and `sgx.intel.com/epc`, which in the Kata 4.5.0 source change host pinning, how an annotated asset is checked, or resources, and not what the guest is built from |
 | GPW-303 | medium, low on OpenShift | configured | confidential pod with neither `cc_init_data` nor an agent policy annotation. A policy built into the guest image is not visible |
 | GPW-304 (experimental) | medium, high for failed or devtools on a node with confidential pods | reported by the node | `nvidia.com/cc.mode.state` failed or devtools, different from `cc.mode`, or ready while off |
 | GPW-305 (experimental) | high | reported by the node | confidential GPU pod on a node whose state is not `on` or `ppcie` |
 | GPW-306 (experimental) | medium, high for devtools | configured | Kata sandbox workloads with the CC manager off, or with a default mode of `off` or `devtools`, whatever the node labels say |
 | GPW-307 (experimental) | medium | reported by the node | MIG or replicas on a node in confidential computing mode |
-| GPW-308 | medium | configured | a key broker (Trustee) in the cluster that runs the confidential workloads |
+| GPW-308 | medium | configured | a key broker (Trustee) in the cluster that runs the confidential workloads. One that is not recognized is only noted |
 | GPW-309 (experimental) | medium | reported by the node | one node offering both `nvidia.com/pgpu` and `nvidia.com/gpu` |
 | GPW-323 | low | configured | confidential pod with an RDMA device or a secondary network |
 
@@ -738,7 +738,7 @@ that is on does not show that data is protected.
 | Rule | Severity | What it reports |
 | --- | --- | --- |
 | GPW-320 | low, medium with a claim | OpenShift `spec.encryption.type` unset or `identity`, or a `kube-apiserver` pod without `--encryption-provider-config`. Managed control planes and k3s show neither, and are noted as not judged. The file behind the flag is not read |
-| GPW-321 | low, medium in a declared namespace | tenant PersistentVolumeClaim on a Ceph CSI or Longhorn StorageClass without `encrypted: "true"`, or on local-path. The class is the one Kubernetes would use: the `volume.beta.kubernetes.io/storage-class` annotation, then `spec.storageClassName`, then every default class. One finding per class. Cloud and other provisioners are noted as not judged |
+| GPW-321 | low, medium in a declared namespace | tenant PersistentVolumeClaim on a Ceph CSI or Longhorn StorageClass without `encrypted: "true"`, or on local-path. The class is the one Kubernetes would use: the `volume.beta.kubernetes.io/storage-class` annotation, then `spec.storageClassName`, then every default class. When the annotation and the field name different classes, both are judged, and an empty annotation is ignored. A claim that asks for no class is noted as not judged. One finding per class. Cloud and other provisioners are noted as not judged |
 | GPW-322 | low, medium with declared namespaces | Cilium without WireGuard or IPsec, Calico without WireGuard, or OVN-Kubernetes without IPsec. Other network plugins are not judged |
 | GPW-130 (Slurm) | low | `TLSType` is `tls/none` or unset on Slurm 25.05 or newer |
 

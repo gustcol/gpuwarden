@@ -603,3 +603,21 @@ func TestKataAnnotationAllowlist(t *testing.T) {
 		t.Errorf("hostile name: %+v", f)
 	}
 }
+
+// Filler annotations must not push a high one out of the message, and a value
+// Kata would refuse is not the harmless one.
+func TestKataAnnotationOrderAndOddValues(t *testing.T) {
+	var filler []string
+	for _, k := range []string{"a1", "a2", "a3", "a4", "a5", "a6", "a7", "a8"} {
+		filler = append(filler, "io.katacontainers.config.agent."+k+": v")
+	}
+	ann := strings.Join(filler, ", ") + ", io.katacontainers.config.hypervisor.kernel: /k"
+	f := judge(t, docs(snp, pod("team", "a", "kata-qemu-snp", ann, "")), rules.Options{}).of("GPW-302")
+	if len(f) != 1 || f[0].Severity != "high" || !strings.Contains(f[0].Message, "annotation: kernel,") {
+		t.Errorf("kernel is not named first: %+v", f)
+	}
+	f = judge(t, docs(snp, pod("team", "a", "kata-qemu-snp", "io.katacontainers.config.runtime.disable_guest_seccomp: 'yes'", "")), rules.Options{}).of("GPW-302")
+	if len(f) != 1 {
+		t.Errorf("odd value: %+v", f)
+	}
+}

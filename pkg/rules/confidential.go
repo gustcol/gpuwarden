@@ -544,36 +544,48 @@ func (c *scanInput) confidentialWorkloads() []workload {
 	return slices.DeleteFunc(c.workloads(), func(w workload) bool { return !w.tee(c.sc) })
 }
 
+// highFirst lists every high name and then as many of the others as fit, so no
+// number of them pushes a high one out of the message.
+func highFirst(high, rest []string) string {
+	shown := max(0, min(len(rest), maxPlaces-len(high)))
+	list := strings.Join(append(slices.Clone(high), rest[:shown]...), ", ")
+	if n := len(rest) - shown; n > 0 {
+		list += fmt.Sprintf(" and %d more", n)
+	}
+	return list
+}
+
 // GPW-302. Only the annotation names are reported, never their values:
 // kernel parameters can hold tokens.
 func checkKataAnnotations(c *scanInput) []hit {
 	var out []hit
 	for _, w := range c.confidentialWorkloads() {
-		var set []string
-		high := false
+		var high, rest []string
 		for _, key := range slices.Sorted(maps.Keys(w.annotations)) {
 			if !strings.HasPrefix(key, kataConfig) || slices.Contains(kataHarmless, key) {
 				continue
 			}
 			// Two values that ask for what is safe anyway.
 			value := fmt.Sprint(w.annotations[key])
-			if off, _ := strconv.ParseBool(value); key == kataSeccompOff && !off {
+			if off, err := strconv.ParseBool(value); key == kataSeccompOff && err == nil && !off {
 				continue
 			}
 			if key == kataHypervisor+"shared_fs" && value == "none" {
 				continue
 			}
-			base, hypervisor := strings.CutPrefix(key, kataHypervisor)
-			high = high || hypervisor && slices.Contains(kataTrustedBase, base)
 			name := strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(key, kataHypervisor), kataRuntime), kataConfig)
-			set = append(set, printable(name))
+			if base, hypervisor := strings.CutPrefix(key, kataHypervisor); hypervisor && slices.Contains(kataTrustedBase, base) {
+				high = append(high, printable(name))
+			} else {
+				rest = append(rest, printable(name))
+			}
 		}
-		if len(set) == 0 {
+		if len(high)+len(rest) == 0 {
 			continue
 		}
-		x := hit{res: w.res, message: "confidential pod sets these Kata options by annotation: " + shortList(set) +
+		x := hit{res: w.res, message: "confidential pod sets these Kata options by annotation: " + highFirst(high, rest) +
 			"; whether the node accepts them depends on its Kata configuration, which was not read"}
-		if high {
+		if len(high) > 0 {
 			x.severity = "high"
 		}
 		out = append(out, x)
@@ -904,7 +916,7 @@ func checkBrokerInCluster(c *scanInput) []hit {
 		}
 	}
 	if len(found) == 0 {
-		c.sc.uncovered("no key broker was found in this input; one that runs outside the cluster was not checked")
+		c.sc.uncovered("no key broker was recognized in this input; one that runs outside the cluster was not checked")
 		return nil
 	}
 	sort.SliceStable(found, func(i, j int) bool {
