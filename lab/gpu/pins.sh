@@ -1,0 +1,56 @@
+# shellcheck shell=bash
+# shellcheck disable=SC2034  # read by the scripts that source this file
+# Every file the GPU lab kit downloads, pinned by version and SHA-256.
+# Taken from the vendor's release page or package index on 2026-12-23.
+# Distribution packages (jq, build tools, kernel headers) are not listed here:
+# apt checks them against the signed Ubuntu index.
+
+GO_VERSION=1.27.5
+GO_URL="https://go.dev/dl/go$GO_VERSION.linux-amd64.tar.gz"
+GO_SHA=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+
+SNPGUEST_VERSION=0.12.0
+SNPGUEST_URL="https://github.com/virtee/snpguest/releases/download/v$SNPGUEST_VERSION/snpguest"
+SNPGUEST_SHA=71bdc1862543f5e566e5b2726d31f2216f4b558a006ad895ee929fbb84f2fb12
+
+NVATTEST_VERSION=2.1.0
+NVATTEST_BASE="https://developer.download.nvidia.com/compute/nvat/$NVATTEST_VERSION/local_installers"
+NVATTEST_SHA_2204=3dbad9b174704c791f4c62efab7a15cf6c8dbbd9c7612dd8126e4c6c728b9ca8
+NVATTEST_SHA_2404=0345dedb6f61aca3d14da2c1d02fae210851f87204fa256a0943d7bbbb07f6bb
+
+# NVIDIA's CUDA apt repository, used only when the VM has no GPU driver.
+NV_DRIVER_BRANCH=595
+NV_DRIVER_VERSION=595.112.13-1ubuntu1
+CUDA_KEYRING_SHA_2204=d93190d50b98ad4699ff40f4f7af50f16a76dac3bb8da1eaaf366d47898ff8df
+CUDA_KEYRING_SHA_2404=d2a6b11c096396d868758b86dab1823b25e14d70333f1dfa74da5ddaf6a06dba
+
+NCT_VERSION=1.20.3-1
+NCT_BASE="https://nvidia.github.io/libnvidia-container/stable/deb/amd64"
+# package name and sha256, one per line
+NCT_DEBS="libnvidia-container1 7c129408d0b3a6c0cba555a5824cf3694bcdf36caf7ba08b970022c05614b304
+libnvidia-container-tools 4ae4c17443879ea89b6edc8b0f90781bb10371db5e712b7b9ce413e2cb00462b
+nvidia-container-toolkit-base 4c71bb7336a2730a039ee87ed70e518fa004474b73fceaa8be95d04c9920b79c
+nvidia-container-toolkit 64253d6d92991f9b016ff30650c3eb7e0d51855f6f422bf6e80562760388f88c"
+
+K3S_VERSION=v1.35.12+k3s1
+K3S_BASE="https://github.com/k3s-io/k3s/releases/download/v1.35.12%2Bk3s1"
+K3S_SHA=441bc6a6df0a6a6dae20a7519ac574b4c460676c5e910bdfe4e4218c74e33d24
+K3S_AIRGAP_SHA=33821dc11f4c6860ed4e6beb09b1adaa7e04cc33ddc6fe814d681e3efc3ba119
+K3S_INSTALL_URL="https://raw.githubusercontent.com/k3s-io/k3s/v1.35.12%2Bk3s1/install.sh"
+K3S_INSTALL_SHA=8598e002e61d658fed7b7542fc6d2c66d8da6eae69e088830105d2ee1ffb6d91
+
+HELM_VERSION=v3.19.0
+HELM_URL="https://get.helm.sh/helm-$HELM_VERSION-linux-amd64.tar.gz"
+HELM_SHA=a7f81ce08007091b86d8bd696eb4d86b8d0f2e1b9f6c714be62f82f96a594496
+
+GPU_OPERATOR_VERSION=v26.7.3
+GPU_OPERATOR_URL="https://helm.ngc.nvidia.com/nvidia/charts/gpu-operator-$GPU_OPERATOR_VERSION.tgz"
+GPU_OPERATOR_SHA=506898724dc23aa55bbc9cbe6f3e28d413c20867e76715e726b6fff6ef13d4c7
+
+SLURM_VERSION=25.11.9
+SLURM_URL="https://download.schedmd.com/slurm/slurm-$SLURM_VERSION.tar.bz2"
+SLURM_SHA=d238138c6c029045f3764b75f142171266992d07f47970e089fae386b1031cdb
+
+# The image of B1, B5 and the GPU workloads, by digest.
+IMAGE_CUDA_PINNED="nvcr.io/nvidia/cuda:12.6.3-devel-ubuntu22.04@sha256:d49bb8a4ff97fb5fe477947a3f02aa8c0a53eae77e11f00ec28618a0bcaa2ad1"
+IMAGE_BUSYBOX=docker.io/library/busybox:1.37.0
