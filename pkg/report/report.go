@@ -198,6 +198,11 @@ type Finding struct {
 	// Evidence says what the finding rests on, for the rules that state it:
 	// configured or node-reported.
 	Evidence string `json:"evidence,omitempty"`
+	// Fingerprint names the finding across scans, see fingerprint.
+	Fingerprint string `json:"fingerprint,omitempty"`
+	// Unconfirmed is true when the finding says that something is missing and it
+	// may be in input that was not read. Optional, left out when false.
+	Unconfirmed bool `json:"unconfirmed,omitempty"`
 }
 
 // Input is everything Build needs. Times are passed in so tests can fix them.
@@ -280,7 +285,8 @@ func Build(in Input) Report {
 			Namespace: AffectedNamespace(f),
 			Resource:  Resource{Kind: f.Kind, Namespace: f.Namespace, Name: f.Name, APIVersion: f.APIVersion},
 			Message:   f.Message, Remediation: f.Remediation, Controls: controls,
-			Evidence: f.Evidence,
+			Evidence:    f.Evidence,
+			Fingerprint: fingerprint(f), Unconfirmed: f.Unconfirmed,
 		})
 	}
 	sortFindings(findings)

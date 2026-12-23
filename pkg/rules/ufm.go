@@ -39,9 +39,9 @@ func checkUFMPartitions(res model.Resource, all []model.Resource, sc *scope) []s
 		// Going by the members, not by every tenant port, keeps the work linear.
 		for guid, v := range members {
 			if p, listed := f.byGUID[guid]; listed && v == "full" {
-				out = append(out, fmt.Sprintf(
+				out = append(out, sc.key(fmt.Sprintf(
 					"UFM lists port %s of tenant %s as a full member of the default partition, so it can exchange packets with every port in that partition",
-					p.guid, p.label))
+					p.guid, p.label), fullMember(p.guid, p.tenant)))
 			}
 		}
 		// A fixed order for the messages, whatever the order of the map.
@@ -55,14 +55,14 @@ func checkUFMPartitions(res model.Resource, all []model.Resource, sc *scope) []s
 		return m
 	})
 	if listed.open() {
-		return []string{fmt.Sprintf(
+		return []string{sc.key(fmt.Sprintf(
 			"UFM lists ports of tenants %s in partition %s with at least one of them a full member, so these tenants can reach each other",
-			listed.names(), res.Name())}
+			listed.names(), res.Name()), listed.key(specInt(res, "pkey")))}
 	}
 	if ports.open() {
-		return []string{fmt.Sprintf(
+		return []string{sc.key(fmt.Sprintf(
 			"going by the saved P_Key tables, and UFM's listing for ports without one, tenants %s are in partition %s with at least one of them a full member, so these tenants can reach each other",
-			ports.names(), res.Name())}
+			ports.names(), res.Name()), ports.key(specInt(res, "pkey")))}
 	}
 	return nil
 }
@@ -74,7 +74,8 @@ func checkUFMSM(res model.Resource, _ []model.Resource, sc *scope) []string {
 		return nil
 	}
 	var out []string
-	add := func(severity, msg string) {
+	add := func(severity, key, msg string) {
+		sc.key(msg, key)
 		if severity != "" {
 			msg = sc.severity(msg, severity)
 		}
@@ -82,13 +83,13 @@ func checkUFMSM(res model.Resource, _ []model.Resource, sc *scope) []string {
 	}
 	switch model.Str(res, "spec", "mkey") {
 	case "zero":
-		add("", "m_key is zero, so M_Key protection is off: any host that can send subnet management packets can rewrite port settings, P_Key tables included")
+		add("", "m_key zero", "m_key is zero, so M_Key protection is off: any host that can send subnet management packets can rewrite port settings, P_Key tables included")
 	case "set":
 		switch specInt(res, "protection") {
 		case 0:
-			add("", "m_key is set but m_key_protection_level is 0: queries return the M_Key, so a host that can query a port can learn it and then change the port")
+			add("", "m_key_protection_level 0", "m_key is set but m_key_protection_level is 0: queries return the M_Key, so a host that can query a port can learn it and then change the port")
 		case 1:
-			add("low", "m_key_protection_level is 1: changes need the M_Key, but any host can still read port settings and P_Key tables")
+			add("low", "m_key_protection_level 1", "m_key_protection_level is 1: changes need the M_Key, but any host can still read port settings and P_Key tables")
 		}
 	}
 	for _, k := range []struct{ spec, name, harm string }{
@@ -97,20 +98,20 @@ func checkUFMSM(res model.Resource, _ []model.Resource, sc *scope) []string {
 	} {
 		switch model.Str(res, "spec", k.spec) {
 		case "default":
-			add("medium", fmt.Sprintf("%s is default, so %s", k.name, k.harm))
+			add("medium", k.name+" default", fmt.Sprintf("%s is default, so %s", k.name, k.harm))
 		case "zero":
 			if k.spec == "smkey" {
-				add("medium", "sm_key is zero, so the subnet manager does not check the SM_Key of other subnet managers")
+				add("medium", "sm_key zero", "sm_key is zero, so the subnet manager does not check the SM_Key of other subnet managers")
 			} else {
-				add("medium", "sa_key is zero, so a request with no key at all is treated as trusted for P_Key table records")
+				add("medium", "sa_key zero", "sa_key is zero, so a request with no key at all is treated as trusted for P_Key table records")
 			}
 		}
 	}
 	switch e := model.Str(res, "spec", "enforce"); e {
 	case "off":
-		add("medium", "partition enforcement is off, so switches do not filter by partition and only the receiving adapter still checks the P_Key: one of two layers is gone")
+		add("medium", "part_enforce off", "partition enforcement is off, so switches do not filter by partition and only the receiving adapter still checks the P_Key: one of two layers is gone")
 	case "in", "out":
-		add("low", fmt.Sprintf("part_enforce is %s, so switches filter partitions in one direction only", e))
+		add("low", "part_enforce "+e, fmt.Sprintf("part_enforce is %s, so switches filter partitions in one direction only", e))
 	}
 	return out
 }

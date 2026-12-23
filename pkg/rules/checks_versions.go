@@ -54,7 +54,7 @@ var advisories = func() *advisory.DB {
 
 func init() {
 	checks["gpu-vulnerable-version"] = checkGPUVersions
-	checks["slurm-vulnerable-version"] = slurmConfigCheck(checkSlurmVersion)
+	checks["slurm-vulnerable-version"] = slurmScopedCheck(checkSlurmVersion)
 	// The rule runs on whatever it can see; a list that was refused leaves
 	// the scan incomplete.
 	checkPartial["gpu-vulnerable-version"] = []string{"ClusterPolicy", "Node", "Pod", "DaemonSet", "Deployment"}
@@ -247,7 +247,7 @@ type versionReport struct {
 	notes    []string
 }
 
-type versionMessage struct{ text, severity string }
+type versionMessage struct{ text, severity, key string }
 
 // anchorRank picks the object a cluster wide finding is reported on: the
 // ClusterPolicy, then a Node, then a workload.
@@ -289,7 +289,16 @@ func flawMessage(component, version, places string, r advisory.Result) versionMe
 			sev = a.Severity
 		}
 	}
-	return versionMessage{msg, sev}
+	// The text above changes with the advisory list, and the places with the
+	// cluster. Only the component and its version say which problem this is.
+	key := component + " " + version
+	if v, ok := advisory.ParseVersion(version); ok {
+		key = component + " " + v.Numbers()
+		if v.Pre {
+			key += " pre-release"
+		}
+	}
+	return versionMessage{msg, sev, key}
 }
 
 func buildVersionReport(all []model.Resource, system func(string) bool, declared map[string]bool) *versionReport {
@@ -367,19 +376,20 @@ func checkGPUVersions(res model.Resource, _ []model.Resource, sc *scope) []strin
 		if m.severity != "" {
 			sc.severity(m.text, m.severity)
 		}
-		out = append(out, m.text)
+		out = append(out, sc.key(m.text, m.key))
 	}
 	delete(sc.versions.messages, id) // --dir input can hold an object twice
 	return out
 }
 
 // checkSlurmVersion (GPW-113) judges the version of `scontrol show config`.
-func checkSlurmVersion(cfg model.Resource, _ []model.Resource) []string {
+func checkSlurmVersion(cfg model.Resource, _ []model.Resource, sc *scope) []string {
 	r := advisories.Match(advisory.Slurm, cfg.Setting("slurm_version"))
 	if r.Status != advisory.Vulnerable {
 		return nil
 	}
-	return []string{flawMessage(advisory.Slurm, cfg.Setting("slurm_version"), "", r).text}
+	m := flawMessage(advisory.Slurm, cfg.Setting("slurm_version"), "", r)
+	return []string{sc.key(m.text, m.key)}
 }
 
 func slurmVersionNote(all []model.Resource) []string {

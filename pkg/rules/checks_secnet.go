@@ -4,6 +4,7 @@
 package rules
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -68,7 +69,12 @@ const (
 // that cannot be followed. The entries are Partial and the scan is not
 // incomplete for them.
 func SecondaryNetworkNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
+	return secondaryNetworkNotes(context.Background(), rs, resources, o)
+}
+
+func secondaryNetworkNotes(ctx context.Context, rs []Rule, resources []model.Resource, o Options) []Skip {
 	sc := newScope(resources, o)
+	sc.ctx = ctx
 	sc.tenantPatterns = o.TenantNamespaces
 	sc.gpuDrivers = o.GPUDrivers
 	sc.declared = map[string]bool{}
@@ -91,10 +97,14 @@ func SecondaryNetworkNotes(rs []Rule, resources []model.Resource, o Options) []S
 		}
 		m[key][value] = true
 	}
+	// attached says whether a namespace the scan is limited to is in the set.
+	attached := func(set map[string]bool) bool {
+		return len(o.Namespaces) == 0 || slices.ContainsFunc(o.Namespaces, func(ns string) bool { return set[ns] })
+	}
 	for key, d := range ix.defs {
 		ns, name, _ := strings.Cut(key, "/")
 		attachers := ix.attachers[key]
-		if o.Explicit != "" && ns != o.Explicit && !attachers[o.Explicit] {
+		if len(o.Namespaces) > 0 && !slices.Contains(o.Namespaces, ns) && !attached(attachers) {
 			continue
 		}
 		if ns == "" {
@@ -113,13 +123,13 @@ func SecondaryNetworkNotes(rs []Rule, resources []model.Resource, o Options) []S
 	// What pods ask for.
 	missing := map[string]bool{}
 	for key, namespaces := range ix.missing {
-		if o.Explicit == "" || namespaces[o.Explicit] {
+		if attached(namespaces) {
 			missing[plain(key)] = true
 		}
 	}
 	refused := map[string]bool{}
 	for workload, ns := range ix.badAnnotations {
-		if o.Explicit == "" || ns == o.Explicit {
+		if len(o.Namespaces) == 0 || slices.Contains(o.Namespaces, ns) {
 			refused[plain(workload)] = true
 		}
 	}
@@ -897,6 +907,9 @@ func (sc *scope) secnetIndex(all []model.Resource) *secnetIndex {
 		}
 	}
 	for _, r := range all {
+		if sc.stopped() {
+			break
+		}
 		refs, ok := sc.networksOf(r, ix)
 		if !ok {
 			continue
@@ -1013,11 +1026,14 @@ func checkCrossNamespaceNetwork(res model.Resource, all []model.Resource, sc *sc
 		}
 		seen[r] = true
 		msg := fmt.Sprintf("pod attaches network %s, defined in another tenant's namespace", r.key())
+		// Whether Multus allows it decides if this is a problem at all. Why the
+		// scan thinks so can change without a new problem.
+		key := "attaches " + r.key()
 		switch ix.isolation {
 		case isolationOn:
-			out = append(out, sc.severity(fmt.Sprintf("%s; %s turns namespaceIsolation on, so Multus should refuse the pod", msg, ix.configFrom), "low"))
+			out = append(out, sc.key(sc.severity(fmt.Sprintf("%s; %s turns namespaceIsolation on, so Multus should refuse the pod", msg, ix.configFrom), "low"), key+", refused by Multus"))
 		case isolationOff:
-			out = append(out, fmt.Sprintf("%s; %s leaves namespaceIsolation off, so Multus allows it", msg, ix.configFrom))
+			out = append(out, sc.key(fmt.Sprintf("%s; %s leaves namespaceIsolation off, so Multus allows it", msg, ix.configFrom), key))
 		default:
 			why := ""
 			switch {
@@ -1026,7 +1042,7 @@ func checkCrossNamespaceNetwork(res model.Resource, all []model.Resource, sc *sc
 			case ix.claimsOn != "":
 				why = " (" + ix.claimsOn + " in the files turns it on, which a scan of files does not take as proof)"
 			}
-			out = append(out, msg+"; the scan cannot see the Multus namespaceIsolation setting"+why+", which is off by default. If it is on, Multus refuses this pod")
+			out = append(out, sc.key(msg+"; the scan cannot see the Multus namespaceIsolation setting"+why+", which is off by default. If it is on, Multus refuses this pod", key))
 		}
 	}
 	for _, r := range refs.primary {
@@ -1068,7 +1084,8 @@ func checkSharedSegment(res model.Resource, all []model.Resource, sc *scope) []s
 		if s.tagged {
 			msg = sc.severity(msg, "high")
 		}
-		out = append(out, sc.affects(msg, affected...))
+		// A tenant that joins the segment gets a finding of its own.
+		out = append(out, sc.affects(sc.key(msg, "segment "+s.key), affected...))
 	}
 	return out
 }
@@ -1091,11 +1108,11 @@ func checkVirtualFunction(res model.Resource, all []model.Resource, sc *scope) [
 		seen[vf] = true
 		if vf.trust == "on" && !trusted {
 			trusted = true
-			out = append(out, sc.affects("SR-IOV network sets trust on: a tenant's virtual function may enter promiscuous mode and change its MAC address"+more, affected...))
+			out = append(out, sc.affects(sc.key("SR-IOV network sets trust on: a tenant's virtual function may enter promiscuous mode and change its MAC address"+more, "trust on"), affected...))
 		}
 		if vf.spoofChk != "" && vf.spoofChk != "on" {
 			msg := fmt.Sprintf("SR-IOV network sets spoofchk to %.20q, which sriov-cni treats as off: a tenant can send frames with any source MAC address", vf.spoofChk) + more
-			out = append(out, sc.affects(sc.severity(msg, "medium"), affected...))
+			out = append(out, sc.affects(sc.key(sc.severity(msg, "medium"), "spoofchk off"), affected...))
 		}
 	}
 	return out
@@ -1123,7 +1140,7 @@ func checkNoMultiNetworkPolicy(res model.Resource, all []model.Resource, sc *sco
 	for _, ns := range namespaces {
 		msg := fmt.Sprintf("network %s has no MultiNetworkPolicy that limits ingress for %s attaching it in namespace %s; NetworkPolicy does not filter secondary interfaces",
 			key, *byNS[ns], ns) + ix.defs[key].repeated(key)
-		out = append(out, sc.affects(msg, ns))
+		out = append(out, sc.affects(sc.absent(sc.key(msg, "no MultiNetworkPolicy limits ingress"), kindMultiNetPolicy), ns))
 	}
 	return out
 }

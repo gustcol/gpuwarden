@@ -42,12 +42,16 @@ const (
 
 // Printable returns a name fit for a terminal or a report. Tenant, partition
 // and file names are written by other people: one that holds control or
-// formatting characters is quoted, and a long one is cut.
+// formatting characters is quoted, and a long one is cut. The text output also
+// breaks CI commands, see Escaped. A report is data and keeps them.
 func Printable(s string) string {
 	if len(s) > 80 {
 		s = strings.ToValidUTF8(s[:80], "") + "..."
 	}
-	return Quoted(s)
+	if strings.ContainsFunc(s, unfit) {
+		return strconv.QuoteToASCII(s)
+	}
+	return s
 }
 
 // ciMarker starts a command in the logs of several CI systems, such as ##vso[ or

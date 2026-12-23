@@ -82,6 +82,10 @@ production.
   Prometheus metrics, and `gpuwarden exporter` serves that file, for every
   source `scan` reads, InfiniBand files included. Example manifests and alert
   rules are in `deploy/`. Not yet tried on a live cluster.
+- `pkg/scan`, a Go package to run the Kubernetes and OpenShift rules inside
+  another program. The JSON report has a `fingerprint` that names a finding
+  across scans, and `unconfirmed` on a finding that may be wrong because some
+  input was not read. See [docs/EMBEDDING.md](docs/EMBEDDING.md).
 - Downloads for linux and darwin (amd64 and arm64), with signed checksums and
   an SBOM, a multi-arch container image, and a krew manifest so it can run as
   `kubectl gpuwarden`.
@@ -107,7 +111,9 @@ production.
   namespace to a `kube-system` account written this way is no longer reported,
   the same as when it is written as a ServiceAccount.
 - File, namespace and object names with control characters are quoted in the text
-  output and in warnings, so a file name cannot start a line in a CI log.
+  output and in warnings, so a file name cannot start a line in a CI log. `##`,
+  which starts a command in some CI systems, is escaped there too. The JSON
+  report keeps it as it is.
 
 ### What has been tested
 

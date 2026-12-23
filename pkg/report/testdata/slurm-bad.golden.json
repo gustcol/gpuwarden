@@ -194,7 +194,8 @@
       "remediation": "Set ConstrainDevices=yes in cgroup.conf, keep task/cgroup in TaskPlugin, list the GPU device files in gres.conf (or use AutoDetect), and restart slurmd. Without it every job can open every /dev/nvidia* on the node.",
       "controls": [
         "tenant-isolation/gpu"
-      ]
+      ],
+      "fingerprint": "v1:09cac86863a9616cf99a66e75110ad6492a08a82e6684422d91987a81a229992"
     },
     {
       "ruleId": "GPW-102",
@@ -211,7 +212,8 @@
       "remediation": "Use TaskPlugin=task/cgroup,task/affinity. The cgroup limits in cgroup.conf (cores, memory, devices) are only applied by task/cgroup.",
       "controls": [
         "tenant-isolation/resources"
-      ]
+      ],
+      "fingerprint": "v1:257d01af2b523f38fbe84b5122ecf7889ae31cbbd91a2df41134f2d2982816bf"
     },
     {
       "ruleId": "GPW-103",
@@ -228,7 +230,8 @@
       "remediation": "With select/cons_tres, jobs of different users share a node by default, even with OverSubscribe=NO (YES and FORCE only change how cores are shared, and GRES such as gpu are never oversubscribed). On partitions with GPU nodes set OverSubscribe=EXCLUSIVE or ExclusiveUser=YES (Exclusive=NODE or Exclusive=USER from 26.05) so each node runs the jobs of one user at a time. This follows the Slurm documentation; confirm it on the Soperator lab. The finding is high; it is reported as medium when ConstrainDevices=yes and task/cgroup are in place, because each job then only sees its own GPUs.",
       "controls": [
         "tenant-isolation/gpu"
-      ]
+      ],
+      "fingerprint": "v1:8b69d62da4300eac96e3302389a74823d9b2397878c521c51d2aa0f5368fc6d7"
     },
     {
       "ruleId": "GPW-110",
@@ -241,11 +244,12 @@
         "name": "slurm",
         "apiVersion": "slurm/v1"
       },
-      "message": "GPU nodes expose shard GRES (gpu04), so several jobs can run on one physical GPU with no memory or fault isolation between them",
+      "message": "GPU node gpu04 exposes shard GRES, so several jobs can run on one physical GPU with no memory or fault isolation between them",
       "remediation": "Remove shard and mps from the nodes' Gres and from gres.conf for GPUs used by different tenants. Shard and MPS give no memory or fault isolation between jobs on the same GPU. Keep them only on nodes dedicated to one tenant, or use MIG with separate instances.",
       "controls": [
         "tenant-isolation/gpu"
-      ]
+      ],
+      "fingerprint": "v1:0103b911c18c32dcd3c6a632fd2e72fc82441e8168fd71c214190c6a1215ad8f"
     },
     {
       "ruleId": "GPW-113",
@@ -262,7 +266,8 @@
       "remediation": "Upgrade slurmctld, slurmd and slurmdbd to the fixed release named in the finding, or a later one. A distribution package may carry the fix without changing the version number; check its changelog. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
       "controls": [
         "tenant-isolation/patching"
-      ]
+      ],
+      "fingerprint": "v1:72d2cce52399c7fdf3a68023b3e79a0280f9d6f5c9225ade33d019bff6448479"
     },
     {
       "ruleId": "GPW-101",
@@ -279,7 +284,8 @@
       "remediation": "Set ProctrackType=proctrack/cgroup in slurm.conf so every process of a job is tracked and killed when the job ends.",
       "controls": [
         "tenant-isolation/process"
-      ]
+      ],
+      "fingerprint": "v1:fe670d10b3af571edd6c4f12240050003f30173efb01eaeb3350775dbdd1939d"
     },
     {
       "ruleId": "GPW-104",
@@ -296,7 +302,8 @@
       "remediation": "Add a memory option to SelectTypeParameters (for example CR_Core_Memory) with SelectType=select/cons_tres, and set DefMemPerGPU or DefMemPerCPU so jobs cannot take the host memory of their neighbors.",
       "controls": [
         "tenant-isolation/resources"
-      ]
+      ],
+      "fingerprint": "v1:bc949cac52daab9a145812b2fe7073e411ae2218f04b00019744d3bceaf301a2"
     },
     {
       "ruleId": "GPW-106",
@@ -313,7 +320,8 @@
       "remediation": "Set AccountingStorageEnforce=associations,limits,qos,safe (and a working slurmdbd) so per tenant limits, including GPU TRES limits, are enforced.",
       "controls": [
         "tenant-isolation/quota"
-      ]
+      ],
+      "fingerprint": "v1:9faba68d7d62028bf3de6e4255dd08d915b7bb91ae1dbe764ef71dfe695acf6c"
     },
     {
       "ruleId": "GPW-107",
@@ -330,7 +338,8 @@
       "remediation": "Set NamespaceType=namespace/tmpfs (JobContainerType=job_container/tmpfs before 25.11) and configure it in job_container.conf, so each job gets a private /tmp and /dev/shm. It needs PrologFlags=Contain.",
       "controls": [
         "tenant-isolation/storage"
-      ]
+      ],
+      "fingerprint": "v1:c59a03877fe0f80e4ba3c488d3a9781577475073434c56c413cf2857dcb6ea34"
     },
     {
       "ruleId": "GPW-108",
@@ -347,7 +356,8 @@
       "remediation": "Set PrologFlags=Contain (it implies Alloc) and use pam_slurm_adopt on compute nodes, so ssh sessions land inside the job's cgroup and cannot see other tenants' GPUs.",
       "controls": [
         "tenant-isolation/process"
-      ]
+      ],
+      "fingerprint": "v1:778168306e1ce1484784d9c3be3e91be6a2230159e3043a5fdf909b2d4b61e0f"
     },
     {
       "ruleId": "GPW-109",
@@ -364,7 +374,8 @@
       "remediation": "Set PrivateData=jobs,usage,users (add accounts and partitions if tenants should not see them either) in slurm.conf, so users only see their own jobs, usage and accounts in squeue, sacct and sshare.",
       "controls": [
         "tenant-isolation/visibility"
-      ]
+      ],
+      "fingerprint": "v1:c43f7ee66f4769ba89b6eeffc748213245963f18b3454742eaa6a19e49c2247f"
     },
     {
       "ruleId": "GPW-111",
@@ -381,7 +392,8 @@
       "remediation": "Set ConstrainCores=yes and ConstrainRAMSpace=yes in cgroup.conf (and keep task/cgroup in TaskPlugin), then restart slurmd. Without them a job can use cores and memory beyond its allocation.",
       "controls": [
         "tenant-isolation/resources"
-      ]
+      ],
+      "fingerprint": "v1:935bdc5c434605059bf8499eae74f1b804602a66b30b7e1ba2493f36ae0761fa"
     },
     {
       "ruleId": "GPW-112",
@@ -398,7 +410,8 @@
       "remediation": "Limit who can submit with AllowAccounts or AllowGroups on the partition (or with a partition QOS), or make the partition exclusive per user with OverSubscribe=EXCLUSIVE or ExclusiveUser=YES (Exclusive=NODE or Exclusive=USER from 26.05).",
       "controls": [
         "tenant-isolation/access"
-      ]
+      ],
+      "fingerprint": "v1:cc6f990f358d4b5d6c710924b1b06ce9e1e9bc1f734f10c2d837497e8e4e7c63"
     },
     {
       "ruleId": "GPW-114",
@@ -415,7 +428,8 @@
       "remediation": "On 26.05 and newer, set MetricsAuthUsers to the users that collect metrics, or set PrivateData and remove ignore_private_data from MetricsParameters, which leaves access to root and SlurmUser. Either way nobody can log in until SlurmctldHttpAuthParameters is set, for example jwt_key= with the HS256 key that signs your tokens (AuthAltTypes=auth/jwt issues them). On 25.11, setting PrivateData closes the endpoints to everyone, the collector included. If nothing reads the metrics, remove MetricsType. Restrict who can reach the slurmctld port as well.",
       "controls": [
         "tenant-isolation/visibility"
-      ]
+      ],
+      "fingerprint": "v1:d4d9770c572bf30e1870197cad37e2935c04e13c3a6bf868dab399b53e40b75b"
     },
     {
       "ruleId": "GPW-105",
@@ -432,7 +446,8 @@
       "remediation": "Set Epilog to a script that kills leftover user processes, clears per job temp files and checks the GPUs are idle (for example nvidia-smi --gpu-reset where supported). GPUWarden only sees whether an Epilog is set, not what it does.",
       "controls": [
         "tenant-isolation/cleanup"
-      ]
+      ],
+      "fingerprint": "v1:cbc9f3100f33e9b35ba7555e7e5ee834629bfa4f75d96b59320b5815d4558166"
     },
     {
       "ruleId": "GPW-130",
@@ -450,7 +465,8 @@
       "controls": [
         "tenant-isolation/encryption"
       ],
-      "evidence": "configured"
+      "evidence": "configured",
+      "fingerprint": "v1:477e91095be6c1768b9f1469112497ddf05e7d3782620a1cfdbdf06539fc76cb"
     }
   ]
 }

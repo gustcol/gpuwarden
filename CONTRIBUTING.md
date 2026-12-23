@@ -51,7 +51,8 @@ have the right to contribute it. We need both.
 - Add the changelog line described above.
 - A new rule needs three things: an entry in `pkg/rules/catalogue.yaml`, a
   manifest that breaks it in `test/fixtures/bad`, and no new finding on
-  `test/fixtures/good`.
+  `test/fixtures/good`. Add its id to `pkg/rules/testdata/rule-ids.txt`. Ids are
+  never reused, see [docs/EMBEDDING.md](docs/EMBEDDING.md#rule-ids).
 - A new probe needs a positive control: a deliberately broken setup where the
   probe must report a leak.
 - By signing off your commits you certify the

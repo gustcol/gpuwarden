@@ -48,7 +48,7 @@ func checkSecretsAtRest(c *scanInput) []hit {
 	for _, a := range configs {
 		switch typ := model.Str(a, "spec", "encryption", "type"); typ {
 		case "", "identity":
-			out = append(out, hit{res: a, severity: severity, clusterWide: true,
+			out = append(out, hit{res: a, severity: severity, clusterWide: true, key: "spec.encryption.type",
 				message: "the cluster stores Secrets in etcd without encryption (spec.encryption.type is not set or identity)"})
 		case "aescbc", "aesgcm", "KMS":
 		default:
@@ -83,8 +83,9 @@ func checkSecretsAtRest(c *scanInput) []hit {
 		if len(without) < len(servers) {
 			stored = "may be stored"
 		}
-		out = append(out, hit{res: without[0], severity: severity, clusterWide: true, message: fmt.Sprintf(
-			"%d of %d kube-apiserver pods start without %s, so Secrets %s in etcd without encryption", len(without), len(servers), encryptionFlag, stored)})
+		out = append(out, hit{res: without[0], severity: severity, clusterWide: true, noObject: true,
+			key: "kube-apiserver without " + encryptionFlag, message: fmt.Sprintf(
+				"%d of %d kube-apiserver pods start without %s, so Secrets %s in etcd without encryption", len(without), len(servers), encryptionFlag, stored)})
 	}
 	return out
 }
@@ -205,6 +206,9 @@ type volumeClaim struct {
 func (c *scanInput) volumeClaims() []volumeClaim {
 	var out []volumeClaim
 	for _, r := range c.all {
+		if c.sc.stopped() {
+			return nil
+		}
 		ns := r.Namespace()
 		if c.sc.leftOut(ns) {
 			continue
@@ -334,17 +338,18 @@ func checkVolumeClasses(c *scanInput) []hit {
 			continue
 		}
 		message := fmt.Sprintf("tenant volumes use a StorageClass of provisioner %q that does not turn on volume encryption", model.Str(worst, "provisioner"))
+		const key = "volume encryption"
 		var others []string
 		for ns := range users[name] {
 			if c.sc.confidentialNamespace(ns) {
-				out = append(out, hit{res: worst, severity: "medium", affected: ns, message: message + "; used by a namespace declared confidential"})
+				out = append(out, hit{res: worst, severity: "medium", affected: ns, key: key, message: message + "; used by a namespace declared confidential"})
 			} else {
 				others = append(others, printable(ns))
 			}
 		}
 		if len(others) > 0 {
 			sort.Strings(others)
-			out = append(out, hit{res: worst, message: message + "; used by namespaces " + shortList(others)})
+			out = append(out, hit{res: worst, key: key, message: message + "; used by namespaces " + shortList(others)})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].affected < out[j].affected })
@@ -363,7 +368,7 @@ func checkPodNetwork(c *scanInput) []hit {
 	var out []hit
 	recognized := false
 	off := func(r model.Resource, what string) {
-		out = append(out, hit{res: r, severity: severity, clusterWide: true, message: what})
+		out = append(out, hit{res: r, severity: severity, clusterWide: true, key: "pod network encryption", message: what})
 	}
 	on := func(plugin string) {
 		c.sc.uncovered("%s pod traffic encryption is on in the settings; that does not cover RDMA or secondary networks, "+
@@ -474,9 +479,9 @@ func slurmTLS(cfg model.Resource) (tlsVerdict, string) {
 	}
 }
 
-func checkSlurmTLS(cfg model.Resource, _ []model.Resource) []string {
+func checkSlurmTLS(cfg model.Resource, _ []model.Resource, sc *scope) []string {
 	if v, _ := slurmTLS(cfg); v == tlsOff {
-		return []string{"TLSType is tls/none or unset, so Slurm does not use TLS for its own traffic"}
+		return []string{sc.key("TLSType is tls/none or unset, so Slurm does not use TLS for its own traffic", "TLSType")}
 	}
 	return nil
 }

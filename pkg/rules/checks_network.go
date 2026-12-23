@@ -4,6 +4,7 @@
 package rules
 
 import (
+	"context"
 	"fmt"
 	"net/netip"
 	"sort"
@@ -373,9 +374,16 @@ const SkipCilium = "cilium-not-evaluated"
 // rules did not judge because a Cilium policy covers them. The rules still ran,
 // so the entries are Partial and the scan is not incomplete.
 func CiliumNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
+	return ciliumNotes(context.Background(), rs, resources, o)
+}
+
+func ciliumNotes(ctx context.Context, rs []Rule, resources []model.Resource, o Options) []Skip {
 	ns010, nsIn, nsEg := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	ix := newResIndex(resources)
 	for _, r := range inScope(resources, o) {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if !isNamespaceKind(r) {
 			continue
 		}
@@ -835,7 +843,7 @@ func checkNoNetworkPolicy(res model.Resource, all []model.Resource, sc *scope) [
 	if len(netPolicies(res.Name(), sc.index(all))) > 0 || hasCilium(res.Name(), sc.index(all)) {
 		return nil
 	}
-	return []string{"namespace has no NetworkPolicy"}
+	return []string{sc.absent("namespace has no NetworkPolicy", policyKinds...)}
 }
 
 // checkNetpolIngress (GPW-043) judges the policies of a namespace that has
@@ -861,9 +869,10 @@ func checkNetpolIngress(res model.Resource, all []model.Resource, sc *scope) []s
 		}
 	}
 	if !denied && !ciliumGuards(res.Name(), sc.index(all), "ingress") {
-		out = append(out, fmt.Sprintf("namespace has %d NetworkPolicy object(s) (%s) but none denies ingress by default: "+
+		msg := fmt.Sprintf("namespace has %d NetworkPolicy object(s) (%s) but none denies ingress by default: "+
 			"a policy with an empty podSelector and Ingress in policyTypes is missing",
-			len(policies), policyNames(policies)))
+			len(policies), policyNames(policies))
+		out = append(out, sc.absent(sc.key(msg, "ingress not denied by default"), policyKinds...))
 	}
 	return out
 }
@@ -900,12 +909,16 @@ func checkNetpolEgress(res model.Resource, all []model.Resource, sc *scope) []st
 		out = append(out, fmt.Sprintf("NetworkPolicy %s has an egress rule that allows every destination on every port for %s of the namespace", p.Name(), who))
 	}
 	if !denied && !openAll && !ciliumGuards(res.Name(), sc.index(all), "egress") {
-		out = append(out, fmt.Sprintf("namespace has %d NetworkPolicy object(s) (%s) but none denies egress by default: "+
+		msg := fmt.Sprintf("namespace has %d NetworkPolicy object(s) (%s) but none denies egress by default: "+
 			"a policy with an empty podSelector and Egress in policyTypes is missing",
-			len(policies), policyNames(policies)))
+			len(policies), policyNames(policies))
+		out = append(out, sc.absent(sc.key(msg, "egress not denied by default"), policyKinds...))
 	}
 	return out
 }
+
+// policyKinds are the kinds that can hold a missing policy.
+var policyKinds = []string{"NetworkPolicy", kindCiliumPolicy, kindCiliumClusterPol}
 
 func policyNames(ps []model.Resource) string {
 	names := make([]string, 0, len(ps))
@@ -978,7 +991,8 @@ func checkGPUNoQuota(res model.Resource, all []model.Resource, sc *scope) []stri
 		if len(quotas) > 0 {
 			have = "ResourceQuota " + strings.Join(quotas, ", ") + " does not cap it"
 		}
-		out = append(out, fmt.Sprintf("workloads request %s but no ResourceQuota sets requests.%s; %s", resource, resource, have))
+		msg := fmt.Sprintf("workloads request %s but no ResourceQuota sets requests.%s; %s", resource, resource, have)
+		out = append(out, sc.absent(sc.key(msg, "no quota for "+resource), gpuLimitKinds...))
 	}
 	return out
 }

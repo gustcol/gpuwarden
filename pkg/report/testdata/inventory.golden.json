@@ -794,7 +794,8 @@
       "remediation": "Add a default-deny NetworkPolicy and allow only the flows the tenant needs.",
       "controls": [
         "tenant-isolation/network"
-      ]
+      ],
+      "fingerprint": "v1:56b223b23d081141b1e569aa09e7b7f379e4209ad56a07b9aa7face3a6b02208"
     },
     {
       "ruleId": "GPW-010",
@@ -811,7 +812,8 @@
       "remediation": "Add a default-deny NetworkPolicy and allow only the flows the tenant needs.",
       "controls": [
         "tenant-isolation/network"
-      ]
+      ],
+      "fingerprint": "v1:fd5e9499291ac43e8ca753066483b95bdad3e04a257cedb13f50e0dcfe0f3aa5"
     },
     {
       "ruleId": "GPW-045",
@@ -828,7 +830,8 @@
       "remediation": "Add requests.\u003cgpu resource\u003e to a ResourceQuota of the namespace, for every GPU resource the workloads ask for. A quota on nvidia.com/gpu does not cap nvidia.com/gpu.shared or a renamed shared resource; each name needs its own line. A quota on CPU and memory alone does not limit GPUs.",
       "controls": [
         "tenant-isolation/resources"
-      ]
+      ],
+      "fingerprint": "v1:bcba9b658c0eea181eaf88b2149c5110801097154e0fbac113d1670567f992d9"
     },
     {
       "ruleId": "GPW-045",
@@ -845,7 +848,8 @@
       "remediation": "Add requests.\u003cgpu resource\u003e to a ResourceQuota of the namespace, for every GPU resource the workloads ask for. A quota on nvidia.com/gpu does not cap nvidia.com/gpu.shared or a renamed shared resource; each name needs its own line. A quota on CPU and memory alone does not limit GPUs.",
       "controls": [
         "tenant-isolation/resources"
-      ]
+      ],
+      "fingerprint": "v1:e6b32edc68f064a1ebe3575a2a57b0f8af8b90491dde44cdf61c653d3004ba38"
     },
     {
       "ruleId": "GPW-045",
@@ -862,7 +866,8 @@
       "remediation": "Add requests.\u003cgpu resource\u003e to a ResourceQuota of the namespace, for every GPU resource the workloads ask for. A quota on nvidia.com/gpu does not cap nvidia.com/gpu.shared or a renamed shared resource; each name needs its own line. A quota on CPU and memory alone does not limit GPUs.",
       "controls": [
         "tenant-isolation/resources"
-      ]
+      ],
+      "fingerprint": "v1:6cf169db119caa9426b60b46da5b3afa28ba5afd78c032d721824d825f741c3c"
     },
     {
       "ruleId": "GPW-011",
@@ -879,7 +884,8 @@
       "remediation": "Add a ResourceQuota that caps GPU, CPU and memory for the tenant.",
       "controls": [
         "tenant-isolation/resources"
-      ]
+      ],
+      "fingerprint": "v1:588036ade9c57660bcecfa93a2eb231e08820c7de02be18fbf645a1e7bcab818"
     },
     {
       "ruleId": "GPW-011",
@@ -896,7 +902,8 @@
       "remediation": "Add a ResourceQuota that caps GPU, CPU and memory for the tenant.",
       "controls": [
         "tenant-isolation/resources"
-      ]
+      ],
+      "fingerprint": "v1:0d3d24e3423786e9994ed7d640a749c7c02c6bc6ff6f40c16677b9ea792b7f48"
     },
     {
       "ruleId": "GPW-012",
@@ -913,7 +920,8 @@
       "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
       "controls": [
         "tenant-isolation/privilege"
-      ]
+      ],
+      "fingerprint": "v1:2a0a47bb02a9b25df5d8e8633118cfc9d493f7f925fc3ff8b762236d12ac8dc2"
     },
     {
       "ruleId": "GPW-012",
@@ -930,7 +938,8 @@
       "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
       "controls": [
         "tenant-isolation/privilege"
-      ]
+      ],
+      "fingerprint": "v1:ecf501f53b9a1d8ab86a90e6c70e09cf2b951ec59fcdaebe83e024e02a20eb32"
     },
     {
       "ruleId": "GPW-012",
@@ -947,7 +956,8 @@
       "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
       "controls": [
         "tenant-isolation/privilege"
-      ]
+      ],
+      "fingerprint": "v1:648eb83a4309a6cd4c5b22d6ceb87b968f87555ad0358a3d97c86146bdcad43c"
     },
     {
       "ruleId": "GPW-012",
@@ -964,7 +974,8 @@
       "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
       "controls": [
         "tenant-isolation/privilege"
-      ]
+      ],
+      "fingerprint": "v1:6202c77aa010775ba5375f2be711234d3e34413c71f8480de53ad88e7060a584"
     },
     {
       "ruleId": "GPW-012",
@@ -981,7 +992,8 @@
       "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
       "controls": [
         "tenant-isolation/privilege"
-      ]
+      ],
+      "fingerprint": "v1:afec24c3d82a68f3005f6e836aecc306151a3f6285e7b70034531e80289acfae"
     },
     {
       "ruleId": "GPW-012",
@@ -998,7 +1010,8 @@
       "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
       "controls": [
         "tenant-isolation/privilege"
-      ]
+      ],
+      "fingerprint": "v1:ce32864295c898dcfe84ec8f9daa671223eae55d146c65fb9aca584c22c2dbf3"
     },
     {
       "ruleId": "GPW-013",
@@ -1015,7 +1028,8 @@
       "remediation": "Set allowPrivilegeEscalation to false on every container.",
       "controls": [
         "tenant-isolation/privilege"
-      ]
+      ],
+      "fingerprint": "v1:741abe8dd1c37ebd717e61e5ed396a57c6e19fa6b4f0cf0d3833978789603897"
     },
     {
       "ruleId": "GPW-013",
@@ -1032,7 +1046,8 @@
       "remediation": "Set allowPrivilegeEscalation to false on every container.",
       "controls": [
         "tenant-isolation/privilege"
-      ]
+      ],
+      "fingerprint": "v1:85d40bd355aeebbe90fcc0356ed58c7b2e92846aad4f8d3047de806bf831d86f"
     },
     {
       "ruleId": "GPW-013",
@@ -1049,7 +1064,8 @@
       "remediation": "Set allowPrivilegeEscalation to false on every container.",
       "controls": [
         "tenant-isolation/privilege"
-      ]
+      ],
+      "fingerprint": "v1:316eb84967346d95a2330eedca8464e87bd8632e9328f37fb73a8f51acbaecaf"
     },
     {
       "ruleId": "GPW-013",
@@ -1066,7 +1082,8 @@
       "remediation": "Set allowPrivilegeEscalation to false on every container.",
       "controls": [
         "tenant-isolation/privilege"
-      ]
+      ],
+      "fingerprint": "v1:f09a943d978343f6b8daed9d6ef1aa756907120193ef42e78e2a68244a55930f"
     },
     {
       "ruleId": "GPW-013",
@@ -1083,7 +1100,8 @@
       "remediation": "Set allowPrivilegeEscalation to false on every container.",
       "controls": [
         "tenant-isolation/privilege"
-      ]
+      ],
+      "fingerprint": "v1:a54aed5da415b74256ca518c2e0e2d4f9618758cfa8152c2fbdc9bdaffcb6bda"
     },
     {
       "ruleId": "GPW-013",
@@ -1100,7 +1118,8 @@
       "remediation": "Set allowPrivilegeEscalation to false on every container.",
       "controls": [
         "tenant-isolation/privilege"
-      ]
+      ],
+      "fingerprint": "v1:4d62fbfa11ad04653d750ae06e8c46ea7dbae271457523ebdedd5b54eb123ee6"
     },
     {
       "ruleId": "GPW-022",
@@ -1117,7 +1136,8 @@
       "remediation": "Label the namespace pod-security.kubernetes.io/enforce=restricted (or baseline at the least). On OpenShift, SCC admission is the main control and this rule does not run when the platform is known.",
       "controls": [
         "tenant-isolation/pod-security"
-      ]
+      ],
+      "fingerprint": "v1:f7661340bb572a5c33d1957ada9e101b057d9b65390b7ad0afd4efa6710e6ab5"
     },
     {
       "ruleId": "GPW-022",
@@ -1134,7 +1154,8 @@
       "remediation": "Label the namespace pod-security.kubernetes.io/enforce=restricted (or baseline at the least). On OpenShift, SCC admission is the main control and this rule does not run when the platform is known.",
       "controls": [
         "tenant-isolation/pod-security"
-      ]
+      ],
+      "fingerprint": "v1:3d83658ec934532eb6b95154002bcff5d04896a1367253b0830847712c6c8d84"
     },
     {
       "ruleId": "GPW-038",
@@ -1151,7 +1172,8 @@
       "remediation": "Dedicate GPU nodes to one tenant with a taint on the node that only that tenant's pods tolerate, and enforce the matching node selector with an admission policy. Tolerations and node selectors written by the tenant alone do not keep other tenants off.",
       "controls": [
         "tenant-isolation/node"
-      ]
+      ],
+      "fingerprint": "v1:30d523f585abb5034a03c93f6d6d2c9521402a09a0f20ceebc2aad77fa0df6da"
     },
     {
       "ruleId": "GPW-038",
@@ -1168,7 +1190,8 @@
       "remediation": "Dedicate GPU nodes to one tenant with a taint on the node that only that tenant's pods tolerate, and enforce the matching node selector with an admission policy. Tolerations and node selectors written by the tenant alone do not keep other tenants off.",
       "controls": [
         "tenant-isolation/node"
-      ]
+      ],
+      "fingerprint": "v1:5d8d8883390a866ce742eda133082847ffd9dac9c956ee6be5d3f31393ffc2b8"
     },
     {
       "ruleId": "GPW-017",
@@ -1185,7 +1208,8 @@
       "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
       "controls": [
         "tenant-isolation/identity"
-      ]
+      ],
+      "fingerprint": "v1:030f0ba08de53144c3ebfb236a67be272995588c25866e0b0de497364aaca0e8"
     },
     {
       "ruleId": "GPW-017",
@@ -1202,7 +1226,8 @@
       "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
       "controls": [
         "tenant-isolation/identity"
-      ]
+      ],
+      "fingerprint": "v1:2aa5dc0001e2fee78b9c1edd65f4a0d6d335d8120fa23a4fe3a5d107c609708f"
     },
     {
       "ruleId": "GPW-017",
@@ -1219,7 +1244,8 @@
       "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
       "controls": [
         "tenant-isolation/identity"
-      ]
+      ],
+      "fingerprint": "v1:f3d8477e63de110e96d8f5c97c63b565610c716639f3fc70b8e6f610bcab57c7"
     },
     {
       "ruleId": "GPW-017",
@@ -1236,7 +1262,8 @@
       "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
       "controls": [
         "tenant-isolation/identity"
-      ]
+      ],
+      "fingerprint": "v1:0f834cc0171453244036ee4b0c008475c5f7282efa417c04cf0ad8ed7e7ec4eb"
     },
     {
       "ruleId": "GPW-017",
@@ -1253,7 +1280,8 @@
       "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
       "controls": [
         "tenant-isolation/identity"
-      ]
+      ],
+      "fingerprint": "v1:b46c0a0ef1a85bb14a98a6c64ae29a4d24629a2eeb06e27a5b4ced871d98e5ff"
     },
     {
       "ruleId": "GPW-017",
@@ -1270,7 +1298,8 @@
       "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
       "controls": [
         "tenant-isolation/identity"
-      ]
+      ],
+      "fingerprint": "v1:d2a08f9b07b0a9ad393909929bc29c56f028555cacc7139539d1275d09c6daed"
     }
   ],
   "cluster": {

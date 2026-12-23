@@ -7,6 +7,9 @@ import "gopkg.in/yaml.v3"
 
 const patchRefusal = "a JSON patch, which changes objects when Kustomize applies it"
 
+// IsPatch reports whether err refuses a document because it is a JSON patch.
+func IsPatch(err error) bool { return Reason(err) == patchRefusal }
+
 // isJSONPatch reports whether a document is a list with an entry that has an op
 // and a path. kubectl refuses it, but Kustomize applies it to an object, so it
 // is not a file that means nothing.

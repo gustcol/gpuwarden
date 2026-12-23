@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"testing"
 
 	"github.com/gustcol/gpuwarden/pkg/collect"
@@ -56,9 +57,13 @@ func TestNamespaceScanKeepsOnlyTheRequestedTenantsGPUFindings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	out, err := rules.Run(context.Background(), rs, res, rules.Options{Namespaces: []string{"tenant-a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var kept []rules.Finding
-	for _, f := range rules.EvaluateWith(rs, res, rules.Options{Explicit: "tenant-a"}) {
-		if f.RuleID == "GPW-035" && keepForNamespace(f, "tenant-a") {
+	for _, f := range out.Findings {
+		if f.RuleID == "GPW-035" {
 			kept = append(kept, f)
 		}
 	}
@@ -66,12 +71,9 @@ func TestNamespaceScanKeepsOnlyTheRequestedTenantsGPUFindings(t *testing.T) {
 		t.Fatalf("want the one GPW-035 finding for tenant-a, got %+v", kept)
 	}
 	// The report counts what is in scope, not what was read on the side:
-	// the Namespace, and nothing of kube-system or tenant-b.
-	if got := countInScope(res, "tenant-a"); got != 2 {
-		t.Errorf("countInScope = %d, want 2 (namespace and its pod)", got)
-	}
-	if got := len(inRequestedScope(res, "tenant-a")); got != 2 {
-		t.Errorf("inRequestedScope = %d", got)
+	// the Namespace and its pod, and nothing of kube-system or tenant-b.
+	if out.Resources != 2 {
+		t.Errorf("Resources = %d, want 2 (namespace and its pod)", out.Resources)
 	}
 }
 

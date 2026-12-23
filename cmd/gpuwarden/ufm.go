@@ -41,14 +41,14 @@ func collectUFM(args []string) int {
 	}
 	creds, err := collect.LoadUFMCredentials(*credFile, *cert, *key, os.Getenv)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
 		return 2
 	}
 	got, err := collect.CollectUFM(context.Background(), collect.UFMOptions{
 		URL: *url, CAFile: *caFile, Out: *out, Credentials: creds, Timeout: *timeout, Version: version,
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
 		return 2
 	}
 	names := make([]string, 0, len(got.Inputs))
@@ -96,7 +96,7 @@ func scanUFM(s ufmScan) int {
 		rs, err = loadRules(s.rulesPath)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
 		return 2
 	}
 
@@ -105,7 +105,7 @@ func scanUFM(s ufmScan) int {
 	started := time.Now()
 	res, err := collect.UFMFromDir(s.dir)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
+		fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
 		return 2
 	}
 	opts := rules.Options{Platform: rules.PlatformFabric, NotCollected: res.NotCollected, PartlyRead: res.PartlyRead, Details: res.Details}
@@ -136,7 +136,7 @@ func scanUFM(s ufmScan) int {
 			Rules: rs, Resources: len(res.Resources), Findings: findings,
 		})
 		if err := writeReports(out, s.jsonPath, s.htmlPath); err != nil {
-			fmt.Fprintln(os.Stderr, "error:", err)
+			fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
 			return 2
 		}
 	}

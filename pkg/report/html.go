@@ -198,6 +198,14 @@ func buildView(r Report) view {
 		sg := &g.Severities[len(g.Severities)-1]
 		sg.Findings = append(sg.Findings, f)
 	}
+	// The counts above are of all findings.
+	for _, g := range v.Groups {
+		for i := range g.Severities {
+			g.Severities[i].Findings = rules.GroupNodes(g.Severities[i].Findings, 0,
+				func(f Finding) (string, string) { return f.RuleID, f.Message },
+				func(f Finding, msg string) Finding { f.Message = msg; return f })
+		}
+	}
 
 	type nc struct {
 		ns string

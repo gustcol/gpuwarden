@@ -117,6 +117,21 @@ func Num(m map[string]any, path ...string) (float64, bool) {
 // APIVersion returns the apiVersion of the resource.
 func (r Resource) APIVersion() string { return Str(r, "apiVersion") }
 
+// IsWorkload reports whether PodSpec knows where the pod spec of this object is.
+// The group counts too: a Volcano Job is no batch Job and keeps its pods
+// elsewhere.
+func IsWorkload(r Resource) bool {
+	group, _, found := strings.Cut(r.APIVersion(), "/")
+	if !found {
+		group = ""
+	}
+	switch group {
+	case "", "apps", "batch", "extensions", "apps.openshift.io":
+		return podSpecPath[r.Kind()] != nil
+	}
+	return false
+}
+
 // PodSpec returns the pod spec of a workload resource, whatever its kind.
 func PodSpec(r Resource) (map[string]any, bool) {
 	var spec map[string]any

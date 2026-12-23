@@ -5,6 +5,7 @@
 package rules
 
 import (
+	"context"
 	_ "embed"
 	"fmt"
 	"sort"
@@ -133,7 +134,20 @@ type Finding struct {
 	Message           string `json:"message"`
 	// ClusterWide marks a finding about the whole cluster that happens to be
 	// reported on a namespaced object, so --namespace keeps it.
-	ClusterWide bool     `json:"-"`
+	ClusterWide bool `json:"-"`
+	// NoObject is set when the object is only where the problem was seen
+	// first. Fingerprints leave the object out then.
+	NoObject bool `json:"-"`
+	// Key says what the finding is about when Message also holds data that
+	// changes while the problem stays the same. Fingerprints use it in place of
+	// the message. Empty means that the message itself is stable.
+	Key string `json:"-"`
+	// Absent lists the kinds whose absence the finding rests on. If objects of
+	// them were not read, the finding may be wrong.
+	Absent []string `json:"-"`
+	// Unconfirmed is set by Run when objects of one of those kinds were, or may
+	// have been, in input that was not read.
+	Unconfirmed bool     `json:"unconfirmed,omitempty"`
 	Evidence    string   `json:"evidence,omitempty"`
 	Controls    []string `json:"controls,omitempty"`
 	Remediation string   `json:"remediation,omitempty"`
@@ -211,7 +225,18 @@ func EvaluateFor(rs []Rule, resources []model.Resource, platform string) []Findi
 // policies inside it) still see every resource; only the objects that get
 // reported on are filtered.
 func EvaluateWith(rs []Rule, resources []model.Resource, opts Options) []Finding {
+	opts.MaxFindings, opts.MaxMessageBytes = 0, 0
+	out, _ := evaluate(context.Background(), rs, resources, opts) // nothing left that can fail
+	return out
+}
+
+// evaluate is EvaluateWith that can be canceled between two objects and stops
+// at the limits in opts.
+// Checks that loop over many objects stop by themselves when ctx ends, see
+// scope.stopped.
+func evaluate(ctx context.Context, rs []Rule, resources []model.Resource, opts Options) ([]Finding, error) {
 	var out []Finding
+	messageBytes := 0
 	var subjects []model.Resource // subjects[i] is the resource out[i] is about
 	targets := inScope(resources, opts)
 	// The sharing rules also read the standalone device plugin DaemonSet in a
@@ -229,12 +254,18 @@ func EvaluateWith(rs []Rule, resources []model.Resource, opts Options) []Finding
 	owners := newOwnerIndex(resources)
 	sc := newScope(resources, opts)
 	sc.owners = owners
+	sc.ctx = ctx
 	for _, rule := range rs {
 		if s, skipped := opts.skip(rule); skipped && !s.Partial {
 			continue
 		}
 		if scan, ok := scanChecks[rule.Check]; ok {
-			for _, h := range sc.runScan(scan, resources, targets) {
+			hits := sc.runScan(scan, resources, targets)
+			if err := ctx.Err(); err != nil {
+				return nil, err // the check may have stopped halfway
+			}
+			for _, h := range hits {
+				messageBytes += len(h.message)
 				sev := rule.Severity
 				if h.severity != "" {
 					sev = h.severity
@@ -243,10 +274,13 @@ func EvaluateWith(rs []Rule, resources []model.Resource, opts Options) []Finding
 				out = append(out, Finding{
 					RuleID: rule.ID, Title: rule.Title, Severity: sev,
 					Kind: h.res.Kind(), APIVersion: h.res.APIVersion(), Namespace: h.res.Namespace(), Name: h.res.Name(),
-					AffectedNamespace: h.affected, ClusterWide: h.clusterWide,
+					AffectedNamespace: h.affected, ClusterWide: h.clusterWide, NoObject: h.noObject, Key: h.key,
 					Message: h.message + evidenceSuffix(rule.Evidence), Evidence: rule.Evidence,
 					Controls: rule.Controls, Remediation: rule.Remediation,
 				})
+			}
+			if opts.tooMany(len(out), messageBytes) {
+				return nil, ErrTooManyFindings
 			}
 			continue
 		}
@@ -270,8 +304,16 @@ func EvaluateWith(rs []Rule, resources []model.Resource, opts Options) []Finding
 			ts = sc.versions.anchors
 		}
 		for _, res := range ts {
-			sc.noted, sc.sevs = nil, nil
-			for _, msg := range check(res, resources, sc) {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			sc.noted, sc.sevs, sc.keys, sc.gone = nil, nil, nil, nil
+			msgs := check(res, resources, sc)
+			if err := ctx.Err(); err != nil {
+				return nil, err // the check may have stopped halfway
+			}
+			for _, msg := range msgs {
+				messageBytes += len(msg)
 				// A check can tie a message to tenant namespaces. One finding
 				// per namespace keeps findings groupable by tenant; the message
 				// stays the same, so the output is deterministic.
@@ -291,9 +333,13 @@ func EvaluateWith(rs []Rule, resources []model.Resource, opts Options) []Finding
 						AffectedNamespace: ns,
 						Message:           msg + evidenceSuffix(rule.Evidence), Evidence: rule.Evidence,
 						Controls: rule.Controls, Remediation: rule.Remediation,
-						ClusterWide: rule.Check == "gpu-vulnerable-version",
+						ClusterWide: rule.Check == "gpu-vulnerable-version", NoObject: rule.Check == "gpu-vulnerable-version",
+						Key: sc.keys[msg], Absent: sc.gone[msg],
 					})
 				}
+			}
+			if opts.tooMany(len(out), messageBytes) {
+				return nil, ErrTooManyFindings
 			}
 		}
 	}
@@ -320,5 +366,5 @@ func EvaluateWith(rs []Rule, resources []model.Resource, opts Options) []Finding
 		}
 		return a.Message < b.Message
 	})
-	return out
+	return out, nil
 }

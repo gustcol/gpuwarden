@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -63,9 +64,12 @@ func scanSlurm(s slurmScan) int {
 	}
 
 	opts := rules.Options{Platform: rules.PlatformSlurm, NotCollected: res.NotCollected, Details: res.Details}
-	findings := rules.EvaluateWith(rs, res.Resources, opts)
-	skips := append(rules.Skips(rs, opts), rules.VersionNotes(rs, res.Resources, opts)...)
-	skips = append(skips, rules.SettingNotes(rs, res.Resources, opts)...)
+	run, err := rules.Run(context.Background(), rs, res.Resources, opts)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+	findings, skips := run.Findings, run.Skips
 	rep := textReport{
 		Version: version, Source: source, Resources: len(res.Resources), Rules: len(rs),
 		Counts: map[string]int{}, Findings: findings, Platform: rules.PlatformSlurm, Skips: skips,

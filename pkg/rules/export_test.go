@@ -1,0 +1,40 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package rules
+
+import (
+	"strings"
+
+	"github.com/gustcol/gpuwarden/pkg/advisory"
+)
+
+// RefreshAdvisories changes everything an update of the advisory list can
+// change about a flaw that stays known, and returns how to undo it.
+func RefreshAdvisories() (undo func()) {
+	old := advisories
+	db := *old
+	db.Advisories = append([]advisory.Advisory(nil), old.Advisories...)
+	for i := range db.Advisories {
+		a := &db.Advisories[i]
+		a.CVEs = append([]string{"CVE-2099-0001"}, a.CVEs...)
+		a.Checked, a.Source, a.Condition = "2099-01-01", "https://example.com/new", "new condition"
+	}
+	advisories = &db
+	return func() { advisories = old }
+}
+
+// NeededKinds lists the Kubernetes kinds in checkNeeds and checkPartial.
+func NeededKinds() []string {
+	set := map[string]bool{}
+	for _, m := range []map[string][]string{checkNeeds, checkPartial} {
+		for _, kinds := range m {
+			for _, k := range kinds {
+				if !strings.HasPrefix(k, "Slurm") && !strings.HasPrefix(k, "InfiniBand") && !strings.HasPrefix(k, "OpenSM") {
+					set[k] = true
+				}
+			}
+		}
+	}
+	return sortedKeys(set)
+}

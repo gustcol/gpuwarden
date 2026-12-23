@@ -30,6 +30,8 @@ const fakeServer = "https://192.0.2.7:6443"
 
 func TestMain(m *testing.M) {
 	switch {
+	case os.Getenv("GPUWARDEN_TEST_AS_COMMAND") == "1": // see embedding_test.go
+		os.Exit(run(os.Args[1:]))
 	case filepath.Base(os.Args[0]) == "kubectl":
 		os.Exit(aicrFakeKubectl(os.Args[1:]))
 	case os.Getenv("FAKE_ENTRYPOINT") == "1":

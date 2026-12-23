@@ -230,7 +230,9 @@
           "message": { "type": "string" },
           "remediation": { "type": "string" },
           "controls": { "type": "array", "items": { "type": "string" } },
-          "evidence": { "enum": ["configured", "node-reported"], "description": "Optional. What a confidential computing or encryption finding rests on: a setting somebody wrote, or something a component on the node reported. Neither is attestation." }
+          "evidence": { "enum": ["configured", "node-reported"], "description": "Optional. What a confidential computing or encryption finding rests on: a setting somebody wrote, or something a component on the node reported. Neither is attestation." },
+          "fingerprint": { "type": "string", "pattern": "^v1:[0-9a-f]{64}$", "description": "Names the same finding in every scan. See docs/EMBEDDING.md. Reports from before this field was added do not have it." },
+          "unconfirmed": { "type": "boolean", "description": "True when the finding says that something is missing and it may be in input that was not read. Left out when false." }
         }
       }
     }

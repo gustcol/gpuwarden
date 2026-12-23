@@ -132,10 +132,10 @@ func TestReadVerifiedRejectsASwappedFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if data, err := readVerified(filepath.Join(dir, "a.yaml"), want); err != nil || len(data) == 0 {
+	if data, err := readVerified(filepath.Join(dir, "a.yaml"), want, &Budget{}); err != nil || len(data) == 0 {
 		t.Fatalf("same file: %v", err)
 	}
-	if _, err := readVerified(filepath.Join(dir, "b.yaml"), want); err == nil {
+	if _, err := readVerified(filepath.Join(dir, "b.yaml"), want, &Budget{}); err == nil {
 		t.Fatal("a different file than the one checked must be refused")
 	}
 }
