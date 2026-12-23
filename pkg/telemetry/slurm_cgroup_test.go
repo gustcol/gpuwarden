@@ -4,6 +4,8 @@
 package telemetry
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -52,5 +54,53 @@ func TestScanProcRecordsSlurmJobAndMinors(t *testing.T) {
 	h := res.Hits[0]
 	if h.SlurmJob != "77" || h.Cgroup != CgroupHost || !slices.Equal(h.GPUMinors, []int{0, 3}) {
 		t.Errorf("%+v", h)
+	}
+}
+
+// An agent in its own cgroup namespace sees paths that climb out of it.
+func TestParseSlurmCgroupNamespace(t *testing.T) {
+	for in, want := range map[string]string{
+		"0::/../../system.slice/slurmstepd.scope/job_5/step_0/user/task_0":              "5",
+		"0::/../slurmstepd.scope/job_5/step_0/user/task_0":                              "5",
+		"0::/../../../system.slice/gpu01_slurmstepd.scope/job_5/step_batch/user/task_0": "5",
+		"4:devices:/../../slurm/uid_1001/job_5/step_0":                                  "5",
+		"0::/../../user.slice/user-1.slice/x.slice/slurmstepd.scope/job_5/step_0":       "",
+		"0::/slurmstepd.scope/job_5/step_0":                                             "",
+		"0::/../x.service/slurmstepd.scope/job_5/step_0":                                "",
+		"0::/../x.slice/y/slurmstepd.scope/job_5/step_0":                                "",
+	} {
+		if got := ParseSlurmCgroup(in + "\n"); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
+
+// GPU and capability numbers are written only for a process that is known to
+// be outside pods, so pod records keep the shape they had.
+func TestScanProcRecordsCapsOutsidePodsOnly(t *testing.T) {
+	fds := []string{"/dev/nvidia0", "/dev/nvidia-caps/nvidia-cap2", "/dev/nvidia-caps/nvidia-cap30"}
+	root := fakeProc(t, map[int][]string{10: fds, 11: fds, 12: fds}, map[int]string{
+		10: "0::/system.slice/slurmstepd.scope/job_77/step_0/user/task_0\n",
+		11: podCgroup("cri-containerd"),
+	})
+	if err := os.WriteFile(filepath.Join(root, "devices"), []byte("Character devices:\n195 nvidia\n235 nvidia-caps\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err := ScanProcWith(root, ScanOptions{Stat: statByTarget(map[string]DevNode{
+		"/dev/nvidia0":                  {CharDev: true, Major: 195, Minor: 0},
+		"/dev/nvidia-caps/nvidia-cap2":  {CharDev: true, Major: 235, Minor: 2},
+		"/dev/nvidia-caps/nvidia-cap30": {CharDev: true, Major: 235, Minor: 30},
+	})})
+	if err != nil || len(res.Hits) != 3 {
+		t.Fatal(res, err)
+	}
+	if h := res.Hits[0]; !slices.Equal(h.GPUMinors, []int{0}) || !slices.Equal(h.CapMinors, []int{2, 30}) {
+		t.Errorf("%+v", h)
+	}
+	// A pod, and a process whose cgroup could not be read.
+	for _, h := range res.Hits[1:] {
+		if len(h.GPUMinors)+len(h.CapMinors) != 0 {
+			t.Errorf("%+v", h)
+		}
 	}
 }

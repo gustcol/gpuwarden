@@ -72,6 +72,9 @@ type Record struct {
 	SlurmJob string `json:"slurmJob,omitempty"`
 	// GPUMinors are the device numbers of the GPUs held, from stat.
 	GPUMinors []int `json:"gpuMinors,omitempty"`
+	// CapMinors are the device numbers of the nvidia-caps devices held, from
+	// stat. Both lists are written only for a process outside pods.
+	CapMinors []int `json:"capMinors,omitempty"`
 }
 
 // Writer writes records as JSON lines.

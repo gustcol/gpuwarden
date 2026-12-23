@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -36,6 +37,7 @@ type ProcHit struct {
 	Comm, Exe   string // /proc/<pid>/comm and the target of /proc/<pid>/exe
 	SlurmJob    string // Slurm job cgroup, see ParseSlurmCgroup
 	GPUMinors   []int  // device numbers of the GPUs held, from stat
+	CapMinors   []int  // device numbers of the nvidia-caps devices held
 }
 
 // ProcScan is the result of one pass over /proc.
@@ -111,6 +113,16 @@ var (
 	slurmJobRe   = regexp.MustCompile(`^(?:job_([0-9]+)|(s[0-9A-HJKMNP-TV-Z]{13}))$`)
 )
 
+// cgroupPath removes the leading "/.." steps of a path that climbs out of the
+// reader's own cgroup namespace, and says whether there were any.
+func cgroupPath(p string) (string, bool) {
+	climbed := false
+	for strings.HasPrefix(p, "/../") {
+		p, climbed = p[3:], true
+	}
+	return p, climbed
+}
+
 // ParseSlurmCgroup returns the job of the Slurm job cgroup in the contents of
 // /proc/<pid>/cgroup: the number of a job_<id> directory, or the SLUID that
 // names the directory from Slurm 26.05 on with cgroup v2. It is empty for a
@@ -122,6 +134,10 @@ var (
 //	cgroup v2  /<slice>.slice/[<node>_]slurmstepd.scope/<job>/step_<id>/...
 //	cgroup v1  /slurm[_<node>]/uid_<uid>/job_<id>/...
 //
+// An agent in its own cgroup namespace sees such a path from its own place,
+// with "/.." in front. When that leaves out the slice, the agent sits beside
+// slurmstepd.scope in the same slice, where only root creates cgroups.
+//
 // A changed CgroupPrepend, or slurmd inside a container, is not recognized.
 func ParseSlurmCgroup(content string) string {
 	job := ""
@@ -131,15 +147,19 @@ func ParseSlurmCgroup(content string) string {
 			continue
 		}
 		found := ""
+		path, climbed := cgroupPath(f[2])
 		if f[0] == "0" && f[1] == "" {
-			seg := strings.Split(f[2], "/")
+			seg := strings.Split(path, "/")
+			if climbed && len(seg) > 1 && slurmScopeRe.MatchString(seg[1]) {
+				seg = slices.Insert(seg, 1, "system.slice")
+			}
 			if len(seg) >= 5 && seg[0] == "" && strings.HasSuffix(seg[1], ".slice") && seg[1] != "user.slice" &&
 				slurmScopeRe.MatchString(seg[2]) && strings.HasPrefix(seg[4], "step_") {
 				if m := slurmJobRe.FindStringSubmatch(seg[3]); m != nil {
 					found = m[1] + m[2]
 				}
 			}
-		} else if m := slurmV1Re.FindStringSubmatch(f[2]); m != nil {
+		} else if m := slurmV1Re.FindStringSubmatch(path); m != nil {
 			found = m[1]
 		}
 		if found == "" {
@@ -151,6 +171,18 @@ func ParseSlurmCgroup(content string) string {
 		job = found
 	}
 	return job
+}
+
+// capsMajor returns the major of the nvidia-caps devices, 0 if there is none.
+func capsMajor(data []byte) uint32 {
+	for _, line := range strings.Split(string(data), "\n") {
+		if f := strings.Fields(line); len(f) == 2 && f[1] == "nvidia-caps" {
+			if n, err := strconv.ParseUint(f[0], 10, 32); err == nil {
+				return uint32(n)
+			}
+		}
+	}
+	return 0
 }
 
 // nvidiaMajors reads the character device section of /proc/devices and
@@ -205,8 +237,9 @@ func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 		return res, err
 	}
 	majors := map[uint32]bool{nvidiaMajor: true}
+	caps := uint32(0)
 	if data, err := opt.ReadFile(filepath.Join(root, "devices")); err == nil {
-		majors = nvidiaMajors(data)
+		majors, caps = nvidiaMajors(data), capsMajor(data)
 	}
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
@@ -221,7 +254,7 @@ func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 			continue
 		}
 		seen := map[string]bool{}
-		minors := map[int]bool{}
+		minors, capMinors := map[int]bool{}, map[int]bool{}
 		method := MatchDevice
 		for _, fd := range fds {
 			link := filepath.Join(fdDir, fd.Name())
@@ -234,8 +267,11 @@ func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 			case err == nil:
 				if node.CharDev && majors[node.Major] {
 					seen[target] = true
-					if node.Major == nvidiaMajor && node.Minor < minorModeset {
+					switch {
+					case node.Major == nvidiaMajor && node.Minor < minorModeset:
 						minors[int(node.Minor)] = true
+					case caps != 0 && node.Major == caps:
+						capMinors[int(node.Minor)] = true
 					}
 				}
 			case strings.HasPrefix(target, "/dev/nvidia"):
@@ -251,16 +287,15 @@ func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 			hit.Devices = append(hit.Devices, d)
 		}
 		sort.Strings(hit.Devices)
-		for m := range minors {
-			hit.GPUMinors = append(hit.GPUMinors, m)
-		}
-		sort.Ints(hit.GPUMinors)
 		if cg, err := opt.ReadFile(filepath.Join(root, e.Name(), "cgroup")); err == nil {
 			hit.PodUID, hit.ContainerID = ParseCgroup(string(cg))
 			if strings.Contains(string(cg), "kubepods") {
 				hit.Cgroup = CgroupKubepods
 			} else {
+				// Only here: a pod is judged by its request, and its
+				// records stay as they were.
 				hit.SlurmJob = ParseSlurmCgroup(string(cg))
+				hit.GPUMinors, hit.CapMinors = sortedKeys(minors), sortedKeys(capMinors)
 			}
 		}
 		if b, err := opt.ReadFile(filepath.Join(root, e.Name(), "comm")); err == nil {
@@ -271,4 +306,13 @@ func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 	}
 	sort.Slice(res.Hits, func(i, j int) bool { return res.Hits[i].PID < res.Hits[j].PID })
 	return res, nil
+}
+
+func sortedKeys(m map[int]bool) []int {
+	var out []int
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Ints(out)
+	return out
 }

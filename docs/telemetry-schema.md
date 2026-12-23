@@ -61,7 +61,8 @@ device number (character device, major 195 or an NVIDIA major from
 | `cgroup` | string | `kubepods` or `host`, from the cgroup path |
 | `comm`, `exe` | string | `/proc/<pid>/comm` and the `/proc/<pid>/exe` link target, optional |
 | `slurmJob` | string | the Slurm job cgroup of the process: the job id of a `job_<id>` directory, or the SLUID (`s` and 13 characters) that names it from Slurm 26.05 on. Optional, only for processes outside pods |
-| `gpuMinors` | integer[] | device numbers of the GPUs held, from `stat`, without `nvidiactl` (255) and `nvidia-modeset` (254). Optional, absent when `stat` failed and in older recordings |
+| `gpuMinors` | integer[] | device numbers of the GPUs held, from `stat`, without `nvidiactl` (255) and `nvidia-modeset` (254). Optional, only for processes whose cgroup was read and is not a pod's; absent when `stat` failed and in older recordings |
+| `capMinors` | integer[] | device numbers of the `nvidia-caps` devices held, from `stat`: 1 is the MIG configuration and 2 the monitor capability, higher ones belong to MIG instances. Same conditions as `gpuMinors` |
 | `podUid`, `containerId` | string | parsed from `/proc/<pid>/cgroup`; empty for host processes and when the cgroup has no pod UID |
 | `namespace`, `pod` | string | set when `podUid` matches a pod in the inventory |
 
@@ -78,4 +79,8 @@ Command lines, environment and file contents are never read.
 ## Changes
 
 Adding an optional field keeps version 1. Renaming, removing or changing the
-meaning of a field bumps `schemaVersion`.
+meaning of a field bumps `schemaVersion`. A reader ignores fields it does not
+know. The JSON schema file does not allow them, so validate a recording with
+the schema of the release that wrote it, or a newer one. `slurmJob`,
+`gpuMinors` and `capMinors` appear only on processes outside pods, so
+recordings of pods alone still pass an older schema.
