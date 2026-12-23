@@ -114,11 +114,15 @@ type Finding struct {
 	thin      bool // the evidence is thin, so the severity is capped at low
 	ambiguous bool // the join to a job was not unique
 	// To put a finding about a node on a job: the host records a list matched,
-	// whether flow records are part of it, and whether a list alone made it.
-	procs  []*TRec
-	flows  bool
-	listed bool
-	// heldTo is how far the records reach, where that is past the window.
+	// whether listed flows and regular ones are part of it, and whether a list
+	// alone made it.
+	procs   []*TRec
+	flows   bool
+	regular bool
+	listed  bool
+	// The flow records of those two kinds, as indexes into the flows, and how
+	// far the regular ones reach, which is past the window.
+	recs   []int
 	heldTo time.Time
 }
 

@@ -369,7 +369,9 @@ type signal struct {
 	ev                 Evidence
 	peer, proc, gpu    string
 	procs              []*TRec // host records a list matched
-	flows              bool    // rests on flow records, regular ones or listed
+	flows              bool    // flow records a list matched
+	regular            bool    // small flows at regular intervals
+	recs               []int   // the flow records, as indexes into ix.flows
 	uncounted          bool    // says too little to count toward the severity
 }
 
@@ -418,7 +420,7 @@ func ruleHiddenMiner(ix *index) ruleOut {
 				s.peer = fmt.Sprintf("%s:%d", pk.Peer, pk.Port)
 			}
 			s.ev.Reason = fmt.Sprintf("%d small flows to %s outside the cluster at regular intervals", s.ev.Records, s.peer)
-			s.flows = true
+			s.regular = true
 			add(pk.wkey, s)
 		}
 	}
@@ -467,14 +469,15 @@ func ruleHiddenMiner(ix *index) ruleOut {
 
 // nameNodeFindings puts the findings of a node on a Slurm job. It runs when a
 // finding holds all its evidence, so that the whole of it has to be that of
-// the job: a list match that reaches further takes the name away. A finding
-// that rests on GPU records alone, or that only gained process matches, says
-// nothing about its job and is left as it is.
+// the job: a list match that reaches further takes the name away. Regular
+// flows alone name nobody, and name says so. A finding that rests on GPU
+// records alone, or that only gained process matches without any flow, is left
+// as it is.
 func (ix *index) nameNodeFindings(fs []Finding) {
 	who := ix.attribution(ix.sacctSeen())
 	for i := range fs {
 		f := &fs[i]
-		if f.Entities.Pod == "" && f.Entities.Namespace == "" && (f.flows || f.listed) {
+		if f.Entities.Pod == "" && f.Entities.Namespace == "" && (f.flows || f.regular || f.listed) {
 			who.name(f, f.Entities.Node)
 		}
 	}
@@ -518,6 +521,8 @@ func (f *Finding) add(s signal) {
 	f.Evidence = append(f.Evidence, s.ev)
 	f.procs = append(f.procs, s.procs...)
 	f.flows = f.flows || s.flows
+	f.regular = f.regular || s.regular
+	f.recs = append(f.recs, s.recs...)
 	f.heldTo = maxTime(f.heldTo, s.heldTo)
 	f.Window.Start = minTime(f.Window.Start, s.start)
 	f.Window.End = maxTime(f.Window.End, s.end)
@@ -620,11 +625,12 @@ func (ix *index) beacons(idx []int) []signal {
 		}
 		var refs []Ref
 		var heldTo time.Time
-		for _, i := range idx[at[runStart]:last] {
+		recs := idx[at[runStart]:last]
+		for _, i := range recs {
 			refs = append(refs, ix.flows[i].Ref)
 			heldTo = maxTime(heldTo, flowEnd(ix.flows[i]))
 		}
-		out = append(out, signal{layer: Network, start: when(runStart), end: when(runEnd), heldTo: heldTo, detect: detect, ev: ix.evidence(Network, "", refs)})
+		out = append(out, signal{layer: Network, start: when(runStart), end: when(runEnd), heldTo: heldTo, recs: recs, detect: detect, ev: ix.evidence(Network, "", refs)})
 		runStart = -1
 	}
 	for n := 1; n < len(at); n++ {
@@ -967,20 +973,20 @@ func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, f
 	job := ix.podAt(k, start)
 	switch {
 	case k.Pod == "":
-		js := ix.slurmAt(k.Node, start, end)
+		// Over the whole of every record, not only the episode: a record may
+		// start before the job or run on past it.
+		first, last := ix.flows[idx[0]].Time, flowEnd(ix.flows[idx[0]])
+		for _, i := range idx[1:] {
+			first, last = minTime(first, ix.flows[i].Time), maxTime(last, flowEnd(ix.flows[i]))
+		}
+		js := ix.slurmAt(k.Node, first, last)
 		if ix.hasSacct {
-			// Over the whole of every record, not only the episode: a
-			// record may run on past the job.
-			first, last := ix.flows[idx[0]].Time, flowEnd(ix.flows[idx[0]])
-			for _, i := range idx[1:] {
-				first, last = minTime(first, ix.flows[i].Time), maxTime(last, flowEnd(ix.flows[i]))
-			}
 			owner.nameFlows(&f, k.Node, first, last, "flow records")
 		}
 		if len(js) == 0 && ix.hasSacct && !ix.inventory(k.Node) {
 			none := fmt.Sprintf("no Slurm job in the sacct file held %s during the transfer", k.Node)
-			if owner.seen.covers(start, end, ix.cfg.Skew) {
-				f.Evidence = append(f.Evidence, ix.absence(Scheduler, none, ix.nearestJobs(k.Node, start)...))
+			if owner.seen.covers(first, last, ix.cfg.Skew) {
+				f.Evidence = append(f.Evidence, ix.absence(Scheduler, none, ix.nearestJobs(k.Node, first)...))
 			} else {
 				f.Notes = append(f.Notes, none+"; "+unlisted)
 			}

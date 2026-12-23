@@ -44,6 +44,16 @@ func (ix *index) attribution(seen sacctSeen) *attribution {
 // known to list every job of that time.
 func (a *attribution) name(f *Finding, node string) {
 	jobs, why := a.owner(f, node)
+	// A time daemon or a monitoring agent of the node makes the same regular
+	// flows, and a flow record holds only a node and a time. A listed flow or
+	// a process of the job has to carry the name.
+	if why == "" && f.regular && !f.flows && len(f.procs) == 0 {
+		what := "job "
+		if len(jobs) > 1 {
+			what = "jobs "
+		}
+		why = fmt.Sprintf("%s%s held %s in that period, but a daemon of the node makes the same regular flows", what, jobIDs(jobs), node)
+	}
 	// Without a process in its cgroup, only the sacct row says the job is there.
 	if why == "" && len(f.procs) == 0 {
 		if note := restsOnRunning("the name rests on", jobs...); note != "" {
@@ -58,7 +68,11 @@ func (a *attribution) name(f *Finding, node string) {
 		f.Entities.Job, f.Entities.Tenant = jobs[0].ID, jobs[0].Tenant
 	default:
 		f.Entities.Tenant = jobs[0].Tenant
-		f.Notes = append(f.Notes, fmt.Sprintf("the matching processes are in different jobs of one tenant (%s), so no job is named", jobIDs(jobs)))
+		what := "processes"
+		if f.flows || f.regular {
+			what = "records"
+		}
+		f.Notes = append(f.Notes, fmt.Sprintf("the matching %s are in different jobs of one tenant (%s), so no job is named", what, jobIDs(jobs)))
 	}
 }
 
@@ -78,10 +92,10 @@ func (a *attribution) owner(f *Finding, node string) ([]*Job, string) {
 			jobs = append(jobs, j)
 		}
 	}
-	if len(jobs) > 1 && (len(tenantsOf(jobs)) != 1 || jobs[0].Tenant == "" || f.flows) {
+	if len(jobs) > 1 && (len(tenantsOf(jobs)) != 1 || jobs[0].Tenant == "") {
 		return nil, fmt.Sprintf("the matching processes are in different jobs (%s)", jobIDs(jobs))
 	}
-	if !f.flows {
+	if !f.flows && !f.regular {
 		if jobs == nil {
 			return nil, "no record says which job this is"
 		}
@@ -89,18 +103,55 @@ func (a *attribution) owner(f *Finding, node string) ([]*Job, string) {
 	}
 	// The one job that holds all the flow records also held the node when the
 	// processes ran, so it is the job of the processes too.
-	j, why := a.flowJob(node, f.Window.Start, maxTime(f.Window.End, f.heldTo), "matching records")
-	if why != "" {
-		return nil, why
+	to := maxTime(f.Window.End, f.heldTo)
+	j, why := a.flowJob(node, f.Window.Start, to, "matching records")
+	if why == "" {
+		return []*Job{j}, ""
 	}
-	return []*Job{j}, ""
+	if js := a.oneTenant(node, f, to); js != nil && (jobs == nil || jobs[0].Tenant == js[0].Tenant) {
+		return js, ""
+	}
+	if len(jobs) > 1 {
+		why = fmt.Sprintf("the matching processes are in different jobs (%s)", jobIDs(jobs))
+	}
+	return nil, why
+}
+
+// oneTenant returns the jobs of a finding whose flow records lie in jobs of
+// one tenant that followed one another, each record inside one of them, or
+// nil. No job of another tenant may hold the node at any time of the finding.
+func (a *attribution) oneTenant(node string, f *Finding, to time.Time) []*Job {
+	ix := a.ix
+	// GPU records between two jobs say nothing about whose they are.
+	if f.Entities.GPU != "" || a.sacctAlone(node, f.Window.Start, to, "records") != "" {
+		return nil
+	}
+	js := ix.slurmAt(node, f.Window.Start, to)
+	if len(js) < 2 || len(tenantsOf(js)) != 1 || js[0].Tenant == "" || slices.ContainsFunc(js, func(j *Job) bool { return j.Conflict }) {
+		return nil
+	}
+	slices.SortFunc(js, func(x, y *Job) int { return x.Start.Compare(y.Start) })
+	for i := 1; i < len(js); i++ {
+		if js[i].Start.Before(a.seen.until(js[i-1]).Add(-ix.cfg.Skew)) {
+			return nil // side by side, not one after the other
+		}
+	}
+	for _, i := range f.recs {
+		r := ix.flows[i]
+		if !slices.ContainsFunc(js, func(j *Job) bool {
+			return !r.Time.Before(j.Start.Add(-ix.cfg.Skew)) && !flowEnd(r).After(a.seen.until(j).Add(ix.cfg.Skew))
+		}) {
+			return nil
+		}
+	}
+	return js
 }
 
 // noSacct says why the sacct output as a whole cannot name the job of a node.
 func (a *attribution) noSacct(node string) string {
 	switch {
-	case a.ix.ds.twoClusters:
-		return "the exports are of two clusters, so no job of them says who held " + node
+	case a.ix.ds.refused != nil:
+		return "no job of the sacct output says who held " + node + " (" + a.ix.ds.refused.Error() + ")"
 	case !a.ix.hasSacct:
 		return "there is no sacct output to say which job held " + node
 	case a.ix.ds.sacctSkipped > 0:
@@ -166,7 +217,7 @@ func (a *attribution) flowJob(node string, from, to time.Time, what string) (*Jo
 	case len(js) == 0:
 		return nil, fmt.Sprintf("no Slurm job in the sacct file holds %s during the %s", node, what)
 	case len(js) > 1 || js[0].Conflict || from.Before(js[0].Start.Add(-ix.cfg.Skew)) || to.After(a.seen.until(js[0]).Add(ix.cfg.Skew)):
-		return nil, fmt.Sprintf("the %s do not all fall inside one job on %s (%s)", what, node, jobIDs(js))
+		return nil, fmt.Sprintf("the %s do not all fall inside one job on %s (%s): they begin at %s and a record runs on until %s", what, node, jobIDs(js), stamp(from), stamp(to))
 	}
 	return js[0], ""
 }

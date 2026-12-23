@@ -139,8 +139,9 @@ type Dataset struct {
 	hidden       map[int]string // by source: requeued jobs that may hide a run
 	proven       map[int]bool   // by source: files that show -D was used
 	exported     map[int]export // by source: the header of an export
-	cluster      string         // the cluster the exports are of
-	twoClusters  bool           // exports of two clusters were given: none is used
+	cluster      string         // the first cluster a sacct or scontrol file names
+	named, bare  bool           // sacct files with and without their cluster
+	refused      error          // why no sacct file is used
 	skippedAt    []string
 	truncated    int // gpu_process records with a comm, exe or device path that was cut
 	problems     map[Layer]string
@@ -306,6 +307,44 @@ func (d *Dataset) addJobs(src int, jobs []Job, skipped []int, named bool) {
 	}
 }
 
+// oneCluster says why the jobs of a sacct file, with what was read before,
+// may be of two clusters. Node names repeat between clusters and the other
+// records name none, so then nobody is named, whichever file came first.
+func (d *Dataset) oneCluster(jobs []Job) error {
+	named := false
+	for _, j := range jobs {
+		if j.Cluster == "" {
+			continue
+		}
+		named = true
+		if d.cluster == "" {
+			d.cluster = j.Cluster
+		}
+		if j.Cluster != d.cluster {
+			return twoClusters(d.cluster, j.Cluster)
+		}
+	}
+	if named && d.scontrol.mixed {
+		return errScontrolClusters
+	}
+	d.named = d.named || named
+	d.bare = d.bare || (!named && len(jobs) > 0)
+	if d.named && d.bare {
+		return errors.New("one sacct file names its cluster and another does not name its cluster, so both cannot be told to be of one; no job of either is used (add Cluster to sacct -o)")
+	}
+	return nil
+}
+
+func twoClusters(a, b string) error {
+	return fmt.Errorf("the input names two clusters, %s and %s, so no job of either is used; give the files of the cluster whose nodes were recorded", SafeText(a), SafeText(b))
+}
+
+// refuseSacct drops what every sacct file said, and every later one too.
+func (d *Dataset) refuseSacct(why error) {
+	d.refused = why
+	d.dropSacct()
+}
+
 // dropSacct forgets what every sacct file said.
 func (d *Dataset) dropSacct() {
 	d.Jobs, d.spans, d.hidden, d.proven, d.exported = nil, nil, nil, nil, nil
@@ -387,8 +426,8 @@ func (d *Dataset) Without(l Layer) *Dataset {
 		drop[telemetry.TypeGPUProcess] = true
 	}
 	if l != Scheduler {
-		c.Jobs, c.spans, c.hidden, c.proven, c.exported, c.cluster = d.Jobs, d.spans, d.hidden, d.proven, d.exported, d.cluster
-		c.twoClusters = d.twoClusters
+		c.Jobs, c.spans, c.hidden, c.proven, c.exported = d.Jobs, d.spans, d.hidden, d.proven, d.exported
+		c.cluster, c.named, c.bare, c.refused = d.cluster, d.named, d.bare, d.refused
 	}
 	if l != Network {
 		c.Flows = d.Flows

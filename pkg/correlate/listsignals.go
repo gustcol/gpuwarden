@@ -167,6 +167,7 @@ func (ix *index) poolSignals(l *lists.Lists, sigs map[wkey][]signal, out *ruleOu
 			var refs []Ref
 			for _, i := range idx[from:to] {
 				refs = append(refs, ix.flows[i].Ref)
+				s.recs = append(s.recs, i)
 				s.end = maxTime(s.end, flowEnd(ix.flows[i]))
 			}
 			reason := fmt.Sprintf("%d flow record(s) to %s, which is on the operator's pool list (entry %s, %s)", len(refs), peer, e.Text, e.Where)

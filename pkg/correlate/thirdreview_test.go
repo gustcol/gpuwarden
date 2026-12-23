@@ -252,7 +252,6 @@ func TestDuplicatesHint(t *testing.T) {
 		"a resized row of its own":    {[]string{row("7", "x", "u", "a", "RESIZING", t1, 1)}, true},
 		"its number, another user":    {[]string{row("7", "x", "v", "a", "FAILED", t1, 0)}, true},
 		"its number, another account": {[]string{row("7", "x", "u", "b", "FAILED", t1, 0)}, true},
-		"two clusters":                {pair("x", "u", "a", t1, "y", "u", "a", t2), true},
 		"no user":                     {pair("x", "", "a", t1, "x", "", "a", t2), true},
 		"no account":                  {pair("x", "u", "", t1, "x", "u", "", t2), true},
 		"an end that cannot be read": {[]string{

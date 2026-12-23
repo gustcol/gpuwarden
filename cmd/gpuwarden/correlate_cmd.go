@@ -42,7 +42,7 @@ required. Every input flag may be repeated.
   --telemetry  agent telemetry (JSON lines of gpuwarden agent): pod inventory (scheduler
                layer), gpu_usage (gpu layer), gpu_process (host layer)
   --sacct      file of deploy/slurm/gpuwarden-sacct-export.sh, which states its own period,
-               or saved output of: sacct -a -D -X -P -o ` + correlate.SacctFormat + `
+               or saved output of: sacct -a -D -X -P -o ` + correlate.SacctFormat + `,Cluster
   --sacct-span <start>/<end>, the values given to sacct -S and -E, once for each --sacct file
                made by hand, in the same order. It states that the file is complete from start to end,
                was exported with -D and was saved at or after end. A file whose modification

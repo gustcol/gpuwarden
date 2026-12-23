@@ -38,7 +38,10 @@ const (
 	scontrolCommand = "scontrol -d show job --json"
 )
 
-var errMixedClusters = errors.New("the scontrol input holds jobs of more than one cluster")
+var (
+	errMixedClusters    = errors.New("the scontrol input holds jobs of more than one cluster")
+	errScontrolClusters = errors.New("the scontrol input holds jobs of two clusters, so no job of the sacct files is used either")
+)
 
 // ScontrolGres is what one job holds on one node.
 type ScontrolGres struct {
@@ -509,6 +512,9 @@ func (d *Dataset) readScontrolJobs(path string, r io.Reader, loc *time.Location)
 	if errors.Is(err, errMixedClusters) {
 		// Refused as a whole, with what other files said.
 		d.scontrol.mixed, d.scontrol.jobs, d.scontrol.problem = true, nil, errMixedClusters.Error()
+		if why := d.scontrolAgainstSacct(src); why != nil {
+			return why
+		}
 	}
 	if err != nil {
 		return d.scontrolFailed(path, err)
@@ -529,7 +535,27 @@ func (d *Dataset) readScontrolJobs(path string, r io.Reader, loc *time.Location)
 		d.scontrol.jobs, d.scontrol.problem = nil, errMixedClusters.Error()
 	}
 	d.reject(src, rejected)
-	return nil
+	if d.cluster == "" {
+		d.cluster = d.scontrol.cluster
+	}
+	return d.scontrolAgainstSacct(src)
+}
+
+// scontrolAgainstSacct refuses the sacct files when scontrol reports another
+// cluster than the one they name.
+func (d *Dataset) scontrolAgainstSacct(src int) error {
+	other := d.scontrol.cluster != "" && d.scontrol.cluster != d.cluster
+	if !d.named || d.refused != nil || (!other && !d.scontrol.mixed) {
+		return nil
+	}
+	why := errScontrolClusters
+	if other {
+		why = twoClusters(d.cluster, d.scontrol.cluster)
+	}
+	d.refuseSacct(why)
+	d.scontrol.jobs, d.scontrol.problem = nil, why.Error()
+	d.fail(d.Sources[src], []Layer{Scheduler}, why)
+	return why
 }
 
 // AddListPids parses `scontrol listpids` text of one node.

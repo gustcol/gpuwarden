@@ -11,6 +11,9 @@ import (
 	"time"
 )
 
+// handColumns is the header of a hand-made file without a Cluster column.
+const handColumns = "JobID|User|Account|Partition|State|Start|End|NodeList|AllocTRES"
+
 const exportColumns = "JobID|User|Account|Partition|State|Start|End|NodeList|AllocTRES|Cluster|Restarts"
 
 // exportFile writes what deploy/slurm/gpuwarden-sacct-export.sh writes.
@@ -236,6 +239,61 @@ func TestExportsOfTwoClustersNameNobody(t *testing.T) {
 		}
 		if st, _ := ruleStatus(rep, IDOverShare); st.Status == StatusEvaluated {
 			t.Errorf("%s: %+v", name, st)
+		}
+	}
+}
+
+// Every file with a Cluster column counts, made by hand or not, and so does
+// what scontrol reports. A file without the column next to one with it cannot
+// be told apart from another cluster's.
+func TestAnyTwoClustersNameNobody(t *testing.T) {
+	row := func(id, cluster string) string {
+		return id + "|u|a|gpu|COMPLETED|2026-03-01T01:00:00|2026-03-01T03:00:00|s1|gres/gpu=2|" + cluster
+	}
+	hand := func(rows ...string) string {
+		return handColumns + "|Cluster\n" + strings.Join(rows, "\n") + "\n"
+	}
+	bare := handColumns + "\n" + strings.TrimSuffix(row("5", ""), "|") + "\n"
+	handC := hand(row("1", "c"))
+	handD := hand(row("2", "d"))
+	handBoth := hand(row("1", "c"), row("2", "d"))
+	control := func(cluster string) string {
+		return strings.ReplaceAll(jobsDoc(oneNode(7, "s1", "gpu:a100:1(IDX:0)")), `"account"`, `"cluster": "`+cluster+`", "account"`)
+	}
+	sacct := func(text string) func(*Dataset) error {
+		return func(d *Dataset) error { return d.AddSacct("sacct.txt", text, time.UTC) }
+	}
+	scontrol := func(cluster string) func(*Dataset) error {
+		return func(d *Dataset) error { return d.AddScontrolJobs("jobs.json", control(cluster), time.UTC) }
+	}
+	for name, c := range map[string]struct {
+		inputs []func(*Dataset) error
+		why    string // "" when the files fit
+	}{
+		"two hand-made files":           {[]func(*Dataset) error{sacct(handC), sacct(handD)}, "two clusters"},
+		"one file of two":               {[]func(*Dataset) error{sacct(handBoth)}, "two clusters"},
+		"hand-made, then an export":     {[]func(*Dataset) error{sacct(handD), sacct(goodExport())}, "two clusters"},
+		"an export, then hand-made":     {[]func(*Dataset) error{sacct(goodExport()), sacct(handD)}, "two clusters"},
+		"then scontrol of another":      {[]func(*Dataset) error{sacct(goodExport()), scontrol("d")}, "two clusters"},
+		"scontrol of another first":     {[]func(*Dataset) error{scontrol("d"), sacct(goodExport())}, "two clusters"},
+		"a file without the column":     {[]func(*Dataset) error{sacct(goodExport()), sacct(bare)}, "does not name its cluster"},
+		"without the column first":      {[]func(*Dataset) error{sacct(bare), sacct(handC)}, "does not name its cluster"},
+		"two without the column":        {[]func(*Dataset) error{sacct(bare), sacct(bare)}, ""},
+		"one cluster all over":          {[]func(*Dataset) error{sacct(handC), sacct(goodExport()), scontrol("c")}, ""},
+		"no column, scontrol beside it": {[]func(*Dataset) error{sacct(bare), scontrol("d")}, ""},
+	} {
+		d := NewDataset()
+		var last error
+		for _, in := range c.inputs {
+			if err := in(d); err != nil {
+				last = err
+			}
+		}
+		switch {
+		case c.why == "" && (last != nil || len(d.Jobs) == 0):
+			t.Errorf("%s: %v, %d jobs", name, last, len(d.Jobs))
+		case c.why != "" && (last == nil || !strings.Contains(last.Error(), c.why) || len(d.Jobs) != 0):
+			t.Errorf("%s: %v, %d jobs", name, last, len(d.Jobs))
 		}
 	}
 }

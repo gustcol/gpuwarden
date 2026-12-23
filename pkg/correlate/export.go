@@ -156,15 +156,10 @@ func openExport(f io.Reader) (io.Reader, *export, error) {
 	return &exportReader{br: br, sum: sum, pending: []byte("\n")}, &w, nil
 }
 
-// errTwoClusters refuses every sacct file once exports of two clusters were
-// seen: node names repeat between clusters, and nothing says which of the two
-// the other records are of. The order of the files must not decide it.
-var errTwoClusters = errors.New("the exports are of two clusters")
-
 // addSacctFrom reads one sacct file, hand-made or written by the export script.
 func (d *Dataset) addSacctFrom(src int, f io.Reader, loc *time.Location) error {
-	if d.twoClusters {
-		return fmt.Errorf("%w, so this file is not used either", errTwoClusters)
+	if d.refused != nil {
+		return fmt.Errorf("not used either: %w", d.refused)
 	}
 	r, header, err := openExport(f)
 	if err != nil {
@@ -177,22 +172,15 @@ func (d *Dataset) addSacctFrom(src int, f io.Reader, loc *time.Location) error {
 	if err != nil {
 		return err
 	}
+	if err := d.oneCluster(jobs); err != nil {
+		d.refuseSacct(err)
+		return err
+	}
 	if header == nil {
 		d.addJobs(src, jobs, skipped, named)
 		d.addHint(src, hint)
 		return nil
 	}
-	// Node names repeat between clusters, and a flow record names no cluster.
-	cluster := d.cluster
-	for _, j := range jobs {
-		if j.Cluster != "" && cluster != "" && j.Cluster != cluster {
-			d.dropSacct()
-			d.twoClusters = true
-			return fmt.Errorf("%w, %s and %s, so no job of either is used; give those of the cluster whose nodes were recorded", errTwoClusters, SafeText(cluster), SafeText(j.Cluster))
-		}
-		cluster = max(cluster, j.Cluster)
-	}
-	d.cluster = cluster
 	d.addJobs(src, jobs, skipped, named)
 	if d.exported == nil {
 		d.exported = map[int]export{}

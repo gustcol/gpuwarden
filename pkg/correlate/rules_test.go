@@ -699,3 +699,24 @@ func TestCrossTenantKnownPeer(t *testing.T) {
 		}
 	}
 }
+
+// A record that starts before the job and runs into it is not evidence that no
+// job held the node.
+func TestLongTransferThatRunsIntoAJobIsNotOutsideEveryJob(t *testing.T) {
+	w := &world{}
+	w.job("1", "a", "s1", 10, 60)
+	w.span(0, 90)
+	w.flow(5, "s1", "", "", 50<<30, func(f *Flow) { f.DurationSeconds = 50 * 60 })
+	fs := findings(Analyze(w.ds(t), DefaultConfig()), IDOutflow)
+	if len(fs) != 1 {
+		t.Fatalf("%+v", fs)
+	}
+	f := fs[0]
+	all := strings.Join(f.Notes, "; ")
+	for _, ev := range f.Evidence {
+		all += "; " + ev.Reason
+	}
+	if strings.Contains(all, "no Slurm job") || f.Entities.Job != "" || f.Entities.Tenant != "" {
+		t.Errorf("%+v: %s", f.Entities, all)
+	}
+}
