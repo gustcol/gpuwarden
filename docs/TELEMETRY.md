@@ -235,11 +235,10 @@ for use in tests.
 ## Running it
 
 There is one image for the whole tool. The release workflow pushes
-`ghcr.io/<owner>/gpuwarden:<tag>` (for this repository
-`ghcr.io/gustcol/gpuwarden:v0.0.2` is the placeholder in the manifests;
-nothing has been published yet). Its entrypoint is `gpuwarden`, so the
-DaemonSet's `args: [agent, ...]` runs `gpuwarden agent`. Build and push your own
-image (see `Dockerfile`) and put its name in the `image:` line of
+`ghcr.io/<owner>/gpuwarden:<tag>`, and the manifests name
+`ghcr.io/gustcol/gpuwarden:v0.1.0`. Its entrypoint is `gpuwarden`, so the
+DaemonSet's `args: [agent, ...]` runs `gpuwarden agent`. To use your own, build
+and push the image (see `Dockerfile`) and put its name in the `image:` line of
 `deploy/agent/03-daemonset.yaml` (and `optional/hostpid.yaml`), or let the lab
 kit do it for you: `AGENT_IMAGE=<name>` makes `lab/nebius/run-tests.sh` rewrite
 that line in a copy of the manifests before it applies them. Then:
