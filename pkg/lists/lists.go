@@ -175,29 +175,60 @@ func (l *Lists) Peer(peer string, port int) (Entry, bool) {
 // equal the executable. A name entry must equal comm or the file name of the
 // executable, whatever the letter case. The kernel keeps 15 bytes of comm, so
 // a comm of that length also matches a longer name that starts with it.
+//
+// comm is set by the tenant. All of these are looked at, and an interpreter
+// entry is returned only when nothing else matched, so no comm can turn a
+// match into a weaker one.
 func (l *Lists) Process(comm, exe string) (Entry, bool) {
 	exe = strings.TrimSuffix(exe, deletedMark)
-	l.probes.Add(1)
-	if e, ok := l.paths[exe]; ok {
+	var weak Entry
+	found := false
+	// try reports whether key is listed with an entry that counts in full.
+	try := func(m map[string]Entry, key string) (Entry, bool) {
+		if key == "" {
+			return Entry{}, false
+		}
+		l.probes.Add(1)
+		e, ok := m[key]
+		if ok && e.Interpreter {
+			if !found {
+				weak, found = e, true
+			}
+			return Entry{}, false
+		}
+		return e, ok
+	}
+	if e, ok := try(l.paths, exe); ok {
 		return e, true
 	}
 	c := strings.ToLower(comm)
-	l.probes.Add(1)
-	if e, ok := l.procs[c]; ok && c != "" {
+	if e, ok := try(l.procs, c); ok {
 		return e, true
 	}
-	l.probes.Add(1)
-	if e, ok := l.procs[strings.ToLower(exe[strings.LastIndex(exe, "/")+1:])]; ok && exe != "" {
+	if e, ok := try(l.procs, strings.ToLower(exe[strings.LastIndex(exe, "/")+1:])); ok {
 		return e, true
 	}
 	if len(comm) == commLen {
-		l.probes.Add(1)
-		if e, ok := l.cut[c]; ok {
+		if e, ok := try(l.cut, c); ok {
 			e.CommCut = true
 			return e, true
 		}
 	}
-	return Entry{}, false
+	return weak, found
+}
+
+// isInterpreter reports whether an entry names a program that runs other
+// programs: a bare name, or a path in a system folder. An exact path anywhere
+// else is a deliberate entry and counts in full.
+func isInterpreter(entry string) bool {
+	dir, name := "", entry
+	if i := strings.LastIndex(entry, "/"); i >= 0 {
+		dir, name = entry[:i], entry[i+1:]
+		if dir != "/usr/bin" && dir != "/bin" && dir != "/usr/local/bin" {
+			return false
+		}
+	}
+	return interpreter.MatchString(strings.ToLower(name))
 }
 
 func hostName(s string) string { return strings.ToLower(strings.TrimSuffix(s, ".")) }
@@ -513,7 +544,7 @@ func (p parser) processes(v *yaml.Node) error {
 	for _, n := range entries {
 		s := n.Value
 		e := Entry{Text: s, Where: fmt.Sprintf("%s:%d", p.label, n.Line)}
-		e.Interpreter = interpreter.MatchString(strings.ToLower(s[strings.LastIndex(s, "/")+1:]))
+		e.Interpreter = isInterpreter(s)
 		m, key := p.l.procs, strings.ToLower(s)
 		switch {
 		case strings.HasPrefix(s, "/"):

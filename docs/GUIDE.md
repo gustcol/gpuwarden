@@ -384,8 +384,11 @@ An entry is a name or an absolute path. There are no patterns.
   is ignored.
 
 **Do not list interpreters.** `python3`, `bash`, `sh`, `java`, `node`, `perl`,
-`ruby` and their like run ordinary training. Such an entry is taken with a
-warning, and a match on it does not count toward the severity.
+`ruby` and their like run ordinary training. Such an entry, as a bare name or
+a path in `/usr/bin`, `/bin` or `/usr/local/bin`, is taken with a warning, and
+a match on it does not count toward the severity. It is used only when nothing
+else about the process is listed, so a tenant cannot weaken a match by naming
+its program `python3`. An exact path in another folder counts in full.
 
 A listed process must show up in `--min-rounds` rounds (default 3) of one
 workload. The rounds of all listed names count together, so changing from one

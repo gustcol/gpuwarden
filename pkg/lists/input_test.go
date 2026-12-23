@@ -75,3 +75,35 @@ func TestInterpreterNamesAreMarked(t *testing.T) {
 		}
 	}
 }
+
+// comm is set by the tenant, so an interpreter entry is used only when nothing
+// else about the process is listed.
+func TestAnInterpreterNeverHidesAnotherMatch(t *testing.T) {
+	l := load(t, "processes: [python3, /opt/example/miner, customminer, a-very-long-miner-name]\n")
+	for _, c := range []struct{ comm, exe, want string }{
+		{"python3", "/opt/example/miner", "/opt/example/miner"},
+		{"python3", "/tmp/customminer", "customminer"},
+		{"customminer", "/usr/bin/python3", "customminer"},
+		{"a-very-long-min", "/usr/bin/python3", "a-very-long-miner-name"},
+		{"python3", "/usr/bin/python3", "python3"},
+	} {
+		e, ok := l.Process(c.comm, c.exe)
+		if !ok || e.Text != c.want || e.Interpreter != (c.want == "python3") {
+			t.Errorf("%s %s: %+v %v", c.comm, c.exe, e, ok)
+		}
+	}
+}
+
+// An exact path outside the system folders is a deliberate entry.
+func TestOnlySystemPathsAreInterpreters(t *testing.T) {
+	for entry, want := range map[string]bool{
+		"python3": true, "/usr/bin/python3": true, "/bin/sh": true, "/usr/local/bin/node": true,
+		"/tmp/.x/python3": false, "/opt/app/bin/java": false, "/usr/bin/x/bash": false,
+	} {
+		l := load(t, "processes: ["+entry+"]\n")
+		e, ok := l.Process(entry, entry)
+		if !ok || e.Interpreter != want || (len(l.Warnings) == 1) != want {
+			t.Errorf("%s: %+v %v %q", entry, e, ok, l.Warnings)
+		}
+	}
+}
