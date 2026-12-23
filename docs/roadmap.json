@@ -153,18 +153,6 @@
           "done_when": "The check reads the PAM file of a real compute node and matches what an administrator sees."
         },
         {
-          "id": "attestation",
-          "title": "Confidential GPU attestation evidence",
-          "summary": "Where a cluster claims confidential GPUs, check that attestation evidence exists and is fresh.",
-          "status": "blocked",
-          "scenarios": [],
-          "needs": [
-            "Confidential GPU hardware",
-            "Owner approval"
-          ],
-          "done_when": "Evidence is collected from a confidential GPU host and its age is reported."
-        },
-        {
           "id": "ib-pkeys",
           "title": "InfiniBand partition keys on real hardware",
           "summary": "Run the InfiniBand rules against a live fabric. Outside testers found wrong or missing keys at GPU cloud providers in 2026.",
@@ -201,6 +189,15 @@
           "scenarios": [],
           "needs": [],
           "done_when": "Each rule names the setting it read and stays quiet when one tenant shares a GPU with itself."
+        },
+        {
+          "id": "rule-dpu-mode",
+          "title": "BlueField cards under tenant control",
+          "summary": "Read whether a BlueField card trusts its host. Where it does, a tenant with root on the host can change the network isolation the card is meant to enforce.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "A host-trusted card gives a finding, a restricted one stays quiet, and a missing or unreadable mode is reported as not judged."
         }
       ]
     },
@@ -415,7 +412,7 @@
           "id": "slurm-gpu-owner",
           "title": "Which Slurm job owns which GPU",
           "summary": "Read the GPU index of each job from Slurm, so GPU use outside a job can be judged per GPU and not only per node.",
-          "status": "active",
+          "status": "done",
           "scenarios": [
             "S3"
           ],
@@ -647,6 +644,84 @@
             "Correlate command"
           ],
           "done_when": "A gap, a restart and a changed setting each show in the records, and old recordings still load."
+        },
+        {
+          "id": "collect-nvlink",
+          "title": "NVLink partitions",
+          "summary": "Read the NVLink partitions of rack-scale systems and check that two tenants are never in the same one.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Against a simulated switch, a partition shared by two tenants gives a finding and separate ones stay quiet."
+        }
+      ]
+    },
+    {
+      "id": "confidential",
+      "title": "Confidential computing checks",
+      "goal": "Where a cluster claims confidential workloads, show what is configured, what each node reports, and what attestation proves, and keep the three apart.",
+      "items": [
+        {
+          "id": "cc-scan",
+          "title": "Confidential workload settings in cluster objects",
+          "summary": "Rules that flag confidential setups that are off, in a development mode or half configured: runtime classes, guest overrides, GPU mode labels, and a key broker run by the operator (GPW-300 to GPW-309). A label is reported as a label, never as proof.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Each rule fires on a bad fixture and stays quiet on a good one, and a cluster with no confidential claim gets no finding from these rules."
+        },
+        {
+          "id": "cc-encryption-scan",
+          "title": "Encryption settings for secrets, volumes and networks",
+          "summary": "Rules that report where encryption is not configured for stored secrets, tenant volumes, the pod network and Slurm traffic (GPW-320 to GPW-323, GPW-130), and that name the paths no setting covers, such as RDMA.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The rules pass their fixtures, and an unknown network plugin or storage driver is reported as not judged."
+        },
+        {
+          "id": "cc-node",
+          "title": "Confidential computing state on a node",
+          "summary": "The node check reads local files and reports what the node says about memory encryption, guest type, Kata settings, GPU binding, swap and disks. Results are marked as reported by the node.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [
+            "Node check for existing health tools"
+          ],
+          "done_when": "The checks pass on saved file trees for AMD, Intel and plain hosts, and return not applicable on a host without confidential hardware."
+        },
+        {
+          "id": "cc-attest-verify",
+          "title": "Attestation evidence checked offline",
+          "summary": "A command that issues a nonce and later verifies an AMD SEV-SNP report or an NVIDIA attestation token against it: signature, certificate chain, debug state, firmware floor and age. It states what the evidence does not show.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Good evidence passes and each kind of bad evidence (wrong nonce, debug mode, old firmware, broken signature) fails with its reason, on test data."
+        },
+        {
+          "id": "cc-lab-snp",
+          "title": "Confidential VM test on an AMD host",
+          "summary": "On a lab host with SEV-SNP: a memory read from the host that must find a marker in an ordinary VM and must not find it in a confidential one, then real attestation evidence through the verifier.",
+          "status": "blocked",
+          "scenarios": [],
+          "needs": [
+            "SEV-SNP host",
+            "Owner approval"
+          ],
+          "done_when": "The control leaks, the confidential guest does not, and a real report passes while a debug guest and a replayed nonce fail."
+        },
+        {
+          "id": "attestation",
+          "title": "Confidential GPU attestation evidence",
+          "summary": "Collect an NVIDIA attestation token with our own nonce on a confidential GPU, verify it, and check the node's reported GPU mode against it.",
+          "status": "blocked",
+          "scenarios": [],
+          "needs": [
+            "Confidential GPU hardware",
+            "Owner approval"
+          ],
+          "done_when": "A token from a real confidential GPU verifies against our nonce and its age is reported, and the report says what the token does not prove."
         }
       ]
     },
@@ -785,6 +860,15 @@
           "scenarios": [],
           "needs": [],
           "done_when": "A validation run on a lab cluster shows the result, and an incomplete scan never counts as passed."
+        },
+        {
+          "id": "int-aicv",
+          "title": "NVIDIA AI Cloud Validation Suite",
+          "summary": "Run GPUWarden as a script behind the suite's own isolation checks, so a cloud provider gets its result in the report it already makes for NVIDIA.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The suite runs GPUWarden against saved data and shows pass, fail and skipped the way GPUWarden meant them."
         }
       ]
     },
