@@ -165,11 +165,6 @@ var namespacedKinds = []kindSpec{
 	// installed. Its device plugin config is a ConfigMap, so ConfigMaps are
 	// read everywhere (and trimmed to the ones that configure GPU sharing).
 	{arg: "clusterpolicies.nvidia.com", kind: "ClusterPolicy", optionalAPI: true, clusterScoped: true},
-	// ConfigMap bodies are read from every namespace, because the operator
-	// namespace is not known before the read. Only the GPU configs are kept
-	// (see GPUConfigMap); the rest is dropped as soon as it is decoded and is
-	// never written anywhere. See docs/LAB.md.
-	{arg: "configmaps", kind: "ConfigMap", allNamespaces: true},
 	// GPW-047 matches a pod's runtimeClassName to the handler. RuntimeClass is
 	// part of core Kubernetes, so a missing API is a failed read, not silence.
 	{arg: "runtimeclasses.node.k8s.io", kind: "RuntimeClass", clusterScoped: true},
@@ -209,6 +204,12 @@ var namespacedKinds = []kindSpec{
 	{arg: "trusteeconfigs.confidentialcontainers.org", kind: "TrusteeConfig", optionalAPI: true, allNamespaces: true},
 	{arg: "replicasets", kind: "ReplicaSet", ownerOnly: true},
 	{arg: "replicationcontrollers", kind: "ReplicationController", ownerOnly: true},
+	// ConfigMap bodies are read from every namespace, because the operator
+	// namespace is not known before the read. Only the GPU configs are kept
+	// (see GPUConfigMap); the rest is dropped as soon as it is decoded and is
+	// never written anywhere. See docs/LAB.md. They are read last: the
+	// workloads say which ones NVIDIA_VISIBLE_DEVICES comes from.
+	{arg: "configmaps", kind: "ConfigMap", allNamespaces: true},
 }
 
 // KindOf returns the kind the rules know under a name, which can be the kind or
@@ -351,7 +352,7 @@ func Live(o Options) (*Result, error) {
 			case "ReplicaSet", "ReplicationController":
 				res = withoutScaledDown(res)
 			case "ConfigMap":
-				res = filterConfigMaps(res, slurmRefs(out.Resources))
+				res = filterConfigMaps(res, slurmRefs(out.Resources), deviceRefs(out.Resources))
 			}
 			if len(res) > 0 && strings.HasPrefix(k.kind, "Cilium") {
 				// Not a finding: nothing is wrong. It tells the reader that
@@ -534,14 +535,16 @@ var ciliumKeys = []string{"enable-wireguard", "enable-ipsec", "enable-ztunnel", 
 // daemon config, a dcgm-exporter config file, the Storage Scale CSI settings or
 // the Cilium config, and cuts the Cilium config down to ciliumKeys. A GPU config
 // is kept whole whatever its name, so the cut can never remove a GPU finding.
-// Other kinds pass through.
+// Other kinds pass through. A ConfigMap that a workload takes
+// NVIDIA_VISIBLE_DEVICES from is reduced to whether each such key asks for
+// GPUs, see deviceRefs.
 func FilterConfigMaps(res []model.Resource) []model.Resource {
-	return filterConfigMaps(res, slurmRefs(res))
+	return filterConfigMaps(res, slurmRefs(res), deviceRefs(res))
 }
 
 // filterConfigMaps is FilterConfigMaps with the ConfigMaps that custom
-// resources name already known.
-func filterConfigMaps(res []model.Resource, refs map[string]bool) []model.Resource {
+// resources and workloads name already known.
+func filterConfigMaps(res []model.Resource, refs map[string]bool, devices map[[2]string]map[string]bool) []model.Resource {
 	out := res[:0]
 	for _, r := range res {
 		if r.Kind() == "ConfigMap" && !GPUConfigMap(r) && !multusConfigMap(r) && !exporterConfigMap(r) && !scaleConfigMap(r) {
@@ -555,8 +558,15 @@ func filterConfigMaps(res []model.Resource, refs map[string]bool) []model.Resour
 				}
 			case slurmConfigMap(r) || refs[r.Namespace()+"/"+r.Name()]:
 				data, binary = slurmData(r)
-			default:
+			case devices[[2]string{r.Namespace(), r.Name()}] == nil:
 				continue
+			}
+			// Whatever else the ConfigMap is kept for, the keys a workload
+			// takes the variable from stay, as a verdict.
+			for k, v := range model.Map(verdicts(r, devices[[2]string{r.Namespace(), r.Name()}]), "data") {
+				if _, kept := data[k]; !kept {
+					data[k] = v
+				}
 			}
 			r = model.Resource{"apiVersion": "v1", "kind": "ConfigMap",
 				"metadata": map[string]any{"name": r.Name(), "namespace": r.Namespace()}, "data": data}

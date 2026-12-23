@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
@@ -62,6 +63,57 @@ type KubePods struct {
 	Base   string // for example https://10.0.0.1:443
 	Token  func() (string, error)
 	Client *http.Client
+
+	notice string
+	// refused stops asking for the Node once RBAC has said no.
+	refused bool
+}
+
+// NodeNotice says why the last Pods call could not use what the node offers,
+// "" when it could.
+func (k *KubePods) NodeNotice() string { return k.notice }
+
+// offered reads status.allocatable of the node. nil means it is not known.
+func (k *KubePods) offered(ctx context.Context) map[string]string {
+	if k.refused {
+		return nil
+	}
+	var node struct {
+		Status struct {
+			Allocatable map[string]string `json:"allocatable"`
+		} `json:"status"`
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.Base+"/api/v1/nodes/"+url.PathEscape(k.Node), nil)
+	if err == nil && k.Token != nil {
+		var tok string
+		tok, err = k.Token()
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	why := ""
+	if err == nil {
+		req.Header.Set("Accept", "application/json")
+		var resp *http.Response
+		if resp, err = k.Client.Do(req); err == nil {
+			defer resp.Body.Close()
+			if resp.StatusCode != http.StatusOK {
+				why = resp.Status
+				k.refused = resp.StatusCode == http.StatusForbidden
+			} else {
+				err = json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&node)
+			}
+		}
+	}
+	if err != nil {
+		why = err.Error()
+	} else if why == "" && len(node.Status.Allocatable) == 0 {
+		why = "it has no allocatable resources"
+	}
+	k.notice = ""
+	if why != "" {
+		k.notice = "cannot read what node " + k.Node + " offers (" + why + "): counting every GPU resource name NVIDIA's device plugin can publish"
+		return nil
+	}
+	return node.Status.Allocatable
 }
 
 const saDir = "/var/run/secrets/kubernetes.io/serviceaccount"
@@ -127,7 +179,7 @@ func (k *KubePods) Pods(ctx context.Context) ([]PodInfo, error) {
 	if hasResourceClaims(body) {
 		idx = k.draIndex(ctx)
 	}
-	return ParsePodListDRA(body, k.Node, idx)
+	return parsePodList(body, k.Node, idx, k.offered(ctx))
 }
 
 // hasResourceClaims reports whether any pod in the list has a DRA claim, so
@@ -243,12 +295,21 @@ type podList struct {
 			} `json:"resourceClaims"`
 		} `json:"spec"`
 		Status struct {
-			Phase string `json:"phase"`
+			Phase          string `json:"phase"`
+			ExtendedClaims struct {
+				Mappings []claimMapping `json:"requestMappings"`
+			} `json:"extendedResourceClaimStatus"`
 		} `json:"status"`
 	} `json:"items"`
 }
 
+type claimMapping struct {
+	Container string `json:"containerName"`
+	Resource  string `json:"resourceName"`
+}
+
 type container struct {
+	Name      string `json:"name"`
 	Resources struct {
 		Limits   map[string]string `json:"limits"`
 		Requests map[string]string `json:"requests"`
@@ -274,6 +335,13 @@ func ParsePodList(data []byte, node string) ([]PodInfo, error) {
 // the index does not know, and every claim when the index is nil, is not
 // counted and shows up in PodInfo.UnresolvedClaims.
 func ParsePodListDRA(data []byte, node string, dra *model.DRAIndex) ([]PodInfo, error) {
+	return parsePodList(data, node, dra, nil)
+}
+
+// parsePodList is ParsePodListDRA with status.allocatable of the node, nil when
+// it is not known. The kubelet starts a pod with nodeName that asks for a
+// resource the node does not have, so such a request is not a GPU.
+func parsePodList(data []byte, node string, dra *model.DRAIndex, offered map[string]string) ([]PodInfo, error) {
 	var pl podList
 	if err := json.Unmarshal(data, &pl); err != nil {
 		return nil, err
@@ -286,12 +354,21 @@ func ParsePodListDRA(data []byte, node string, dra *model.DRAIndex) ([]PodInfo, 
 		if p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed" {
 			continue
 		}
+		counts := func(container, name string) bool {
+			// The scheduler made a DRA claim for it.
+			if slices.ContainsFunc(p.Status.ExtendedClaims.Mappings, func(m claimMapping) bool {
+				return m.Container == container && m.Resource == name
+			}) {
+				return true
+			}
+			return nodeCounts(offered, name)
+		}
 		sum, maxInit := 0, 0
 		for _, c := range p.Spec.Containers {
-			sum += gpuCount(c)
+			sum += gpuCount(c, counts)
 		}
 		for _, c := range p.Spec.InitContainers {
-			if n := gpuCount(c); n > maxInit {
+			if n := gpuCount(c, counts); n > maxInit {
 				maxInit = n
 			}
 		}
@@ -320,15 +397,26 @@ func ParsePodListDRA(data []byte, node string, dra *model.DRAIndex) ([]PodInfo, 
 	return out, nil
 }
 
-// gpuCount counts the GPU devices a container asks for: every GPU resource
-// name (model.IsGPUResource: nvidia.com/gpu, nvidia.com/gpu.shared, the MIG
-// resources nvidia.com/mig-*, ...). A limit wins over a request.
-func gpuCount(c container) int {
+// nodeCounts says whether a resource name is an NVIDIA GPU, the only kind the
+// DCGM exporter reports use of. With the node, its name has to be one the node
+// offers. Without it, the names are taken on trust: what NVIDIA's device plugin
+// publishes and nvidia.com/gpu.*, which renamed GPUs often use.
+func nodeCounts(offered map[string]string, name string) bool {
+	if offered == nil {
+		return model.PluginResourceName(name) || strings.HasPrefix(name, "nvidia.com/gpu.")
+	}
+	_, ok := offered[name]
+	return ok && model.NvidiaGPUName(name)
+}
+
+// gpuCount counts the GPU devices a container asks for, under every name that
+// counts for its pod. A limit wins over a request.
+func gpuCount(c container, counts func(container, name string) bool) int {
 	n := 0
 	seen := map[string]bool{}
 	add := func(m map[string]string) {
 		for name, q := range m {
-			if seen[name] || !model.IsGPUResource(name, nil) {
+			if seen[name] || !counts(c.Name, name) {
 				continue
 			}
 			if v, ok := model.QuantityInt(q); ok && v > 0 {

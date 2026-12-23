@@ -351,6 +351,19 @@ type scope struct {
 	gpuNames map[string]bool
 	// claimedBy caches the namespaces of the claims that name each volume.
 	claimedBy map[string][]string
+	// trusted caches trustedResources, and unjudged holds what the running
+	// check could not judge, see GPURequestNotes.
+	trusted map[string]bool
+	// namedPlatform tells the platform namespaces that need no look at the
+	// objects, and configMapsKnown that a ConfigMap not in the input does not
+	// exist.
+	namedPlatform   func(string) bool
+	configMapsKnown bool
+	unjudged        []string
+	// nodeOffers and offered cache what the nodes have allocatable, see
+	// scope.allocatable.
+	nodeOffers map[string]map[string]any
+	offered    map[string]bool
 	// dra caches the DRA index of the scan.
 	dra *model.DRAIndex
 	// gpuDrivers holds Options.GPUDrivers.
@@ -426,6 +439,8 @@ func newScope(resources []model.Resource, o Options) *scope {
 	for _, ns := range o.SlurmNamespaces {
 		sc.slurm[ns] = o.holdsSlurm(ns)
 	}
+	sc.namedPlatform = platformSystem(nil, o)
+	sc.configMapsKnown = o.FromCluster && !o.NotCollected["ConfigMap"] && !o.PartlyRead["ConfigMap"]
 	return sc
 }
 

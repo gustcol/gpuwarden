@@ -209,13 +209,13 @@
             {
               "id": "GPW-009",
               "shortDescription": {
-                "text": "NVIDIA_VISIBLE_DEVICES set without a GPU request"
+                "text": "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES or a device mount"
               },
               "fullDescription": {
-                "text": "Remove the variable and request the GPU as a resource, so the scheduler and quotas see it."
+                "text": "Remove the variable, and any hostPath mount under /var/run/nvidia-container-devices, and request the GPU as a resource, so the scheduler and quotas see it. A request counts only under a name that can be handed out on the pod's node. The mounts need a hostPath volume, so keep tenants from using one (the Pod Security baseline level does). Where volume mounts are accepted, turning the variable off for unprivileged pods does not stop them."
               },
               "help": {
-                "text": "Remove the variable and request the GPU as a resource, so the scheduler and quotas see it."
+                "text": "Remove the variable, and any hostPath mount under /var/run/nvidia-container-devices, and request the GPU as a resource, so the scheduler and quotas see it. A request counts only under a name that can be handed out on the pod's node. The mounts need a hostPath volume, so keep tenants from using one (the Pod Security baseline level does). Where volume mounts are accepted, turning the variable off for unprivileged pods does not stop them."
               },
               "defaultConfiguration": {
                 "level": "error"
@@ -1026,10 +1026,10 @@
                 "text": "GPU container toolkit accepts NVIDIA_VISIBLE_DEVICES from unprivileged pods"
               },
               "fullDescription": {
-                "text": "In the ClusterPolicy set toolkit.env ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false while the device list strategy is volume-mounts or CDI. Otherwise an unprivileged pod with NVIDIA_VISIBLE_DEVICES=all, set in the pod or baked into the image (nvidia/cuda images do this), gets every GPU without requesting one and skips the device plugin and the GPU quota. An image that sets the variable cannot be seen in the manifest, so confirm the fix with an active probe (a pod with no GPU request that runs nvidia-smi -L). Without a ClusterPolicy (drivers installed on the host) this rule reports nothing and the probe is the only check."
+                "text": "In the ClusterPolicy set toolkit.env ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false while the device list strategy is volume-mounts or CDI. Otherwise an unprivileged pod with NVIDIA_VISIBLE_DEVICES=all, set in the pod or baked into the image (nvidia/cuda images do this), gets every GPU without requesting one and skips the device plugin and the GPU quota. An image that sets the variable cannot be seen in the manifest, so confirm the fix with an active probe (a pod with no GPU request that runs nvidia-smi -L). Without a ClusterPolicy (drivers installed on the host) this rule reports nothing and the probe is the only check. Where volume mounts are accepted, also keep tenants from using hostPath volumes, since a mount of /dev/null asks for GPUs the same way (GPW-009)."
               },
               "help": {
-                "text": "In the ClusterPolicy set toolkit.env ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false while the device list strategy is volume-mounts or CDI. Otherwise an unprivileged pod with NVIDIA_VISIBLE_DEVICES=all, set in the pod or baked into the image (nvidia/cuda images do this), gets every GPU without requesting one and skips the device plugin and the GPU quota. An image that sets the variable cannot be seen in the manifest, so confirm the fix with an active probe (a pod with no GPU request that runs nvidia-smi -L). Without a ClusterPolicy (drivers installed on the host) this rule reports nothing and the probe is the only check."
+                "text": "In the ClusterPolicy set toolkit.env ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false while the device list strategy is volume-mounts or CDI. Otherwise an unprivileged pod with NVIDIA_VISIBLE_DEVICES=all, set in the pod or baked into the image (nvidia/cuda images do this), gets every GPU without requesting one and skips the device plugin and the GPU quota. An image that sets the variable cannot be seen in the manifest, so confirm the fix with an active probe (a pod with no GPU request that runs nvidia-smi -L). Without a ClusterPolicy (drivers installed on the host) this rule reports nothing and the probe is the only check. Where volume mounts are accepted, also keep tenants from using hostPath volumes, since a mount of /dev/null asks for GPUs the same way (GPW-009)."
               },
               "defaultConfiguration": {
                 "level": "error"
@@ -1048,10 +1048,10 @@
                 "text": "Workload uses the NVIDIA runtime class without requesting a GPU"
               },
               "fullDescription": {
-                "text": "Remove runtimeClassName from the workload, or request a GPU resource so the scheduler accounts for it. Enforce this with an admission policy that rejects the NVIDIA RuntimeClass on pods without a GPU request. Under that runtime NVIDIA_VISIBLE_DEVICES decides which GPUs the container sees, not the device plugin."
+                "text": "Remove runtimeClassName from the workload, or request a GPU resource so the scheduler accounts for it. Enforce this with an admission policy that rejects the NVIDIA RuntimeClass on pods without a GPU request. Under that runtime NVIDIA_VISIBLE_DEVICES decides which GPUs the container sees, not the device plugin. In a pod where one container requests a GPU, set NVIDIA_VISIBLE_DEVICES=void on the others that do not need one."
               },
               "help": {
-                "text": "Remove runtimeClassName from the workload, or request a GPU resource so the scheduler accounts for it. Enforce this with an admission policy that rejects the NVIDIA RuntimeClass on pods without a GPU request. Under that runtime NVIDIA_VISIBLE_DEVICES decides which GPUs the container sees, not the device plugin."
+                "text": "Remove runtimeClassName from the workload, or request a GPU resource so the scheduler accounts for it. Enforce this with an admission policy that rejects the NVIDIA RuntimeClass on pods without a GPU request. Under that runtime NVIDIA_VISIBLE_DEVICES decides which GPUs the container sees, not the device plugin. In a pod where one container requests a GPU, set NVIDIA_VISIBLE_DEVICES=void on the others that do not need one."
               },
               "defaultConfiguration": {
                 "level": "error"
@@ -2594,6 +2594,56 @@
           "ruleIndex": 9,
           "level": "error",
           "message": {
+            "text": "Pod tenant-bad/made-up-gpu: container c sets NVIDIA_VISIBLE_DEVICES=all without requesting a GPU resource (the request for nvidia.com/mig-none does not count: it is not an NVIDIA GPU that a node or the device plugin in this input can hand out)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-access.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 49
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "2867082a2706f06e411355231a52486bc26a1f34c60ae5570aa70097828356d4",
+            "primaryLocationLineHash": "6b0558288537156f56aaa92a14fc0d65:1"
+          }
+        },
+        {
+          "ruleId": "GPW-009",
+          "ruleIndex": 9,
+          "level": "error",
+          "message": {
+            "text": "Pod tenant-bad/device-list-mount: container c mounts /dev/null at /var/run/nvidia-container-devices/all: where NVIDIA's container toolkit accepts device lists from volume mounts, this gives it every GPU on the node past the scheduler and the GPU quota"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-access.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 68
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "9db594f85651a59c826dad4da2157be2ee129e3b4d7e2ac7b560426aff702d29",
+            "primaryLocationLineHash": "7f9fa97abf0eaa9b44b6ce990aba4107:1"
+          }
+        },
+        {
+          "ruleId": "GPW-009",
+          "ruleIndex": 9,
+          "level": "error",
+          "message": {
             "text": "Pod tenant-bad/gpu-env: container c sets NVIDIA_VISIBLE_DEVICES=all without requesting a GPU resource"
           },
           "locations": [
@@ -3790,6 +3840,31 @@
           }
         },
         {
+          "ruleId": "GPW-045",
+          "ruleIndex": 45,
+          "level": "error",
+          "message": {
+            "text": "Namespace tenant-bad: workloads request nvidia.com/mig-none but no ResourceQuota sets requests.nvidia.com/mig-none; the namespace has no ResourceQuota"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/tenant.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "6bd9ededd575415b5cd4ae73724c9d7dd62cce3f56b4842c9410fe73cd20f800",
+            "primaryLocationLineHash": "a806947590401d4fae1d87bbd55c475a:1"
+          }
+        },
+        {
           "ruleId": "GPW-046",
           "ruleIndex": 46,
           "level": "error",
@@ -3837,6 +3912,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "928c18327852f2e7fb95be85c965cf40b8fe03f50b9d60a67feed4c8a793d705",
             "primaryLocationLineHash": "91bf1f68fa59990fc98c5e7f39376b90:1"
+          }
+        },
+        {
+          "ruleId": "GPW-047",
+          "ruleIndex": 47,
+          "level": "error",
+          "message": {
+            "text": "Pod tenant-bad/made-up-gpu: runtimeClassName nvidia (handler nvidia) starts the NVIDIA runtime but no container requests an NVIDIA GPU (a quantity above zero): the runtime can hand out GPUs the scheduler never assigned (the request for nvidia.com/mig-none does not count: it is not an NVIDIA GPU that a node or the device plugin in this input can hand out)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-access.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 49
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "53dbf68053544ba1fc77dde7938a4cc1702399f429c3c089d40e3c8c94e0a18a",
+            "primaryLocationLineHash": "0a4901385d71c332632cdfa0cec12b99:1"
           }
         },
         {
@@ -3969,6 +4069,31 @@
           "ruleIndex": 52,
           "level": "error",
           "message": {
+            "text": "Pod tenant-bad/made-up-gpu: GPU workload has no valid label kueue.x-k8s.io/queue-name, and namespace tenant-bad has no GPU ResourceQuota: nothing in the queueing system limits its GPUs. Require the queue with an admission policy or add a GPU ResourceQuota"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-access.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 49
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "ff7326a36172eaeeaf8f3b5279d3ff64f3e3f65d363aed3053a3a240b7dba6bc",
+            "primaryLocationLineHash": "9c04050d6b85777dc6a73f0a9a94c395:1"
+          }
+        },
+        {
+          "ruleId": "GPW-052",
+          "ruleIndex": 52,
+          "level": "error",
+          "message": {
             "text": "Pod tenant-queue/gpu-no-queue: GPU workload has no valid label kueue.x-k8s.io/queue-name, and namespace tenant-queue has no GPU ResourceQuota: nothing in the queueing system limits its GPUs. Require the queue with an admission policy or add a GPU ResourceQuota"
           },
           "locations": [
@@ -3979,7 +4104,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 63
+                  "startLine": 100
                 }
               }
             }
@@ -4562,6 +4687,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "46653f672b43d3d0d557a4b82f0ab559516233f6cc917ca4056ed33c1a4783a0",
             "primaryLocationLineHash": "79a3e25f23106f983a769b931faabcac:1"
+          }
+        },
+        {
+          "ruleId": "GPW-006",
+          "ruleIndex": 6,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-bad/device-list-mount: mounts host path /dev/null"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-access.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 68
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "857489f55c39ceea34ee33a34a88d003fda87d9b3f4aaf40f846cd7e64139011",
+            "primaryLocationLineHash": "c884352e5a0f271460645f6593461c58:1"
           }
         },
         {
@@ -5244,6 +5394,56 @@
           "ruleIndex": 12,
           "level": "warning",
           "message": {
+            "text": "Pod tenant-bad/made-up-gpu: container c does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-access.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 49
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "c4655582961b1f43c179eb88cc0cf9b2a9c76b9a1af10355b897cbd2a15d2066",
+            "primaryLocationLineHash": "219edbcf3fbc11b070a417a580d250da:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-bad/device-list-mount: container c does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-access.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 68
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "57bac5b23b90bd9ca944d6db30eec4638d0e8d2a60cc2c10d2fc0f5e6018714c",
+            "primaryLocationLineHash": "bcc25f457a446861e4800cf517c742b4:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
             "text": "Pod tenant-queue/gpu-no-queue: container c does not set runAsNonRoot or a non-zero runAsUser"
           },
           "locations": [
@@ -5254,7 +5454,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 63
+                  "startLine": 100
                 }
               }
             }
@@ -6194,6 +6394,56 @@
           "ruleIndex": 13,
           "level": "warning",
           "message": {
+            "text": "Pod tenant-bad/made-up-gpu: container c does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-access.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 49
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "73d6a9349a3914825397e1278b092121bd355d041bb272487d2178f8b4dd5c94",
+            "primaryLocationLineHash": "52ca53b6f840e617d4dcd9955cf52c0f:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-bad/device-list-mount: container c does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-access.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 68
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "9f917817280157a13da75ad0011baa800ad17f8ad452010440f061adf0bb17a2",
+            "primaryLocationLineHash": "59094a1d1bfba1725e37a9200e4955b0:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
             "text": "Pod tenant-queue/gpu-no-queue: container c does not set allowPrivilegeEscalation to false"
           },
           "locations": [
@@ -6204,7 +6454,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 63
+                  "startLine": 100
                 }
               }
             }
@@ -8329,7 +8579,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 48
+                  "startLine": 85
                 }
               }
             }
@@ -9069,6 +9319,56 @@
           "ruleIndex": 17,
           "level": "note",
           "message": {
+            "text": "Pod tenant-bad/made-up-gpu: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-access.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 49
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "450ecd4b79577cac028a9e914ac1d4e208522dc64b5c8f871454820675711c45",
+            "primaryLocationLineHash": "9f9500aa80228f101bb31554693497b5:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
+            "text": "Pod tenant-bad/device-list-mount: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-access.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 68
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "207506d023a62d2acea3e5d5e90b8540793653723e687a0f301c0957d4b0cfce",
+            "primaryLocationLineHash": "ef7454b9c906957677269ee3a851ffcf:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
             "text": "Pod tenant-queue/gpu-no-queue: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
           },
           "locations": [
@@ -9079,7 +9379,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 63
+                  "startLine": 100
                 }
               }
             }

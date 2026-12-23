@@ -364,7 +364,8 @@ func behindProc(p string) (dir string, through bool) {
 // checkGPUEnvBypass flags containers that set NVIDIA_VISIBLE_DEVICES by hand
 // without requesting a GPU resource. Where the NVIDIA runtime is the default
 // runtime, that variable can expose GPUs the scheduler never assigned to the
-// pod, which bypasses the device plugin and any per-tenant GPU quota.
+// pod, which bypasses the device plugin and any per-tenant GPU quota. It also
+// reports the other way of asking, see deviceListMounts.
 func checkGPUEnvBypass(res model.Resource, all []model.Resource, sc *scope) []string {
 	spec, ok := model.PodSpec(res)
 	if !ok {
@@ -377,43 +378,59 @@ func checkGPUEnvBypass(res model.Resource, all []model.Resource, sc *scope) []st
 	// other containers.
 	dra := sc.draIndex(all)
 	for _, c := range model.Containers(spec) {
-		if dra.ContainerUsesGPU(res.Namespace(), spec, c) || requestsGPU(c, sc.gpuResources(all)) {
+		out = append(out, deviceListMounts(spec, c)...)
+		if dra.ContainerUsesGPU(res.Namespace(), spec, c) {
 			continue
 		}
+		var msgs []string
 		for _, e := range model.Slice(c, "env") {
-			if model.Str(e, "name") == "NVIDIA_VISIBLE_DEVICES" {
+			if model.Str(e, "name") == model.VisibleDevicesEnv {
 				val := model.Str(e, "value")
-				if val == "" || val == "none" || val == "void" {
+				if !model.VisibleDevicesGPU(val) {
 					continue
 				}
-				msg := fmt.Sprintf(
+				msgs = append(msgs, fmt.Sprintf(
 					"container %s sets NVIDIA_VISIBLE_DEVICES=%s without requesting a GPU resource",
-					model.Str(c, "name"), val)
-				kinds := gpuNameKinds
-				if len(model.Slice(c, "resources", "claims")) > 0 {
-					kinds = slices.Concat(kinds, draKinds)
-				}
-				out = append(out, sc.absent(msg, kinds...))
+					model.Str(c, "name"), val))
 			}
+		}
+		from, unread, _ := sc.referencedDevices(res, c, all)
+		if from != "" {
+			msgs = append(msgs, fmt.Sprintf(
+				"container %s takes NVIDIA_VISIBLE_DEVICES from %s, which asks for GPUs, without requesting a GPU resource",
+				model.Str(c, "name"), from))
+		}
+		// An explicit reference is worth a note. An envFrom source that cannot
+		// be read needs another sign that this is a GPU container.
+		unread = unread && (slices.ContainsFunc(model.Slice(c, "env"), func(e map[string]any) bool {
+			return model.Str(e, "name") == model.VisibleDevicesEnv
+		}) || sc.nvidiaSigns(spec, c, all))
+		if len(msgs) == 0 && !unread {
+			continue
+		}
+		requested, rejected := sc.nvidiaRequest(res, spec, c, all)
+		if requested {
+			continue
+		}
+		if unread {
+			sc.notJudged(unreadVariable)
+		}
+		kinds := gpuNameKinds
+		if len(model.Slice(c, "resources", "claims")) > 0 {
+			kinds = slices.Concat(kinds, draKinds)
+		}
+		for _, msg := range msgs {
+			out = append(out, sc.absent(sc.rejectedRequest(msg, rejected), kinds...))
 		}
 	}
 	return out
 }
 
-// requestsGPU reports whether a container requests or limits a GPU resource
-// with a quantity above zero, see model.RequestsGPU. extra holds the names
-// the sharing configs advertise.
-//
-// An unreadable quantity is not a request here, which is right where a request
-// suppresses a finding (GPW-009). Where a request raises one, use
-// requestsGPUOrUnreadable.
-func requestsGPU(container map[string]any, extra map[string]bool) bool {
-	return model.RequestsGPU(container, extra)
-}
-
-// requestsGPUOrUnreadable is requestsGPU for the rules where a request raises
-// a finding (quota, queue, inventory): a GPU quantity that cannot be read
-// counts as a request.
+// requestsGPUOrUnreadable reports whether a container asks for a GPU resource,
+// for the rules where a request raises a finding (quota, queue, inventory): a
+// GPU quantity that cannot be read counts as a request. extra holds the names
+// the sharing configs advertise. Where a request suppresses a finding, use
+// scope.nvidiaRequest.
 func requestsGPUOrUnreadable(container map[string]any, extra map[string]bool) bool {
 	return model.RequestsGPUOrUnreadable(container, extra)
 }

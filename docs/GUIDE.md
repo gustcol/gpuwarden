@@ -972,12 +972,76 @@ Rule GPW-042 (binding to a tenant) belongs with the RBAC rules:
 | --- | --- | --- |
 | GPW-042 | high, critical for `*` or cluster-admin, or for a RoleBinding in a platform namespace | ClusterRoleBinding that gives a tenant service account (the default one too), the `system:serviceaccounts:<tenant>` group or a broad group a ClusterRole that allows wildcards, secrets get/list/watch, pods create, pods/exec create, nodes/proxy, escalate, bind or impersonate, or writes on webhook configurations, the NVIDIA ClusterPolicy or DRA DeviceClasses. A role that was not collected is reported as unreadable. Subjects that GPW-021 already reports (cluster-admin, admin or edit to a broad group, cluster-admin to a tenant service account group) are left to GPW-021. A RoleBinding is reported when it binds a tenant service account (or its group or user form) from another namespace, or a broad group (system:authenticated, system:serviceaccounts, anonymous) in any namespace: high, critical when the binding is in kube-system, an OpenShift, operator or declared platform namespace. RoleBindings in the account's own namespace are not reported. "Full cluster access" (critical) needs a wildcard resource with a write or wildcard verb in `*`, the core group or a privilege-bearing group (rbac, admissionregistration, certificates, authentication, authorization, apiextensions, apiregistration, oauth.openshift.io, user.openshift.io, security.openshift.io), or an unscoped escalate, bind or impersonate on a wildcard resource; a wildcard resource in other named API groups is high when it can write and not reported when read-only, except for secrets, OAuth tokens and identities. A wildcard verb on any resource is always at least high ("all verbs on ..."). Also covered: writes on CustomResourceDefinitions and APIServices, and deletecollection wherever delete counts. Also covered: writes on NetworkPolicies, namespace update or patch, ResourceQuota and LimitRange changes, pods/ephemeralcontainers and admission policies |
 
+GPW-009 reports the two ways a pod spec can ask NVIDIA's container toolkit for
+GPUs past the scheduler. Both are high.
+
+- `NVIDIA_VISIBLE_DEVICES` set in a container that does not request an NVIDIA
+  GPU (`amd.com/gpu` and `gpu.intel.com/*` requests do not excuse it). A
+  container that holds a GPU through DRA is left out. The value can be written
+  in the spec, or come from a ConfigMap (`configMapKeyRef`, or `envFrom` with
+  its `prefix`, applied in the order Kubernetes uses) or from an annotation,
+  label, name or namespace of the pod. An optional reference to something that
+  is missing is skipped, as the kubelet does, so the earlier value stands.
+- A hostPath volume mounted below `/var/run/nvidia-container-devices`, with or
+  without a GPU request. The toolkit reads a `/dev/null` mounted there as the
+  name of a device (also the `cdi/` and `imex/` forms) when
+  `accept-nvidia-visible-devices-as-volume-mounts` is on, which it is not by
+  default, and takes it over the variable. The path is compared as written:
+  `/run/nvidia-container-devices` is not read. A mount with a `subPath`, an
+  `emptyDir` or a ConfigMap is not a `/dev/null` mount. Another host path is
+  reported too, since it may be a link to `/dev/null`. The device plugin's
+  `volume-mounts` strategy adds its own mounts at the runtime, not in the pod
+  spec.
+
+A scan never reads a Secret. A variable set by a `secretKeyRef`, a
+`resourceFieldRef`, a field filled in at run time, or a ConfigMap that is not in
+the input is listed under skipped rules as not judged. An `envFrom` source that
+cannot be read is only listed when something else points at a GPU container:
+the image name contains `cuda` or `nvidia/`, the pod uses an NVIDIA runtime
+class, or its node offers an NVIDIA GPU. Variables built into an image are not
+seen at all. Of a ConfigMap read for this, the report and the scan keep only
+whether the referenced key asks for GPUs, not its value.
+
+For GPW-009 and GPW-047 a request silences the finding only when it can be
+handed out. The quantity must be above zero, and the name has to be one of:
+
+- `nvidia.com/gpu` or a MIG profile such as `nvidia.com/mig-1g.5gb`, either
+  with `.shared`.
+- A name published by a sharing config of a platform namespace: `kube-*`,
+  `openshift-*` on OpenShift, the namespace a ClusterPolicy reports in its
+  status, and those you name with `--platform-namespaces`. A ConfigMap a
+  ClusterPolicy points at also counts in `gpu-operator` or
+  `nvidia-gpu-operator` when no policy reports a namespace, as in a file. The
+  name of a namespace alone is not enough, so name the namespace of a device
+  plugin you installed yourself, whatever it is called.
+- In a live scan, a name a node offers that is an NVIDIA GPU:
+  `nvidia.com/gpu.*`, `nvidia.com/mig-*`, `vgpu`, `pgpu`, a GPU model such as
+  `a100` or `GA102GL_A10`, or `GRID_*`. NIC names such as `nvidia.com/rdma_*`
+  do not count.
+- `deviceclass.resource.kubernetes.io/gpu.nvidia.com` (also `mig.nvidia.com`
+  and `vfio.gpu.nvidia.com`), or a resource a GPU DeviceClass names in
+  `extendedResourceName`.
+
+Then `nodeName` decides how strict the check is. Without it the scheduler
+places the pod only once a node offers the resource, so a GPU node pool that is
+scaled to zero gives no finding. With it the scheduler is skipped, and the
+kubelet drops a resource the node does not have and starts the pod anyway. So
+the named node has to list the resource in `status.allocatable`. For a DRA
+backed resource on a node that does not list it, a live pod needs a claim in
+`status.extendedResourceClaimStatus`. A running pod always has `nodeName`, so
+it is judged this way. When the named node was not read, a publishable name is
+accepted and the pod is listed as not judged.
+
+GPW-047 also reports, as low, the containers without a request in a pod where
+another container has one, when they set `NVIDIA_VISIBLE_DEVICES` or run a CUDA
+or NVIDIA image.
+
 Rules GPW-046, GPW-047 and GPW-052 cover GPU access outside the device plugin and batch queues:
 
 | Rule | Severity | What it reports |
 | --- | --- | --- |
 | GPW-046 | high | GPU operator ClusterPolicy with the container toolkit enabled and a volume-mounts or CDI device list strategy (toolkit or device plugin env `DEVICE_LIST_STRATEGY`, or `cdi.enabled`) that does not set toolkit env `ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false`: an unprivileged pod with `NVIDIA_VISIBLE_DEVICES=all` gets every GPU without requesting one |
-| GPW-047 | high | workload with a `runtimeClassName` whose RuntimeClass handler starts with `nvidia` and no GPU resource request |
+| GPW-047 | high | workload with a `runtimeClassName` whose RuntimeClass handler starts with `nvidia` and no NVIDIA GPU resource request that can be handed out (see above); low for single containers without one that may still get GPUs |
 | GPW-052 | high | Kueue or Volcano is installed (a ClusterQueue, LocalQueue or Volcano Queue exists) and a GPU workload in a tenant namespace has no `kueue.x-k8s.io/queue-name` label (Volcano: `schedulerName` is not `volcano`) while the namespace has no GPU ResourceQuota. A Kueue ClusterQueue with an empty `namespaceSelector` (`{}` matches every namespace) is reported at medium severity under the same rule |
 
 Notes on GPW-046, GPW-047 and GPW-052:
@@ -1390,8 +1454,9 @@ Things worth knowing about these rules:
   exempted.
 - A namespace that holds a Slurm cluster is declared with `--slurm-namespaces`
   instead, see [Slurm on Kubernetes](#slurm-on-kubernetes).
-- A GPU is any `nvidia.com/*` resource, `amd.com/gpu`, `gpu.intel.com/*`, any
-  `rename` value of a sharing config in force, and `<name>.shared`. A node is a
+- A GPU is `nvidia.com/gpu`, `nvidia.com/gpu.*`, `nvidia.com/mig-*`,
+  `amd.com/gpu`, `gpu.intel.com/*`, any `rename` value of a sharing config in
+  force, and `<name>.shared`. GPW-009 and GPW-047 are stricter, see above. A node is a
   GPU node when one of them is allocatable with a positive quantity, and a pod
   asks for a GPU when it requests or limits one.
 - GPW-035 to GPW-038 see pods across namespaces. With `--namespace` a live scan

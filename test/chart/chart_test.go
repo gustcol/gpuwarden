@@ -241,6 +241,11 @@ func TestRenderedRulesMatchDeploy(t *testing.T) {
 			want := scannerRules(t)
 			if dig(d, "metadata", "labels", "app.kubernetes.io/component") == "agent" {
 				want = agentRules(t)
+				if name == "agent-nodes" {
+					// The one opt-in: get, and nothing else, on nodes.
+					want = append(slices.Clone(want.([]any)), map[string]any{
+						"apiGroups": []any{""}, "resources": []any{"nodes"}, "verbs": []any{"get"}})
+				}
 			}
 			seen++
 			if !reflect.DeepEqual(d["rules"], want) {
