@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gustcol/gpuwarden/pkg/model"
+	"github.com/gustcol/gpuwarden/pkg/rules"
+
 	"github.com/gustcol/gpuwarden/pkg/collect"
 )
 
@@ -94,5 +97,29 @@ func TestAnnounceCluster(t *testing.T) {
 	announceCluster(collect.Selection{Kubeconfig: "/k"}, &info, run, &buf)("kubectl")
 	if !strings.Contains(buf.String(), "kubeconfig=/k") || !strings.Contains(buf.String(), "context=lab") || info.Server != "https://api:6443" {
 		t.Fatalf("%q %+v", buf.String(), info)
+	}
+}
+
+// The text output says what a Slurm declaration did, and what it could not.
+func TestSlurmNamespacesAreSaidOutLoud(t *testing.T) {
+	cluster := model.SlurmCluster{Object: model.Resource{"kind": "Controller", "metadata": map[string]any{"name": "s", "namespace": "slurm"}}}
+	resources := []model.Resource{{"kind": "Namespace", "metadata": map[string]any{"name": "team"}}, cluster.Object}
+	o := rules.Options{SlurmNamespaces: []string{"slurm", "team", "typo*"}, SlurmClusters: []model.SlurmCluster{cluster}}
+	var out, warn strings.Builder
+	printSlurmQuieted(&out, &warn, o, resources, []rules.Finding{{RuleID: "GPW-011", Kind: "Namespace", Name: "slurm", Message: "namespace has no ResourceQuota"}})
+	for _, want := range []string{"not verified", "quieted by the declaration: 1", "GPW-011"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("stdout lacks %q: %s", want, out.String())
+		}
+	}
+	for _, want := range []string{"team", "holds no Slurm cluster", "typo*", "matches no namespace"} {
+		if !strings.Contains(warn.String(), want) {
+			t.Errorf("stderr lacks %q: %s", want, warn.String())
+		}
+	}
+	out.Reset()
+	printSlurmQuieted(&out, &warn, rules.Options{}, resources, nil)
+	if out.Len() != 0 {
+		t.Errorf("nothing declared: %s", out.String())
 	}
 }

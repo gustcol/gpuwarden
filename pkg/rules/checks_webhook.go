@@ -5,6 +5,7 @@ package rules
 
 import (
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
@@ -176,48 +177,50 @@ func onlyScheduler(w map[string]any) (op, name string) {
 }
 
 // splitByScheduler reports whether w and another webhook of its configuration
-// are two halves of one, as slurm-bridge installs them: the same backend and
-// rules, one for the pods of a scheduler and one for all others, and the first
-// in at least the namespaces of the second. There every pod reaches the
-// backend. Elsewhere only the pods that ask for the scheduler do, and GPW-039
-// names the namespaces the other half does not reach.
+// are two halves of one: one for the pods of a scheduler, one for all others,
+// and everything else the same, the namespaceSelector included. Together they
+// see every pod that either of them selects.
 func splitByScheduler(w map[string]any, all []map[string]any) bool {
 	op, name := onlyScheduler(w)
 	if op == "" {
 		return false
 	}
+	rest := func(m map[string]any) map[string]any {
+		out := maps.Clone(m)
+		delete(out, "name")
+		delete(out, "matchConditions")
+		return out
+	}
 	return slices.ContainsFunc(all, func(other map[string]any) bool {
 		op2, name2 := onlyScheduler(other)
-		if op2 == "" || op2 == op || name2 != name {
-			return false
-		}
-		for _, k := range []string{"clientConfig", "rules", "failurePolicy"} {
-			if !reflect.DeepEqual(w[k], other[k]) {
-				return false
-			}
-		}
-		if op == "==" {
-			return selectsAtLeast(model.Map(w, "namespaceSelector"), model.Map(other, "namespaceSelector"))
-		}
-		return selectsAtLeast(model.Map(other, "namespaceSelector"), model.Map(w, "namespaceSelector"))
+		return op2 != "" && op2 != op && name2 == name && reflect.DeepEqual(rest(w), rest(other))
 	})
 }
 
-// selectsAtLeast reports whether every requirement of the selector wide is one
-// of narrow, so wide selects all that narrow does.
-func selectsAtLeast(wide, narrow map[string]any) bool {
-	for k, v := range model.Map(wide, "matchLabels") {
-		if !reflect.DeepEqual(model.Map(narrow, "matchLabels")[k], v) {
-			return false
+// splitLeftOut names the tenant namespaces that the halves of a split mutating
+// webhook do not select. GPW-039 does it for validating ones.
+func splitLeftOut(res model.Resource, all []model.Resource, sc *scope) []string {
+	webhooks := webhooksOf(res, kindMutatingWebhook)
+	var g grouper // namespace -> halves that skip it
+	for _, w := range webhooks {
+		sel := model.Map(w, "namespaceSelector")
+		if len(sel) == 0 || !coversPodCreation(w) || !splitByScheduler(w, webhooks) {
+			continue
+		}
+		labels := tenantNamespaceLabels(all, sc)
+		for _, ns := range sortedLabelNamespaces(labels) {
+			if !sc.slurm[ns] && !selectorMatches(sel, labels[ns]) {
+				g.add(ns, model.Str(w, "name"))
+			}
 		}
 	}
-	have := model.Slice(narrow, "matchExpressions")
-	for _, e := range model.Slice(wide, "matchExpressions") {
-		if !slices.ContainsFunc(have, func(x map[string]any) bool { return reflect.DeepEqual(x, e) }) {
-			return false
-		}
-	}
-	return true
+	var out []string
+	g.each(func(ns string, names []string) {
+		out = append(out, sc.affects(fmt.Sprintf(
+			"%s pods by scheduler name, and neither namespaceSelector matches tenant namespace %s, so pods there are never changed",
+			subject(names, "splits", "split"), ns), ns))
+	})
+	return out
 }
 
 // checkWebhookSkippable flags a webhook of one kind on pods that only applies
@@ -229,8 +232,12 @@ func selectsAtLeast(wide, narrow map[string]any) bool {
 // this finding go away. Webhooks of one configuration with the same selector
 // keys, or the same condition names, are reported together.
 func checkWebhookSkippable(kind string) checkFunc {
-	return func(res model.Resource, _ []model.Resource, sc *scope) []string {
-		return webhookSkippable(res, kind)
+	return func(res model.Resource, all []model.Resource, sc *scope) []string {
+		out := webhookSkippable(res, kind)
+		if kind == kindMutatingWebhook {
+			out = append(out, splitLeftOut(res, all, sc)...)
+		}
+		return out
 	}
 }
 

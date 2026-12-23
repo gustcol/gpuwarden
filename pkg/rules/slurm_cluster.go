@@ -4,6 +4,7 @@
 package rules
 
 import (
+	"context"
 	"slices"
 	"strings"
 
@@ -73,6 +74,49 @@ func slurmClusterCheck(name string) checkFunc {
 	}
 }
 
+// holdsSlurm reports whether a Slurm cluster is in the namespace.
+func (o Options) holdsSlurm(ns string) bool {
+	return slices.ContainsFunc(o.SlurmClusters, func(c model.SlurmCluster) bool { return c.Object.Namespace() == ns })
+}
+
+// SlurmNamespacesWithoutCluster lists the declared Slurm namespaces that hold
+// no Slurm cluster, so declaring them changes nothing.
+func (o Options) SlurmNamespacesWithoutCluster() []string {
+	var out []string
+	for _, ns := range o.SlurmNamespaces {
+		if !o.holdsSlurm(ns) {
+			out = append(out, ns)
+		}
+	}
+	return out
+}
+
+// quietedBySlurm returns the findings that only a declared Slurm namespace
+// keeps out of findings.
+func quietedBySlurm(ctx context.Context, rs []Rule, resources []model.Resource, o Options, findings []Finding) ([]Finding, error) {
+	if len(o.SlurmNamespaces) == len(o.SlurmNamespacesWithoutCluster()) {
+		return nil, nil
+	}
+	without := o
+	without.SlurmNamespaces = nil
+	all, err := evaluate(ctx, rs, resources, without)
+	if err != nil {
+		return nil, err
+	}
+	key := func(f Finding) string { return strings.Join([]string{f.RuleID, f.Kind, f.Namespace, f.Name, f.Message}, "\x00") }
+	have := map[string]bool{}
+	for _, f := range findings {
+		have[key(f)] = true
+	}
+	var out []Finding
+	for _, f := range all {
+		if !have[key(f)] && (len(o.Namespaces) == 0 || inNamespaces(f, o.Namespaces)) {
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
 // WithSlurmClusters adds the Slurm rules to a Kubernetes catalogue when the
 // input has a Slurm cluster, or when the clusters could not be listed. Without
 // one the catalogue, and with it the rule count, stays as it was.
@@ -105,7 +149,9 @@ func ClusterSlurmNotes(rs []Rule, resources []model.Resource, o Options) []Skip 
 			gpuNodes = gpuNodes || isGPUNode(r, nil)
 		}
 	}
-	mayHaveGPU := gpuNodes || !nodes || o.NotCollected["Node"]
+	// DRA devices do not show on a node, and any of them may be a GPU.
+	mayHaveGPU := gpuNodes || !nodes || o.NotCollected["Node"] || o.NotCollected["ResourceSlice"] ||
+		slices.ContainsFunc(resources, func(r model.Resource) bool { return r.Kind() == "ResourceSlice" })
 
 	var out []Skip
 	for _, r := range rs {
@@ -122,10 +168,12 @@ func ClusterSlurmNotes(rs []Rule, resources []model.Resource, o Options) []Skip 
 			switch {
 			case c.Unjudged != "":
 				why = c.Unjudged
-			case gpuRule && !c.GPU && !mayHaveGPU:
+			case gpuRule && !c.GPU && !c.ClaimsDevices && c.NoGres == "" && !mayHaveGPU:
 				continue // no GPU anywhere: the rule does not apply
 			case clusterNotShown[name] != "":
 				why = clusterNotShown[name]
+			case c.NoGres != "" && (name == "slurm-shared-gpu" || gpuRule && !c.GPU):
+				why = c.NoGres + " (gres.conf)"
 			case gpuRule && !c.GPU:
 				why = "neither slurm.conf, gres.conf nor a NodeSet names a GPU, and the workers may still see one"
 			case c.NoCgroup != "" && (name == "slurm-constrain-devices" || name == "slurm-constrain-cores"):

@@ -18,6 +18,9 @@ var ErrTooManyFindings = errors.New("too many findings")
 // Outcome is what Run found and what it could not judge.
 type Outcome struct {
 	Findings []Finding
+	// Quieted holds the findings that Options.SlurmNamespaces keeps out of
+	// Findings.
+	Quieted []Finding
 	// Skips holds the rules that did not run and the notes of those that ran
 	// but did not judge everything. See Incomplete.
 	Skips []Skip
@@ -52,6 +55,9 @@ func Run(ctx context.Context, rs []Rule, resources []model.Resource, o Options) 
 	}
 	covered := requestedScope(resources, o.Namespaces)
 	out := Outcome{Findings: findings, Resources: len(covered)}
+	if out.Quieted, err = quietedBySlurm(ctx, rs, resources, o, findings); err != nil {
+		return Outcome{}, err
+	}
 	// The cluster-wide reads that a namespace scan needs for the GPU rules are
 	// not part of what the report covers, so they are not counted as skipped.
 	out.SkippedResources, out.SkippedNamespaces = SkippedSystem(covered, o)

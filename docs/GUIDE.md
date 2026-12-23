@@ -1935,24 +1935,37 @@ custom resource. The files are parsed like those of `--slurm-dir`, and `include`
 lines are followed among them. A setting that `slurm.conf` leaves out is read as
 its documented default.
 
-Secrets are never read. These are listed as not judged, with the reason:
+The scanner judges what it can read exactly, and lists the rest as not judged,
+with the reason. Secrets are never read. Nothing of a cluster is judged when:
 
-- a configuration that is in no ConfigMap, for example one kept in a Secret, or
-  a controller outside Kubernetes (`external: true`)
-- a pod template that mounts something else over `/etc/slurm`, or points
-  `slurmctld` at another file
-- an `include` line that cannot be followed
+- its `slurm.conf` is in no ConfigMap, for example one kept in a Secret, or the
+  controller runs outside Kubernetes (`external: true`)
+- a ConfigMap that the Controller projects into `/etc/slurm` (`configFileRefs`
+  and the prolog and epilog script refs) is not in the input, or has its own
+  `slurm.conf`. They are applied sorted by name and the last file wins, as the
+  operator and the kubelet do it
+- the Controller or a NodeSet gives `slurmctld` or `slurmd` its own command,
+  arguments, environment or `envFrom`, mounts something over `/etc/slurm`, or
+  replaces the `slurm-etc` volume
+- the input has two different objects with the same name, such as two
+  ConfigMaps of which one is edited
+- a Slurm file is in `binaryData`
+
+Some parts are not judged on their own:
+
+- an `include` line that cannot be followed, and the file it is in
 - `cgroup.conf` rules when no `cgroup.conf` is in the ConfigMaps
 - GPW-101 when `ProctrackType` is not set, since its default depends on the build
 - GPW-103, 104, 105, 112 (partitions) and 113 (version), which only `scontrol`
   shows. Run `gpuwarden scan --slurm` inside the cluster for those
-- GPU rules when neither the configuration nor a NodeSet names a GPU while the
-  cluster has GPU nodes: a privileged worker sees them anyway
+- GPU rules when neither the configuration nor a NodeSet names a GPU, and the
+  workers may still see one: the cluster has GPU nodes or DRA ResourceSlices, a
+  NodeSet claims devices, or `gres.conf` cannot be read
 
-The first six do not make the scan incomplete, because nothing the scanner may
-read would answer them. A list the API server refuses does (exit 3). What
-changes a running cluster without showing in the ConfigMaps, such as
-`scontrol reconfigure` with other files or `slurmd` options, is not seen. A
+None of this makes the scan incomplete, because nothing the scanner may read
+would answer it. A list the API server refuses does (exit 3). What changes a
+running cluster without showing in these objects, such as `scontrol
+reconfigure` with other files or an image that ignores them, is not seen. A
 catalogue given with `--rules` gets no Slurm rules added.
 
 Slurm's own pods are neither a tenant's workload nor a platform component.
@@ -1963,14 +1976,20 @@ do not ask it for a ResourceQuota (Slurm shares out the GPUs, see GPW-106), and
 GPW-012 and GPW-013 skip its privileged containers. A privileged `slurmd` is
 still GPW-004, critical: every user whose job runs there is one step from the
 node. Everything else is judged as in any namespace, so GPW-010, GPW-042 and the
-capability rules still report. Declare the namespace of the operator itself with
+capability rules still report. The scanner does not check with RBAC that no
+Kubernetes user can create objects there: that is your statement, and the text
+output says so and lists every finding it quieted. A declared name that matches
+no namespace is warned about. A declared namespace that holds no Slurm cluster
+is warned about too, and nothing is quieted in it. Declare the namespace of the operator itself with
 `--platform-namespaces slinky`.
 
-slurm-bridge installs two webhooks that split pods by scheduler name: one takes
-`schedulerName == "slurm-bridge-scheduler"` everywhere, the other `!=` in the
-managed namespaces, with the same backend and rules. GPW-032 and GPW-041 do not
-report such a pair. GPW-039 still names the namespaces the second one does not
-reach. For mutating webhooks no rule names them.
+Two webhooks of one configuration that split pods by scheduler name
+(`schedulerName ==` one name in one, `!=` in the other) are not reported by
+GPW-032 and GPW-041 when everything else in them is the same, the
+`namespaceSelector` included. Namespaces that neither selects are still named,
+by GPW-039 for validating webhooks and by GPW-041 for mutating ones. The pairs
+that slurm-bridge 1.3.1 installs select different namespaces, so they are
+reported.
 
 What was run and what was only read:
 

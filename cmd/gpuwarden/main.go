@@ -280,6 +280,29 @@ func listRules(args []string) int {
 	return 0
 }
 
+// printSlurmQuieted says what --slurm-namespaces did, so that nothing it keeps
+// out of the report goes unseen.
+func printSlurmQuieted(out, warn io.Writer, o rules.Options, resources []model.Resource, quieted []rules.Finding) {
+	if len(o.SlurmNamespaces) == 0 {
+		return
+	}
+	fmt.Fprintf(warn, "namespaces declared with --slurm-namespaces: %s\n", quotedList(o.SlurmNamespaces))
+	for _, ns := range o.SlurmNamespacesWithoutCluster() {
+		why := "holds no Slurm cluster, so nothing is quieted there"
+		if !slices.ContainsFunc(resources, func(r model.Resource) bool {
+			return r.Namespace() == ns || r.Kind() == "Namespace" && r.Name() == ns
+		}) {
+			why = "matches no namespace in the input (names, not patterns)"
+		}
+		fmt.Fprintf(warn, "warning: --slurm-namespaces %s %s\n", collect.Quoted(ns), why)
+	}
+	fmt.Fprintf(out, "\nDeclared with --slurm-namespaces: %s. That no Kubernetes tenant can create objects there was not verified.\n", quotedList(o.SlurmNamespaces))
+	fmt.Fprintf(out, "Findings quieted by the declaration: %d\n", len(quieted))
+	for _, f := range quieted {
+		fmt.Fprintf(out, "  %s  %s %s/%s: %s\n", f.RuleID, collect.Quoted(f.Kind), collect.Quoted(f.Namespace), collect.Quoted(f.Name), collect.Escaped(f.Message))
+	}
+}
+
 func scan(args []string) (code int) {
 	fs := flag.NewFlagSet(prog+" scan", flag.ExitOnError)
 	dir := fs.String("dir", "", "directory with manifests")
@@ -578,6 +601,7 @@ func scan(args []string) (code int) {
 
 	rep.OrdinaryHandlers = eff.OrdinaryHandlers
 	printText(rep)
+	printSlurmQuieted(os.Stdout, os.Stderr, opts, resources, ran.Quieted)
 	metrics.set(scanRun(rs, findings, skips, len(skippedInputs) == 0 && !emptyNamespace))
 	refused := false
 	if *jsonPath != "" || *htmlPath != "" || exp.wanted() {

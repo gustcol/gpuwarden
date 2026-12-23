@@ -17,9 +17,11 @@ the text of the GitHub release. The version rules are in
 - `--slurm-namespaces` (config key `slurmNamespaces`) declares namespaces that
   hold a Slurm cluster and no Kubernetes tenant. In them GPW-011, 034, 039 and
   045 no longer report, and GPW-012 and 013 skip privileged containers, which
-  GPW-004 still reports.
-- GPW-032 and GPW-041 no longer report the two webhooks that slurm-bridge
-  installs, which split pods by scheduler name between them.
+  GPW-004 still reports. The declaration is not checked against RBAC. The text
+  output lists what it quieted.
+- GPW-032 and GPW-041 no longer report two webhooks that split pods by
+  scheduler name and are otherwise the same. GPW-041 now also names tenant
+  namespaces that neither of such mutating webhooks selects.
 
 ## 0.1.0 - 2026-12-23
 

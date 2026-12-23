@@ -101,7 +101,7 @@ func TestDefaultSlinkyInstall(t *testing.T) {
 			if strings.HasSuffix(object, "//slurm") {
 				t.Errorf("quota rule in the Slurm namespace: %s", l)
 			}
-		case "GPW-032", "GPW-034", "GPW-041":
+		case "GPW-034":
 			t.Errorf("false finding: %s", l)
 		}
 	}
@@ -109,6 +109,11 @@ func TestDefaultSlinkyInstall(t *testing.T) {
 		if f.RuleID == "GPW-039" && (strings.Contains(f.Message, "namespace slurm,") || strings.Contains(f.Message, "namespace slinky,")) {
 			t.Errorf("false finding: %s", f.Message)
 		}
+	}
+	// The bridge's halves do not cover the same namespaces, so whoever creates a
+	// pod outside the managed one still chooses whether they see it.
+	if !slices.Contains(all, "GPW-032 ValidatingWebhookConfiguration//slurm-bridge-admission") {
+		t.Error("GPW-032 on unequal halves is gone")
 	}
 	// slurmd has to run as root and is privileged: GPW-004 says that, and it stays.
 	if got := ids(out, "Pod/slurm/slurm-worker-slinky-0"); !slices.Equal(got, []string{"GPW-004", "GPW-005"}) {
@@ -213,8 +218,8 @@ func TestSlurmClusterNotJudged(t *testing.T) {
 		{"external controller", "outside Kubernetes", []string{"external: false", "external: true"}},
 		{"replaced by a volume", "replaces", []string{"spec: {nodeSelector:", "spec: {volumes: [{name: slurm-etc, projected: {sources: [{secret: {name: s}}]}}], nodeSelector:"}},
 		{"mounted over", "replaces", []string{"args: [], env: []", "args: [], env: [], volumeMounts: [{name: x, mountPath: /etc/slurm/slurm.conf}]"}},
-		{"other file", "another file", []string{"args: [], env: []", "args: [-f, /tmp/slurm.conf], env: []"}},
-		{"environment", "another file", []string{"args: [], env: []", "args: [], env: [{name: SLURM_CONF, value: /tmp/s}]"}},
+		{"other file", "its own", []string{"args: [], env: []", "args: [-f, /tmp/slurm.conf], env: []"}},
+		{"environment", "its own", []string{"args: [], env: []", "args: [], env: [{name: SLURM_CONF, value: /tmp/s}]"}},
 		{"unresolved include", "include", []string{"    NodeSet=slinky", "    include /etc/slurm/more.conf\n    NodeSet=slinky"}},
 		{"include that loops", "include", []string{"    NodeSet=slinky", "    Include slurm.conf\n    NodeSet=slinky"}},
 		{"empty slurm.conf", "no settings", []string{"  slurm.conf: |\n", "  slurm.conf: \"\"\n  other: |\n"}},

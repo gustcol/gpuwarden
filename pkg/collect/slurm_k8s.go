@@ -5,7 +5,9 @@ package collect
 
 import (
 	"fmt"
+	"maps"
 	"path"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -32,8 +34,11 @@ const (
 	maxSlurmIncludes = 32
 )
 
+// The custom resources are read before the ConfigMaps, which are kept by the
+// names these give (see slurmRefs).
 func init() {
-	namespacedKinds = append(namespacedKinds,
+	at := slices.IndexFunc(namespacedKinds, func(k kindSpec) bool { return k.kind == "ConfigMap" })
+	namespacedKinds = slices.Insert(namespacedKinds, at,
 		kindSpec{arg: "controllers." + slinkyGroup, kind: "Controller", optionalAPI: true},
 		kindSpec{arg: "nodesets." + slinkyGroup, kind: "NodeSet", optionalAPI: true},
 		kindSpec{arg: "slurmclusters." + soperatorGroup, kind: "SlurmCluster", optionalAPI: true},
@@ -58,44 +63,130 @@ func slurmConfigMap(r model.Resource) bool {
 	return false
 }
 
-func slurmData(r model.Resource) map[string]any {
-	out := map[string]any{}
+// slurmData keeps the Slurm files of a ConfigMap. A file in binaryData is
+// projected too, so its name is kept to say it was not read.
+func slurmData(r model.Resource) (data, binary map[string]any) {
+	data, binary = map[string]any{}, map[string]any{}
 	for k, v := range model.Map(r, "data") {
 		if slurmFile(k) {
-			out[k] = v
+			data[k] = v
 		}
 	}
-	return out
+	for k := range model.Map(r, "binaryData") {
+		if slurmFile(k) {
+			binary[k] = ""
+		}
+	}
+	return data, binary
 }
 
 func ofGroup(r model.Resource, group, kind string) bool {
 	return r.Kind() == kind && strings.HasPrefix(r.APIVersion(), group+"/")
 }
 
-// SlurmClusters reads the Slurm clusters that run in Kubernetes. Only the
-// custom resources of an operator make one: no name or label does.
-func SlurmClusters(resources []model.Resource) []model.SlurmCluster {
-	maps := map[[2]string]model.Resource{}
-	for _, r := range resources {
-		if r.Kind() == "ConfigMap" && r.APIVersion() == "v1" {
-			maps[[2]string{r.Namespace(), r.Name()}] = r
+// scriptRefs are the fields of a Controller whose ConfigMaps the operator
+// projects into /etc/slurm next to those of configFileRefs.
+var scriptRefs = []string{"prologScriptRefs", "epilogScriptRefs", "prologSlurmctldScriptRefs", "epilogSlurmctldScriptRefs"}
+
+// projected lists the ConfigMaps of a Controller in the order they are
+// projected: the operator sorts them by name, and the last file wins.
+func projected(spec map[string]any) []string {
+	var names []string
+	for _, field := range append([]string{"configFileRefs"}, scriptRefs...) {
+		for _, ref := range model.Slice(spec, field) {
+			names = append(names, model.Str(ref, "name"))
 		}
 	}
-	var out []model.SlurmCluster
+	slices.Sort(names)
+	return names
+}
+
+// slurmRefs are the ConfigMaps the custom resources name, as namespace/name.
+// They are kept even without a Slurm file, so that one which holds none is not
+// taken for one that was not read.
+func slurmRefs(resources []model.Resource) map[string]bool {
+	out := map[string]bool{}
 	for _, r := range resources {
 		switch {
 		case ofGroup(r, slinkyGroup, "Controller"):
-			out = append(out, slinkyCluster(r, resources, maps))
-		case ofGroup(r, soperatorGroup, "SlurmCluster"):
-			c := model.SlurmCluster{Object: r}
-			name := r.Name() + "-slurm-configs"
-			if cm, ok := maps[[2]string{r.Namespace(), name}]; ok {
-				readSlurmFiles(&c, textFiles(cm), nil)
-			} else {
-				c.Unjudged = noConfigMap(name)
+			for _, name := range append(projected(model.Map(r, "spec")), r.Name()+"-config") {
+				out[r.Namespace()+"/"+name] = true
 			}
-			out = append(out, c)
+		case ofGroup(r, soperatorGroup, "SlurmCluster"):
+			out[r.Namespace()+"/"+r.Name()+"-slurm-configs"] = true
 		}
+	}
+	return out
+}
+
+// definitions holds the objects of the input by identity. Two that differ under
+// one identity leave it open which one the cluster has.
+type definitions struct {
+	objects  map[string]model.Resource
+	differ   map[string]bool
+	ordering []string
+}
+
+func identity(kind, namespace, name string) string { return kind + " " + namespace + "/" + name }
+
+func define(resources []model.Resource) definitions {
+	d := definitions{objects: map[string]model.Resource{}, differ: map[string]bool{}}
+	for _, r := range resources {
+		var content []any
+		switch {
+		case r.Kind() == "ConfigMap" && r.APIVersion() == "v1":
+			data, binary := slurmData(r)
+			content = []any{data, binary}
+		case ofGroup(r, slinkyGroup, "Controller"), ofGroup(r, slinkyGroup, "NodeSet"), ofGroup(r, soperatorGroup, "SlurmCluster"):
+			content = []any{model.Map(r, "spec")}
+		default:
+			continue
+		}
+		id := identity(r.Kind(), r.Namespace(), r.Name())
+		old, seen := d.objects[id]
+		if !seen {
+			d.objects[id], d.ordering = r, append(d.ordering, id)
+			continue
+		}
+		var had []any
+		if r.Kind() == "ConfigMap" {
+			data, binary := slurmData(old)
+			had = []any{data, binary}
+		} else {
+			had = []any{model.Map(old, "spec")}
+		}
+		if !reflect.DeepEqual(had, content) {
+			d.differ[id] = true
+		}
+	}
+	return d
+}
+
+func twoOf(id string) string { return "there are two different definitions of " + id }
+
+// SlurmClusters reads the Slurm clusters that run in Kubernetes. Only the
+// custom resources of an operator make one: no name or label does.
+func SlurmClusters(resources []model.Resource) []model.SlurmCluster {
+	d := define(resources)
+	var out []model.SlurmCluster
+	for _, id := range d.ordering {
+		r := d.objects[id]
+		var c model.SlurmCluster
+		switch {
+		case ofGroup(r, slinkyGroup, "Controller"):
+			c = slinkyCluster(r, d)
+		case ofGroup(r, soperatorGroup, "SlurmCluster"):
+			c = soperatorCluster(r, d)
+		default:
+			continue
+		}
+		if d.differ[id] {
+			c.Unjudged = twoOf(id)
+		}
+		if c.Unjudged != "" {
+			c.Config = nil
+		}
+		out = append(out, c)
 	}
 	return out
 }
@@ -104,85 +195,136 @@ func noConfigMap(name string) string {
 	return "there is no ConfigMap " + name + ": it may not be written yet, or the configuration is in a Secret, which is never read"
 }
 
-func textFiles(cm model.Resource) map[string]string {
-	out := map[string]string{}
-	for k, v := range model.Map(cm, "data") {
-		if s, ok := v.(string); ok && slurmFile(k) {
-			out[k] = s
-		}
+// textFiles adds the files of the ConfigMap namespace/name to files, over those
+// of the same name. It returns why they cannot be read.
+func (d definitions) textFiles(files map[string]string, namespace, name string) (why string, found bool) {
+	id := identity("ConfigMap", namespace, name)
+	cm, ok := d.objects[id]
+	if !ok {
+		return "", false
 	}
-	return out
+	if d.differ[id] {
+		return twoOf(id), true
+	}
+	data, binary := slurmData(cm)
+	if len(binary) > 0 {
+		return "a Slurm file of " + id + " is in binaryData, which is not read", true
+	}
+	for k, v := range data {
+		s, ok := v.(string)
+		if !ok {
+			// Not text: what it replaces is not known, so nothing stays.
+			s = ""
+		}
+		files[k] = s
+	}
+	return "", true
 }
 
-func slinkyCluster(r model.Resource, resources []model.Resource, maps map[[2]string]model.Resource) model.SlurmCluster {
+func soperatorCluster(r model.Resource, d definitions) model.SlurmCluster {
+	c := model.SlurmCluster{Object: r}
+	name := r.Name() + "-slurm-configs"
+	files := map[string]string{}
+	why, found := d.textFiles(files, r.Namespace(), name)
+	switch {
+	case why != "":
+		c.Unjudged = why
+	case !found:
+		c.Unjudged = noConfigMap(name)
+	default:
+		readSlurmFiles(&c, files, nil)
+	}
+	return c
+}
+
+func slinkyCluster(r model.Resource, d definitions) model.SlurmCluster {
 	c := model.SlurmCluster{Object: r}
 	spec := model.Map(r, "spec")
 	if model.Bool(spec, "external") {
 		c.Unjudged = "the controller runs outside Kubernetes, so its slurm.conf is not in the cluster"
 		return c
 	}
-	if why := slinkyOverride(spec); why != "" {
-		c.Unjudged = why
+	if why := override(spec, "slurmctld"); why != "" {
+		c.Unjudged = "the Controller's pod template " + why
 		return c
 	}
 	var nodeSets []model.Resource
-	for _, n := range resources {
-		if ofGroup(n, slinkyGroup, "NodeSet") && n.Namespace() == r.Namespace() &&
-			model.Str(n, "spec", "controllerRef", "name") == r.Name() {
-			nodeSets = append(nodeSets, n)
-		}
-	}
-	name := r.Name() + "-config"
-	cm, ok := maps[[2]string{r.Namespace(), name}]
-	if !ok {
-		c.Unjudged = noConfigMap(name)
-		return c
-	}
-	files := textFiles(cm)
-	var lost []string
-	for _, ref := range model.Slice(spec, "configFileRefs") {
-		extra, ok := maps[[2]string{r.Namespace(), model.Str(ref, "name")}]
-		if !ok {
-			lost = append(lost, model.Str(ref, "name"))
+	for _, id := range d.ordering {
+		n := d.objects[id]
+		if !ofGroup(n, slinkyGroup, "NodeSet") || n.Namespace() != r.Namespace() ||
+			model.Str(n, "spec", "controllerRef", "name") != r.Name() {
 			continue
 		}
-		for k, v := range textFiles(extra) {
-			if k != "slurm.conf" { // the operator refuses it there
-				files[k] = v
-			}
+		if d.differ[id] {
+			c.Unjudged = twoOf(id)
+			return c
 		}
+		// slurmd reads the same files on its node.
+		if why := override(model.Map(n, "spec"), "slurmd"); why != "" {
+			c.Unjudged = "NodeSet " + n.Name() + " " + why
+			return c
+		}
+		nodeSets = append(nodeSets, n)
+	}
+	name := r.Name() + "-config"
+	files := map[string]string{}
+	why, found := d.textFiles(files, r.Namespace(), name)
+	if why != "" || !found {
+		c.Unjudged = why
+		if !found {
+			c.Unjudged = noConfigMap(name)
+		}
+		return c
+	}
+	for _, ref := range projected(spec) {
+		extra := map[string]string{}
+		why, found := d.textFiles(extra, r.Namespace(), ref)
+		switch {
+		case why != "":
+			c.Unjudged = why
+		case !found:
+			c.Unjudged = "the ConfigMap " + ref + " that the Controller projects into " + slurmEtcDir + " is not in the input, and it may replace any file"
+		}
+		if _, ok := extra["slurm.conf"]; ok {
+			c.Unjudged = "ConfigMap " + ref + " has a slurm.conf of its own, which the operator refuses, so which one is read is not known"
+		}
+		if c.Unjudged != "" {
+			return c
+		}
+		maps.Copy(files, extra)
 	}
 	readSlurmFiles(&c, files, nodeSets)
-	if len(lost) > 0 && c.NoCgroup != "" {
-		c.NoCgroup = "a ConfigMap of configFileRefs that may hold cgroup.conf was not read: " + strings.Join(lost, ", ")
-	}
 	return c
 }
 
-// slinkyOverride says why the files the controller reads are not the ones the
-// operator wrote: the pod template can replace them.
-func slinkyOverride(spec map[string]any) string {
-	const replaced = "the Controller's pod template replaces what is in " + slurmEtcDir
-	for _, v := range model.Slice(spec, "template", "spec", "volumes") {
+// override says how a pod template changes what the operator wrote for the
+// container name, "" when it does not. The operator writes the command and the
+// arguments itself; anything a template adds to them, or to the environment,
+// can point the daemon at other files.
+func override(spec map[string]any, name string) string {
+	pod := model.Map(spec, "template", "spec")
+	for _, v := range model.Slice(pod, "volumes") {
 		if model.Str(v, "name") == slinkyEtc {
-			return replaced
+			return "replaces what is in " + slurmEtcDir
 		}
 	}
-	pod := model.Map(spec, "template", "spec")
-	containers := append(model.Containers(pod), model.Map(spec, "slurmctld"))
-	for _, ct := range containers {
-		for _, m := range model.Slice(ct, "volumeMounts") {
-			p := path.Clean(model.Str(m, "mountPath"))
-			if p == "/etc" || p == slurmEtcDir || strings.HasPrefix(p, slurmEtcDir+"/") {
-				return replaced
+	own := []map[string]any{model.Map(spec, name)}
+	for _, ct := range model.Containers(pod) {
+		if model.Str(ct, "name") == name {
+			own = append(own, ct)
+		}
+	}
+	for _, ct := range own {
+		for _, field := range []string{"command", "args", "env", "envFrom"} {
+			if list, ok := ct[field].([]any); ct[field] != nil && (!ok || len(list) > 0) {
+				return "gives " + name + " its own command, arguments or environment (" + field + ")"
 			}
 		}
-		other := slices.ContainsFunc(model.Strings(ct, "args"), func(a string) bool { return strings.HasPrefix(a, "-f") })
-		for _, e := range model.Slice(ct, "env") {
-			other = other || model.Str(e, "name") == "SLURM_CONF"
-		}
-		if other {
-			return "slurmctld is told to read another file than " + slurmEtcDir + "/slurm.conf"
+		for _, m := range model.Slice(ct, "volumeMounts") {
+			p := path.Clean("/" + model.Str(m, "mountPath"))
+			if p == "/" || p == "/etc" || p == slurmEtcDir || strings.HasPrefix(p, slurmEtcDir+"/") {
+				return "replaces what is in " + slurmEtcDir
+			}
 		}
 	}
 	return ""
@@ -238,8 +380,12 @@ var slurmUnset = map[string]string{
 
 // readSlurmFiles turns the files of one cluster into what the Slurm rules read.
 func readSlurmFiles(c *model.SlurmCluster, files map[string]string, nodeSets []model.Resource) {
-	seen := 0
-	text, err := expandSlurm("slurm.conf", files, &seen)
+	// Slurm follows include lines in all three files.
+	expand := func(name string) (string, error) {
+		seen := 0
+		return expandSlurm(name, files, &seen)
+	}
+	text, err := expand("slurm.conf")
 	if err != nil {
 		c.Unjudged = err.Error()
 		return
@@ -275,15 +421,23 @@ func readSlurmFiles(c *model.SlurmCluster, files map[string]string, nodeSets []m
 		conf["namespacetype"] = "(null)"
 	}
 	c.Config = []model.Resource{model.NewSlurm(model.KindSlurmConfig, "slurm", asAny(conf))}
-	if data, ok := files["cgroup.conf"]; ok {
+	if _, ok := files["cgroup.conf"]; !ok {
+		c.NoCgroup = "no cgroup.conf is in the ConfigMaps"
+	} else if data, err := expand("cgroup.conf"); err != nil {
+		c.NoCgroup = err.Error()
+	} else {
 		spec := asAny(ParseSlurmConf(data))
 		spec["source"] = SlurmFileCgroup
 		c.Config = append(c.Config, model.NewSlurm(model.KindSlurmCgroup, SlurmFileCgroup, spec))
-	} else {
-		c.NoCgroup = "no cgroup.conf is in the ConfigMaps"
+	}
+	var gres string
+	if _, ok := files["gres.conf"]; ok {
+		if gres, err = expand("gres.conf"); err != nil {
+			c.NoGres = err.Error()
+		}
 	}
 	var entries []any
-	for _, line := range slurmLogicalLines(files["gres.conf"]) {
+	for _, line := range slurmLogicalLines(gres) {
 		rec := ParseSlurmPairs(line)
 		if len(rec) == 0 {
 			continue
@@ -301,7 +455,12 @@ func readSlurmFiles(c *model.SlurmCluster, files map[string]string, nodeSets []m
 		if gres := ParseSlurmConf(model.Str(n, "spec", "extraConf"))["gres"]; gres != "" {
 			gpu(n.Name(), gres)
 		}
-		containers := append(model.Containers(model.Map(n, "spec", "template", "spec")), model.Map(n, "spec", "slurmd"))
+		pod := model.Map(n, "spec", "template", "spec")
+		containers := append(model.Containers(pod), model.Map(n, "spec", "slurmd"))
+		c.ClaimsDevices = c.ClaimsDevices || len(model.Slice(pod, "resourceClaims")) > 0
+		for _, ct := range containers {
+			c.ClaimsDevices = c.ClaimsDevices || len(model.Slice(ct, "resources", "claims")) > 0
+		}
 		for _, ct := range containers {
 			if len(model.ContainerGPUResources(ct, nil)) > 0 {
 				gpu(n.Name(), "gpu")

@@ -47,13 +47,18 @@ type SlurmCluster struct {
 	Object Resource
 	// Config holds what the ConfigMaps say, as the Slurm rules read it.
 	Config []Resource
-	// Unjudged says why no setting of the cluster can be judged, and NoCgroup
-	// why those of cgroup.conf cannot. Empty when they can.
+	// Unjudged says why no setting of the cluster can be judged, NoCgroup why
+	// those of cgroup.conf cannot, and NoGres why gres.conf cannot be read.
+	// Empty when they can.
 	Unjudged string
 	NoCgroup string
+	NoGres   string
 	// GPU is set when the configuration or a NodeSet names a GPU. Without it
 	// there may still be one: privileged workers see the devices of the node.
 	GPU bool
+	// ClaimsDevices is set when a NodeSet claims devices (DRA), which may be
+	// GPUs.
+	ClaimsDevices bool
 }
 
 var bracketGroup = regexp.MustCompile(`\[([^\[\]]*)\]`)
