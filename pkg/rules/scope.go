@@ -103,6 +103,9 @@ var checkNeeds = map[string][]string{
 	"ray-no-auth":            {kindRayCluster, "Pod"},
 	"dra-write":              {"ClusterRoleBinding", "ClusterRole", "RoleBinding", "Role"},
 	"batch-for-all":          {"ClusterRoleBinding", "ClusterRole"},
+	"secnet-shared-segment":  {kindNetDef, "Pod"},
+	"secnet-vf":              {kindNetDef, "Pod"},
+	"secnet-no-policy":       {kindNetDef, kindMultiNetPolicy, "Pod"},
 }
 
 // gpuSharingKinds are what the sharing rules read: the ClusterPolicy or
@@ -119,7 +122,8 @@ var sharingChecks = map[string]bool{"gpu-time-slicing": true, "gpu-mps": true, "
 func NeedsClusterView(rs []Rule) bool {
 	for _, r := range rs {
 		if sharingChecks[r.Check] || r.Check == "gpu-node-shared" || r.Check == "gpu-node-replicas" ||
-			r.Check == "gpu-node-mig-state" || r.Check == "dra-no-quota" || r.Check == "gpu-vulnerable-version" {
+			r.Check == "gpu-node-mig-state" || r.Check == "dra-no-quota" || r.Check == "gpu-vulnerable-version" ||
+			secnetChecks[r.Check] {
 			return true
 		}
 	}
@@ -270,6 +274,8 @@ type scope struct {
 	versions *versionReport
 	// fab caches what GPW-201 needs about the tenant ports.
 	fab *fabricPorts
+	// secnet caches the secondary network index of the scan.
+	secnet *secnetIndex
 	// idx caches the by-kind and by-namespace index of the scan.
 	idx *resIndex
 }

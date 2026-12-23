@@ -45,7 +45,8 @@ type Options struct {
 	CLI       string // "oc" or "kubectl"
 	Namespace string // when set, only this namespace or project is read
 	// ClusterView makes a --namespace scan read pods and DaemonSets from every
-	// namespace too: the GPU sharing and node rules judge them across tenants.
+	// namespace too: the GPU sharing, node and secondary network rules judge
+	// them across tenants.
 	// Findings are cut back to the requested namespace afterwards. Without
 	// Namespace it changes nothing, everything is read anyway.
 	ClusterView bool
@@ -177,6 +178,11 @@ var namespacedKinds = []kindSpec{
 	{arg: "resourceslices." + model.DRAAPIGroup, kind: "ResourceSlice", optionalAPI: true, clusterScoped: true},
 	{arg: "resourceclaims." + model.DRAAPIGroup, kind: "ResourceClaim", optionalAPI: true},
 	{arg: "resourceclaimtemplates." + model.DRAAPIGroup, kind: "ResourceClaimTemplate", optionalAPI: true},
+	// Secondary networks (GPW-058 to GPW-061), present only with Multus and
+	// with the MultiNetworkPolicy CRD. A network is judged by every tenant
+	// that uses it, so it is part of the cluster view.
+	{arg: "network-attachment-definitions.k8s.cni.cncf.io", kind: "NetworkAttachmentDefinition", optionalAPI: true, clusterView: true},
+	{arg: "multi-networkpolicies.k8s.cni.cncf.io", kind: "MultiNetworkPolicy", optionalAPI: true, clusterView: true},
 	{arg: "replicasets", kind: "ReplicaSet", ownerOnly: true},
 	{arg: "replicationcontrollers", kind: "ReplicationController", ownerOnly: true},
 }
@@ -295,7 +301,7 @@ func Live(o Options) (*Result, error) {
 			// plain --namespace scan does, and say the rules that compare
 			// tenants lack their input: they must not pass for "nothing found".
 			out.NotCollected[k.kind] = true
-			fmt.Fprintf(o.Warn, "warning: could not read %s in every namespace (%s); the GPU sharing and node rules are skipped\n",
+			fmt.Fprintf(o.Warn, "warning: could not read %s in every namespace (%s); the rules that compare tenants are skipped\n",
 				k.arg, firstLine(msg))
 			res, msg, err = o.get(ctx, k.arg, "", k.clusterScoped)
 		}
@@ -452,12 +458,19 @@ func GPUConfigMap(r model.Resource) bool {
 	return false
 }
 
-// OnlyGPUConfigMaps drops every ConfigMap that is not a GPU config.
-// Other kinds pass through.
+// multusConfigMap says whether r is the Multus daemon config, which holds the
+// namespaceIsolation setting.
+func multusConfigMap(r model.Resource) bool {
+	_, ok := model.Map(r, "data")["daemon-config.json"]
+	return ok && r.Name() == "multus-daemon-config"
+}
+
+// OnlyGPUConfigMaps drops every ConfigMap that is not a GPU config or the
+// Multus daemon config. Other kinds pass through.
 func OnlyGPUConfigMaps(res []model.Resource) []model.Resource {
 	out := res[:0]
 	for _, r := range res {
-		if r.Kind() == "ConfigMap" && !GPUConfigMap(r) {
+		if r.Kind() == "ConfigMap" && !GPUConfigMap(r) && !multusConfigMap(r) {
 			continue
 		}
 		out = append(out, r)

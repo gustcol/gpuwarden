@@ -67,7 +67,7 @@ thead{display:table-header-group}
 <dt>GPU operator</dt><dd>v25.3.0</dd>
 <dt>Scan started</dt><dd><time>2026-01-02T03:04:05Z</time></dd>
 <dt>Scan finished</dt><dd><time>2026-01-02T03:04:07Z</time></dd>
-<dt>Scanned</dt><dd>16 resources, 57 rules, 29 findings</dd>
+<dt>Scanned</dt><dd>16 resources, 61 rules, 29 findings</dd>
 <dt>Exit codes</dt><dd>
 <table aria-label="Exit code meaning" style="width:auto">
 <thead><tr><th scope="col">Code</th><th scope="col">Meaning</th></tr></thead>
@@ -242,7 +242,7 @@ thead{display:table-header-group}
 
 <section aria-labelledby="catalogue">
 <h2 id="catalogue">Appendix: rule catalogue</h2>
-<p class="muted">57 rules. </p>
+<p class="muted">61 rules. </p>
 <table>
 <thead><tr><th scope="col">Rule</th><th scope="col">Severity</th><th scope="col">Platforms</th><th scope="col">Ran</th><th scope="col">Findings</th><th scope="col">Title</th></tr></thead>
 <tbody>
@@ -253,7 +253,7 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-005</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Container adds SYS_ADMIN, ALL or another powerful capability</td></tr>
 <tr><th scope="row" class="mono">GPW-006</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Host path volume</td></tr>
 <tr><th scope="row" class="mono">GPW-007</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Host shared memory mounted into the pod</td></tr>
-<tr><th scope="row" class="mono">GPW-008</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>GPU device or driver path mounted directly</td></tr>
+<tr><th scope="row" class="mono">GPW-008</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>GPU, InfiniBand or IPMI device path mounted directly</td></tr>
 <tr><th scope="row" class="mono">GPW-009</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>NVIDIA_VISIBLE_DEVICES set without a GPU request</td></tr>
 <tr><th scope="row" class="mono">GPW-010</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>2</td><td>Tenant namespace without NetworkPolicy</td></tr>
 <tr><th scope="row" class="mono">GPW-011</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>2</td><td>Tenant namespace without ResourceQuota</td></tr>
@@ -303,6 +303,10 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-055</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Every user can create or change batch workloads cluster wide</td></tr>
 <tr><th scope="row" class="mono">GPW-056</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>GPU stack runs a version with a known isolation flaw</td></tr>
 <tr><th scope="row" class="mono">GPW-057</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant pod can reach MIG capabilities</td></tr>
+<tr><th scope="row" class="mono">GPW-058</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant pod attaches a network from another tenant&#39;s namespace</td></tr>
+<tr><th scope="row" class="mono">GPW-059</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenants share a secondary network segment</td></tr>
+<tr><th scope="row" class="mono">GPW-060</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>SR-IOV virtual function for tenants is trusted or not spoof checked</td></tr>
+<tr><th scope="row" class="mono">GPW-061</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant secondary network without a MultiNetworkPolicy</td></tr>
 </tbody>
 </table>
 </section>

@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 57,
+    "ruleCount": 61,
     "bySeverity": {
       "critical": 9,
-      "high": 30,
+      "high": 32,
       "low": 3,
-      "medium": 15
+      "medium": 17
     },
     "rules": [
       {
@@ -94,7 +94,7 @@
       },
       {
         "id": "GPW-008",
-        "title": "GPU device or driver path mounted directly",
+        "title": "GPU, InfiniBand or IPMI device path mounted directly",
         "severity": "critical",
         "platforms": [
           "kubernetes",
@@ -585,17 +585,57 @@
           "openshift"
         ],
         "applied": true
+      },
+      {
+        "id": "GPW-058",
+        "title": "Tenant pod attaches a network from another tenant's namespace",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-059",
+        "title": "Tenants share a secondary network segment",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-060",
+        "title": "SR-IOV virtual function for tenants is trusted or not spoof checked",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-061",
+        "title": "Tenant secondary network without a MultiNetworkPolicy",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
       }
     ]
   },
   "summary": {
-    "resources": 79,
-    "findings": 207,
+    "resources": 84,
+    "findings": 225,
     "bySeverity": {
-      "critical": 19,
-      "high": 60,
-      "low": 25,
-      "medium": 103
+      "critical": 20,
+      "high": 63,
+      "low": 27,
+      "medium": 115
     }
   },
   "findings": [
@@ -670,7 +710,7 @@
     {
       "ruleId": "GPW-008",
       "severity": "critical",
-      "title": "GPU device or driver path mounted directly",
+      "title": "GPU, InfiniBand or IPMI device path mounted directly",
       "namespace": "tenant-bad",
       "resource": {
         "kind": "CronJob",
@@ -679,7 +719,7 @@
         "apiVersion": "batch/v1"
       },
       "message": "mounts GPU device path /dev/nvidia0 directly",
-      "remediation": "Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia).",
+      "remediation": "Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia). Get RDMA devices through a device plugin resource and IMEX channels through a ComputeDomain claim, not through /dev/infiniband or /dev/nvidia-caps-imex-channels. A tenant pod needs no IPMI device; leave BMC access to platform components.",
       "controls": [
         "tenant-isolation/gpu"
       ]
@@ -687,7 +727,7 @@
     {
       "ruleId": "GPW-008",
       "severity": "critical",
-      "title": "GPU device or driver path mounted directly",
+      "title": "GPU, InfiniBand or IPMI device path mounted directly",
       "namespace": "tenant-bad",
       "resource": {
         "kind": "Pod",
@@ -696,7 +736,7 @@
         "apiVersion": "v1"
       },
       "message": "mounts GPU device path /dev/./nvidia0 directly",
-      "remediation": "Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia).",
+      "remediation": "Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia). Get RDMA devices through a device plugin resource and IMEX channels through a ComputeDomain claim, not through /dev/infiniband or /dev/nvidia-caps-imex-channels. A tenant pod needs no IPMI device; leave BMC access to platform components.",
       "controls": [
         "tenant-isolation/gpu"
       ]
@@ -704,7 +744,7 @@
     {
       "ruleId": "GPW-008",
       "severity": "critical",
-      "title": "GPU device or driver path mounted directly",
+      "title": "GPU, InfiniBand or IPMI device path mounted directly",
       "namespace": "tenant-bad",
       "resource": {
         "kind": "Pod",
@@ -713,7 +753,24 @@
         "apiVersion": "v1"
       },
       "message": "mounts GPU device path /var/lib/kubelet/device-plugins/ directly",
-      "remediation": "Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia).",
+      "remediation": "Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia). Get RDMA devices through a device plugin resource and IMEX channels through a ComputeDomain claim, not through /dev/infiniband or /dev/nvidia-caps-imex-channels. A tenant pod needs no IPMI device; leave BMC access to platform components.",
+      "controls": [
+        "tenant-isolation/gpu"
+      ]
+    },
+    {
+      "ruleId": "GPW-008",
+      "severity": "critical",
+      "title": "GPU, InfiniBand or IPMI device path mounted directly",
+      "namespace": "tenant-fabric-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-fabric-a",
+        "name": "fabric-devices",
+        "apiVersion": "v1"
+      },
+      "message": "mounts IPMI device path /dev/ipmi0 directly, which reaches the BMC of the node",
+      "remediation": "Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia). Get RDMA devices through a device plugin resource and IMEX channels through a ComputeDomain claim, not through /dev/infiniband or /dev/nvidia-caps-imex-channels. A tenant pod needs no IPMI device; leave BMC access to platform components.",
       "controls": [
         "tenant-isolation/gpu"
       ]
@@ -971,6 +1028,23 @@
       "remediation": "Remove the capability or replace it with the narrowest one the workload needs. SYS_ADMIN and ALL are reported at high severity. SYS_PTRACE, SYS_MODULE, SYS_RAWIO, NET_ADMIN, DAC_READ_SEARCH, BPF and PERFMON are reported at medium severity.",
       "controls": [
         "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-008",
+      "severity": "high",
+      "title": "GPU, InfiniBand or IPMI device path mounted directly",
+      "namespace": "tenant-fabric-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-fabric-a",
+        "name": "fabric-devices",
+        "apiVersion": "v1"
+      },
+      "message": "mounts InfiniBand device path /dev/infiniband directly",
+      "remediation": "Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia). Get RDMA devices through a device plugin resource and IMEX channels through a ComputeDomain claim, not through /dev/infiniband or /dev/nvidia-caps-imex-channels. A tenant pod needs no IPMI device; leave BMC access to platform components.",
+      "controls": [
+        "tenant-isolation/gpu"
       ]
     },
     {
@@ -1943,6 +2017,40 @@
       ]
     },
     {
+      "ruleId": "GPW-058",
+      "severity": "high",
+      "title": "Tenant pod attaches a network from another tenant's namespace",
+      "namespace": "tenant-fabric-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-fabric-a",
+        "name": "joins-neighbor",
+        "apiVersion": "v1"
+      },
+      "message": "pod attaches network tenant-fabric-b/data, defined in another tenant's namespace; the scan cannot see the Multus namespaceIsolation setting, which is off by default. If it is on, Multus refuses this pod",
+      "remediation": "Define the network in the pod's own namespace, or publish one meant for everyone in a namespace listed in globalNamespaces. Turn namespaceIsolation on in the Multus configuration so Multus refuses cross namespace references, and do not rely on it for the v1.multus-cni.io/default-network annotation.",
+      "controls": [
+        "tenant-isolation/network"
+      ]
+    },
+    {
+      "ruleId": "GPW-060",
+      "severity": "high",
+      "title": "SR-IOV virtual function for tenants is trusted or not spoof checked",
+      "namespace": "tenant-fabric-b",
+      "resource": {
+        "kind": "NetworkAttachmentDefinition",
+        "namespace": "tenant-fabric-b",
+        "name": "fast",
+        "apiVersion": "k8s.cni.cncf.io/v1"
+      },
+      "message": "SR-IOV network sets trust on: a tenant's virtual function may enter promiscuous mode and change its MAC address",
+      "remediation": "Set trust \"off\" and spoofChk \"on\" on the SriovNetwork (trust and spoofchk in a hand written configuration). Some DPDK and bonding workloads need trust on; give those nodes and networks to one tenant.",
+      "controls": [
+        "tenant-isolation/network"
+      ]
+    },
+    {
       "ruleId": "GPW-005",
       "severity": "medium",
       "title": "Container adds SYS_ADMIN, ALL or another powerful capability",
@@ -2073,6 +2181,40 @@
         "apiVersion": "v1"
       },
       "message": "mounts host path /var/run/crio/crio.sock",
+      "remediation": "Use a PersistentVolumeClaim or an emptyDir. Host paths outlive the pod and are shared by every tenant on the node.",
+      "controls": [
+        "tenant-isolation/storage"
+      ]
+    },
+    {
+      "ruleId": "GPW-006",
+      "severity": "medium",
+      "title": "Host path volume",
+      "namespace": "tenant-fabric-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-fabric-a",
+        "name": "fabric-devices",
+        "apiVersion": "v1"
+      },
+      "message": "mounts host path /dev/infiniband",
+      "remediation": "Use a PersistentVolumeClaim or an emptyDir. Host paths outlive the pod and are shared by every tenant on the node.",
+      "controls": [
+        "tenant-isolation/storage"
+      ]
+    },
+    {
+      "ruleId": "GPW-006",
+      "severity": "medium",
+      "title": "Host path volume",
+      "namespace": "tenant-fabric-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-fabric-a",
+        "name": "fabric-devices",
+        "apiVersion": "v1"
+      },
+      "message": "mounts host path /dev/ipmi0",
       "remediation": "Use a PersistentVolumeClaim or an emptyDir. Host paths outlive the pod and are shared by every tenant on the node.",
       "controls": [
         "tenant-isolation/storage"
@@ -2558,6 +2700,40 @@
       "ruleId": "GPW-012",
       "severity": "medium",
       "title": "Container can run as root",
+      "namespace": "tenant-fabric-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-fabric-a",
+        "name": "fabric-devices",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-fabric-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-fabric-a",
+        "name": "joins-neighbor",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
       "namespace": "tenant-gpu-b",
       "resource": {
         "kind": "Pod",
@@ -2937,6 +3113,40 @@
         "kind": "Pod",
         "namespace": "tenant-dra",
         "name": "dra-job",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-fabric-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-fabric-a",
+        "name": "fabric-devices",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ]
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-fabric-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-fabric-a",
+        "name": "joins-neighbor",
         "apiVersion": "v1"
       },
       "message": "container c does not set allowPrivilegeEscalation to false",
@@ -3694,6 +3904,108 @@
       ]
     },
     {
+      "ruleId": "GPW-059",
+      "severity": "medium",
+      "title": "Tenants share a secondary network segment",
+      "namespace": "tenant-fabric-a",
+      "resource": {
+        "kind": "NetworkAttachmentDefinition",
+        "namespace": "tenant-fabric-a",
+        "name": "data",
+        "apiVersion": "k8s.cni.cncf.io/v1"
+      },
+      "message": "macvlan or ipvlan on host interface ens1f0: the Kubernetes objects define or attach networks for 2 tenant namespaces (tenant-fabric-a, tenant-fabric-b) on this segment. They do not show switch port VLANs, an overlay on a DPU or subnet manager partitions, so confirm on the fabric whether these tenants can reach each other",
+      "remediation": "Give each tenant its own VLAN (or a VLAN sub-interface as macvlan or ipvlan master) or InfiniBand partition key, and check that the switches and the subnet manager enforce it. If the fabric already separates the tenants by port or GUID, confirm that and treat the finding as accepted.",
+      "controls": [
+        "tenant-isolation/network"
+      ]
+    },
+    {
+      "ruleId": "GPW-059",
+      "severity": "medium",
+      "title": "Tenants share a secondary network segment",
+      "namespace": "tenant-fabric-a",
+      "resource": {
+        "kind": "NetworkAttachmentDefinition",
+        "namespace": "tenant-fabric-b",
+        "name": "data",
+        "apiVersion": "k8s.cni.cncf.io/v1"
+      },
+      "message": "macvlan or ipvlan on host interface ens1f0: the Kubernetes objects define or attach networks for 2 tenant namespaces (tenant-fabric-a, tenant-fabric-b) on this segment. They do not show switch port VLANs, an overlay on a DPU or subnet manager partitions, so confirm on the fabric whether these tenants can reach each other",
+      "remediation": "Give each tenant its own VLAN (or a VLAN sub-interface as macvlan or ipvlan master) or InfiniBand partition key, and check that the switches and the subnet manager enforce it. If the fabric already separates the tenants by port or GUID, confirm that and treat the finding as accepted.",
+      "controls": [
+        "tenant-isolation/network"
+      ]
+    },
+    {
+      "ruleId": "GPW-059",
+      "severity": "medium",
+      "title": "Tenants share a secondary network segment",
+      "namespace": "tenant-fabric-b",
+      "resource": {
+        "kind": "NetworkAttachmentDefinition",
+        "namespace": "tenant-fabric-b",
+        "name": "data",
+        "apiVersion": "k8s.cni.cncf.io/v1"
+      },
+      "message": "macvlan or ipvlan on host interface ens1f0: the Kubernetes objects define or attach networks for 2 tenant namespaces (tenant-fabric-a, tenant-fabric-b) on this segment. They do not show switch port VLANs, an overlay on a DPU or subnet manager partitions, so confirm on the fabric whether these tenants can reach each other",
+      "remediation": "Give each tenant its own VLAN (or a VLAN sub-interface as macvlan or ipvlan master) or InfiniBand partition key, and check that the switches and the subnet manager enforce it. If the fabric already separates the tenants by port or GUID, confirm that and treat the finding as accepted.",
+      "controls": [
+        "tenant-isolation/network"
+      ]
+    },
+    {
+      "ruleId": "GPW-060",
+      "severity": "medium",
+      "title": "SR-IOV virtual function for tenants is trusted or not spoof checked",
+      "namespace": "tenant-fabric-b",
+      "resource": {
+        "kind": "NetworkAttachmentDefinition",
+        "namespace": "tenant-fabric-b",
+        "name": "fast",
+        "apiVersion": "k8s.cni.cncf.io/v1"
+      },
+      "message": "SR-IOV network sets spoofchk to \"off\", which sriov-cni treats as off: a tenant can send frames with any source MAC address",
+      "remediation": "Set trust \"off\" and spoofChk \"on\" on the SriovNetwork (trust and spoofchk in a hand written configuration). Some DPDK and bonding workloads need trust on; give those nodes and networks to one tenant.",
+      "controls": [
+        "tenant-isolation/network"
+      ]
+    },
+    {
+      "ruleId": "GPW-061",
+      "severity": "medium",
+      "title": "Tenant secondary network without a MultiNetworkPolicy",
+      "namespace": "tenant-fabric-a",
+      "resource": {
+        "kind": "NetworkAttachmentDefinition",
+        "namespace": "tenant-fabric-a",
+        "name": "data",
+        "apiVersion": "k8s.cni.cncf.io/v1"
+      },
+      "message": "network tenant-fabric-a/data has no MultiNetworkPolicy that limits ingress for 1 pod attaching it in namespace tenant-fabric-a; NetworkPolicy does not filter secondary interfaces",
+      "remediation": "Add a default deny MultiNetworkPolicy in the pod's namespace with the annotation k8s.v1.cni.cncf.io/policy-for naming the network, and make sure something enforces it (useMultiNetworkPolicy on OpenShift). This is a gap in coverage, not proof of a leak.",
+      "controls": [
+        "tenant-isolation/network"
+      ]
+    },
+    {
+      "ruleId": "GPW-061",
+      "severity": "medium",
+      "title": "Tenant secondary network without a MultiNetworkPolicy",
+      "namespace": "tenant-fabric-a",
+      "resource": {
+        "kind": "NetworkAttachmentDefinition",
+        "namespace": "tenant-fabric-b",
+        "name": "data",
+        "apiVersion": "k8s.cni.cncf.io/v1"
+      },
+      "message": "network tenant-fabric-b/data has no MultiNetworkPolicy that limits ingress for 1 pod attaching it in namespace tenant-fabric-a; NetworkPolicy does not filter secondary interfaces",
+      "remediation": "Add a default deny MultiNetworkPolicy in the pod's namespace with the annotation k8s.v1.cni.cncf.io/policy-for naming the network, and make sure something enforces it (useMultiNetworkPolicy on OpenShift). This is a gap in coverage, not proof of a leak.",
+      "controls": [
+        "tenant-isolation/network"
+      ]
+    },
+    {
       "ruleId": "GPW-017",
       "severity": "low",
       "title": "Service account token mounted into a tenant pod",
@@ -4008,6 +4320,40 @@
         "kind": "Pod",
         "namespace": "tenant-dra",
         "name": "dra-job",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ]
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-fabric-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-fabric-a",
+        "name": "fabric-devices",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ]
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-fabric-a",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-fabric-a",
+        "name": "joins-neighbor",
         "apiVersion": "v1"
       },
       "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",

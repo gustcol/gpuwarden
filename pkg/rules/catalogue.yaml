@@ -53,11 +53,11 @@ rules:
     remediation: Use an emptyDir with medium Memory for /dev/shm instead of the host's.
 
   - id: GPW-008
-    title: GPU device or driver path mounted directly
+    title: GPU, InfiniBand or IPMI device path mounted directly
     severity: critical
     check: gpu-device-hostpath
     controls: ["tenant-isolation/gpu"]
-    remediation: Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia).
+    remediation: Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia). Get RDMA devices through a device plugin resource and IMEX channels through a ComputeDomain claim, not through /dev/infiniband or /dev/nvidia-caps-imex-channels. A tenant pod needs no IPMI device; leave BMC access to platform components.
 
   - id: GPW-009
     title: NVIDIA_VISIBLE_DEVICES set without a GPU request
@@ -407,3 +407,31 @@ rules:
     check: mig-capability
     controls: ["tenant-isolation/gpu-partitioning"]
     remediation: Remove privileged, the host /proc mount or the NVIDIA_MIG_CONFIG_DEVICES and NVIDIA_MIG_MONITOR_DEVICES settings. MIG capabilities let a container manage or watch the instances other tenants use.
+
+  - id: GPW-058
+    title: Tenant pod attaches a network from another tenant's namespace
+    severity: high
+    check: secnet-cross-namespace
+    controls: ["tenant-isolation/network"]
+    remediation: Define the network in the pod's own namespace, or publish one meant for everyone in a namespace listed in globalNamespaces. Turn namespaceIsolation on in the Multus configuration so Multus refuses cross namespace references, and do not rely on it for the v1.multus-cni.io/default-network annotation.
+
+  - id: GPW-059
+    title: Tenants share a secondary network segment
+    severity: medium
+    check: secnet-shared-segment
+    controls: ["tenant-isolation/network"]
+    remediation: Give each tenant its own VLAN (or a VLAN sub-interface as macvlan or ipvlan master) or InfiniBand partition key, and check that the switches and the subnet manager enforce it. If the fabric already separates the tenants by port or GUID, confirm that and treat the finding as accepted.
+
+  - id: GPW-060
+    title: SR-IOV virtual function for tenants is trusted or not spoof checked
+    severity: high
+    check: secnet-vf
+    controls: ["tenant-isolation/network"]
+    remediation: Set trust "off" and spoofChk "on" on the SriovNetwork (trust and spoofchk in a hand written configuration). Some DPDK and bonding workloads need trust on; give those nodes and networks to one tenant.
+
+  - id: GPW-061
+    title: Tenant secondary network without a MultiNetworkPolicy
+    severity: medium
+    check: secnet-no-policy
+    controls: ["tenant-isolation/network"]
+    remediation: Add a default deny MultiNetworkPolicy in the pod's namespace with the annotation k8s.v1.cni.cncf.io/policy-for naming the network, and make sure something enforces it (useMultiNetworkPolicy on OpenShift). This is a gap in coverage, not proof of a leak.

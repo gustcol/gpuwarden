@@ -195,6 +195,11 @@ touches your default kubeconfig.
 CronJob. Create the `gpuwarden-system` namespace first
 (`deploy/agent/00-namespace.yaml`).
 
+Upgrading: apply `deploy/scanner-rbac.yaml` again. New rules can read new
+kinds (GPW-059 to GPW-061 read NetworkAttachmentDefinitions and
+MultiNetworkPolicies), and with the old role a scan of a cluster that has them
+skips those rules and exits 3.
+
 ### HTML report
 
 ```
@@ -391,6 +396,82 @@ Rules GPW-048 to GPW-051 cover node GPU state and DRA:
 | GPW-050 | high | a GPU DeviceClass exists (DRA), a tenant namespace has GPU pods or claims, and no ResourceQuota in it caps DRA devices (`<class>.deviceclass.resource.k8s.io/devices` or `count/resourceclaims.resource.k8s.io`) |
 | GPW-051 | critical | ResourceClaim or ResourceClaimTemplate in a tenant namespace with `adminAccess: true`, or a tenant namespace labelled `resource.kubernetes.io/admin-access=true` |
 
+Rules GPW-058 to GPW-061 cover secondary networks, the ones Multus adds next
+to the pod network. NetworkPolicy does not reach them.
+
+| Rule | Severity | What it reports |
+| --- | --- | --- |
+| GPW-058 | high, low when the Multus ConfigMap turns `namespaceIsolation` on | tenant pod or workload template that names a NetworkAttachmentDefinition of another tenant namespace, in `k8s.v1.cni.cncf.io/networks` (both forms) or `v1.multus-cni.io/default-network` |
+| GPW-059 | medium, high when the same VLAN or partition key is declared | networks that put two or more tenant namespaces on one segment: macvlan or ipvlan on the same master, vlan with the same master and VLAN id, the same SR-IOV resource and VLAN (or no VLAN), the same InfiniBand P_Key (or none, or 0x7fff), IPoIB on the same interface |
+| GPW-060 | high for `trust: on`, medium for spoof checking off (any set value but `on`) | SR-IOV network that tenants can use |
+| GPW-061 | medium | macvlan, ipvlan or SR-IOV network (SR-IOV only with IPAM) that pods of a tenant namespace attach with no MultiNetworkPolicy limiting their ingress. Once per network and namespace, with the number of pods |
+
+Notes on these four:
+
+- A tenant is a namespace. Two namespaces of one team count as two tenants.
+  Declare platform namespaces with `--platform-namespaces`, including the
+  namespace of a network operator that is not a system namespace.
+- A network counts for a tenant when it is defined in the tenant's namespace,
+  or when a tenant pod attaches it. Networks in `default` and in
+  `globalNamespaces` are published for everyone: attaching one is not reported
+  by GPW-058, and it counts for GPW-059 only through the pods that use it.
+  Attaching a network in a platform namespace is not reported by GPW-058 either.
+- The Multus setting is read from the `multus-daemon-config` ConfigMap in a
+  platform namespace (`kube-system`, `openshift-multus` on OpenShift, or one
+  declared with `--platform-namespaces`). An unqualified `default-network` is
+  looked up in its `multusNamespace`, `kube-system` when unset. An
+  install configured by flags or by a file on the node cannot be seen, and
+  GPW-058 says so. It also says the setting is unknown when one of the
+  ConfigMaps cannot be read.
+- In a scan of files nothing in a file lowers or removes a finding. A pod or
+  Job status ends nothing. A Multus ConfigMap that turns `namespaceIsolation`
+  on does not lower GPW-058, its `globalNamespaces` publish nothing, its
+  `systemNamespaces` exempt no pod from default networks, and an unqualified
+  network is looked up in `kube-system` and in every `multusNamespace` named.
+  A live scan takes the ConfigMaps at their word: isolation is on when all of
+  them turn it on, and only the `globalNamespaces` they all share are
+  published.
+- `openshift-multus` is a platform namespace only on OpenShift. Without
+  `--platform openshift`, a scan of files says it did not read its ConfigMap.
+- GPW-059 reports what the Kubernetes objects say. Switch port VLANs, VXLAN on
+  a DPU and P_Keys that the subnet manager assigns by GUID can separate tenants
+  and are not visible. A declared P_Key is applied by ib-kubernetes, not by the
+  CNI, and is not verified here. With `ibKubernetesEnabled`, the key is
+  read from the `mellanox.infiniband.pkey` annotation. The same master name on two nodes is assumed
+  to be the same network.
+- What cannot be judged is not a finding. It is listed as `not-judged` in the
+  report and leaves the exit code alone: `spec.config` that is missing (the
+  file is on the node) or cannot be read, an SR-IOV network without the
+  `resourceName` annotation, an annotation Multus would refuse, a referenced
+  network that is not in the scanned objects, and the cases below.
+- The CNI types macvlan, ipvlan, vlan, sriov, ib-sriov and ipoib are judged.
+  tuning, bandwidth, portmap, firewall, sbr, vrf, route-override, rdma and loopback
+  put no pod on a wire and are ignored, as is `ovn-k8s-cni-overlay` without a
+  `topology`, which is the cluster network. Every other type that tenants can
+  use (ovs, cnv-bridge, bridge, host-device, bond, OVN-Kubernetes localnet and
+  layer2, and so on) is listed as `not-judged`.
+- Operator objects (SriovNetwork, SriovIBNetwork, MacvlanNetwork,
+  IPoIBNetwork) are not read: the scan reads the NetworkAttachmentDefinition
+  they create, so a directory that holds only the operator objects shows
+  nothing for them.
+- `defaultNetworks` in the Multus ConfigMap, together with `clusterNetwork`
+  or `multusConfigFile: "auto"`, attaches networks to every pod outside `systemNamespaces`. Those with a
+  NetworkAttachmentDefinition in `multusNamespace` are judged like any other
+  attachment, and the rest are listed as `not-judged`.
+- Two definitions of one network in the files are combined, so what either of
+  them allows counts, and the finding says so. A network without a namespace is judged for its own
+  settings, and tenants are not compared on it.
+- Segments are matched by name only. Overlapping IPAM ranges are not matched,
+  and neither is the same wire under different names, such as the interface
+  `ens1f0.100` and VLAN 100 on `ens1f0`, ipvlan on `ib0` and an IPoIB network
+  on `ib0`, or two SR-IOV resource names on one port.
+- GPW-060 does not report an unset `spoofChk` or `trust`, because the default
+  depends on the NIC driver.
+- A policy counts for GPW-061 when it selects the pod and covers ingress, and no
+  selected policy allows every source. Egress, what a narrower rule allows,
+  whether anything enforces the policy, InfiniBand, vlan networks and SR-IOV
+  networks without IPAM are not checked.
+
 GPW-056 checks the versions of the GPU stack (see
 [Known-vulnerable versions](#known-vulnerable-versions)):
 
@@ -427,6 +508,9 @@ Things worth knowing about these rules:
 - GPW-005 reports SYS_ADMIN and ALL at high severity, and SYS_PTRACE, SYS_MODULE,
   SYS_RAWIO, NET_ADMIN, DAC_READ_SEARCH, BPF and PERFMON at medium. A `CAP_`
   prefix and lower case are accepted.
+- GPW-008 also reports InfiniBand devices (`/dev/infiniband`, high) and IPMI
+  devices (`/dev/ipmi*`, critical); IMEX channels are critical like the GPUs.
+  RDMA through a device plugin resource mounts nothing and is not reported.
 - GPW-008 also reports the kubelet `device-plugins` and `pod-resources`
   directories, `/run/nvidia`, `/var/run/nvidia-container-devices` and
   `/proc/driver/nvidia`, and paths under them. Host paths are cleaned first, so

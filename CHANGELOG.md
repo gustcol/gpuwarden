@@ -21,10 +21,13 @@ production.
 
 ### Added
 
-- `gpuwarden scan`: 74 rules for Kubernetes, OpenShift, Slurm and InfiniBand.
+- `gpuwarden scan`: 78 rules for Kubernetes, OpenShift, Slurm and InfiniBand.
   It reads a live cluster (not for InfiniBand) or saved files, changes nothing,
   and writes text, JSON or a single HTML page. A check it could not run is
   listed as skipped.
+- GPW-058 to GPW-061: secondary networks on Kubernetes and OpenShift (Multus,
+  SR-IOV, macvlan and others). They read manifests and live objects, say what
+  they cannot judge, and have not been tried on a real cluster.
 - `gpuwarden verify`: probes that act as one tenant and try to reach another
   through GPU memory, shared memory, scratch files, the network or a GPU it
   never asked for. For lab clusters only: it creates pods, some privileged.

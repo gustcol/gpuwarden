@@ -489,6 +489,7 @@ func scan(args []string) (code int) {
 
 	skips := append(rules.Skips(rs, opts), rules.CiliumNotes(rs, resources, opts)...)
 	skips = append(skips, rules.VersionNotes(rs, resources, opts)...)
+	skips = append(skips, rules.SecondaryNetworkNotes(rs, resources, opts)...)
 	scanned := countInScope(resources, *namespace)
 	rep := textReport{
 		Version: version, Source: source, Resources: scanned, Rules: len(rs),
@@ -752,7 +753,7 @@ func printSkips(rep textReport) {
 			missing = append(missing, s)
 		case rules.SkipVersion:
 			versions = append(versions, s)
-		case rules.SkipSetting:
+		case rules.SkipSetting, rules.SkipNotJudged:
 			settings = append(settings, s)
 		case rules.SkipRelease:
 			releases = append(releases, s)

@@ -275,7 +275,8 @@ func Build(in Input) Report {
 	skipped := make([]SkippedRule, 0, len(in.Skips))
 	var notes []Note
 	for _, sk := range in.Skips {
-		if sk.Reason == rules.SkipVersion || sk.Reason == rules.SkipSetting || sk.Reason == rules.SkipRelease || sk.Reason == rules.SkipPartitionFile {
+		if sk.Reason == rules.SkipVersion || sk.Reason == rules.SkipSetting || sk.Reason == rules.SkipRelease || sk.Reason == rules.SkipPartitionFile ||
+			sk.Reason == rules.SkipNotJudged {
 			notes = append(notes, Note{RuleID: sk.RuleID, Reason: sk.Reason, Namespaces: []string{}, Detail: sk.Detail})
 			continue
 		}

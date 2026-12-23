@@ -64,7 +64,7 @@ thead{display:table-header-group}
 <dt>Platform</dt><dd>unknown <span class="muted">(decided by undetermined)</span></dd>
 <dt>Scan started</dt><dd><time>2026-01-02T03:04:05Z</time></dd>
 <dt>Scan finished</dt><dd><time>2026-01-02T03:04:07Z</time></dd>
-<dt>Scanned</dt><dd>79 resources, 57 rules, 207 findings</dd>
+<dt>Scanned</dt><dd>84 resources, 61 rules, 225 findings</dd>
 <dt>Exit codes</dt><dd>
 <table aria-label="Exit code meaning" style="width:auto">
 <thead><tr><th scope="col">Code</th><th scope="col">Meaning</th></tr></thead>
@@ -79,40 +79,41 @@ thead{display:table-header-group}
 <section aria-labelledby="summary">
 <h2 id="summary">Summary</h2>
 <div class="cards">
-<div class="cardbox sev-critical"><div class="n">19</div><div class="l">critical</div></div>
-<div class="cardbox sev-high"><div class="n">60</div><div class="l">high</div></div>
-<div class="cardbox sev-medium"><div class="n">103</div><div class="l">medium</div></div>
-<div class="cardbox sev-low"><div class="n">25</div><div class="l">low</div></div>
+<div class="cardbox sev-critical"><div class="n">20</div><div class="l">critical</div></div>
+<div class="cardbox sev-high"><div class="n">63</div><div class="l">high</div></div>
+<div class="cardbox sev-medium"><div class="n">115</div><div class="l">medium</div></div>
+<div class="cardbox sev-low"><div class="n">27</div><div class="l">low</div></div>
 </div>
 <div class="charts">
 <figure>
 <figcaption>Findings by severity</figcaption>
-<svg role="img" aria-label="Findings by severity: critical 19, high 60, medium 103, low 25" viewBox="0 0 570 112" width="570" height="112">
-<title>Findings by severity: critical 19, high 60, medium 103, low 25</title>
-<g class="sev-critical"><text x="0" y="20">critical</text><rect class="bar" x="150" y="4" width="66" height="18"></rect><text x="222" y="20">19</text></g>
-<g class="sev-high"><text x="0" y="46">high</text><rect class="bar" x="150" y="30" width="209" height="18"></rect><text x="365" y="46">60</text></g>
-<g class="sev-medium"><text x="0" y="72">medium</text><rect class="bar" x="150" y="56" width="360" height="18"></rect><text x="516" y="72">103</text></g>
-<g class="sev-low"><text x="0" y="98">low</text><rect class="bar" x="150" y="82" width="87" height="18"></rect><text x="243" y="98">25</text></g>
+<svg role="img" aria-label="Findings by severity: critical 20, high 63, medium 115, low 27" viewBox="0 0 570 112" width="570" height="112">
+<title>Findings by severity: critical 20, high 63, medium 115, low 27</title>
+<g class="sev-critical"><text x="0" y="20">critical</text><rect class="bar" x="150" y="4" width="62" height="18"></rect><text x="218" y="20">20</text></g>
+<g class="sev-high"><text x="0" y="46">high</text><rect class="bar" x="150" y="30" width="197" height="18"></rect><text x="353" y="46">63</text></g>
+<g class="sev-medium"><text x="0" y="72">medium</text><rect class="bar" x="150" y="56" width="360" height="18"></rect><text x="516" y="72">115</text></g>
+<g class="sev-low"><text x="0" y="98">low</text><rect class="bar" x="150" y="82" width="84" height="18"></rect><text x="240" y="98">27</text></g>
 </svg>
 </figure>
 <figure>
 <figcaption>Findings by namespace (top 15)</figcaption>
-<svg role="img" aria-label="Findings by namespace (top 15): tenant-bad 91, tenant-gpu-b 26, (cluster scoped) 17, tenant-dra 16, tenant-queue 13, gpu-operator 11, tenant-access 7, tenant-platform 7, tenant-dra-admin 4, kube-system 3, tenant-net-ingress-only 3, tenant-net-open 3, tenant-psa-baseline 3, tenant-psa-privileged 3" viewBox="0 0 570 372" width="570" height="372">
-<title>Findings by namespace (top 15): tenant-bad 91, tenant-gpu-b 26, (cluster scoped) 17, tenant-dra 16, tenant-queue 13, gpu-operator 11, tenant-access 7, tenant-platform 7, tenant-dra-admin 4, kube-system 3, tenant-net-ingress-only 3, tenant-net-open 3, tenant-psa-baseline 3, tenant-psa-privileged 3</title>
+<svg role="img" aria-label="Findings by namespace (top 15): tenant-bad 91, tenant-gpu-b 26, (cluster scoped) 17, tenant-dra 16, tenant-fabric-a 15, tenant-queue 13, gpu-operator 11, tenant-access 7, tenant-platform 7, tenant-dra-admin 4, kube-system 3, tenant-fabric-b 3, tenant-net-ingress-only 3, tenant-net-open 3, tenant-psa-baseline 3" viewBox="0 0 570 398" width="570" height="398">
+<title>Findings by namespace (top 15): tenant-bad 91, tenant-gpu-b 26, (cluster scoped) 17, tenant-dra 16, tenant-fabric-a 15, tenant-queue 13, gpu-operator 11, tenant-access 7, tenant-platform 7, tenant-dra-admin 4, kube-system 3, tenant-fabric-b 3, tenant-net-ingress-only 3, tenant-net-open 3, tenant-psa-baseline 3</title>
 <g><text x="0" y="20">tenant-bad</text><rect class="bar-ns" x="150" y="4" width="360" height="18"></rect><text x="516" y="20">91</text></g>
 <g><text x="0" y="46">tenant-gpu-b</text><rect class="bar-ns" x="150" y="30" width="102" height="18"></rect><text x="258" y="46">26</text></g>
 <g><text x="0" y="72">(cluster scoped)</text><rect class="bar-ns" x="150" y="56" width="67" height="18"></rect><text x="223" y="72">17</text></g>
 <g><text x="0" y="98">tenant-dra</text><rect class="bar-ns" x="150" y="82" width="63" height="18"></rect><text x="219" y="98">16</text></g>
-<g><text x="0" y="124">tenant-queue</text><rect class="bar-ns" x="150" y="108" width="51" height="18"></rect><text x="207" y="124">13</text></g>
-<g><text x="0" y="150">gpu-operator</text><rect class="bar-ns" x="150" y="134" width="43" height="18"></rect><text x="199" y="150">11</text></g>
-<g><text x="0" y="176">tenant-access</text><rect class="bar-ns" x="150" y="160" width="27" height="18"></rect><text x="183" y="176">7</text></g>
-<g><text x="0" y="202">tenant-platform</text><rect class="bar-ns" x="150" y="186" width="27" height="18"></rect><text x="183" y="202">7</text></g>
-<g><text x="0" y="228">tenant-dra-admin</text><rect class="bar-ns" x="150" y="212" width="15" height="18"></rect><text x="171" y="228">4</text></g>
-<g><text x="0" y="254">kube-system</text><rect class="bar-ns" x="150" y="238" width="11" height="18"></rect><text x="167" y="254">3</text></g>
-<g><text x="0" y="280">tenant-net-ingress-only</text><rect class="bar-ns" x="150" y="264" width="11" height="18"></rect><text x="167" y="280">3</text></g>
-<g><text x="0" y="306">tenant-net-open</text><rect class="bar-ns" x="150" y="290" width="11" height="18"></rect><text x="167" y="306">3</text></g>
-<g><text x="0" y="332">tenant-psa-baseline</text><rect class="bar-ns" x="150" y="316" width="11" height="18"></rect><text x="167" y="332">3</text></g>
-<g><text x="0" y="358">tenant-psa-privileged</text><rect class="bar-ns" x="150" y="342" width="11" height="18"></rect><text x="167" y="358">3</text></g>
+<g><text x="0" y="124">tenant-fabric-a</text><rect class="bar-ns" x="150" y="108" width="59" height="18"></rect><text x="215" y="124">15</text></g>
+<g><text x="0" y="150">tenant-queue</text><rect class="bar-ns" x="150" y="134" width="51" height="18"></rect><text x="207" y="150">13</text></g>
+<g><text x="0" y="176">gpu-operator</text><rect class="bar-ns" x="150" y="160" width="43" height="18"></rect><text x="199" y="176">11</text></g>
+<g><text x="0" y="202">tenant-access</text><rect class="bar-ns" x="150" y="186" width="27" height="18"></rect><text x="183" y="202">7</text></g>
+<g><text x="0" y="228">tenant-platform</text><rect class="bar-ns" x="150" y="212" width="27" height="18"></rect><text x="183" y="228">7</text></g>
+<g><text x="0" y="254">tenant-dra-admin</text><rect class="bar-ns" x="150" y="238" width="15" height="18"></rect><text x="171" y="254">4</text></g>
+<g><text x="0" y="280">kube-system</text><rect class="bar-ns" x="150" y="264" width="11" height="18"></rect><text x="167" y="280">3</text></g>
+<g><text x="0" y="306">tenant-fabric-b</text><rect class="bar-ns" x="150" y="290" width="11" height="18"></rect><text x="167" y="306">3</text></g>
+<g><text x="0" y="332">tenant-net-ingress-only</text><rect class="bar-ns" x="150" y="316" width="11" height="18"></rect><text x="167" y="332">3</text></g>
+<g><text x="0" y="358">tenant-net-open</text><rect class="bar-ns" x="150" y="342" width="11" height="18"></rect><text x="167" y="358">3</text></g>
+<g><text x="0" y="384">tenant-psa-baseline</text><rect class="bar-ns" x="150" y="368" width="11" height="18"></rect><text x="167" y="384">3</text></g>
 </svg>
 </figure>
 </div>
@@ -220,9 +221,9 @@ thead{display:table-header-group}
 <tr class="f"><th scope="row" class="mono">GPW-004</th><td>Privileged container</td><td>Deployment</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">privileged</td><td class="wrap">container c runs privileged</td><td class="wrap">Drop privileged. A privileged container can reach every device on the node, GPUs included.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-007</th><td>Host shared memory mounted into the pod</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">caps-and-gpu-dirs</td><td class="wrap">mounts host shared memory /dev//shm</td><td class="wrap">Use an emptyDir with medium Memory for /dev/shm instead of the host&#39;s.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-007</th><td>Host shared memory mounted into the pod</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">host-shm</td><td class="wrap">mounts host shared memory /dev/shm</td><td class="wrap">Use an emptyDir with medium Memory for /dev/shm instead of the host&#39;s.</td></tr>
-<tr class="f"><th scope="row" class="mono">GPW-008</th><td>GPU device or driver path mounted directly</td><td>CronJob</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">gpu-device</td><td class="wrap">mounts GPU device path /dev/nvidia0 directly</td><td class="wrap">Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia).</td></tr>
-<tr class="f"><th scope="row" class="mono">GPW-008</th><td>GPU device or driver path mounted directly</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">caps-and-gpu-dirs</td><td class="wrap">mounts GPU device path /dev/./nvidia0 directly</td><td class="wrap">Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia).</td></tr>
-<tr class="f"><th scope="row" class="mono">GPW-008</th><td>GPU device or driver path mounted directly</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">caps-and-gpu-dirs</td><td class="wrap">mounts GPU device path /var/lib/kubelet/device-plugins/ directly</td><td class="wrap">Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia).</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-008</th><td>GPU, InfiniBand or IPMI device path mounted directly</td><td>CronJob</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">gpu-device</td><td class="wrap">mounts GPU device path /dev/nvidia0 directly</td><td class="wrap">Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia). Get RDMA devices through a device plugin resource and IMEX channels through a ComputeDomain claim, not through /dev/infiniband or /dev/nvidia-caps-imex-channels. A tenant pod needs no IPMI device; leave BMC access to platform components.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-008</th><td>GPU, InfiniBand or IPMI device path mounted directly</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">caps-and-gpu-dirs</td><td class="wrap">mounts GPU device path /dev/./nvidia0 directly</td><td class="wrap">Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia). Get RDMA devices through a device plugin resource and IMEX channels through a ComputeDomain claim, not through /dev/infiniband or /dev/nvidia-caps-imex-channels. A tenant pod needs no IPMI device; leave BMC access to platform components.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-008</th><td>GPU, InfiniBand or IPMI device path mounted directly</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">caps-and-gpu-dirs</td><td class="wrap">mounts GPU device path /var/lib/kubelet/device-plugins/ directly</td><td class="wrap">Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia). Get RDMA devices through a device plugin resource and IMEX channels through a ComputeDomain claim, not through /dev/infiniband or /dev/nvidia-caps-imex-channels. A tenant pod needs no IPMI device; leave BMC access to platform components.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-018</th><td>Container runtime socket mounted from the host</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">runtime-socket</td><td class="wrap">mounts container runtime path /var/run/crio/crio.sock</td><td class="wrap">Remove the mount. Access to the runtime socket gives control of every container on the node, other tenants included.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-025</th><td>SCC with host or privileged access is usable by tenants</td><td>SecurityContextConstraints</td><td class="mono wrap"></td><td class="mono wrap">tenant-gpu-host</td><td class="wrap">SCC allows privileged containers, host network, host directory volumes and tenants can use it: ServiceAccount tenant-bad/builder (listed in the SCC)</td><td class="wrap">Remove the tenant users, groups and RBAC grants from this SCC, or drop the host settings. Tenants should only use restricted-family SCCs.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-034</th><td>Admission webhook is served from a tenant namespace</td><td>MutatingWebhookConfiguration</td><td class="mono wrap"></td><td class="mono wrap">injector-by-service-url</td><td class="wrap">webhook inject.url.example.com is served by Service injector in tenant namespace tenant-bad, which can rewrite objects</td><td class="wrap">Run webhook backends in a platform namespace that tenants cannot write to. Whoever controls the pods behind the Service answers for the webhook, sees the objects it receives, and, for a mutating one, rewrites them.</td></tr>
@@ -393,6 +394,66 @@ thead{display:table-header-group}
 <tbody>
 <tr class="f"><th scope="row" class="mono">GPW-011</th><td>Tenant namespace without ResourceQuota</td><td>Namespace</td><td class="mono wrap"></td><td class="mono wrap">tenant-dra-admin</td><td class="wrap">namespace has no ResourceQuota</td><td class="wrap">Add a ResourceQuota that caps GPU, CPU and memory for the tenant.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-022</th><td>Namespace without Pod Security Admission enforce label</td><td>Namespace</td><td class="mono wrap"></td><td class="mono wrap">tenant-dra-admin</td><td class="wrap">namespace has no pod-security.kubernetes.io/enforce label</td><td class="wrap">Label the namespace pod-security.kubernetes.io/enforce=restricted (or baseline at the least). On OpenShift, SCC admission is the main control and this rule does not run when the platform is known.</td></tr>
+</tbody>
+</table>
+</section>
+<section class="nsgroup">
+<h3>Namespace: <span class="mono">tenant-fabric-a</span> <span class="muted">(15)</span></h3>
+<h4 class="sev-critical"><span class="sev">critical</span></h4>
+<table>
+<thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
+<tbody>
+<tr class="f"><th scope="row" class="mono">GPW-008</th><td>GPU, InfiniBand or IPMI device path mounted directly</td><td>Pod</td><td class="mono wrap">tenant-fabric-a</td><td class="mono wrap">fabric-devices</td><td class="wrap">mounts IPMI device path /dev/ipmi0 directly, which reaches the BMC of the node</td><td class="wrap">Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia). Get RDMA devices through a device plugin resource and IMEX channels through a ComputeDomain claim, not through /dev/infiniband or /dev/nvidia-caps-imex-channels. A tenant pod needs no IPMI device; leave BMC access to platform components.</td></tr>
+</tbody>
+</table>
+<h4 class="sev-high"><span class="sev">high</span></h4>
+<table>
+<thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
+<tbody>
+<tr class="f"><th scope="row" class="mono">GPW-008</th><td>GPU, InfiniBand or IPMI device path mounted directly</td><td>Pod</td><td class="mono wrap">tenant-fabric-a</td><td class="mono wrap">fabric-devices</td><td class="wrap">mounts InfiniBand device path /dev/infiniband directly</td><td class="wrap">Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia). Get RDMA devices through a device plugin resource and IMEX channels through a ComputeDomain claim, not through /dev/infiniband or /dev/nvidia-caps-imex-channels. A tenant pod needs no IPMI device; leave BMC access to platform components.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-058</th><td>Tenant pod attaches a network from another tenant&#39;s namespace</td><td>Pod</td><td class="mono wrap">tenant-fabric-a</td><td class="mono wrap">joins-neighbor</td><td class="wrap">pod attaches network tenant-fabric-b/data, defined in another tenant&#39;s namespace; the scan cannot see the Multus namespaceIsolation setting, which is off by default. If it is on, Multus refuses this pod</td><td class="wrap">Define the network in the pod&#39;s own namespace, or publish one meant for everyone in a namespace listed in globalNamespaces. Turn namespaceIsolation on in the Multus configuration so Multus refuses cross namespace references, and do not rely on it for the v1.multus-cni.io/default-network annotation.</td></tr>
+</tbody>
+</table>
+<h4 class="sev-medium"><span class="sev">medium</span></h4>
+<table>
+<thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
+<tbody>
+<tr class="f"><th scope="row" class="mono">GPW-006</th><td>Host path volume</td><td>Pod</td><td class="mono wrap">tenant-fabric-a</td><td class="mono wrap">fabric-devices</td><td class="wrap">mounts host path /dev/infiniband</td><td class="wrap">Use a PersistentVolumeClaim or an emptyDir. Host paths outlive the pod and are shared by every tenant on the node.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-006</th><td>Host path volume</td><td>Pod</td><td class="mono wrap">tenant-fabric-a</td><td class="mono wrap">fabric-devices</td><td class="wrap">mounts host path /dev/ipmi0</td><td class="wrap">Use a PersistentVolumeClaim or an emptyDir. Host paths outlive the pod and are shared by every tenant on the node.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-fabric-a</td><td class="mono wrap">fabric-devices</td><td class="wrap">container c does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-fabric-a</td><td class="mono wrap">joins-neighbor</td><td class="wrap">container c does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-fabric-a</td><td class="mono wrap">fabric-devices</td><td class="wrap">container c does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-fabric-a</td><td class="mono wrap">joins-neighbor</td><td class="wrap">container c does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-059</th><td>Tenants share a secondary network segment</td><td>NetworkAttachmentDefinition</td><td class="mono wrap">tenant-fabric-a</td><td class="mono wrap">data</td><td class="wrap">macvlan or ipvlan on host interface ens1f0: the Kubernetes objects define or attach networks for 2 tenant namespaces (tenant-fabric-a, tenant-fabric-b) on this segment. They do not show switch port VLANs, an overlay on a DPU or subnet manager partitions, so confirm on the fabric whether these tenants can reach each other</td><td class="wrap">Give each tenant its own VLAN (or a VLAN sub-interface as macvlan or ipvlan master) or InfiniBand partition key, and check that the switches and the subnet manager enforce it. If the fabric already separates the tenants by port or GUID, confirm that and treat the finding as accepted.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-059</th><td>Tenants share a secondary network segment</td><td>NetworkAttachmentDefinition</td><td class="mono wrap">tenant-fabric-b</td><td class="mono wrap">data</td><td class="wrap">macvlan or ipvlan on host interface ens1f0: the Kubernetes objects define or attach networks for 2 tenant namespaces (tenant-fabric-a, tenant-fabric-b) on this segment. They do not show switch port VLANs, an overlay on a DPU or subnet manager partitions, so confirm on the fabric whether these tenants can reach each other</td><td class="wrap">Give each tenant its own VLAN (or a VLAN sub-interface as macvlan or ipvlan master) or InfiniBand partition key, and check that the switches and the subnet manager enforce it. If the fabric already separates the tenants by port or GUID, confirm that and treat the finding as accepted.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-061</th><td>Tenant secondary network without a MultiNetworkPolicy</td><td>NetworkAttachmentDefinition</td><td class="mono wrap">tenant-fabric-a</td><td class="mono wrap">data</td><td class="wrap">network tenant-fabric-a/data has no MultiNetworkPolicy that limits ingress for 1 pod attaching it in namespace tenant-fabric-a; NetworkPolicy does not filter secondary interfaces</td><td class="wrap">Add a default deny MultiNetworkPolicy in the pod&#39;s namespace with the annotation k8s.v1.cni.cncf.io/policy-for naming the network, and make sure something enforces it (useMultiNetworkPolicy on OpenShift). This is a gap in coverage, not proof of a leak.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-061</th><td>Tenant secondary network without a MultiNetworkPolicy</td><td>NetworkAttachmentDefinition</td><td class="mono wrap">tenant-fabric-b</td><td class="mono wrap">data</td><td class="wrap">network tenant-fabric-b/data has no MultiNetworkPolicy that limits ingress for 1 pod attaching it in namespace tenant-fabric-a; NetworkPolicy does not filter secondary interfaces</td><td class="wrap">Add a default deny MultiNetworkPolicy in the pod&#39;s namespace with the annotation k8s.v1.cni.cncf.io/policy-for naming the network, and make sure something enforces it (useMultiNetworkPolicy on OpenShift). This is a gap in coverage, not proof of a leak.</td></tr>
+</tbody>
+</table>
+<h4 class="sev-low"><span class="sev">low</span></h4>
+<table>
+<thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
+<tbody>
+<tr class="f"><th scope="row" class="mono">GPW-017</th><td>Service account token mounted into a tenant pod</td><td>Pod</td><td class="mono wrap">tenant-fabric-a</td><td class="mono wrap">fabric-devices</td><td class="wrap">neither the pod nor ServiceAccount default sets automountServiceAccountToken to false</td><td class="wrap">Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-017</th><td>Service account token mounted into a tenant pod</td><td>Pod</td><td class="mono wrap">tenant-fabric-a</td><td class="mono wrap">joins-neighbor</td><td class="wrap">neither the pod nor ServiceAccount default sets automountServiceAccountToken to false</td><td class="wrap">Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.</td></tr>
+</tbody>
+</table>
+</section>
+<section class="nsgroup">
+<h3>Namespace: <span class="mono">tenant-fabric-b</span> <span class="muted">(3)</span></h3>
+<h4 class="sev-high"><span class="sev">high</span></h4>
+<table>
+<thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
+<tbody>
+<tr class="f"><th scope="row" class="mono">GPW-060</th><td>SR-IOV virtual function for tenants is trusted or not spoof checked</td><td>NetworkAttachmentDefinition</td><td class="mono wrap">tenant-fabric-b</td><td class="mono wrap">fast</td><td class="wrap">SR-IOV network sets trust on: a tenant&#39;s virtual function may enter promiscuous mode and change its MAC address</td><td class="wrap">Set trust &#34;off&#34; and spoofChk &#34;on&#34; on the SriovNetwork (trust and spoofchk in a hand written configuration). Some DPDK and bonding workloads need trust on; give those nodes and networks to one tenant.</td></tr>
+</tbody>
+</table>
+<h4 class="sev-medium"><span class="sev">medium</span></h4>
+<table>
+<thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
+<tbody>
+<tr class="f"><th scope="row" class="mono">GPW-059</th><td>Tenants share a secondary network segment</td><td>NetworkAttachmentDefinition</td><td class="mono wrap">tenant-fabric-b</td><td class="mono wrap">data</td><td class="wrap">macvlan or ipvlan on host interface ens1f0: the Kubernetes objects define or attach networks for 2 tenant namespaces (tenant-fabric-a, tenant-fabric-b) on this segment. They do not show switch port VLANs, an overlay on a DPU or subnet manager partitions, so confirm on the fabric whether these tenants can reach each other</td><td class="wrap">Give each tenant its own VLAN (or a VLAN sub-interface as macvlan or ipvlan master) or InfiniBand partition key, and check that the switches and the subnet manager enforce it. If the fabric already separates the tenants by port or GUID, confirm that and treat the finding as accepted.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-060</th><td>SR-IOV virtual function for tenants is trusted or not spoof checked</td><td>NetworkAttachmentDefinition</td><td class="mono wrap">tenant-fabric-b</td><td class="mono wrap">fast</td><td class="wrap">SR-IOV network sets spoofchk to &#34;off&#34;, which sriov-cni treats as off: a tenant can send frames with any source MAC address</td><td class="wrap">Set trust &#34;off&#34; and spoofChk &#34;on&#34; on the SriovNetwork (trust and spoofchk in a hand written configuration). Some DPDK and bonding workloads need trust on; give those nodes and networks to one tenant.</td></tr>
 </tbody>
 </table>
 </section>
@@ -632,7 +693,7 @@ thead{display:table-header-group}
 
 <section aria-labelledby="catalogue">
 <h2 id="catalogue">Appendix: rule catalogue</h2>
-<p class="muted">57 rules. </p>
+<p class="muted">61 rules. </p>
 <table>
 <thead><tr><th scope="col">Rule</th><th scope="col">Severity</th><th scope="col">Platforms</th><th scope="col">Ran</th><th scope="col">Findings</th><th scope="col">Title</th></tr></thead>
 <tbody>
@@ -641,18 +702,18 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-003</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Pod uses the host network</td></tr>
 <tr><th scope="row" class="mono">GPW-004</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Privileged container</td></tr>
 <tr><th scope="row" class="mono">GPW-005</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>3</td><td>Container adds SYS_ADMIN, ALL or another powerful capability</td></tr>
-<tr><th scope="row" class="mono">GPW-006</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>7</td><td>Host path volume</td></tr>
+<tr><th scope="row" class="mono">GPW-006</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>9</td><td>Host path volume</td></tr>
 <tr><th scope="row" class="mono">GPW-007</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>2</td><td>Host shared memory mounted into the pod</td></tr>
-<tr><th scope="row" class="mono">GPW-008</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>3</td><td>GPU device or driver path mounted directly</td></tr>
+<tr><th scope="row" class="mono">GPW-008</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>5</td><td>GPU, InfiniBand or IPMI device path mounted directly</td></tr>
 <tr><th scope="row" class="mono">GPW-009</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>NVIDIA_VISIBLE_DEVICES set without a GPU request</td></tr>
 <tr><th scope="row" class="mono">GPW-010</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>6</td><td>Tenant namespace without NetworkPolicy</td></tr>
 <tr><th scope="row" class="mono">GPW-011</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>7</td><td>Tenant namespace without ResourceQuota</td></tr>
-<tr><th scope="row" class="mono">GPW-012</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>24</td><td>Container can run as root</td></tr>
-<tr><th scope="row" class="mono">GPW-013</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>23</td><td>Container allows privilege escalation</td></tr>
+<tr><th scope="row" class="mono">GPW-012</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>26</td><td>Container can run as root</td></tr>
+<tr><th scope="row" class="mono">GPW-013</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>25</td><td>Container allows privilege escalation</td></tr>
 <tr><th scope="row" class="mono">GPW-014</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Container uses a hostPort</td></tr>
 <tr><th scope="row" class="mono">GPW-015</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Container sets procMount Unmasked</td></tr>
 <tr><th scope="row" class="mono">GPW-016</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Seccomp profile is Unconfined</td></tr>
-<tr><th scope="row" class="mono">GPW-017</th><td class="sev-low"><span class="sev">low</span></td><td>kubernetes, openshift</td><td>yes</td><td>23</td><td>Service account token mounted into a tenant pod</td></tr>
+<tr><th scope="row" class="mono">GPW-017</th><td class="sev-low"><span class="sev">low</span></td><td>kubernetes, openshift</td><td>yes</td><td>25</td><td>Service account token mounted into a tenant pod</td></tr>
 <tr><th scope="row" class="mono">GPW-018</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Container runtime socket mounted from the host</td></tr>
 <tr><th scope="row" class="mono">GPW-019</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>GPU requested without a limit</td></tr>
 <tr><th scope="row" class="mono">GPW-020</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>2</td><td>Container overrides shared GPU environment settings</td></tr>
@@ -693,6 +754,10 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-055</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Every user can create or change batch workloads cluster wide</td></tr>
 <tr><th scope="row" class="mono">GPW-056</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>3</td><td>GPU stack runs a version with a known isolation flaw</td></tr>
 <tr><th scope="row" class="mono">GPW-057</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Tenant pod can reach MIG capabilities</td></tr>
+<tr><th scope="row" class="mono">GPW-058</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Tenant pod attaches a network from another tenant&#39;s namespace</td></tr>
+<tr><th scope="row" class="mono">GPW-059</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>3</td><td>Tenants share a secondary network segment</td></tr>
+<tr><th scope="row" class="mono">GPW-060</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>2</td><td>SR-IOV virtual function for tenants is trusted or not spoof checked</td></tr>
+<tr><th scope="row" class="mono">GPW-061</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>2</td><td>Tenant secondary network without a MultiNetworkPolicy</td></tr>
 </tbody>
 </table>
 </section>

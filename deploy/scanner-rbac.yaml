@@ -71,6 +71,10 @@ rules:
   - apiGroups: ["nvidia.com"]
     resources: ["clusterpolicies"]
     verbs: ["get", "list"]
+  # Multus and MultiNetworkPolicy (optional)
+  - apiGroups: ["k8s.cni.cncf.io"]
+    resources: ["network-attachment-definitions", "multi-networkpolicies"]
+    verbs: ["get", "list"]
   # Cilium (optional)
   - apiGroups: ["cilium.io"]
     resources: ["ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies"]
