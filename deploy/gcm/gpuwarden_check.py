@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+# Copyright 2026 Brainiacs B.V.
+# SPDX-License-Identifier: Apache-2.0
+"""gpuwarden node-check as a GCM health check.
+
+GCM keeps its checks in a fixed list and loads none from outside. This file
+imports an installed GCM, adds one command to its health_checks group and runs
+the group, so the check has GCM's arguments, config file, logs and sinks:
+
+    gpuwarden_check.py check-gpuwarden CLUSTER {prolog,epilog,nagios,app}
+
+Run it with the Python that GCM is installed in. Only a report that node-check
+printed in full, and whose exit code agrees with it, can be OK, WARNING or
+CRITICAL. Everything else is UNKNOWN.
+"""
+
+import json
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+from enum import Enum
+from typing import cast, Collection, List, NoReturn, Optional, Tuple
+
+TITLE = "gpuwarden node check"
+
+
+def unknown(why: str) -> NoReturn:
+    """For failures that happen before GCM can report them."""
+    print(f"UNKNOWN - {TITLE}. {why}"[:480])
+    sys.exit(3)
+
+
+try:
+    import click
+    from gcm.health_checks.check_utils.runtime import HealthCheckRuntime
+    from gcm.health_checks.cli.health_checks import health_checks
+    from gcm.health_checks.click import (
+        common_arguments,
+        telemetry_argument,
+        timeout_argument,
+    )
+    from gcm.health_checks.types import CHECK_TYPE, ExitCode, LOG_LEVEL
+    from gcm.monitoring.click import heterogeneous_cluster_v1_option
+    from gcm.schemas.health_check.health_check_name import HealthCheckName
+except Exception as e:  # an uncaught exception exits 1, which reads as WARNING
+    unknown(f"GCM cannot be imported: {type(e).__name__}")
+
+
+class Name(Enum):
+    """GCM's HealthCheckName is closed. The runtime only reads .value."""
+
+    NODE_CHECK = TITLE
+
+
+STATES = {
+    "ok": ExitCode.OK,
+    "warning": ExitCode.WARN,
+    "critical": ExitCode.CRITICAL,
+    "unknown": ExitCode.UNKNOWN,
+}
+# Worst last, as node-check orders them.
+RANKS = {"not_applicable": 0, "skipped": 0, "ok": 0, "unknown": 1, "warning": 2, "critical": 3}
+MAX_REPORT = 1 << 20
+MAX_MESSAGE = 480
+
+
+def clean(text: str) -> str:
+    """One line, no control characters and no "|", which starts Nagios metrics."""
+    text = "".join(c if c.isprintable() else " " for c in text.replace("|", "/"))
+    return text if len(text) <= MAX_MESSAGE else text[: MAX_MESSAGE - 3] + "..."
+
+
+def parse_report(data: bytes, returncode: int) -> Tuple[ExitCode, str]:
+    bad = (ExitCode.UNKNOWN, f"node-check did not print a report that can be trusted (exit {returncode})")
+    if len(data) > MAX_REPORT:
+        return bad
+    try:
+        report = json.loads(data)
+        state = report["state"]
+        checks = [(c["id"], c["state"], c.get("message", "")) for c in report["checks"]]
+        ranks = [RANKS[s] for _, s, _ in checks]
+        result = STATES[state]
+        if not all(isinstance(i, str) and isinstance(m, str) for i, _, m in checks):
+            return bad
+    except (ValueError, KeyError, TypeError, RecursionError):
+        return bad
+    # The state must be the worst of the checks and match the exit code.
+    if not checks or RANKS[state] != max(ranks) or returncode != result.value:
+        return bad
+    states = [s for _, s, _ in checks]
+    if all(s in ("not_applicable", "skipped") for s in states):
+        return ExitCode.UNKNOWN, "no check of node-check ran on this node"
+    findings = sorted(
+        ((RANKS[s], f"{i}: {m}") for i, s, m in checks if RANKS[s] > 0),
+        key=lambda f: -f[0],
+    )
+    if findings:
+        return result, clean("; ".join(text for _, text in findings))
+    counts = [f"{states.count('ok')} ok", f"{states.count('not_applicable')} not applicable"]
+    if "skipped" in states:
+        counts.append(f"{states.count('skipped')} skipped")
+    return result, ", ".join(counts)
+
+
+def node_check(argv: List[str], timeout: int) -> Tuple[ExitCode, str]:
+    """Runs node-check. A process stuck in the kernel is left behind."""
+    with tempfile.TemporaryFile() as out:
+        try:
+            proc = subprocess.Popen(
+                argv,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError as e:
+            return ExitCode.UNKNOWN, clean(f"cannot run {argv[0]}: {e.strerror}")
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            try:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                pass
+            return ExitCode.UNKNOWN, f"node-check did not finish in {timeout}s"
+        out.seek(0)
+        return parse_report(out.read(MAX_REPORT + 1), returncode)
+
+
+@click.command()
+@common_arguments
+@timeout_argument
+@telemetry_argument
+@heterogeneous_cluster_v1_option
+@click.option(
+    "--gpuwarden",
+    "binary",
+    default="/usr/local/bin/gpuwarden",
+    show_default=True,
+    help="The gpuwarden program.",
+)
+@click.option("--root", help="node-check --root: where the node's / is mounted.")
+@click.option("--slurm-conf-dir", help="node-check --slurm-conf-dir.")
+@click.option("--min-uid", type=click.IntRange(min=1), help="node-check --min-uid.")
+@click.option("--allow-uid", help="node-check --allow-uid.")
+@click.option("--skip", help="node-check --skip.")
+@click.option("--conf-compute-file", help="node-check --conf-compute-file.")
+@click.option("--expect-confidential", is_flag=True, help="node-check --expect-confidential.")
+def check_gpuwarden(
+    cluster: str,
+    type: CHECK_TYPE,
+    log_level: LOG_LEVEL,
+    log_folder: str,
+    timeout: int,
+    sink: str,
+    sink_opts: Collection[str],
+    verbose_out: bool,
+    heterogeneous_cluster_v1: bool,
+    binary: str,
+    root: Optional[str],
+    slurm_conf_dir: Optional[str],
+    min_uid: Optional[int],
+    allow_uid: Optional[str],
+    skip: Optional[str],
+    conf_compute_file: Optional[str],
+    expect_confidential: bool,
+) -> None:
+    """Check the tenant isolation settings of this node with gpuwarden node-check."""
+    if timeout <= 0:
+        raise click.UsageError("--timeout must be above 0")
+    argv = [binary, "node-check", "--format=json"]
+    for flag, value in (
+        ("--root", root),
+        ("--slurm-conf-dir", slurm_conf_dir),
+        ("--min-uid", min_uid),
+        ("--allow-uid", allow_uid),
+        ("--skip", skip),
+        ("--conf-compute-file", conf_compute_file),
+    ):
+        if value is not None:
+            argv.append(f"{flag}={value}")
+    if expect_confidential:
+        argv.append("--expect-confidential")
+    # Slurm sets this for the Epilog of the job that is ending.
+    job = os.environ.get("SLURM_JOB_ID", "")
+    if type == "epilog" and job.isascii() and job.isdigit():
+        argv.append(f"--ending-job={job}")
+
+    runtime = HealthCheckRuntime(
+        cluster=cluster,
+        check_type=type,
+        log_level=log_level,
+        log_folder=log_folder,
+        sink=sink,
+        sink_opts=sink_opts,
+        verbose_out=verbose_out,
+        heterogeneous_cluster_v1=heterogeneous_cluster_v1,
+        health_check_name=cast(HealthCheckName, Name.NODE_CHECK),
+        # GCM's kill switches are generated inside GCM. There is none here.
+        killswitch_getter=lambda: False,
+    )
+    finished = False
+    try:
+        with runtime as rt:
+            try:
+                result, message = node_check(argv, timeout)
+            except Exception as e:
+                result, message = ExitCode.UNKNOWN, f"the check failed: {e.__class__.__name__}"
+            finished = True
+            rt.finish(result, message)
+    except Exception as e:
+        # GCM builds the sink after the check. A sink that cannot be built
+        # raises here and would turn any result into exit 1.
+        if not finished:
+            raise
+        click.echo(f"telemetry failed: {e.__class__.__name__}", err=True)
+        sys.exit(runtime.exit_code.value)
+
+
+def main() -> None:
+    health_checks.add_command(check_gpuwarden)
+    if len(sys.argv) < 2:
+        unknown("no command given, use check-gpuwarden")
+    try:
+        # Not standalone: click would exit 2 for a usage error, which is CRITICAL.
+        code = health_checks.main(standalone_mode=False)
+    except click.ClickException as e:
+        unknown(clean(e.format_message()))
+    except Exception as e:
+        unknown(f"the check failed: {e.__class__.__name__}")
+    sys.exit(code if isinstance(code, int) else 0)
+
+
+if __name__ == "__main__":
+    main()
