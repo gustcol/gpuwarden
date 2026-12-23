@@ -309,7 +309,11 @@ func scan(args []string) (code int) {
 	_ = fs.Parse(args)
 	defer func() { code = metrics.finish(code) }()
 	exp.namespace = *namespace
-	if err := exp.prepare(*rulesPath, *jsonPath, *htmlPath); err != nil {
+	if err := distinct(*sarifPath, *jsonPath, *htmlPath); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+	if err := exp.prepare(*rulesPath, *jsonPath, *htmlPath, *sarifPath); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
@@ -591,7 +595,8 @@ func scan(args []string) (code int) {
 	code = exitCode(worst, threshold, incomplete, *allowSkipped)
 	// Like an empty input, --allow-skipped does not turn this into a pass.
 	emptyPass := code == 0 && emptyNamespace
-	if emptyPass {
+	refusedPass := code == 0 && refused && !emptyPass // the refusal is already explained
+	if emptyPass || refusedPass {
 		code = 3
 	}
 	if *sarifPath != "" {
@@ -612,11 +617,8 @@ func scan(args []string) (code int) {
 			return 2
 		}
 	}
-	if code == 3 && !emptyPass {
+	if code == 3 && !emptyPass && !refusedPass {
 		fmt.Fprintln(os.Stderr, "error: some rules could not run, or some files were not read, so a clean result proves nothing (use --allow-skipped to accept that)")
-	}
-	if refused && code == 0 {
-		return 3
 	}
 	return code
 }

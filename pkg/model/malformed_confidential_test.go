@@ -60,3 +60,50 @@ func TestMalformedConfidentialTypes(t *testing.T) {
 		}
 	}
 }
+
+// A value of the wrong type that a rule would read as "not set".
+func TestMalformedVersionsAndVolumes(t *testing.T) {
+	pod := func(spec map[string]any) Resource { return Resource{"kind": "Pod", "spec": spec} }
+	container := func(c map[string]any) Resource { return pod(map[string]any{"containers": []any{c}}) }
+	policy := func(section, field string, v any) Resource {
+		return Resource{"kind": "ClusterPolicy", "spec": map[string]any{section: map[string]any{field: v}}}
+	}
+	node := func(key string, v any) Resource {
+		return Resource{"kind": "Node", "metadata": map[string]any{"labels": map[string]any{key: v}}}
+	}
+	for name, r := range map[string]Resource{
+		"image":             container(map[string]any{"image": 7}),
+		"fieldRef":          container(map[string]any{"env": []any{map[string]any{"name": "A", "valueFrom": map[string]any{"fieldRef": "x"}}}}),
+		"fieldPath":         container(map[string]any{"env": []any{map[string]any{"name": "A", "valueFrom": map[string]any{"fieldRef": map[string]any{"fieldPath": 5}}}}}),
+		"driver version":    policy("driver", "version", 570),
+		"driver image":      policy("driver", "image", 5),
+		"toolkit version":   policy("toolkit", "version", 1.17),
+		"toolkit image":     policy("toolkit", "image", []any{}),
+		"driver label":      node("nvidia.com/cuda.driver-version.full", 570.1),
+		"GPU label":         node("nvidia.com/gpu.present", true),
+		"handler":           {"kind": "RuntimeClass", "handler": 5},
+		"azureFile":         pod(map[string]any{"volumes": []any{map[string]any{"name": "v", "azureFile": 5}}}),
+		"quobyte":           pod(map[string]any{"volumes": []any{map[string]any{"name": "v", "quobyte": "x"}}}),
+		"persistent disk":   pod(map[string]any{"volumes": []any{map[string]any{"name": "v", "gcePersistentDisk": []any{}}}}),
+		"vsphere, portworx": pod(map[string]any{"volumes": []any{map[string]any{"vsphereVolume": 1, "portworxVolume": 1}}}),
+	} {
+		r["apiVersion"] = "v1"
+		if Malformed(r) == "" {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	for name, r := range map[string]Resource{
+		"image":        container(map[string]any{"image": "a:1", "env": []any{map[string]any{"name": "A", "valueFrom": map[string]any{"fieldRef": map[string]any{"fieldPath": "metadata.name"}}}}}),
+		"no image":     container(map[string]any{"image": nil}),
+		"version":      policy("driver", "version", "570.1"),
+		"node label":   node("nvidia.com/gpu.present", "true"),
+		"other label":  node("example.com/n", 5),
+		"handler":      {"kind": "RuntimeClass", "handler": "runc"},
+		"cloud volume": pod(map[string]any{"volumes": []any{map[string]any{"azureFile": map[string]any{}}}}),
+	} {
+		r["apiVersion"] = "v1"
+		if why := Malformed(r); why != "" {
+			t.Errorf("%s: %s", name, why)
+		}
+	}
+}

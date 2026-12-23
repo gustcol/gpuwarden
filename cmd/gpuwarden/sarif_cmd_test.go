@@ -66,6 +66,7 @@ type sarifSummary struct {
 			Locations           []struct {
 				PhysicalLocation struct {
 					ArtifactLocation struct{ URI string }
+					Region           struct{ StartLine int }
 				}
 			}
 		}
@@ -616,6 +617,8 @@ func TestScanSARIFAgreesWithTheExitCode(t *testing.T) {
 		"empty/values.yaml": "a: 1\n",
 		"handler/r.yaml":    fmt.Sprintf(runtimeClass, "something"),
 		"claim/r.yaml":      fmt.Sprintf(runtimeClass, "kata-qemu-snp"),
+		"type/c.yaml":       "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: c, namespace: team}\nspec: {storageClassName: 7}\n",
+		"unknown/c.yaml":    "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: c, namespace: team}\nspec: {storageClassName: other}\n",
 	})
 	for _, c := range []struct {
 		dir      string
@@ -634,6 +637,10 @@ func TestScanSARIFAgreesWithTheExitCode(t *testing.T) {
 		{"clean", []string{"--namespace", "typo", "--allow-skipped"}, 3, false},
 		{"handler", nil, -1, true},
 		{"claim", nil, -1, true},
+		{"type", nil, 3, false},
+		{"unknown", nil, 0, true},
+		// A DefectDojo file that is not written makes the scan exit 3.
+		{"unknown", []string{"--defectdojo", "d.json"}, 3, false},
 	} {
 		code, _, errs := capture(t, func() int {
 			return run(append([]string{"scan", "--dir", c.dir, "--sarif", "r.sarif"}, c.args...))
@@ -649,6 +656,44 @@ func TestScanSARIFAgreesWithTheExitCode(t *testing.T) {
 		}
 		if !inv.ExecutionSuccessful && !inv.says("error", "") {
 			t.Errorf("%s %v: no notification says why", c.dir, c.args)
+		}
+	}
+}
+
+// The same object at two versions in two files is two problems, and each is
+// reported in the file that has that version.
+func TestScanSARIFVersionIsInItsOwnFile(t *testing.T) {
+	const deployment = "apiVersion: apps/v1\nkind: Deployment\nmetadata: {name: op, namespace: gpu-operator}\n" +
+		"spec: {template: {spec: {containers: [{name: c, image: 'nvcr.io/nvidia/gpu-operator:%s'}]}}}\n"
+	repo(t, map[string]string{
+		"k/a.yaml": fmt.Sprintf(deployment, "v23.9.0"),
+		"k/b.yaml": "# one line more\n" + fmt.Sprintf(deployment, "v24.6.0"),
+		"k/c.yaml": fmt.Sprintf(deployment, "v24.6.0"),
+	})
+	run([]string{"scan", "--dir", "k", "--sarif", "r.sarif", "--platform-namespaces", "gpu-operator"})
+	s, _ := readSARIF(t, "r.sarif")
+	got := map[string]string{}
+	for _, r := range s.Runs[0].Results {
+		if r.RuleID != "GPW-056" {
+			continue
+		}
+		at := r.Locations[0].PhysicalLocation
+		for _, v := range []string{"23.9.0", "24.6.0"} {
+			if strings.Contains(r.Message.Text, "GPU Operator "+v) {
+				got[v] += fmt.Sprintf("%s:%d ", at.ArtifactLocation.URI, at.Region.StartLine)
+			}
+		}
+	}
+	if len(got) != 2 || got["23.9.0"] != "k/a.yaml:1 " || got["24.6.0"] != "k/b.yaml:2 " {
+		t.Errorf("%v", got)
+	}
+}
+
+func TestSARIFSharesNoPath(t *testing.T) {
+	for _, flag := range []string{"--json", "--html", "--defectdojo", "--openreports"} {
+		repo(t, map[string]string{"k/s.yaml": service})
+		if code := run([]string{"scan", "--dir", "k", "--sarif", "r.sarif.json", flag, "./r.sarif.json"}); code != 2 {
+			t.Errorf("%s: one path for two outputs: exit %d", flag, code)
 		}
 	}
 }

@@ -1243,13 +1243,13 @@
             {
               "id": "GPW-056",
               "shortDescription": {
-                "text": "GPU stack runs a version with a known isolation flaw"
+                "text": "GPU stack, scheduler or inference server runs a version with a known isolation flaw"
               },
               "fullDescription": {
-                "text": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. The advisory list is a dated snapshot, so no finding does not mean the version is safe."
+                "text": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe."
               },
               "help": {
-                "text": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. The advisory list is a dated snapshot, so no finding does not mean the version is safe."
+                "text": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe."
               },
               "defaultConfiguration": {
                 "level": "error"
@@ -1368,6 +1368,94 @@
                 "tags": [
                   "security",
                   "tenant-isolation/network"
+                ],
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "GPW-062",
+              "shortDescription": {
+                "text": "Tenant pod turns off the GPU memory or core limits of HAMi or Volcano vGPU"
+              },
+              "fullDescription": {
+                "text": "Remove CUDA_DISABLE_CONTROL, GPU_CORE_UTILIZATION_POLICY, the CUDA_DEVICE_MEMORY_LIMIT and CUDA_DEVICE_SM_LIMIT variables and any mount over /etc/ld.so.preload or /overrideEnv from tenant workloads, and deny them, with the hami.io/limit-delivery annotation, by an admission policy in tenant namespaces. The limits are cooperative even when on, so put tenants that do not trust each other on separate GPUs or MIG instances."
+              },
+              "help": {
+                "text": "Remove CUDA_DISABLE_CONTROL, GPU_CORE_UTILIZATION_POLICY, the CUDA_DEVICE_MEMORY_LIMIT and CUDA_DEVICE_SM_LIMIT variables and any mount over /etc/ld.so.preload or /overrideEnv from tenant workloads, and deny them, with the hami.io/limit-delivery annotation, by an admission policy in tenant namespaces. The limits are cooperative even when on, so put tenants that do not trust each other on separate GPUs or MIG instances."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "tenant-isolation/gpu-sharing"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "GPW-063",
+              "shortDescription": {
+                "text": "Tenant pod mounts a network volume written straight into the pod"
+              },
+              "fullDescription": {
+                "text": "Move the mount to a PersistentVolumeClaim bound to a volume the platform created. The restricted Pod Security Standard rejects the built-in types and flexVolume but allows inline CSI, so reject those with an admission policy, or remove Ephemeral from the volumeLifecycleModes of the driver's CSIDriver object. NFS is reported at high severity, the other types at medium. A storage provisioner in its own namespace needs --platform-namespaces."
+              },
+              "help": {
+                "text": "Move the mount to a PersistentVolumeClaim bound to a volume the platform created. The restricted Pod Security Standard rejects the built-in types and flexVolume but allows inline CSI, so reject those with an admission policy, or remove Ephemeral from the volumeLifecycleModes of the driver's CSIDriver object. NFS is reported at high severity, the other types at medium. A storage provisioner in its own namespace needs --platform-namespaces."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "tenant-isolation/storage"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
+              "id": "GPW-064",
+              "shortDescription": {
+                "text": "Inference server turns on an administration or development interface"
+              },
+              "fullDescription": {
+                "text": "Turn the switch off where callers are not trusted. Where it is needed (reinforcement learning with vLLM, model reload with Triton), let only the trainer or an administrator reach the port with a NetworkPolicy or an authenticating proxy, and do not serve other users from that server."
+              },
+              "help": {
+                "text": "Turn the switch off where callers are not trusted. Where it is needed (reinforcement learning with vLLM, model reload with Triton), let only the trainer or an administrator reach the port with a NetworkPolicy or an authenticating proxy, and do not serve other users from that server."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "tenant-isolation/network"
+                ],
+                "security-severity": "5.5"
+              }
+            },
+            {
+              "id": "GPW-065",
+              "shortDescription": {
+                "text": "Tenants share GPUs through HAMi, Volcano vGPU or KAI fractions"
+              },
+              "fullDescription": {
+                "text": "A software memory limit protects against overuse, not against a hostile tenant. Keep GPU shares to one tenant per node pool, or give tenants MIG instances or whole GPUs."
+              },
+              "help": {
+                "text": "A software memory limit protects against overuse, not against a hostile tenant. Keep GPU shares to one tenant per node pool, or give tenants MIG instances or whole GPUs."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "tenant-isolation/gpu-sharing"
                 ],
                 "security-severity": "5.5"
               }
@@ -2852,7 +2940,7 @@
           "ruleIndex": 35,
           "level": "error",
           "message": {
-            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-bad)"
+            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-bad)"
           },
           "locations": [
             {
@@ -2877,7 +2965,7 @@
           "ruleIndex": 35,
           "level": "error",
           "message": {
-            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-dra)"
+            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-dra)"
           },
           "locations": [
             {
@@ -2902,7 +2990,7 @@
           "ruleIndex": 35,
           "level": "error",
           "message": {
-            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-gpu-b)"
+            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-gpu-b)"
           },
           "locations": [
             {
@@ -2927,7 +3015,57 @@
           "ruleIndex": 35,
           "level": "error",
           "message": {
-            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-queue)"
+            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-platform)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-sharing.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "42bcf895b4242bf97a9d85a05350496bf2167d03d2caf0a80b74e71002cc8676",
+            "primaryLocationLineHash": "9dd5195f0be43c9c756b776d110e0bd1:1"
+          }
+        },
+        {
+          "ruleId": "GPW-035",
+          "ruleIndex": 35,
+          "level": "error",
+          "message": {
+            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-platform-b)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-sharing.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "a2e2219593626e1c3d7cdce78aff661eeb213b30e3252ae60b67b4519102c917",
+            "primaryLocationLineHash": "5d1c3044ae07f9768d94592d2f1a5167:1"
+          }
+        },
+        {
+          "ruleId": "GPW-035",
+          "ruleIndex": 35,
+          "level": "error",
+          "message": {
+            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) configures GPU time-slicing for nvidia.com/gpu with 4 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-queue)"
           },
           "locations": [
             {
@@ -2952,7 +3090,7 @@
           "ruleIndex": 35,
           "level": "error",
           "message": {
-            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 4 tenant namespaces use GPUs (affects namespace tenant-bad)"
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 6 tenant namespaces use GPUs (affects namespace tenant-bad)"
           },
           "locations": [
             {
@@ -2977,7 +3115,7 @@
           "ruleIndex": 35,
           "level": "error",
           "message": {
-            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 4 tenant namespaces use GPUs (affects namespace tenant-dra)"
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 6 tenant namespaces use GPUs (affects namespace tenant-dra)"
           },
           "locations": [
             {
@@ -3002,7 +3140,7 @@
           "ruleIndex": 35,
           "level": "error",
           "message": {
-            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 4 tenant namespaces use GPUs (affects namespace tenant-gpu-b)"
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 6 tenant namespaces use GPUs (affects namespace tenant-gpu-b)"
           },
           "locations": [
             {
@@ -3027,7 +3165,57 @@
           "ruleIndex": 35,
           "level": "error",
           "message": {
-            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 4 tenant namespaces use GPUs (affects namespace tenant-queue)"
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 6 tenant namespaces use GPUs (affects namespace tenant-platform)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-standalone.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "10e501f126e66916cbef98c1bd5ed1c41ccdc77ae8bf8fe0949eed51c7cb78a5",
+            "primaryLocationLineHash": "a849766bfa3ccd1831bc35ae7e018944:1"
+          }
+        },
+        {
+          "ruleId": "GPW-035",
+          "ruleIndex": 35,
+          "level": "error",
+          "message": {
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 6 tenant namespaces use GPUs (affects namespace tenant-platform-b)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-standalone.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "48ee40ed1a4d9f2359123a588185f617862e8b33d2e4f600b69e777d0f605d86",
+            "primaryLocationLineHash": "4e04be226a0746a33c0fc2859d2b09aa:1"
+          }
+        },
+        {
+          "ruleId": "GPW-035",
+          "ruleIndex": 35,
+          "level": "error",
+          "message": {
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 6 tenant namespaces use GPUs (affects namespace tenant-queue)"
           },
           "locations": [
             {
@@ -3052,7 +3240,7 @@
           "ruleIndex": 35,
           "level": "error",
           "message": {
-            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-bad)"
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-bad)"
           },
           "locations": [
             {
@@ -3077,7 +3265,7 @@
           "ruleIndex": 35,
           "level": "error",
           "message": {
-            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-dra)"
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-dra)"
           },
           "locations": [
             {
@@ -3102,7 +3290,7 @@
           "ruleIndex": 35,
           "level": "error",
           "message": {
-            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-gpu-b)"
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-gpu-b)"
           },
           "locations": [
             {
@@ -3127,7 +3315,57 @@
           "ruleIndex": 35,
           "level": "error",
           "message": {
-            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-queue)"
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-platform)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-standalone.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "af93149353d55a1920ffb13a3c0ee1731c7323ef8f9e46367fba6b6ddd070e27",
+            "primaryLocationLineHash": "d2a2d70cb7d93bd9f692aa430adbdf03:1"
+          }
+        },
+        {
+          "ruleId": "GPW-035",
+          "ruleIndex": 35,
+          "level": "error",
+          "message": {
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-platform-b)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-standalone.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "6b0636baa1d5a5df3f62d2092db9ebf708e2998bed95b10673a6c9f47a8d6cc2",
+            "primaryLocationLineHash": "cf8d79068431eae32bd0f4a90c01e544:1"
+          }
+        },
+        {
+          "ruleId": "GPW-035",
+          "ruleIndex": 35,
+          "level": "error",
+          "message": {
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-queue)"
           },
           "locations": [
             {
@@ -3598,6 +3836,56 @@
           }
         },
         {
+          "ruleId": "GPW-052",
+          "ruleIndex": 52,
+          "level": "error",
+          "message": {
+            "text": "Pod tenant-platform/vgpu-limits-off: GPU workload has no valid label kueue.x-k8s.io/queue-name, and namespace tenant-platform has no GPU ResourceQuota: nothing in the queueing system limits its GPUs. Require the queue with an admission policy or add a GPU ResourceQuota"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "ad8bfbeffbe3391c986e86888913ffdd1dda82c888dbea74cf08d9a8a07abee0",
+            "primaryLocationLineHash": "475f69e4ee882449cc6a927ed79f1328:1"
+          }
+        },
+        {
+          "ruleId": "GPW-052",
+          "ruleIndex": 52,
+          "level": "error",
+          "message": {
+            "text": "Pod tenant-platform-b/vgpu-neighbor: GPU workload has no valid label kueue.x-k8s.io/queue-name, and namespace tenant-platform-b has no GPU ResourceQuota: nothing in the queueing system limits its GPUs. Require the queue with an admission policy or add a GPU ResourceQuota"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 18
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "29732f63c087b954b9ac9a5486c953e833c1900e5a6c2d962992fa48eb7601a3",
+            "primaryLocationLineHash": "a2f6fd5b0e991f70effac89b714aeacd:1"
+          }
+        },
+        {
           "ruleId": "GPW-054",
           "ruleIndex": 54,
           "level": "error",
@@ -3723,6 +4011,31 @@
           }
         },
         {
+          "ruleId": "GPW-056",
+          "ruleIndex": 56,
+          "level": "error",
+          "message": {
+            "text": "Deployment tenant-platform/vllm-dev: vLLM 0.21.0 (Deployment tenant-platform/vllm-dev) has known isolation flaws: CVE-2026-105752, CVE-2026-114054, CVE-2026-116176, CVE-2026-137475, CVE-2026-48746, CVE-2026-53923, GHSA-gjxg-fg82-xghr, GHSA-mcj5-2fwq-8jq4; fixed in 0.35.0. Source: github.com/vllm-project/vllm/security/advisories/GHSA-5jv2-g5wq-cmr4, github.com/vllm-project/vllm/security/advisories/GHSA-935w-9g4m-p28p, github.com/vllm-project/vllm/security/advisories/GHSA-94f4-hr76-p5j6, github.com/vllm-project/vllm/security/advisories/GHSA-fpch-3xrf-7q96, github.com/vllm-project/vllm/security/advisories/GHSA-gjxg-fg82-xghr and 3 more (checked 2026-12-23). Note: CVE-2026-105752 matters where requests carry cache_salt; CVE-2026-116176 needs the P2pNcclConnector; CVE-2026-137475 needs the V1 model runner; CVE-2026-48746 does not affect a server behind an RFC-conforming web server such as nginx; CVE-2026-53923 needs a GGUF model; GHSA-gjxg-fg82-xghr needs an overlapping --root-path"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 46
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "8d33b88bafd0f61f5ad520af68539e1eaabab1e317626f4122acace06138c49e",
+            "primaryLocationLineHash": "4f49a9d842ef20c44941ae591daa215c:1"
+          }
+        },
+        {
           "ruleId": "GPW-057",
           "ruleIndex": 57,
           "level": "error",
@@ -3798,8 +4111,58 @@
           }
         },
         {
+          "ruleId": "GPW-062",
+          "ruleIndex": 62,
+          "level": "error",
+          "message": {
+            "text": "Pod tenant-platform/vgpu-limits-off: container c sets CUDA_DISABLE_CONTROL to true: HAMi then does not load HAMi-core, so the GPU memory and core limits are off"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "674d803938b3c0ab88c832cee1463fec52b0571b2e8ace191e5c60f129f8ef02",
+            "primaryLocationLineHash": "941216d18cf7822ba5d5585d2d5efe0a:1"
+          }
+        },
+        {
+          "ruleId": "GPW-063",
+          "ruleIndex": 63,
+          "level": "error",
+          "message": {
+            "text": "Pod tenant-platform/inline-nfs: volume data mounts nfs nas.example.com:/export/projects, written straight into the pod, past the PersistentVolume and claim where the platform decides who mounts what. The export's own settings are not visible to the scan"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 31
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "e8d92005ca04a2746e21a06ad18fe2762e01f6093181ba3f10e8b6a14aeb827b",
+            "primaryLocationLineHash": "3724d7fa924197786e5b52a5df91b33b:1"
+          }
+        },
+        {
           "ruleId": "GPW-302",
-          "ruleIndex": 64,
+          "ruleIndex": 68,
           "level": "error",
           "message": {
             "text": "Pod tenant-cc/cc-override: confidential pod sets these Kata options by annotation: kernel; whether the node accepts them depends on its Kata configuration, which was not read (evidence: configured)"
@@ -3824,7 +4187,7 @@
         },
         {
           "ruleId": "GPW-305",
-          "ruleIndex": 67,
+          "ruleIndex": 71,
           "level": "error",
           "message": {
             "text": "Pod tenant-cc/cc-gpu: confidential GPU pod runs on node \"cc-node-off\", which reports the confidential computing state \"off\" (evidence: reported by the node)"
@@ -4902,6 +5265,106 @@
           "ruleIndex": 12,
           "level": "warning",
           "message": {
+            "text": "Pod tenant-platform/vgpu-limits-off: container c does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "7f88c6cecf2ddf75e084bbcd6b6ff91913991f00da548357c9e738e988b5b298",
+            "primaryLocationLineHash": "18557e83bf61dd1de9c9fdcc2268a19e:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-platform-b/vgpu-neighbor: container c does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 18
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "204ee7cb7201b95c82772b3ed22d82990c9b8ea14509da9145d501a85c49ae98",
+            "primaryLocationLineHash": "adb3dbafac077308399d358afd040425:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-platform/inline-nfs: container c does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 31
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "8898975c1984d3d76e5efbae538a1e40678719225b7951bcd5ec733c30b9769e",
+            "primaryLocationLineHash": "8bd373bd72878f341d2d9eb30f937dde:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "Deployment tenant-platform/vllm-dev: container vllm does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 46
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "ab756d95ecac65f23935a74515aef7e48c057680bc3877abbea21d54882f7183",
+            "primaryLocationLineHash": "5e643ef32b3249d105283904614526b3:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
             "text": "Pod tenant-fabric-a/fabric-devices: container c does not set runAsNonRoot or a non-zero runAsUser"
           },
           "locations": [
@@ -5627,6 +6090,106 @@
           "ruleIndex": 13,
           "level": "warning",
           "message": {
+            "text": "Pod tenant-platform/vgpu-limits-off: container c does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "9828f71113d02537ce79eded1580881aed9d870c6aca18d624bf69d75528a7dc",
+            "primaryLocationLineHash": "132de3c9f8eae6225e06aea8558c0c03:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-platform-b/vgpu-neighbor: container c does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 18
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "999f956909ff73475690f50135e84ce79093af8601739739d22d41739cba618f",
+            "primaryLocationLineHash": "d30f142a02150d257aeaebba6d8b2ee0:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-platform/inline-nfs: container c does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 31
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "9cd8f4b46dd84313b3547b496b72164a0a0285cd1cb9e102713c1f08776e4e1e",
+            "primaryLocationLineHash": "2da874674327bdc1d4c09cf02b90702a:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "Deployment tenant-platform/vllm-dev: container vllm does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 46
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "3a96da6e1ccf9c9c03daa3261dae1551ad45299eb1b118fe30c056a9a3910bb1",
+            "primaryLocationLineHash": "b08a0a0dfbcebf54da61a418a816718b:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
             "text": "Pod tenant-fabric-a/fabric-devices: container c does not set allowPrivilegeEscalation to false"
           },
           "locations": [
@@ -6077,7 +6640,7 @@
           "ruleIndex": 36,
           "level": "warning",
           "message": {
-            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-bad)"
+            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-bad)"
           },
           "locations": [
             {
@@ -6102,7 +6665,7 @@
           "ruleIndex": 36,
           "level": "warning",
           "message": {
-            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-dra)"
+            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-dra)"
           },
           "locations": [
             {
@@ -6127,7 +6690,7 @@
           "ruleIndex": 36,
           "level": "warning",
           "message": {
-            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-gpu-b)"
+            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-gpu-b)"
           },
           "locations": [
             {
@@ -6152,7 +6715,57 @@
           "ruleIndex": 36,
           "level": "warning",
           "message": {
-            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-queue)"
+            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-platform)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-sharing.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "d1889915f2e3276545c34f647fa9cf6e7f7ce0f6ebac33a4f5daf3efd83ce04a",
+            "primaryLocationLineHash": "3b6cec18df431d1fd658156cb850e217:1"
+          }
+        },
+        {
+          "ruleId": "GPW-036",
+          "ruleIndex": 36,
+          "level": "warning",
+          "message": {
+            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-platform-b)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-sharing.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "6309f4078e028b65cc986805d3b31ad6a705c1ee3068ef79aa09169e298cf306",
+            "primaryLocationLineHash": "92619b3e629eade795f023e37b084198:1"
+          }
+        },
+        {
+          "ruleId": "GPW-036",
+          "ruleIndex": 36,
+          "level": "warning",
+          "message": {
+            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key mps-pool (ClusterPolicy gpu-cluster-policy) configures GPU sharing with MPS for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-queue)"
           },
           "locations": [
             {
@@ -6177,7 +6790,7 @@
           "ruleIndex": 36,
           "level": "warning",
           "message": {
-            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-bad)"
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-bad)"
           },
           "locations": [
             {
@@ -6202,7 +6815,7 @@
           "ruleIndex": 36,
           "level": "warning",
           "message": {
-            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-dra)"
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-dra)"
           },
           "locations": [
             {
@@ -6227,7 +6840,7 @@
           "ruleIndex": 36,
           "level": "warning",
           "message": {
-            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-gpu-b)"
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-gpu-b)"
           },
           "locations": [
             {
@@ -6252,7 +6865,57 @@
           "ruleIndex": 36,
           "level": "warning",
           "message": {
-            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 4 tenant namespaces use GPUs (affects namespace tenant-queue)"
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-platform)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-standalone.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "e6c8d166356ec93ee32a3e5a1e7a679af0093e038433a332e8c4ee1f07d46f0c",
+            "primaryLocationLineHash": "c4e49b079ecbd03bb76cc639d4b3db5b:1"
+          }
+        },
+        {
+          "ruleId": "GPW-036",
+          "ruleIndex": 36,
+          "level": "warning",
+          "message": {
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-platform-b)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-standalone.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "29b7e337a805192e55aae133db485b0447f82d1872408a35d6f7692ef552f024",
+            "primaryLocationLineHash": "a7b53f220beb54d72717d926383f7698:1"
+          }
+        },
+        {
+          "ruleId": "GPW-036",
+          "ruleIndex": 36,
+          "level": "warning",
+          "message": {
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU sharing with MPS for nvidia.com/gpu with 3 replicas per GPU, and 6 tenant namespaces use GPUs (affects namespace tenant-queue)"
           },
           "locations": [
             {
@@ -6345,6 +7008,56 @@
           "partialFingerprints": {
             "gpuwarden/v1": "5bf0e880bec9a2a7bfd47405c3683b3c6ed3a523053765953c233c36337e5613",
             "primaryLocationLineHash": "9b35dfbc3dad2246a46d818825601144:1"
+          }
+        },
+        {
+          "ruleId": "GPW-037",
+          "ruleIndex": 37,
+          "level": "warning",
+          "message": {
+            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) shares nvidia.com/gpu (4 replicas per GPU) without renaming it, so tenants cannot tell a shared GPU from a whole one (affects namespace tenant-platform)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-sharing.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "83ff2abd6f62b6ba0a741630e45fc6e017dfa7c4476e210dc800a91455a24582",
+            "primaryLocationLineHash": "03598ae9871980897b3b884ad2420a16:1"
+          }
+        },
+        {
+          "ruleId": "GPW-037",
+          "ruleIndex": 37,
+          "level": "warning",
+          "message": {
+            "text": "ClusterPolicy gpu-cluster-policy: ConfigMap gpu-operator/device-plugin-config key shared (ClusterPolicy gpu-cluster-policy) shares nvidia.com/gpu (4 replicas per GPU) without renaming it, so tenants cannot tell a shared GPU from a whole one (affects namespace tenant-platform-b)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-sharing.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 7
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "d999bd4a405291ca6bb99af594465633de6e0da2ff6a82c5c337ebd49ac89e1b",
+            "primaryLocationLineHash": "16a512dd0de6e14fcfe417659b9abb38:1"
           }
         },
         {
@@ -6452,6 +7165,56 @@
           "ruleIndex": 37,
           "level": "warning",
           "message": {
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared and not renamed (affects namespace tenant-platform)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-standalone.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "c9e988624045ff2afdd97b65534f2a4397f38711c997d532183803ce760ea76f",
+            "primaryLocationLineHash": "bfc28e67d27b07200b0cb7f1e3e4b399:1"
+          }
+        },
+        {
+          "ruleId": "GPW-037",
+          "ruleIndex": 37,
+          "level": "warning",
+          "message": {
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared and not renamed (affects namespace tenant-platform-b)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-standalone.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "29a158ae5b43b505448d3d4b6359c1495d3826886cc4a57bfee76902b163bc9c",
+            "primaryLocationLineHash": "331a1926025e33b11d359633c4ec5a43:1"
+          }
+        },
+        {
+          "ruleId": "GPW-037",
+          "ruleIndex": 37,
+          "level": "warning",
+          "message": {
             "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared and not renamed (affects namespace tenant-queue)"
           },
           "locations": [
@@ -6552,6 +7315,56 @@
           "ruleIndex": 37,
           "level": "warning",
           "message": {
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force shares nvidia.com/gpu (3 replicas per GPU) without renaming it, so tenants cannot tell a shared GPU from a whole one (affects namespace tenant-platform)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-standalone.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "00dbffcf6943b203684f5e2f74dd0e2960b51cf4f59acba8838491a064177e65",
+            "primaryLocationLineHash": "91160682e2e25e2d49dbca0534e6d32d:1"
+          }
+        },
+        {
+          "ruleId": "GPW-037",
+          "ruleIndex": 37,
+          "level": "warning",
+          "message": {
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force shares nvidia.com/gpu (3 replicas per GPU) without renaming it, so tenants cannot tell a shared GPU from a whole one (affects namespace tenant-platform-b)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-standalone.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "807ccb397339e0eeb11851b6f371d56c7f951d114d92ec03110d92b856c0b70c",
+            "primaryLocationLineHash": "3454925ec412c42d6875dea63137f840:1"
+          }
+        },
+        {
+          "ruleId": "GPW-037",
+          "ruleIndex": 37,
+          "level": "warning",
+          "message": {
             "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key repeated-key (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force shares nvidia.com/gpu (3 replicas per GPU) without renaming it, so tenants cannot tell a shared GPU from a whole one (affects namespace tenant-queue)"
           },
           "locations": [
@@ -6645,6 +7458,56 @@
           "partialFingerprints": {
             "gpuwarden/v1": "dec9c7605de154266838b88069d96ab5b73923a75335b5ed44fdf103be1b6ee0",
             "primaryLocationLineHash": "1ef426b07440559bc78e1da218132b09:1"
+          }
+        },
+        {
+          "ruleId": "GPW-037",
+          "ruleIndex": 37,
+          "level": "warning",
+          "message": {
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force shares nvidia.com/gpu (2 replicas per GPU) without renaming it, so tenants cannot tell a shared GPU from a whole one (affects namespace tenant-platform)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-standalone.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "df5d0f71fe3506de285075cf4add4bb45d87c29343daf6a09f6910f57e1630a6",
+            "primaryLocationLineHash": "3dbcf005200ce04cb50a6003879c5061:1"
+          }
+        },
+        {
+          "ruleId": "GPW-037",
+          "ruleIndex": 37,
+          "level": "warning",
+          "message": {
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force shares nvidia.com/gpu (2 replicas per GPU) without renaming it, so tenants cannot tell a shared GPU from a whole one (affects namespace tenant-platform-b)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-standalone.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "38f7f4ccbb3a14bff7804744118d3a30fc643cd94c83cbe95faa200fb3b8b02a",
+            "primaryLocationLineHash": "7e91685b45b7aaa18fb2f74662174c3c:1"
           }
         },
         {
@@ -6973,8 +7836,83 @@
           }
         },
         {
+          "ruleId": "GPW-064",
+          "ruleIndex": 64,
+          "level": "warning",
+          "message": {
+            "text": "Deployment tenant-platform/vllm-dev: container vllm sets VLLM_SERVER_DEV_MODE: vLLM adds development endpoints on its serving port that run engine calls, reset caches and change model weights"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 46
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "2030abd17ae67612d4f06016fee3d41f400440b60648c45bb70c793556a4da02",
+            "primaryLocationLineHash": "99e7a4424d86447bad6b2fd70e6c9695:1"
+          }
+        },
+        {
+          "ruleId": "GPW-065",
+          "ruleIndex": 65,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-platform/vgpu-limits-off: container c asks HAMi for part of a GPU. HAMi-core enforces the limit inside the container, which protects against overuse, not against a hostile tenant. Tenant namespaces that do the same, and can share its card: tenant-platform, tenant-platform-b"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "05c9d1a97d037ffb24dad0472ac12a88834132ed28ee18dc97a323c8c4b20776",
+            "primaryLocationLineHash": "f25ea36b949d1732b6e26049ca11cb89:1"
+          }
+        },
+        {
+          "ruleId": "GPW-065",
+          "ruleIndex": 65,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-platform-b/vgpu-neighbor: container c asks HAMi for part of a GPU. HAMi-core enforces the limit inside the container, which protects against overuse, not against a hostile tenant. Tenant namespaces that do the same, and can share its card: tenant-platform, tenant-platform-b"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 18
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "fe564432ae7ecf4145403f1ac49df53fd981b228e907bf948c1385c670e2a9aa",
+            "primaryLocationLineHash": "5d3e625be97633283a49be456c74851e:1"
+          }
+        },
+        {
           "ruleId": "GPW-301",
-          "ruleIndex": 63,
+          "ruleIndex": 67,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-dev: runtime class \"kata-qemu-coco-dev\" uses handler \"kata-qemu-coco-dev\", a development class that runs without a trusted execution environment (evidence: configured)"
@@ -6999,7 +7937,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 65,
+          "ruleIndex": 69,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-dev: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -7024,7 +7962,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 65,
+          "ruleIndex": 69,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-override: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -7049,7 +7987,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 65,
+          "ruleIndex": 69,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-gpu: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -7074,7 +8012,7 @@
         },
         {
           "ruleId": "GPW-304",
-          "ruleIndex": 66,
+          "ruleIndex": 70,
           "level": "warning",
           "message": {
             "text": "Node cc-node-failed: GPU node reports a failed confidential computing mode change (evidence: reported by the node)"
@@ -7099,7 +8037,7 @@
         },
         {
           "ruleId": "GPW-306",
-          "ruleIndex": 68,
+          "ruleIndex": 72,
           "level": "warning",
           "message": {
             "text": "ClusterPolicy cc-cluster-policy: Kata sandbox workloads are on and ccManager is not enabled, so the operator does not set the GPU confidential computing mode (evidence: configured)"
@@ -7124,7 +8062,7 @@
         },
         {
           "ruleId": "GPW-307",
-          "ruleIndex": 69,
+          "ruleIndex": 73,
           "level": "warning",
           "message": {
             "text": "Node cc-node-shared: GPU node reports confidential computing mode on together with 4 replicas per GPU (evidence: reported by the node)"
@@ -7149,7 +8087,7 @@
         },
         {
           "ruleId": "GPW-308",
-          "ruleIndex": 70,
+          "ruleIndex": 74,
           "level": "warning",
           "message": {
             "text": "KbsConfig trustee-operator-system/kbsconfig: a key broker runs in the cluster that also runs confidential workloads, so whoever administers this cluster controls which keys are released (evidence: configured)"
@@ -7174,7 +8112,7 @@
         },
         {
           "ruleId": "GPW-309",
-          "ruleIndex": 71,
+          "ruleIndex": 75,
           "level": "warning",
           "message": {
             "text": "Node cc-node-shared: node in confidential computing mode offers both nvidia.com/pgpu and nvidia.com/gpu (evidence: reported by the node)"
@@ -7199,7 +8137,7 @@
         },
         {
           "ruleId": "GPW-320",
-          "ruleIndex": 72,
+          "ruleIndex": 76,
           "level": "warning",
           "message": {
             "text": "APIServer cluster: the cluster stores Secrets in etcd without encryption (spec.encryption.type is not set or identity) (evidence: configured)"
@@ -7777,6 +8715,106 @@
           "ruleIndex": 17,
           "level": "note",
           "message": {
+            "text": "Pod tenant-platform/vgpu-limits-off: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "9f70bd07ba704c733a7b05ecbdb17b9b95116549ba3945f7529203b00f7341a7",
+            "primaryLocationLineHash": "d0ccf54a6b4a710a1b0a0fcc3fd25900:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
+            "text": "Pod tenant-platform-b/vgpu-neighbor: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 18
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "76cc08c2f653ef5e50899aed0f1d28d7a925ac86ac5e299cec2c80f5998eded7",
+            "primaryLocationLineHash": "9ec63481a3a5a3f84290240d1ff9553b:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
+            "text": "Pod tenant-platform/inline-nfs: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 31
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "17991fd3bf0df3b3307a291d53ed8935bc858ed28fc34d5e45c93240dcde3c33",
+            "primaryLocationLineHash": "65bf3ee17f2fc34a5e822f2c9d86bd4d:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
+            "text": "Deployment tenant-platform/vllm-dev: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 46
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "005e5f60336dad1b0d9cfb485945af45a4903b7debf17d5124c7833eb71eace4",
+            "primaryLocationLineHash": "0fb2280b78cbd8b6f464163ebd26974b:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
             "text": "Pod tenant-fabric-a/fabric-devices: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
           },
           "locations": [
@@ -7999,7 +9037,7 @@
         },
         {
           "ruleId": "GPW-321",
-          "ruleIndex": 73,
+          "ruleIndex": 77,
           "level": "note",
           "message": {
             "text": "StorageClass longhorn-plain: tenant volumes use a StorageClass of provisioner \"driver.longhorn.io\" that does not turn on volume encryption; used by namespaces tenant-bad (evidence: configured)"
@@ -8024,7 +9062,7 @@
         },
         {
           "ruleId": "GPW-322",
-          "ruleIndex": 74,
+          "ruleIndex": 78,
           "level": "note",
           "message": {
             "text": "ConfigMap kube-system/cilium-config: Cilium transparent encryption is off (neither WireGuard nor IPsec is enabled), so pod traffic between nodes is not encrypted by the network plugin (evidence: configured)"
