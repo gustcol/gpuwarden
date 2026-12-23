@@ -132,7 +132,7 @@
         {
           "id": "rule-inference",
           "title": "Inference servers open across namespaces",
-          "summary": "A rule that flags model servers such as vLLM and Triton that any tenant can call without authentication.",
+          "summary": "Rules for model servers such as vLLM and Triton. Administration and development switches left on are reported now. Still to come: a rule for servers that any tenant can call without authentication.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -185,7 +185,7 @@
           "id": "rule-schedulers",
           "title": "GPU sharing in HAMi, Volcano and KAI Scheduler",
           "summary": "Rules for GPU limits that a tenant can switch off, and for GPUs shared between tenants through these schedulers.",
-          "status": "active",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "Each rule names the setting it read and stays quiet when one tenant shares a GPU with itself."
@@ -694,7 +694,7 @@
           "id": "cc-attest-verify",
           "title": "Attestation evidence checked offline",
           "summary": "A command that issues a nonce and later verifies an AMD SEV-SNP report or an NVIDIA attestation token against it: signature, certificate chain, debug state, firmware floor and age. It states what the evidence does not show.",
-          "status": "later",
+          "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "Good evidence passes and each kind of bad evidence (wrong nonce, debug mode, old firmware, broken signature) fails with its reason, on test data."
@@ -801,7 +801,7 @@
         {
           "id": "int-openreports",
           "title": "Findings inside the cluster",
-          "summary": "Write findings as OpenReports objects that other policy tools can show. GPUWarden writes a file and you apply it, so the scanner needs no write access.",
+          "summary": "Write findings as OpenReports objects that other policy tools can show. GPUWarden writes the file and you apply it, so the scanner needs no write access. The file passes the published schema; it still has to be seen in a tool that reads it.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -829,7 +829,7 @@
           "id": "int-library",
           "title": "Use inside other products",
           "summary": "A small Go package and a documented report format, so another product can run the checks itself. An incomplete scan returns an error.",
-          "status": "active",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "Another program can run a scan with a few lines of Go and gets the same findings as the command."
@@ -838,7 +838,7 @@
           "id": "int-defectdojo",
           "title": "DefectDojo import",
           "summary": "Write findings in the format DefectDojo imports, with a stable identity for each finding.",
-          "status": "active",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "Importing the same scan twice creates no duplicates, and an incomplete scan closes nothing."
