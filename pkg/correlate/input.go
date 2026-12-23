@@ -136,6 +136,7 @@ type Dataset struct {
 	spans        []statedSpan   // periods stated for the sacct files
 	hidden       map[int]string // by source: requeued jobs that may hide a run
 	proven       map[int]bool   // by source: files that show -D was used
+	exported     map[int]Window // by source: the period an export states
 	skippedAt    []string
 	truncated    int // gpu_process records with a comm, exe or device path that was cut
 	problems     map[Layer]string
@@ -256,13 +257,10 @@ func (d *Dataset) LoadSacct(path string, loc *time.Location) error {
 	}
 	defer f.Close()
 	src := d.source(path)
-	jobs, skipped, named, hint, err := readSacct(f, src, loc)
-	if err != nil {
+	if err := d.addSacctFrom(src, f, loc); err != nil {
 		d.fail(d.Sources[src], []Layer{Scheduler}, err)
 		return fmt.Errorf("%s: %w", SafeText(path), err)
 	}
-	d.addJobs(src, jobs, skipped, named)
-	d.addHint(src, hint)
 	return nil
 }
 
@@ -283,9 +281,12 @@ func (d *Dataset) addHint(src int, hint dupHint) {
 	}
 }
 
-// onStatement reports whether a stated file says nothing about -D either way.
+// onStatement reports whether a period rests on the operator's word.
 func (d *Dataset) onStatement() bool {
-	return slices.ContainsFunc(d.spans, func(w statedSpan) bool { return !d.proven[w.src] && d.hidden[w.src] == "" })
+	return slices.ContainsFunc(d.spans, func(w statedSpan) bool {
+		_, exported := d.exported[w.src]
+		return !exported
+	})
 }
 
 func (d *Dataset) addJobs(src int, jobs []Job, skipped []int, named bool) {
@@ -344,13 +345,10 @@ func (d *Dataset) AddFlows(label string, flows []Flow) {
 func (d *Dataset) AddSacct(label, text string, loc *time.Location) error {
 	d.given["sacct"] = true
 	src := d.source(label)
-	jobs, skipped, named, hint, err := readSacct(strings.NewReader(text), src, loc)
-	if err != nil {
+	if err := d.addSacctFrom(src, strings.NewReader(text), loc); err != nil {
 		d.fail(d.Sources[src], []Layer{Scheduler}, err)
 		return err
 	}
-	d.addJobs(src, jobs, skipped, named)
-	d.addHint(src, hint)
 	return nil
 }
 
@@ -379,7 +377,7 @@ func (d *Dataset) Without(l Layer) *Dataset {
 		drop[telemetry.TypeGPUProcess] = true
 	}
 	if l != Scheduler {
-		c.Jobs, c.spans, c.hidden, c.proven = d.Jobs, d.spans, d.hidden, d.proven
+		c.Jobs, c.spans, c.hidden, c.proven, c.exported = d.Jobs, d.spans, d.hidden, d.proven, d.exported
 	}
 	if l != Network {
 		c.Flows = d.Flows
@@ -779,6 +777,9 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 		line := strings.TrimRight(sc.Text(), "\r")
 		if strings.TrimSpace(line) == "" {
 			continue
+		}
+		if strings.HasPrefix(line, exportMark) {
+			return nil, nil, false, dupHint{}, fmt.Errorf("line %d: a line of the export script without the header of an export before it; the file was cut apart or joined", n)
 		}
 		if col == nil {
 			if !utf8.ValidString(line) {

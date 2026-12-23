@@ -77,10 +77,6 @@ func TestWithoutProofOfDuplicatesNothingRestsOnSacctAlone(t *testing.T) {
 		if got := f.Entities.Job == ""; got != c.suspect {
 			t.Errorf("%s: %+v %q", name, f.Entities, f.Notes)
 		}
-		rep := withLists(t, w.ds(t), dayShares)
-		if strings.Contains(schedulerNotes(rep), restsOnStatement) {
-			t.Errorf("%s: the file does give a hint: %s", name, schedulerNotes(rep))
-		}
 	}
 }
 

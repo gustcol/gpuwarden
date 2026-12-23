@@ -217,25 +217,55 @@ func runCorrelate(args []string) (code int) {
 	for _, p := range telem {
 		warn(ds.LoadTelemetry(p))
 	}
+	// An export of the script states its own period. --sacct-span is for the
+	// hand-made files, in their order, or for every file.
+	perFile := len(spans) == len(sacct)
+	handMade, unread := 0, false
 	for i, p := range sacct {
-		err := ds.LoadSacct(p, loc)
-		warn(err)
-		if err == nil && len(spans) > 0 {
-			if fi, err := os.Stat(p); err == nil && fi.ModTime().Before(spans[i].End) {
+		if err := ds.LoadSacct(p, loc); err != nil {
+			warn(err)
+			unread = true
+			continue
+		}
+		_, export := ds.Export()
+		var span correlate.Window
+		switch {
+		case perFile && len(spans) > 0:
+			span = spans[i]
+		case !export && !unread && handMade < len(spans):
+			span = spans[handMade]
+		}
+		if !export {
+			handMade++
+		}
+		if span.End.IsZero() {
+			continue
+		}
+		if !export {
+			if fi, err := os.Stat(p); err == nil && fi.ModTime().Before(span.End) {
 				fmt.Fprintf(os.Stderr, "error: --sacct-span: %s was saved at %s, before the stated end %s, so it cannot be complete up to it (a copy that does not keep the modification time changes this)\n",
-					correlate.SafeText(filepath.Base(p)), fi.ModTime().UTC().Format(time.RFC3339), spans[i].End.Format(time.RFC3339))
+					correlate.SafeText(filepath.Base(p)), fi.ModTime().UTC().Format(time.RFC3339), span.End.Format(time.RFC3339))
 				return 2
-			}
-			if err := ds.StateSacctSpan(spans[i]); err != nil {
-				fmt.Fprintln(os.Stderr, "error: --sacct-span:", err)
-				return 2
-			}
-			for _, note := range []string{ds.LateStart(spans[i]), ds.HiddenRuns()} {
-				if note != "" {
-					fmt.Fprintln(os.Stderr, "warning: --sacct-span:", correlate.SafeText(note))
-				}
 			}
 		}
+		if err := ds.StateSacctSpan(span); err != nil {
+			fmt.Fprintln(os.Stderr, "error: --sacct-span:", correlate.SafeText(err.Error()))
+			return 2
+		}
+		if export {
+			continue
+		}
+		for _, note := range []string{ds.LateStart(span), ds.HiddenRuns()} {
+			if note != "" {
+				fmt.Fprintln(os.Stderr, "warning: --sacct-span:", correlate.SafeText(note))
+			}
+		}
+	}
+	// After a file that could not be read the order says nothing; the run is
+	// incomplete then anyway.
+	if len(spans) > 0 && !perFile && !unread && handMade != len(spans) {
+		fmt.Fprintln(os.Stderr, "error: --sacct-span:", spanCount(len(sacct), len(spans)))
+		return 2
 	}
 	for _, p := range flows {
 		warn(ds.LoadFlows(p))
@@ -379,6 +409,10 @@ func entityText(e correlate.Entities) string {
 	return strings.Join(parts, " ")
 }
 
+func spanCount(files, spans int) error {
+	return fmt.Errorf("give one --sacct-span for each --sacct file that was made by hand, in the same order (%d --sacct-span and %d --sacct given)", spans, files)
+}
+
 // parseSacctSpans reads the --sacct-span values, one for each sacct file in
 // the same order: the values given to sacct -S and -E, read in the zone of the
 // file. Relative forms such as now-1days cannot be read back later.
@@ -386,8 +420,8 @@ func parseSacctSpans(values []string, files int, loc *time.Location, now time.Ti
 	if len(values) == 0 {
 		return nil, nil
 	}
-	if len(values) != files {
-		return nil, fmt.Errorf("give one --sacct-span for each --sacct file, in the same order (%d and %d given)", len(values), files)
+	if len(values) > files {
+		return nil, spanCount(files, len(values))
 	}
 	read := func(s string) (time.Time, bool) {
 		for _, form := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02"} {

@@ -1,0 +1,150 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package correlate
+
+import (
+	"crypto/sha256"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+const exportColumns = "JobID|User|Account|Partition|State|Start|End|NodeList|AllocTRES|Cluster|Restarts"
+
+// exportFile writes what deploy/slurm/gpuwarden-sacct-export.sh writes.
+func exportFile(header string, rows ...string) string {
+	body := header + "\n" + exportColumns + "\n"
+	for _, r := range rows {
+		body += r + "\n"
+	}
+	return body + fmt.Sprintf("#gpuwarden-sacct-end rows=%d sha256=%x\n", len(rows), sha256.Sum256([]byte(body)))
+}
+
+func exportHeader(start, end, saved, flags string) string {
+	return "#gpuwarden-sacct-export version=1 start=" + start + " end=" + end + " saved=" + saved + " flags=" + flags
+}
+
+const (
+	day1     = "2026-03-01T00:00:00Z"
+	day2     = "2026-03-02T00:00:00Z"
+	savedAt  = "2026-03-02T00:15:00Z"
+	allFlags = "-a,-D,-X,-P,--local"
+	// A requeued job with one run, which in a hand-made file asks for -D.
+	requeuedRow = "7|u|a|gpu|COMPLETED|2026-03-01T01:00:00|2026-03-01T03:00:00|s1|gres/gpu=2|c|1"
+)
+
+func goodExport() string {
+	return exportFile(exportHeader(day1, day2, savedAt, allFlags), requeuedRow)
+}
+
+func exportRun(t *testing.T, text string) (*Dataset, Report, error) {
+	t.Helper()
+	d := NewDataset()
+	// The zone is the operator's --sacct-tz. An export is in UTC whatever it says.
+	err := d.AddSacct("sacct.txt", text, time.FixedZone("x", 3600))
+	cfg := DefaultConfig()
+	cfg.Lists = opLists(t, "gpuShares:\n  window: 24h\n  tenants: {a: 1}\n")
+	return d, Analyze(d, cfg), err
+}
+
+// An export states its own period and -D, so nothing else has to be given.
+func TestExportStatesItsOwnPeriod(t *testing.T) {
+	d, rep, err := exportRun(t, goodExport())
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, _ := ruleStatus(rep, IDOverShare)
+	if st.Status != StatusEvaluated || d.HiddenRuns() != "" {
+		t.Errorf("%+v %q", st, d.HiddenRuns())
+	}
+	if n := strings.Join(st.Notes, "; "); !strings.Contains(n, "from 2026-03-01T00:00:00Z to 2026-03-02T00:00:00Z") {
+		t.Errorf("window: %q", n)
+	}
+	if n := schedulerNotes(rep); strings.Contains(n, restsOnStatement) {
+		t.Errorf("%q", n)
+	}
+	// Times of an export are read as UTC.
+	if j := d.Jobs[0]; !j.Start.Equal(at(60)) {
+		t.Errorf("start %s", j.Start)
+	}
+	if err := d.StateSacctSpan(Window{at(0), at(24 * 60)}); err != nil {
+		t.Errorf("the same period: %v", err)
+	}
+	if err := d.StateSacctSpan(Window{at(0), at(25 * 60)}); err == nil || !strings.Contains(err.Error(), "header") {
+		t.Errorf("another period: %v", err)
+	}
+	if n := schedulerNotes(Analyze(d, DefaultConfig())); strings.Contains(n, restsOnStatement) {
+		t.Errorf("after the same period was given: %q", n)
+	}
+}
+
+func TestEmptyExportIsComplete(t *testing.T) {
+	d, _, err := exportRun(t, exportFile(exportHeader(day1, day2, savedAt, allFlags)))
+	if err != nil || d.StateSacctSpan(Window{at(0), at(24 * 60)}) != nil {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestDamagedExportIsNeverRead(t *testing.T) {
+	good := goodExport()
+	lines := strings.SplitAfter(good, "\n")
+	for name, c := range map[string]struct{ text, why string }{
+		"cut after a row":     {strings.Join(lines[:3], ""), "cut"},
+		"cut within a row":    {good[:len(lines[0])+len(lines[1])+10], "cut"},
+		"cut within the end":  {good[:len(good)-5], "cut"},
+		"header only":         {lines[0], "cut"},
+		"two files joined":    {good + good, "after the end"},
+		"a row appended":      {good + requeuedRow + "\n", "after the end"},
+		"a row edited":        {strings.Replace(good, "gres/gpu=2", "gres/gpu=1", 1), "changed"},
+		"a row removed":       {lines[0] + lines[1] + lines[3], "changed"},
+		"the period edited":   {strings.Replace(good, "start="+day1, "start=2026-02-28T00:00:00Z", 1), "changed"},
+		"second header":       {lines[0] + lines[0] + lines[1] + lines[2] + lines[3], "header"},
+		"header removed":      {lines[1] + lines[2] + lines[3], "header"},
+		"saved before E":      {exportFile(exportHeader(day1, day2, "2026-03-01T23:00:00Z", allFlags), requeuedRow), "before"},
+		"without -D":          {exportFile(exportHeader(day1, day2, savedAt, "-a,-X,-P"), requeuedRow), "-D"},
+		"without -a":          {exportFile(exportHeader(day1, day2, savedAt, "-D,-X,-P"), requeuedRow), "-a"},
+		"a later version":     {strings.Replace(good, "version=1", "version=2", 1), "version"},
+		"end before start":    {exportFile(exportHeader(day2, day1, savedAt, allFlags), requeuedRow), "period"},
+		"a time that is none": {exportFile(exportHeader("yesterday", day2, savedAt, allFlags), requeuedRow), "header"},
+	} {
+		d, rep, err := exportRun(t, c.text)
+		if err == nil || !strings.Contains(err.Error(), c.why) {
+			t.Errorf("%s: %v, want %q", name, err, c.why)
+		}
+		if len(d.Jobs) != 0 || !rep.Incomplete() {
+			t.Errorf("%s: %d jobs, incomplete %v", name, len(d.Jobs), rep.Incomplete())
+		}
+	}
+}
+
+// Consecutive days cover a window together.
+func TestConsecutiveExportsCoverTheWindow(t *testing.T) {
+	d := NewDataset()
+	row := "1|u|a|gpu|RUNNING|2026-03-01T01:00:00|Unknown|s1|gres/gpu=2|c|0"
+	for i, text := range []string{
+		exportFile(exportHeader(day1, day2, savedAt, allFlags), row),
+		exportFile(exportHeader(day2, "2026-03-03T00:00:00Z", "2026-03-03T00:15:00Z", allFlags), row),
+	} {
+		if err := d.AddSacct(fmt.Sprintf("day%d.txt", i), text, time.UTC); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cfg := DefaultConfig()
+	cfg.Lists = opLists(t, "gpuShares:\n  window: 48h\n  tenants: {a: 10}\n")
+	if st, _ := ruleStatus(Analyze(d, cfg), IDOverShare); st.Status != StatusEvaluated {
+		t.Errorf("%+v", st)
+	}
+}
+
+// What --sacct-span states is the operator's word, also when -D is proven.
+func TestStatementLineIsAlwaysPrintedForAGivenPeriod(t *testing.T) {
+	w := &world{}
+	sacctRun(w, "5", "b", "FAILED", "s2", 0, 10)
+	sacctRun(w, "5", "b", "COMPLETED", "s2", 20, 30)
+	w.span(0, 60)
+	if n := schedulerNotes(run(t, w.ds(t))); !strings.Contains(n, restsOnStatement) {
+		t.Errorf("%q", n)
+	}
+}
