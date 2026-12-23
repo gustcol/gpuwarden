@@ -18,8 +18,8 @@
         {
           "id": "scan-gpu-live",
           "title": "GPU rules on a real GPU cluster",
-          "summary": "The rules about GPU access, sharing and node state have only fired on fixtures, because the labs so far had no GPU node.",
-          "status": "blocked",
+          "summary": "A few GPU rules have fired on a node with an A100, on time slicing, MIG and GPU metrics. Most have still only fired on fixtures.",
+          "status": "active",
           "scenarios": [],
           "needs": [
             "One GPU node",
@@ -39,8 +39,8 @@
         {
           "id": "scan-slurm-live",
           "title": "Slurm rules on a real cluster",
-          "summary": "The Slurm rules have never read a running cluster. The first run will likely show format differences.",
-          "status": "blocked",
+          "summary": "The Slurm rules read a running Slurm 25.11.9 and 24.11.5 in a lab, and the findings matched its settings.",
+          "status": "done",
           "scenarios": [],
           "needs": [
             "Real Slurm cluster",
@@ -198,6 +198,33 @@
           "scenarios": [],
           "needs": [],
           "done_when": "A host-trusted card gives a finding, a restricted one stays quiet, and a missing or unreadable mode is reported as not judged."
+        },
+        {
+          "id": "tenant-map",
+          "title": "Several namespaces, one tenant",
+          "summary": "Capsule, Rancher, Kubeflow, vCluster and Run:ai give one tenant several namespaces. The scan counts each namespace as its own tenant, so it can report a team for reaching itself. The operator will say how namespaces group.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Two namespaces of one tenant stay quiet, a third tenant is still reported, and a tenant cannot join another by changing a label."
+        },
+        {
+          "id": "rule-storage",
+          "title": "Shared storage between tenants",
+          "summary": "WEKA, VAST Data, Lustre, IBM Storage Scale, BeeGFS and CephFS often reach a node with one login for all its tenants. The first rules find volumes of two tenants on the same directory and risky driver settings. Not yet tried on a real storage system.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The first storage system has rules that fire on a shared setup and stay quiet on a separated one."
+        },
+        {
+          "id": "rule-slurm-k8s",
+          "title": "Slurm on Kubernetes",
+          "summary": "Slinky, SUNK and Soperator run Slurm inside Kubernetes. Work starts with Slinky, which is open source: no false findings on its own pods, and Slurm settings read from the cluster.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The scan has run on a Slinky install and its findings match what an administrator sees."
         }
       ]
     },
@@ -220,8 +247,8 @@
         {
           "id": "probe-gpu-memory",
           "title": "GPU memory probe inside a cluster",
-          "summary": "The probe for leftover GPU memory passed on one workstation GPU outside a cluster. It has not run as pods on a cluster.",
-          "status": "blocked",
+          "summary": "The probe for leftover GPU memory passed as pods on a k3s node with an A100, on the whole GPU and on a MIG slice.",
+          "status": "done",
           "scenarios": [],
           "needs": [
             "One GPU node",
@@ -232,8 +259,8 @@
         {
           "id": "probe-gpu-access",
           "title": "GPU access without a request",
-          "summary": "This probe checks whether a pod that asked for no GPU can still use one. It was inconclusive on a lab without a GPU.",
-          "status": "blocked",
+          "summary": "This probe checks whether a pod that asked for no GPU can still use one. On an A100 node it found a leak with the default NVIDIA runtime setting and passed with it off.",
+          "status": "done",
           "scenarios": [
             "S3"
           ],
@@ -287,8 +314,8 @@
         {
           "id": "agent-cluster",
           "title": "Agent on GPU nodes in a cluster",
-          "summary": "The agent has not yet run next to a device plugin on a cluster, and its thresholds are not tuned on real work.",
-          "status": "blocked",
+          "summary": "The agent ran next to the device plugin on one node with an A100. More nodes are still to come, and its thresholds are not tuned on real work.",
+          "status": "active",
           "scenarios": [
             "S3",
             "S7"
@@ -313,7 +340,7 @@
         {
           "id": "node-check",
           "title": "Node check for existing health tools",
-          "summary": "A quick, read-only check of one node with the exit codes that Meta GCM, Node Health Check, Slurm and Node Problem Detector expect. The check is in. Runs inside those tools are still to come, with Meta GCM first.",
+          "summary": "A quick, read-only check of one node with the exit codes that Meta GCM, Node Health Check, Slurm and Node Problem Detector expect. It ran in the Slurm hooks and Node Health Check of a lab, and in GCM in a container. Node Problem Detector is still to come.",
           "status": "active",
           "scenarios": [
             "S3"
@@ -733,7 +760,7 @@
         {
           "id": "int-prometheus",
           "title": "Prometheus metrics and alerts",
-          "summary": "Export scan results and anomaly findings as metrics, with example alerts and a dashboard. On OpenShift this uses monitoring for user projects.",
+          "summary": "Export scan results and anomaly findings as metrics, with example alerts. On OpenShift this uses monitoring for user projects. An alert fired and cleared on an OKD lab. A dashboard is still to come.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -808,6 +835,33 @@
           "done_when": "The objects pass the published schema and show up in a tool that reads OpenReports."
         },
         {
+          "id": "int-policy-report",
+          "title": "PolicyReport output",
+          "summary": "Some viewers still read the older PolicyReport objects, not OpenReports. The same findings will be written in both formats.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The objects pass the published schema and show up in a tool that reads them."
+        },
+        {
+          "id": "int-policy-pack",
+          "title": "Policies for admission",
+          "summary": "A few checks that need only one object, for Kubernetes admission policies, Kyverno and the OpenShift Compliance Operator. They warn by default.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Each policy catches the bad examples and lets the good ones pass on a real cluster."
+        },
+        {
+          "id": "int-controls",
+          "title": "Map to published controls",
+          "summary": "Link rules and probes to NIST SP 800-234 and SP 800-53. The HPC overlay asks for GPU memory to be cleared between users, which the memory probe tests. A result is evidence, not a statement of compliance.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Each result names its control and what it does not show, and a skipped rule is listed as not judged."
+        },
+        {
           "id": "int-sarif",
           "title": "Findings in pull requests",
           "summary": "Write SARIF, so a manifest that breaks isolation is flagged in code review before it reaches the cluster.",
@@ -819,7 +873,7 @@
         {
           "id": "int-helm",
           "title": "Helm chart",
-          "summary": "Install the scheduled scan, its Prometheus exporter and, as an option, the node agent with one command. The chart is built and grants no write access, which a test checks. It still has to be installed on the two lab platforms.",
+          "summary": "Install the scheduled scan, its Prometheus exporter and, as an option, the node agent with one command. The chart grants no write access, which a test checks. It was installed on OKD 4.20; plain Kubernetes is still to come.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -998,12 +1052,10 @@
         {
           "id": "release",
           "title": "First public release",
-          "summary": "Signed archives, a container image, a software bill of materials and a kubectl plugin. Nothing has been published yet.",
-          "status": "active",
+          "summary": "Version 0.1.0 is out: signed archives for Linux and macOS, a signed container image, a software bill of materials and release notes. The files of a release cannot be changed afterward.",
+          "status": "done",
           "scenarios": [],
-          "needs": [
-            "Owner approval"
-          ],
+          "needs": [],
           "done_when": "A tagged release with signed checksums is available to download."
         }
       ]

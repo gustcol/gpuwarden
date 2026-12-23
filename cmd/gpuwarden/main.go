@@ -25,7 +25,7 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/sarif"
 )
 
-var version = "0.0.2-dev"
+var version = "0.2.0-dev"
 
 // textReport is what the text output prints. The JSON report lives in
 // pkg/report.

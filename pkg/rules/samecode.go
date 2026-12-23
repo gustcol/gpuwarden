@@ -6,6 +6,7 @@ package rules
 import (
 	"fmt"
 	"maps"
+	"net/netip"
 	"reflect"
 	"regexp"
 	"slices"
@@ -27,6 +28,8 @@ type difference struct {
 
 var inCode = difference{code: true}
 
+var replicaKinds = []string{"Pod", "ReplicaSet", "Job", "ReplicationController"}
+
 // compare compares the whole pod spec of x with the template of owner, apart
 // from spellings of the same value and what the control plane adds to a pod
 // (see allowAdditions). Only a Pod may differ, and only in the fields that say
@@ -35,8 +38,10 @@ var inCode = difference{code: true}
 // that a rule or a container runtime reads. Only what was read and compared can
 // match: an object with no pod spec, x or owner, counts as code.
 func (ix *ownerIndex) compare(owner, x model.Resource) difference {
+	// Only these are replicas of a workload. A Deployment or a DaemonSet that
+	// names a controller was written by somebody.
 	spec, runs := model.PodSpec(x)
-	if !runs {
+	if !runs || !slices.Contains(replicaKinds, x.Kind()) {
 		return inCode
 	}
 	at := [2]uintptr{reflect.ValueOf(owner).Pointer(), reflect.ValueOf(x).Pointer()}
@@ -111,8 +116,6 @@ var controllerWrites = func() map[string][]string {
 // writtenAnnotations are the ones the control plane and network plugins are
 // known to add to pods. They are no difference.
 var writtenAnnotations = []string{
-	// kubelet, pkg/kubelet/types/pod_update.go
-	"kubernetes.io/config.source", "kubernetes.io/config.seen", "kubernetes.io/config.hash", "kubernetes.io/config.mirror",
 	// LimitRanger, plugin/pkg/admission/limitranger/admission.go
 	"kubernetes.io/limit-ranger",
 	// Multus, network-attachment-definition-client pkg/apis/k8s.cni.cncf.io/v1/types.go
@@ -121,11 +124,41 @@ var writtenAnnotations = []string{
 	"k8s.ovn.org/pod-networks",
 	// Calico, libcalico-go/lib/backend/k8s/conversion/constants.go. Not the
 	// whole prefix: users ask for addresses and pools under it.
-	"cni.projectcalico.org/containerID", "cni.projectcalico.org/podIP", "cni.projectcalico.org/podIPs",
-	// AWS VPC CNI, pkg/ipamd/rpc_handler.go
-	"vpc.amazonaws.com/pod-ips",
+	"cni.projectcalico.org/containerID",
 	// SCC admission, openshift/api security/v1/consts.go
 	"openshift.io/scc", "security.openshift.io/validated-scc-subject-type",
+}
+
+// addressAnnotations repeat the addresses of the pod, as Calico
+// (conversion/constants.go) and the AWS VPC CNI (pkg/ipamd/rpc_handler.go)
+// write them. They are no difference only while that is what they say.
+var addressAnnotations = []string{"cni.projectcalico.org/podIP", "cni.projectcalico.org/podIPs", "vpc.amazonaws.com/pod-ips"}
+
+// ownAddresses reports whether value lists addresses that are all in the status
+// of the pod.
+func ownAddresses(value any, pod model.Resource) bool {
+	own := map[netip.Addr]bool{}
+	add := func(text string) {
+		if a, err := netip.ParseAddr(text); err == nil {
+			own[a] = true
+		}
+	}
+	add(model.Str(pod, "status", "podIP"))
+	for _, p := range model.Slice(model.Map(pod, "status"), "podIPs") {
+		ip, _ := p["ip"].(string)
+		add(ip)
+	}
+	text, _ := value.(string)
+	for _, part := range strings.Split(text, ",") {
+		if prefix, err := netip.ParsePrefix(part); err == nil && prefix.IsSingleIP() {
+			part = prefix.Addr().String()
+		}
+		a, err := netip.ParseAddr(part)
+		if err != nil || !own[a] {
+			return false
+		}
+	}
+	return true
 }
 
 // controllerAnnotations are the ones the controller of an owner adds to its
@@ -180,7 +213,8 @@ func (ix *ownerIndex) sameReadMetadata(owner, x model.Resource) (bool, []string)
 				if _, set := want[key]; ix.openshift && !set && key == seccompPodAnnotation && have[key] == "runtime/default" {
 					read, admitted = false, true
 				}
-				if differs && !read && !admitted && !slices.Contains(writtenAnnotations, key) && !slices.Contains(controllerAnnotations[owner.Kind()], key) {
+				if differs && !read && !admitted && !slices.Contains(writtenAnnotations, key) && !slices.Contains(controllerAnnotations[owner.Kind()], key) &&
+					!(slices.Contains(addressAnnotations, key) && ownAddresses(have[key], x)) {
 					other = append(other, notedAnnotation(key))
 				}
 			}
