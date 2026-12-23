@@ -188,3 +188,33 @@ func TestIncompleteIsNeverSuccessful(t *testing.T) {
 		}
 	}
 }
+
+// With a fingerprint from the caller, an alert stays the same when only the
+// message changes, and two problems that share one are both kept.
+func TestCallerFingerprint(t *testing.T) {
+	finding := func(message string) rules.Finding {
+		return rules.Finding{RuleID: "GPW-002", Severity: "high", Kind: "Pod", Name: "p", Message: message}
+	}
+	results := func(path string, fs ...rules.Finding) []map[string]string {
+		d, _ := build(t, sarif.Input{Version: "t", Rules: catalogue(t), Findings: fs,
+			Fingerprint: func(rules.Finding) string { return "v1:abc" },
+			Locate:      func(rules.Finding) (sarif.Location, bool) { return sarif.Location{Path: path, Line: 1}, true }})
+		var out []map[string]string
+		for _, r := range d.Runs[0].Results {
+			out = append(out, r.PartialFingerprints)
+		}
+		return out
+	}
+	const github = "primaryLocationLineHash"
+	one, reworded, moved := results("a.yaml", finding("x")), results("a.yaml", finding("y")), results("b.yaml", finding("x"))
+	if one[0][github] == "" || one[0][github] != reworded[0][github] || one[0]["gpuwarden/v1"] != "abc" {
+		t.Errorf("got %v and %v", one, reworded)
+	}
+	if one[0][github] == moved[0][github] {
+		t.Error("the same object in two files shares an identity")
+	}
+	both := results("a.yaml", finding("x"), finding("y"), finding("x"))
+	if len(both) != 2 || both[0][github] == both[1][github] {
+		t.Errorf("two problems and a repeated one: %v", both)
+	}
+}

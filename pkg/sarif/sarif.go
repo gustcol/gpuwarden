@@ -65,9 +65,12 @@ type Input struct {
 	Rules      []rules.Rule
 	Findings   []rules.Finding
 	// Locate says where the object of a finding is.
-	Locate    func(rules.Finding) (Location, bool)
-	Skips     []rules.Skip
-	Unchecked []Unchecked
+	Locate func(rules.Finding) (Location, bool)
+	// Fingerprint names a finding across scans, as "v1:" and a hash. When it is
+	// nil or returns nothing, the name is made from the object and the message.
+	Fingerprint func(rules.Finding) string
+	Skips       []rules.Skip
+	Unchecked   []Unchecked
 	// NoObjects is set when the input held no Kubernetes object.
 	NoObjects bool
 	// NotChecked says what was not checked for a reason that is not one file.
@@ -320,7 +323,12 @@ type entry struct {
 	path   string
 	line   int
 	index  int
-	hash   string
+	// problem includes the message, and hash is the identity of the alert. Two
+	// problems can share a hash when the caller gives the fingerprint.
+	problem string
+	hash    string
+	// fingerprint is the one the caller gave, if any.
+	fingerprint string
 }
 
 // Build turns scan results into a log. The same input gives the same bytes.
@@ -338,13 +346,13 @@ func Build(in Input) (Log, error) {
 	}
 
 	var entries []entry
-	add := func(ruleID, severity, text string, l Location, id string) error {
+	add := func(ruleID, severity, text string, l Location, problem, id, fingerprint string) error {
 		i, ok := index[ruleID]
 		if !ok {
 			return fmt.Errorf("finding of unknown rule %s", ruleID)
 		}
 		level, _ := grade(severity)
-		entries = append(entries, entry{rank: rules.SeverityRank(severity), path: l.Path, line: l.Line, index: l.Index, hash: id,
+		entries = append(entries, entry{rank: rules.SeverityRank(severity), path: l.Path, line: l.Line, index: l.Index, problem: problem, hash: id, fingerprint: fingerprint,
 			result: Result{RuleID: ruleID, RuleIndex: i, Level: level, Message: Message{text}, Locations: []Place{place(l)}}})
 		return nil
 	}
@@ -359,8 +367,10 @@ func Build(in Input) (Log, error) {
 			group = ""
 		}
 		name := f.Name
+		prefix := ""
 		if g := model.Str(f.Subject, "metadata", "generateName"); name == "" && g != "" {
-			name = g + "*"
+			prefix = g + "*"
+			name = prefix
 		}
 		who := f.Kind + " " + name
 		if f.Namespace != "" {
@@ -370,8 +380,16 @@ func Build(in Input) (Log, error) {
 		if f.AffectedNamespace != "" && f.AffectedNamespace != f.Namespace {
 			text += " (affects namespace " + clean(f.AffectedNamespace) + ")"
 		}
-		id := hash(f.RuleID, l.Path, group, f.Kind, f.Namespace, name, f.AffectedNamespace, f.Message)
-		if err := add(f.RuleID, f.Severity, text, l, id); err != nil {
+		problem := hash(f.RuleID, l.Path, group, f.Kind, f.Namespace, name, f.AffectedNamespace, f.Message)
+		id, fingerprint := problem, ""
+		if in.Fingerprint != nil {
+			fingerprint = in.Fingerprint(f)
+		}
+		if fingerprint != "" {
+			// It does not know the file, nor a generateName.
+			id = hash(fingerprint, l.Path, prefix)
+		}
+		if err := add(f.RuleID, f.Severity, text, l, problem, id, fingerprint); err != nil {
 			return Log{}, err
 		}
 	}
@@ -400,7 +418,7 @@ func Build(in Input) (Log, error) {
 			AssociatedRule: &RuleReference{uncheckedID}})
 		reason := objectNumber.ReplaceAllString(parserPlace.ReplaceAllString(u.Reason, ""), "object ")
 		id := hash(uncheckedID, u.Path, reason)
-		if err := add(uncheckedID, uncheckedRule.Severity, text, l, id); err != nil {
+		if err := add(uncheckedID, uncheckedRule.Severity, text, l, id, id, ""); err != nil {
 			return Log{}, err
 		}
 	}
@@ -449,8 +467,8 @@ func Build(in Input) (Log, error) {
 	seen := map[string]bool{}
 	for _, e := range entries {
 		// A file reached twice (through a link) gives the same result twice:
-		// same hash, and the same position in the file.
-		same := fmt.Sprintf("%s:%d", e.hash, e.index)
+		// same problem, and the same position in the file.
+		same := fmt.Sprintf("%s:%d", e.problem, e.index)
 		if seen[same] {
 			continue
 		}
@@ -458,6 +476,9 @@ func Build(in Input) (Log, error) {
 		// Twins (one object written twice in a file) are told apart by order.
 		occurrence[e.hash]++
 		e.result.PartialFingerprints = map[string]string{fingerprintKey: fmt.Sprintf("%s:%d", e.hash, occurrence[e.hash])}
+		if version, sum, ok := strings.Cut(e.fingerprint, ":"); ok {
+			e.result.PartialFingerprints["gpuwarden/"+version] = sum
+		}
 		results = append(results, e.result)
 	}
 	if len(results) > MaxResults {
