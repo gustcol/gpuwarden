@@ -82,7 +82,7 @@
         "required": ["ruleId", "reason", "namespaces", "detail"],
         "properties": {
           "ruleId": { "type": "string" },
-          "reason": { "enum": ["cilium-not-evaluated", "version-unknown", "setting-unknown", "release-unchecked"], "description": "cilium-not-evaluated: a Cilium policy guards these namespaces and was not evaluated. version-unknown: the version of a component could not be read or judged (namespaces is empty, detail says which). setting-unknown: the collected configuration lacks a value the rule needs (namespaces is empty, detail names it); the scan is incomplete. release-unchecked: the Slurm release is not one the rules were checked against (namespaces is empty, detail names it); informational. New reasons may be added." },
+          "reason": { "enum": ["cilium-not-evaluated", "version-unknown", "setting-unknown", "release-unchecked", "partition-file"], "description": "partition-file: opensm.conf names a partition file, and the saved partitions.conf was read as a copy of it (namespaces is empty, detail has the path). cilium-not-evaluated: a Cilium policy guards these namespaces and was not evaluated. version-unknown: the version of a component could not be read or judged (namespaces is empty, detail says which). setting-unknown: the collected configuration lacks a value the rule needs (namespaces is empty, detail names it); the scan is incomplete. release-unchecked: the Slurm release is not one the rules were checked against (namespaces is empty, detail names it); informational. New reasons may be added." },
           "namespaces": { "type": "array", "items": { "type": "string" }, "description": "Sorted namespaces the rule did not judge." },
           "detail": { "type": "string" }
         }

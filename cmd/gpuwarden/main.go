@@ -575,7 +575,7 @@ func printText(rep textReport) {
 // because the scan is incomplete for them.
 func printSkips(rep textReport) {
 	var platform []string
-	var explained, missing, notes, versions, settings, releases []rules.Skip
+	var explained, missing, notes, versions, settings, releases, files []rules.Skip
 	for _, s := range rep.Skips {
 		switch s.Reason {
 		case rules.SkipNotCollected:
@@ -586,6 +586,8 @@ func printSkips(rep textReport) {
 			settings = append(settings, s)
 		case rules.SkipRelease:
 			releases = append(releases, s)
+		case rules.SkipPartitionFile:
+			files = append(files, s)
 		case rules.SkipCilium:
 			notes = append(notes, s)
 		default:
@@ -634,7 +636,10 @@ func printSkips(rep textReport) {
 		}
 		fmt.Printf("Slurm release not checked: %s\n  rules: %s\n", releases[0].Detail, strings.Join(ids, ", "))
 	}
-	if len(platform)+len(explained)+len(missing)+len(notes)+len(versions)+len(settings)+len(releases) > 0 {
+	for _, s := range files {
+		fmt.Printf("Partition file: %s\n", s.Detail)
+	}
+	if len(platform)+len(explained)+len(missing)+len(notes)+len(versions)+len(settings)+len(releases)+len(files) > 0 {
 		fmt.Println()
 	}
 }

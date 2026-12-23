@@ -655,6 +655,10 @@ against a real fabric. The parsers were checked against the source of
 [OpenSM](https://github.com/linux-rdma/opensm) (3.3.24) and of `smpquery` in
 [rdma-core](https://github.com/linux-rdma/rdma-core), and against output of
 OpenSM 3.3.23 and `smpquery` on the ibsim simulator.
+A differential test ran the `partitions.conf` reader next to OpenSM's own
+parser and found no mismatch in 29 million generated inputs. It does not
+compare memberships for files where OpenSM's result depends on leftover bytes,
+which the scan marks incomplete.
 
 | File | Content |
 | --- | --- |
@@ -687,7 +691,7 @@ under `infrastructure`.
 
 | Rule | Severity | What it flags |
 | --- | --- | --- |
-| GPW-201 | high | a tenant port is a full member of the default partition: listed as one, taken in by `ALL` or `ALL_CAS`, or holding `0xffff` in its saved table; two tenants are in one other partition, by `partitions.conf` and the saved tables taken together, and at least one side is a full member |
+| GPW-201 | high | a tenant port is a full member of the default partition: listed as one, taken in by `ALL` or `ALL_CAS`, or holding `0xffff` in its saved table; two tenants are in one other partition with at least one side a full member, either by `partitions.conf` alone or by the ports (the saved table where there is one, the file otherwise) |
 | GPW-201 | low | `ALL` or `ALL_CAS` gives full membership of the default partition, but every listed tenant port is set back to limited |
 | GPW-202 | high | `m_key` is zero; `m_key` is set with `m_key_protection_level 0`, so the key can be read |
 | GPW-202 | medium | `sm_key` or `sa_key` is zero or the public default 1; partition enforcement is off on the switches (the receiving adapter still checks the P_Key, so it is one of two layers) |
@@ -716,6 +720,8 @@ file, and GPUWarden can't see them.
   default partition.
 - Keywords and flags may be shortened (`AL=lim` is `ALL=limited`), and `guid=`
   with nothing after it means full.
+- A definition without a name is named after its P_Key (four lower case hex
+  digits, so `0005=0x8000` adds to the partition of `0x0005:`).
 - OpenSM keeps 31 bytes of a partition name, so two definitions with a longer
   name and no P_Key are two partitions.
 - A `;` at the start of a line (or two in a row) and a `;` right after an
@@ -724,13 +730,14 @@ file, and GPUWarden can't see them.
   marked incomplete. Put the `;` at the end of a line that has something on it,
   and give the `mgid` line a flag.
 
-Membership in a partition is judged from `partitions.conf` and the saved
-tables together. Names too long to print in full, or that print alike, get a
+A table saved before the file last changed shows up as a mismatch. Save the
+tables again. Names too long to print in full, or that print alike, get a
 number (`#1`, `#2`).
 
-A `partition_config_file` in `opensm.conf` that is neither
-`/etc/opensm/partitions.conf` nor `/etc/rdma/partitions.conf` also leaves the
-scan incomplete, because the file saved here may not be the one in use. So does
+A `partition_config_file` in `opensm.conf` that is an absolute path to a file
+named `partitions.conf` is taken to be the file you saved, and the path is
+printed so you can check. Any other value leaves the scan incomplete, because
+the file saved here may not be the one in use. So does
 a saved table that doesn't match `partitions.conf`, and a file with more than
 4096 partitions (only the first 4096 are judged).
 

@@ -33,6 +33,22 @@ func init() {
 
 const defaultPartition = 0x7fff
 
+// SkipPartitionFile marks a note: which file opensm.conf names as the
+// partition file, so the user can tell whether the saved one is it.
+const SkipPartitionFile = "partition-file"
+
+// FabricNotes are what a fabric scan says besides findings and skips.
+func FabricNotes(resources []model.Resource) []Skip {
+	var out []Skip
+	for _, r := range resources {
+		if f := model.Str(r, "spec", "partitionFile"); r.Kind() == model.KindFabricSM && f != "" {
+			out = append(out, Skip{RuleID: "GPW-201", Reason: SkipPartitionFile, Partial: true,
+				Detail: "opensm.conf names " + f + " as the partition file, and partitions.conf was read as a copy of it"})
+		}
+	}
+	return out
+}
+
 // sharing collects the tenants that hold one partition. Tenants are told
 // apart by their name as written; labels are only for messages.
 type sharing struct {
@@ -80,15 +96,22 @@ func specPkeys(r model.Resource) []int {
 	return out
 }
 
-type tenantPort struct{ tenant, label, guid string }
+type tenantPort struct {
+	tenant, label, guid string
+	// table is what the port's saved P_Key table holds, P_Key to full
+	// membership, or nil when there is no table.
+	table map[int]bool
+}
 
 // fabricPorts is what the partition checks need about the tenant ports, built
 // once per scan.
 type fabricPorts struct {
 	list   []tenantPort
 	byGUID map[string]tenantPort
-	// held is who holds each partition according to the saved P_Key tables.
-	held map[int]*sharing
+	// held is who holds each partition according to the saved P_Key tables,
+	// and holders the ports behind it.
+	held    map[int]*sharing
+	holders map[int][]tenantPort
 	// judged are the partitions that come from partitions.conf.
 	judged map[int]bool
 }
@@ -97,23 +120,28 @@ func (s *scope) fabricPorts(all []model.Resource) *fabricPorts {
 	if s.fab != nil {
 		return s.fab
 	}
-	f := &fabricPorts{byGUID: map[string]tenantPort{}, held: map[int]*sharing{}, judged: map[int]bool{}}
+	f := &fabricPorts{byGUID: map[string]tenantPort{}, held: map[int]*sharing{}, holders: map[int][]tenantPort{}, judged: map[int]bool{}}
 	for _, r := range s.index(all).byKind[model.KindFabricPort] {
-		p := tenantPort{model.Str(r, "spec", "tenant"), model.Str(r, "spec", "label"), model.Str(r, "spec", "guid")}
+		p := tenantPort{tenant: model.Str(r, "spec", "tenant"), label: model.Str(r, "spec", "label"), guid: model.Str(r, "spec", "guid")}
 		if p.tenant == "" {
 			continue // infrastructure
 		}
+		if _, saved := model.Map(r, "spec")["pkeys"]; saved {
+			p.table = map[int]bool{}
+			for _, k := range specPkeys(r) {
+				if base := k & 0x7fff; base != 0 {
+					p.table[base] = p.table[base] || k&0x8000 != 0
+				}
+			}
+		}
 		f.list = append(f.list, p)
 		f.byGUID[p.guid] = p
-		for _, k := range specPkeys(r) {
-			base := k & 0x7fff
-			if base == 0 {
-				continue
-			}
+		for base, full := range p.table {
 			if f.held[base] == nil {
 				f.held[base] = &sharing{}
 			}
-			f.held[base].add(p, k&0x8000 != 0)
+			f.held[base].add(p, full)
+			f.holders[base] = append(f.holders[base], p)
 		}
 	}
 	for _, r := range s.index(all).byKind[model.KindFabricPartition] {
@@ -170,10 +198,20 @@ func fabricPartition(res model.Resource, f *fabricPorts, sc *scope) []string {
 		}
 		return out
 	}
-	var conf sharing
+	// Two views: what partitions.conf gives, and what each port has, which is
+	// its saved table when there is one and the file otherwise. Adding the two
+	// up would report sharing that never existed, when a table was saved
+	// before the file changed.
+	var conf, ports sharing
+	for _, p := range f.holders[pkey] {
+		ports.add(p, p.table[pkey])
+	}
 	add := func(p tenantPort) {
 		if m := membership(p); m != "" {
 			conf.add(p, m == "full")
+			if p.table == nil {
+				ports.add(p, m == "full")
+			}
 		}
 	}
 	if allCA == "" { // only the ports named here are members
@@ -196,23 +234,12 @@ func fabricPartition(res model.Resource, f *fabricPorts, sc *scope) []string {
 			"partitions.conf puts ports of tenants %s in partition %s (%s) with at least one of them a full member, so these tenants can reach each other",
 			conf.names(), res.Name(), label)}
 	}
-	// The file alone does not show it. A saved table may hold more.
-	held := f.held[pkey]
-	if held == nil {
-		return nil
-	}
-	both := sharing{tenants: map[string]string{}, full: conf.full || held.full}
-	for _, m := range []map[string]string{conf.tenants, held.tenants} {
-		for name, l := range m {
-			both.tenants[name] = l
-		}
-	}
-	if !both.open() {
+	if !ports.open() {
 		return nil
 	}
 	return []string{fmt.Sprintf(
-		"partitions.conf and the saved P_Key tables together show tenants %s in partition %s (%s) with at least one of them a full member, so these tenants can reach each other",
-		both.names(), res.Name(), label)}
+		"going by the saved P_Key tables, and partitions.conf for ports without one, tenants %s are in partition %s (%s) with at least one of them a full member, so these tenants can reach each other",
+		ports.names(), res.Name(), label)}
 }
 
 // fabricBlanket is the finding for a default partition that takes every port

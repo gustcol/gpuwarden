@@ -151,13 +151,16 @@ func ParsePartitionsConf(data []byte) (*Partitions, error) {
 func (p *partitionParser) add(pkey uint16, name string) *Partition {
 	part := &Partition{PKey: pkey, Name: name, Ports: map[uint64]Membership{}}
 	p.byPKey[pkey] = part
-	if name != "" {
-		key := name[:min(len(name), openSMNameLen)]
-		// OpenSM looks through partitions in the order of the P_Key as it is
-		// stored, in network byte order.
-		if old := p.byName[key]; old == nil || bits.ReverseBytes16(pkey) < bits.ReverseBytes16(old.PKey) {
-			p.byName[key] = part
-		}
+	key := name[:min(len(name), openSMNameLen)]
+	if key == "" {
+		// OpenSM names it after its P_Key (osm_prtn_new), and a later
+		// definition can ask for it by that name.
+		key = fmt.Sprintf("%04x", pkey)
+	}
+	// OpenSM looks through partitions in the order of the P_Key as it is
+	// stored, in network byte order.
+	if old := p.byName[key]; old == nil || bits.ReverseBytes16(pkey) < bits.ReverseBytes16(old.PKey) {
+		p.byName[key] = part
 	}
 	p.out.List = append(p.out.List, part)
 	return part

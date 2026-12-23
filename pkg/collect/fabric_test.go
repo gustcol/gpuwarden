@@ -163,7 +163,7 @@ func TestParseOpenSMConf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := OpenSMSettings{MKey: KeyZero, SMKey: KeyDefault, SAKey: KeyDefault, Enforce: "both"}
+	want := OpenSMSettings{MKey: KeyZero, SMKey: KeyDefault, SAKey: KeyDefault, Enforce: "both", DefaultFile: "/etc/opensm/partitions.conf"}
 	if !reflect.DeepEqual(*s, want) {
 		t.Errorf("generated file: %+v", *s)
 	}
@@ -172,7 +172,7 @@ func TestParseOpenSMConf(t *testing.T) {
 	if err != nil || len(s.Absent) != 4 {
 		t.Fatalf("minimal file: %+v %v", s, err)
 	}
-	s.Absent = nil
+	s.Absent, want.DefaultFile = nil, ""
 	if !reflect.DeepEqual(*s, want) {
 		t.Errorf("minimal file: %+v %v", s, err)
 	}
@@ -401,5 +401,37 @@ func TestManyPartitionsAreAGap(t *testing.T) {
 	}
 	if !strings.Contains(fmt.Sprint(res.Details), "partitions were judged") {
 		t.Errorf("no gap: %v", res.Details)
+	}
+}
+
+// OpenSM names an unnamed partition after its P_Key, four lower case hex
+// digits without the member bit, and a later definition finds it by that name.
+func TestUnnamedPartitionsAreNamedAfterTheirPKey(t *testing.T) {
+	for in, want := range map[string]int{
+		"0x0005: 0x10=full;\n0005=0x8000: 0x20=full;\n": 2,
+		"0x8005: 0x10=full;\n0005=0x8000: 0x20=full;\n": 2,
+		"=0x000a: 0x10=full;\n000a=0: 0x20=full;\n":     2,
+		"0x7ff0: 0x10=full;\n7ff0=0x8000: 0x20=full;\n": 2,
+		"0x000a: 0x10=full;\n000A=0x8000: 0x20=full;\n": 3, // case matters
+		"0x0005: 0x10=full;\n5=0x8000: 0x20=full;\n":    3, // and width
+	} {
+		p, err := ParsePartitionsConf([]byte(limitedDefault + in))
+		if err != nil || len(p.List) != want {
+			t.Errorf("%q: %d partitions, %v; want %d", in, len(p.List), err, want)
+		}
+	}
+}
+
+func TestOpenSMPartitionFilePaths(t *testing.T) {
+	for in, want := range map[string]struct{ set, other string }{
+		"/usr/local/etc/opensm/partitions.conf": {"/usr/local/etc/opensm/partitions.conf", ""},
+		"/etc/opensm/partitions.conf":           {"/etc/opensm/partitions.conf", ""},
+		"/etc/opensm/tenants-partitions.conf":   {"", "/etc/opensm/tenants-partitions.conf"},
+		"partitions.conf":                       {"", "partitions.conf"},
+	} {
+		s, err := ParseOpenSMConf([]byte("partition_config_file " + in + "\n"))
+		if err != nil || s.PartitionFile != want.other || s.DefaultFile != want.set {
+			t.Errorf("%q: %+v %v", in, s, err)
+		}
 	}
 }

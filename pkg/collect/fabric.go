@@ -288,6 +288,7 @@ func FabricFromDir(dir string) (*Result, error) {
 	res.Resources = append(res.Resources, model.NewFabric(model.KindFabricSM, FabricFileOpenSM, map[string]any{
 		"mkey": string(sm.MKey), "smkey": string(sm.SMKey), "sakey": string(sm.SAKey),
 		"protection": sm.Protection, "enforce": sm.Enforce, "absent": sm.Absent,
+		"partitionFile": Printable(sm.DefaultFile),
 	}))
 	return res, nil
 }

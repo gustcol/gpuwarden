@@ -6,8 +6,8 @@ package collect
 import (
 	"errors"
 	"fmt"
+	"path"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -40,14 +40,12 @@ type OpenSMSettings struct {
 	Enforce            string // both, in, out or off
 	// Absent names the protection options the file does not set.
 	Absent []string
-	// PartitionFile is partition_config_file when it is not a default path.
-	PartitionFile string
-	Gaps          []string
+	// DefaultFile is partition_config_file when it is an absolute path to a
+	// partitions.conf, which the saved file is taken to be a copy of.
+	// PartitionFile is any other value.
+	DefaultFile, PartitionFile string
+	Gaps                       []string
 }
-
-// The default of partition_config_file: upstream's, and the one RHEL and
-// Fedora build in.
-var partitionFileDefaults = []string{"", "(null)", "/etc/opensm/partitions.conf", "/etc/rdma/partitions.conf"}
 
 // maxOpenSMLine is below the 1023 bytes OpenSM reads at a time.
 const maxOpenSMLine = 1022
@@ -147,8 +145,11 @@ func ParseOpenSMConf(data []byte) (*OpenSMSettings, error) {
 	if known == 0 {
 		return nil, errors.New("the file sets no option OpenSM knows, so it is not an opensm.conf")
 	}
-	if slices.Contains(partitionFileDefaults, s.PartitionFile) {
+	switch f := s.PartitionFile; {
+	case f == "(null)":
 		s.PartitionFile = ""
+	case path.IsAbs(f) && path.Base(f) == "partitions.conf":
+		s.DefaultFile, s.PartitionFile = f, ""
 	}
 	for _, name := range []string{"m_key", "m_key_protection_level", "sm_key", "sa_key"} {
 		if !seen[name] {

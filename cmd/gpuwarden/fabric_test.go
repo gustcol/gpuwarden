@@ -333,3 +333,48 @@ func TestScanFabricLongNamesStayApart(t *testing.T) {
 		t.Errorf("shared partition does not name both tenants apart: %q", shared)
 	}
 }
+
+// Tables saved before the configuration changed must not add up to sharing
+// that never existed.
+func TestScanFabricStaleTablesAreNotSharing(t *testing.T) {
+	r := scanCase(t, safeDef+"B=0x5: 0x20=full;\n", safeSM, map[string]string{"a": "0x7fff 0x8005", "b": "0x7fff"})
+	if got := r.severities("GPW-201"); got != "" {
+		t.Errorf("sharing that never existed: %q %s", got, r.text())
+	}
+	if !strings.Contains(r.text(), mismatch) {
+		t.Errorf("no gap: %s", r.text())
+	}
+	// The file alone still counts when the tables say otherwise.
+	r = scanCase(t, safeDef+"S=0x5: 0x10=full, 0x20=full;\n", safeSM, map[string]string{"a": "0x7fff", "b": "0x7fff"})
+	if got := r.severities("GPW-201"); got != "high" {
+		t.Errorf("configured sharing: %q %s", got, r.text())
+	}
+	// And so do the tables alone.
+	r = scanCase(t, safeDef+"S=0x5: 0x20=limited;\n", safeSM, map[string]string{"a": "0x7fff 0x8005", "b": "0x7fff 0x8005"})
+	if got := r.severities("GPW-201"); got != "high" {
+		t.Errorf("sharing in the tables: %q %s", got, r.text())
+	}
+}
+
+// Which file opensm.conf means is shown, without making the scan incomplete.
+func TestScanFabricShowsThePartitionFile(t *testing.T) {
+	const path = "/usr/local/etc/opensm/partitions.conf"
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"partitions.conf": safeDef,
+		"opensm.conf":     safeSM + "partition_config_file " + path + "\n",
+		"tenants.yaml":    "tenants:\n  a: [{guid: \"0x10\"}]\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code := scan([]string{"--fabric-dir", dir}); code != 0 {
+		t.Errorf("exit %d", code)
+	}
+	// Text, JSON and HTML output together.
+	all := scanOutput(t, dir)
+	if strings.Count(all, path) < 3 || !strings.Contains(all, `"partition-file"`) {
+		t.Errorf("output does not name the file:\n%s", all)
+	}
+}

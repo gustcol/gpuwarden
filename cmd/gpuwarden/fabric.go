@@ -54,7 +54,7 @@ func scanFabric(s fabricScan) int {
 	}
 	opts := rules.Options{Platform: rules.PlatformFabric, NotCollected: res.NotCollected, Details: res.Details}
 	findings := rules.EvaluateWith(rs, res.Resources, opts)
-	skips := rules.Skips(rs, opts)
+	skips := append(rules.Skips(rs, opts), rules.FabricNotes(res.Resources)...)
 	rep := textReport{
 		Version: version, Source: "fabric-dir:" + s.dir, Resources: len(res.Resources), Rules: len(rs),
 		Counts: map[string]int{}, Findings: findings, Platform: rules.PlatformFabric, Skips: skips,
