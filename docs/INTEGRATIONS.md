@@ -1,8 +1,11 @@
 # Integrations
 
 This is mostly a plan. The agent's own `/metrics` endpoint, its DCGM exporter
-input, the UFM collector below, the [Prometheus output](#prometheus-output) and
-the NetObserv converter are built. The rest is not. The
+input, the UFM collector below, the [Prometheus output](#prometheus-output), the
+NetObserv converter and the
+[AI Cluster Runtime validator](#nvidia-ai-cluster-runtime-validator) are built.
+The validator has not run inside AI Cluster Runtime yet. The rest is not built.
+The
 [roadmap](https://www.gpuwarden.com/roadmap) shows the status of each item.
 
 ## Why connect to other tools
@@ -309,3 +312,138 @@ A cluster administrator has to
 - If the node of the exporter can't take the scan pod, scans stop until it can.
 - There is no Grafana dashboard. We had no way to check one here, so we left it
   out.
+
+## NVIDIA AI Cluster Runtime validator
+
+[AI Cluster Runtime](https://github.com/NVIDIA/aicr) (AICR) checks a cluster
+against a recipe and can run third-party validator containers.
+`gpuwarden aicr` is GPUWarden's read-only scan in that form. The contract below
+was read from the source of AICR v1.5.0. **It has not run inside AICR yet.**
+It was tested with a fake `kubectl` and the environment variables AICR sets.
+NVIDIA has not reviewed or endorsed it.
+
+### Set it up
+
+1. Build the scanner image, which is GPUWarden plus the `kubectl` that a live
+   scan needs, then push it:
+
+   ```bash
+   docker build -t gpuwarden .
+   docker build -t <registry>/gpuwarden-scanner -f deploy/prometheus/Dockerfile.scanner .
+   ```
+
+   Keep `kubectl` within one minor version of your API server. These commands
+   make an image for one architecture, the one of the machine that builds it.
+   If your nodes are different, add `--platform linux/amd64` or
+   `linux/arm64` to both.
+2. Put the image digest into `deploy/aicr/validators/catalog.yaml`. The value
+   there now is a placeholder, because no release has this command yet.
+3. Add the check to your recipe, next to the checks it already lists. Having
+   the entry in the catalog is not enough: a check the recipe doesn't name never
+   runs, AICR marks a phase with no checks as skipped, and the run still exits
+   0. Look for `gpuwarden-tenant-isolation` in the report. Make the recipe with
+   `aicr recipe --data deploy/aicr` too: one made without it only logs a warning
+   today, and AICR says it will fail from v2.0.0.
+
+   ```yaml
+   validation:
+     conformance:
+       checks:
+         # keep the existing entries
+         - gpuwarden-tenant-isolation
+   ```
+
+4. Run it:
+
+   ```bash
+   aicr validate --recipe recipe.yaml --data deploy/aicr --phase conformance
+   ```
+
+   AICR requires `registry.yaml` in a `--data` directory, so `deploy/aicr` has
+   an empty one. If you already use `--data`, copy the catalog entry into your
+   own directory.
+
+Don't point the entry at an older GPUWarden image. It doesn't know the command,
+exits 2, and AICR records that as **skipped**. The variables
+`AICR_VALIDATOR_IMAGE_REGISTRY` and `AICR_VALIDATOR_IMAGE_TAG` rewrite this
+image reference too (a digest pin keeps its digest).
+
+### Exit codes
+
+| Exit | AICR reads | When |
+|---|---|---|
+| 0 | passed | The platform is known, there is at least one tenant namespace, no rule was left without its input and no counted finding reached `--fail-on` |
+| 1 | failed | At least one finding at or above `--fail-on`, even if other rules could not run |
+| 3 | other, which blocks like failed | A rule could not read its input, the cluster could not be read, it is unknown whether the cluster is OpenShift, there is no tenant namespace to check, a `--tenant-namespaces` pattern matches no tenant, bad arguments, time limit or SIGTERM |
+| 4 | other | The scan crashed or was killed |
+| 2 | skipped | Never used |
+
+This differs from `gpuwarden scan`, where 2 means the scan could not run.
+Inside an AICR validator Job, any command other than `aicr` exits 3. There is
+no `--allow-skipped` here. A kind that only exists on some clusters (a Cilium or
+Kueue API, say) is not a gap when it is absent. Rules listed as "not judged" in
+the evidence, such as a GPU driver of unknown version, do not change the exit
+code, the same as in `scan`.
+
+### Tenant and platform namespaces
+
+The recipe doesn't say which namespaces belong to tenants, so you give them as
+arguments in the catalog entry:
+
+- `--platform-namespaces=a,b`: platform components, not tenants. Without this,
+  the components your recipe installs are judged as tenants, and the check will
+  likely fail.
+- `--tenant-namespaces=team-*`: only these count as tenants. A pattern that
+  matches no tenant is named in the evidence and the result is incomplete, not
+  passed, so a typo can't drop a tenant quietly.
+- `--profile`, `--platform` and `--fail-on` work as they do in `scan`.
+
+A `--config` file can't be used, because AICR mounts no file of yours.
+
+### What it checks and what it doesn't
+
+It runs the Kubernetes and OpenShift rules against the live cluster, with `get`
+calls only. It does not read the AICR snapshot or recipe.
+
+It does not run the active probes (`gpuwarden verify`), which create privileged
+pods, and it does not run the Slurm rules, `agent`, `anomaly` or `correlate`. A
+pass says the settings it could read look right. It doesn't prove that tenants
+are isolated.
+
+The run's own cluster-admin binding and ServiceAccount are left out. A binding
+left behind by an earlier run is reported.
+
+AICR creates the `aicr-validation` namespace without a NetworkPolicy, a
+ResourceQuota or a Pod Security label, so GPW-010, GPW-011 and GPW-022 on that
+namespace are not counted, and the evidence lists the ones left out. Everything
+else found there counts, such as a privileged pod. AICR's own validator pods
+set no `securityContext`, so expect GPW-012, GPW-013 (medium) and GPW-017 (low)
+from them. They don't fail the default `--fail-on=high`, but a lower threshold
+will fail on them. The namespace itself doesn't count as a tenant. In a
+namespace you chose with `--namespace`, nothing is left out. With
+`--validator-service-account-name`, your standing cluster-admin ServiceAccount
+is reported, because it is one.
+
+### Access rights
+
+AICR binds every validator's ServiceAccount to `cluster-admin`, and with
+`--validator-service-account-name` it refuses an account that has less. A
+narrower role can't be used, so there is no RBAC file to copy here. The scan
+only reads, but its token could do anything: treat the image like any other
+cluster-admin workload, build it yourself and pin it by digest. If that is not
+acceptable, run the scan outside AICR with the read-only role in
+`deploy/scanner-rbac.yaml`.
+
+### Evidence
+
+The check prints the version, platform, scope counts, the IDs of the rules that
+ran and didn't, what was not judged, and the number of findings per rule with
+its severity and title. It leaves out object, namespace and node names, finding
+messages, server addresses and CLI error text. The two exceptions are the name
+`aicr-validation`, when findings on it are left out, and any
+`--tenant-namespaces` pattern that matches nothing. The counts and rule IDs still
+describe weak points of your cluster, so share them with that in mind.
+
+AICR keeps the last 1000 lines and cuts lines at 512 characters. With its
+default redaction, a signed evidence bundle drops this text and keeps the
+pass or fail status.
