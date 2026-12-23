@@ -42,16 +42,23 @@ reads one scan file at a time.
 
 ## Narrowed scans
 
-A rule that found nothing in part of a cluster has not found nothing. So a
-control never ends in `nothing found by the mapped rules and probes` when the
-scan was narrowed with:
+A rule that found nothing in part of a cluster has not found nothing. So no
+rule counts as `found nothing` when the scan was narrowed with:
 
 - `--namespace`
 - `--system-namespaces`
 - `tenantNamespaces` in a config file
-- platform namespaces, from `--platform-namespaces`, a config file or a
-  `--profile`. The scan reads them, but some rules do not count them as
-  tenants, and nothing can check that they hold no tenant.
+
+Platform namespaces, from `--platform-namespaces`, a config file or a
+`--profile`, are read, but GPW-034 to 039, 042, 048 to 054 and 056 to 066 do
+not count them as tenants, and nothing can check that they hold no tenant. Those
+rules are then not fully judged. The other rules are not affected, so a control
+that maps none of them can still end in
+`nothing found by the mapped rules and probes`.
+
+A probe that passed on another platform than the scan's is not fully judged
+either, such as an `openshift` or docker host run next to a `kubernetes` scan. A
+leak still counts. With a Slurm scan the difference is only noted.
 
 The same goes for a Kubernetes report that does not record `--namespace`, such
 as one written by release 0.1.0, and for a report whose rules do not say which
@@ -70,8 +77,7 @@ The system namespaces that a live scan skips by default are only noted.
 - The command trusts the files you give it. They are not signed.
 - Probes run their own pods in lab namespaces. They test how the platform
   isolates those pods, not your workloads. The command cannot tell whether the
-  verify run and the scan were on the same cluster. It flags a platform that
-  differs.
+  verify run and the scan were on the same cluster.
 - The map is written for the built-in rules. A scan made with `--rules` shows
   a built-in id that ran another check as not judged.
 - `correlate`, `anomaly`, `node-check` and `attest` are not in the map.

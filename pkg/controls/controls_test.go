@@ -5,8 +5,10 @@ package controls
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"regexp"
 	"slices"
@@ -14,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gustcol/gpuwarden/pkg/collect"
 	"github.com/gustcol/gpuwarden/pkg/report"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 	"github.com/gustcol/gpuwarden/pkg/verify"
@@ -75,7 +78,7 @@ func allProbes(v verify.Verdict, isolated verify.Outcome) *verify.Report {
 	for _, p := range verify.All() {
 		l = append(l, probe(p.ID, v, verify.Found, isolated))
 	}
-	r := verify.BuildReport(verify.Meta{Version: "test", CLI: "kubectl", Started: time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)}, l)
+	r := verify.BuildReport(verify.Meta{Version: "test", CLI: "kubectl", Platform: "kubernetes", Started: time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)}, l)
 	return &r
 }
 
@@ -229,14 +232,14 @@ func TestProbeVerdicts(t *testing.T) {
 		"pass without a control": {probe("B1", verify.Pass, verify.NotFound, verify.NotFound), 0, false},
 		"pass without runs":      {verify.ProbeResult{ID: "B1", Verdict: verify.Pass}, 0, false},
 	} {
-		v := verify.BuildReport(verify.Meta{CLI: "kubectl"}, []verify.ProbeResult{c.p})
+		v := verify.BuildReport(verify.Meta{CLI: "kubectl", Platform: "kubernetes"}, []verify.ProbeResult{c.p})
 		a := find(t, Assess(m, r, &v), "SP 800-234 SC-4")
 		if a.Findings() != c.against || slices.Contains(a.Clean, "B1") != c.clean {
 			t.Errorf("%s: %+v", name, a)
 		}
 	}
 	// One leak among two results for a probe is a leak.
-	v := verify.BuildReport(verify.Meta{CLI: "kubectl"}, []verify.ProbeResult{
+	v := verify.BuildReport(verify.Meta{CLI: "kubectl", Platform: "kubernetes"}, []verify.ProbeResult{
 		probe("B1", verify.Leak, verify.Found, verify.Found), probe("B1", verify.Pass, verify.Found, verify.NotFound)})
 	if a := find(t, Assess(m, r, &v), "SP 800-234 SC-4"); a.Findings() != 1 || slices.Contains(a.Clean, "B1") {
 		t.Errorf("two results: %+v", a)
@@ -524,3 +527,127 @@ func TestLongSchemaVersionIsCut(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+const aiAccess = "AI Conformance 1.37 secure_accelerator_access"
+
+func TestProbesOfAnotherPlatformDoNotCountAsFoundNothing(t *testing.T) {
+	m := load(t)
+	for name, c := range map[string]struct {
+		scan, probes string
+		gap          bool
+	}{
+		"same":                     {"kubernetes", "kubernetes", false},
+		"openshift probes":         {"kubernetes", "openshift", true},
+		"docker host":              {"kubernetes", "host", true},
+		"kubernetes probes":        {"openshift", "kubernetes", true},
+		"files and docker host":    {"unknown", "host", true},
+		"files and a cluster":      {"unknown", "kubernetes", false},
+		"Slurm and docker host":    {"slurm", "host", false},
+		"Slurm and cluster probes": {"slurm", "kubernetes", false},
+	} {
+		r, v := scanReport(t, nil), allProbes(verify.Pass, verify.NotFound)
+		r.Platform, v.Platform = c.scan, c.probes
+		a := find(t, Assess(m, r, v), aiAccess)
+		if slices.Contains(a.Clean, "B5") == c.gap || c.gap && a.Rank() == RankNothing {
+			t.Errorf("%s: %+v", name, a)
+		}
+		leak := allProbes(verify.Leak, verify.Found)
+		leak.Platform = c.probes
+		if a := find(t, Assess(m, r, leak), aiAccess); a.Findings() != 2 {
+			t.Errorf("%s: a leak does not count: %+v", name, a)
+		}
+	}
+}
+
+// Declaring platform namespaces leaves only the rules that do not count them
+// as tenants open.
+func TestPlatformNamespacesLeaveOnlyTheirRulesOpen(t *testing.T) {
+	r := scanReport(t, nil)
+	r.Scope.PlatformNamespaces = []string{"cert-manager"}
+	res := Assess(load(t), r, allProbes(verify.Pass, verify.NotFound))
+	if a := find(t, res, aiAccess); a.Rank() != RankNothing {
+		t.Errorf("a control of rules that judge platform namespaces: %+v", a.Gaps)
+	}
+	a := find(t, res, "SP 800-53 AC-6")
+	var open []string
+	for _, g := range a.Gaps {
+		open = append(open, g.ID)
+	}
+	slices.Sort(open)
+	if !slices.Equal(open, []string{"GPW-042", "GPW-051", "GPW-054"}) {
+		t.Errorf("open: %v", open)
+	}
+}
+
+// The list in the code is the one the report schema gives.
+func TestPlatformRulesMatchTheSchema(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/report.schema.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(doc), "not judged as tenants by "+platformRules+".") {
+		t.Error("docs/report.schema.json names other rules than " + platformRules)
+	}
+	for id, want := range map[string]bool{"GPW-033": false, "GPW-034": true, "GPW-039": true, "GPW-040": false,
+		"GPW-042": true, "GPW-047": false, "GPW-055": false, "GPW-056": true, "GPW-066": true, "GPW-067": false} {
+		if skipsPlatformNamespaces(id) != want {
+			t.Errorf("%s: %v", id, !want)
+		}
+	}
+}
+
+// A rule that loses findings when its namespace is declared a platform
+// namespace must be in the list.
+func TestNoOtherRuleDropsPlatformNamespaces(t *testing.T) {
+	dr, err := collect.ScanDir("../../test/fixtures/bad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	namespaces := map[string]bool{}
+	for _, r := range dr.Resources {
+		namespaces[r.Namespace()] = true
+		if r.Kind() == "Namespace" || r.Kind() == "Project" {
+			namespaces[r.Name()] = true
+		}
+	}
+	delete(namespaces, "")
+	found := func(o rules.Options) map[string]int {
+		ran, err := rules.Run(context.Background(), catalogue(t), dr.Resources, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := map[string]int{}
+		for _, f := range ran.Findings {
+			n[f.RuleID]++
+		}
+		return n
+	}
+	declared := found(rules.Options{PlatformNamespaces: slices.Collect(maps.Keys(namespaces))})
+	for id, n := range found(rules.Options{}) {
+		if declared[id] < n && !skipsPlatformNamespaces(id) {
+			t.Errorf("%s: %d findings, %d with every namespace declared", id, n, declared[id])
+		}
+	}
+}
+
+func TestIncompleteScanIsSaid(t *testing.T) {
+	const say = "The scan is incomplete"
+	m := load(t)
+	if out := text(t, Assess(m, scanReport(t, nil), nil)); strings.Contains(out, say) {
+		t.Error("a complete scan is called incomplete")
+	}
+	unread := scanReport(t, nil)
+	unread.SkippedInputs = []report.SkippedInput{{Path: "a", Reason: "bad"}}
+	empty := scanReport(t, nil)
+	empty.Summary.Resources = 0
+	for name, r := range map[string]report.Report{
+		"unread input":  unread,
+		"no objects":    empty,
+		"not collected": scanReport(t, []rules.Skip{{RuleID: "GPW-001", Reason: rules.SkipNotCollected}}),
+		"setting":       scanReport(t, []rules.Skip{{RuleID: "GPW-001", Reason: rules.SkipSetting}}),
+	} {
+		if !strings.Contains(text(t, Assess(m, r, nil)), say) {
+			t.Errorf("%s: not said", name)
+		}
+	}
+}

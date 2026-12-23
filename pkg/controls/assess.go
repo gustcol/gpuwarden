@@ -98,6 +98,14 @@ func Assess(m Map, r report.Report, v *verify.Report) Result {
 	if v != nil {
 		res.ProbeDate = day(v.StartedAt)
 		probeStates = verifyStates(*v)
+		if otherPlatform(r.Platform, v.Platform) {
+			for id, s := range probeStates {
+				if s.count == 0 && s.gap == "" {
+					s.gap = "the probes ran on another platform than the scan"
+					probeStates[id] = s
+				}
+			}
+		}
 		res.Probed = map[string]bool{}
 		for id := range probeStates {
 			res.Probed[id] = true
@@ -154,6 +162,28 @@ func Assess(m Map, r report.Report, v *verify.Report) Result {
 	return res
 }
 
+// otherPlatform says whether probes of this platform cannot stand for a scan
+// of that one. A Slurm cluster has no probes of its own, and a scan of files
+// may not know its platform, but then a docker host is still not a cluster.
+func otherPlatform(scan, probes string) bool {
+	switch scan {
+	case rules.PlatformSlurm:
+		return false
+	case "unknown":
+		return probes == "host"
+	}
+	return scan != probes
+}
+
+// platformRules are the rules that do not judge a declared platform namespace
+// as a tenant, in the words of docs/report.schema.json.
+const platformRules = "GPW-034 to 039, 042, 048 to 054 and 056 to 066"
+
+func skipsPlatformNamespaces(id string) bool {
+	n, err := strconv.Atoi(strings.TrimPrefix(id, "GPW-"))
+	return err == nil && (n >= 34 && n <= 39 || n == 42 || n >= 48 && n <= 54 || n >= 56 && n <= 66)
+}
+
 // scanStates says for each rule of the scan how many findings it has and
 // whether it judged all of its input.
 func scanStates(r report.Report) map[string]state {
@@ -203,6 +233,11 @@ func scanStates(r report.Report) map[string]state {
 		if s.gap == "" {
 			s.gap = narrow
 		}
+		// The scan reads platform namespaces, but some rules do not count them
+		// as tenants, and nothing checks that the operator was right.
+		if s.gap == "" && r.Scope != nil && len(r.Scope.PlatformNamespaces) > 0 && skipsPlatformNamespaces(rule.ID) {
+			s.gap = "platform namespaces were declared, which this rule does not judge as tenants"
+		}
 		states[rule.ID] = s
 	}
 	// Findings are never dropped, listed rule or not.
@@ -245,11 +280,6 @@ func narrowed(r report.Report) string {
 	}
 	if len(s.TenantNamespaces) > 0 {
 		why = append(why, "tenantNamespaces")
-	}
-	// The scan reads these, but some rules do not count them as tenants, and
-	// nothing checks that the operator was right about them.
-	if len(s.PlatformNamespaces) > 0 {
-		why = append(why, "platform namespaces")
 	}
 	if len(why) == 0 {
 		return ""

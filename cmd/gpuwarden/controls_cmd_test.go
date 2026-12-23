@@ -10,6 +10,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/gustcol/gpuwarden/pkg/verify"
 )
 
 var overclaims = regexp.MustCompile(`(?i)compliant|compliance|complies|certified|meets|satisf|passes`)
@@ -158,4 +160,31 @@ func TestControlsSwappedCheckIsNotTheBestResult(t *testing.T) {
 		fmt.Fprintf(&b, "  - {id: %s, title: Privileged container, severity: high, check: host-ipc}\n", id)
 	}
 	narrowed(t, "another check", "--rules", tempFile(t, "rules.yaml", b.String()))
+}
+
+// A profile declares platform namespaces. A control whose rules judge them
+// anyway can still have the best result.
+func TestControlsOpenShiftProfileKeepsUnaffectedControls(t *testing.T) {
+	_, fine, _ := strings.Cut(twoTenants, "---\n")
+	dir := t.TempDir()
+	writeFile(t, dir, "pods.yaml", fine)
+	scan := filepath.Join(t.TempDir(), "scan.json")
+	capture(t, func() int { return run([]string{"scan", "--dir", dir, "--json", scan, "--profile", "openshift"}) })
+	var probes []verify.ProbeResult
+	for _, p := range verify.All() {
+		probes = append(probes, verify.ProbeResult{ID: p.ID, Name: p.Name, Verdict: verify.Pass,
+			Broken: &verify.ModeResult{Outcome: verify.Found}, Isolated: &verify.ModeResult{Outcome: verify.NotFound}})
+	}
+	data, err := verify.Marshal(verify.BuildReport(verify.Meta{CLI: "kubectl", Platform: "kubernetes"}, probes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, out, errOut := capture(t, func() int {
+		return run([]string{"controls", "--results", scan, "--verify", tempFile(t, "v.json", string(data))})
+	})
+	_, line, _ := strings.Cut(out, "evidence toward AI Conformance 1.37 secure_accelerator_access ")
+	line, _, _ = strings.Cut(line, "\n")
+	if !strings.HasSuffix(line, bestResult) || !strings.Contains(out, "platform namespaces") {
+		t.Errorf("%s\n%s%s", line, out, errOut)
+	}
 }
