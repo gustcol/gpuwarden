@@ -21,6 +21,9 @@ production.
 
 ### Added
 
+- A Helm chart in `charts/gpuwarden` for the scheduled scan with its Prometheus
+  exporter and, as an option, the node agent. You build the images yourself. The
+  chart has not been installed on a cluster yet.
 - `gpuwarden node-check`: isolation checks on one GPU node, for the health
   check slots of Slurm, Node Health Check and Node Problem Detector.
   Experimental: it ran on one host with an NVIDIA GPU, as a normal user, and

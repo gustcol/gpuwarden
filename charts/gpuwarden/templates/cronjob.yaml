@@ -1,0 +1,88 @@
+{{- if .Values.scan.enabled }}
+{{- $c := dict "root" . "component" "scan" }}
+# The Job shows as Failed when the scan has findings or is incomplete. The
+# metrics file is written either way.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ include "gpuwarden.fullname" . }}-scan
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gpuwarden.labels" $c | nindent 4 }}
+spec:
+  schedule: {{ .Values.scan.schedule | quote }}
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 900
+      template:
+        metadata:
+          labels:
+            {{- include "gpuwarden.labels" $c | nindent 12 }}
+        spec:
+          restartPolicy: Never
+          serviceAccountName: {{ include "gpuwarden.fullname" . }}-scanner
+          automountServiceAccountToken: true
+          {{- with include "gpuwarden.pullSecrets" . }}
+          {{- . | nindent 10 }}
+          {{- end }}
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      {{- include "gpuwarden.selectorLabels" (dict "root" . "component" "exporter") | nindent 22 }}
+                  topologyKey: kubernetes.io/hostname
+          {{- with .Values.scan.tolerations }}
+          tolerations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            runAsNonRoot: true
+            {{- if not (include "gpuwarden.openshift" .) }}
+            fsGroup: 65532
+            {{- end }}
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: scan
+              image: {{ include "gpuwarden.image" (dict "image" .Values.scan.image "key" "scan.image") | quote }}
+              imagePullPolicy: {{ .Values.scan.image.pullPolicy }}
+              args:
+                - scan
+                - --live
+                - --cli=kubectl
+                {{- if include "gpuwarden.openshift" . }}
+                - --platform=openshift
+                {{- else if eq .Values.platform "kubernetes" }}
+                - --platform=kubernetes
+                {{- end }}
+                - --metrics=/metrics/scan.prom
+                {{- range .Values.scan.extraArgs }}
+                - {{ . | quote }}
+                {{- end }}
+              env:
+                # kubectl keeps a discovery cache under HOME.
+                - name: HOME
+                  value: /tmp
+              securityContext:
+                {{- include "gpuwarden.containerSecurity" . | nindent 16 }}
+              resources:
+                {{- toYaml .Values.scan.resources | nindent 16 }}
+              volumeMounts:
+                - name: metrics
+                  mountPath: /metrics
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: metrics
+              persistentVolumeClaim:
+                claimName: {{ include "gpuwarden.fullname" . }}-metrics
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+{{- end }}

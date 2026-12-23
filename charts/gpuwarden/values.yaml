@@ -1,0 +1,100 @@
+# auto, kubernetes or openshift. auto looks for the SecurityContextConstraints
+# API. Set openshift when you render without a cluster (helm template, GitOps).
+platform: auto
+
+nameOverride: ""
+fullnameOverride: ""
+# For private registries, for example [{name: my-pull-secret}].
+imagePullSecrets: []
+
+# The image of the repository Dockerfile, used by the exporter and the agent.
+# No public image exists yet: build your own and push it. Set repository and
+# either digest or tag. A digest wins over a tag.
+image:
+  repository: ""
+  tag: ""
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# A scheduled `gpuwarden scan --live` and the exporter that serves its result
+# on /metrics. The scan reads the whole cluster with get and list only. It
+# can't read Secrets, and it changes nothing.
+scan:
+  enabled: true
+  # The scan needs gpuwarden and kubectl in one image. Build it from
+  # deploy/prometheus/Dockerfile.scanner. Same fields as image above.
+  image:
+    repository: ""
+    tag: ""
+    digest: ""
+    pullPolicy: IfNotPresent
+  # The stale alerts in prometheusRule assume an hourly run.
+  schedule: "17 * * * *"
+  # More arguments for `gpuwarden scan`, one per item, for example
+  # ["--fail-on=critical", "--profile=k3s"]. No shell reads them.
+  extraArgs: []
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {cpu: "1", memory: 1Gi}
+  exporter:
+    resources:
+      requests: {cpu: 5m, memory: 16Mi}
+      limits: {cpu: 100m, memory: 64Mi}
+  # The volume that holds the latest result. helm uninstall deletes the claim.
+  persistence:
+    size: 16Mi
+    # Empty uses the default storage class.
+    storageClassName: ""
+  # For the exporter. The scan pod always runs on the node of the exporter.
+  nodeSelector: {}
+  tolerations: []
+
+# The node agent, one pod per GPU node. Off by default.
+#
+# What it gets when enabled: a service account token that can get and list ALL
+# pods in the cluster (every pod spec, with inline environment variables), and
+# get and list DeviceClasses, ResourceClaims and ResourceClaimTemplates. It asks
+# only for the pods of its own node, but RBAC can't enforce that. It also calls
+# the DCGM exporter on the node. It runs without root, host mounts or host
+# namespaces.
+agent:
+  enabled: false
+  # A second opt-in, with host access. The agent then runs as root in the host
+  # PID namespace with CAP_SYS_PTRACE and the spc_t SELinux type. It can list
+  # the open files of every process on the node and attach to them. The
+  # namespace must allow the privileged Pod Security level. On OpenShift it
+  # also needs an SCC that this chart does not create. See docs/TELEMETRY.md.
+  hostPID: false
+  interval: 15s
+  # A DCGM exporter the pod can reach on its own node (hostPort 9400 or
+  # hostNetwork). Empty records the pod inventory only.
+  dcgmURL: "http://$(NODE_IP):9400/metrics"
+  resources:
+    requests: {cpu: 10m, memory: 32Mi}
+    limits: {cpu: 100m, memory: 128Mi}
+  # Helm merges this map with yours. To drop the default label, set it to null.
+  nodeSelector:
+    nvidia.com/gpu.present: "true"
+  tolerations:
+    - key: nvidia.com/gpu
+      operator: Exists
+      effect: NoSchedule
+
+# NetworkPolicies for the chart's own pods. They need a network plugin that
+# enforces them.
+networkPolicy:
+  enabled: true
+  # The only namespace that may reach the metrics ports. Name one that exists
+  # and that tenants can't create. Empty means monitoring, or
+  # openshift-user-workload-monitoring on OpenShift.
+  monitoringNamespace: ""
+
+# Both need the Prometheus Operator CRDs, and scan.enabled.
+serviceMonitor:
+  enabled: false
+  interval: 60s
+  # Labels your Prometheus selects ServiceMonitors by.
+  labels: {}
+prometheusRule:
+  enabled: false
+  labels: {}

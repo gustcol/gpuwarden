@@ -1,0 +1,18 @@
+{{- if .Values.scan.enabled }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "gpuwarden.fullname" . }}-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gpuwarden.labels" (dict "root" . "component" "exporter") | nindent 4 }}
+spec:
+  # The scan pod is scheduled on the node of the exporter, so one node is enough.
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.scan.persistence.storageClassName }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.scan.persistence.size | quote }}
+{{- end }}

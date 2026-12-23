@@ -1,0 +1,9 @@
+apiVersion: v2
+name: gpuwarden
+description: Read-only tenant isolation checks for shared GPU clusters.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://www.gpuwarden.com
+sources:
+  - https://github.com/gustcol/gpuwarden

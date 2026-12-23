@@ -1,0 +1,70 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- if .Values.scan.enabled }}
+{{- $e := dict "root" . "component" "exporter" }}
+{{- $s := dict "root" . "component" "scan" }}
+# Only the monitoring namespace may reach the exporter, and the exporter may
+# connect to nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "gpuwarden.fullname" . }}-exporter
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gpuwarden.labels" $e | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "gpuwarden.selectorLabels" $e | nindent 6 }}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "gpuwarden.monitoringNamespace" . | quote }}
+      ports:
+        - protocol: TCP
+          port: 9403
+  egress: []
+---
+# Nothing connects to the scan pod. Its egress stays open because the address
+# of the API server differs from cluster to cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "gpuwarden.fullname" . }}-scan
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gpuwarden.labels" $s | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "gpuwarden.selectorLabels" $s | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress: []
+{{- end }}
+{{- if .Values.agent.enabled }}
+{{- $a := dict "root" . "component" "agent" }}
+---
+# Egress stays open for the API server and the DCGM exporter on the node.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "gpuwarden.fullname" . }}-agent
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gpuwarden.labels" $a | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "gpuwarden.selectorLabels" $a | nindent 6 }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ include "gpuwarden.monitoringNamespace" . | quote }}
+      ports:
+        - protocol: TCP
+          port: 9402
+{{- end }}
+{{- end }}

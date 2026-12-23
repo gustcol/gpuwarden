@@ -103,6 +103,7 @@ names first.
 - [Node agent and telemetry](docs/TELEMETRY.md)
 - [Cross-layer rules](docs/CORRELATE.md), with their evaluation and limits
 - [Integrations](docs/INTEGRATIONS.md): the plan for Prometheus, OpenShift, Slurm and others
+- [Helm chart](docs/INTEGRATIONS.md#helm-chart) for the scheduled scan and the node agent, not yet installed on a cluster
 - [JSON report format](docs/report-schema.md)
 
 ## Use it safely

@@ -1,0 +1,36 @@
+{{- include "gpuwarden.validate" . }}
+{{- if .Values.scan.enabled }}
+{{- $c := dict "root" . "component" "scanner" }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ include "gpuwarden.fullname" . }}-scanner
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "gpuwarden.labels" $c | nindent 4 }}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "gpuwarden.clusterName" $c }}
+  labels:
+    {{- include "gpuwarden.labels" $c | nindent 4 }}
+rules:
+  {{- .Files.Get "files/scanner-rules.yaml" | trim | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "gpuwarden.clusterName" $c }}
+  labels:
+    {{- include "gpuwarden.labels" $c | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "gpuwarden.clusterName" $c }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "gpuwarden.fullname" . }}-scanner
+    namespace: {{ .Release.Namespace }}
+{{- end }}

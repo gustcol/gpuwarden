@@ -5,7 +5,8 @@ input, the UFM collector below, the [Prometheus output](#prometheus-output),
 the [SARIF output](#sarif-output), the NetObserv converter, the
 [node check](#node-check), the
 [AI Cluster Runtime validator](#nvidia-ai-cluster-runtime-validator) and the
-[DefectDojo](#defectdojo) and [OpenReports](#openreports) files are built.
+[DefectDojo](#defectdojo) and [OpenReports](#openreports) files are built,
+and so is a [Helm chart](#helm-chart).
 The validator has not run inside AI Cluster Runtime yet. The rest is not built.
 The
 [roadmap](https://www.gpuwarden.com/roadmap) shows the status of each item.
@@ -54,7 +55,8 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
    ([details](flows-schema.md#netobserv-input)). Next is a run against a live
    FlowCollector on Kubernetes and on OpenShift.
 2. **Prometheus output.** Built, see below. Not yet run on a cluster.
-3. **Helm chart.** Trying the agent on a cluster should take one command.
+3. **Helm chart.** Built, see [below](#helm-chart). Not yet installed on a
+   cluster.
 4. **Slurm sources and SARIF.** SARIF is built and was tried on GitHub, see
    below. The Slurm sources are not in it.
 5. **OpenTelemetry, OpenReports, Hubble and Tetragon**, when a user asks for one.
@@ -315,6 +317,81 @@ A cluster administrator has to
 - If the node of the exporter can't take the scan pod, scans stop until it can.
 - There is no Grafana dashboard. We had no way to check one here, so we left it
   out.
+
+## Helm chart
+
+[`charts/gpuwarden`](../charts/gpuwarden) installs the scheduled scan with its
+exporter, and the node agent if you ask for it. It has been rendered and
+checked, but not installed on a cluster yet.
+
+No image is published, so build and push your own first. The scan needs a
+second image with `kubectl` in it:
+
+```bash
+docker build -t REGISTRY/gpuwarden:dev .
+docker build -t REGISTRY/gpuwarden-scanner:dev \
+  --build-arg GPUWARDEN_IMAGE=REGISTRY/gpuwarden:dev \
+  -f deploy/prometheus/Dockerfile.scanner .
+docker push REGISTRY/gpuwarden:dev
+docker push REGISTRY/gpuwarden-scanner:dev
+
+kubectl create namespace gpuwarden-system
+kubectl label namespace gpuwarden-system pod-security.kubernetes.io/enforce=restricted
+helm install gpuwarden charts/gpuwarden -n gpuwarden-system \
+  --set image.repository=REGISTRY/gpuwarden --set image.tag=dev \
+  --set scan.image.repository=REGISTRY/gpuwarden-scanner --set scan.image.tag=dev
+```
+
+Use `image.digest` and `scan.image.digest` to pin the images. A digest wins over
+a tag. [`values.yaml`](../charts/gpuwarden/values.yaml) describes the other
+settings, and unknown keys are refused. Use the chart or the manifests in
+`deploy/`, not both.
+
+| Part | Default | What it may do |
+|---|---|---|
+| Scan CronJob | on | `get` and `list` on the kinds in `deploy/scanner-rbac.yaml`, cluster-wide. No Secrets |
+| Exporter | with the scan | Nothing. It has no token |
+| Agent (`agent.enabled`) | off | `get` and `list` on all pods and on three DRA kinds, see [RBAC scope](TELEMETRY.md#rbac-scope) |
+| Agent with `agent.hostPID` | off | The same, plus root, `CAP_SYS_PTRACE` and the host PID namespace |
+
+`serviceMonitor.enabled` and `prometheusRule.enabled` add the objects for the
+Prometheus Operator, with the [alerts](#alerts) listed above. They need its
+CRDs. The NetworkPolicies are on by default and let only the namespace in
+`networkPolicy.monitoringNamespace` reach the metrics ports.
+
+The agent with `hostPID` needs the namespace at the `privileged` Pod Security
+level. The install notes show the command. The chart does not change namespaces.
+
+On OpenShift the chart notices the SCC API, drops the fixed `fsGroup`, adds
+`--platform=openshift` to the scan and uses
+`openshift-user-workload-monitoring`. If you render without a cluster
+(`helm template`, some GitOps tools), set `platform=openshift`. The scan, the
+exporter and the default agent run under `restricted-v2`. The `hostPID` agent
+needs an SCC, which the chart never creates: see
+[hostPID variant](TELEMETRY.md#hostpid-variant-opt-in) and use the service
+account name from the install notes.
+
+`helm uninstall` removes everything the chart created, the volume claim and the
+finished scan Jobs included. Whether the volume behind the claim is deleted
+depends on the reclaim policy of its storage class. The namespace stays, with
+any label or SCC you added yourself.
+
+### What GPUWarden says about its own chart
+
+A scan of the rendered chart reports these, and they are expected:
+
+- GPW-017 (low) on the scan and agent pods: they mount a service account token,
+  because both call the API. The exporter mounts none.
+- With `agent.hostPID` also GPW-002, GPW-005 and GPW-012: host PID namespace,
+  `SYS_PTRACE` and root are what that option asks for.
+
+It also lists some encryption settings as not judged, since rendered files don't
+show them. The volume claim names no StorageClass. Set
+`scan.persistence.storageClassName` if the result has to be on an encrypted one.
+A live scan reports on the install namespace too, for example that it has no
+quota.
+
+`tools/chart-test.sh` runs the chart checks without a cluster.
 
 ## NVIDIA AI Cluster Runtime validator
 
