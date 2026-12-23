@@ -49,10 +49,13 @@ production.
 - `deploy/ai-cloud-validation`: a step script and two configs for NVIDIA's AI
   Cloud Validation Suite (`isvctl`). Tried with suite v1.2.0 on saved test files
   only. No provider has used it.
-- `gpuwarden scan`: 97 rules for Kubernetes, OpenShift, Slurm and InfiniBand.
+- `gpuwarden scan`: 98 rules for Kubernetes, OpenShift, Slurm and InfiniBand.
   It reads a live cluster (not for InfiniBand) or saved files, changes nothing,
   and writes text, JSON or a single HTML page. A check it could not run is
   listed as skipped.
+- GPW-066 reports an inference server (vLLM, SGLang, Triton, TGI, Ollama or the
+  Dynamo frontend) that other tenants can call without authentication. A live
+  scan now also lists admin network policies.
 - GPW-058 to GPW-061: secondary networks on Kubernetes and OpenShift (Multus,
   SR-IOV, macvlan and others). They read manifests and live objects, say what
   they cannot judge, and have not been tried on a real cluster.

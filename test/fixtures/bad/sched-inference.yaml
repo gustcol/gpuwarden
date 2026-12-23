@@ -59,3 +59,27 @@ spec:
         - name: vllm
           image: vllm/vllm-openai:v0.21.0
           env: [{name: VLLM_SERVER_DEV_MODE, value: "1"}]
+---
+# GPW-066: a server with no key in a namespace with no NetworkPolicy.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-serving
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-open               # GPW-066
+  namespace: tenant-serving
+spec:
+  selector:
+    matchLabels: {app: vllm-open}
+  template:
+    metadata:
+      labels: {app: vllm-open}
+    spec:
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:v0.35.0
+          args: ["--model", "m"]
+          ports: [{containerPort: 8000}]

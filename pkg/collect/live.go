@@ -133,6 +133,11 @@ var namespacedKinds = []kindSpec{
 	// rules do not evaluate their content.
 	{arg: "ciliumnetworkpolicies.cilium.io", kind: "CiliumNetworkPolicy", optionalAPI: true},
 	{arg: "ciliumclusterwidenetworkpolicies.cilium.io", kind: "CiliumClusterwideNetworkPolicy", optionalAPI: true, clusterScoped: true},
+	// Admin policies can allow or deny ingress ahead of any NetworkPolicy.
+	// GPW-066 does not evaluate them, it says that they are there.
+	{arg: "adminnetworkpolicies.policy.networking.k8s.io", kind: "AdminNetworkPolicy", optionalAPI: true, clusterScoped: true},
+	{arg: "baselineadminnetworkpolicies.policy.networking.k8s.io", kind: "BaselineAdminNetworkPolicy", optionalAPI: true, clusterScoped: true},
+	{arg: "clusternetworkpolicies.policy.networking.k8s.io", kind: "ClusterNetworkPolicy", optionalAPI: true, clusterScoped: true},
 	{arg: "deployments", kind: "Deployment"},
 	{arg: "statefulsets", kind: "StatefulSet"},
 	{arg: "daemonsets", kind: "DaemonSet", clusterView: true},

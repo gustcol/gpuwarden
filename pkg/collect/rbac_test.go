@@ -80,6 +80,7 @@ func TestScannerRBACIsReadOnlyAndCoversCollector(t *testing.T) {
 		"runtimeclasses", "ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies",
 		"deviceclasses", "resourceslices", "resourceclaims", "resourceclaimtemplates",
 		"clusterqueues", "localqueues", "queues", "rayclusters",
+		"adminnetworkpolicies", "baselineadminnetworkpolicies", "clusternetworkpolicies",
 		"apiservers", "networks", "felixconfigurations", "kbsconfigs", "trusteeconfigs",
 	} {
 		if !granted[res] {

@@ -103,7 +103,9 @@ func (p vgpuProduct) shares(c map[string]any) bool {
 }
 
 // migMode reports a pod that asked for MIG instances, which the hardware
-// limits.
+// limits. The pod's annotation is enough for HAMi: its scheduler skips every
+// card whose operating mode the annotation does not name
+// (pkg/device/nvidia/device.go, checkType; the same since v2.5.0).
 func (p vgpuProduct) migMode(res model.Resource) bool {
 	return podAnnotations(res)[p.modeAnnotation] == "mig"
 }

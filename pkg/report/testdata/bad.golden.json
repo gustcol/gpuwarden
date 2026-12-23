@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 79,
+    "ruleCount": 80,
     "bySeverity": {
       "critical": 9,
       "high": 36,
       "low": 7,
-      "medium": 27
+      "medium": 28
     },
     "rules": [
       {
@@ -667,6 +667,16 @@
         "applied": true
       },
       {
+        "id": "GPW-066",
+        "title": "Inference server that other tenants can call without authentication",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
         "id": "GPW-300",
         "title": "Pod in a confidential namespace does not use a confidential runtime class",
         "severity": "high",
@@ -809,13 +819,13 @@
     ]
   },
   "summary": {
-    "resources": 105,
-    "findings": 292,
+    "resources": 107,
+    "findings": 299,
     "bySeverity": {
       "critical": 20,
-      "high": 77,
-      "low": 37,
-      "medium": 158
+      "high": 78,
+      "low": 38,
+      "medium": 163
     }
   },
   "findings": [
@@ -1394,6 +1404,24 @@
         "tenant-isolation/network"
       ],
       "fingerprint": "v1:78b9c9529cebdc4da37963db575417431592eb3603284f6f347027f004fa22a6"
+    },
+    {
+      "ruleId": "GPW-010",
+      "severity": "high",
+      "title": "Tenant namespace without NetworkPolicy",
+      "namespace": "tenant-serving",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "tenant-serving",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no NetworkPolicy",
+      "remediation": "Add a default-deny NetworkPolicy and allow only the flows the tenant needs.",
+      "controls": [
+        "tenant-isolation/network"
+      ],
+      "fingerprint": "v1:20b04d6ad2dd52a318bf10d599b4f0be5437700d0b7741c0488b00960611669e"
     },
     {
       "ruleId": "GPW-015",
@@ -2910,6 +2938,24 @@
       "fingerprint": "v1:7d76213cde0e5409980d18f6f72400a7dd645c6e367b0cd0d681836fd3d29b5d"
     },
     {
+      "ruleId": "GPW-011",
+      "severity": "medium",
+      "title": "Tenant namespace without ResourceQuota",
+      "namespace": "tenant-serving",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "tenant-serving",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no ResourceQuota",
+      "remediation": "Add a ResourceQuota that caps GPU, CPU and memory for the tenant.",
+      "controls": [
+        "tenant-isolation/resources"
+      ],
+      "fingerprint": "v1:5f6a84faf4a889a86e5a53402e2e03cd49057710cebbb3a88b0aa9265305c924"
+    },
+    {
       "ruleId": "GPW-012",
       "severity": "medium",
       "title": "Container can run as root",
@@ -3522,6 +3568,24 @@
       "fingerprint": "v1:9e220281c1e974a9f2d47c55a487456164e115fc233e97f95e73f4e4f9b814c8"
     },
     {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-serving",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "tenant-serving",
+        "name": "vllm-open",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container vllm does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:4b4f4ed077006544286d56f6f64d8753484a14c653de6cf6108cf4259f91527e"
+    },
+    {
       "ruleId": "GPW-013",
       "severity": "medium",
       "title": "Container allows privilege escalation",
@@ -4116,6 +4180,24 @@
       "fingerprint": "v1:47f8d74baf4918b8b0be4440d4a44c42fd485697850157af27c0b938256ae65a"
     },
     {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-serving",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "tenant-serving",
+        "name": "vllm-open",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container vllm does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:e1513ab9f7496b27035c104e718a69400bba16dc00eb94f6c9ebf7feea73f21f"
+    },
+    {
       "ruleId": "GPW-014",
       "severity": "medium",
       "title": "Container uses a hostPort",
@@ -4276,6 +4358,24 @@
         "tenant-isolation/pod-security"
       ],
       "fingerprint": "v1:02b63e7f86089eeaed19a7114dd1d7f8baa9fe686cf9d10816aa98e69e6705e3"
+    },
+    {
+      "ruleId": "GPW-022",
+      "severity": "medium",
+      "title": "Namespace without Pod Security Admission enforce label",
+      "namespace": "tenant-serving",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "tenant-serving",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no pod-security.kubernetes.io/enforce label",
+      "remediation": "Label the namespace pod-security.kubernetes.io/enforce=restricted (or baseline at the least). On OpenShift, SCC admission is the main control and this rule does not run when the platform is known.",
+      "controls": [
+        "tenant-isolation/pod-security"
+      ],
+      "fingerprint": "v1:25ad971715d2154025bc88a84caf50926aca7a9c81de521eaacc4294959dafd6"
     },
     {
       "ruleId": "GPW-031",
@@ -5232,6 +5332,24 @@
       "fingerprint": "v1:fe564432ae7ecf4145403f1ac49df53fd981b228e907bf948c1385c670e2a9aa"
     },
     {
+      "ruleId": "GPW-066",
+      "severity": "medium",
+      "title": "Inference server that other tenants can call without authentication",
+      "namespace": "tenant-serving",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "tenant-serving",
+        "name": "vllm-open",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container vllm serves vLLM on port 8000 with no --api-key or VLLM_API_KEY, and the namespace has no NetworkPolicy",
+      "remediation": "Allow ingress to the server only from the callers that need it, with a NetworkPolicy, or bind it to loopback behind an authenticating proxy. A key helps too (--api-key, VLLM_API_KEY, API_KEY), but vLLM's covers only the /v1, /v2, /inference and /cohere paths, so keep the NetworkPolicy. Ollama has no key at all.",
+      "controls": [
+        "tenant-isolation/network"
+      ],
+      "fingerprint": "v1:69f526017d2b9a843437b0cfd14d9cf1aaf7f0508e71c732cd477b94e6abb60f"
+    },
+    {
       "ruleId": "GPW-301",
       "severity": "medium",
       "title": "Pod uses a development or debug confidential runtime class",
@@ -6014,6 +6132,24 @@
         "tenant-isolation/identity"
       ],
       "fingerprint": "v1:3146bfb7d1f29d575b6a8ca02328d673e64bb0edfb00a014f6a939c7ece28f78"
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-serving",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "tenant-serving",
+        "name": "vllm-open",
+        "apiVersion": "apps/v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ],
+      "fingerprint": "v1:76f0a10f4c0ef4b3c46e993580513f8b749c7eb83c10f6071156228676cda2e2"
     },
     {
       "ruleId": "GPW-024",

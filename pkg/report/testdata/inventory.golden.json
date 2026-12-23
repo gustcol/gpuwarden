@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 79,
+    "ruleCount": 80,
     "bySeverity": {
       "critical": 9,
       "high": 36,
       "low": 7,
-      "medium": 27
+      "medium": 28
     },
     "rules": [
       {
@@ -659,6 +659,16 @@
       {
         "id": "GPW-065",
         "title": "Tenants share GPUs through HAMi, Volcano vGPU or KAI fractions",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-066",
+        "title": "Inference server that other tenants can call without authentication",
         "severity": "medium",
         "platforms": [
           "kubernetes",

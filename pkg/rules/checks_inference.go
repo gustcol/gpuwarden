@@ -436,7 +436,7 @@ func InferenceNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 	if id == "" {
 		return nil
 	}
-	var commands, hosts, modes []string
+	var commands, hosts, modes, lora, admin []string
 	o.tenantPods(resources, func(_ model.Resource, spec map[string]any, place string) {
 		for _, c := range model.Containers(spec) {
 			if _, unread := commandWords(c); unread {
@@ -447,6 +447,12 @@ func InferenceNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 			}
 			if _, unread := adminHost(c); adminAPI(c) && unread {
 				hosts = append(hosts, place+" container "+cname(c))
+			}
+			if loraUnread(c) {
+				lora = append(lora, place+" container "+cname(c))
+			}
+			if adminUnread(c) {
+				admin = append(admin, place+" container "+cname(c))
 			}
 		}
 	})
@@ -462,5 +468,44 @@ func InferenceNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 	add("command not judged (%s): it starts a shell in a form that is not read, is too long or nested too deep, or leaves a quote open", commands)
 	add("VLLM_SERVER_DEV_MODE not judged (%s): it is not a number vLLM accepts, or comes from a reference that is not read", modes)
 	add("DYN_FRONTEND_ADMIN_HOST not judged (%s): it comes from a reference or a variable the scan cannot read", hosts)
+	add("VLLM_ALLOW_RUNTIME_LORA_UPDATING not judged (%s): it may come from envFrom or a reference that is not read", lora)
+	add("Dynamo frontend admin API not judged (%s): DYN_ENABLE_FRONTEND_ADMIN_API or DYN_FRONTEND_ADMIN_HOST may come from envFrom or a reference that is not read", admin)
 	return out
+}
+
+// hiddenSwitch reports a variable whose value the scan cannot see: it comes
+// from a reference, or envFrom may set it.
+func hiddenSwitch(c map[string]any, name string) bool {
+	e := envEntry(c, name)
+	if e == nil {
+		return envFromMay(c, name)
+	}
+	return !literal(e)
+}
+
+// loraUnread reports that GPW-064 cannot tell whether runtime LoRA loading is on.
+func loraUnread(c map[string]any) bool {
+	words, _ := commandWords(c)
+	return len(flagValue(words, "--enable-lora", "")) > 0 && hiddenSwitch(c, "VLLM_ALLOW_RUNTIME_LORA_UPDATING")
+}
+
+// adminUnread reports that the Dynamo admin API may be on and reachable, and
+// the scan cannot tell. Without a reference, envFrom counts only on a
+// container that runs the frontend.
+func adminUnread(c map[string]any) bool {
+	const enable, address = "DYN_ENABLE_FRONTEND_ADMIN_API", "DYN_FRONTEND_ADMIN_HOST"
+	host, unread := adminHost(c)
+	hostFromSource := envEntry(c, address) == nil && envFromMay(c, address)
+	if adminAPI(c) {
+		return host == "" && !unread && hostFromSource
+	}
+	if !hiddenSwitch(c, enable) {
+		return false
+	}
+	found, script := servers(c)
+	frontend := script == serverDynamo || slices.ContainsFunc(found, func(l launched) bool { return l.server == serverDynamo })
+	if envEntry(c, enable) == nil && !frontend {
+		return false
+	}
+	return host != "" || unread || hostFromSource
 }
