@@ -1,16 +1,7 @@
-# Made up manifest for one test upload. The pod is unsafe on purpose.
 apiVersion: v1
-kind: Namespace
+kind: PersistentVolumeClaim
 metadata:
-  name: tenant-a
----
-apiVersion: v1
-kind: Pod
-metadata:
-  name: shares-host
-  namespace: tenant-a
+  name: odd
+  namespace: platform
 spec:
-  hostPID: false
-  containers:
-    - name: main
-      image: registry.example.com/app:1.0
+  storageClassName: 7
