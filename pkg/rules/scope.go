@@ -131,6 +131,7 @@ var checkNeeds = map[string][]string{
 	"secnet-no-policy":       {kindNetDef, kindMultiNetPolicy, "Pod"},
 	"gpu-share-tenants":      {"Pod"},
 	"inference-open-server":  {"NetworkPolicy", kindCiliumPolicy, kindCiliumClusterPol},
+	"gpu-metrics-open":       {"NetworkPolicy", kindCiliumPolicy, kindCiliumClusterPol},
 }
 
 // gpuSharingKinds are what the sharing rules read: the ClusterPolicy or
@@ -177,6 +178,9 @@ var checkPartial = map[string][]string{
 	// The Namespace object says that a file holds the namespace's policies,
 	// and admin policies turn a finding into a note.
 	"inference-open-server": {"Namespace", "AdminNetworkPolicy", "BaselineAdminNetworkPolicy", "ClusterNetworkPolicy"},
+	// Services publish an exporter beyond its pod, and the exporter's config
+	// file is in a ConfigMap.
+	"gpu-metrics-open": {"Namespace", "AdminNetworkPolicy", "BaselineAdminNetworkPolicy", "ClusterNetworkPolicy", "Service", "ConfigMap"},
 }
 
 var sccGrantKinds = []string{"SecurityContextConstraints", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"}
@@ -357,6 +361,8 @@ type scope struct {
 	nonRoot   map[[2]string]bool
 	// open is what GPW-066 reads once for all pods.
 	open *openCache
+	// metrics is what GPW-067 reads once for all pods.
+	metrics *metricsCache
 }
 
 // newScope builds the part of a scope that every user of it needs.

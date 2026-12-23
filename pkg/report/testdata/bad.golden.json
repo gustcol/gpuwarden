@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 80,
+    "ruleCount": 81,
     "bySeverity": {
       "critical": 9,
       "high": 36,
       "low": 7,
-      "medium": 28
+      "medium": 29
     },
     "rules": [
       {
@@ -677,6 +677,16 @@
         "applied": true
       },
       {
+        "id": "GPW-067",
+        "title": "GPU metrics that name other tenants' pods are open to tenant pods",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
         "id": "GPW-300",
         "title": "Pod in a confidential namespace does not use a confidential runtime class",
         "severity": "high",
@@ -819,13 +829,13 @@
     ]
   },
   "summary": {
-    "resources": 107,
-    "findings": 299,
+    "resources": 109,
+    "findings": 308,
     "bySeverity": {
-      "critical": 20,
-      "high": 78,
-      "low": 38,
-      "medium": 163
+      "critical": 21,
+      "high": 79,
+      "low": 39,
+      "medium": 169
     }
   },
   "findings": [
@@ -900,6 +910,24 @@
         "tenant-isolation/ipc"
       ],
       "fingerprint": "v1:127d73e2b2a9bb8a8f8bcde594d6dbd6b95eb967d8c4fa9d7ecb9fb01020d76b"
+    },
+    {
+      "ruleId": "GPW-008",
+      "severity": "critical",
+      "title": "GPU, InfiniBand or IPMI device path mounted directly",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "gpu-operator",
+        "name": "nvidia-dcgm-exporter",
+        "apiVersion": "apps/v1"
+      },
+      "message": "mounts GPU device path /var/lib/kubelet/pod-resources directly",
+      "remediation": "Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia). Get RDMA devices through a device plugin resource and IMEX channels through a ComputeDomain claim, not through /dev/infiniband or /dev/nvidia-caps-imex-channels. A tenant pod needs no IPMI device; leave BMC access to platform components.",
+      "controls": [
+        "tenant-isolation/gpu"
+      ],
+      "fingerprint": "v1:8d4a255b93f38ec47a5093570a0f80944990c6e637b10760c6f6e17ac27a01e0"
     },
     {
       "ruleId": "GPW-008",
@@ -1278,6 +1306,24 @@
         "tenant-isolation/gpu"
       ],
       "fingerprint": "v1:5e344f2105a9656cfd0409b796ae0e6f83e542e1c1bc28d581dfa6e23dc0c097"
+    },
+    {
+      "ruleId": "GPW-010",
+      "severity": "high",
+      "title": "Tenant namespace without NetworkPolicy",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "gpu-operator",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no NetworkPolicy",
+      "remediation": "Add a default-deny NetworkPolicy and allow only the flows the tenant needs.",
+      "controls": [
+        "tenant-isolation/network"
+      ],
+      "fingerprint": "v1:3a92e0173fc3a5cfcab872c4fff2abc0398b1c24903155229ae5af0af83b2d8d"
     },
     {
       "ruleId": "GPW-010",
@@ -2635,6 +2681,24 @@
       "ruleId": "GPW-006",
       "severity": "medium",
       "title": "Host path volume",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "gpu-operator",
+        "name": "nvidia-dcgm-exporter",
+        "apiVersion": "apps/v1"
+      },
+      "message": "mounts host path /var/lib/kubelet/pod-resources",
+      "remediation": "Use a PersistentVolumeClaim or an emptyDir. Host paths outlive the pod and are shared by every tenant on the node.",
+      "controls": [
+        "tenant-isolation/storage"
+      ],
+      "fingerprint": "v1:989c3701d9f6b52f6907c5ffc113b317768576940438a83c1a810c9d9a19268e"
+    },
+    {
+      "ruleId": "GPW-006",
+      "severity": "medium",
+      "title": "Host path volume",
       "namespace": "tenant-bad",
       "resource": {
         "kind": "CronJob",
@@ -2792,6 +2856,24 @@
         "tenant-isolation/storage"
       ],
       "fingerprint": "v1:5c70a36481a10cf2ba4e1d8dab37bd988040189d10198e4730bbd953b12db0c2"
+    },
+    {
+      "ruleId": "GPW-011",
+      "severity": "medium",
+      "title": "Tenant namespace without ResourceQuota",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "gpu-operator",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no ResourceQuota",
+      "remediation": "Add a ResourceQuota that caps GPU, CPU and memory for the tenant.",
+      "controls": [
+        "tenant-isolation/resources"
+      ],
+      "fingerprint": "v1:091ced7a95f76ed1cdd341550d7b6291d08637bd90b29c09daa075d003f2114b"
     },
     {
       "ruleId": "GPW-011",
@@ -2972,6 +3054,24 @@
         "tenant-isolation/privilege"
       ],
       "fingerprint": "v1:70e84d0c4fb06aa398fd0edcb907897ce36cebe0c289aa5258240c62f46bff49"
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "gpu-operator",
+        "name": "nvidia-dcgm-exporter",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container nvidia-dcgm-exporter does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:ea3e777a3635fdd6f3e7fa64add264be67a19a5a7517ad15f368740f2da4e53c"
     },
     {
       "ruleId": "GPW-012",
@@ -3611,6 +3711,24 @@
       "resource": {
         "kind": "DaemonSet",
         "namespace": "gpu-operator",
+        "name": "nvidia-dcgm-exporter",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container nvidia-dcgm-exporter does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:130a82207a5f594d8008449367541478abefb783319705805cd28711d7854796"
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "gpu-operator",
         "name": "nvidia-device-plugin-daemonset",
         "apiVersion": "apps/v1"
       },
@@ -4232,6 +4350,24 @@
         "tenant-isolation/gpu"
       ],
       "fingerprint": "v1:39641c00a8e537193e0c8dd4bee09f4810628208ee57aceae4b2767fe0d01b4a"
+    },
+    {
+      "ruleId": "GPW-022",
+      "severity": "medium",
+      "title": "Namespace without Pod Security Admission enforce label",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "gpu-operator",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no pod-security.kubernetes.io/enforce label",
+      "remediation": "Label the namespace pod-security.kubernetes.io/enforce=restricted (or baseline at the least). On OpenShift, SCC admission is the main control and this rule does not run when the platform is known.",
+      "controls": [
+        "tenant-isolation/pod-security"
+      ],
+      "fingerprint": "v1:22f9b5282b73f3cee8f382ccf13bef219da5067b7d94fb3a26bc96d853f7b6ad"
     },
     {
       "ruleId": "GPW-022",
@@ -5350,6 +5486,24 @@
       "fingerprint": "v1:69f526017d2b9a843437b0cfd14d9cf1aaf7f0508e71c732cd477b94e6abb60f"
     },
     {
+      "ruleId": "GPW-067",
+      "severity": "medium",
+      "title": "GPU metrics that name other tenants' pods are open to tenant pods",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "gpu-operator",
+        "name": "nvidia-dcgm-exporter",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container nvidia-dcgm-exporter serves dcgm-exporter metrics with namespace, pod and container names on port 9400 with no authentication, and the namespace has no NetworkPolicy",
+      "remediation": "Add a NetworkPolicy in the exporter's namespace that selects its pods and allows the metrics port only from the monitoring namespace, and do not publish the port with hostNetwork, hostPort, NodePort or LoadBalancer. If you cannot, turn on authentication (dcgm-exporter takes --web-config-file with basic_auth_users or client certificates, AMD's exporter can sit behind kube-rbac-proxy) and give the scraper the credentials.",
+      "controls": [
+        "tenant-isolation/network"
+      ],
+      "fingerprint": "v1:d035ed1633830316559d37900964a11d2b4e79610a0ab9d2994e79646db2129e"
+    },
+    {
       "ruleId": "GPW-301",
       "severity": "medium",
       "title": "Pod uses a development or debug confidential runtime class",
@@ -5556,6 +5710,24 @@
         "tenant-isolation/identity"
       ],
       "fingerprint": "v1:b515952ea41311f710b1e1cbbfcbd682ec370a46d6cd768df9ce04d6bf7bdac8"
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "gpu-operator",
+        "name": "nvidia-dcgm-exporter",
+        "apiVersion": "apps/v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ],
+      "fingerprint": "v1:b64d35a1447fd4afa59925a50927aba044be2d6073f7f05d5310342fc649bab9"
     },
     {
       "ruleId": "GPW-017",

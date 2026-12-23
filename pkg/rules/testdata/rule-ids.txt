@@ -67,6 +67,7 @@ GPW-063 inline-network-volume
 GPW-064 inference-admin-switch
 GPW-065 gpu-share-tenants
 GPW-066 inference-open-server
+GPW-067 gpu-metrics-open
 GPW-100 slurm-constrain-devices
 GPW-101 slurm-proctrack
 GPW-102 slurm-task-cgroup

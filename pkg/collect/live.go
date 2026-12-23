@@ -145,6 +145,9 @@ var namespacedKinds = []kindSpec{
 	{arg: "cronjobs", kind: "CronJob"},
 	{arg: "deploymentconfigs", kind: "DeploymentConfig", optionalAPI: true},
 	{arg: "serviceaccounts", kind: "ServiceAccount"},
+	// A NodePort or LoadBalancer Service publishes a GPU metrics exporter
+	// (GPW-067).
+	{arg: "services", kind: "Service"},
 	{arg: "roles", kind: "Role"},
 	{arg: "rolebindings", kind: "RoleBinding"},
 	{arg: "clusterroles", kind: "ClusterRole", clusterScoped: true},
@@ -496,17 +499,37 @@ func multusConfigMap(r model.Resource) bool {
 	return ok && r.Name() == "multus-daemon-config"
 }
 
+// exporterConfigMap says whether r holds a dcgm-exporter config file, which
+// says where its metrics listen (GPW-067).
+func exporterConfigMap(r model.Resource) bool {
+	data := model.Map(r, "data")
+	// A file of the wrong type is kept, so that the rule can say so.
+	if v := data["config.yaml"]; v != nil {
+		if _, ok := v.(string); !ok {
+			return true
+		}
+	}
+	for _, v := range data {
+		s, ok := v.(string)
+		if ok && strings.Contains(s, "version:") && (strings.Contains(s, "web_config_file") ||
+			strings.Contains(s, "outputs:") && strings.Contains(s, "prometheus")) {
+			return true
+		}
+	}
+	return false
+}
+
 // ciliumKeys are the only settings of cilium-config the scan keeps (GPW-322).
 var ciliumKeys = []string{"enable-wireguard", "enable-ipsec", "enable-ztunnel", "encrypt-node"}
 
 // FilterConfigMaps drops every ConfigMap that is not a GPU config, the Multus
-// daemon config or the Cilium config, and cuts the Cilium config down to ciliumKeys. A GPU config is
+// daemon config, a dcgm-exporter config file or the Cilium config, and cuts the Cilium config down to ciliumKeys. A GPU config is
 // kept whole whatever its name, so the cut can never remove a GPU finding.
 // Other kinds pass through.
 func FilterConfigMaps(res []model.Resource) []model.Resource {
 	out := res[:0]
 	for _, r := range res {
-		if r.Kind() == "ConfigMap" && !GPUConfigMap(r) && !multusConfigMap(r) {
+		if r.Kind() == "ConfigMap" && !GPUConfigMap(r) && !multusConfigMap(r) && !exporterConfigMap(r) {
 			if !CiliumConfig(r) {
 				continue
 			}

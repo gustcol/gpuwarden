@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gustcol/gpuwarden/pkg/advisory"
+	"github.com/gustcol/gpuwarden/pkg/model"
 )
 
 // RefreshAdvisories changes everything an update of the advisory list can
@@ -37,4 +38,14 @@ func NeededKinds() []string {
 		}
 	}
 	return sortedKeys(set)
+}
+
+// GPUMetricsWork judges every object and returns how many Services and config
+// files GPW-067 read.
+func GPUMetricsWork(resources []model.Resource) (services, configs int) {
+	sc := newScope(resources, Options{})
+	for _, res := range resources {
+		checkGPUMetrics(res, resources, sc)
+	}
+	return sc.metrics.servicesRead, sc.metrics.configsRead
 }

@@ -6,6 +6,7 @@
     - nodes
     - pods
     - serviceaccounts
+    - services
     - resourcequotas
     - replicationcontrollers
     - configmaps

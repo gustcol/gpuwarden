@@ -443,6 +443,13 @@ rules:
     controls: ["tenant-isolation/network"]
     remediation: Allow ingress to the server only from the callers that need it, with a NetworkPolicy, or bind it to loopback behind an authenticating proxy. A key helps too (--api-key, VLLM_API_KEY, API_KEY), but vLLM's covers only the /v1, /v2, /inference and /cohere paths, so keep the NetworkPolicy. Ollama has no key at all.
 
+  - id: GPW-067
+    title: GPU metrics that name other tenants' pods are open to tenant pods
+    severity: medium
+    check: gpu-metrics-open
+    controls: ["tenant-isolation/network"]
+    remediation: Add a NetworkPolicy in the exporter's namespace that selects its pods and allows the metrics port only from the monitoring namespace, and do not publish the port with hostNetwork, hostPort, NodePort or LoadBalancer. If you cannot, turn on authentication (dcgm-exporter takes --web-config-file with basic_auth_users or client certificates, AMD's exporter can sit behind kube-rbac-proxy) and give the scraper the credentials.
+
   - id: GPW-058
     title: Tenant pod attaches a network from another tenant's namespace
     severity: high

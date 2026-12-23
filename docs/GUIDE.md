@@ -216,7 +216,8 @@ kinds (GPW-059 to GPW-061 read NetworkAttachmentDefinitions and
 MultiNetworkPolicies), and with the old role a scan of a cluster that has them
 skips those rules and exits 3. GPW-066 reads the admin network policies of
 `policy.networking.k8s.io`. Without that permission, on a cluster that serves
-them, it runs, says it is incomplete and the scan exits 3.
+them, it runs, says it is incomplete and the scan exits 3. GPW-067 reads
+Services. With the old role the scan exits 3.
 
 ### SARIF for code scanning
 
@@ -906,6 +907,67 @@ each project documents it:
   it does not read, Calico's cluster wide policies in a live scan, or custom
   resources that create these servers. It does not send a request to the
   server.
+
+### GPU metrics exporters (GPW-067)
+
+dcgm-exporter, AMD's device-metrics-exporter and Intel XPU Manager label their
+GPU metrics with the namespace, pod and container that use each GPU. A tenant
+pod that reaches the port can read the names of other tenants' workloads and
+how busy they are. No data of theirs leaks this way, so the rule is medium.
+The finding covers the whole cluster, whichever namespace the exporter is in,
+and platform namespaces are judged too.
+
+A default NVIDIA GPU Operator install gets this finding: it runs dcgm-exporter
+on port 9400 with the Kubernetes mapping on, sets no web config and creates no
+NetworkPolicy. The fix is a NetworkPolicy in the operator's namespace:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: dcgm-exporter-scrape, namespace: gpu-operator}
+spec:
+  podSelector: {matchLabels: {app: nvidia-dcgm-exporter}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: monitoring}}
+      ports: [{protocol: TCP, port: 9400}]
+```
+
+| Exporter | Recognized by | Listens on by default | Quiet when |
+| --- | --- | --- | --- |
+| dcgm-exporter | image or command named `dcgm-exporter` | every address, port 9400 | loopback `--address` or `DCGM_EXPORTER_LISTEN`, Kubernetes mapping off, no pod-resources mount |
+| AMD device-metrics-exporter | image of that name | every address, port 5000 | loopback `--bind`, `-enable-k8s-scl=false`, no pod-resources mount |
+| Intel XPU Manager 1.x | `intel/xpumanager` image or `xpum_rest_main` | where gunicorn's `--bind` says | no `XPUM_EXPORTER_NO_AUTH=1` (it then asks for a password), loopback |
+
+All three are also quiet when a NetworkPolicy lets no other namespace reach
+the port, or when nothing serves. Limits:
+
+- A web config file of dcgm-exporter (`--web-config-file`,
+  `DCGM_EXPORTER_WEB_CONFIG_FILE` or `web_config_file` in its config file) may
+  hold only TLS settings, which keep nobody out. The file is usually a Secret,
+  which is not read. With a web config and no NetworkPolicy the exporter is
+  listed as not judged, not as safe.
+- The config file is read when it comes from a ConfigMap. Only version 2 of its
+  format is read.
+- With `hostNetwork` the finding stands whatever the policies say. A
+  `hostPort`, or a Service of type `NodePort`, `LoadBalancer` or with
+  `externalIPs`, is named in the finding. When NetworkPolicy closes the pod
+  but one of these opens the port, the exporter is listed as not judged:
+  whether NetworkPolicy limits that traffic depends on the network plugin.
+- A kube-rbac-proxy next to an exporter that listens on loopback counts as
+  authentication, unless it sets `--ignore-paths`. Any other container that
+  serves in front of it is listed as not judged.
+- In a `--namespace` scan, exporters in other namespaces are listed as not
+  judged, because their NetworkPolicies and Services were not read. In saved
+  files the rule needs the `Namespace` object or a NetworkPolicy of the
+  namespace, as GPW-066 does.
+- Only workloads are judged. A ClusterPolicy, DeviceConfig or Helm values file
+  that was not rendered is not. The xpumd of XPU Manager 2.x is not judged: its
+  metrics name no pods. NetworkPolicies of Cilium, Calico and admin kinds are
+  treated as for GPW-066.
+- The rule sends no request. `gpuwarden verify` does, see
+  [docs/VERIFY.md](VERIFY.md).
 
 Things worth knowing about these rules:
 
