@@ -1,0 +1,356 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package controls
+
+import (
+	"fmt"
+	"io"
+	"maps"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/report"
+	"github.com/gustcol/gpuwarden/pkg/rules"
+	"github.com/gustcol/gpuwarden/pkg/verify"
+)
+
+// Rank orders what a control has to show, from worst to best.
+type Rank int
+
+const (
+	RankAgainst   Rank = iota // a finding or a leak speaks against it
+	RankNotJudged             // nothing was fully checked
+	RankPartly                // nothing found, but not everything was checked
+	RankNothing               // every mapped rule and probe ran and found nothing
+)
+
+// Hit is a rule or probe that speaks against a control.
+type Hit struct {
+	ID    string
+	Count int // findings, or 1 for a probe that leaked
+}
+
+// Gap is a rule or probe that was skipped, partial or not run.
+type Gap struct{ ID, Why string }
+
+// Assessment is what the results say about one control. A rule with findings
+// on partial input is in Against and in Gaps.
+type Assessment struct {
+	Control Control
+	Against []Hit
+	Clean   []string // ran in full and found nothing
+	Gaps    []Gap
+}
+
+// Findings counts what speaks against the control.
+func (a Assessment) Findings() int {
+	n := 0
+	for _, h := range a.Against {
+		n += h.Count
+	}
+	return n
+}
+
+// Rank says how good the result looks. A gap never raises it.
+func (a Assessment) Rank() Rank {
+	switch {
+	case a.Findings() > 0:
+		return RankAgainst
+	case len(a.Clean) == 0:
+		return RankNotJudged
+	case len(a.Gaps) > 0:
+		return RankPartly
+	}
+	return RankNothing
+}
+
+// Unmapped is a rule or probe of the results that the map does not name.
+type Unmapped struct {
+	ID       string
+	Findings int
+}
+
+// Result is the reading of one scan, and of a verify run when there is one.
+type Result struct {
+	Date      string   // day the scan started, UTC
+	ProbeDate string   // day the probes started, empty without a verify file
+	Notes     []string // what limits the reading as a whole
+	Controls  []Assessment
+	Unmapped  []Unmapped
+}
+
+type state struct {
+	count int    // findings or leaks
+	gap   string // why it was not fully judged, empty when it was
+}
+
+// Assess reads the results against the map. r and v should come from
+// ParseScan and ParseVerify. v may be nil.
+func Assess(m Map, r report.Report, v *verify.Report) Result {
+	res := Result{Date: day(r.StartedAt)}
+	ruleStates := scanStates(r)
+	probeStates := map[string]state{}
+	if v != nil {
+		res.ProbeDate = day(v.StartedAt)
+		probeStates = verifyStates(*v)
+	}
+	res.Notes = notes(r, v)
+
+	probes := map[string]bool{}
+	for _, p := range verify.All() {
+		probes[p.ID] = true
+	}
+	for _, c := range m.Controls {
+		a := Assessment{Control: c}
+		for _, id := range c.IDs() {
+			s, ok := ruleStates[id]
+			if probes[id] {
+				if s, ok = probeStates[id]; !ok {
+					s.gap = "probe not run"
+					if v == nil {
+						s.gap = "probe not run: no verify file given"
+					}
+				}
+				// A catalogue of the user's own may give a rule the id of a
+				// probe. Its findings still count.
+				s.count += ruleStates[id].count
+			} else if !ok {
+				s.gap = "not run: not in this scan's rules"
+			}
+			if s.count > 0 {
+				a.Against = append(a.Against, Hit{ID: id, Count: s.count})
+			}
+			switch {
+			case s.gap != "":
+				a.Gaps = append(a.Gaps, Gap{ID: id, Why: s.gap})
+			case s.count == 0:
+				a.Clean = append(a.Clean, id)
+			}
+		}
+		res.Controls = append(res.Controls, a)
+	}
+
+	mapped := m.mapped()
+	rest := map[string]int{}
+	for _, states := range []map[string]state{ruleStates, probeStates} {
+		for id, s := range states {
+			if !mapped[id] {
+				rest[id] += s.count
+			}
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(rest)) {
+		res.Unmapped = append(res.Unmapped, Unmapped{ID: id, Findings: rest[id]})
+	}
+	return res
+}
+
+// scanStates says for each rule of the scan how many findings it has and
+// whether it judged all of its input.
+func scanStates(r report.Report) map[string]state {
+	titles := map[string][]string{}
+	all, _ := builtin() // embedded, checked by the tests
+	for _, rule := range all {
+		titles[rule.ID] = append(titles[rule.ID], rule.Title)
+	}
+	skipped := map[string]string{}
+	for _, s := range r.SkippedRules {
+		switch {
+		case s.Reason == rules.SkipNotCollected:
+			skipped[s.RuleID] = "skipped or partial: input not collected"
+		case skipped[s.RuleID] != "":
+		case s.Reason == rules.SkipPlatform:
+			skipped[s.RuleID] = "not run: the rule is for another platform"
+		case s.Reason == rules.SkipNoClaim:
+			skipped[s.RuleID] = "not run: no claim of confidential computing"
+		default:
+			skipped[s.RuleID] = "skipped or partial: " + safe(s.Reason)
+		}
+	}
+	// A note means the rule ran and left something open, whatever the reason.
+	for _, n := range r.Notes {
+		if skipped[n.RuleID] == "" {
+			skipped[n.RuleID] = "partial: " + safe(n.Reason)
+		}
+	}
+	states := map[string]state{}
+	for _, rule := range r.Catalogue.Rules {
+		s := state{gap: skipped[rule.ID]}
+		switch {
+		case s.gap != "":
+		case !rule.Applied:
+			s.gap = "not run"
+		case r.Summary.Resources == 0:
+			s.gap = "not run: no objects were read"
+		case len(r.SkippedInputs) > 0:
+			s.gap = "partial: some inputs were not read"
+		case rule.Title != "" && len(titles[rule.ID]) > 0 && !slices.Contains(titles[rule.ID], rule.Title):
+			s.gap = "not judged: the scan used another rule under this id"
+		}
+		states[rule.ID] = s
+	}
+	// Findings are never dropped, listed rule or not.
+	for _, f := range r.Findings {
+		s, ok := states[f.RuleID]
+		if !ok {
+			s.gap = "not judged: the rule is not in the scan's list"
+		}
+		s.count++
+		states[f.RuleID] = s
+	}
+	return states
+}
+
+// verifyStates reads each probe from its two runs, not from the verdict alone.
+// Of several results for one probe the worst counts.
+func verifyStates(v verify.Report) map[string]state {
+	states := map[string]state{}
+	for _, p := range v.Probes {
+		s := states[p.ID]
+		verdict, _ := verify.Decide(p.Broken, p.Isolated)
+		switch {
+		case p.Verdict == verify.Leak || verdict == verify.Leak:
+			s.count = 1
+		case p.Verdict != verify.Pass || verdict != verify.Pass:
+			s.gap = "probe inconclusive"
+		}
+		states[p.ID] = s
+	}
+	return states
+}
+
+func notes(r report.Report, v *verify.Report) []string {
+	var out []string
+	incomplete := len(r.SkippedInputs) > 0 || r.Summary.Resources == 0 ||
+		slices.ContainsFunc(r.SkippedRules, func(s report.SkippedRule) bool { return s.Reason == rules.SkipNotCollected }) ||
+		slices.ContainsFunc(r.Notes, func(n report.Note) bool { return n.Reason == rules.SkipSetting })
+	if incomplete {
+		out = append(out, "The scan is incomplete: a finding that is absent may be in input that was not read.")
+	}
+	if r.Source.Type == "dir" {
+		out = append(out, "The scan read files, not a running cluster.")
+	}
+	if r.Scope != nil && len(r.Scope.PlatformNamespaces) > 0 {
+		out = append(out, fmt.Sprintf("%d namespaces were declared as platform namespaces, which some rules do not judge as tenants.", len(r.Scope.PlatformNamespaces)))
+	}
+	if r.SkippedNamespaces != nil {
+		out = append(out, fmt.Sprintf("%d objects in system namespaces were left out.", r.SkippedNamespaces.Resources))
+	}
+	if v == nil {
+		return out
+	}
+	out = append(out, "Probes use their own pods. Check that the verify run was on the same cluster as the scan.")
+	if v.CLI == "docker" {
+		out = append(out, "The probes ran with docker on one host, not in a cluster.")
+	}
+	for _, p := range v.Probes {
+		if p.Isolated != nil && p.Isolated.GPU != nil {
+			out = append(out, fmt.Sprintf("%s ran on GPU %s, driver %s.", safe(p.ID), safe(p.Isolated.GPU.Name), safe(p.Isolated.GPU.DriverVersion)))
+		}
+	}
+	return out
+}
+
+var plain = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+
+// safe quotes text from an input file unless it is a plain word, so that it
+// cannot start a line or move the cursor.
+func safe(s string) string {
+	if plain.MatchString(s) {
+		return s
+	}
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	return strconv.QuoteToASCII(s)
+}
+
+// day is the date of an RFC 3339 time, in UTC.
+func day(s string) string {
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		return "an unknown date"
+	}
+	return t.UTC().Format(time.DateOnly)
+}
+
+func count(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return strconv.Itoa(n) + " " + many
+}
+
+func headline(a Assessment) string {
+	total := len(a.Control.IDs())
+	open := fmt.Sprintf("%d of %d rules and probes not fully judged", len(a.Gaps), total)
+	switch a.Rank() {
+	case RankAgainst:
+		h := count(a.Findings(), "finding speaks against it", "findings speak against it")
+		if len(a.Gaps) > 0 {
+			h += "; " + open
+		}
+		return h
+	case RankNotJudged:
+		return "not judged"
+	case RankPartly:
+		return "nothing found in the part that ran; " + open
+	}
+	return "nothing found by the mapped rules and probes"
+}
+
+// WriteResult prints the result, one block per control.
+func WriteResult(w io.Writer, res Result) {
+	if res.ProbeDate != "" {
+		fmt.Fprintf(w, "Scan of %s, probes of %s.\n", res.Date, res.ProbeDate)
+	}
+	for _, n := range res.Notes {
+		fmt.Fprintln(w, n)
+	}
+	fmt.Fprintln(w, "This is evidence for what was scanned, not a statement about a whole control.")
+	fmt.Fprintln(w, "gpuwarden controls, without --results, says what each rule leaves open.")
+	for _, a := range res.Controls {
+		fmt.Fprintf(w, "\n%s: %s\n", a.Control.Name(), a.Control.Title)
+		fmt.Fprintf(w, "  evidence toward %s for the objects scanned on %s: %s\n", a.Control.Name(), res.Date, headline(a))
+		if len(a.Against) > 0 {
+			var l []string
+			for _, h := range a.Against {
+				l = append(l, fmt.Sprintf("%s (%s)", safe(h.ID), count(h.Count, "finding", "findings")))
+			}
+			fmt.Fprintf(w, "  against:       %s\n", strings.Join(l, ", "))
+		}
+		if len(a.Clean) > 0 {
+			fmt.Fprintf(w, "  found nothing: %s\n", strings.Join(a.Clean, ", "))
+		}
+		// One line per reason, in the order the reasons first appear.
+		var reasons []string
+		byReason := map[string][]string{}
+		for _, g := range a.Gaps {
+			if byReason[g.Why] == nil {
+				reasons = append(reasons, g.Why)
+			}
+			byReason[g.Why] = append(byReason[g.Why], g.ID)
+		}
+		for _, why := range reasons {
+			fmt.Fprintf(w, "  not in full:   %s (%s)\n", strings.Join(byReason[why], ", "), why)
+		}
+	}
+	var found, quiet []string
+	for _, u := range res.Unmapped {
+		if u.Findings > 0 {
+			found = append(found, fmt.Sprintf("%s (%s)", safe(u.ID), count(u.Findings, "finding", "findings")))
+		} else {
+			quiet = append(quiet, safe(u.ID))
+		}
+	}
+	if len(found) > 0 {
+		fmt.Fprintf(w, "\nFindings of rules that are not in the map:\n  %s\n", strings.Join(found, ", "))
+	}
+	if len(quiet) > 0 {
+		fmt.Fprintf(w, "\nNot in the map, no findings listed here:\n  %s\n", strings.Join(quiet, ", "))
+	}
+}

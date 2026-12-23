@@ -8,6 +8,12 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- `gpuwarden controls` lists which rules and probes are evidence toward NIST
+  SP 800-234, SP 800-53 Rev 5 and the Kubernetes AI Conformance requirement
+  `secure_accelerator_access`, and what each one leaves open. With
+  `--results scan.json` and `--verify verify.json` it says for each control
+  what speaks against it, what ran and found nothing and what was not judged
+  ([controls](docs/CONTROLS.md)).
 - `deploy/slurm/gpuwarden-sacct-export.sh` writes one `sacct` export per day,
   with a systemd service and timer. `correlate` reads the period and the flags
   from the file, so it needs no `--sacct-span`, and refuses a file that was
