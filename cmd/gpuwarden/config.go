@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -26,6 +27,11 @@ type scanConfig struct {
 	// TenantNamespaces, when set, are the only namespaces that count as
 	// tenants. Names or path.Match globs ("team-*").
 	TenantNamespaces []string `yaml:"tenantNamespaces"`
+	// TenantLabel is a namespace label key that names the tenant, and
+	// TenantMap a tenant map file, as --tenant-label and --tenant-map. A
+	// relative file name starts at the folder of the config file.
+	TenantLabel string `yaml:"tenantLabel"`
+	TenantMap   string `yaml:"tenantMap"`
 	// GPUDrivers are DRA driver names (for example gpu.nvidia.com).
 	GPUDrivers []string `yaml:"gpuDrivers"`
 	// ConfidentialNamespaces claim confidential computing for namespaces:
@@ -52,6 +58,9 @@ func parseScanConfig(data []byte) (scanConfig, error) {
 	c.FailOn = strings.ToLower(strings.TrimSpace(c.FailOn))
 	if c.FailOn != "" && rules.SeverityRank(c.FailOn) == 0 {
 		return scanConfig{}, fmt.Errorf("failOn: unknown severity %q (low, medium, high, critical)", c.FailOn)
+	}
+	if c.TenantLabel != "" && !rules.ValidLabelKey(c.TenantLabel) {
+		return scanConfig{}, fmt.Errorf("tenantLabel: %q is not a label key", c.TenantLabel)
 	}
 	for _, p := range c.TenantNamespaces {
 		if _, err := path.Match(p, ""); err != nil {
@@ -93,6 +102,9 @@ func loadScanConfig(file string) (scanConfig, error) {
 	if err != nil {
 		return scanConfig{}, fmt.Errorf("%s: %w", file, err)
 	}
+	if c.TenantMap != "" && !filepath.IsAbs(c.TenantMap) {
+		c.TenantMap = filepath.Join(filepath.Dir(file), c.TenantMap)
+	}
 	return c, nil
 }
 
@@ -128,6 +140,8 @@ type effectiveConfig struct {
 	Profile                string
 	PlatformNamespaces     []string
 	TenantNamespaces       []string
+	TenantLabel            string
+	TenantMapFile          string
 	GPUDrivers             []string
 	FailOn                 string
 }
@@ -144,6 +158,7 @@ func mergeConfig(profile string, file scanConfig, flagPlatformNS []string, flagF
 	}
 	e.PlatformNamespaces = uniqueSorted(append(append(e.PlatformNamespaces, file.PlatformNamespaces...), flagPlatformNS...))
 	e.TenantNamespaces = uniqueSorted(file.TenantNamespaces)
+	e.TenantLabel, e.TenantMapFile = file.TenantLabel, file.TenantMap
 	e.GPUDrivers = uniqueSorted(file.GPUDrivers)
 	e.ConfidentialNamespaces = uniqueSorted(file.ConfidentialNamespaces)
 	e.ConfidentialHandlers = uniqueSorted(file.ConfidentialHandlers)

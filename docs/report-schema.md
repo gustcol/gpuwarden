@@ -53,7 +53,7 @@ use the schema in this repository, or open the objects in your copy.
 | `startedAt`, `finishedAt` | string | RFC 3339, UTC |
 | `catalogue` | object | `ruleCount`, `bySeverity`, and `rules`: id, severity, platforms and `applied` for each rule, and `check`, the built-in check it ran |
 | `summary` | object | `resources` in scope (see below), `findings` count, `bySeverity` (all four keys always present) |
-| `scope` | object | What the operator told the scanner. A Kubernetes or OpenShift scan always has it, with `namespace` (the value of `--namespace`, empty when not limited). Other scans leave it out when nothing was declared. All fields are optional: `namespace`, `platformNamespaces` (sorted namespaces declared to be platform components, from `--platform-namespaces`, `--config` or `--profile`; still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066, and GPU sharing configs in them count for GPW-009, 045 and 047), `systemNamespaces` (names and globs from `--system-namespaces`, not tenants and not scanned), `tenantNamespaces` (when set, only these names or globs are tenants), `gpuDrivers`, `confidentialNamespaces`, `confidentialHandlers`, `ordinaryHandlers`, `failOn` (effective threshold, recorded only when `--fail-on` or the config file set it, not for the default), `profile`, and `cluster` with `server` (API server URL) and `context` for a live scan. The effective values are recorded after the config file, profile and flags are combined. The kubeconfig path is not recorded |
+| `scope` | object | What the operator told the scanner. A Kubernetes or OpenShift scan always has it, with `namespace` (the value of `--namespace`, empty when not limited). Other scans leave it out when nothing was declared. All fields are optional: `namespace`, `platformNamespaces` (sorted namespaces declared to be platform components, from `--platform-namespaces`, `--config` or `--profile`; still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066, and GPU sharing configs in them count for GPW-009, 045 and 047), `systemNamespaces` (names and globs from `--system-namespaces`, not tenants and not scanned), `tenantNamespaces` (when set, only these names or globs are tenants), `tenantGrouping` (only when a tenant label or map was given, see below), `gpuDrivers`, `confidentialNamespaces`, `confidentialHandlers`, `ordinaryHandlers`, `failOn` (effective threshold, recorded only when `--fail-on` or the config file set it, not for the default), `profile`, and `cluster` with `server` (API server URL) and `context` for a live scan. The effective values are recorded after the config file, profile and flags are combined. The kubeconfig path is not recorded |
 | `findings` | array | Always an array, `[]` when clean |
 | `cluster` | object | Optional, see below |
 | `inventory` | object | Optional, see below |
@@ -166,6 +166,21 @@ requested namespace are kept. Those extra objects are not in
 `summary.resources`. If the cluster-wide read is refused, `skippedRules` lists
 the rules that lost their input with reason `not-collected` and the scan exits 3; the
 namespace's own pods are still scanned by the other rules.
+
+## Tenant grouping
+
+`scope.tenantGrouping` is present when the operator gave a tenant label or a
+tenant map. It has `label` (the label key, left out with a map only), `map`
+(true when a map was given), `joinedNamespaces` (how many namespaces share a
+tenant with another one), `tenants` (each tenant with two or more namespaces:
+`name`, `namespaces`), `apart` (namespaces that were named a tenant and left on
+their own: `namespace`, `reason`), `unmatched` (entries of the map that match no
+tenant namespace), `removed` (rule id to the number of findings that grouping
+took out; `null` when they were not counted) and `labelNotUsed` (why no
+namespace was grouped by its label, left out otherwise). Tenant names come from the label
+values or the map. The reason texts can change. Finding fields and fingerprints
+do not change with grouping; GPW-035 to 038, 048, 058, 059 and 065 report
+fewer findings.
 
 ## Order
 

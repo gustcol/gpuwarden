@@ -202,7 +202,7 @@
         {
           "id": "tenant-map",
           "title": "Several namespaces, one tenant",
-          "summary": "Capsule, Rancher, Kubeflow, vCluster and Run:ai give one tenant several namespaces. The scan counts each namespace as its own tenant, so it can report a team for reaching itself. The operator will say how namespaces group.",
+          "summary": "Capsule, Rancher, Kubeflow, vCluster and Run:ai give one tenant several namespaces. The scan counts each namespace as its own tenant, so it can report a team for reaching itself. The operator can now say how namespaces group, with a label or a map. That is tested on files and fixtures only. Still to do: on a live cluster, with a plain label and with Capsule, check that two namespaces of one tenant stay quiet and that a tenant cannot join another by changing a label.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -916,6 +916,24 @@
           "scenarios": [],
           "needs": [],
           "done_when": "Each result names its control and what it does not show, and a skipped rule is listed as not judged."
+        },
+        {
+          "id": "int-controls-eu",
+          "title": "NIS2 and BSI C5",
+          "summary": "gpuwarden controls can also show points of the NIS2 Implementing Regulation (EU) 2024/2690 and criteria of BSI C5:2026. Nobody who audits against them has reviewed the map yet. A result is evidence, not a statement of compliance.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Each result names its point or criterion and what it does not show, and someone who audits against these texts has reviewed the map."
+        },
+        {
+          "id": "int-controls-iso",
+          "title": "ISO/IEC 27001 and 27017",
+          "summary": "A map of our own to ISO/IEC 27001:2022 and ISO/IEC 27017. It needs the standards, a license for this use and a review by someone who knows them. Today the tool only repeats the ISO/IEC 27001:2022 identifiers that NIST's crosswalk lists.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The standards are licensed for this use, the map is written from their text and someone who knows them has reviewed it."
         },
         {
           "id": "int-ai-conformance",

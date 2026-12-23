@@ -8,12 +8,26 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- `scan --tenant-label <key>` and `--tenant-map <file>` (also `tenantLabel` and
+  `tenantMap` in the config file, `TenantLabel` and `TenantMap` in `pkg/scan`)
+  say which namespaces belong to one tenant, as with Capsule. GPW-035 to 038,
+  048, 058, 059 and 065 then count tenants, not namespaces. Grants and
+  per-namespace rules do not change. Nothing is grouped on its own. A label is
+  used only in a live scan, and only when tenants cannot write it. The report
+  says what was grouped, what was kept apart and how many findings that took
+  out, under `scope.tenantGrouping`. `gpuwarden controls` does not count those
+  rules as fully judged in such a report.
 - `gpuwarden controls` lists which rules and probes are evidence toward NIST
   SP 800-234, SP 800-53 Rev 5 and the Kubernetes AI Conformance requirement
   `secure_accelerator_access`, and what each one leaves open. With
   `--results scan.json` and `--verify verify.json` it says for each control
   what speaks against it, what ran and found nothing and what was not judged
   ([controls](docs/CONTROLS.md)).
+- `gpuwarden controls --framework` adds points of the Annex to NIS2
+  Implementing Regulation (EU) 2024/2690 and criteria of BSI C5:2026, and can
+  show the ISO/IEC 27001:2022 identifiers that NIST's crosswalk lists for the
+  SP 800-53 controls. Without the flag the output does not change
+  ([frameworks](docs/CONTROLS.md#frameworks)).
 - The JSON report records `scope.namespace`, the value of `--namespace`, and
   `check` for each rule in `catalogue.rules`. A Kubernetes or OpenShift report
   now always has a `scope` object.

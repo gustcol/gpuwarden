@@ -33,7 +33,7 @@ var notPodAnnotations = []string{
 	"nvidia.com/cuda.driver-version.revision", "nvidia.com/device-plugin.config", "nvidia.com/gpu.",
 	"nvidia.com/gpu.count", "nvidia.com/gpu.present", "nvidia.com/gpu.product", "nvidia.com/gpu.replicas",
 	"nvidia.com/gpu.sharing-strategy", "nvidia.com/mig.config", "nvidia.com/mig.config.state", "nvidia.com/mig.strategy",
-	"pod-security.kubernetes.io/enforce", "ray.io/cluster",
+	"pod-security.kubernetes.io/enforce", "ray.io/cluster", capsuleLabel, capsuleAPIGroup,
 	// Resources and provisioners.
 	"amd.com/gpu", "gpu.intel.com/", "microsoft.com/smb", "nvidia.com/gpu", "nvidia.com/gpucores", "nvidia.com/gpumem",
 	"nvidia.com/gpumem-percentage", "nvidia.com/mig-", "nvidia.com/pgpu", "rancher.io/local-path",

@@ -5,6 +5,7 @@ operator or an auditor can see which control a result is evidence for.
 
 ```bash
 gpuwarden controls                                  # the map
+gpuwarden controls --framework nis2,c5              # other frameworks
 gpuwarden scan --live --context my-cluster --json scan.json
 gpuwarden verify --context lab --json verify.json   # lab cluster only
 gpuwarden controls --results scan.json --verify verify.json
@@ -15,6 +16,27 @@ nothing. It exits 0 when it could read the files, whatever they hold, and 2
 when a file is missing, cut short or of a `schemaVersion` it does not know. Do
 not use the exit code as a gate. Its text output is for people and may change
 between releases.
+
+## Frameworks
+
+`--framework` takes a comma list and may be repeated:
+
+| Name | Shows |
+|---|---|
+| `nist` | SP 800-234 and SP 800-53 |
+| `ai-conformance` | Kubernetes AI Conformance |
+| `nis2` | Points of the Annex to Implementing Regulation (EU) 2024/2690 |
+| `c5` | Criteria of BSI C5:2026 |
+| `iso27001` | The SP 800-53 controls, each with the ISO/IEC 27001:2022 identifiers NIST's crosswalk lists |
+| `all` | Everything above |
+
+Without the flag you get `nist,ai-conformance`, the same output as before the
+other frameworks were added. The list of rules that are not in the map follows
+your choice.
+
+The rules for a result are the same in every framework. No control gets the best
+ending from a narrowed scan, and one that maps a probe needs that probe from a
+matching platform.
 
 ## How to read the result
 
@@ -64,6 +86,11 @@ A control that maps none of these rules can still end in
 platform namespace. That includes `--profile openshift`, which declares
 `cert-manager`.
 
+A tenant label or a tenant map (`--tenant-label`, `--tenant-map`) lets
+several namespaces count as one tenant, on your word. GPW-035 to 038, 048, 058,
+059 and 065 compare tenants, so they are then not fully judged. This holds even
+when nothing ended up grouped. The other rules are not affected.
+
 A probe that passed on another platform than the scan's is not fully judged
 either, such as an `openshift` or docker host run next to a `kubernetes` scan. A
 leak still counts. With a Slurm scan the difference is only noted.
@@ -78,8 +105,8 @@ The system namespaces that a live scan skips by default are only noted.
 - The result is evidence for the objects and nodes that were looked at, on that
   day. It is not a statement about the whole control. Most of each control is
   about policy, people and process, which no scan sees.
-- The map is our reading of each control. NIST, the CNCF and the Kubernetes
-  project have not reviewed it.
+- The map is our reading of each control. NIST, the CNCF, the Kubernetes
+  project, the BSI and the European Commission have not reviewed it.
 - A rule that ran and found nothing may have had nothing to look at. A cluster
   with no webhook gives no webhook finding.
 - The command trusts the files you give it. They are not signed.
@@ -100,6 +127,9 @@ The system namespaces that a live scan skips by default are only noted.
 |---|---|
 | [NIST SP 800-234](https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-234.pdf), HPC security overlay, final, May 2026 | The PDF. SC-4 and AC-2 guidance for the Computing Zone |
 | [NIST SP 800-53 Rev 5](https://doi.org/10.6028/NIST.SP.800-53r5), release 5.2.0 | NIST's [OSCAL catalog](https://github.com/usnistgov/oscal-content/blob/f0de6d8d8c059d374f15e0ae07508d82e370fc1d/nist.gov/SP800-53/rev5/json/NIST_SP-800-53_rev5_catalog.json) |
+| [Regulation (EU) 2024/2690](http://data.europa.eu/eli/reg_impl/2024/2690/oj), 17 October 2024, OJ L 18.10.2024 | Articles 1 and 2 and the Annex points, [from the Publications Office](http://publications.europa.eu/resource/celex/32024R2690), read 2026-12-23 |
+| [BSI C5:2026](https://www.bsi.bund.de/EN/Themen/Unternehmen-und-Organisationen/Informationen-und-Empfehlungen/Empfehlungen-nach-Angriffszielen/Cloud-Computing/Kriterienkatalog-C5/C5_2025/C5_2025_node.html) | The machine-readable catalog, version 1.0.2, first published 07.04.2026, read 2026-12-23 |
+| [NIST OLIR 155](https://csrc.nist.gov/projects/olir/informative-reference-catalog/details?referenceId=155), 800-53-Rev5-to-ISO 27001-2022, version 1.0.0, posted 2023-11-13 | The [crosswalk file](https://csrc.nist.gov/csrc/media/Projects/olir/documents/submissions/sp800-53r5-to-iso-27001-mapping-2022-OLIR-2023-10-12-UPDATED.xlsx), read 2026-12-23 |
 | [Kubernetes AI Conformance 1.37](https://github.com/kubernetes-sigs/ai-conformance/blob/c36274a921e73a8f7cef968703fc1a779fafc937/conformance-versions/KubernetesAIConformance-1.37.yaml) | Requirement list, KARs and test code |
 
 SP 800-234 is an overlay on the moderate baseline. It says that an HPC system
@@ -107,8 +137,73 @@ with several tenants may need its own overlay, so do not read it as a
 multi-tenant standard. SP 800-53 says that SC-4 does not cover covert channels
 or data remanence.
 
-Other frameworks are left out on purpose. A mapping belongs here only after
-someone has read the official text.
+## NIS2, Implementing Regulation (EU) 2024/2690
+
+The regulation covers DNS service providers, TLD name registries, cloud
+computing, data centre, content delivery network, managed service and managed
+security service providers, online marketplaces, search engines, social
+networking platforms and trust service providers (Article 1). A GPU cloud may be
+one of them. Whether you are is a legal question, and nothing here is legal
+advice.
+
+A scan can show an auditor, with a date, what the cluster and fabric settings
+were on network separation between tenants (6.8.1, 6.8.2(e), 6.7.2), which
+bears on 6.8 where your risk assessment makes tenant networks zones, on some
+secure configurations (6.3) and on some broad access rights (11.2, 11.3). The
+probes add whether one lab tenant could reach another.
+
+It cannot show that segmentation follows your risk assessment, which 6.8.1
+depends on, or any policy, document, register, review, log or approval the
+points ask for. The Annex names no GPUs or shared accelerators, so the GPU
+memory, shared memory and scratch probes (B1, B2, B3) are not mapped to it.
+Privileged pods are not mapped to 11.3, which is about accounts.
+
+## BSI C5:2026
+
+A scan can show an auditor point-in-time evidence on separating customer data on
+shared hardware (OPS-31) and customer traffic on shared networks (COS-06), on
+some paths toward administration networks (COS-05), and on container limits,
+hardening settings and privileged rights (OPS-35, OPS-26, IAM-06).
+
+A C5 report is an auditor's judgment on design and operation over a period. One
+scan cannot stand for a period. It sees no risk assessment, policy, log or
+incident handling. Most of OPS-35 is the life cycle of containers, which a scan
+does not see. IAM-06 is about the provider's own people and accounts, not
+tenants. The additional COS-06 criterion on encryption is not looked at. Only
+C5 identifiers are used. Titles and descriptions are our own, and the BSI has
+not reviewed them.
+
+C5:2026 is (c) Federal Office for Information Security (BSI) 2026, licensed
+[CC BY-ND 4.0](https://creativecommons.org/licenses/by-nd/4.0/).
+
+## ISO/IEC 27001:2022
+
+`--framework iso27001` maps nothing itself. Under each SP 800-53 control it
+repeats what NIST's crosswalk lists, identifiers only. We have not read the ISO
+standard, and related controls are not equivalent controls. NIST says not to
+assume equivalency from mapping tables.
+
+A scan can show an auditor which SP 800-53 evidence NIST relates to an
+identifier. It cannot show that the evidence fits the ISO control, or that the
+control is in your Statement of Applicability.
+
+NIST lists no identifier for SC-4, SC-39, SC-7(21) or AC-4(21), which carry
+most of what this tool checks about tenant isolation. It lists some for the base
+controls AC-4 and SC-7. We do not carry those over to the enhancements. The
+crosswalk was made for SP 800-53 Rev 5.1.1, and the map here was read in 5.2.0.
+
+## Left out
+
+| Framework | Why |
+|---|---|
+| SOC 2 | Not mapped. The download page for the criteria asks for an account, and we have not read them |
+| PCI DSS | Not mapped. We have not read it |
+| CSA CCM | Not mapped. We have not cleared its terms of use for this |
+| DORA | Not mapped yet |
+| EU AI Act | Not mapped |
+| ISO/IEC 27017 | Not read and not mapped |
+
+A mapping belongs here only after someone has read the official text.
 
 ## The map
 
@@ -129,6 +224,18 @@ control and what it leaves open. The data is
 | SP 800-53 SC-39, process isolation | GPW-001, 002, 004, 005, 015, 018, 101 |
 | SP 800-53 SI-2, flaw remediation | GPW-056, 113 |
 | AI Conformance `secure_accelerator_access` | B5, B1, GPW-008, 009, 046 |
+| NIS2 Annex 6.8.1 | B4, GPW-010, 043, 044, 058, 059, 201 |
+| NIS2 Annex 6.8.2(e) | B4, GPW-003, 010, 014, 043, 044, 061, 201, 202 |
+| NIS2 Annex 6.7.2 | B4, B6, GPW-010, 043, 044, 058, 059, 060, 061, 067, 201 |
+| NIS2 Annex 6.3 | GPW-015, 016, 022, 023, 024, 028, 030, 031, 032, 039, 101, 102, 109, 111 |
+| NIS2 Annex 11.2 | GPW-021, 042, 054, 055, 112 |
+| NIS2 Annex 11.3 | GPW-021, 042, 051 |
+| BSI C5:2026 OPS-31 | B1, B2, B3, GPW-001, 006, 007, 035, 036, 048, 065, 103, 107, 110 |
+| BSI C5:2026 COS-06 | B4, GPW-003, 010, 014, 043, 044, 058, 059, 060, 061, 201, 202 |
+| BSI C5:2026 COS-05 | GPW-003, 010, 044, 202 |
+| BSI C5:2026 OPS-35 | GPW-001, 002, 004, 005, 015, 016, 018 |
+| BSI C5:2026 OPS-26 | GPW-022, 023, 024, 028, 030, 031, 032, 039, 101, 102, 109, 111 |
+| BSI C5:2026 IAM-06 | GPW-021 |
 
 ## Kubernetes AI Conformance
 

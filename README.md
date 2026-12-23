@@ -47,6 +47,11 @@ Open `report.html` to read the findings. To check your own cluster, read only:
 bin/gpuwarden scan --live --context my-cluster
 ```
 
+If one team has several namespaces, as with Capsule, say so with
+`--tenant-label` or `--tenant-map`, so the scan does not report a team for
+sharing with itself. See
+[Tenants with several namespaces](docs/GUIDE.md#tenants-with-several-namespaces).
+
 ## What it does
 
 | Command | What you get |
@@ -133,7 +138,7 @@ names first.
 - [Isolation probes](docs/VERIFY.md) and the [lab walkthrough](docs/LAB.md)
 - [Node agent and telemetry](docs/TELEMETRY.md)
 - [Cross-layer rules](docs/CORRELATE.md), with their evaluation and limits
-- [Controls](docs/CONTROLS.md): which results are evidence toward NIST and AI Conformance items
+- [Controls](docs/CONTROLS.md): which results are evidence toward NIST, AI Conformance, NIS2 and BSI C5 items
 - [Integrations](docs/INTEGRATIONS.md) with other tools, and what is planned
 - [Use it from your own program](docs/EMBEDDING.md)
 - [Attestation evidence](docs/GUIDE.md#attestation-evidence)
