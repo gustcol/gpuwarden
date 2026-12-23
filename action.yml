@@ -1,0 +1,44 @@
+name: GPUWarden manifest scan
+description: >-
+  Scan Kubernetes and OpenShift manifests for settings that weaken isolation
+  between tenants and write the findings as SARIF. It builds GPUWarden from the
+  checked out source of this action and uploads nothing.
+
+inputs:
+  directory:
+    description: Directory with manifests, relative to the workspace.
+    default: "."
+  fail-on:
+    description: "Lowest severity that fails the step: critical, high, medium or low."
+    default: high
+
+outputs:
+  sarif-file:
+    description: SARIF file, outside the workspace. Empty when the scan could not run.
+    value: ${{ steps.scan.outputs.sarif-file }}
+  complete:
+    description: >-
+      "true" when everything was checked. Do not upload an incomplete log for a
+      branch, because GitHub closes the alerts that are missing from it.
+    value: ${{ steps.scan.outputs.complete }}
+  results:
+    description: Number of results in the SARIF file.
+    value: ${{ steps.scan.outputs.results }}
+  exit-code:
+    description: "Exit code of the scan: 0 clean, 1 findings, 2 could not run, 3 incomplete."
+    value: ${{ steps.scan.outputs.exit-code }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ github.action_path }}/go.mod
+        cache: false
+    - id: scan
+      shell: bash
+      # Inputs go through the environment, never into the script text.
+      env:
+        INPUT_DIRECTORY: ${{ inputs.directory }}
+        INPUT_FAIL_ON: ${{ inputs.fail-on }}
+      run: bash "$GITHUB_ACTION_PATH/tools/action-scan.sh"

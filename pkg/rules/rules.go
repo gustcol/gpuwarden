@@ -151,6 +151,9 @@ type Finding struct {
 	Evidence    string   `json:"evidence,omitempty"`
 	Controls    []string `json:"controls,omitempty"`
 	Remediation string   `json:"remediation,omitempty"`
+	// Subject is the object the finding is reported on, the same map as in the
+	// input, so a caller can tell which file it came from.
+	Subject model.Resource `json:"-"`
 }
 
 type catalogue struct {
@@ -335,6 +338,7 @@ func evaluate(ctx context.Context, rs []Rule, resources []model.Resource, opts O
 						Controls: rule.Controls, Remediation: rule.Remediation,
 						ClusterWide: rule.Check == "gpu-vulnerable-version" && !sc.local[msg], NoObject: rule.Check == "gpu-vulnerable-version",
 						Key: sc.keys[msg], Absent: sc.gone[msg],
+						Subject: res,
 					})
 				}
 			}

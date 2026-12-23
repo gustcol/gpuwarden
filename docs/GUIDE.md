@@ -210,6 +210,18 @@ kinds (GPW-059 to GPW-061 read NetworkAttachmentDefinitions and
 MultiNetworkPolicies), and with the old role a scan of a cluster that has them
 skips those rules and exits 3.
 
+### SARIF for code scanning
+
+```
+bin/gpuwarden scan --dir deploy --sarif gpuwarden.sarif
+```
+
+Run it from inside the repository, since file paths in the output are relative
+to its root. The exit codes are the same as without `--sarif`. If the file
+cannot be written the exit code is 2. The severity mapping, how incomplete
+scans are marked, the limits and a GitHub Actions workflow are in
+[INTEGRATIONS.md](INTEGRATIONS.md#sarif-output).
+
 ### HTML report
 
 ```
