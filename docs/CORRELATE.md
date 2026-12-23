@@ -265,7 +265,9 @@ time, or only records that cover a longer time than the silence). A join that wa
 the node) lowers the confidence by 0.1. The confidence is a fixed number per
 case. It is not a probability and was not calibrated.
 
-XLR-004 can only draw on two layers, so it never rates above medium.
+XLR-004 can only draw on two layers, so it never rates above medium. When
+several tenants hold one end of a flow, its reason says `one of tenant a, c`
+and the finding names no tenant and no job for that end.
 
 A flow record can cover a long time, and jobs come and go on a node. XLR-003
 names a Slurm job and tenant for a node only when every flow record behind the

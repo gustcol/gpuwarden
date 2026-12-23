@@ -69,7 +69,7 @@ func TestOutflowIsOnlyAttributedToAJobThatHoldsAllOfIt(t *testing.T) {
 			if f.Entities.Job != c.want || f.Entities.Tenant != account {
 				t.Errorf("job %q tenant %q, want %q", f.Entities.Job, f.Entities.Tenant, c.want)
 			}
-			if n := strings.Join(f.Notes, "; "); (c.want != "") != (n == "") || (c.want == "" && !strings.Contains(n, unnamed)) {
+			if n := strings.Join(f.Notes, "; "); (c.want != "") != (n == "" || strings.Contains(n, "shown as running")) || (c.want == "" && !strings.Contains(n, unnamed)) {
 				t.Errorf("notes %q", n)
 			}
 		})

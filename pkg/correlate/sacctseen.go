@@ -157,4 +157,4 @@ func (d *Dataset) statedEnd() (end time.Time, ok bool) {
 // unlisted follows a statement that no job held something, where no stated
 // period covers the time. The file may leave the job out, so the statement is
 // said and not counted.
-const unlisted = "no stated --sacct-span covers that time, so a job may be missing from the sacct output and this is not counted as evidence"
+const unlisted = "the sacct output is not known to list every job of that time (state its period with --sacct-span, and export with -D), so a job may be missing and this is not counted as evidence"

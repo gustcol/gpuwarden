@@ -119,6 +119,9 @@ func (a *attribution) nameFlows(f *Finding, node string, from, to time.Time, wha
 		return
 	}
 	f.Entities.Job, f.Entities.Tenant = j.ID, j.Tenant
+	if note := restsOnRunning("the name rests on", j); note != "" {
+		f.Notes = append(f.Notes, note)
+	}
 }
 
 func (a *attribution) processJob(r *TRec) (*Job, string) {

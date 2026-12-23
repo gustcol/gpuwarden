@@ -1150,9 +1150,27 @@ func ruleCrossTenant(ix *index) ruleOut {
 			f.DetectableAt = a.first
 		}
 		// end says who held one end, or why that is not said.
-		end := func(k wkey, jobs []*Job, verb string, job, tenant *string) string {
+		told := false // the first half of the reason carries the verb
+		end := func(k wkey, jobs []*Job, job, tenant *string) string {
 			why := a.past[k.String()+"|"+jobIDs(jobs)]
 			if why == "" {
+				verb := "belongs "
+				if told {
+					verb = ""
+				}
+				told = true
+				if k.Pod == "" {
+					if note := restsOnRunning("the name rests on", jobs...); note != "" {
+						f.Notes = append(f.Notes, note)
+					}
+				}
+				// Several tenants hold the end: the flow is of one of
+				// them, so none is put down as its tenant.
+				if len(tenantsOf(jobs)) > 1 {
+					of := *tenant
+					*job, *tenant = "", ""
+					return fmt.Sprintf("%s %sto one of tenant %s", jobIDs(jobs), verb, of)
+				}
 				return fmt.Sprintf("%s %sto tenant %s", jobIDs(jobs), verb, *tenant)
 			}
 			*job, *tenant = "", ""
@@ -1162,12 +1180,8 @@ func ruleCrossTenant(ix *index) ruleOut {
 			}
 			return fmt.Sprintf("the job behind the flows of %s cannot be told", k.Node)
 		}
-		who := end(a.src, a.srcJobs, "belongs ", &f.Entities.Job, &f.Entities.Tenant)
-		verb := ""
-		if f.Entities.Job == "" {
-			verb = "belongs " // there is no first half to carry the verb
-		}
-		who += " and " + end(a.dst, a.dstJobs, verb, &f.Entities.PeerJob, &f.Entities.PeerTenant)
+		who := end(a.src, a.srcJobs, &f.Entities.Job, &f.Entities.Tenant)
+		who += " and " + end(a.dst, a.dstJobs, &f.Entities.PeerJob, &f.Entities.PeerTenant)
 		var jrefs []Ref
 		for _, j := range append(append([]*Job{}, a.srcJobs...), a.dstJobs...) {
 			jrefs = append(jrefs, j.Ref)
@@ -1425,6 +1439,6 @@ func (o *ruleOut) withheld() {
 		}
 	}
 	if n > 0 {
-		o.unjudged = append(o.unjudged, fmt.Sprintf("in %d finding(s) a missing Slurm job was not counted as evidence, because no stated --sacct-span covers that time; give the values of sacct -S and -E", n))
+		o.unjudged = append(o.unjudged, fmt.Sprintf("in %d finding(s) a missing Slurm job was not counted as evidence, because the sacct output is not known to list every job of that time; give the values of sacct -S and -E as --sacct-span, and export with -D", n))
 	}
 }
