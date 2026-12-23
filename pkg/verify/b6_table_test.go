@@ -19,13 +19,15 @@ const fakeNC = `#!/bin/sh
 connect=
 for a; do [ "$a" = -z ] && connect=1; h=$p; p=$a; done
 if [ -n "$connect" ]; then
+  # A busy host: the first connect times out, the next one opens.
+  case "$h" in flaky-*) [ -e "$0.$h" ] || { : >"$0.$h"; h=timedout-; } ;; esac
   case "$h" in
   refused-*) exit 1 ;;
   timedout-*) echo "nc: $h ($h:$p): Connection timed out" >&2; exit 1 ;;
   *) echo "$h ($h:$p) open" >&2; exit 0 ;;
   esac
 fi
-cat >/dev/null
+read -r _
 status() { printf 'HTTP/1.1 %s\r\n\r\n' "$1"; }
 case "$h" in
 refused-*|timedout-*) exit 1 ;;
@@ -75,6 +77,9 @@ func TestB6Table(t *testing.T) {
 				}
 			}
 		}
+	}
+	if got, detail := run(stub, to("live", "flaky-metrics")); got != Found {
+		t.Errorf("one timeout only: got %s %q", got, detail)
 	}
 	dropped := to("live", "timedout-x")
 	for name, c := range map[string]struct {

@@ -262,7 +262,7 @@ func TestB6(t *testing.T) {
 		t.Errorf("no exporter: %+v", r)
 	}
 	f = b6Fake("", "RESULT NOT_FOUND no answer\n")
-	if r := runB6(t, f, func(o *Options) { o.MetricsTarget = "exporter.monitoring.svc:5000" }); r.Verdict != Pass {
+	if r := runB6(t, f, func(o *Options) { o.MetricsTarget = "exporter.monitoring.svc:5000" }); r.Verdict != Inconclusive {
 		t.Errorf("target: %+v", r)
 	}
 	if s := clientScripts(f); !strings.Contains(s, "exporter.monitoring.svc:5000") {
@@ -314,9 +314,9 @@ func TestB6Proof(t *testing.T) {
 		want []Target
 	}{
 		"named metrics first, probe by name": {pod(two, `,"readinessProbe":{"httpGet":{"port":"metrics"}}`),
-			[]Target{{"10.0.0.1:9500", proofLive}, {"10.0.0.1:8081", proofNone}}},
-		"probe port that is not declared": {pod(`[]`, `,"readinessProbe":{"tcpSocket":{"port":9999}}`), []Target{{"10.0.0.1:9999", proofLive}}},
-		"no probe":                        {pod(two, ""), []Target{{"10.0.0.1:9500", proofNone}, {"10.0.0.1:8081", proofNone}}},
+			[]Target{{"10.0.0.1:9500", proofLive}, {"10.0.0.1:9400", proofNone}, {"10.0.0.1:8081", proofNone}}},
+		"probe port that is not declared": {pod(`[]`, `,"readinessProbe":{"tcpSocket":{"port":9999}}`), []Target{{"10.0.0.1:9400", proofNone}, {"10.0.0.1:9999", proofLive}}},
+		"no probe":                        {pod(two, ""), []Target{{"10.0.0.1:9500", proofNone}, {"10.0.0.1:9400", proofNone}, {"10.0.0.1:8081", proofNone}}},
 		"probe of another host":           {pod(`[]`, `,"readinessProbe":{"httpGet":{"port":9400,"host":"x"}}`), []Target{{"10.0.0.1:9400", proofNone}}},
 	} {
 		f := b6Fake(c.pod, "")

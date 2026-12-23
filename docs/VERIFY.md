@@ -292,29 +292,52 @@ the same thing from the configuration as GPW-067.
   namespace label of the stub.
 - Isolated: a client in `tenant-b` fetches `http://<pod IP>:<port>/metrics`
   from the ready dcgm-exporter pods (labels `app=nvidia-dcgm-exporter` or
-  `app.kubernetes.io/name=dcgm-exporter`). It tries every declared TCP port of
-  every container of such a pod, those of the exporter's container first, the
-  one named `metrics` ahead. Addresses are taken from the namespaces in turn,
-  at most 64, and fewer with a short `--timeout`. Each address gets 5 seconds
-  to answer, 4 more to be read, and at most 8 MiB. For another exporter, or a
-  Service or node address, pass `--metrics-target host:port`.
+  `app.kubernetes.io/name=dcgm-exporter`). On each address of a pod it tries
+  the port the exporter is set to listen on (`--address` or
+  `DCGM_EXPORTER_LISTEN`, 9400 when that is not known), then every declared TCP
+  port of every container, native sidecars included. Addresses are taken from
+  the namespaces in turn, at most 64 and fewer with a short `--timeout`: an
+  open port takes 6 to 9 seconds, and the default of 3 minutes is enough for 7.
+  For another exporter, or a Service or node address, pass
+  `--metrics-target host:port`.
 
 The client first tests the TCP connect with `nc`, then sends one request with
-it. No redirect is followed. A connection that opens proves the port is
-reachable, whatever comes back. A dropped connect only means blocked when
-something shows that the exporter serves on that port. The probe takes the
-pod's `readinessProbe` (`httpGet` or `tcpSocket`) for that: the kubelet
-reaches the port and the pod is Ready. The exporter's container is the one
-whose image name ends in `dcgm-exporter`; in a pod with no such image no port
-counts as shown.
+it and keeps its sending side open while it waits: a Go server cancels a
+request whose sender closed, and dcgm-exporter 4.8.4 to 4.10.0 then answer
+with nothing. No redirect is followed. A connection that opens proves the port
+is reachable, whatever comes back. A port counts as dropped only when two
+connects time out, and that only means blocked when something shows that the
+exporter serves there. The probe takes the pod's `readinessProbe` (`httpGet`
+or `tcpSocket`) for that: the kubelet reaches the port and the pod is Ready.
+The exporter's container is the one whose image name ends in `dcgm-exporter`;
+in a pod with no such image no port counts as shown.
 
 | Isolated result | Meaning |
 | --- | --- |
 | FOUND (LEAK) | the pod got GPU metrics (`DCGM_FI_`, `gpu_` or `xpum_` names). The detail says whether pod labels of other namespaces were in them at that moment |
-| NOT_FOUND (PASS) | for every address tried, the connect timed out on a port the kubelet probes, or the identified exporter asked for a password (401). After a timeout, the same pod must also reach a stub in `gpuwarden-e4`. Every labeled pod was ready and tried, and the pods were the same when the probe ended |
-| ERROR (INCONCLUSIVE) | everything else: no ready exporter pod or the pods could not be listed; a labeled pod that is not ready; pods that changed while the probe ran; the connection opened and gave no GPU metrics (nothing, a redirect or another status, other metrics, other content, TLS, or cut off); the connection was refused; a timeout on a port nothing shows to be live, such as a second port of the pod; a name that did not resolve; only some of the ports were tried; or the pod could not reach the stub either |
+| NOT_FOUND (PASS) | every condition below holds |
+| ERROR (INCONCLUSIVE) | anything else |
 
-The detail names the pods that were tested.
+PASS needs all of this. What is not known to hold counts as not holding.
+
+- The pods were found by their labels. A target you typed can never pass.
+- Every labeled pod that is not finished was ready and tested.
+- In each, a container has the exporter's image name, and the port it listens
+  on is certain. It is not when the command is a wrapper such as a shell, or
+  the address comes from a reference, `envFrom`, a config file or a systemd
+  socket.
+- Every other running container declares a TCP port. No container declares a
+  `hostPort` on a pod outside the host network, and there is no ephemeral
+  container.
+- Every address was tried.
+- Every one either timed out twice on a port the kubelet probes, or asked for a
+  password (401) in a pod where the exporter was identified.
+- After a timeout, the same client also reached a stub in `gpuwarden-e4`.
+- The pods, their addresses and their deletion marks were the same when the
+  list was read again.
+
+The detail names the pods that were tested. A PASS is about the pod network
+only: node ports and load balancers are not looked up.
 
 **What B6 cannot call blocked.** The hardened setup of the dcgm-exporter 4.10
 chart has its readiness probe on a health port, 9401, so nothing shows that
@@ -348,10 +371,10 @@ A tenant that may write NetworkPolicies, or has none, can send from its own
 namespace, so egress rules in a tenant namespace do not protect the exporter.
 
 Limits: B6 tests one tenant namespace and the pod network only, not node
-ports or load balancers unless you name one with `--metrics-target`. Nothing
-shows that a target you type is live, so it can report a leak or a password,
-but never "blocked" for a timeout. The script is tested with GNU and BusyBox
-tools against a stub server. The probe has not run on a cluster.
+ports or load balancers unless you name one with `--metrics-target`. A pod
+that listens on a port it does not declare, beside one it does, is not seen.
+The script is tested with GNU and BusyBox tools against stub servers. The
+probe has not run on a cluster.
 
 ## GPU flags (B1 and B5)
 
