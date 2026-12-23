@@ -15,7 +15,8 @@ the text of the GitHub release. The version rules are in
   NFS mode, GPW-071 for a Storage Scale driver that does not verify
   certificates and GPW-072 for a tenant host path or node volume that reaches
   the kubelet's volume directories. They were tried on made-up objects only.
-  `gpuwarden controls` counts them toward SP 800-53 SC-4 and CM-6. With
+  `gpuwarden controls` counts them toward SP 800-53 SC-4 and CM-6, NIS2 Annex
+  6.3 and BSI C5 OPS-26 and OPS-31. With
   declared platform namespaces, GPW-068 and 072 are not fully judged.
 - A live scan now lists PersistentVolumes and CSIDrivers. Apply
   `deploy/scanner-rbac.yaml` again, or the scan exits 3.
@@ -34,6 +35,11 @@ the text of the GitHub release. The version rules are in
   `--results scan.json` and `--verify verify.json` it says for each control
   what speaks against it, what ran and found nothing and what was not judged
   ([controls](docs/CONTROLS.md)).
+- `gpuwarden controls --framework` adds points of the Annex to NIS2
+  Implementing Regulation (EU) 2024/2690 and criteria of BSI C5:2026, and can
+  show the ISO/IEC 27001:2022 identifiers that NIST's crosswalk lists for the
+  SP 800-53 controls. Without the flag the output does not change
+  ([frameworks](docs/CONTROLS.md#frameworks)).
 - The JSON report records `scope.namespace`, the value of `--namespace`, and
   `check` for each rule in `catalogue.rules`. A Kubernetes or OpenShift report
   now always has a `scope` object.

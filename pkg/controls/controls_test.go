@@ -24,7 +24,7 @@ import (
 )
 
 var (
-	forbidden = regexp.MustCompile(`(?i)compliant|meets|satisf|passes`)
+	forbidden = regexp.MustCompile(`(?i)compliant|meets|\bmet\b|satisf|passes|fulfil`)
 	// These may only appear in a sentence that denies them.
 	deniable = regexp.MustCompile(`(?i)compliance|complies|certified`)
 	denial   = regexp.MustCompile(`(?i)\b(not|never|no|nothing)\b`)
@@ -157,7 +157,7 @@ func TestDocsTableMatchesTheMap(t *testing.T) {
 }
 
 func TestLoadRefusesABadMap(t *testing.T) {
-	ok := "sources: [{key: s, name: S, url: u}]\ncontrols: [{source: s, id: X-1, title: T, entries: [{ids: [B1], why: w, not: n}]}]\n"
+	ok := "sources: [{key: s, framework: f, name: S, url: u}]\ncontrols: [{source: s, id: X-1, title: T, entries: [{ids: [B1], why: w, not: n}]}]\n"
 	if _, err := Load([]byte(ok)); err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +333,7 @@ func TestForbiddenWordsAreNeverPrinted(t *testing.T) {
 }
 
 func TestOverclaimAllowsOnlyADenial(t *testing.T) {
-	for _, s := range []string{"It complies.", "Certified today.", "For compliance."} {
+	for _, s := range []string{"It complies.", "Certified today.", "For compliance.", "The criterion is met.", "It is fulfilled."} {
 		if overclaim(s) == "" {
 			t.Errorf("%q accepted", s)
 		}
@@ -720,12 +720,16 @@ func TestIncompleteScanIsSaid(t *testing.T) {
 // best result.
 func TestStorageNotesLeaveControlsOpen(t *testing.T) {
 	m := load(t)
-	for id, control := range map[string]string{"GPW-068": "SP 800-53 SC-4", "GPW-069": "SP 800-53 CM-6",
-		"GPW-070": "SP 800-53 CM-6", "GPW-071": "SP 800-53 CM-6", "GPW-072": "SP 800-53 SC-4"} {
+	data := []string{"SP 800-53 SC-4", "BSI C5:2026 OPS-31"}
+	settings := []string{"SP 800-53 CM-6", "NIS2 (EU) 2024/2690 Annex 6.3", "BSI C5:2026 OPS-26"}
+	for id, controls := range map[string][]string{"GPW-068": data, "GPW-069": settings,
+		"GPW-070": settings, "GPW-071": settings, "GPW-072": data} {
 		skips := []rules.Skip{{RuleID: id, Reason: rules.SkipNotJudged, Partial: true, Detail: "d"}}
-		a := find(t, Assess(m, scanReport(t, skips), allProbes(verify.Pass, verify.NotFound)), control)
-		if slices.Contains(a.Clean, id) || !slices.ContainsFunc(a.Gaps, func(g Gap) bool { return g.ID == id }) || a.Rank() == RankNothing {
-			t.Errorf("%s: %s %+v", id, control, a)
+		for _, control := range controls {
+			a := find(t, Assess(m, scanReport(t, skips), allProbes(verify.Pass, verify.NotFound)), control)
+			if slices.Contains(a.Clean, id) || !slices.ContainsFunc(a.Gaps, func(g Gap) bool { return g.ID == id }) || a.Rank() == RankNothing {
+				t.Errorf("%s: %s %+v", id, control, a)
+			}
 		}
 	}
 }
