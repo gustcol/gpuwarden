@@ -482,11 +482,11 @@ The Slurm rules live in `pkg/rules/slurm.yaml` and are numbered from GPW-100:
 | GPW-100 | critical | `ConstrainDevices` is not yes in cgroup.conf and GPUs exist |
 | GPW-101 | medium | `ProctrackType` is not `proctrack/cgroup` |
 | GPW-102 | high | `TaskPlugin` has no `task/cgroup` |
-| GPW-103 | high, medium when `ConstrainDevices=yes` and `task/cgroup` are in place | a partition with GPU nodes has neither `OverSubscribe=EXCLUSIVE` nor `ExclusiveUser=YES`, so users share nodes. With devices still fenced per job each job sees only its own GPUs, which is why it drops to medium. GPW-112 is about who may submit, GPW-103 about sharing the node |
+| GPW-103 | high, medium when `ConstrainDevices=yes` and `task/cgroup` are in place | a partition with GPU nodes has neither `OverSubscribe=EXCLUSIVE` nor `ExclusiveUser=YES` (from 26.05: `Exclusive` is `NO`), so users share nodes. With devices still fenced per job each job sees only its own GPUs, which is why it drops to medium. GPW-112 is about who may submit, GPW-103 about sharing the node |
 | GPW-104 | medium | no `CR_*_MEMORY` in `SelectTypeParameters` with GPU partitions |
-| GPW-105 | low | no `Epilog` with GPU partitions |
+| GPW-105 | low | no `Epilog` (or `Epilog[0]`, `Epilog[1]`, ...) with GPU partitions |
 | GPW-106 | medium | `AccountingStorageEnforce` has neither `limits` nor `all` |
-| GPW-107 | medium | `JobContainerType` has no isolating plugin such as `job_container/tmpfs` (shared /tmp) |
+| GPW-107 | medium | `NamespaceType` (`JobContainerType` before 25.11) has no isolating plugin such as `namespace/tmpfs`, `namespace/linux` or `job_container/tmpfs` (shared /tmp) |
 | GPW-108 | medium | `PrologFlags` has no `Contain` (ssh sessions escape the job cgroup) |
 | GPW-109 | medium | `PrivateData` lacks `jobs`, `usage` or `users` |
 | GPW-110 | high | GPU nodes expose `shard` or `mps` GRES (a GPU shared between jobs) |
@@ -500,6 +500,41 @@ different users share a node by default, even with `OverSubscribe=NO`.
 `YES` and `FORCE` are about cores, and GRES such as GPUs are not
 oversubscribed. This is still to be confirmed on the Soperator lab.
 
+The keys and values the rules read were checked in the
+[SchedMD/slurm](https://github.com/SchedMD/slurm) source at the release tags
+24.05.0 and 24.05.8, 24.11.0 and 24.11.7, 25.05.0 and 25.05.9, 25.11.0 and
+25.11.9, 26.05.0 and 26.05.6, and 26.11.0 and 26.11.1. The differences that
+matter:
+
+| Output | Releases | Form |
+| --- | --- | --- |
+| `Epilog`, `Prolog` | 23.11 and older | one line, `Epilog = (null)` when unset |
+| | 24.05 and newer | `Epilog[0]`, `Epilog[1]`, ..., no line when unset |
+| job isolation plugin | up to 25.05 | `JobContainerType` |
+| | 25.11 and newer | `NamespaceType`, plugins `namespace/tmpfs` and `namespace/linux`; the old names still load and are printed as written |
+| partition exclusivity | up to 25.11 | `ExclusiveUser=YES` or `NO`, `OverSubscribe=EXCLUSIVE` |
+| | 26.05 and newer | `Exclusive=NO`, `NODE`, `USER` or `TOPO`; `OverSubscribe` no longer says `EXCLUSIVE` |
+| `SelectTypeParameters` | all checked | no line when unset |
+| cgroup settings in `scontrol show config` | all checked | `yes` or `no`, always printed; `ConstrainDeviceMemory` is new in 26.11 and no rule reads it |
+
+The other values the rules read (`ProctrackType`, `TaskPlugin`, `PrologFlags`,
+`PrivateData`, `AccountingStorageEnforce`, `SLURM_CONF`, `SLURM_VERSION`, the
+node `Gres` and the partition `Nodes`, `AllowAccounts` and `AllowGroups`) have
+the same names and format across those tags.
+
+A setting that cannot be judged is neither a finding nor a clean result. That
+happens when a line a release always prints is missing, when a partition says
+nothing known about exclusivity, or when the meaning of a missing line depends
+on a release that is unreadable or newer than 26.11. These cases are printed
+under "Settings not judged" and appear in `notes` with reason
+`setting-unknown`. On a release outside 24.05 to 26.11, or an unreadable one,
+every rule that reads a setting gets such a note; values that are printed in a
+known form are still judged. The scan is not marked incomplete for this.
+
+The `test/fixtures/slurm/current-good` and `current-bad` directories are
+synthetic, written from the 26.11.1 source. None of this has been run against a
+live cluster of any of these releases.
+
 `bin/gpuwarden rules` lists them with the Kubernetes rules. A Slurm scan only
 runs the Slurm rules, and Kubernetes scans do not run them.
 
@@ -511,7 +546,7 @@ makes the partition count as a GPU partition whenever the cluster has any GPU
 node. The rule still produces a finding, and GPW-103 says the Nodes value could
 not be fully read. It never reads "unknown" as "no GPU". Unset or `(null)`
 values and unrecognized yes/no values count as not set, so the rules that
-check them fire.
+check them fire. A line that is missing altogether is different, see above.
 
 A partition or node source that is present but holds no records (an empty
 file, or an error message such as `slurm_load_node error: ...`) counts as not
@@ -521,7 +556,8 @@ file or command output over its limit (64 MiB for `scontrol` output, 4 MiB for
 
 What it does not do: it reads configuration only. It does not look at job
 scripts, what an Epilog does (GPW-105 only checks that one is set), PAM setup
-such as `pam_slurm_adopt`, containers or enroot settings, GPU driver state, or
+such as `pam_slurm_adopt`, containers or enroot settings, which directories
+`namespace.yaml` or `job_container.conf` make private, GPU driver state, or
 whether `ConstrainDevices` really holds on a node. Settings a node overrides
 locally (a node specific `cgroup.conf`) are not seen. It has not been run on
 a real Slurm cluster, and the lab has none running yet (see [docs/LAB.md](LAB.md)).

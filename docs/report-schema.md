@@ -53,6 +53,10 @@ use the schema in this repository, or open the objects in your copy.
 | `cluster` | object | Optional, see below |
 | `inventory` | object | Optional, see below |
 
+A `notes` entry with reason `setting-unknown` means a Slurm rule could not
+judge a setting, or ran on a release it was not checked against (see
+[the guide](GUIDE.md#slurm)). `namespaces` is empty and `detail` says why.
+
 `catalogue.rules[].title` is the rule title. It was added without a version
 change, so a report written by an older build has none.
 
