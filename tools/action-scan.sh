@@ -14,19 +14,26 @@ if [ -z "$directory" ]; then
   exit 2
 fi
 if ! command -v go >/dev/null; then
-  echo "error: this action needs Go on the runner (GitHub hosted runners have it)" >&2
+  echo "error: this action needs Go on the runner. ubuntu-latest has it, ubuntu-slim does not" >&2
   exit 2
 fi
 
 out="$(mktemp -d "$RUNNER_TEMP/gpuwarden.XXXXXX")"
 sarif="$out/gpuwarden.sarif"
 
-# The settings hold for this build only, so the rest of the job keeps its own Go.
-# A newer toolchain than the runner's, if go.mod asks for one, is downloaded by
-# Go and verified against the checksum database.
-(cd "$GITHUB_ACTION_PATH" && env -u GOOS -u GOARCH GOTOOLCHAIN=auto GOSUMDB=sum.golang.org \
-  GOWORK=off CGO_ENABLED=0 GOFLAGS="-mod=readonly -buildvcs=false" \
-  go build -trimpath -o "$out/gpuwarden" ./cmd/gpuwarden)
+# The build takes nothing from the job's Go setup. Its caches are new, so a
+# module or object changed by an earlier step is never compiled in, and go.sum
+# checks what is downloaded. -modcacherw lets the runner delete the cache. The
+# settings hold for this build only, so the rest of the job keeps its own Go. A
+# newer toolchain than the runner's, if go.mod asks for one, is downloaded by Go
+# and verified against the checksum database.
+if ! (cd "$GITHUB_ACTION_PATH" && env -u GOOS -u GOARCH -u GOEXPERIMENT -u GOCACHEPROG \
+  GOENV=off GO111MODULE=on GOTOOLCHAIN=auto GOSUMDB=sum.golang.org GOWORK=off CGO_ENABLED=0 \
+  GOMODCACHE="$out/mod" GOCACHE="$out/cache" GOFLAGS="-mod=readonly -modcacherw -buildvcs=false" \
+  go build -trimpath -o "$out/gpuwarden" ./cmd/gpuwarden); then
+  echo "error: could not build GPUWarden, so nothing was scanned" >&2
+  exit 2
+fi
 
 # Names in manifests reach the log. Stop the runner from reading them as
 # workflow commands.

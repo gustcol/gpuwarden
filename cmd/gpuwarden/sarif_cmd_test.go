@@ -138,6 +138,48 @@ func TestScanSARIFFindsTheRepositoryFromTheScannedDirectory(t *testing.T) {
 	}
 }
 
+// A link that leaves the repository it is written in must not let another
+// checked out repository be scanned in its place.
+func TestScanSARIFLinkIntoAnotherRepositoryIsRefused(t *testing.T) {
+	ws := t.TempDir()
+	for _, d := range []string{"a/.git", "a/real", "b/.git", "b/deploy", "outside"} {
+		if err := os.MkdirAll(filepath.Join(ws, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, f := range []string{"a/real/p.yaml", "b/deploy/p.yaml"} {
+		if err := os.WriteFile(filepath.Join(ws, f), []byte(privilegedPod), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		"a/to-dir":    "b/deploy",
+		"a/to-root":   "b",
+		"a/to-own":    "a/real",
+		"outside/toa": "a",
+	} {
+		if err := os.Symlink(filepath.Join(ws, target), filepath.Join(ws, link)); err != nil {
+			t.Skip(err)
+		}
+	}
+	chdir(t, filepath.Join(ws, "a"))
+	for _, c := range []struct {
+		dir  string
+		code int
+	}{
+		{"to-dir", 2}, {"to-root", 2}, {"to-root/deploy", 2}, {"to-root/deploy/..", 2},
+		{"to-own", 1}, {"real", 1},
+		// A checkout reached through a link from outside any repository.
+		{filepath.Join(ws, "outside/toa/real"), 1}, {filepath.Join(ws, "outside/toa"), 1},
+	} {
+		out := filepath.Join(t.TempDir(), "r.sarif")
+		code, _, errs := capture(t, func() int { return run([]string{"scan", "--dir", c.dir, "--sarif", out}) })
+		if code != c.code || (code == 2 && !strings.Contains(errs, "another repository")) {
+			t.Errorf("%s: code=%d, want %d: %s", c.dir, code, c.code, errs)
+		}
+	}
+}
+
 func TestScanSARIFSkippedSystemResourcesAreNotComplete(t *testing.T) {
 	repo(t, map[string]string{"m/p.yaml": strings.Replace(privilegedPod, "tenant-a", "kube-system", 1)})
 	for _, c := range []struct {
@@ -262,7 +304,7 @@ func TestSARIFNeedsManifestFiles(t *testing.T) {
 
 // actionScript runs the script behind action.yml in a workspace and returns
 // its exit code, its log and the outputs it set.
-func actionScript(t *testing.T, ws, directory string) (int, string, string) {
+func actionScript(t *testing.T, ws, directory string, env ...string) (int, string, string) {
 	t.Helper()
 	for _, tool := range []string{"bash", "go", "jq"} {
 		if _, err := exec.LookPath(tool); err != nil {
@@ -279,6 +321,7 @@ func actionScript(t *testing.T, ws, directory string) (int, string, string) {
 	cmd.Dir = ws
 	cmd.Env = append(os.Environ(), "GITHUB_ACTION_PATH="+src, "RUNNER_TEMP="+tmp, "GITHUB_OUTPUT="+output,
 		"INPUT_DIRECTORY="+directory, "INPUT_FAIL_ON=high")
+	cmd.Env = append(cmd.Env, env...)
 	log, err := cmd.CombinedOutput()
 	code := 0
 	if ee, ok := err.(*exec.ExitError); ok {
@@ -304,7 +347,14 @@ func TestActionScript(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(ws, hostile, "pod.yaml"), []byte(manifest), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	code, log, got := actionScript(t, ws, hostile)
+	// Go settings and caches of the caller's job do not reach the build.
+	caches := t.TempDir()
+	code, log, got := actionScript(t, ws, hostile, "GOMODCACHE="+filepath.Join(caches, "mod"),
+		"GOCACHE="+filepath.Join(caches, "build"), "GO111MODULE=off", "GOEXPERIMENT=nosuchexperiment",
+		"GOFLAGS=-tags=caller", "GOCACHEPROG=/nonexistent")
+	if used, _ := os.ReadDir(caches); len(used) != 0 {
+		t.Errorf("the caller's caches were used: %v", used)
+	}
 	if code != 1 {
 		t.Fatalf("code=%d\n%s", code, log)
 	}
@@ -325,5 +375,29 @@ func TestActionScriptNeedsADirectory(t *testing.T) {
 	code, log, got := actionScript(t, t.TempDir(), "")
 	if code != 2 || !strings.Contains(log, "directory") || strings.Contains(got, "sarif-file=/") {
 		t.Errorf("code=%d outputs=%q\n%s", code, got, log)
+	}
+}
+
+// A build that fails is "could not run", not "findings".
+func TestActionScriptBuildFailureIsNotAFinding(t *testing.T) {
+	ws := t.TempDir()
+	code, log, got := actionScript(t, ws, ".", "GOPROXY=off")
+	if code != 2 || !strings.Contains(log, "could not build") || strings.Contains(got, "sarif-file=/") {
+		t.Errorf("code=%d outputs=%q\n%s", code, got, log)
+	}
+}
+
+// A shell that entered the checkout through a link keeps that name in PWD.
+func TestScanSARIFFromALinkedWorkingDirectory(t *testing.T) {
+	root := repo(t, map[string]string{"m/p.yaml": privilegedPod})
+	link := filepath.Join(t.TempDir(), "link")
+	if err := os.Symlink(root, link); err != nil {
+		t.Skip(err)
+	}
+	chdir(t, link)
+	t.Setenv("PWD", link)
+	code, _, errs := capture(t, func() int { return run([]string{"scan", "--dir", "m", "--sarif", "r.sarif"}) })
+	if code != 1 {
+		t.Fatalf("code=%d %s", code, errs)
 	}
 }

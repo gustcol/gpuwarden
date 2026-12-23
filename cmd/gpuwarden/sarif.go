@@ -41,7 +41,11 @@ func prepareSARIF(path, dir string) (sarifOutput, error) {
 	case !old.Mode().IsRegular():
 		return out, fmt.Errorf("--sarif: %s is not a regular file", path)
 	}
-	scanned, err := realPath(dir)
+	written, err := asWritten(dir)
+	if err != nil {
+		return out, fmt.Errorf("--sarif: %w", err)
+	}
+	scanned, err := filepath.EvalSymlinks(written)
 	if err != nil {
 		return out, fmt.Errorf("--sarif: %w", err)
 	}
@@ -52,6 +56,13 @@ func prepareSARIF(path, dir string) (sarifOutput, error) {
 	if !ok {
 		return out, fmt.Errorf("--sarif: no git repository holds %s (no .git in it or above it), so its files have no repository path", dir)
 	}
+	from, err := linkedFromAnotherRepository(written, root)
+	if err != nil {
+		return out, fmt.Errorf("--sarif: %w", err)
+	}
+	if from != "" {
+		return out, fmt.Errorf("--sarif: %s goes through a link from the repository at %s into another repository at %s; give the directory of the repository you mean to scan", dir, from, root)
+	}
 	out.root = root
 	if old != nil {
 		if err := os.Remove(path); err != nil {
@@ -59,6 +70,48 @@ func prepareSARIF(path, dir string) (sarifOutput, error) {
 		}
 	}
 	return out, nil
+}
+
+// asWritten makes dir absolute without cleaning it: ".." after a link means
+// the parent of the link's target, as it does for the scan.
+func asWritten(dir string) (string, error) {
+	if filepath.IsAbs(dir) {
+		return dir, nil
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return cwd + string(filepath.Separator) + dir, nil
+}
+
+// linkedFromAnotherRepository looks at every link on the way to path. When one
+// sits in a repository other than root, the path was written in one checkout
+// and leads into another, and that repository is returned. A link that is in no
+// repository (a shortcut to a checkout) is fine.
+func linkedFromAnotherRepository(path, root string) (string, error) {
+	sep := string(filepath.Separator)
+	for i := 1; i <= len(path); i++ {
+		if i < len(path) && path[i] != filepath.Separator {
+			continue
+		}
+		st, err := os.Lstat(path[:i])
+		if err != nil {
+			return "", err
+		}
+		if st.Mode()&fs.ModeSymlink == 0 {
+			continue
+		}
+		parent := path[:strings.LastIndex(path[:i], sep)+1]
+		parent, err = filepath.EvalSymlinks(parent)
+		if err != nil {
+			return "", err
+		}
+		if from, ok := repositoryRoot(parent); ok && from != root {
+			return from, nil
+		}
+	}
+	return "", nil
 }
 
 func realPath(p string) (string, error) {
@@ -96,11 +149,18 @@ func (o sarifOutput) relative(path string) (string, bool) {
 // step, so a failed write leaves no partial log.
 func (o sarifOutput) write(dir string, dr collect.DirResult, in sarif.Input) error {
 	in.Version = version
+	// The scan's paths are relative when dir was, and the working directory may
+	// be named through a link, so each file is resolved like the root.
+	resolved := map[string]string{}
 	places := map[uintptr]sarif.Location{}
 	for i, r := range dr.Resources {
-		file, err := filepath.Abs(dr.Origins[i].File)
-		if err != nil {
-			return err
+		file, ok := resolved[dr.Origins[i].File]
+		if !ok {
+			var err error
+			if file, err = realPath(dr.Origins[i].File); err != nil {
+				return err
+			}
+			resolved[dr.Origins[i].File] = file
 		}
 		if rel, ok := o.relative(file); ok {
 			places[reflect.ValueOf(r).Pointer()] = sarif.Location{Path: rel, Line: dr.Origins[i].Line, Index: dr.Origins[i].Index}
@@ -117,7 +177,7 @@ func (o sarifOutput) write(dir string, dr collect.DirResult, in sarif.Input) err
 	for _, s := range dr.Skipped {
 		file := filepath.Join(scanned, s.Path)
 		if s.Real != "" {
-			if file, err = filepath.Abs(s.Real); err != nil {
+			if file, err = realPath(s.Real); err != nil {
 				return err
 			}
 		}

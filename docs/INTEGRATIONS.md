@@ -732,8 +732,11 @@ It uses the composite action in [action.yml](../action.yml), which builds
 GPUWarden from the source at the commit you pin. No upload from a real
 repository has been tried yet.
 
-The action needs Go on the runner, which GitHub hosted runners have. It does
-not install Go or change `PATH` or `GOTOOLCHAIN` for your other steps. If the
+The action needs Go on the runner. `ubuntu-latest` has it and `ubuntu-slim`
+does not. It does not install Go or change `PATH` or `GOTOOLCHAIN` for your other
+steps. It builds with new module and build caches, so each run downloads the one
+dependency again and checks it against `go.sum`. If the build fails, the step
+exits 2. If the
 runner's Go is older than `go.mod` asks for, Go downloads that toolchain and
 checks it against the Go checksum database. The `directory` input has no
 default, and should hold manifests only: a `tsconfig.json` with comments, a JSON
@@ -773,7 +776,8 @@ U+0085, U+2028 or U+2029), its alerts name the file without a line.
 
 Paths are relative to the root of the git repository that holds the `--dir`
 directory, so a checkout into a subfolder of a workspace works. If no `.git` is
-found there or above, the scan stops with exit 2. With `actions/checkout` and
+found there or above, the scan stops with exit 2. It also stops when `--dir` goes
+through a symlink that sits in one repository and leads into another. With `actions/checkout` and
 `path:`, give `upload-sarif` the same folder as `checkout_path`. If `--dir` is
 inside a submodule, paths are relative to the submodule, which GitHub does not
 match against the outer repository: scan from the outer repository's own files.
