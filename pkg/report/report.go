@@ -92,7 +92,10 @@ type Scope struct {
 	// TenantNamespaces, GPUDrivers, FailOn and Profile are the effective
 	// values of the scan config (file, profile and flags combined).
 	TenantNamespaces []string `json:"tenantNamespaces,omitempty"`
-	GPUDrivers       []string `json:"gpuDrivers,omitempty"`
+	// TenantGrouping says which namespaces the rules counted as one tenant.
+	// Only present when a tenant label or map was given.
+	TenantGrouping *rules.Grouping `json:"tenantGrouping,omitempty"`
+	GPUDrivers     []string        `json:"gpuDrivers,omitempty"`
 	// ConfidentialNamespaces and ConfidentialHandlers are what the scan
 	// config claims about confidential computing.
 	ConfidentialNamespaces []string `json:"confidentialNamespaces,omitempty"`
@@ -259,6 +262,7 @@ type Input struct {
 	SkippedNamespaces []string
 	// Effective scan config, recorded under scope. All optional.
 	TenantNamespaces []string
+	TenantGrouping   *rules.Grouping
 	GPUDrivers       []string
 	// ConfidentialNamespaces and ConfidentialHandlers come from the scan config.
 	ConfidentialNamespaces []string
@@ -414,6 +418,7 @@ func buildScope(in Input) *Scope {
 		SystemNamespaces:   sorted(in.SystemNamespaces),
 		TenantNamespaces:   sorted(in.TenantNamespaces),
 		GPUDrivers:         sorted(in.GPUDrivers),
+		TenantGrouping:     in.TenantGrouping,
 		FailOn:             in.FailOn,
 		Profile:            in.Profile,
 
@@ -425,6 +430,7 @@ func buildScope(in Input) *Scope {
 		s.Cluster = &ClusterScope{Server: in.ClusterServer, Context: in.ClusterContext}
 	}
 	if s.Namespace == nil && s.PlatformNamespaces == nil && s.SlurmNamespaces == nil && s.SystemNamespaces == nil && s.TenantNamespaces == nil && s.GPUDrivers == nil &&
+		s.TenantGrouping == nil &&
 		s.ConfidentialNamespaces == nil && s.ConfidentialHandlers == nil && s.OrdinaryHandlers == nil &&
 		s.FailOn == "" && s.Profile == "" && s.Cluster == nil {
 		return nil

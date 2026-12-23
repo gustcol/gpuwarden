@@ -19,6 +19,12 @@ tenantNamespaces:
   - "team-*"
   - ml-prod
 
+# Namespaces that belong to one tenant. A namespace label key whose value names
+# the tenant (used by --live only, and only when tenants cannot write it), and a
+# tenant map file by namespace name. See docs/GUIDE.md.
+# tenantLabel: capsule.clastix.io/tenant
+# tenantMap: tenants.yaml
+
 # Extra DRA driver names that count as GPUs, added to gpu.nvidia.com.
 gpuDrivers:
   - gpu.nvidia.com

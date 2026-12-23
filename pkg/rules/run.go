@@ -31,6 +31,8 @@ type Outcome struct {
 	// system namespaces that were left out.
 	SkippedResources  int
 	SkippedNamespaces []string
+	// Grouping is nil unless Options asked for namespaces to be grouped.
+	Grouping *Grouping
 }
 
 // Run evaluates the rules and collects everything a report needs. The command
@@ -41,22 +43,19 @@ func Run(ctx context.Context, rs []Rule, resources []model.Resource, o Options) 
 	if err != nil {
 		return Outcome{}, err
 	}
-	if len(o.Namespaces) > 0 {
-		kept := findings[:0]
-		for _, f := range findings {
-			if inNamespaces(f, o.Namespaces) {
-				kept = append(kept, f)
-			}
-		}
-		findings = kept
-	}
+	findings = limitTo(findings, o.Namespaces)
 	for i, f := range findings {
 		findings[i].Unconfirmed = o.unconfirmed(f.Absent)
 	}
 	covered := requestedScope(resources, o.Namespaces)
-	out := Outcome{Findings: findings, Resources: len(covered)}
+	out := Outcome{Findings: findings, Resources: len(covered), Grouping: TenantGrouping(resources, o)}
 	if out.Quieted, err = quietedBySlurm(ctx, rs, resources, o, findings); err != nil {
 		return Outcome{}, err
+	}
+	if out.Grouping != nil {
+		if out.Grouping.Removed, err = removedByGrouping(ctx, rs, resources, o, out.Grouping, findings); err != nil {
+			return Outcome{}, err
+		}
 	}
 	// The cluster-wide reads that a namespace scan needs for the GPU rules are
 	// not part of what the report covers, so they are not counted as skipped.
@@ -66,6 +65,49 @@ func Run(ctx context.Context, rs []Rule, resources []model.Resource, o Options) 
 		return Outcome{}, err
 	}
 	return out, nil
+}
+
+func limitTo(findings []Finding, namespaces []string) []Finding {
+	if len(namespaces) == 0 {
+		return findings
+	}
+	kept := findings[:0]
+	for _, f := range findings {
+		if inNamespaces(f, namespaces) {
+			kept = append(kept, f)
+		}
+	}
+	return kept
+}
+
+// removedByGrouping evaluates again without the grouping and counts what it
+// took out, by rule. It returns nil, and no error, when the ungrouped run is
+// over the limits of the scan: the count is then unknown.
+func removedByGrouping(ctx context.Context, rs []Rule, resources []model.Resource, o Options, g *Grouping, grouped []Finding) (map[string]int, error) {
+	removed := map[string]int{}
+	if g.JoinedNamespaces == 0 {
+		return removed, nil
+	}
+	o.TenantLabel, o.TenantMap = "", nil
+	plain, err := evaluate(ctx, rs, resources, o)
+	if errors.Is(err, ErrTooManyFindings) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range limitTo(plain, o.Namespaces) {
+		removed[f.RuleID]++
+	}
+	for _, f := range grouped {
+		removed[f.RuleID]--
+	}
+	for id, n := range removed {
+		if n <= 0 {
+			delete(removed, id)
+		}
+	}
+	return removed, nil
 }
 
 // unconfirmed reports whether objects of a kind in absent were, or may have

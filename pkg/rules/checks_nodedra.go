@@ -66,7 +66,7 @@ func checkNodeGPUReplicas(res model.Resource, all []model.Resource, sc *scope) [
 		return nil
 	}
 	tenants := tenantGPUNamespacesOnNode(res.Name(), all, sc)
-	if len(tenants) < 2 {
+	if sc.tenantCount(tenants) < 2 {
 		return nil
 	}
 	how := fmt.Sprintf("%s=%s", model.LabelGPUReplicas, nodeLabel(res, model.LabelGPUReplicas))
