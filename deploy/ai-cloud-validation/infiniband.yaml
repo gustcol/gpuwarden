@@ -1,0 +1,68 @@
+# GPUWarden's InfiniBand scan for NVIDIA's AI Cloud Validation Suite (isvctl),
+# written against v1.2.0. See docs/INTEGRATIONS.md.
+#
+# `input` is a folder saved by `gpuwarden collect-ufm`, with your tenants.yaml
+# (source ufm-dir), or saved OpenSM files (source fabric-dir).
+version: "1.0"
+commands:
+  gpuwarden:
+    phases: ["test"]
+    steps:
+      - name: gpuwarden_scan
+        phase: test
+        command: "sh ./step.sh"
+        args:
+          - "--report=scan"
+          - "--source={{source}}"
+          - "--input={{input}}"
+          - "--require-version={{gpuwarden_version}}"
+        timeout: 600
+        output_schema: generic
+        continue_on_failure: true
+      - name: query_ib_tenant_isolation
+        phase: test
+        command: "sh ./step.sh"
+        args:
+          - "--report=ib-partitions"
+          - "--source={{source}}"
+          - "--input={{input}}"
+          - "--require-version={{gpuwarden_version}}"
+        timeout: 600
+        output_schema: generic
+        continue_on_failure: true
+      - name: query_ib_keys
+        phase: test
+        command: "sh ./step.sh"
+        args:
+          - "--report=ib-keys"
+          - "--source={{source}}"
+          - "--input={{input}}"
+          - "--require-version={{gpuwarden_version}}"
+        timeout: 600
+        output_schema: generic
+        continue_on_failure: true
+tests:
+  cluster_name: "gpuwarden-infiniband"
+  settings:
+    source: "ufm-dir"
+    input: ""
+    gpuwarden_version: ""
+  validations:
+    gpuwarden_scan:
+      step: gpuwarden_scan
+      checks:
+        GpuwardenScanCheck:
+          compose:
+            - CrudOperationsCheck:
+                operations: ["no_isolation_finding"]
+    ib_tenant_isolation:
+      step: query_ib_tenant_isolation
+      checks:
+        # The step reports a failure or a skip, never a partition list, so this
+        # check cannot pass.
+        IbTenantIsolationCheck: {}
+    ib_keys_configured:
+      step: query_ib_keys
+      checks:
+        IbKeysConfiguredCheck:
+          required_keys: ["p_key", "management_key"]
