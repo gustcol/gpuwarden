@@ -614,3 +614,19 @@ func TestVLLMDevModeIsReadAsPythonDoes(t *testing.T) {
 		}
 	}
 }
+
+// vLLM has released versions with four numbers. Two of them in one namespace
+// are two problems.
+func TestFourPartVersionsAreNotMerged(t *testing.T) {
+	found, _ := versions(t, workload("Deployment", "tenant-a", "one", "vllm/vllm-openai:v0.10.1.1")+
+		workload("Deployment", "tenant-a", "two", "vllm/vllm-openai:v0.6.4.1"), rules.Options{})
+	if len(found) != 2 {
+		t.Fatalf("want a finding per version, got %+v", found)
+	}
+	text := found[0].Message + found[1].Message
+	for _, want := range []string{"0.10.1.1", "0.6.4.1"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("%s is not named: %s", want, text)
+		}
+	}
+}

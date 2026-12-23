@@ -414,7 +414,11 @@ func buildVersionReport(all []model.Resource, system func(string) bool, declared
 				if inferenceServers[s.component] || schedulers[s.component] {
 					ns = s.res.Namespace()
 				}
-				key := fmt.Sprintf("%s|%s|%v|%s", s.component, v.Numbers(), v.Pre, ns)
+				numbers := v.Numbers()
+				if !ok { // four numbers, which Match can read for vLLM
+					numbers = strings.TrimPrefix(s.version, "v")
+				}
+				key := fmt.Sprintf("%s|%s|%v|%s", s.component, numbers, v.Pre, ns)
 				g := groups[key]
 				if g == nil {
 					g = &group{component: s.component, version: shown, result: result, anchor: s.res, namespace: ns}
