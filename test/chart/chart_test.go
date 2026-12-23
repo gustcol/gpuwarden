@@ -102,6 +102,13 @@ func TestChartFilesMatchDeploy(t *testing.T) {
 	if !reflect.DeepEqual(ruleList(t, files+"agent-rules.yaml"), agentRules(t)) {
 		t.Error("the chart's agent rules differ from deploy/agent/02-rbac.yaml")
 	}
+	board, err := os.ReadFile(files + "dashboard.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src, err := os.ReadFile(root + "deploy/prometheus/grafana/gpuwarden.json"); err != nil || !bytes.Equal(board, src) {
+		t.Errorf("the chart's dashboard differs from deploy/prometheus/grafana/gpuwarden.json: %v", err)
+	}
 	want := docs(t, root+"deploy/prometheus/promtool/rules.yaml")[0]["groups"]
 	if got := docs(t, files+"prometheus-rules.yaml")[0]["groups"]; !reflect.DeepEqual(got, want) {
 		t.Error("the chart's alert rules differ from deploy/prometheus/promtool/rules.yaml")
@@ -129,7 +136,7 @@ func rendered(t *testing.T) map[string][]object {
 
 // A kind that is not listed here fails, so a new one gets a look first.
 var allowedKinds = []string{
-	"ClusterRole", "ClusterRoleBinding", "CronJob", "DaemonSet", "Deployment",
+	"ClusterRole", "ClusterRoleBinding", "ConfigMap", "CronJob", "DaemonSet", "Deployment",
 	"NetworkPolicy", "PersistentVolumeClaim", "PrometheusRule", "Role",
 	"RoleBinding", "Service", "ServiceAccount", "ServiceMonitor",
 }
@@ -243,6 +250,41 @@ func TestRenderedRulesMatchDeploy(t *testing.T) {
 	}
 	if seen == 0 {
 		t.Error("no ClusterRole in any scenario")
+	}
+}
+
+// The dashboard is off by default. When on, its ConfigMap carries the label
+// the Grafana sidecar looks for and the file as it is, and nothing else.
+func TestRenderedDashboard(t *testing.T) {
+	all := rendered(t)
+	want, err := os.ReadFile(root + "deploy/prometheus/grafana/gpuwarden.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, list := range all {
+		var maps []object
+		for _, d := range list {
+			if d["kind"] == "ConfigMap" {
+				maps = append(maps, d)
+			}
+		}
+		if name != "everything" && name != "openshift" {
+			if len(maps) != 0 {
+				t.Errorf("%s: a ConfigMap without grafanaDashboard.enabled", name)
+			}
+			continue
+		}
+		if len(maps) != 1 {
+			t.Fatalf("%s: %d ConfigMaps", name, len(maps))
+		}
+		if dig(maps[0], "metadata", "labels", "grafana_dashboard") != "1" {
+			t.Errorf("%s: labels %v", name, dig(maps[0], "metadata", "labels"))
+		}
+		data := asMap(maps[0]["data"])
+		got, _ := data["gpuwarden.json"].(string)
+		if len(data) != 1 || strings.TrimSpace(got) != strings.TrimSpace(string(want)) {
+			t.Errorf("%s: the ConfigMap does not hold the dashboard", name)
+		}
 	}
 }
 
