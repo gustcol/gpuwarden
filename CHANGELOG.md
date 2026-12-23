@@ -8,6 +8,15 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- Five rules on shared storage between tenants
+  ([what they read](docs/GUIDE.md#shared-storage-gpw-068-to-gpw-072)):
+  GPW-068 for volumes of two tenants on one directory, GPW-069 for a shared
+  file system driver that allows inline volumes, GPW-070 for the WEKA plugin in
+  NFS mode, GPW-071 for a Storage Scale driver that does not verify
+  certificates and GPW-072 for a tenant host path into the kubelet's volume
+  directories. They were tried on made-up objects only.
+- A live scan now lists PersistentVolumes and CSIDrivers. Apply
+  `deploy/scanner-rbac.yaml` again, or the scan exits 3.
 - `deploy/slurm/gpuwarden-sacct-export.sh` writes one `sacct` export per day,
   with a systemd service and timer. `correlate` reads the period and the flags
   from the file, so it needs no `--sacct-span`, and refuses a file that was

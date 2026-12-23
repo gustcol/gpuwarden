@@ -279,7 +279,9 @@ skips those rules and exits 3. GPW-066 reads the admin network policies of
 `policy.networking.k8s.io`. Without that permission, on a cluster that serves
 them, it runs, says it is incomplete and the scan exits 3. GPW-067 reads
 Services. With the old role the scan exits 3, and applying the current
-`deploy/scanner-rbac.yaml` again fixes it.
+`deploy/scanner-rbac.yaml` again fixes it. The same goes for
+PersistentVolumes (GPW-068) and CSIDrivers (GPW-069). Both are cluster scoped
+and only listed. A PersistentVolume can name a Secret, which is never read.
 
 ### SARIF for code scanning
 
@@ -1311,6 +1313,56 @@ see [docs/verify-schema.md](verify-schema.md).
 2 usage or cluster error, 4 inconclusive. On a cluster with no dcgm-exporter
 pod to find, B6 is inconclusive, so a run of all probes ends with 4. Name the
 probes you want to leave it out.
+
+### Shared storage (GPW-068 to GPW-072)
+
+These rules read Kubernetes objects only. They see which directory a volume
+names, not what the storage system lets a client do: export rules, client
+lists, squash settings and symlinks are not visible. Tenants that share one
+file system, each in a directory of its own, are not reported.
+
+| Rule | Severity | What it reports |
+| --- | --- | --- |
+| GPW-068 | high, medium when every volume involved is read only | a PersistentVolume of one tenant on a directory that another tenant's volume names too, itself or a parent of it, on the same storage system. The finding is on the volume that is reached, one for each tenant that holds it |
+| GPW-069 | medium, low on OpenShift unless the driver is opened to more namespaces | CSIDriver of a shared file system (NFS, SMB, WEKA, VAST, EXAScaler, FSx and Azure Lustre, Storage Scale, BeeGFS, CephFS) that allows `Ephemeral` volumes |
+| GPW-070 | high, medium for fallback only | WEKA CSI plugin started with `--usenfs` or `--allownfsfailback` |
+| GPW-071 | medium | Storage Scale CSI driver with `secureSslMode` not true, read from the `spectrum-scale-config` ConfigMap or a CSIScaleOperator object in a file |
+| GPW-072 | critical | tenant pod with a host path that is, is under or contains `/var/lib/kubelet/pods`, `/var/lib/kubelet/plugins` or `/var/lib/csi-wekafs-data` |
+
+The tenant of a volume is the namespace in its `claimRef`, or without one the
+namespace of a PersistentVolumeClaim that names it in `spec.volumeName`. A
+volume nobody claims is not judged. In a live scan neither is a `Released` or
+`Failed` one. Where the directory is read from:
+
+| Volume | Storage system is told apart by | Directory |
+| --- | --- | --- |
+| `nfs`, `nfs.csi.k8s.io` | server name or address | `path`, or `share` and `subDir` |
+| `cephfs` | any shared monitor address | `path` |
+| `hostPath`, `local` | node, from the `kubernetes.io/hostname` node affinity | `path`. A `hostPath` with no affinity can be on any node |
+| `cephfs.csi.ceph.com`, also under a Rook prefix | `clusterID` and `fsName` | `rootPath` of a static volume, else `subvolumePath` |
+| `csi.weka.io` | file system name only, since the cluster is named in a Secret. Two clusters with one file system name look the same | the path in the volume handle |
+| `csi.vastdata.com` | VIP pool name or FQDN, and the cluster name in the handle | the handle when it starts with `/`, else `root_export` and the handle |
+| `fsx.csi.aws.com` | `dnsname` | `mountname` |
+| `spectrumscale.csi.ibm.com` | file system UID in the handle | the path in the handle |
+| `beegfs.csi.netapp.com` | management host in the handle | the path in the handle |
+
+- Two names for one server, or a name and its address, are never taken to be
+  one server, so such an overlap is missed.
+- Every other CSI driver and volume type is not judged, and the scan says so
+  under "Settings not judged". That includes `exa.csi.ddn.com`, whose node
+  plugin source is not published, and `azurelustre.csi.azure.com`.
+- A driver installed under another name than its default is not recognized.
+  Rook's CephFS prefix is the exception.
+- The messages name volumes and namespaces, never a handle or an attribute.
+- A CSI node plugin mounts the kubelet directories. Declare its namespace with
+  `--platform-namespaces`, or GPW-072 reports it. A kubelet with another root
+  directory (k0s and MicroK8s use their own) is not recognized.
+- No finding is made for mount options. Root squash and `no_root_squash` are
+  settings of the server.
+- None of this was run against a storage system. The formats were read from
+  the driver sources: csi-driver-nfs v4.13.6, csi-wekafs v2.9.7, vast-csi
+  2.7.5, ceph-csi v3.18.2, aws-fsx-csi-driver v1.12.0,
+  ibm-spectrum-scale-csi v3.2.0 and beegfs-csi-driver v1.8.0.
 
 ## Confidential computing checks
 

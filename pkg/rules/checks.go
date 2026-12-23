@@ -26,6 +26,7 @@ var checks = map[string]checkFunc{
 	"cap-sys-admin":       checkCapSysAdmin,
 	"hostpath":            checkHostPath(func(string) bool { return true }, "mounts host path %s"),
 	"host-shm":            checkHostPath(isShmPath, "mounts host shared memory %s"),
+	"kubelet-volumes":     checkKubeletVolumes,
 	"gpu-device-hostpath": checkGPUHostPath,
 	"gpu-env-bypass":      checkGPUEnvBypass,
 	"ns-no-networkpolicy": checkNoNetworkPolicy,
@@ -271,6 +272,39 @@ func checkHostPath(match func(string) bool, format string) checkFunc {
 		}
 		return out
 	}
+}
+
+// volumeHostDirs are where the kubelet and CSI drivers mount the volumes of
+// every pod on a node. /var/lib/csi-wekafs-data is mounted by the node plugin
+// of WEKA:
+// https://github.com/weka/csi-wekafs/blob/v2.9.7/charts/csi-wekafsplugin/templates/nodeserver-daemonset.yaml
+var volumeHostDirs = []string{"/var/lib/kubelet/pods", "/var/lib/kubelet/plugins", "/var/lib/csi-wekafs-data"}
+
+// checkKubeletVolumes (GPW-072) reports a tenant host path that is one of
+// those directories, is under one or contains one. GPW-006 reports the host
+// path itself. A CSI node plugin in its own namespace mounts these, and needs
+// --platform-namespaces.
+func checkKubeletVolumes(res model.Resource, _ []model.Resource, sc *scope) []string {
+	spec, ok := model.PodSpec(res)
+	ns := res.Namespace()
+	if !ok || !sc.workload(ns) {
+		return nil
+	}
+	var out []string
+	for _, v := range model.Slice(spec, "volumes") {
+		p := model.Str(v, "hostPath", "path")
+		if p == "" {
+			continue
+		}
+		clean := normalizeHostPath(p)
+		for _, d := range volumeHostDirs {
+			if clean == "/" || clean == d || strings.HasPrefix(clean, d+"/") || strings.HasPrefix(d, clean+"/") {
+				out = append(out, sc.affects(fmt.Sprintf("mounts host path %s, which reaches the volumes that other pods of the node have mounted", printable(p)), ns))
+				break
+			}
+		}
+	}
+	return out
 }
 
 // checkGPUEnvBypass flags containers that set NVIDIA_VISIBLE_DEVICES by hand

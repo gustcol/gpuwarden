@@ -34,6 +34,10 @@ var notPodAnnotations = []string{
 	"nvidia.com/gpu.count", "nvidia.com/gpu.present", "nvidia.com/gpu.product", "nvidia.com/gpu.replicas",
 	"nvidia.com/gpu.sharing-strategy", "nvidia.com/mig.config", "nvidia.com/mig.config.state", "nvidia.com/mig.strategy",
 	"pod-security.kubernetes.io/enforce", "ray.io/cluster",
+	// Keys of volume attributes and node selectors, a CSIDriver label and an
+	// API group of the shared storage rules.
+	"csi.storage.k8s.io/pvc/name", "csi.storage.k8s.io/pvc/namespace", "csi.storage.k8s.io/pv/name", "csi.ibm.com/",
+	"kubernetes.io/hostname", "security.openshift.io/csi-ephemeral-volume-profile",
 	// Resources and provisioners.
 	"amd.com/gpu", "gpu.intel.com/", "microsoft.com/smb", "nvidia.com/gpu", "nvidia.com/gpucores", "nvidia.com/gpumem",
 	"nvidia.com/gpumem-percentage", "nvidia.com/mig-", "nvidia.com/pgpu", "rancher.io/local-path",

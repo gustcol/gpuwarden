@@ -478,6 +478,41 @@ rules:
     controls: ["tenant-isolation/network"]
     remediation: Add a default deny MultiNetworkPolicy in the pod's namespace with the annotation k8s.v1.cni.cncf.io/policy-for naming the network, and make sure something enforces it (useMultiNetworkPolicy on OpenShift). This is a gap in coverage, not proof of a leak.
 
+  - id: GPW-068
+    title: Volumes of two tenants reach the same directory of shared storage
+    severity: high
+    check: shared-volume-dir
+    controls: ["tenant-isolation/storage"]
+    remediation: Give each tenant a directory of its own that is not inside another tenant's, or a file system of its own, and remove or repoint the PersistentVolume that reaches too far. A dataset meant for several tenants should be read only in every PersistentVolume, which is reported at medium severity; record it as an exception.
+
+  - id: GPW-069
+    title: Shared file system driver allows inline volumes
+    severity: medium
+    check: inline-fs-driver
+    controls: ["tenant-isolation/storage"]
+    remediation: Remove Ephemeral from the volumeLifecycleModes of the CSIDriver object, or turn inline volumes off in the driver's chart, or reject CSI volumes of this driver in tenant pods with an admission policy.
+
+  - id: GPW-070
+    title: WEKA CSI plugin mounts over NFS
+    severity: high
+    check: weka-nfs-mount
+    controls: ["tenant-isolation/storage"]
+    remediation: Use the native WEKA client (pluginConfig.mountProtocol.useNfs and allowNfsFailback set to false). If NFS is needed, limit the client group and the export paths by hand and block NFS from tenant pods to the storage servers. Fallback alone is reported at medium severity.
+
+  - id: GPW-071
+    title: Storage Scale CSI driver does not verify the management API certificate
+    severity: medium
+    check: scale-gui-unverify
+    controls: ["tenant-isolation/storage"]
+    remediation: Set secureSslMode to true for each cluster in the CSIScaleOperator object and give it the CA certificate with cacert.
+
+  - id: GPW-072
+    title: Tenant pod mounts the host directories that hold other pods' volumes
+    severity: critical
+    check: kubelet-volumes
+    controls: ["tenant-isolation/storage"]
+    remediation: Remove the host path and use a PersistentVolumeClaim. These directories hold the mounted volumes and tokens of every pod on the node. A CSI node plugin in its own namespace needs --platform-namespaces. A kubelet with another root directory is not recognized.
+
   - id: GPW-300
     title: Pod in a confidential namespace does not use a confidential runtime class
     severity: high

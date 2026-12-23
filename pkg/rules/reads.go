@@ -28,7 +28,7 @@ var extraReads = []struct {
 	// Checks that judge the pod spec of every workload.
 	{[]string{"host-ipc", "host-pid", "host-network", "privileged", "cap-sys-admin", "hostpath", "host-shm",
 		"gpu-device-hostpath", "run-as-root", "priv-escalation", "host-port", "proc-mount", "seccomp-unconfined",
-		"automount-token", "runtime-socket", "gpu-no-limit", "gpu-shared-env"},
+		"automount-token", "runtime-socket", "gpu-no-limit", "gpu-shared-env", "kubelet-volumes", "weka-nfs-mount"},
 		[][]string{workloadKinds}},
 	// The secondary network checks follow every workload to the networks it
 	// attaches and read the Multus ConfigMap.

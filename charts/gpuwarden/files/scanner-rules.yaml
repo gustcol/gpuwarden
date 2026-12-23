@@ -11,6 +11,7 @@
     - replicationcontrollers
     - configmaps
     - persistentvolumeclaims
+    - persistentvolumes
   verbs: ["get", "list"]
 - apiGroups: ["apps"]
   resources: ["deployments", "statefulsets", "daemonsets", "replicasets"]
@@ -31,7 +32,7 @@
   resources: ["runtimeclasses"]
   verbs: ["get", "list"]
 - apiGroups: ["storage.k8s.io"]
-  resources: ["storageclasses"]
+  resources: ["storageclasses", "csidrivers"]
   verbs: ["get", "list"]
 # OpenShift (optional)
 - apiGroups: ["apps.openshift.io"]

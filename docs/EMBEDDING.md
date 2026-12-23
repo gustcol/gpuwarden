@@ -267,6 +267,11 @@ fingerprint:
 | GPW-065 | the product that shares the GPU |
 | GPW-066 | the container and the server, not the port or the policy |
 | GPW-067 | the container, not the port or the policy |
+| GPW-068 | that the directory is shared, not with whom. There is one per volume and tenant |
+| GPW-069 | that inline volumes are allowed |
+| GPW-070 | the container |
+| GPW-071 | the cluster ID |
+| GPW-072 | the message, with the host path |
 | GPW-300 | the runtime class, or that there is none |
 | GPW-301 | the runtime class and its handler |
 | GPW-302 | the names of all the Kata annotations it reports, not their values |
