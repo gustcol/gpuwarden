@@ -128,7 +128,7 @@ func TestCorrelateRequeuedJobIsWarnedAbout(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, out, errOut := correlateCode(t, "--sacct", sacct, "--allow-skipped", "--sacct-span", "2026-03-02T06:00:00/2026-03-02T18:00:00")
-	if !strings.Contains(errOut, "warning:") || !strings.Contains(errOut, "without -D") {
+	if !strings.Contains(errOut, "warning:") || !strings.Contains(errOut, "run with -D") {
 		t.Errorf("%s%s", out, errOut)
 	}
 }

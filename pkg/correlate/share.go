@@ -43,6 +43,11 @@ type tenantUse struct {
 	pods, jobs  bool
 	unknown     []string // why the sum may be too small
 	disputed    bool     // contradicting GPU requests were noted
+
+	// What rests on jobs sacct shows as running, part of gpuSeconds.
+	runSeconds float64
+	runJobs    int
+	runSince   time.Time // the earliest of their starts
 }
 
 func (u *tenantUse) add(gpus int, from, to time.Time, ref Ref) {
@@ -309,6 +314,13 @@ func (ix *index) addJobs(a *allocation, seen sacctSeen) {
 		case j.GPUs > 0:
 			u.jobs = true
 			u.add(j.GPUs, from, to, j.Ref)
+			if j.End.IsZero() && to.After(from) {
+				u.runSeconds += float64(j.GPUs) * to.Sub(from).Seconds()
+				u.runJobs++
+				if u.runSince.IsZero() || j.Start.Before(u.runSince) {
+					u.runSince = j.Start
+				}
+			}
 		}
 	}
 	if noTenant > 0 {
@@ -317,6 +329,8 @@ func (ix *index) addJobs(a *allocation, seen sacctSeen) {
 	switch {
 	case len(seen.stated) == 0:
 		a.gaps = append(a.gaps, "the sacct output does not say which period it lists, so jobs may be missing from it; give the values of sacct -S and -E as --sacct-span <start>/<end>")
+	case seen.hidden:
+		a.gaps = append(a.gaps, unproven)
 	case !seen.covers(a.t0, a.t1, slack):
 		var parts []string
 		for _, w := range seen.stated {
@@ -396,6 +410,10 @@ func ruleOverShare(ix *index) ruleOut {
 			Evidence: []Evidence{ix.evidence(Scheduler, fmt.Sprintf("tenant %s was allocated %.1f GPU-hours between %s and %s, an average of %.2f GPUs over %s; the agreed share is %g",
 				s.Tenant, u.gpuSeconds/3600, stamp(in.t0), stamp(in.t1), u.gpuSeconds/window.Seconds(), dur(window), s.GPUs), u.refs)},
 			Notes: []string{"this is use above what was agreed, which is not a sign of an attack"},
+		}
+		if u.runJobs > 0 {
+			f.Evidence[0].Reason += fmt.Sprintf("; %.1f GPU-hours of this rest on %d job(s) shown as running since %s (check with sacctmgr show runawayjobs that they are)",
+				u.runSeconds/3600, u.runJobs, stamp(u.runSince))
 		}
 		if u.pods && !u.jobs {
 			f.Entities.Namespace = s.Tenant

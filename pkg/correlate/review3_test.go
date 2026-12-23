@@ -54,7 +54,8 @@ func TestLateProcessCheckWorksWithALongInterval(t *testing.T) {
 }
 
 // Many rows under one JobID must cost about as much as the same number of
-// rows under different ids, and all of them end up marked.
+// rows under different ids. Runs that do not overlap are requeues, however
+// many; one overlap marks them all.
 func TestManyRowsForOneJobIDStayCheap(t *testing.T) {
 	const n = 200_000
 	jobs := make([]Job, n)
@@ -62,24 +63,22 @@ func TestManyRowsForOneJobIDStayCheap(t *testing.T) {
 		start := t0.Add(time.Duration(i) * time.Hour)
 		jobs[i] = Job{Kind: "slurm", ID: "7", Tenant: "a", Nodes: []string{"s1"}, GPUs: 1, Start: start, End: start.Add(time.Minute)}
 	}
-	begin := time.Now()
-	out := mergeJobs(jobs)
-	if el := time.Since(begin); el > 3*time.Second {
-		t.Errorf("took %s", el)
-	}
-	if len(out) != n {
-		t.Fatalf("%d jobs, want %d", len(out), n)
-	}
-	for _, j := range out {
-		if !j.Conflict {
-			t.Fatal("a run of an id with too many runs is not marked")
+	for _, overlap := range []bool{false, true} {
+		if overlap {
+			jobs = append(jobs, Job{Kind: "slurm", ID: "7", Tenant: "b", Nodes: []string{"s2"}, GPUs: 1, Start: t0, End: t0.Add(time.Hour)})
 		}
-	}
-	// A handful of requeues is still fine.
-	out = mergeJobs(jobs[:10])
-	for _, j := range out {
-		if j.Conflict {
-			t.Fatal("ten runs one after the other are a requeued job, not a conflict")
+		begin := time.Now()
+		out := mergeJobs(jobs)
+		if el := time.Since(begin); el > 3*time.Second {
+			t.Errorf("took %s", el)
+		}
+		if len(out) != len(jobs) {
+			t.Fatalf("%d jobs, want %d", len(out), len(jobs))
+		}
+		for _, j := range out {
+			if j.Conflict != overlap {
+				t.Fatalf("overlap %v: conflict %v", overlap, j.Conflict)
+			}
 		}
 	}
 }

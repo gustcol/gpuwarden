@@ -44,6 +44,12 @@ func (ix *index) attribution(seen sacctSeen) *attribution {
 // known to list every job of that time.
 func (a *attribution) name(f *Finding, node string) {
 	jobs, why := a.owner(f, node)
+	// Without a process in its cgroup, only the sacct row says the job is there.
+	if why == "" && len(f.procs) == 0 {
+		if note := restsOnRunning("the name rests on", jobs...); note != "" {
+			f.Notes = append(f.Notes, note)
+		}
+	}
 	switch {
 	case why != "":
 		f.Notes = append(f.Notes, why+", so no job or tenant is named")
@@ -118,6 +124,9 @@ func (a *attribution) flowJob(node string, from, to time.Time, what string) (*Jo
 	if len(a.seen.stated) == 0 {
 		return nil, "the sacct output does not say which period it lists (give it with --sacct-span), so a job may be missing from it"
 	}
+	if a.seen.hidden {
+		return nil, unproven
+	}
 	if !a.seen.covers(from, to, ix.cfg.Skew) {
 		return nil, fmt.Sprintf("the stated period of the sacct output does not cover the %s", what)
 	}
@@ -129,4 +138,15 @@ func (a *attribution) flowJob(node string, from, to time.Time, what string) (*Jo
 		return nil, fmt.Sprintf("the %s do not all fall inside one job on %s (%s)", what, node, jobIDs(js))
 	}
 	return js[0], ""
+}
+
+// restsOnRunning says that something rests on jobs sacct shows as running, or
+// returns "". A job that is gone and was never closed looks the same.
+func restsOnRunning(what string, jobs ...*Job) string {
+	for _, j := range jobs {
+		if j.End.IsZero() {
+			return fmt.Sprintf("%s job %s, shown as running since %s; if that job is gone, sacctmgr show runawayjobs lists it", what, j.ID, stamp(j.Start))
+		}
+	}
+	return ""
 }

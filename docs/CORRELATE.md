@@ -45,7 +45,9 @@ gpuwarden correlate --telemetry agent.jsonl --flows flows.jsonl --json report.js
 ```
 
 `-D` lists every record of a requeued job. Without it `sacct` shows only the
-latest one, and the runs before it are gone.
+latest one, and the runs before it are gone. Run
+`sacctmgr show runawayjobs` first, so that jobs that are gone do not show as
+running.
 
 Run `sacct` yourself and save the output; GPUWarden does not call it. Every
 input flag may be repeated, and each file is added to the others.

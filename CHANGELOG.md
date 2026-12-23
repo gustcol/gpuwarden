@@ -17,7 +17,8 @@ the text of the GitHub release. The version rules are in
   `-E` were given, that the export used `-D` and that it was saved at or after
   the end. A file cannot show which jobs it leaves out, so without it no job is
   named from `sacct` alone and no tenant is judged to be within its GPU share
-  from `sacct`.
+  from `sacct`. The same applies when a requeued job has one row and nothing
+  in the file shows `-D`. What rests on a job shown as running says so.
 
 ### Changed
 
@@ -25,6 +26,9 @@ the text of the GitHub release. The version rules are in
   earlier runs of a requeued job are listed.
 
 ### Fixed
+
+- `correlate` took more than 64 runs of one job ID as contradicting rows, so a
+  job requeued that often lost its XLR-004 finding.
 
 ### Security
 

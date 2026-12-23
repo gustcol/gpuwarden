@@ -10,6 +10,9 @@ import (
 	"time"
 )
 
+// unproven is why a stated file cannot be taken as complete.
+const unproven = "a requeued job has one row only and nothing shows that sacct was run with -D, so a job may be missing from the sacct output"
+
 // sacctSeen is how far the sacct files reach.
 //
 // A file was saved at some time after every time it holds, and says nothing
@@ -22,6 +25,7 @@ import (
 type sacctSeen struct {
 	stated  []Window             // periods the operator stated, merged and in order
 	running map[runKey]time.Time // last time of the files that show a run as running
+	hidden  bool                 // a stated file may lack runs of a requeued job
 }
 
 // statedSpan is the period stated for one sacct file.
@@ -54,6 +58,7 @@ func (ix *index) sacctSeen() sacctSeen {
 	for _, w := range ix.ds.spans {
 		all = append(all, w.Window)
 		known[w.src] = maxTime(known[w.src], w.End)
+		s.hidden = s.hidden || ix.ds.hidden[w.src] != ""
 	}
 	for _, j := range ix.ds.Jobs {
 		if k := (runKey{j.ID, j.Start.Unix()}); j.End.IsZero() {
@@ -80,8 +85,12 @@ func (s sacctSeen) until(j *Job) time.Time {
 }
 
 // covers reports whether the stated periods together reach over from to to.
-// The holes between them may add up to slack at most.
+// The holes between them may add up to slack at most. Nothing is covered when
+// a file may lack the runs of a requeued job.
 func (s sacctSeen) covers(from, to time.Time, slack time.Duration) bool {
+	if s.hidden {
+		return false
+	}
 	at, reached, holes := from, false, time.Duration(0)
 	for _, w := range s.stated {
 		if w.End.Before(from.Add(-slack)) {
@@ -132,9 +141,8 @@ func (d *Dataset) LateStart(w Window) string {
 }
 
 // HiddenRuns notes jobs of the sacct file read last that were requeued and
-// have one row only, or returns "". Without -D sacct prints only the latest
-// record of a job ID, so the earlier runs are missing. With -D this shows
-// when the earlier runs ended before the period.
+// have one row only, when nothing in the file shows that -D was used, or
+// returns "".
 func (d *Dataset) HiddenRuns() string { return d.hidden[d.lastSacct] }
 
 // statedEnd is the latest end of the stated periods. Nothing the sacct files

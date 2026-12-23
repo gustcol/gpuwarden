@@ -12,6 +12,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -133,7 +134,8 @@ type Dataset struct {
 	conflicts    int            // job ids whose rows contradict each other
 	lastSacct    int            // source of the sacct file read last
 	spans        []statedSpan   // periods stated for the sacct files
-	hidden       map[int]string // by source: requeued jobs with one row
+	hidden       map[int]string // by source: requeued jobs that may hide a run
+	proven       map[int]bool   // by source: files that show -D was used
 	skippedAt    []string
 	truncated    int // gpu_process records with a comm, exe or device path that was cut
 	problems     map[Layer]string
@@ -254,26 +256,36 @@ func (d *Dataset) LoadSacct(path string, loc *time.Location) error {
 	}
 	defer f.Close()
 	src := d.source(path)
-	jobs, skipped, named, requeued, err := readSacct(f, src, loc)
+	jobs, skipped, named, hint, err := readSacct(f, src, loc)
 	if err != nil {
 		d.fail(d.Sources[src], []Layer{Scheduler}, err)
 		return fmt.Errorf("%s: %w", SafeText(path), err)
 	}
 	d.addJobs(src, jobs, skipped, named)
-	d.addRequeued(src, requeued)
+	d.addHint(src, hint)
 	return nil
 }
 
-// addRequeued keeps the note on the requeued jobs of one file.
-func (d *Dataset) addRequeued(src int, ids []string) {
-	if len(ids) == 0 {
-		return
+// addHint keeps what one file says about -D.
+func (d *Dataset) addHint(src int, hint dupHint) {
+	switch {
+	case hint.proof:
+		if d.proven == nil {
+			d.proven = map[int]bool{}
+		}
+		d.proven[src] = true
+	case len(hint.single) > 0:
+		if d.hidden == nil {
+			d.hidden = map[int]string{}
+		}
+		d.hidden[src] = fmt.Sprintf("%d requeued job(s) in %s have one row only (job %s first) and nothing shows that sacct was run with -D, so earlier runs may be missing",
+			len(hint.single), d.Sources[src], hint.single[0])
 	}
-	if d.hidden == nil {
-		d.hidden = map[int]string{}
-	}
-	d.hidden[src] = fmt.Sprintf("%d requeued job(s) in %s have one row only (job %s first); if sacct was run without -D, their earlier runs are missing",
-		len(ids), d.Sources[src], ids[0])
+}
+
+// onStatement reports whether a stated file says nothing about -D either way.
+func (d *Dataset) onStatement() bool {
+	return slices.ContainsFunc(d.spans, func(w statedSpan) bool { return !d.proven[w.src] && d.hidden[w.src] == "" })
 }
 
 func (d *Dataset) addJobs(src int, jobs []Job, skipped []int, named bool) {
@@ -332,13 +344,13 @@ func (d *Dataset) AddFlows(label string, flows []Flow) {
 func (d *Dataset) AddSacct(label, text string, loc *time.Location) error {
 	d.given["sacct"] = true
 	src := d.source(label)
-	jobs, skipped, named, requeued, err := readSacct(strings.NewReader(text), src, loc)
+	jobs, skipped, named, hint, err := readSacct(strings.NewReader(text), src, loc)
 	if err != nil {
 		d.fail(d.Sources[src], []Layer{Scheduler}, err)
 		return err
 	}
 	d.addJobs(src, jobs, skipped, named)
-	d.addRequeued(src, requeued)
+	d.addHint(src, hint)
 	return nil
 }
 
@@ -367,7 +379,7 @@ func (d *Dataset) Without(l Layer) *Dataset {
 		drop[telemetry.TypeGPUProcess] = true
 	}
 	if l != Scheduler {
-		c.Jobs, c.spans, c.hidden = d.Jobs, d.spans, d.hidden
+		c.Jobs, c.spans, c.hidden, c.proven = d.Jobs, d.spans, d.hidden, d.proven
 	}
 	if l != Network {
 		c.Flows = d.Flows
@@ -452,6 +464,9 @@ func (d *Dataset) Status(l Layer) LayerStatus {
 			note := fmt.Sprintf("%d row(s) of the sacct output could not be read and were left out (%s), so a job may be missing", d.sacctSkipped, strings.Join(d.skippedAt, ", "))
 			degrade(note)
 			st.Notes = append(st.Notes, note)
+		}
+		if l == Scheduler && d.onStatement() {
+			st.Notes = append(st.Notes, "what the sacct output leaves out rests on your statement that the export is complete from its start to its end, was made with -D and was saved at or after the end")
 		}
 		if l == Scheduler && d.sacctName {
 			degrade("the sacct output has a JobName column: a job name is free text, and one with a line break can add a row that was never a job. Save the output without JobName (-o " + SacctFormat + ")")
@@ -719,6 +734,13 @@ func ReadSacct(r io.Reader, src int, loc *time.Location) ([]Job, error) {
 	return jobs, err
 }
 
+// dupHint is what a sacct file says about -D, which lists every record of a
+// job ID.
+type dupHint struct {
+	single []string // requeued jobs with one row only
+	proof  bool     // a job with two runs
+}
+
 // readSacct reads sacct output with a header line. Columns are found by
 // name, in any order and any case. JobID, State, Start, End and NodeList are
 // required; JobName, User, Account, Partition, AllocTRES and Restarts are used
@@ -740,9 +762,10 @@ func ReadSacct(r io.Reader, src int, loc *time.Location) ([]Job, error) {
 // skipped, because one job name must not cost every other job. The caller
 // has to treat the result as incomplete then. A missing header, a line that
 // is too long and too many node entries fail the file.
-func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []int, named bool, requeued []string, err error) {
+func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []int, named bool, hint dupHint, err error) {
 	rows := map[string]int{}
 	var again []string // ids of rows that say the job was requeued
+	starts := map[[3]string]string{}
 	if loc == nil {
 		loc = time.UTC
 	}
@@ -758,7 +781,7 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 		}
 		if col == nil {
 			if !utf8.ValidString(line) {
-				return nil, nil, false, nil, fmt.Errorf("line %d: the header is not valid UTF-8", n)
+				return nil, nil, false, dupHint{}, fmt.Errorf("line %d: the header is not valid UTF-8", n)
 			}
 			trailing = strings.HasSuffix(line, "|") // --parsable ends every line with the delimiter
 			if trailing {
@@ -772,7 +795,7 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 			}
 			for _, need := range []string{"jobid", "state", "start", "end", "nodelist"} {
 				if _, ok := col[need]; !ok {
-					return nil, nil, false, nil, fmt.Errorf("line %d: the header has no %s column (expected the header of sacct -P -o %s)", n, need, SacctFormat)
+					return nil, nil, false, dupHint{}, fmt.Errorf("line %d: the header has no %s column (expected the header of sacct -P -o %s)", n, need, SacctFormat)
 				}
 			}
 			if i, ok := col["jobname"]; ok {
@@ -781,7 +804,7 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 			continue
 		}
 		if len(skipped) >= maxRecords {
-			return nil, nil, false, nil, fmt.Errorf("line %d: too many rows that cannot be read", n)
+			return nil, nil, false, dupHint{}, fmt.Errorf("line %d: too many rows that cannot be read", n)
 		}
 		if !utf8.ValidString(line) {
 			skipped = append(skipped, n)
@@ -821,6 +844,17 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 		if n, _ := strconv.Atoi(get("restarts")); n > 0 || strings.EqualFold(state, "REQUEUED") {
 			again = append(again, id)
 		}
+		// Without -D one JobID has one row, apart from the earlier sizes of
+		// a resized job. Two runs of one job show that -D was used. The user
+		// and account are compared too: clusters number jobs on their own.
+		if !strings.EqualFold(state, "RESIZING") {
+			k := [3]string{id, get("user"), get("account")}
+			if other, ok := starts[k]; !ok {
+				starts[k] = get("start")
+			} else if other != get("start") {
+				hint.proof = true
+			}
+		}
 		start, started, err1 := parseSacctTime(get("start"), loc)
 		end, _, err2 := parseSacctTime(get("end"), loc)
 		if err1 != nil || err2 != nil {
@@ -848,25 +882,25 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 			continue
 		}
 		if nodes += len(names); nodes > maxTotalNodes {
-			return nil, nil, false, nil, fmt.Errorf("line %d: more than %d node entries in the file", n, maxTotalNodes)
+			return nil, nil, false, dupHint{}, fmt.Errorf("line %d: more than %d node entries in the file", n, maxTotalNodes)
 		}
 		if len(out) >= maxRecords {
-			return nil, nil, false, nil, fmt.Errorf("line %d: more than %d jobs", n, maxRecords)
+			return nil, nil, false, dupHint{}, fmt.Errorf("line %d: more than %d jobs", n, maxRecords)
 		}
 		out = append(out, j)
 	}
 	if err := sc.Err(); err != nil {
-		return nil, nil, false, nil, scanErr(err, n)
+		return nil, nil, false, dupHint{}, scanErr(err, n)
 	}
 	if col == nil {
-		return nil, nil, false, nil, errors.New("no header line")
+		return nil, nil, false, dupHint{}, errors.New("no header line")
 	}
 	for _, id := range again {
 		if rows[id] == 1 {
-			requeued = append(requeued, id)
+			hint.single = append(hint.single, id)
 		}
 	}
-	return out, skipped, named, requeued, nil
+	return out, skipped, named, hint, nil
 }
 
 // parseSacctTime reads a sacct time. ok is false for Unknown, None and the
@@ -1023,60 +1057,70 @@ func sameRun(a, b *Job) bool {
 // Ordinary repeats are merged: the same row twice (two files that overlap
 // in time), and a job that was running in one snapshot and has an end in a
 // later one. A requeued job has several runs under one JobID that do not
-// overlap in time; they are kept as they are. Steps never get here.
+// overlap in time; they are kept as they are, however many there are. Steps
+// never get here.
 //
 // Anything else under one JobID is a contradiction: runs that overlap in
-// time on other nodes or for another tenant, one run with two ends, or more
-// runs than maxRuns. All rows of such a job are marked, and the rules do not
-// judge what they would explain, because a made-up row is one way to get
-// there.
+// time on other nodes or for another tenant, or one run with two ends. All
+// rows of such a job are marked, and the rules do not judge what they would
+// explain, because a made-up row is one way to get there.
 //
-// A contradiction is noted once per JobID and applied to the rows at the
-// end, and a row is compared with at most maxRuns others, so a file with
-// one JobID repeated a million times costs about what any other file costs.
+// Repeats are found by a map and overlaps by sorting the runs of each JobID,
+// so a file with one JobID repeated a million times costs about what any
+// other file costs.
 func mergeJobs(jobs []Job) []*Job {
-	const maxRuns = 64
-	type state struct {
-		runs     []*Job // the runs later rows are compared with, at most maxRuns
-		conflict bool
+	out, _ := mergeCounted(jobs)
+	return out
+}
+
+// mergeCounted is mergeJobs, and counts its steps for the test of the cost.
+func mergeCounted(jobs []Job) (out []*Job, steps int) {
+	type run struct {
+		id, tenant, nodes string
+		start             int64
+		gpus              int
 	}
-	byID := map[string]*state{}
-	out := make([]*Job, 0, len(jobs))
+	byRun := map[run]*Job{}
+	byID := map[string][]*Job{}
+	conflict := map[string]bool{}
+	out = make([]*Job, 0, len(jobs))
 	for i := range jobs {
 		j := jobs[i] // a copy: the dataset keeps what was read
-		st := byID[j.ID]
-		if st == nil {
-			st = &state{}
-			byID[j.ID] = st
-		}
-		if len(st.runs) >= maxRuns {
-			st.conflict = true
+		steps++
+		k := run{j.ID, j.Tenant, strings.Join(j.Nodes, ","), j.Start.UnixNano(), j.GPUs}
+		switch e := byRun[k]; {
+		case e == nil:
+			byRun[k] = &j
+			byID[j.ID] = append(byID[j.ID], &j)
 			out = append(out, &j)
-			continue
+		case e.End.Equal(j.End) || j.End.IsZero():
+		case e.End.IsZero():
+			e.End = j.End // the later snapshot knows the end
+		default:
+			conflict[j.ID] = true // one run, two ends
 		}
-		dup := false
-		for _, e := range st.runs {
-			switch {
-			case sameRun(e, &j) && (e.End.Equal(j.End) || j.End.IsZero()):
-				dup = true
-			case sameRun(e, &j) && e.End.IsZero():
-				e.End, dup = j.End, true // the later snapshot knows the end
-			case sameRun(e, &j):
-				st.conflict, dup = true, true // one run, two ends
-			case e.Start.Before(jobEnd(&j)) && j.Start.Before(jobEnd(e)):
-				st.conflict = true // two runs at the same time
+	}
+	for id, runs := range byID {
+		slices.SortFunc(runs, func(a, b *Job) int {
+			steps++
+			if c := a.Start.Compare(b.Start); c != 0 {
+				return c
 			}
+			return jobEnd(a).Compare(jobEnd(b))
+		})
+		var until time.Time // the latest end of the runs before
+		for _, r := range runs {
+			steps++
+			if r.Start.Before(until) {
+				conflict[id] = true // two runs at the same time
+			}
+			until = maxTime(until, jobEnd(r))
 		}
-		if dup {
-			continue
-		}
-		st.runs = append(st.runs, &j)
-		out = append(out, &j)
 	}
 	for _, j := range out {
-		j.Conflict = byID[j.ID].conflict
+		j.Conflict = conflict[j.ID]
 	}
-	return out
+	return out, steps
 }
 
 // merged returns the jobs of all sacct files, merged once.
