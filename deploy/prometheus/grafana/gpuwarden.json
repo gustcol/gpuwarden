@@ -1,0 +1,1203 @@
+{
+  "title": "GPUWarden",
+  "tags": [
+    "gpuwarden"
+  ],
+  "schemaVersion": 39,
+  "editable": true,
+  "refresh": "1m",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "description": "A missing, failed, incomplete or old result is not a clean one.",
+  "templating": {
+    "list": [
+      {
+        "type": "datasource",
+        "name": "datasource",
+        "label": "Data source",
+        "query": "prometheus",
+        "current": {}
+      },
+      {
+        "type": "custom",
+        "name": "command",
+        "label": "Command",
+        "query": "scan,anomaly,correlate",
+        "current": {
+          "text": "scan",
+          "value": "scan"
+        },
+        "options": [
+          {
+            "text": "scan",
+            "value": "scan",
+            "selected": true
+          },
+          {
+            "text": "anomaly",
+            "value": "anomaly",
+            "selected": false
+          },
+          {
+            "text": "correlate",
+            "value": "correlate",
+            "selected": false
+          }
+        ]
+      },
+      {
+        "type": "query",
+        "name": "instance",
+        "label": "Instance",
+        "datasource": {
+          "type": "prometheus",
+          "uid": "${datasource}"
+        },
+        "includeAll": true,
+        "multi": true,
+        "allValue": ".*",
+        "refresh": 2,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "query": "label_values(gpuwarden_last_run_timestamp_seconds{command=\"$command\"}, instance)"
+      },
+      {
+        "type": "textbox",
+        "name": "stale_after",
+        "label": "Stale after (seconds)",
+        "query": "10800",
+        "current": {
+          "text": "10800",
+          "value": "10800"
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "State of the last run",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 16,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) * 0 + 1) or ((time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) * 0 + 2) or (max without (layer) (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) > $stale_after) * 0 + 2 or (((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} == 1) and ignoring (rule) (gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1)) * 0 + 4) or ((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} == 1) * 0 + 3) or (gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} * 0 + 1) or ((last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) * 0) or label_replace(absent_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) * 0, \"instance\", \"no run seen\", \"\", \"\")",
+          "legendFormat": "{{cluster}} {{namespace}} {{instance}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "NO DATA: nothing is known",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "NO DATA: nothing is known",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "INCOMPLETE OR FAILED",
+                  "color": "orange",
+                  "index": 1
+                },
+                "2": {
+                  "text": "STALE: the numbers are old",
+                  "color": "purple",
+                  "index": 2
+                },
+                "3": {
+                  "text": "Complete",
+                  "color": "green",
+                  "index": 3
+                },
+                "4": {
+                  "text": "Complete, but some rules are partial",
+                  "color": "yellow",
+                  "index": 4
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "background",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Age of the last run",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "(time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or ((last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) * 0 - 1) or label_replace(absent_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) * 0 - 1, \"instance\", \"no run seen\", \"\", \"\")",
+          "legendFormat": "{{cluster}} {{namespace}} {{instance}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "NO DATA",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "NO DATA",
+                  "color": "red",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 3,
+      "type": "state-timeline",
+      "title": "State over time",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) * 0 + 1) or ((time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) * 0 + 2) or (max without (layer) (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) > $stale_after) * 0 + 2 or (((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} == 1) and ignoring (rule) (gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1)) * 0 + 4) or ((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} == 1) * 0 + 3) or (gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} * 0 + 1) or ((last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) * 0) or label_replace(absent_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) * 0, \"instance\", \"no run seen\", \"\", \"\")",
+          "legendFormat": "{{cluster}} {{namespace}} {{instance}}",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "NO DATA: nothing is known",
+                  "color": "red",
+                  "index": 0
+                },
+                "1": {
+                  "text": "INCOMPLETE OR FAILED",
+                  "color": "orange",
+                  "index": 1
+                },
+                "2": {
+                  "text": "STALE: the numbers are old",
+                  "color": "purple",
+                  "index": 2
+                },
+                "3": {
+                  "text": "Complete",
+                  "color": "green",
+                  "index": 3
+                },
+                "4": {
+                  "text": "Complete, but some rules are partial",
+                  "color": "yellow",
+                  "index": 4
+                }
+              }
+            }
+          ],
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "red"
+          },
+          "custom": {
+            "fillOpacity": 80,
+            "spanNulls": false
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "showValue": "never",
+        "mergeValues": true,
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Critical findings",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "label_replace(((sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"critical\"}) or vector(0)) unless on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) and on () count(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1), \"note\", \"some rules are partial\", \"\", \"\") or label_replace(((sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"critical\"}) or vector(0)) unless on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) unless on () count(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1), \"note\", \"full, current result\", \"\", \"\") or label_replace((sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"critical\"}) > 0) and on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"})), \"note\", \"partial or old result, not the current count\", \"\", \"\") or label_replace((vector(-1) and on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) unless on () (sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"critical\"}) > 0), \"note\", \"no full, current result\", \"\", \"\")",
+          "legendFormat": "{{note}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "UNKNOWN",
+                  "color": "orange",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "red",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "High findings",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 10,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "label_replace(((sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"high\"}) or vector(0)) unless on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) and on () count(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1), \"note\", \"some rules are partial\", \"\", \"\") or label_replace(((sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"high\"}) or vector(0)) unless on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) unless on () count(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1), \"note\", \"full, current result\", \"\", \"\") or label_replace((sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"high\"}) > 0) and on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"})), \"note\", \"partial or old result, not the current count\", \"\", \"\") or label_replace((vector(-1) and on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) unless on () (sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"high\"}) > 0), \"note\", \"no full, current result\", \"\", \"\")",
+          "legendFormat": "{{note}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "UNKNOWN",
+                  "color": "orange",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Medium findings",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 10,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "label_replace(((sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"medium\"}) or vector(0)) unless on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) and on () count(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1), \"note\", \"some rules are partial\", \"\", \"\") or label_replace(((sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"medium\"}) or vector(0)) unless on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) unless on () count(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1), \"note\", \"full, current result\", \"\", \"\") or label_replace((sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"medium\"}) > 0) and on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"})), \"note\", \"partial or old result, not the current count\", \"\", \"\") or label_replace((vector(-1) and on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) unless on () (sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"medium\"}) > 0), \"note\", \"no full, current result\", \"\", \"\")",
+          "legendFormat": "{{note}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "UNKNOWN",
+                  "color": "orange",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 7,
+      "type": "stat",
+      "title": "Low findings",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 10,
+        "w": 6,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "label_replace(((sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"low\"}) or vector(0)) unless on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) and on () count(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1), \"note\", \"some rules are partial\", \"\", \"\") or label_replace(((sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"low\"}) or vector(0)) unless on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) unless on () count(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1), \"note\", \"full, current result\", \"\", \"\") or label_replace((sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"low\"}) > 0) and on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"})), \"note\", \"partial or old result, not the current count\", \"\", \"\") or label_replace((vector(-1) and on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) unless on () (sum(gpuwarden_findings{command=\"$command\",instance=~\"$instance\",severity=\"low\"}) > 0), \"note\", \"no full, current result\", \"\", \"\")",
+          "legendFormat": "{{note}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "UNKNOWN",
+                  "color": "orange",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "blue",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Findings by severity over time (a gap is not zero)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 15,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum by (severity) (gpuwarden_findings{command=\"$command\",instance=~\"$instance\"}) unless on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))",
+          "legendFormat": "{{severity}}",
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "(sum by (severity) (gpuwarden_findings{command=\"$command\",instance=~\"$instance\"}) > 0) and on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))",
+          "legendFormat": "{{severity}}, not full or not current",
+          "instant": false,
+          "range": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "decimals": 0,
+          "custom": {
+            "spanNulls": false,
+            "lineWidth": 2,
+            "showPoints": "auto"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^critical.*"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^high.*"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^medium.*"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "yellow"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "^low.*"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "blue"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": ".*not full.*"
+            },
+            "properties": [
+              {
+                "id": "custom.lineStyle",
+                "value": {
+                  "fill": "dash",
+                  "dash": [
+                    6,
+                    6
+                  ]
+                }
+              },
+              {
+                "id": "custom.fillOpacity",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi"
+        }
+      }
+    },
+    {
+      "id": 9,
+      "type": "table",
+      "title": "Rules with the most findings, as last reported",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "topk(15, sum by (rule, severity) (gpuwarden_findings{command=\"$command\",instance=~\"$instance\"}) > 0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "Nothing to list. That means clean only if the state above is Complete."
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "findings",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "findings"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "type": "table",
+      "title": "Namespaces with the most findings, as last reported",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 23,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "topk(15, sum by (tenant_namespace) (gpuwarden_namespace_findings{command=\"$command\",instance=~\"$instance\"}) > 0)",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No namespace series. Runs write them only with --metrics-namespaces."
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "findings",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "findings",
+              "tenant_namespace": "namespace"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "type": "stat",
+      "title": "Rules not evaluated",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 8,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "label_replace(((sum(gpuwarden_rule_not_evaluated{command=\"$command\",instance=~\"$instance\"}) or vector(0)) unless on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) and on () count(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1), \"note\", \"some rules are partial\", \"\", \"\") or label_replace(((sum(gpuwarden_rule_not_evaluated{command=\"$command\",instance=~\"$instance\"}) or vector(0)) unless on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) unless on () count(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1), \"note\", \"full, current result\", \"\", \"\") or label_replace((sum(gpuwarden_rule_not_evaluated{command=\"$command\",instance=~\"$instance\"}) > 0) and on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"})), \"note\", \"partial or old result, not the current count\", \"\", \"\") or label_replace((vector(-1) and on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) unless on () (sum(gpuwarden_rule_not_evaluated{command=\"$command\",instance=~\"$instance\"}) > 0), \"note\", \"no full, current result\", \"\", \"\")",
+          "legendFormat": "{{note}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "UNKNOWN",
+                  "color": "orange",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Rules partial",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 33,
+        "w": 8,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "label_replace(((sum(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"}) or vector(0)) unless on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) and on () count(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1), \"note\", \"some rules are partial\", \"\", \"\") or label_replace(((sum(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"}) or vector(0)) unless on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) unless on () count(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1), \"note\", \"full, current result\", \"\", \"\") or label_replace((sum(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"}) > 0) and on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"})), \"note\", \"partial or old result, not the current count\", \"\", \"\") or label_replace((vector(-1) and on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) unless on () (sum(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"}) > 0), \"note\", \"no full, current result\", \"\", \"\")",
+          "legendFormat": "{{note}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "UNKNOWN",
+                  "color": "orange",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "yellow",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 13,
+      "type": "stat",
+      "title": "Rules not applicable",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 33,
+        "w": 8,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "label_replace(((sum(gpuwarden_rule_not_applicable{command=\"$command\",instance=~\"$instance\"}) or vector(0)) unless on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) and on () count(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1), \"note\", \"some rules are partial\", \"\", \"\") or label_replace(((sum(gpuwarden_rule_not_applicable{command=\"$command\",instance=~\"$instance\"}) or vector(0)) unless on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) unless on () count(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1), \"note\", \"full, current result\", \"\", \"\") or label_replace((sum(gpuwarden_rule_not_applicable{command=\"$command\",instance=~\"$instance\"}) > 0) and on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"})), \"note\", \"partial or old result, not the current count\", \"\", \"\") or label_replace((vector(-1) and on () count((gpuwarden_run_complete{command=\"$command\",instance=~\"$instance\"} != 1) or (time() - gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"} > $stale_after) or (last_over_time(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}[1d]) unless gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}) or absent(gpuwarden_last_run_timestamp_seconds{command=\"$command\",instance=~\"$instance\"}))) unless on () (sum(gpuwarden_rule_not_applicable{command=\"$command\",instance=~\"$instance\"}) > 0), \"note\", \"no full, current result\", \"\", \"\")",
+          "legendFormat": "{{note}}",
+          "instant": true,
+          "range": false
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "UNKNOWN",
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "UNKNOWN",
+                  "color": "orange",
+                  "index": 0
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "blue",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center"
+      }
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "What was skipped",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 38,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "sum without (command) (label_replace(gpuwarden_rule_not_evaluated{command=\"$command\",instance=~\"$instance\"} == 1, \"skipped\", \"not evaluated\", \"\", \"\") or label_replace(gpuwarden_rule_partial{command=\"$command\",instance=~\"$instance\"} == 1, \"skipped\", \"partial\", \"\", \"\") or label_replace(gpuwarden_rule_not_applicable{command=\"$command\",instance=~\"$instance\"} == 1, \"skipped\", \"not applicable\", \"\", \"\"))",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No list. A run that failed or wrote nothing has none either: see the state above."
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "series"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "Age of the newest input record (anomaly and correlate)",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 48,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "max without (command) (time() - gpuwarden_input_newest_timestamp_seconds{command=\"$command\",instance=~\"$instance\"})",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "noValue": "No input times. A scan has none."
+        },
+        "overrides": []
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": []
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value": "seconds"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

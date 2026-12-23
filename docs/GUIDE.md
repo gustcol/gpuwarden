@@ -342,8 +342,9 @@ bin/gpuwarden exporter --file gpuwarden_scan.prom --listen 127.0.0.1:9403
 severities and counts, and says when a run was incomplete or failed. Namespace
 names are added only with `--metrics-namespaces`, which shows them to anyone who
 can read the metrics. Manifests, alert rules and limits are in
-[INTEGRATIONS.md](INTEGRATIONS.md#prometheus-output). This has not run on a live
-cluster yet.
+[INTEGRATIONS.md](INTEGRATIONS.md#prometheus-output), and there is a
+[Grafana dashboard](INTEGRATIONS.md#grafana-dashboard). The exporter and the
+dashboard ran on a lab cluster. The alerts have not.
 
 ### Choosing the cluster
 

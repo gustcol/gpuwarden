@@ -1,0 +1,13 @@
+{{- /* The parentheses and the default: an upgrade with --reuse-values has no such keys. */}}
+{{- if (.Values.grafanaDashboard).enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "gpuwarden.fullname" . }}-dashboard
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- merge (deepCopy (.Values.grafanaDashboard.labels | default (dict "grafana_dashboard" "1"))) (include "gpuwarden.labels" (dict "root" . "component" "exporter") | fromYaml) | toYaml | nindent 4 }}
+data:
+  gpuwarden.json: |-
+    {{- .Files.Get "files/dashboard.json" | nindent 4 }}
+{{- end }}

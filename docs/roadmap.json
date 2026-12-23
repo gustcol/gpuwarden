@@ -807,7 +807,7 @@
         {
           "id": "int-prometheus",
           "title": "Prometheus metrics and alerts",
-          "summary": "Export scan results and anomaly findings as metrics, with example alerts. On OpenShift this uses monitoring for user projects. An alert fired and cleared on an OKD lab. A Grafana dashboard is built and in review.",
+          "summary": "Export scan results and anomaly findings as metrics, with example alerts. On OpenShift this uses monitoring for user projects. An alert fired and cleared on an OKD lab. A Grafana dashboard is done. It was tried with Grafana 13.3.4 and Prometheus 3.17.0 on a lab cluster without GPUs, the stale case with an edited result file.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -932,8 +932,8 @@
         {
           "id": "int-helm",
           "title": "Helm chart",
-          "summary": "Install the scheduled scan, its Prometheus exporter and, as an option, the node agent with one command. The chart grants no write access, which a test checks. It was installed on OKD 4.20. Fixes from a run on plain Kubernetes are in review.",
-          "status": "active",
+          "summary": "Install the scheduled scan, its Prometheus exporter and, as an option, the node agent with one command. The chart grants no write access, which a test checks. It was installed, upgraded and removed on OKD 4.20 and on a kind lab cluster with Kubernetes 1.35, without GPUs, and left nothing behind.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "The chart installs and uninstalls cleanly on both lab platforms, and a test proves it grants no write access."
