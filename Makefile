@@ -9,8 +9,6 @@ VERSION ?= $(shell tag=$$(git describe --tags --exact-match 2>/dev/null); \
 	else h=$$(git rev-parse --short HEAD 2>/dev/null); \
 	  if [ -z "$$h" ]; then echo "$(BASE_VERSION)"; \
 	  else d=""; git diff --quiet HEAD 2>/dev/null || d=".dirty"; echo "$(BASE_VERSION)+$$h$$d"; fi; fi)
-LDFLAGS = -s -w -X main.version=$(VERSION)
-TARGETS = linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
 
 .PHONY: build test vet fmt check clean release-dry demo correlate-eval
 
@@ -37,18 +35,12 @@ clean:
 correlate-eval:
 	go run ./tools/correlate-eval
 
-# Builds what the release workflow builds, into dist/: four static binaries
-# and SHA256SUMS. It does not sign or publish anything.
+# Builds what the release workflow builds, from the same code (tools/release),
+# into dist/: one archive per platform, SHA256SUMS and, for a version such as
+# v0.1.0, the krew manifest. It does not sign or publish anything.
 release-dry:
-	rm -rf dist && mkdir -p dist
-	@for t in $(TARGETS); do \
-		os=$${t%/*}; arch=$${t#*/}; \
-		echo "building dist/gpuwarden-$$os-$$arch"; \
-		CGO_ENABLED=0 GOOS=$$os GOARCH=$$arch go build -trimpath -ldflags "$(LDFLAGS)" \
-			-o dist/gpuwarden-$$os-$$arch ./cmd/gpuwarden || exit 1; \
-	done
-	cd dist && (sha256sum gpuwarden-* 2>/dev/null || shasum -a 256 gpuwarden-*) > SHA256SUMS
-	@cat dist/SHA256SUMS
+	rm -rf dist
+	go run ./tools/release -version "$(VERSION)" -out dist
 
 # Runs the scanner on the fixtures and on synthetic telemetry, no cluster
 # needed. Findings make a scan exit 1, which is expected for the bad fixtures.
