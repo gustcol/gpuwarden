@@ -2104,7 +2104,7 @@ The ConfigMaps are applied sorted by name and the last file wins, as the
 operator and the kubelet do it.
 
 A NodeSet that gives `slurmd` any of the things listed above for `slurmctld`,
-or that the input defines twice, is named in a note. The findings from the
+is named in a note. The findings from the
 cluster's own files stay, and the workers of that NodeSet may read something
 else.
 
@@ -2124,8 +2124,12 @@ findings are about the files and may not be what such a daemon reads. The same
 holds for an image that ignores the files, and for mounts over other paths than
 the ones above.
 
-None of this makes the scan incomplete, because nothing the scanner may read
-would answer it. A list the API server refuses does (exit 3). What changes a
+Input that contradicts itself makes the scan incomplete: two different
+definitions under one name of the Controller or SlurmCluster, of one of its
+NodeSets, or of a ConfigMap it is read from. The exit code is 3, or 1 when a
+finding reaches `--fail-on`. The same object twice is one object. A list the
+API server refuses makes the scan incomplete too. The rest does not, because
+nothing the scanner may read would answer it. What changes a
 running cluster without showing in these objects, such as `scontrol
 reconfigure` with other files or an image that ignores them, is not seen. A
 catalogue given with `--rules` gets no Slurm rules added.

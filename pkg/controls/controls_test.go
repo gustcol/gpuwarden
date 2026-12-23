@@ -823,3 +823,23 @@ func TestNoOtherRuleDropsGroupedFindings(t *testing.T) {
 		}
 	}
 }
+
+// A scan of input that contradicts itself is incomplete, and no rule it left
+// open has a clean result.
+func TestContradictionIsAGap(t *testing.T) {
+	r := scanReport(t, []rules.Skip{{RuleID: "GPW-047", Reason: rules.SkipSetting, Partial: true,
+		Detail: "Slurm cluster slurm/slurm not judged: the input contradicts itself"}})
+	res := Assess(load(t), r, allProbes(verify.Pass, verify.NotFound))
+	if !strings.Contains(text(t, res), "The scan is incomplete") {
+		t.Error("not called incomplete")
+	}
+	found := false
+	for _, c := range res.Controls {
+		for _, g := range c.Gaps {
+			found = found || g.ID == "GPW-047"
+		}
+	}
+	if !found {
+		t.Error("GPW-047 is no gap")
+	}
+}

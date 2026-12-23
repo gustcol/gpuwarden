@@ -54,6 +54,9 @@ type SlurmCluster struct {
 	NoConf   string
 	NoCgroup string
 	NoGres   string
+	// Contradiction is set when the input has two different objects under one
+	// name that the cluster is read from, so the scan is incomplete.
+	Contradiction string
 	// Doubts say what may differ from Config on part of the cluster. They add
 	// to what is said and take no finding away.
 	Doubts []string

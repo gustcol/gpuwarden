@@ -176,6 +176,9 @@ type Result struct {
 	// TenantGrouping says which namespaces counted as one tenant. Nil unless
 	// Options asked for it.
 	TenantGrouping *rules.Grouping `json:"tenantGrouping,omitempty"`
+	// SlurmQuieted lists the findings that Options.SlurmNamespaces keeps out
+	// of Findings.
+	SlurmQuieted []report.Quieted `json:"slurmQuieted,omitempty"`
 }
 
 // Gap is one reason why a scan is incomplete. It quotes no manifest content
@@ -379,7 +382,7 @@ func Run(ctx context.Context, in Input, opts Options) (result *Result, err error
 	// note, so the library says what the command says.
 	rep := report.Build(report.Input{
 		Platform: platform, Rules: selected, Skips: ran.Skips, Findings: ran.Findings,
-		Resources: ran.Resources,
+		Resources: ran.Resources, SlurmQuieted: ran.Quieted,
 	})
 	res := newResult(rep, catalogue, ran, gaps, len(o.NotCollected)+len(o.PartlyRead) > 0)
 	if !res.Complete {
@@ -534,8 +537,8 @@ func newResult(rep report.Report, catalogue []rules.Rule, ran rules.Outcome, gap
 	res := &Result{
 		Notes: []Note{}, Gaps: []Gap{},
 		Platform: rep.Platform, Objects: rep.Summary.Resources, SkippedNamespaces: ran.SkippedNamespaces,
-		TenantGrouping: ran.Grouping,
-		Findings:       make([]Finding, 0, len(rep.Findings)), Rules: make([]Rule, 0, len(catalogue)),
+		TenantGrouping: ran.Grouping, SlurmQuieted: rep.SlurmQuieted,
+		Findings: make([]Finding, 0, len(rep.Findings)), Rules: make([]Rule, 0, len(catalogue)),
 	}
 	for _, f := range rep.Findings {
 		res.Findings = append(res.Findings, Finding{

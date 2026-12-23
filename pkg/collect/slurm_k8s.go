@@ -179,6 +179,7 @@ func SlurmClusters(resources []model.Resource) []model.SlurmCluster {
 		}
 		if len(d.versions[id]) > 1 {
 			c.Unjudged = twoOf(id)
+			c.Contradiction = twoOf(id)
 		}
 		if c.Unjudged != "" {
 			c.Config, c.Doubts = nil, nil
@@ -246,9 +247,17 @@ func (f slurmFiles) apply(d definitions, namespace, name string) bool {
 	return len(versions) > 0
 }
 
+func (d definitions) contradiction(kind, namespace, name string) string {
+	if id := identity(kind, namespace, name); len(d.versions[id]) > 1 {
+		return twoOf(id)
+	}
+	return ""
+}
+
 func soperatorCluster(r model.Resource, d definitions) model.SlurmCluster {
 	c := model.SlurmCluster{Object: r}
 	name := r.Name() + "-slurm-configs"
+	c.Contradiction = d.contradiction("ConfigMap", r.Namespace(), name)
 	files := slurmFiles{map[string]string{}, map[string]string{}}
 	if !files.apply(d, r.Namespace(), name) {
 		c.Unjudged = noConfigMap(name)
@@ -261,6 +270,12 @@ func soperatorCluster(r model.Resource, d definitions) model.SlurmCluster {
 func slinkyCluster(r model.Resource, d definitions) model.SlurmCluster {
 	c := model.SlurmCluster{Object: r}
 	spec := model.Map(r, "spec")
+	// Looked for before anything that ends the reading of the cluster.
+	for _, name := range append([]string{r.Name() + "-config"}, projected(spec)...) {
+		if why := d.contradiction("ConfigMap", r.Namespace(), name); why != "" {
+			c.Contradiction = why
+		}
+	}
 	if model.Bool(spec, "external") {
 		c.Unjudged = "the controller runs outside Kubernetes, so its slurm.conf is not in the cluster"
 		return c
@@ -318,7 +333,7 @@ func slinkyCluster(r model.Resource, d definitions) model.SlurmCluster {
 			}
 		}
 		if mine && len(versions) > 1 {
-			c.Doubts = append(c.Doubts, twoOf(id))
+			c.Contradiction = twoOf(id)
 		}
 	}
 	readSlurmFiles(&c, files, nodeSets)

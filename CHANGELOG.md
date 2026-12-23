@@ -44,7 +44,8 @@ the text of the GitHub release. The version rules are in
   their ConfigMaps and applies the Slurm rules. Secrets are never read. What a
   ConfigMap does not show is listed as not judged
   ([how](docs/GUIDE.md#slurm-on-kubernetes)). Apply `deploy/scanner-rbac.yaml`
-  again to let the scanner list the custom resources.
+  again to let the scanner list the custom resources. Two different
+  definitions of one of these objects in a file scan make it incomplete.
 - `--slurm-namespaces` (config key `slurmNamespaces`) declares namespaces that
   hold a Slurm cluster and no Kubernetes tenant. In them GPW-011, 034, 039 and
   045 no longer report, and GPW-012 and 013 skip privileged containers, which

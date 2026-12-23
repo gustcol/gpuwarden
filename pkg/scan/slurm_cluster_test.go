@@ -31,6 +31,13 @@ func TestSlurmOnKubernetes(t *testing.T) {
 	if !found["GPW-102 Controller slurm/slurm"] || found["GPW-011 Namespace /slurm"] {
 		t.Errorf("findings: %v", found)
 	}
+	quieted := false
+	for _, q := range res.SlurmQuieted {
+		quieted = quieted || q.RuleID == "GPW-011" && q.Name == "slurm"
+	}
+	if !quieted {
+		t.Errorf("GPW-011 on namespace slurm is not listed as quieted: %+v", res.SlurmQuieted)
+	}
 	listed := false
 	for _, r := range res.Rules {
 		listed = listed || r.ID == "GPW-102"

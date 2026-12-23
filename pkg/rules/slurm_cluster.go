@@ -165,6 +165,15 @@ func ClusterSlurmNotes(rs []Rule, resources []model.Resource, o Options) []Skip 
 			continue
 		}
 		for _, c := range o.SlurmClusters {
+			obj := c.Object
+			note := func(reason, said string) {
+				out = append(out, Skip{RuleID: r.ID, Reason: reason, Partial: true,
+					Detail: "Slurm cluster " + obj.Namespace() + "/" + obj.Name() + said})
+			}
+			// Whatever else is said, so that the scan is not called complete.
+			if c.Contradiction != "" {
+				note(SkipSetting, " not judged in full: the input contradicts itself, "+c.Contradiction)
+			}
 			why, reason := "", SkipNotJudged
 			gpuRule := slices.Contains(clusterGPURules, name)
 			switch {
@@ -190,11 +199,6 @@ func ClusterSlurmNotes(rs []Rule, resources []model.Resource, o Options) []Skip 
 				if gap := slurmGaps[name]; gap != nil {
 					why, reason = gap(c.Config), SkipSetting
 				}
-			}
-			obj := c.Object
-			note := func(reason, said string) {
-				out = append(out, Skip{RuleID: r.ID, Reason: reason, Partial: true,
-					Detail: "Slurm cluster " + obj.Namespace() + "/" + obj.Name() + said})
 			}
 			if why != "" {
 				note(reason, " not judged: "+why)
