@@ -51,6 +51,24 @@ bin/gpuwarden scan --live --context my-cluster
 | `agent` | Records which pod uses each GPU on a node. Read only. |
 | `anomaly` | Looks through those records for GPU use that nobody requested. |
 | `correlate` | Joins scheduler, GPU, network and host records to look for hidden mining, data theft and silenced monitoring. Experimental. |
+| `node-check` | Checks the isolation settings of one GPU node, for the health check of Slurm, Node Health Check or Node Problem Detector. Read only. |
+| `attest` | Checks an AMD SEV-SNP report and an NVIDIA attestation token offline against your own nonce, and says what they do not show. |
+
+## Works with
+
+| Tool | How |
+|---|---|
+| GitHub code scanning | An [example workflow](docs/examples/gpuwarden-code-scanning.yml) shows findings on the lines of your manifests in a pull request |
+| DefectDojo | `scan --defectdojo` writes an import file, and a reimport updates findings instead of adding copies |
+| OpenReports | `scan --openreports` writes Kubernetes report objects that you apply yourself |
+| Prometheus | `scan --metrics` and a small exporter, with example alerts |
+| NVIDIA AI Cluster Runtime | GPUWarden as a validator |
+| NVIDIA AI Cloud Validation Suite | GPUWarden as a step in the suite |
+| Your own Go program | The [`pkg/scan`](docs/EMBEDDING.md) package |
+
+The [integrations page](docs/INTEGRATIONS.md) says how to set each one up and
+how far it has been tested. None of these projects has reviewed or endorsed
+GPUWarden.
 
 ## Things it catches
 
@@ -87,6 +105,8 @@ This is early software, version 0.0.2-dev.
 | `correlate` | Synthetic records only | Real records |
 | InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |
 | `collect-ufm` | A local test server with synthetic answers | A real UFM |
+| `node-check` | One GPU host without Slurm, read only | Inside Slurm and the other health tools |
+| `attest` | Made-up evidence and one published AMD report | A machine with confidential computing on |
 
 Nothing has been validated in production yet. InfiniBand settings are read
 from saved OpenSM files or through NVIDIA UFM, and neither has been tried on a
@@ -102,7 +122,9 @@ names first.
 - [Isolation probes](docs/VERIFY.md) and the [lab walkthrough](docs/LAB.md)
 - [Node agent and telemetry](docs/TELEMETRY.md)
 - [Cross-layer rules](docs/CORRELATE.md), with their evaluation and limits
-- [Integrations](docs/INTEGRATIONS.md): the plan for Prometheus, OpenShift, Slurm and others
+- [Integrations](docs/INTEGRATIONS.md) with other tools, and what is planned
+- [Use it from your own program](docs/EMBEDDING.md)
+- [Attestation evidence](docs/GUIDE.md#attestation-evidence)
 - [Helm chart](docs/INTEGRATIONS.md#helm-chart) for the scheduled scan and the node agent, not yet installed on a cluster
 - [JSON report format](docs/report-schema.md)
 

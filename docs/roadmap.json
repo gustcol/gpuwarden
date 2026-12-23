@@ -694,7 +694,7 @@
           "id": "cc-attest-verify",
           "title": "Attestation evidence checked offline",
           "summary": "A command that issues a nonce and later verifies an AMD SEV-SNP report or an NVIDIA attestation token against it: signature, certificate chain, debug state, firmware floor and age. It states what the evidence does not show.",
-          "status": "active",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "Good evidence passes and each kind of bad evidence (wrong nonce, debug mode, old firmware, broken signature) fails with its reason, on test data."
@@ -819,8 +819,8 @@
         {
           "id": "int-helm",
           "title": "Helm chart",
-          "summary": "One install for the agent and scheduled scans on Kubernetes and OpenShift, read only by default.",
-          "status": "next",
+          "summary": "Install the scheduled scan, its Prometheus exporter and, as an option, the node agent with one command. The chart is built and grants no write access, which a test checks. It still has to be installed on the two lab platforms.",
+          "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "The chart installs and uninstalls cleanly on both lab platforms, and a test proves it grants no write access."
@@ -864,8 +864,8 @@
         {
           "id": "int-aicv",
           "title": "NVIDIA AI Cloud Validation Suite",
-          "summary": "Run GPUWarden as a script behind the suite's own isolation checks, so a cloud provider gets its result in the report it already makes for NVIDIA.",
-          "status": "next",
+          "summary": "Run GPUWarden as a step in the suite, so a cloud provider gets its result in the report it already makes for NVIDIA. Tried with the real suite on saved test data. What GPUWarden can't judge is shown as skipped, never as passed.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "The suite runs GPUWarden against saved data and shows pass, fail and skipped the way GPUWarden meant them."
