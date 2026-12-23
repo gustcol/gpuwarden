@@ -128,6 +128,7 @@ type Dataset struct {
 	skippedAt    []string
 	truncated    int // gpu_process records with a comm, exe or device path that was cut
 	problems     map[Layer]string
+	scontrol     scontrolData    // only with scontrol input
 	given        map[string]bool // "telemetry", "sacct", "flows": an input was given
 	removed      map[Layer]bool
 }
@@ -321,7 +322,7 @@ func (d *Dataset) AddSacct(label, text string, loc *time.Location) error {
 // had never been collected. The evaluation uses it for the ablation.
 func (d *Dataset) Without(l Layer) *Dataset {
 	c := &Dataset{
-		Sources: d.Sources, sacctRead: d.sacctRead, sacctSkipped: d.sacctSkipped, sacctName: d.sacctName, skippedAt: d.skippedAt, truncated: d.truncated,
+		Sources: d.Sources, sacctRead: d.sacctRead, sacctSkipped: d.sacctSkipped, sacctName: d.sacctName, skippedAt: d.skippedAt, truncated: d.truncated, scontrol: d.scontrol,
 		problems: map[Layer]string{}, given: d.given, removed: map[Layer]bool{l: true},
 	}
 	for k, v := range d.problems {
@@ -335,6 +336,7 @@ func (d *Dataset) Without(l Layer) *Dataset {
 	case Scheduler:
 		drop[telemetry.TypePod] = true
 		c.sacctRead, c.sacctSkipped, c.sacctName, c.skippedAt = false, 0, false, nil
+		c.scontrol = scontrolData{}
 	case GPU:
 		drop[telemetry.TypeGPUUsage] = true
 	case Host:

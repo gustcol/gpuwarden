@@ -63,6 +63,10 @@ What `/proc` shows depends on the pod:
   v1 and v2, containerd, CRI-O and Docker names). A path with `kubepods` but no
   UID the inventory knows is an unknown pod (ANM-006). Other layouts count as
   host processes, which are reported at low severity unless allowlisted.
+- For a process in a Slurm job cgroup the agent also records the job
+  (`slurmJob`), from the cgroup path only. `gpuwarden correlate` uses it with
+  `--scontrol-jobs`, see [CORRELATE.md](CORRELATE.md#slurm-which-job-holds-which-gpu).
+  It has not run on a live Slurm node.
 
 ## DCGM metric names
 

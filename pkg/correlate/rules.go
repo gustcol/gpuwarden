@@ -119,10 +119,20 @@ func ruleOutsideJob(ix *index) ruleOut {
 		return fmt.Sprintf("the pod inventory of %s has no pod %s/%s at that time", k.Node, k.Namespace, k.Pod), []Ref{ix.nodes[k.Node].FirstPod}, false, true
 	}
 
+	// With scontrol input, some records are judged per GPU.
+	var slurm *slurmGPU
+	if ix.ds.scontrol.given && ix.hasSacct {
+		slurm = newSlurmGPU(ix)
+	}
 	for i := range ix.ds.Telemetry {
 		r := &ix.ds.Telemetry[i]
 		k := ix.keys[i]
 		inPod := k.Pod != ""
+		if slurm != nil {
+			if _, judged := slurm.verdicts[i]; judged {
+				continue // part of an allocation, or of slurm.findings
+			}
+		}
 		switch r.Type {
 		case telemetry.TypeGPUUsage:
 			used := (r.GPUUtilPercent != nil && *r.GPUUtilPercent >= ix.cfg.MinUtil) || (r.FBUsedMiB != nil && *r.FBUsedMiB >= ix.cfg.MinFBMiB)
@@ -262,6 +272,13 @@ func ruleOutsideJob(ix *index) ruleOut {
 			f.Evidence = append(f.Evidence, ix.evidence(Host, fmt.Sprintf("%s held an NVIDIA device in %d rounds", what, len(ts)), a.hostRefs))
 		}
 		out.findings = append(out.findings, f)
+	}
+	if slurm != nil {
+		out.findings = append(out.findings, slurm.findings()...)
+		notes, unjudged := slurm.report()
+		out.notes, out.unjudged = append(out.notes, notes...), append(out.unjudged, unjudged...)
+	} else if ix.ds.scontrol.given {
+		out.unjudged = append(out.unjudged, "the scontrol input was not used: it needs the sacct output to say which job held which node")
 	}
 	if byName > 0 {
 		out.notes = append(out.notes, fmt.Sprintf("%d record(s) of host processes were allowed by name only, because they carry no exe; a process can set its own name (for example %s)",

@@ -27,7 +27,10 @@
     "cgroup": { "enum": ["kubepods", "host"], "description": "gpu_process: whether the process cgroup path contains kubepods." },
     "comm": { "type": "string", "description": "gpu_process: /proc/<pid>/comm." },
     "exe": { "type": "string", "description": "gpu_process: target of /proc/<pid>/exe." },
-    "containerId": { "type": "string", "description": "gpu_process: container ID from the cgroup path." }
+    "containerId": { "type": "string", "description": "gpu_process: container ID from the cgroup path." },
+    "slurmJob": { "type": "string", "description": "gpu_process: the Slurm job cgroup of the process, a job id or a SLUID." },
+    "gpuMinors": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "gpu_process: device numbers of the GPUs held, from stat. Only outside pods." },
+    "capMinors": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "gpu_process: device numbers of the nvidia-caps devices held, from stat. Only outside pods." }
   },
   "allOf": [
     {

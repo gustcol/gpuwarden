@@ -67,6 +67,14 @@ type Record struct {
 	Cgroup      string   `json:"cgroup,omitempty"`      // "kubepods" or "host"
 	Comm        string   `json:"comm,omitempty"`
 	Exe         string   `json:"exe,omitempty"`
+	// SlurmJob names the Slurm job cgroup of the process: the job id of a
+	// job_<id> directory, or the SLUID that names it from Slurm 26.05 on.
+	SlurmJob string `json:"slurmJob,omitempty"`
+	// GPUMinors are the device numbers of the GPUs held, from stat.
+	GPUMinors []int `json:"gpuMinors,omitempty"`
+	// CapMinors are the device numbers of the nvidia-caps devices held, from
+	// stat. Both lists are written only for a process outside pods.
+	CapMinors []int `json:"capMinors,omitempty"`
 }
 
 // Writer writes records as JSON lines.

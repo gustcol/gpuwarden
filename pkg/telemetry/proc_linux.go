@@ -24,5 +24,6 @@ func statDevice(path string) (DevNode, error) {
 	rdev := uint64(st.Rdev) //nolint:unconvert // the type differs between architectures
 	// Linux dev_t encoding, see makedev(3).
 	major := uint32(((rdev >> 8) & 0xfff) | ((rdev >> 32) &^ 0xfff))
-	return DevNode{CharDev: fi.Mode()&os.ModeCharDevice != 0, Major: major}, nil
+	minor := uint32((rdev & 0xff) | ((rdev >> 12) &^ 0xff))
+	return DevNode{CharDev: fi.Mode()&os.ModeCharDevice != 0, Major: major, Minor: minor}, nil
 }
