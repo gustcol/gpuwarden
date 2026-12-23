@@ -103,7 +103,9 @@ func quietedBySlurm(ctx context.Context, rs []Rule, resources []model.Resource, 
 	if err != nil {
 		return nil, err
 	}
-	key := func(f Finding) string { return strings.Join([]string{f.RuleID, f.Kind, f.Namespace, f.Name, f.Message}, "\x00") }
+	key := func(f Finding) string {
+		return strings.Join([]string{f.RuleID, f.Kind, f.Namespace, f.Name, f.Message}, "\x00")
+	}
 	have := map[string]bool{}
 	for _, f := range findings {
 		have[key(f)] = true
