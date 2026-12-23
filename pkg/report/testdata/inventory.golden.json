@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 81,
+    "ruleCount": 86,
     "bySeverity": {
-      "critical": 9,
-      "high": 36,
+      "critical": 10,
+      "high": 38,
       "low": 7,
-      "medium": 29
+      "medium": 31
     },
     "rules": [
       {
@@ -752,6 +752,61 @@
         ],
         "applied": true,
         "check": "gpu-metrics-open"
+      },
+      {
+        "id": "GPW-068",
+        "title": "Volumes of two tenants reach the same directory of shared storage",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "shared-volume-dir"
+      },
+      {
+        "id": "GPW-069",
+        "title": "Shared file system driver allows inline volumes",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "inline-fs-driver"
+      },
+      {
+        "id": "GPW-070",
+        "title": "WEKA CSI plugin mounts over NFS",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "weka-nfs-mount"
+      },
+      {
+        "id": "GPW-071",
+        "title": "Storage Scale CSI driver does not verify the management API certificate",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "scale-gui-unverify"
+      },
+      {
+        "id": "GPW-072",
+        "title": "Tenant pod or volume reaches the host directories that hold other pods' volumes",
+        "severity": "critical",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "kubelet-volumes"
       },
       {
         "id": "GPW-300",

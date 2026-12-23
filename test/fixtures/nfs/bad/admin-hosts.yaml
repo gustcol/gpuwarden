@@ -1,0 +1,4 @@
+# Machines that administer the data on this NFS server. A client listed here
+# may keep user 0 without a finding.
+adminHosts:
+  - 192.0.2.10

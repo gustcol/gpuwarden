@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/gustcol/gpuwarden/pkg/model"
 )
 
 // A ConfigMap a workload takes NVIDIA_VISIBLE_DEVICES from is kept as a note of
@@ -41,6 +43,30 @@ func TestVisibleDevicesConfigMapsAreReducedToAVerdict(t *testing.T) {
 	for _, secret := range []string{"hunter2", "GPU-secret", "private", "password"} {
 		if strings.Contains(kept[0], secret) {
 			t.Errorf("%q was kept: %s", secret, kept[0])
+		}
+	}
+}
+
+// A tenant can make its ConfigMap look like one that is cut down for another
+// rule. The variable must survive that.
+func TestVerdictsSurviveOtherCuts(t *testing.T) {
+	pod := model.Resource{"apiVersion": "v1", "kind": "Pod",
+		"metadata": map[string]any{"name": "a", "namespace": "cilium"},
+		"spec": map[string]any{"containers": []any{map[string]any{"name": "c",
+			"envFrom": []any{map[string]any{"configMapRef": map[string]any{"name": "x"}}}}}}}
+	for _, name := range []string{"x", "cilium-config", "spectrum-scale-config"} {
+		pod["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)["envFrom"] = []any{map[string]any{"configMapRef": map[string]any{"name": name}}}
+		cm := model.Resource{"apiVersion": "v1", "kind": "ConfigMap",
+			"metadata": map[string]any{"name": name, "namespace": "cilium"},
+			"data":     map[string]any{"slurm.conf": "ClusterName=a", "NVIDIA_VISIBLE_DEVICES": "all"}}
+		var got string
+		for _, r := range FilterConfigMaps([]model.Resource{pod, cm}) {
+			if r.Kind() == "ConfigMap" {
+				got, _ = model.Map(r, "data")["NVIDIA_VISIBLE_DEVICES"].(string)
+			}
+		}
+		if got != "all" {
+			t.Errorf("%s: NVIDIA_VISIBLE_DEVICES = %q, want all", name, got)
 		}
 	}
 }

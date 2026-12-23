@@ -64,7 +64,7 @@ thead{display:table-header-group}
 <dt>Platform</dt><dd>unknown <span class="muted">(decided by undetermined)</span></dd>
 <dt>Scan started</dt><dd><time>2026-01-02T03:04:05Z</time></dd>
 <dt>Scan finished</dt><dd><time>2026-01-02T03:04:07Z</time></dd>
-<dt>Scanned</dt><dd>111 resources, 81 rules, 320 findings</dd>
+<dt>Scanned</dt><dd>117 resources, 86 rules, 332 findings</dd>
 <dt>Exit codes</dt><dd>
 <table aria-label="Exit code meaning" style="width:auto">
 <thead><tr><th scope="col">Code</th><th scope="col">Meaning</th></tr></thead>
@@ -79,41 +79,41 @@ thead{display:table-header-group}
 <section aria-labelledby="summary">
 <h2 id="summary">Summary</h2>
 <div class="cards">
-<div class="cardbox sev-critical"><div class="n">21</div><div class="l">critical</div></div>
-<div class="cardbox sev-high"><div class="n">84</div><div class="l">high</div></div>
-<div class="cardbox sev-medium"><div class="n">174</div><div class="l">medium</div></div>
-<div class="cardbox sev-low"><div class="n">41</div><div class="l">low</div></div>
+<div class="cardbox sev-critical"><div class="n">22</div><div class="l">critical</div></div>
+<div class="cardbox sev-high"><div class="n">86</div><div class="l">high</div></div>
+<div class="cardbox sev-medium"><div class="n">181</div><div class="l">medium</div></div>
+<div class="cardbox sev-low"><div class="n">43</div><div class="l">low</div></div>
 </div>
 <div class="charts">
 <figure>
 <figcaption>Findings by severity</figcaption>
-<svg role="img" aria-label="Findings by severity: critical 21, high 84, medium 174, low 41" viewBox="0 0 570 112" width="570" height="112">
-<title>Findings by severity: critical 21, high 84, medium 174, low 41</title>
-<g class="sev-critical"><text x="0" y="20">critical</text><rect class="bar" x="150" y="4" width="43" height="18"></rect><text x="199" y="20">21</text></g>
-<g class="sev-high"><text x="0" y="46">high</text><rect class="bar" x="150" y="30" width="173" height="18"></rect><text x="329" y="46">84</text></g>
-<g class="sev-medium"><text x="0" y="72">medium</text><rect class="bar" x="150" y="56" width="360" height="18"></rect><text x="516" y="72">174</text></g>
-<g class="sev-low"><text x="0" y="98">low</text><rect class="bar" x="150" y="82" width="84" height="18"></rect><text x="240" y="98">41</text></g>
+<svg role="img" aria-label="Findings by severity: critical 22, high 86, medium 181, low 43" viewBox="0 0 570 112" width="570" height="112">
+<title>Findings by severity: critical 22, high 86, medium 181, low 43</title>
+<g class="sev-critical"><text x="0" y="20">critical</text><rect class="bar" x="150" y="4" width="43" height="18"></rect><text x="199" y="20">22</text></g>
+<g class="sev-high"><text x="0" y="46">high</text><rect class="bar" x="150" y="30" width="171" height="18"></rect><text x="327" y="46">86</text></g>
+<g class="sev-medium"><text x="0" y="72">medium</text><rect class="bar" x="150" y="56" width="360" height="18"></rect><text x="516" y="72">181</text></g>
+<g class="sev-low"><text x="0" y="98">low</text><rect class="bar" x="150" y="82" width="85" height="18"></rect><text x="241" y="98">43</text></g>
 </svg>
 </figure>
 <figure>
 <figcaption>Findings by namespace (top 15)</figcaption>
-<svg role="img" aria-label="Findings by namespace (top 15): tenant-bad 103, tenant-platform 31, tenant-gpu-b 26, (cluster scoped) 23, tenant-cc 21, gpu-operator 20, tenant-dra 16, tenant-fabric-a 15, tenant-platform-b 14, tenant-queue 13, tenant-access 7, tenant-serving 7, kube-system 4, tenant-dra-admin 4, tenant-fabric-b 3" viewBox="0 0 570 398" width="570" height="398">
-<title>Findings by namespace (top 15): tenant-bad 103, tenant-platform 31, tenant-gpu-b 26, (cluster scoped) 23, tenant-cc 21, gpu-operator 20, tenant-dra 16, tenant-fabric-a 15, tenant-platform-b 14, tenant-queue 13, tenant-access 7, tenant-serving 7, kube-system 4, tenant-dra-admin 4, tenant-fabric-b 3</title>
-<g><text x="0" y="20">tenant-bad</text><rect class="bar-ns" x="150" y="4" width="360" height="18"></rect><text x="516" y="20">103</text></g>
-<g><text x="0" y="46">tenant-platform</text><rect class="bar-ns" x="150" y="30" width="108" height="18"></rect><text x="264" y="46">31</text></g>
-<g><text x="0" y="72">tenant-gpu-b</text><rect class="bar-ns" x="150" y="56" width="90" height="18"></rect><text x="246" y="72">26</text></g>
-<g><text x="0" y="98">(cluster scoped)</text><rect class="bar-ns" x="150" y="82" width="80" height="18"></rect><text x="236" y="98">23</text></g>
-<g><text x="0" y="124">tenant-cc</text><rect class="bar-ns" x="150" y="108" width="73" height="18"></rect><text x="229" y="124">21</text></g>
-<g><text x="0" y="150">gpu-operator</text><rect class="bar-ns" x="150" y="134" width="69" height="18"></rect><text x="225" y="150">20</text></g>
-<g><text x="0" y="176">tenant-dra</text><rect class="bar-ns" x="150" y="160" width="55" height="18"></rect><text x="211" y="176">16</text></g>
-<g><text x="0" y="202">tenant-fabric-a</text><rect class="bar-ns" x="150" y="186" width="52" height="18"></rect><text x="208" y="202">15</text></g>
-<g><text x="0" y="228">tenant-platform-b</text><rect class="bar-ns" x="150" y="212" width="48" height="18"></rect><text x="204" y="228">14</text></g>
-<g><text x="0" y="254">tenant-queue</text><rect class="bar-ns" x="150" y="238" width="45" height="18"></rect><text x="201" y="254">13</text></g>
-<g><text x="0" y="280">tenant-access</text><rect class="bar-ns" x="150" y="264" width="24" height="18"></rect><text x="180" y="280">7</text></g>
-<g><text x="0" y="306">tenant-serving</text><rect class="bar-ns" x="150" y="290" width="24" height="18"></rect><text x="180" y="306">7</text></g>
-<g><text x="0" y="332">kube-system</text><rect class="bar-ns" x="150" y="316" width="13" height="18"></rect><text x="169" y="332">4</text></g>
-<g><text x="0" y="358">tenant-dra-admin</text><rect class="bar-ns" x="150" y="342" width="13" height="18"></rect><text x="169" y="358">4</text></g>
-<g><text x="0" y="384">tenant-fabric-b</text><rect class="bar-ns" x="150" y="368" width="10" height="18"></rect><text x="166" y="384">3</text></g>
+<svg role="img" aria-label="Findings by namespace (top 15): tenant-bad 108, tenant-platform 31, tenant-gpu-b 26, (cluster scoped) 24, tenant-cc 21, gpu-operator 20, tenant-dra 16, tenant-fabric-a 15, tenant-platform-b 14, tenant-queue 13, tenant-access 7, tenant-serving 7, csi-wekafs 4, kube-system 4, tenant-dra-admin 4" viewBox="0 0 570 398" width="570" height="398">
+<title>Findings by namespace (top 15): tenant-bad 108, tenant-platform 31, tenant-gpu-b 26, (cluster scoped) 24, tenant-cc 21, gpu-operator 20, tenant-dra 16, tenant-fabric-a 15, tenant-platform-b 14, tenant-queue 13, tenant-access 7, tenant-serving 7, csi-wekafs 4, kube-system 4, tenant-dra-admin 4</title>
+<g><text x="0" y="20">tenant-bad</text><rect class="bar-ns" x="150" y="4" width="360" height="18"></rect><text x="516" y="20">108</text></g>
+<g><text x="0" y="46">tenant-platform</text><rect class="bar-ns" x="150" y="30" width="103" height="18"></rect><text x="259" y="46">31</text></g>
+<g><text x="0" y="72">tenant-gpu-b</text><rect class="bar-ns" x="150" y="56" width="86" height="18"></rect><text x="242" y="72">26</text></g>
+<g><text x="0" y="98">(cluster scoped)</text><rect class="bar-ns" x="150" y="82" width="80" height="18"></rect><text x="236" y="98">24</text></g>
+<g><text x="0" y="124">tenant-cc</text><rect class="bar-ns" x="150" y="108" width="70" height="18"></rect><text x="226" y="124">21</text></g>
+<g><text x="0" y="150">gpu-operator</text><rect class="bar-ns" x="150" y="134" width="66" height="18"></rect><text x="222" y="150">20</text></g>
+<g><text x="0" y="176">tenant-dra</text><rect class="bar-ns" x="150" y="160" width="53" height="18"></rect><text x="209" y="176">16</text></g>
+<g><text x="0" y="202">tenant-fabric-a</text><rect class="bar-ns" x="150" y="186" width="50" height="18"></rect><text x="206" y="202">15</text></g>
+<g><text x="0" y="228">tenant-platform-b</text><rect class="bar-ns" x="150" y="212" width="46" height="18"></rect><text x="202" y="228">14</text></g>
+<g><text x="0" y="254">tenant-queue</text><rect class="bar-ns" x="150" y="238" width="43" height="18"></rect><text x="199" y="254">13</text></g>
+<g><text x="0" y="280">tenant-access</text><rect class="bar-ns" x="150" y="264" width="23" height="18"></rect><text x="179" y="280">7</text></g>
+<g><text x="0" y="306">tenant-serving</text><rect class="bar-ns" x="150" y="290" width="23" height="18"></rect><text x="179" y="306">7</text></g>
+<g><text x="0" y="332">csi-wekafs</text><rect class="bar-ns" x="150" y="316" width="13" height="18"></rect><text x="169" y="332">4</text></g>
+<g><text x="0" y="358">kube-system</text><rect class="bar-ns" x="150" y="342" width="13" height="18"></rect><text x="169" y="358">4</text></g>
+<g><text x="0" y="384">tenant-dra-admin</text><rect class="bar-ns" x="150" y="368" width="13" height="18"></rect><text x="169" y="384">4</text></g>
 </svg>
 </figure>
 </div>
@@ -133,6 +133,31 @@ thead{display:table-header-group}
 <h2 id="findings">Findings</h2>
 <div id="filter"><label>Filter findings <input type="search" id="q" placeholder="rule, namespace, name, text"></label></div>
 
+<section class="nsgroup">
+<h3>Namespace: <span class="mono">csi-wekafs</span> <span class="muted">(4)</span></h3>
+<h4 class="sev-high"><span class="sev">high</span></h4>
+<table>
+<thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
+<tbody>
+<tr class="f"><th scope="row" class="mono">GPW-070</th><td>WEKA CSI plugin mounts over NFS</td><td>DaemonSet</td><td class="mono wrap">csi-wekafs</td><td class="mono wrap">csi-wekafs-node</td><td class="wrap">container wekafs of the WEKA CSI plugin mounts over NFS (--usenfs); for this it exports the root of a file system to the node addresses, read and write, with no root squash, unless --manage-nfs-permissions is false and the permissions were made by hand</td><td class="wrap">Use the native WEKA client (pluginConfig.mountProtocol.useNfs and allowNfsFailback set to false). If NFS is needed, limit the client group and the export paths by hand and block NFS from tenant pods to the storage servers. Fallback alone is reported at medium severity.</td></tr>
+</tbody>
+</table>
+<h4 class="sev-medium"><span class="sev">medium</span></h4>
+<table>
+<thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
+<tbody>
+<tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>DaemonSet</td><td class="mono wrap">csi-wekafs</td><td class="mono wrap">csi-wekafs-node</td><td class="wrap">container wekafs does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>DaemonSet</td><td class="mono wrap">csi-wekafs</td><td class="mono wrap">csi-wekafs-node</td><td class="wrap">container wekafs does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
+</tbody>
+</table>
+<h4 class="sev-low"><span class="sev">low</span></h4>
+<table>
+<thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
+<tbody>
+<tr class="f"><th scope="row" class="mono">GPW-017</th><td>Service account token mounted into a tenant pod</td><td>DaemonSet</td><td class="mono wrap">csi-wekafs</td><td class="mono wrap">csi-wekafs-node</td><td class="wrap">neither the pod nor ServiceAccount default sets automountServiceAccountToken to false</td><td class="wrap">Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.</td></tr>
+</tbody>
+</table>
+</section>
 <section class="nsgroup">
 <h3>Namespace: <span class="mono">gpu-operator</span> <span class="muted">(20)</span></h3>
 <h4 class="sev-critical"><span class="sev">critical</span></h4>
@@ -177,6 +202,16 @@ thead{display:table-header-group}
 <tr class="f"><th scope="row" class="mono">GPW-017</th><td>Service account token mounted into a tenant pod</td><td>DaemonSet</td><td class="mono wrap">gpu-operator</td><td class="mono wrap">nvidia-dcgm-exporter</td><td class="wrap">neither the pod nor ServiceAccount default sets automountServiceAccountToken to false</td><td class="wrap">Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-017</th><td>Service account token mounted into a tenant pod</td><td>DaemonSet</td><td class="mono wrap">gpu-operator</td><td class="mono wrap">nvidia-device-plugin-daemonset</td><td class="wrap">neither the pod nor ServiceAccount default sets automountServiceAccountToken to false</td><td class="wrap">Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-017</th><td>Service account token mounted into a tenant pod</td><td>Deployment</td><td class="mono wrap">gpu-operator</td><td class="mono wrap">gpu-operator</td><td class="wrap">neither the pod nor ServiceAccount default sets automountServiceAccountToken to false</td><td class="wrap">Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.</td></tr>
+</tbody>
+</table>
+</section>
+<section class="nsgroup">
+<h3>Namespace: <span class="mono">ibm-spectrum-scale-csi</span> <span class="muted">(1)</span></h3>
+<h4 class="sev-medium"><span class="sev">medium</span></h4>
+<table>
+<thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
+<tbody>
+<tr class="f"><th scope="row" class="mono">GPW-071</th><td>Storage Scale CSI driver does not verify the management API certificate</td><td>ConfigMap</td><td class="mono wrap">ibm-spectrum-scale-csi</td><td class="mono wrap">spectrum-scale-config</td><td class="wrap">the Storage Scale CSI driver does not verify the certificate of the management API of cluster 1234 (secureSslMode is not true), where it sends its credentials</td><td class="wrap">Set secureSslMode to true for each cluster in the CSIScaleOperator object and give it the CA certificate with cacert.</td></tr>
 </tbody>
 </table>
 </section>
@@ -228,7 +263,7 @@ thead{display:table-header-group}
 </table>
 </section>
 <section class="nsgroup">
-<h3>Namespace: <span class="mono">tenant-bad</span> <span class="muted">(103)</span></h3>
+<h3>Namespace: <span class="mono">tenant-bad</span> <span class="muted">(108)</span></h3>
 <h4 class="sev-critical"><span class="sev">critical</span></h4>
 <table>
 <thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
@@ -246,6 +281,7 @@ thead{display:table-header-group}
 <tr class="f"><th scope="row" class="mono">GPW-034</th><td>Admission webhook is served from a tenant namespace</td><td>MutatingWebhookConfiguration</td><td class="mono wrap"></td><td class="mono wrap">injector-in-tenant-namespace</td><td class="wrap">webhook inject.tenant.example.com is served by Service injector in tenant namespace tenant-bad, which can rewrite objects</td><td class="wrap">Run webhook backends in a platform namespace that tenants cannot write to. Whoever controls the pods behind the Service answers for the webhook, sees the objects it receives, and, for a mutating one, rewrites them.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-042</th><td>Binding gives a tenant service account power over the cluster or another namespace</td><td>ClusterRoleBinding</td><td class="mono wrap"></td><td class="mono wrap">tenant-default-is-admin</td><td class="wrap">grants ClusterRole cluster-admin to ServiceAccount tenant-bad/default: full cluster access</td><td class="wrap">Bind tenant service accounts to namespaced Roles in their own namespace. Take away wildcards, cluster-admin, secrets, pod creation, exec, attach and port-forward, writes on workload controllers, service account tokens, persistent volume creation, certificate approval, node writes, nodes/proxy, escalate, bind and impersonate (also when limited by resourceNames, since the names apply in every namespace), and writes on webhook configurations, the GPU operator ClusterPolicy and DRA device classes, NetworkPolicy writes, namespace update or patch (it can strip Pod Security labels), ResourceQuota and LimitRange changes, pods/ephemeralcontainers and admission policies. Also remove writes on CustomResourceDefinitions and APIServices, reading OAuth tokens and user identities, and all verbs on any resource (a wildcard verb always includes writes, so it is reported even when nothing else matches). Delete and deletecollection count wherever delete does. A grant to cluster-admin, or to a wildcard resource with a write or wildcard verb in every API group, the core group or a privilege-bearing group (rbac, admissionregistration, certificates, authentication, authorization, apiextensions, apiregistration, oauth.openshift.io, user.openshift.io, security.openshift.io), or an unscoped escalate, bind or impersonate on a wildcard resource, through a ClusterRoleBinding is reported as critical; a wildcard resource in other named API groups is high when it can write and is not reported when read-only (read-only access to secrets, OAuth tokens and identities is still high). A RoleBinding that gives a tenant service account a role in another namespace, or a broad group (system:authenticated, system:serviceaccounts) a role in any namespace, is reported too, as high, or as critical when that namespace is kube-system, an OpenShift, operator or declared platform namespace. RoleBindings in the account&#39;s own namespace are its own power and are not reported. A role that was not collected is reported as unreadable; collect Roles and ClusterRoles so it can be judged.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-042</th><td>Binding gives a tenant service account power over the cluster or another namespace</td><td>RoleBinding</td><td class="mono wrap">kube-system</td><td class="mono wrap">tenant-reads-kube-system-secrets</td><td class="wrap">grants ClusterRole secret-reader in namespace kube-system to ServiceAccount tenant-bad/builder: it can read secrets</td><td class="wrap">Bind tenant service accounts to namespaced Roles in their own namespace. Take away wildcards, cluster-admin, secrets, pod creation, exec, attach and port-forward, writes on workload controllers, service account tokens, persistent volume creation, certificate approval, node writes, nodes/proxy, escalate, bind and impersonate (also when limited by resourceNames, since the names apply in every namespace), and writes on webhook configurations, the GPU operator ClusterPolicy and DRA device classes, NetworkPolicy writes, namespace update or patch (it can strip Pod Security labels), ResourceQuota and LimitRange changes, pods/ephemeralcontainers and admission policies. Also remove writes on CustomResourceDefinitions and APIServices, reading OAuth tokens and user identities, and all verbs on any resource (a wildcard verb always includes writes, so it is reported even when nothing else matches). Delete and deletecollection count wherever delete does. A grant to cluster-admin, or to a wildcard resource with a write or wildcard verb in every API group, the core group or a privilege-bearing group (rbac, admissionregistration, certificates, authentication, authorization, apiextensions, apiregistration, oauth.openshift.io, user.openshift.io, security.openshift.io), or an unscoped escalate, bind or impersonate on a wildcard resource, through a ClusterRoleBinding is reported as critical; a wildcard resource in other named API groups is high when it can write and is not reported when read-only (read-only access to secrets, OAuth tokens and identities is still high). A RoleBinding that gives a tenant service account a role in another namespace, or a broad group (system:authenticated, system:serviceaccounts) a role in any namespace, is reported too, as high, or as critical when that namespace is kube-system, an OpenShift, operator or declared platform namespace. RoleBindings in the account&#39;s own namespace are its own power and are not reported. A role that was not collected is reported as unreadable; collect Roles and ClusterRoles so it can be judged.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-072</th><td>Tenant pod or volume reaches the host directories that hold other pods&#39; volumes</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">kubelet-volumes</td><td class="wrap">mounts host path /var/lib/kubelet/pods, which reaches the volumes that other pods of the node have mounted</td><td class="wrap">Remove the host path and use a PersistentVolumeClaim, or remove the PersistentVolume that names it. These directories hold the mounted volumes and tokens of every pod on the node. A CSI node plugin in its own namespace needs --platform-namespaces. A kubelet with another root directory is not recognized.</td></tr>
 </tbody>
 </table>
 <h4 class="sev-high"><span class="sev">high</span></h4>
@@ -293,6 +329,7 @@ thead{display:table-header-group}
 <tr class="f"><th scope="row" class="mono">GPW-006</th><td>Host path volume</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">caps-and-gpu-dirs</td><td class="wrap">mounts host path /var/lib/kubelet/device-plugins/</td><td class="wrap">Use a PersistentVolumeClaim or an emptyDir. Host paths outlive the pod and are shared by every tenant on the node.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-006</th><td>Host path volume</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">device-list-mount</td><td class="wrap">mounts host path /dev/null</td><td class="wrap">Use a PersistentVolumeClaim or an emptyDir. Host paths outlive the pod and are shared by every tenant on the node.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-006</th><td>Host path volume</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">host-shm</td><td class="wrap">mounts host path /dev/shm</td><td class="wrap">Use a PersistentVolumeClaim or an emptyDir. Host paths outlive the pod and are shared by every tenant on the node.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-006</th><td>Host path volume</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">kubelet-volumes</td><td class="wrap">mounts host path /var/lib/kubelet/pods</td><td class="wrap">Use a PersistentVolumeClaim or an emptyDir. Host paths outlive the pod and are shared by every tenant on the node.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-006</th><td>Host path volume</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">runtime-socket</td><td class="wrap">mounts host path /var/run/crio/crio.sock</td><td class="wrap">Use a PersistentVolumeClaim or an emptyDir. Host paths outlive the pod and are shared by every tenant on the node.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-011</th><td>Tenant namespace without ResourceQuota</td><td>Namespace</td><td class="mono wrap"></td><td class="mono wrap">tenant-bad</td><td class="wrap">namespace has no ResourceQuota</td><td class="wrap">Add a ResourceQuota that caps GPU, CPU and memory for the tenant.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>CronJob</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">gpu-device</td><td class="wrap">container c does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
@@ -305,6 +342,7 @@ thead{display:table-header-group}
 <tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">hardening-gaps</td><td class="wrap">container c does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">host-namespaces</td><td class="wrap">container c does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">host-shm</td><td class="wrap">container c does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">kubelet-volumes</td><td class="wrap">container c does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">made-up-gpu</td><td class="wrap">container c does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">proc-seccomp</td><td class="wrap">container c runs as UID 0</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">runtime-socket</td><td class="wrap">container c does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
@@ -320,6 +358,7 @@ thead{display:table-header-group}
 <tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">hardening-gaps</td><td class="wrap">container c does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">host-namespaces</td><td class="wrap">container c does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">host-shm</td><td class="wrap">container c does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">kubelet-volumes</td><td class="wrap">container c does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">made-up-gpu</td><td class="wrap">container c does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">runtime-socket</td><td class="wrap">container c does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">sa-pod-overrides</td><td class="wrap">container c does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
@@ -350,6 +389,7 @@ thead{display:table-header-group}
 <tr class="f"><th scope="row" class="mono">GPW-017</th><td>Service account token mounted into a tenant pod</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">hardening-gaps</td><td class="wrap">neither the pod nor ServiceAccount default sets automountServiceAccountToken to false</td><td class="wrap">Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-017</th><td>Service account token mounted into a tenant pod</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">host-namespaces</td><td class="wrap">neither the pod nor ServiceAccount default sets automountServiceAccountToken to false</td><td class="wrap">Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-017</th><td>Service account token mounted into a tenant pod</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">host-shm</td><td class="wrap">neither the pod nor ServiceAccount default sets automountServiceAccountToken to false</td><td class="wrap">Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-017</th><td>Service account token mounted into a tenant pod</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">kubelet-volumes</td><td class="wrap">neither the pod nor ServiceAccount default sets automountServiceAccountToken to false</td><td class="wrap">Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-017</th><td>Service account token mounted into a tenant pod</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">made-up-gpu</td><td class="wrap">neither the pod nor ServiceAccount default sets automountServiceAccountToken to false</td><td class="wrap">Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-017</th><td>Service account token mounted into a tenant pod</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">runtime-socket</td><td class="wrap">neither the pod nor ServiceAccount default sets automountServiceAccountToken to false</td><td class="wrap">Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-017</th><td>Service account token mounted into a tenant pod</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">sa-pod-overrides</td><td class="wrap">pod sets automountServiceAccountToken to true</td><td class="wrap">Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.</td></tr>
@@ -605,6 +645,16 @@ thead{display:table-header-group}
 </table>
 </section>
 <section class="nsgroup">
+<h3>Namespace: <span class="mono">tenant-other</span> <span class="muted">(1)</span></h3>
+<h4 class="sev-high"><span class="sev">high</span></h4>
+<table>
+<thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
+<tbody>
+<tr class="f"><th scope="row" class="mono">GPW-068</th><td>Volumes of two tenants reach the same directory of shared storage</td><td>PersistentVolume</td><td class="mono wrap"></td><td class="mono wrap">team-b-data</td><td class="wrap">the volume of namespace tenant-other is on a directory of nfs storage that another tenant&#39;s volume names too, itself or a parent of it: team-a-everything of namespace tenant-bad</td><td class="wrap">Give each tenant a directory of its own that is not inside another tenant&#39;s, or a file system of its own, and remove or repoint the PersistentVolume that reaches too far. A dataset meant for several tenants should be read only in every PersistentVolume, which is reported at medium severity; record it as an exception. A provisioner that keeps one PersistentVolume on the parent directory of every volume, such as nfs-subdir-external-provisioner, belongs to the platform, so name its namespace with --platform-namespaces.</td></tr>
+</tbody>
+</table>
+</section>
+<section class="nsgroup">
 <h3>Namespace: <span class="mono">tenant-platform</span> <span class="muted">(31)</span></h3>
 <h4 class="sev-critical"><span class="sev">critical</span></h4>
 <table>
@@ -812,7 +862,7 @@ thead{display:table-header-group}
 </table>
 </section>
 <section class="nsgroup">
-<h3>Namespace: <span class="mono">(cluster scoped)</span> <span class="muted">(23)</span></h3>
+<h3>Namespace: <span class="mono">(cluster scoped)</span> <span class="muted">(24)</span></h3>
 <h4 class="sev-critical"><span class="sev">critical</span></h4>
 <table>
 <thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
@@ -845,6 +895,7 @@ thead{display:table-header-group}
 <tr class="f"><th scope="row" class="mono">GPW-033</th><td>Validating webhook on pods skips namespaces by label</td><td>ValidatingWebhookConfiguration</td><td class="mono wrap"></td><td class="mono wrap">policy-ignores-labelled-namespaces</td><td class="wrap">webhook pods.nsignore.example.com sees pod creation but only in namespaces selected by label (policy.example.com/ignore); anyone who can label a namespace changes that</td><td class="wrap">Select namespaces with kubernetes.io/metadata.name, which nobody can change, and exclude only platform namespaces. Where a label must stay, make sure tenants cannot patch Namespace objects.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-040</th><td>Admission webhook calls an IP address</td><td>ValidatingWebhookConfiguration</td><td class="mono wrap"></td><td class="mono wrap">policy-by-ip-address</td><td class="wrap">webhook pods.ip.example.com calls an IP address; location unverified (10.20.30.40)</td><td class="wrap">Point clientConfig at a Service in a platform namespace, so the backend can be located and tenants can be shown not to control it. An IP address can be a pod, a node or a host outside the cluster. Loopback hosts (127.0.0.0/8, ::1, localhost) are not reported, since they are served on the API server&#39;s own host.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-052</th><td>GPU workload outside the Kueue or Volcano queue and without a GPU quota</td><td>ClusterQueue</td><td class="mono wrap"></td><td class="mono wrap">open-queue</td><td class="wrap">ClusterQueue has an empty namespaceSelector ({}), which matches every namespace: any tenant can submit to it and use its quota</td><td class="wrap">Make every GPU workload go through the queue. For Kueue, require the kueue.x-k8s.io/queue-name label with an admission policy; for Volcano, require schedulerName volcano. Add a GPU ResourceQuota (requests.nvidia.com/gpu) to each tenant namespace as a second limit. A ClusterQueue needs a namespaceSelector that names the tenant namespaces; an empty selector ({}) matches every namespace.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-069</th><td>Shared file system driver allows inline volumes</td><td>CSIDriver</td><td class="mono wrap"></td><td class="mono wrap">csi.vastdata.com</td><td class="wrap">CSIDriver csi.vastdata.com of a shared file system allows inline volumes, so whoever writes a pod can set the volume attributes, past the PersistentVolume where the platform decides who mounts what</td><td class="wrap">Remove Ephemeral from the volumeLifecycleModes of the CSIDriver object, or turn inline volumes off in the driver&#39;s chart, or reject CSI volumes of this driver in tenant pods with an admission policy.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-304</th><td>GPU node reports a broken confidential computing mode (experimental)</td><td>Node</td><td class="mono wrap"></td><td class="mono wrap">cc-node-failed</td><td class="wrap">GPU node reports a failed confidential computing mode change (evidence: reported by the node)</td><td class="wrap">Look at the logs of the CC manager on the node and set nvidia.com/cc.mode again. A change can take a few minutes, so scan again before acting on a mismatch. Never run tenant data on a GPU in devtools mode.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-306</th><td>Kata sandbox workloads without the GPU confidential computing mode on (experimental)</td><td>ClusterPolicy</td><td class="mono wrap"></td><td class="mono wrap">cc-cluster-policy</td><td class="wrap">Kata sandbox workloads are on and ccManager is not enabled, so the operator does not set the GPU confidential computing mode (evidence: configured)</td><td class="wrap">Set spec.ccManager.enabled to true and defaultMode to &#34;on&#34; in the ClusterPolicy. A label on a node overrides the default for that node only.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-307</th><td>GPU sharing on a node in confidential computing mode (experimental)</td><td>Node</td><td class="mono wrap"></td><td class="mono wrap">cc-node-shared</td><td class="wrap">GPU node reports confidential computing mode on together with 4 replicas per GPU (evidence: reported by the node)</td><td class="wrap">Set the MIG layout of the node to all-disabled and remove the sharing config. NVIDIA lists MIG and MPS as not supported in confidential computing configurations.</td></tr>
@@ -866,7 +917,7 @@ thead{display:table-header-group}
 
 <section aria-labelledby="catalogue">
 <h2 id="catalogue">Appendix: rule catalogue</h2>
-<p class="muted">81 rules. </p>
+<p class="muted">86 rules. </p>
 <table>
 <thead><tr><th scope="col">Rule</th><th scope="col">Severity</th><th scope="col">Platforms</th><th scope="col">Ran</th><th scope="col">Findings</th><th scope="col">Title</th></tr></thead>
 <tbody>
@@ -875,18 +926,18 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-003</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Pod uses the host network</td></tr>
 <tr><th scope="row" class="mono">GPW-004</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Privileged container</td></tr>
 <tr><th scope="row" class="mono">GPW-005</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>3</td><td>Container adds SYS_ADMIN, ALL or another powerful capability</td></tr>
-<tr><th scope="row" class="mono">GPW-006</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>11</td><td>Host path volume</td></tr>
+<tr><th scope="row" class="mono">GPW-006</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>12</td><td>Host path volume</td></tr>
 <tr><th scope="row" class="mono">GPW-007</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>2</td><td>Host shared memory mounted into the pod</td></tr>
 <tr><th scope="row" class="mono">GPW-008</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>6</td><td>GPU, InfiniBand or IPMI device path mounted directly</td></tr>
 <tr><th scope="row" class="mono">GPW-009</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>3</td><td>GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES or a device mount</td></tr>
 <tr><th scope="row" class="mono">GPW-010</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>9</td><td>Tenant namespace without NetworkPolicy</td></tr>
 <tr><th scope="row" class="mono">GPW-011</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>10</td><td>Tenant namespace without ResourceQuota</td></tr>
-<tr><th scope="row" class="mono">GPW-012</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>38</td><td>Container can run as root</td></tr>
-<tr><th scope="row" class="mono">GPW-013</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>37</td><td>Container allows privilege escalation</td></tr>
+<tr><th scope="row" class="mono">GPW-012</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>40</td><td>Container can run as root</td></tr>
+<tr><th scope="row" class="mono">GPW-013</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>39</td><td>Container allows privilege escalation</td></tr>
 <tr><th scope="row" class="mono">GPW-014</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Container uses a hostPort</td></tr>
 <tr><th scope="row" class="mono">GPW-015</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Container sets procMount Unmasked</td></tr>
 <tr><th scope="row" class="mono">GPW-016</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Seccomp profile is Unconfined</td></tr>
-<tr><th scope="row" class="mono">GPW-017</th><td class="sev-low"><span class="sev">low</span></td><td>kubernetes, openshift</td><td>yes</td><td>37</td><td>Service account token mounted into a tenant pod</td></tr>
+<tr><th scope="row" class="mono">GPW-017</th><td class="sev-low"><span class="sev">low</span></td><td>kubernetes, openshift</td><td>yes</td><td>39</td><td>Service account token mounted into a tenant pod</td></tr>
 <tr><th scope="row" class="mono">GPW-018</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Container runtime socket mounted from the host</td></tr>
 <tr><th scope="row" class="mono">GPW-019</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>GPU requested without a limit</td></tr>
 <tr><th scope="row" class="mono">GPW-020</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>2</td><td>Container overrides shared GPU environment settings</td></tr>
@@ -937,6 +988,11 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-065</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>2</td><td>Tenants share GPUs through HAMi, Volcano vGPU or KAI fractions</td></tr>
 <tr><th scope="row" class="mono">GPW-066</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Inference server that other tenants can call without authentication</td></tr>
 <tr><th scope="row" class="mono">GPW-067</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>GPU metrics that name other tenants&#39; pods are open to tenant pods</td></tr>
+<tr><th scope="row" class="mono">GPW-068</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Volumes of two tenants reach the same directory of shared storage</td></tr>
+<tr><th scope="row" class="mono">GPW-069</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Shared file system driver allows inline volumes</td></tr>
+<tr><th scope="row" class="mono">GPW-070</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>WEKA CSI plugin mounts over NFS</td></tr>
+<tr><th scope="row" class="mono">GPW-071</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Storage Scale CSI driver does not verify the management API certificate</td></tr>
+<tr><th scope="row" class="mono">GPW-072</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Tenant pod or volume reaches the host directories that hold other pods&#39; volumes</td></tr>
 <tr><th scope="row" class="mono">GPW-300</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Pod in a confidential namespace does not use a confidential runtime class</td></tr>
 <tr><th scope="row" class="mono">GPW-301</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Pod uses a development or debug confidential runtime class</td></tr>
 <tr><th scope="row" class="mono">GPW-302</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Confidential pod overrides the guest by annotation</td></tr>

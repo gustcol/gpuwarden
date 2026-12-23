@@ -28,6 +28,8 @@ rule details and known limits.
 - `gpuwarden collect-ufm` and `scan --ufm-dir` do the same for a fabric run by
   NVIDIA UFM, see [below](#infiniband-through-nvidia-ufm). They have not run
   against a real UFM.
+- `gpuwarden scan --nfs-dir` checks the export list saved from a Linux NFS
+  server, see [NFS exports](#nfs-exports) below.
 - `gpuwarden verify` runs active probes for GPU memory (B1), shared memory
   (B2), scratch (B3), network (B4), GPU access without a request (B5) and the
   GPU metrics exporter (B6). Each has a positive control that must
@@ -284,7 +286,9 @@ skips those rules and exits 3. GPW-066 reads the admin network policies of
 `policy.networking.k8s.io`. Without that permission, on a cluster that serves
 them, it runs, says it is incomplete and the scan exits 3. GPW-067 reads
 Services. With the old role the scan exits 3, and applying the current
-`deploy/scanner-rbac.yaml` again fixes it.
+`deploy/scanner-rbac.yaml` again fixes it. The same goes for
+PersistentVolumes (GPW-068) and CSIDrivers (GPW-069). Both are cluster scoped
+and only listed. A PersistentVolume can name a Secret, which is never read.
 
 ### SARIF for code scanning
 
@@ -416,8 +420,9 @@ accounts: {}               # Slurm accounts, not used by scan
 ```
 
 Grouping changes who counts as "another tenant" for GPW-035 to 038, 048, 058,
-059 and 065. A finding that is still reported reads the same as without
-grouping and keeps its fingerprint. Every other rule stays per namespace. For
+059, 065 and 068. A finding that is still reported keeps its fingerprint and
+reads the same as without grouping, except that GPW-068 leaves the volumes of
+the same tenant out of its message. Every other rule stays per namespace. For
 example, a service account of `red-training` with power over `red-serving` is
 still reported.
 
@@ -1435,8 +1440,8 @@ Things worth knowing about these rules:
   list is your own input, tenants cannot change it. Those namespaces are
   scanned like any other one, and unlike system namespaces they are not
   skipped. What changes for them:
-  - They are not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056
-    to 066: they are not counted among the tenants that use GPUs or share a
+  - They are not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056
+    to 066, 068 and 072: they are not counted among the tenants that use GPUs or share a
     network, their workloads and service accounts do not get the tenant
     findings, and a flawed component in them is ranked as part of the platform.
   - GPU sharing configs and the Multus config in them are read as the
@@ -1543,6 +1548,82 @@ see [docs/verify-schema.md](verify-schema.md).
 2 usage or cluster error, 4 inconclusive. On a cluster with no dcgm-exporter
 pod to find, B6 is inconclusive, so a run of all probes ends with 4. Name the
 probes you want to leave it out.
+
+### Shared storage (GPW-068 to GPW-072)
+
+These rules read Kubernetes objects only. They see which directory a volume
+names, not what the storage system lets a client do: export rules, client
+lists, squash settings and symlinks are not visible. Tenants that share one
+file system, each in a directory of its own, are not reported.
+
+| Rule | Severity | What it reports |
+| --- | --- | --- |
+| GPW-068 | high, medium when every volume involved is read only | a PersistentVolume of one tenant on a directory that another tenant's volume names too, itself or a parent of it, on the same storage system. The finding is on the volume that is reached, one for each tenant that holds it |
+| GPW-069 | medium, low on OpenShift unless the driver is opened to more namespaces | CSIDriver of a shared file system (NFS, SMB, Azure Files and Blob, GCS FUSE, WEKA, VAST, EXAScaler, FSx and Azure Lustre, Storage Scale, BeeGFS, CephFS) that allows `Ephemeral` volumes. An unknown driver that allows them is listed as not judged |
+| GPW-070 | high, medium for fallback only | WEKA CSI plugin started with `--usenfs` or `--allownfsfailback` |
+| GPW-071 | medium | Storage Scale CSI driver with `secureSslMode` not true |
+| GPW-072 | critical, high where GPW-008 is already critical | tenant pod with a host path, or a tenant's `hostPath` or `local` PersistentVolume, that is, is under or contains `/var/lib/kubelet/pods` or `/var/lib/kubelet/plugins/kubernetes.io`, directly or through `/proc/<pid>/root` or `cwd` |
+
+A volume is read only when its source says `readOnly`, or when it is
+`ReadOnlyMany` only and its `mountOptions` have `ro`. A driver can ignore
+mount options.
+
+GPW-071 reads the `spectrum-scale-config` ConfigMap only where the driver can
+be: the namespaces `ibm-spectrum-scale-csi` and
+`ibm-spectrum-scale-csi-driver`, the namespace of a CSIScaleOperator object,
+system namespaces and those named with `--platform-namespaces`. Elsewhere it
+is listed as not judged. CSIScaleOperator objects are read from files only.
+Settings that name no clusters are not judged, and neither is a driver whose
+CSIDriver object is there without any settings.
+
+GPW-072 is high, not critical, for `/`, `/var`, `/var/lib` and
+`/var/lib/kubelet`, which GPW-008 already reports as critical. The sockets of
+the drivers under `plugins` and `plugins_registry` are not reported.
+
+The tenant of a volume is the namespace in its `claimRef`, or without one the
+namespace of a PersistentVolumeClaim that names it in `spec.volumeName`. A
+volume nobody claims is not judged. In a live scan neither is a `Released` or
+`Failed` one. Where the directory is read from:
+
+| Volume | Storage system is told apart by | Directory |
+| --- | --- | --- |
+| `nfs`, `nfs.csi.k8s.io` | server name or address | `path`, or `share` and `subDir` |
+| `cephfs` | any shared monitor address | `path` |
+| `hostPath`, `local` | node, from the `kubernetes.io/hostname` node affinity | `path`. A `hostPath` with no affinity can be on any node |
+| `cephfs.csi.ceph.com`, also under a Rook prefix | `clusterID` and `fsName` | `rootPath` of a static volume, else `subvolumePath` |
+| `csi.weka.io` | file system name only, since the cluster is named in a Secret. Two clusters with one file system name look the same | the path in the volume handle |
+| `csi.vastdata.com` | VIP pool name or FQDN, and the cluster name in the handle | `export_path` with schema 2; else the handle when it starts with `/`; else `export_path` for a bucket; else `root_export` with `snapshot_base_path`, or with the handle |
+| `fsx.csi.aws.com` | `dnsname` | `mountname` |
+| `spectrumscale.csi.ibm.com` | file system UID in the handle | the path in the handle |
+| `beegfs.csi.netapp.com` | management host in the handle | the path in the handle |
+
+- Two names for one server, or a name and its address, are never taken to be
+  one server. An IPv4 address written as IPv6
+  (`::ffff:10.0.0.1`) is the same address.
+- Two tenants whose directories overlap under two server names, monitor
+  lists with nothing in common, `clusterID`s, VIP pools or VAST cluster names,
+  or under a `cephfs` volume and a `cephfs.csi.ceph.com` one, get no finding.
+  The volumes are listed as not judged.
+- A provisioner that keeps a PersistentVolume on the parent directory of all
+  its volumes, such as nfs-subdir-external-provisioner, is reported against
+  each of them. Name its namespace with `--platform-namespaces`.
+- A message names a few of the volumes that reach the directory, then how
+  many other namespaces there are.
+- Every other CSI driver and volume type is not judged, and the scan says so
+  under "Settings not judged". That includes `exa.csi.ddn.com`, whose node
+  plugin source is not published, and `azurelustre.csi.azure.com`.
+- A driver installed under another name than its default is not recognized.
+  Rook's CephFS prefix is the exception.
+- The messages name volumes and namespaces, never a handle or an attribute.
+- A CSI node plugin mounts the kubelet directories. Declare its namespace with
+  `--platform-namespaces`, or GPW-072 reports it. A kubelet with another root
+  directory (k0s and MicroK8s use their own) is not recognized.
+- No finding is made for mount options. Root squash and `no_root_squash` are
+  settings of the server.
+- None of this was run against a storage system. The formats were read from
+  the driver sources: csi-driver-nfs v4.13.6, csi-wekafs v2.9.7, vast-csi
+  2.7.5, ceph-csi v3.18.2, aws-fsx-csi-driver v1.12.0,
+  ibm-spectrum-scale-csi v3.2.0 and beegfs-csi-driver v1.8.0.
 
 ## Confidential computing checks
 
@@ -2212,7 +2293,9 @@ do not ask it for a ResourceQuota (Slurm shares out the GPUs, see GPW-106), and
 GPW-012 and GPW-013 skip its privileged containers. A privileged `slurmd` is
 still GPW-004, critical: every user whose job runs there is one step from the
 node. Everything else is judged as in any namespace, so GPW-010, GPW-042 and the
-capability rules still report. The scanner does not check with RBAC that no
+capability rules still report. The shared storage rules (GPW-068 to 072)
+judge it too, since a volume of Slurm can reach another tenant's directory as
+any other can. The scanner does not check with RBAC that no
 Kubernetes user can create objects there: that is your statement, and the text
 output says so and lists every finding it quieted. The JSON report lists them
 in `slurmQuieted`, and `gpuwarden controls` counts the rules that skip these
@@ -2496,6 +2579,100 @@ Not covered:
 - `partitions.conf.user_ext`, a file of extra partitions that UFM merges into
   `partitions.conf`. The API may not show what is in it, so check it by hand.
 - UFM Prime setups with several sites.
+
+## NFS exports
+
+```bash
+bin/gpuwarden scan --nfs-dir test/fixtures/nfs/bad      # saved files, offline
+```
+
+This scan reads the export list of a Linux NFS server. GPUWarden never contacts
+the server. On the server, as root, save the output of `exportfs -v` into a
+folder under this name, and scan the folder:
+
+```bash
+exportfs -v > nfs-saved/exportfs-v.txt
+bin/gpuwarden scan --nfs-dir nfs-saved
+```
+
+`exportfs -v` prints the exports that are active, with their options, defaults
+included. `/etc/exports` is not read: it leaves defaults out, and it may not be
+what is active. A file that holds `/etc/exports` lines is not accepted.
+
+Optionally, list the machines that administer the data in `admin-hosts.yaml` in
+the same folder:
+
+```yaml
+adminHosts:
+  - 192.0.2.10
+  - backup.example.com
+  - 198.51.100.0/28
+```
+
+A client of the export list counts as one of them when it is written the same
+way, or when it is an address or network inside a listed one. Names are not
+resolved. A network wider than `/16` for IPv4 or `/48` for IPv6 is refused, and
+so is the whole file then. Every finding that an entry held back is listed with
+its export, under "What a passing setting does not cover" and in the report's
+`notes`.
+
+| ID | Severity | What is flagged |
+|---|---|---|
+| GPW-073 | high, medium when read only or group only | A client that is not an administration host can act as user 0 (`no_root_squash`, or `anonuid=0`), or gets the root group (`anongid=0`) |
+| GPW-074 | high for read and write by everyone, else medium | An export to everyone (`<world>` or `*`, or a `/0` network), or to a very wide network: IPv4 shorter than `/16`, IPv6 shorter than `/48`, or several networks that add up to a `/15` or a `/47`. The limits are GPUWarden's choice |
+| GPW-075 | low | `insecure`: requests without Kerberos may come from any source port |
+| GPW-076 | low | One finding for the server, listing the exports where `sec=sys` is accepted, also next to Kerberos. The server takes the user and group IDs the client sends. This is how NFS works without Kerberos and is not a leak by itself |
+| GPW-077 | medium | An exported directory holds another export, and gives some client more than that export does: write access, root, its own user IDs, a weaker security flavor, any source port or no TLS, or access that the inner export does not give at all. Declared administration hosts are left out |
+
+About GPW-077: exports(5) says that clients may reach files outside an exported
+subdirectory, and that options of nested exports may not be enforced as written.
+On a test server (Linux 6.12, nfs-utils 2.8.3, NFS 3 and 4.2), a client of the
+outer export wrote into an inner export that was read only and did not list it,
+when both were on one file system. An inner directory on a file system of its
+own stayed hidden from that client. The export list does not show file systems,
+so check that before you act.
+
+With `crossmnt` on the outer export, a file system of its own is no protection
+against a client that the inner export does not list: nfs-utils hands it out
+with the outer options. This was read in its source
+(`support/export/cache.c`, `path_matches`), not tried on a server.
+
+When several entries of one export match a client, GPUWarden follows
+`lookup_export` in the same file: one host first, then networks, name patterns,
+netgroups and `*`. Within a kind the first listed wins, not the narrowest
+network. `exportfs -v` keeps that order.
+
+What is not judged, and listed as such:
+
+- How many machines a netgroup (`@name`), a name pattern (`*.example.com`) or
+  the older `gss/krb5` form stands for.
+- Whether such an entry, or a host name, holds a client of a nested export,
+  where that changes the answer. No name is resolved.
+
+A scan is incomplete (exit 3 without findings at or above `--fail-on`) when the
+file is missing or holds no export, a line was not understood, the last line has
+no end, an option or security flavor is not known, or `admin-hosts.yaml` can't
+be read. A line with more than one client, or with one option given two values,
+is also reported, and the value that gives more counts. A list so large that not
+every nested export can be compared is incomplete too. A list that was cut off exactly at the end of an export looks complete,
+so compare the number of lines if in doubt.
+
+Not covered:
+
+- What the clients are. The scan does not know which addresses belong to which
+  tenant, and does not compare the list with Kubernetes volumes.
+- File permissions on the server, firewalls, NFSv4 ACLs, and whether Kerberos or
+  TLS is set up and working.
+- `subtree_check` findings, and exports that `crossmnt` adds by itself for file
+  systems mounted below an export.
+- Other NFS servers (NFS-Ganesha, appliances). Their lists have other formats.
+
+The format was taken from `utils/exportfs/exportfs.c` of
+[nfs-utils 2.8.4](https://www.kernel.org/pub/linux/utils/nfs-utils/2.8.4/) and
+recorded from nfs-utils 2.8.3. Older releases print the options in another order.
+That order is read too, but it was not recorded from a real old server. The
+client formats and options are those of
+[exports(5)](https://man7.org/linux/man-pages/man5/exports.5.html).
 
 ## Known-vulnerable versions
 

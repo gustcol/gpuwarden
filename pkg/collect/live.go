@@ -190,6 +190,10 @@ var namespacedKinds = []kindSpec{
 	// setting are read, never a Secret or a key.
 	{arg: "storageclasses.storage.k8s.io", kind: "StorageClass", clusterScoped: true},
 	{arg: "persistentvolumeclaims", kind: "PersistentVolumeClaim"},
+	// Shared storage (GPW-068, GPW-069). Both are cluster scoped. A volume can
+	// name a Secret: the Secret is never read.
+	{arg: "persistentvolumes", kind: "PersistentVolume", clusterScoped: true},
+	{arg: "csidrivers.storage.k8s.io", kind: "CSIDriver", clusterScoped: true},
 	{arg: "apiservers.config.openshift.io", kind: "APIServer", optionalAPI: true, clusterScoped: true},
 	{arg: "networks.operator.openshift.io", kind: "Network", optionalAPI: true, clusterScoped: true},
 	{arg: "felixconfigurations.crd.projectcalico.org", kind: "FelixConfiguration", optionalAPI: true, clusterScoped: true},
@@ -520,12 +524,17 @@ func exporterConfigMap(r model.Resource) bool {
 	return false
 }
 
+// scaleConfigMap says whether r holds the settings of the Storage Scale CSI
+// driver (GPW-071). They name Secrets and hold none.
+func scaleConfigMap(r model.Resource) bool { return r.Name() == "spectrum-scale-config" }
+
 // ciliumKeys are the only settings of cilium-config the scan keeps (GPW-322).
 var ciliumKeys = []string{"enable-wireguard", "enable-ipsec", "enable-ztunnel", "encrypt-node"}
 
 // FilterConfigMaps drops every ConfigMap that is not a GPU config, the Multus
-// daemon config, a dcgm-exporter config file or the Cilium config, and cuts the Cilium config down to ciliumKeys. A GPU config is
-// kept whole whatever its name, so the cut can never remove a GPU finding.
+// daemon config, a dcgm-exporter config file, the Storage Scale CSI settings or
+// the Cilium config, and cuts the Cilium config down to ciliumKeys. A GPU config
+// is kept whole whatever its name, so the cut can never remove a GPU finding.
 // Other kinds pass through. A ConfigMap that a workload takes
 // NVIDIA_VISIBLE_DEVICES from is reduced to whether each such key asks for
 // GPUs, see deviceRefs.
@@ -538,7 +547,7 @@ func FilterConfigMaps(res []model.Resource) []model.Resource {
 func filterConfigMaps(res []model.Resource, refs map[string]bool, devices map[[2]string]map[string]bool) []model.Resource {
 	out := res[:0]
 	for _, r := range res {
-		if r.Kind() == "ConfigMap" && !GPUConfigMap(r) && !multusConfigMap(r) && !exporterConfigMap(r) {
+		if r.Kind() == "ConfigMap" && !GPUConfigMap(r) && !multusConfigMap(r) && !exporterConfigMap(r) && !scaleConfigMap(r) {
 			data, binary := map[string]any{}, map[string]any{}
 			switch {
 			case CiliumConfig(r):
@@ -549,11 +558,15 @@ func filterConfigMaps(res []model.Resource, refs map[string]bool, devices map[[2
 				}
 			case slurmConfigMap(r) || refs[r.Namespace()+"/"+r.Name()]:
 				data, binary = slurmData(r)
-			default:
-				if keys, ok := devices[[2]string{r.Namespace(), r.Name()}]; ok {
-					out = append(out, verdicts(r, keys))
-				}
+			case devices[[2]string{r.Namespace(), r.Name()}] == nil:
 				continue
+			}
+			// Whatever else the ConfigMap is kept for, the keys a workload
+			// takes the variable from stay, as a verdict.
+			for k, v := range model.Map(verdicts(r, devices[[2]string{r.Namespace(), r.Name()}]), "data") {
+				if _, kept := data[k]; !kept {
+					data[k] = v
+				}
 			}
 			r = model.Resource{"apiVersion": "v1", "kind": "ConfigMap",
 				"metadata": map[string]any{"name": r.Name(), "namespace": r.Namespace()}, "data": data}

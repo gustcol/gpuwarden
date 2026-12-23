@@ -1,0 +1,11 @@
+/srv/nfs/public
+		<world>(sync,wdelay,hide,no_subtree_check,sec=sys,rw,secure,root_squash,no_all_squash)
+/srv/nfs/scratch
+		192.0.0.0/8(sync,wdelay,hide,no_subtree_check,sec=sys,rw,insecure,no_root_squash,no_all_squash)
+/srv/nfs/team-a
+		gpu1.example.com(sync,wdelay,hide,no_subtree_check,sec=sys,rw,secure,no_root_squash,no_all_squash)
+/srv/nfs/team-a
+		@tenant-a(sync,wdelay,hide,no_subtree_check,sec=krb5:sys,rw,secure,root_squash,no_all_squash)
+/srv/nfs/data 	192.0.2.0/24(sync,wdelay,hide,no_subtree_check,sec=sys,rw,secure,root_squash,no_all_squash)
+/srv/nfs/data/private
+		192.0.2.99(sync,wdelay,hide,no_subtree_check,sec=sys,ro,secure,root_squash,no_all_squash)

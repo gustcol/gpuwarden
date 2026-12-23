@@ -6,7 +6,7 @@
   <a href="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml"><img src="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="https://github.com/gustcol/gpuwarden/releases/latest"><img src="https://img.shields.io/github/v/release/gustcol/gpuwarden?color=14191a" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-14191a" alt="Apache 2.0 license"></a>
-  <img src="https://img.shields.io/badge/rules-99-d42a20" alt="99 rules">
+  <img src="https://img.shields.io/badge/rules-109-d42a20" alt="109 rules">
   <img src="https://img.shields.io/badge/Kubernetes%20%7C%20OpenShift%20%7C%20Slurm-14191a" alt="Kubernetes, OpenShift and Slurm">
 </p>
 
@@ -56,7 +56,7 @@ sharing with itself. See
 
 | Command | What you get |
 |---|---|
-| `scan` | Checks Kubernetes, OpenShift, Slurm and InfiniBand settings against 99 rules. Read only. Writes text, JSON or a single HTML page. |
+| `scan` | Checks Kubernetes, OpenShift, Slurm, InfiniBand and NFS export settings against 109 rules. Read only. Writes text, JSON or a single HTML page. |
 | `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network, a GPU it never asked for or the GPU metrics exporter. Lab only. |
 | `collect-ufm` | Saves InfiniBand partitions, ports, switches and subnet manager settings from NVIDIA UFM with GET requests, for `scan`. |
 | `agent` | Records which pod uses each GPU on a node. Read only. |
@@ -92,6 +92,7 @@ GPUWarden.
 - Admission webhooks that fail open or can be skipped with a label
 - Slurm jobs that can see GPUs they were not given, on hosts or run by an
   operator in Kubernetes
+- NFS exports that are open to everyone or let a client act as root
 - GPU software versions with known security flaws
 
 Run `bin/gpuwarden rules` for the full list, or
@@ -120,6 +121,7 @@ list of what is in it.
 | Slurm on Kubernetes | Slinky 1.3.1 in a `kind` cluster without GPUs. Soperator from its source only | A real cluster with GPU workers |
 | `correlate` | Synthetic records, and `sacct` and `scontrol` output of the Slurm lab | Real GPU and network records |
 | InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |
+| NFS export rules | Saved files, and `exportfs -v` of a Linux NFS server in a test VM | A production server, older nfs-utils releases, other NFS servers |
 | `collect-ufm` | A local test server with synthetic answers | A real UFM |
 | `node-check` | One GPU host read only, and Slurm hooks and NHC in the lab | A real cron or systemd setup, the other health tools |
 | `attest` | An AMD SEV-SNP report from a rented confidential VM, and made-up NVIDIA tokens | A real NVIDIA token, a confidential GPU |

@@ -26,6 +26,7 @@ var checks = map[string]checkFunc{
 	"cap-sys-admin":       checkCapSysAdmin,
 	"hostpath":            checkHostPath(func(string) bool { return true }, "mounts host path %s"),
 	"host-shm":            checkHostPath(isShmPath, "mounts host shared memory %s"),
+	"kubelet-volumes":     checkKubeletVolumes,
 	"gpu-device-hostpath": checkGPUHostPath,
 	"gpu-env-bypass":      checkGPUEnvBypass,
 	"ns-no-networkpolicy": checkNoNetworkPolicy,
@@ -271,6 +272,93 @@ func checkHostPath(match func(string) bool, format string) checkFunc {
 		}
 		return out
 	}
+}
+
+// volumeHostDirs are where the kubelet mounts the volumes of the pods of a
+// node: under each pod, and for CSI drivers that stage a volume first, under
+// plugins/kubernetes.io. The rest of plugins is the sockets of each driver.
+var volumeHostDirs = []string{"/var/lib/kubelet/pods", "/var/lib/kubelet/plugins/kubernetes.io"}
+
+// checkKubeletVolumes (GPW-072) reports a tenant host path that is one of
+// those directories, is under one or contains one, also when it goes through
+// the root of a process. GPW-006 reports the host path itself. A CSI node
+// plugin in its own namespace mounts these, and needs --platform-namespaces.
+// A PersistentVolume of a node's disk on such a path does the same for the
+// tenant that claims it.
+func checkKubeletVolumes(res model.Resource, all []model.Resource, sc *scope) []string {
+	const reached = "which reaches the volumes that other pods of the node have mounted"
+	if res.Kind() == kindPersistentVolume {
+		spec := model.Map(res, "spec")
+		p := model.Str(spec, "hostPath", "path")
+		if p == "" {
+			p = model.Str(spec, "local", "path")
+		}
+		if reaches, _ := reachesKubeletVolumes(p); !reaches || sc.released(res) {
+			return nil
+		}
+		nss := sc.holdersOf(all, res)
+		if len(nss) == 0 {
+			return nil
+		}
+		return []string{sc.affects(fmt.Sprintf("PersistentVolume %s is the host path %s of a node, %s", printable(res.Name()), printable(p), reached), nss...)}
+	}
+	spec, ok := model.PodSpec(res)
+	ns := res.Namespace()
+	if !ok || !sc.workload(ns) {
+		return nil
+	}
+	var out []string
+	for _, v := range model.Slice(spec, "volumes") {
+		p := model.Str(v, "hostPath", "path")
+		reaches, wholeKubelet := reachesKubeletVolumes(p)
+		if !reaches {
+			continue
+		}
+		msg := sc.affects(fmt.Sprintf("mounts host path %s, %s", printable(p), reached), ns)
+		// GPW-008 is already critical on a directory that holds the whole
+		// kubelet, so one host path is not critical twice.
+		if wholeKubelet {
+			msg = sc.severity(msg, "high")
+		}
+		out = append(out, msg)
+	}
+	return out
+}
+
+// reachesKubeletVolumes reports whether a host path holds or contains volumes
+// of pods. wholeKubelet is true when it is, or holds, the kubelet directory,
+// written as it is and not through /proc.
+func reachesKubeletVolumes(p string) (reaches, wholeKubelet bool) {
+	if p == "" {
+		return false, false
+	}
+	clean, throughProc := behindProc(p)
+	for _, d := range volumeHostDirs {
+		if clean == d || strings.HasPrefix(clean, d+"/") || clean == "/" || strings.HasPrefix(d, clean+"/") {
+			return true, !throughProc && (clean == "/" || clean == "/var/lib/kubelet" || strings.HasPrefix("/var/lib/kubelet", clean+"/"))
+		}
+	}
+	return false, false
+}
+
+// behindProc is the clean host directory that a path through /proc/<pid>/root
+// or /proc/<pid>/cwd leads to, and any other path cleaned. Such a path can go
+// through /proc again, any number of times. The working directory of a process
+// is not known, so it counts as the root. A tenant writes the path, so it is
+// cleaned once and each hop only moves along it.
+func behindProc(p string) (dir string, through bool) {
+	p = path.Clean(p)
+	at := 0
+	// The match ends with the slash after the link, or at the end of the path.
+	for m := hostProcRoot.FindStringIndex(p); m != nil; m = hostProcRoot.FindStringIndex(p[at:]) {
+		through = true
+		end := at + m[1]
+		if p[end-1] != '/' {
+			return "/", true
+		}
+		at = end - 1
+	}
+	return normalizeHostPath(p[at:]), through
 }
 
 // checkGPUEnvBypass flags containers that set NVIDIA_VISIBLE_DEVICES by hand

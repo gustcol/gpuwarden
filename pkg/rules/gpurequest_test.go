@@ -231,7 +231,7 @@ func TestPlantedSharingConfigDoesNotSilence(t *testing.T) {
 	}
 }
 
-func notes(t *testing.T, id, manifest string, o rules.Options) string {
+func gpuNotes(t *testing.T, id, manifest string, o rules.Options) string {
 	t.Helper()
 	rs, err := rules.Default()
 	if err != nil {
@@ -254,11 +254,11 @@ func TestUnreadNodeIsNotJudged(t *testing.T) {
 	for _, id := range []string{"GPW-009", "GPW-047"} {
 		rc := "apiVersion: node.k8s.io/v1\nkind: RuntimeClass\nmetadata: {name: nvidia}\nhandler: nvidia\n---\n"
 		unread := reqPod("n3", "nvidia.com/gpu", "1") + rc + offering("n1", `nvidia.com/gpu: "8"`)
-		if got := notes(t, id, unread, rules.Options{FromCluster: true}); !strings.Contains(got, "tenant-a/Pod/a") {
+		if got := gpuNotes(t, id, unread, rules.Options{FromCluster: true}); !strings.Contains(got, "tenant-a/Pod/a") {
 			t.Errorf("%s: want a not-judged note naming the pod, got %q", id, got)
 		}
 		read := reqPod("n1", "nvidia.com/gpu", "1") + rc + offering("n1", `nvidia.com/gpu: "8"`)
-		if got := notes(t, id, read, rules.Options{FromCluster: true}); got != "" {
+		if got := gpuNotes(t, id, read, rules.Options{FromCluster: true}); got != "" {
 			t.Errorf("%s: note for a node that was read: %q", id, got)
 		}
 	}
@@ -314,7 +314,7 @@ func TestVisibleDevicesByReference(t *testing.T) {
 					t.Errorf("ConfigMap content in the output: %s", f.Message)
 				}
 			}
-			if n := notes(t, "GPW-009", tt.manifest, rules.Options{}); (n != "") != tt.note {
+			if n := gpuNotes(t, "GPW-009", tt.manifest, rules.Options{}); (n != "") != tt.note {
 				t.Errorf("note = %q, want one: %v", n, tt.note)
 			}
 		})
@@ -392,7 +392,7 @@ func TestOptionalReferenceDoesNotHide(t *testing.T) {
 		if len(got) != tc.want {
 			t.Errorf("%s: want %d, got %+v", tc.name, tc.want, got)
 		}
-		if n := notes(t, "GPW-009", tc.manifest, tc.o); tc.note && n == "" {
+		if n := gpuNotes(t, "GPW-009", tc.manifest, tc.o); tc.note && n == "" {
 			t.Errorf("%s: no note", tc.name)
 		}
 	}

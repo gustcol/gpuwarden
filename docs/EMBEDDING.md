@@ -275,6 +275,11 @@ fingerprint:
 | GPW-065 | the product that shares the GPU |
 | GPW-066 | the container and the server, not the port or the policy |
 | GPW-067 | the container, not the port or the policy |
+| GPW-068 | that the directory is shared, not with whom. There is one per volume and tenant |
+| GPW-069 | that inline volumes are allowed |
+| GPW-070 | the container |
+| GPW-071 | the cluster ID |
+| GPW-072 | the message, with the host path |
 | GPW-300 | the runtime class, or that there is none |
 | GPW-301 | the runtime class and its handler |
 | GPW-302 | the names of all the Kata annotations it reports, not their values |
@@ -295,6 +300,10 @@ fingerprint:
 | GPW-201 (shared partition) | the partition number and the tenants in it |
 | GPW-201 (default partition) | the port and its tenant, or that every port is a full member |
 | GPW-202 | the setting and its value, also when the value is the default |
+| GPW-073, GPW-074 | the client, as the export list writes it. For networks that are wide only together, all of them. A path too long to show is added |
+| GPW-075 | the clients. A new client gives a new fingerprint |
+| GPW-076 | the exports that accept `sec=sys`, one finding per server. A new export gives a new fingerprint. A new client of a listed export does not |
+| GPW-077 | the inner export and the clients that get more. The finding is on the outer one |
 
 A tenant that joins a shared node or config gets a finding of its own, so it is
 not hidden by the ones you accepted. The number of replicas is not in the

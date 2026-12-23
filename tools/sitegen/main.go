@@ -17,7 +17,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
@@ -98,6 +100,10 @@ func ruleRows() ([][4]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	nfs, err := rules.DefaultNFS()
+	if err != nil {
+		return nil, err
+	}
 	var rows [][4]string
 	listed := map[string]bool{} // rules that share an id are listed once
 	add := func(rs []rules.Rule, fallback string) {
@@ -117,7 +123,19 @@ func ruleRows() ([][4]string, error) {
 	add(slurm, "slurm")
 	add(fabric, "fabric")
 	add(ufm, "fabric")
+	add(nfs, "nfs")
 	return rows, nil
+}
+
+// descriptionCount is the number of rules in a description of the page.
+var descriptionCount = regexp.MustCompile(`(<meta (?:name="description"|property="og:description") content="[^"]*?)\d+( rules for )`)
+
+// ruleCount writes the number of rules into both descriptions of the page.
+func ruleCount(page []byte, n int) ([]byte, error) {
+	if found := len(descriptionCount.FindAll(page, -1)); found != 2 {
+		return nil, fmt.Errorf("page needs two descriptions with a number of rules, has %d", found)
+	}
+	return descriptionCount.ReplaceAll(page, []byte("${1}"+strconv.Itoa(n)+"${2}")), nil
 }
 
 // inject replaces what is between /*name*/ and /*end name*/ with value as
@@ -161,6 +179,9 @@ func run(root string, check bool) error {
 			return err
 		}
 		page, err := inject(old, p.name, p.value)
+		if err == nil && p.name == "rules" {
+			page, err = ruleCount(page, len(rows))
+		}
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
