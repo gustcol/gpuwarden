@@ -4,8 +4,9 @@ This is mostly a plan. The agent's own `/metrics` endpoint, its DCGM exporter
 input, the UFM collector below, the [Prometheus output](#prometheus-output),
 the [SARIF output](#sarif-output), the NetObserv converter, the
 [node check](#node-check), the
-[AI Cluster Runtime validator](#nvidia-ai-cluster-runtime-validator) and the
-[DefectDojo](#defectdojo) and [OpenReports](#openreports) files are built,
+[AI Cluster Runtime validator](#nvidia-ai-cluster-runtime-validator), the
+step for the [AI Cloud Validation Suite](#nvidia-ai-cloud-validation-suite) and
+the [DefectDojo](#defectdojo) and [OpenReports](#openreports) files are built,
 and so is a [Helm chart](#helm-chart).
 The validator has not run inside AI Cluster Runtime yet. The rest is not built.
 The
@@ -530,6 +531,113 @@ describe weak points of your cluster, so share them with that in mind.
 AICR keeps the last 1000 lines and cuts lines at 512 characters. With its
 default redaction, a signed evidence bundle drops this text and keeps the
 pass or fail status.
+
+## NVIDIA AI Cloud Validation Suite
+
+The [AI Cloud Validation Suite](https://github.com/dsx-ai-factory/ai-cloud-validation)
+(`isvctl`, Apache 2.0) runs a provider's step scripts and lets its own checks
+read the JSON they print.
+[`deploy/ai-cloud-validation`](../deploy/ai-cloud-validation) holds one step
+script, `step.sh`, that runs `gpuwarden scan`, and two configs for it. It was
+written against release v1.2.0 of the suite and tried only on saved test files.
+**No provider has used it.** NVIDIA has not reviewed, approved or certified it.
+This is a different project from the AI Cluster Runtime above.
+
+### Run it
+
+You need the suite, `sh`, `jq` and a `gpuwarden` binary, on `PATH` or named in
+`GPUWARDEN`. From the suite's folder:
+
+```bash
+uv run isvctl test run -f <gpuwarden>/deploy/ai-cloud-validation/scan.yaml \
+  --no-upload --set tests.settings.source=dir \
+  --set tests.settings.input=/absolute/path/to/manifests
+```
+
+`source` is `dir`, `slurm-dir`, `fabric-dir` or `ufm-dir` for saved files, with
+their folder in `input`. `live` and `slurm` read the cluster you are logged in
+to, with the same read-only calls as `scan --live` and `scan --slurm`, and take
+no `input`. The live sources were not run through the suite or the script.
+`scan.yaml` also takes `scan_config` (a `--config` file), `scan_platform` and
+`gpuwarden_version`, which fails the step when the binary is another version.
+
+`infiniband.yaml` is for a folder saved by `gpuwarden collect-ufm` (`ufm-dir`,
+the default) or saved OpenSM files (`fabric-dir`).
+
+The results name your objects and tenants. The suite can upload results to
+its results service when it has credentials for it, so keep `--no-upload` unless
+you mean to send them.
+
+### What each check says
+
+| Check | Pass | Fail | Skipped |
+|---|---|---|---|
+| `GpuwardenScanCheck` | No finding in what was read, and nothing was left unjudged | A finding of any severity, with rule ID, object and message (the first 50), or no result at all | Something was not read, not judged or not covered |
+| `IbTenantIsolationCheck` (SDN04-04) | Never | A GPW-201 finding, or no result | Always otherwise |
+| `IbKeysConfiguredCheck` (SDN04-05), for `p_key` and `management_key` | UFM data only: the scan is complete, has no GPW-202 finding, UFM reported `m_key` as set and has a partition besides the default | A GPW-202 finding, or no result | OpenSM files, an incomplete scan, or a value the saved data does not hold |
+
+`GpuwardenScanCheck` is a name from these configs. It uses the suite's generic
+`CrudOperationsCheck`, so the output words its one result, `no_isolation_finding`,
+as an "operation". A pass means GPUWarden found nothing wrong in the settings it
+read. It does not mean tenants are isolated.
+
+The keys check passes on what UFM reported when the data was saved, not on what
+switches and ports hold now. It covers two of the seven keys the suite lists.
+The other five are reported as not read.
+
+### Skipped counts as success
+
+In v1.2.0 a skipped check does not fail the run. It ends with
+`[PASS] All phases completed successfully` and exit code 0. Read the check
+lines, not only the last one. In particular:
+
+- `IbTenantIsolationCheck` is skipped on every run without a GPW-201 finding, and
+  that run passes. It has not verified isolation.
+- A scan with rules that were not judged or not covered, such as namespaces
+  guarded by Cilium policies, shows `GpuwardenScanCheck` as skipped and the run
+  still passes. `scan` itself exits 0 there too.
+
+When the scan is incomplete (`scan` exit 3), the step also exits 3. The check
+shows as skipped and the run fails. When there is no result (no binary, a crash,
+another version, unreadable output, an empty manifest folder) the step exits 2 and the
+check fails.
+
+A step that exits 0 and prints no JSON passes the whole run, with its checks
+skipped. `step.sh` never does that, but keep it in mind if you wrap it in a
+script of your own: pass its exit code and its output through unchanged.
+
+### Checks left out
+
+- `TenantIsolationCheck` (SEC11-01) asks for two named tenants and probes of one
+  against the other, over network, data, compute and storage. It runs only for
+  virtual machines and bare metal. A scan of settings sends no such probe, so
+  GPUWarden could never pass it.
+- `K8sNetworkPolicyCheck` reads no step output. It creates its own pods and
+  policies and measures them, which is a better test of enforcement than a scan.
+- The DPU checks: GPUWarden has no rule for DPUs yet.
+
+A pass of `IbTenantIsolationCheck` needs a list of partitions that each belong
+to one tenant. The scan does not export that list, and saved settings would not
+show that the running subnet manager holds them.
+
+### What was run
+
+With suite v1.2.0 (commit `6eb8d8a4`), on Linux, in a container without network,
+on the files in `test/fixtures` and copies of them with a file removed:
+
+| Input | Checks | Suite exit |
+|---|---|---|
+| `bad` manifests, `slurm/bad` | failed | 1 |
+| `good` manifests | skipped (Cilium, not judged, not covered) | 0 |
+| `slurm/good` | passed | 0 |
+| `ufm/good` | scan passed, isolation skipped, keys passed | 0 |
+| `ufm/bad`, `fabric/bad` | all three failed | 1 |
+| `ufm/good` without `ufm-smconf.json` | all skipped | 1 |
+| `fabric/good` | scan passed, isolation skipped, keys skipped | 0 |
+| No binary, broken report, wrong version, empty manifest folder, no input | failed | 1 |
+| Empty InfiniBand folder | all skipped | 1 |
+
+The repository's own tests run `step.sh` on fixtures without the suite.
 
 ## Node check
 

@@ -1,0 +1,41 @@
+# GPUWarden in NVIDIA's AI Cloud Validation Suite (isvctl), written against
+# v1.2.0. See docs/INTEGRATIONS.md.
+#
+# One scan of any source GPUWarden reads. Set source and input:
+#   dir, slurm-dir, fabric-dir, ufm-dir: saved files in the folder `input`
+#   live, slurm: the cluster you are logged in to, read only, `input` empty
+version: "1.0"
+commands:
+  gpuwarden:
+    phases: ["test"]
+    steps:
+      - name: gpuwarden_scan
+        phase: test
+        command: "sh ./step.sh"
+        args:
+          - "--report=scan"
+          - "--source={{source}}"
+          - "--input={{input}}"
+          - "--config={{scan_config}}"
+          - "--platform={{scan_platform}}"
+          - "--require-version={{gpuwarden_version}}"
+        timeout: 600
+        output_schema: generic
+        continue_on_failure: true
+tests:
+  cluster_name: "gpuwarden"
+  settings:
+    source: "dir"
+    input: ""
+    scan_config: ""
+    scan_platform: ""
+    gpuwarden_version: ""
+  validations:
+    gpuwarden_scan:
+      step: gpuwarden_scan
+      checks:
+        # CrudOperationsCheck is the suite's generic reader of named results.
+        GpuwardenScanCheck:
+          compose:
+            - CrudOperationsCheck:
+                operations: ["no_isolation_finding"]

@@ -38,6 +38,9 @@ production.
 - `gpuwarden aicr`: the live scan as an external validator for NVIDIA AI Cluster
   Runtime, written against the source of v1.5.0. It has never run inside AI
   Cluster Runtime.
+- `deploy/ai-cloud-validation`: a step script and two configs for NVIDIA's AI
+  Cloud Validation Suite (`isvctl`). Tried with suite v1.2.0 on saved test files
+  only. No provider has used it.
 - `gpuwarden scan`: 97 rules for Kubernetes, OpenShift, Slurm and InfiniBand.
   It reads a live cluster (not for InfiniBand) or saved files, changes nothing,
   and writes text, JSON or a single HTML page. A check it could not run is
