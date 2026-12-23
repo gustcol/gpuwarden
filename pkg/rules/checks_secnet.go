@@ -1018,7 +1018,7 @@ func (sc *scope) secnetIndex(all []model.Resource) *secnetIndex {
 		}
 	}
 	for key, set := range ix.members {
-		if len(set) < 2 {
+		if sc.tenantCount(sortedKeys(set)) < 2 {
 			continue
 		}
 		verb := "define or attach networks for"
@@ -1071,7 +1071,7 @@ func checkCrossNamespaceNetwork(res model.Resource, all []model.Resource, sc *sc
 		return nil
 	}
 	foreign := func(r netRef) bool {
-		return r.ns != res.Namespace() && sc.workload(r.ns) && !ix.shared[r.ns]
+		return sc.tenantOf(r.ns) != sc.tenantOf(res.Namespace()) && sc.workload(r.ns) && !ix.shared[r.ns]
 	}
 	var out []string
 	seen := map[netRef]bool{}

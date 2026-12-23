@@ -85,6 +85,13 @@ yourself, set `Options.FromCluster`: the library then treats system namespaces a
 finished pods as `gpuwarden scan --live` does. Don't set it for anything that came
 from a file or from a user.
 
+`Options.TenantLabel` and `Options.TenantMap` say which namespaces belong to one
+tenant (see "Tenants with several namespaces" in [GUIDE.md](GUIDE.md)). The
+label is used only with `FromCluster`, and only when the objects show that
+tenants cannot write it, so pass the Namespaces, the RBAC objects and, for
+Capsule, the webhook configurations, and name in `NotCollected` what you could
+not read. `Result.TenantGrouping` says what was grouped.
+
 `Gap.Reason` says for programs what kind of gap it is. Have a default case, a
 later version can add one:
 

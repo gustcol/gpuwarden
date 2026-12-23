@@ -417,7 +417,7 @@ func checkSharedFractions(res model.Resource, all []model.Resource, sc *scope) [
 	for _, product := range []string{hami.name, volcanoVGPU.name, "KAI Scheduler"} {
 		tenants := sc.fractions[product]
 		container, asks := mine[product]
-		if !asks || len(tenants) < 2 {
+		if !asks || sc.tenantCount(tenants) < 2 {
 			continue
 		}
 		limit := "HAMi-core enforces the limit inside the container, which protects against overuse, not against a hostile tenant"

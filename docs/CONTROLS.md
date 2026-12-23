@@ -64,6 +64,11 @@ A control that maps none of these rules can still end in
 platform namespace. That includes `--profile openshift`, which declares
 `cert-manager`.
 
+A tenant label or a tenant map (`--tenant-label`, `--tenant-map`) lets
+several namespaces count as one tenant, on your word. GPW-035 to 038, 048, 058,
+059 and 065 compare tenants, so they are then not fully judged. This holds even
+when nothing ended up grouped. The other rules are not affected.
+
 A probe that passed on another platform than the scan's is not fully judged
 either, such as an `openshift` or docker host run next to a `kubernetes` scan. A
 leak still counts. With a Slurm scan the difference is only noted.

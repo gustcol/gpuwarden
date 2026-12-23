@@ -50,6 +50,43 @@
           "items": { "type": "string" },
           "description": "When present, only namespaces matching these names or globs count as tenants."
         },
+        "tenantGrouping": {
+          "type": "object",
+          "description": "Which namespaces the rules counted as one tenant. Present when a tenant label or tenant map was given.",
+          "required": ["map", "joinedNamespaces", "tenants", "apart", "unmatched", "removed"],
+          "properties": {
+            "label": { "type": "string", "description": "The namespace label key." },
+            "labelNotUsed": { "type": "string", "description": "Why no namespace was grouped by its label." },
+            "map": { "type": "boolean", "description": "A tenant map was given." },
+            "joinedNamespaces": { "type": "integer", "minimum": 0, "description": "Namespaces that share a tenant with another one." },
+            "tenants": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["name", "namespaces"],
+                "properties": { "name": { "type": "string" }, "namespaces": { "type": "array", "items": { "type": "string" } } }
+              }
+            },
+            "apart": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["namespace", "reason"],
+                "properties": { "namespace": { "type": "string" }, "reason": { "type": "string" } }
+              }
+            },
+            "unmatched": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "Entries of the tenant map that match no tenant namespace."
+            },
+            "removed": {
+              "type": ["object", "null"],
+              "additionalProperties": { "type": "integer", "minimum": 1 },
+              "description": "Findings that grouping took out, by rule id. Null when they were not counted."
+            }
+          }
+        },
         "gpuDrivers": {
           "type": "array",
           "items": { "type": "string" },
