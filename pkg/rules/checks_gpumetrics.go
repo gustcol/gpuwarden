@@ -76,9 +76,9 @@ func exporterImage(image string) string {
 	switch {
 	case strings.HasSuffix(path.Base(repo), "dcgm-exporter"):
 		return exporterDCGM
-	case path.Base(repo) == "device-metrics-exporter":
+	case strings.HasSuffix(path.Base(repo), "device-metrics-exporter"):
 		return exporterAMD
-	case repo == "intel/xpumanager" || strings.HasSuffix(repo, "/intel/xpumanager"):
+	case strings.HasSuffix(path.Base(repo), "xpumanager"):
 		return exporterXPU
 	}
 	return ""
@@ -117,11 +117,27 @@ func (cc *containerCommand) exporterLaunch(image string) (exporter string, l lau
 	return "", launched{}, false
 }
 
-// dcgmVariables reports a container that sets a variable only dcgm-exporter
-// reads.
+// dcgmSettings are the variables that dcgm-exporter 4.10.0 reads its flags from
+// (pkg/cmd/app.go), without the DCGM_EXPORTER_ prefix. Others with that prefix
+// also configure whatever deploys the exporter.
+var dcgmSettings = strings.Fields(`
+	CLOCK_EVENTS_COUNT_WINDOW_SIZE COLLECTORS CONFIGMAP_DATA CONFIG_FILE CONTAINER_LABELS
+	CPU_DEVICES_STR DCGM_HOSTENGINE_UNREACHABLE_TIMEOUT DCGM_LOG_LEVEL DEBUG DEVICES_STR
+	DUMP_COMPRESSION DUMP_DIRECTORY DUMP_ENABLED DUMP_MAX_FILES DUMP_MAX_FILE_BYTES
+	DUMP_MAX_TOTAL_BYTES DUMP_MIN_INTERVAL DUMP_RETENTION ENABLE_DCGM_LOG
+	ENABLE_EXPORTER_METRICS ENABLE_GPU_BIND_UNBIND_WATCH ENABLE_MIG_CHANGE_WATCH
+	ENABLE_PPROF GPU_BIND_UNBIND_POLL_INTERVAL INTERVAL KUBERNETES
+	KUBERNETES_ENABLE_POD_LABELS KUBERNETES_ENABLE_POD_UID KUBERNETES_GPU_ID_TYPE
+	KUBERNETES_POD_LABEL_ALLOWLIST_REGEX LISTEN LOG_FORMAT MAX_CONCURRENT_SCRAPES
+	MIG_CHANGE_POLL_INTERVAL NO_HOSTNAME OTHER_DEVICES_STR REPLACE_BLANKS_IN_MODEL_NAME
+	SYSTEMD_SOCKET USE_FAKE_GPUS USE_OLD_NAMESPACE WATCH_MAX_KEEP_AGE WATCH_MAX_KEEP_SAMPLES
+	WEB_CONFIG_FILE WEB_READ_TIMEOUT WEB_WRITE_TIMEOUT XID_COUNT_WINDOW_SIZE`)
+
+// dcgmVariables reports a container that sets a variable dcgm-exporter reads.
 func dcgmVariables(c map[string]any) string {
 	if slices.ContainsFunc(model.Slice(c, "env"), func(e map[string]any) bool {
-		return strings.HasPrefix(model.Str(e, "name"), "DCGM_EXPORTER_")
+		name, ours := strings.CutPrefix(model.Str(e, "name"), "DCGM_EXPORTER_")
+		return ours && slices.Contains(dcgmSettings, name)
 	}) {
 		return exporterDCGM
 	}
@@ -748,6 +764,19 @@ func passesOn(spec map[string]any, exporter string) (ports []int, others bool) {
 	return otherPorts(rest, exporter)
 }
 
+// besides puts the declared ports of the other containers together.
+func besides(spec map[string]any, exporter string) map[string]any {
+	var ports []any
+	for _, c := range model.Containers(spec) {
+		if cname(c) != exporter {
+			for _, p := range model.Slice(c, "ports") {
+				ports = append(ports, map[string]any(p))
+			}
+		}
+	}
+	return map[string]any{"ports": ports}
+}
+
 // metricsOutcomes answers for every exporter of a pod.
 func metricsOutcomes(res model.Resource, spec map[string]any, all []model.Resource, sc *scope) []outcome {
 	ns := res.Namespace()
@@ -787,7 +816,7 @@ func metricsOutcomes(res model.Resource, spec map[string]any, all []model.Resour
 			pod = sharedView(res, spec, sc)
 		}
 		ports := []int{v.port}
-		local := v.host == "localhost" || loopbackHost(v.host)
+		local := loopbackHost(v.host)
 		if local && v.unread == "" {
 			others, any := passesOn(spec, name)
 			if !any {
@@ -822,8 +851,13 @@ func metricsOutcomes(res model.Resource, spec map[string]any, all []model.Resour
 		for _, port := range ports {
 			r := reachable(all, ns, pod, port, sc)
 			note, wrongType = first(r.notJudged, note), first(r.wrongType, wrongType)
-			if !pod.hostNetwork && !local {
-				h, wrong := published(all, ns, pod, c, port, sc)
+			if !pod.hostNetwork {
+				// Behind loopback the way in is another container's port.
+				serving := c
+				if local {
+					serving = besides(spec, name)
+				}
+				h, wrong := published(all, ns, pod, serving, port, sc)
 				how = first(how, h)
 				if wrong != "" {
 					add(outcome{kind: outcomeNote, server: exporter, wrongType: wrong})

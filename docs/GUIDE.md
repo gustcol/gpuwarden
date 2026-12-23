@@ -939,9 +939,9 @@ spec:
 
 | Exporter | Recognized by | Listens on by default | Quiet when |
 | --- | --- | --- | --- |
-| dcgm-exporter | image whose name ends in `dcgm-exporter`, a `DCGM_EXPORTER_*` variable, or the command | every address, port 9400 | loopback `--address` or `DCGM_EXPORTER_LISTEN`, Kubernetes mapping off, no pod-resources mount |
-| AMD device-metrics-exporter | image of that name | every address, port 5000 | loopback `--bind`, `-enable-k8s-scl=false`, no pod-resources mount |
-| Intel XPU Manager 1.x | `intel/xpumanager` image or `xpum_rest_main` | where gunicorn's `--bind` says | `XPUM_EXPORTER_POD` not 1 (no pod names), no `XPUM_EXPORTER_NO_AUTH=1` (it then asks for a password), loopback |
+| dcgm-exporter | image whose name ends in `dcgm-exporter`, a variable that dcgm-exporter reads, such as `DCGM_EXPORTER_LISTEN`, or the command | every address, port 9400 | loopback `--address` or `DCGM_EXPORTER_LISTEN`, Kubernetes mapping off, no pod-resources mount |
+| AMD device-metrics-exporter | image whose name ends in `device-metrics-exporter` | every address, port 5000 | loopback `--bind`, `-enable-k8s-scl=false`, no pod-resources mount |
+| Intel XPU Manager 1.x | image whose name ends in `xpumanager`, or `xpum_rest_main` | where gunicorn's `--bind` says | `XPUM_EXPORTER_POD` not 1 (no pod names), no `XPUM_EXPORTER_NO_AUTH=1` (it then asks for a password), loopback |
 
 All three are also quiet when a NetworkPolicy lets no other namespace reach
 the port, or when nothing serves. Another container of the pod that serves on a
