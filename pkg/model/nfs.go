@@ -27,14 +27,25 @@ const (
 
 // NFSClient is one client of an NFSExport, in spec.clients.
 type NFSClient struct {
-	Host    string // as the export list has it
-	Label   string // Host, safe to print
-	Type    string
-	Net     netip.Prefix // for NFSAddress
-	Admin   bool         // declared as an administration host
-	Sec     []NFSSec
-	AnonUID int
-	TLSOnly bool // xprtsec= leaves out "none"
+	Host     string // as the export list has it
+	Label    string // Host, safe to print
+	Type     string
+	Net      netip.Prefix // for NFSAddress
+	Admin    bool         // declared as an administration host
+	Sec      []NFSSec
+	AnonUID  int
+	AnonGID  int
+	TLSOnly  bool // xprtsec= leaves out "none"
+	CrossMnt bool // file systems mounted below the export are handed out too
+}
+
+// NFSWide reports whether a network is very wide: more than 65536 IPv4
+// addresses, or more than one IPv6 site. The limits are GPUWarden's choice.
+func NFSWide(p netip.Prefix) bool {
+	if p.Addr().Is4() {
+		return p.Bits() < 16
+	}
+	return p.Bits() < 48
 }
 
 // NFSSec is what one security flavor gives a client.

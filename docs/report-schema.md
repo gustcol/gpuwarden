@@ -237,7 +237,10 @@ subnet manager settings UFM reports).
 
 `gpuwarden scan --nfs-dir` uses the same layout with `platform: "nfs"` and rule
 ids GPW-073 to GPW-077. `source.type` is `dir`. In a finding, `resource.kind` is
-`NFSExport`, `resource.name` is the exported path and `namespace` is empty. The
+`NFSExport`, `resource.name` is the exported path and `namespace` is empty. A
+path too long to show is cut and followed by part of its hash. GPW-076 is one
+finding on an `NFSServer` named `nfs-server`. What a declared administration
+host was let off is in `notes` with reason `not-covered`. The
 `nfs` value of `platform` and of a rule's `platforms` was added without changing
 `schemaVersion`.
 

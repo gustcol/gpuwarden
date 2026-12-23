@@ -10,6 +10,33 @@ import (
 	"testing"
 )
 
+// A list that was only partly read is incomplete, even without a finding.
+func TestScanNFSPartlyRead(t *testing.T) {
+	dir := t.TempDir()
+	list := "/a\t192.0.2.1(sync,sec=krb5,rw,secure,root_squash,no_all_squash)\nexportfs: something\n"
+	if err := os.WriteFile(filepath.Join(dir, "exportfs-v.txt"), []byte(list), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := run([]string{"scan", "--nfs-dir", dir}); got != 3 {
+		t.Errorf("exit %d, want 3", got)
+	}
+}
+
+// What an admin host was let off is printed and written to the report.
+func TestScanNFSExempted(t *testing.T) {
+	const good = "../../test/fixtures/nfs/good"
+	out := filepath.Join(t.TempDir(), "r.json")
+	code, text, _ := capture(t, func() int { return run([]string{"scan", "--nfs-dir", good, "--json", out}) })
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "192.0.2.10 on /srv/nfs/backup"
+	if code != 0 || !strings.Contains(text, want) || !strings.Contains(string(data), want) {
+		t.Errorf("exit %d\n%s", code, text)
+	}
+}
+
 func TestScanNFSDir(t *testing.T) {
 	const bad, good = "../../test/fixtures/nfs/bad", "../../test/fixtures/nfs/good"
 	out := filepath.Join(t.TempDir(), "r.json")

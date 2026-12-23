@@ -120,6 +120,32 @@ func TestEveryMappedIDExists(t *testing.T) {
 	}
 }
 
+// Every NFS rule has a decision: mapped, or named in the doc as left out.
+func TestNFSRulesAreDecided(t *testing.T) {
+	known, err := KnownIDs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := os.ReadFile("../../docs/CONTROLS.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mapped := load(t).mapped()
+	for _, id := range []string{"GPW-073", "GPW-074", "GPW-077"} {
+		if !slices.Contains(known, id) || !mapped[id] {
+			t.Errorf("%s: known and mapped expected", id)
+		}
+	}
+	for _, id := range []string{"GPW-075", "GPW-076"} {
+		if !slices.Contains(known, id) || mapped[id] {
+			t.Errorf("%s: known and not mapped expected", id)
+		}
+		if !strings.Contains(string(doc), id) {
+			t.Errorf("%s: docs/CONTROLS.md does not say why it is not mapped", id)
+		}
+	}
+}
+
 // The table of docs/CONTROLS.md names the same rules and probes as the map.
 func TestDocsTableMatchesTheMap(t *testing.T) {
 	doc, err := os.ReadFile("../../docs/CONTROLS.md")

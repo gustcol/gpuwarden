@@ -4,6 +4,8 @@
 package main
 
 import (
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -12,6 +14,30 @@ import (
 func TestSiteIsUpToDate(t *testing.T) {
 	if err := run("../..", true); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The page's descriptions say how many rules there are.
+func TestRuleCountInDescriptions(t *testing.T) {
+	rows, err := ruleRows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := os.ReadFile("../../site/index.html")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := strconv.Itoa(len(rows)) + " rules for "
+	if n := strings.Count(string(page), want); n != 2 {
+		t.Errorf("%q is in the page %d times, want 2", want, n)
+	}
+	old := `<meta name="description" content="x. 7 rules for A."><meta property="og:description" content="7 rules for A."><p>7 rules for A</p>`
+	got, err := ruleCount([]byte(old), 12)
+	if err != nil || strings.Count(string(got), "12 rules for ") != 2 || !strings.Contains(string(got), "<p>7 rules for A</p>") {
+		t.Errorf("%v: %s", err, got)
+	}
+	if _, err := ruleCount([]byte("<p>7 rules for A</p>"), 12); err == nil {
+		t.Error("a page without the descriptions must be an error")
 	}
 }
 

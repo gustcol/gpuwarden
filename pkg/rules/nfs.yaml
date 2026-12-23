@@ -2,12 +2,12 @@
 # Same format as catalogue.yaml; every rule here is for platform nfs.
 rules:
   - id: GPW-073
-    title: NFS export lets a client act as root on the files
+    title: NFS export lets a client act as root or in the root group
     severity: high
     check: nfs-root-squash
     platforms: [nfs]
     controls: ["tenant-isolation/storage"]
-    remediation: Use root_squash, and no anonuid=0, for every client that is not an administration host. Name the administration hosts in admin-hosts.yaml next to the export list. Some Kubernetes NFS drivers ask for no_root_squash to change the owner of new volumes; then give that export to as few addresses as you can.
+    remediation: Use root_squash, and no anonuid=0 or anongid=0, for every client that is not an administration host. Name the administration hosts in admin-hosts.yaml next to the export list. Some Kubernetes NFS drivers ask for no_root_squash to change the owner of new volumes; then give that export to as few addresses as you can.
 
   - id: GPW-074
     title: NFS export is open to everyone or to a very wide network
@@ -39,4 +39,4 @@ rules:
     check: nfs-nested
     platforms: [nfs]
     controls: ["tenant-isolation/storage"]
-    remediation: Move the inner directory out of the outer export, or make it a file system of its own, or give the outer export options at least as strict.
+    remediation: Move the inner directory out of the outer export, or make it a file system of its own without crossmnt on the outer export, or give the outer export options at least as strict.

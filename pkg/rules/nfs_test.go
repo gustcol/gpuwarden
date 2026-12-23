@@ -145,7 +145,12 @@ func TestNFSInsecureAndSecSys(t *testing.T) {
 		"/gss gss/krb5 "+rwSquash,
 		"/everybody-anonymous 192.0.2.1 sec=sys,ro,secure,root_squash,all_squash")
 	wantFound(t, out, "GPW-075", "/ins low")
-	wantFound(t, out, "GPW-076", "/ins low", "/mixed low", "/sys low")
+	wantFound(t, out, "GPW-076", "nfs-server low")
+	for _, f := range out.Findings {
+		if f.RuleID == "GPW-076" && !(strings.Contains(f.Message, "/ins (") && strings.Contains(f.Message, "/mixed (") && strings.Contains(f.Message, "/sys (") && !strings.Contains(f.Message, "/krb (")) {
+			t.Errorf("exports listed: %s", f.Message)
+		}
+	}
 	if !strings.Contains(notes(out, "GPW-076"), "/gss") {
 		t.Errorf("gss/ client not noted: %q", notes(out, "GPW-076"))
 	}
@@ -205,19 +210,22 @@ func TestNFSFixtures(t *testing.T) {
 	}
 }
 
-// A finding keeps its key when a client is added and when lines move.
+// A finding keeps its key when lines move and when something that it does not
+// speak about is added.
 func TestNFSStableKeys(t *testing.T) {
 	keys := func(lines ...string) []string {
 		var out []string
 		for _, f := range nfsRun(t, "", lines...).Findings {
-			out = append(out, f.RuleID+" "+f.Name+" "+f.Key)
+			if f.RuleID != "GPW-076" { // one per server, keyed by all of its sec=sys clients
+				out = append(out, f.RuleID+" "+f.Name+" "+f.Key)
+			}
 		}
 		slices.Sort(out)
 		return out
 	}
 	a, b := "/a 192.0.2.1 "+rwRoot, "/a/b 192.0.2.99 "+roSquash
 	before := keys(a, b)
-	after := keys(b, "/other 192.0.2.3 "+rwSquash, "/a 192.0.2.2 "+rwSquash, a)
+	after := keys(b, "/other 192.0.2.3 "+rwSquash, a)
 	for _, k := range before {
 		if !slices.Contains(after, k) {
 			t.Errorf("%q is gone after the change: %q", k, after)

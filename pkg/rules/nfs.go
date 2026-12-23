@@ -4,10 +4,12 @@
 package rules
 
 import (
+	"crypto/sha256"
 	_ "embed"
 	"fmt"
+	"maps"
+	"math"
 	"net/netip"
-	"path"
 	"slices"
 	"strings"
 
@@ -46,6 +48,14 @@ type nfsExport struct {
 // label names the export in a message.
 func (e nfsExport) label() string { return e.res.Name() }
 
+// key keeps the findings of two paths apart when their names were cut.
+func (e nfsExport) key(k string) string {
+	if e.label() != e.path {
+		k += fmt.Sprintf(" export %q", e.path)
+	}
+	return k
+}
+
 func nfsExports(c *scanInput) []nfsExport {
 	var out []nfsExport
 	for _, r := range c.all {
@@ -58,11 +68,29 @@ func nfsExports(c *scanInput) []nfsExport {
 	return out
 }
 
+// nfsSet names a set of values in a key, so that a client added later gives a
+// new finding that an accepted one does not cover.
+func nfsSet(values []string) string {
+	values = slices.Compact(slices.Sorted(slices.Values(values)))
+	return fmt.Sprintf("%x", sha256.Sum256(fmt.Appendf(nil, "%q", values)))
+}
+
+func nfsHosts(clients []model.NFSClient) []string {
+	out := make([]string, len(clients))
+	for i, c := range clients {
+		out[i] = strings.ToLower(c.Host)
+	}
+	return out
+}
+
+// nfsListed is how many names a message lists.
+const nfsListed = 5
+
 // nfsList joins client names, each once, and cuts a long list.
 func nfsList(names []string) string {
 	names = slices.Compact(slices.Sorted(slices.Values(names)))
-	if len(names) > 5 {
-		return fmt.Sprintf("%s and %d more", strings.Join(names[:5], ", "), len(names)-5)
+	if len(names) > nfsListed {
+		return fmt.Sprintf("%s and %d more", strings.Join(names[:nfsListed], ", "), len(names)-nfsListed)
 	}
 	return strings.Join(names, ", ")
 }
@@ -86,41 +114,57 @@ func nfsIdentity(s model.NFSSec, anonUID int) int {
 	return 1
 }
 
-// checkNFSRoot (GPW-073).
+// checkNFSRoot (GPW-073): user 0 or group 0 on the files.
 func checkNFSRoot(c *scanInput) []hit {
 	var out []hit
 	for _, e := range nfsExports(c) {
 		type found struct {
-			label string
-			write bool
+			label              string
+			root, write, group bool
 		}
 		roots := map[string]*found{}
 		var order []string
 		for _, cl := range e.clients {
-			if cl.Admin {
-				continue
-			}
+			root, write, group := false, false, false
 			for _, s := range cl.Sec {
+				switch {
 				// anonuid=0 with sec=none makes everybody root, so it is
 				// judged here too.
-				if nfsIdentity(s, cl.AnonUID) != 2 && !(s.Flavor == "none" && cl.AnonUID == 0) {
-					continue
+				case nfsIdentity(s, cl.AnonUID) == 2 || (s.Flavor == "none" && cl.AnonUID == 0):
+					root, write = true, write || s.RW
+				// Whoever is mapped to the anonymous user gets its group.
+				case cl.AnonGID == 0 && (s.AllSquash || s.RootSquash || s.Flavor == "none"):
+					group = true
 				}
-				k := strings.ToLower(cl.Host)
-				if roots[k] == nil {
-					roots[k] = &found{label: cl.Label}
-					order = append(order, k)
-				}
-				roots[k].write = roots[k].write || s.RW
 			}
+			if !root && !group {
+				continue
+			}
+			if cl.Admin {
+				c.sc.uncovered("%s on %s is declared an administration host, so what it may do as user 0 or group 0 is not reported", cl.Label, e.label())
+				continue
+			}
+			k := strings.ToLower(cl.Host)
+			if roots[k] == nil {
+				roots[k] = &found{label: cl.Label}
+				order = append(order, k)
+			}
+			f := roots[k]
+			f.root, f.write, f.group = f.root || root, f.write || write, f.group || group
 		}
 		for _, k := range order {
 			f := roots[k]
+			if !f.root {
+				out = append(out, hit{res: e.res, severity: "medium", key: e.key("group " + k), message: fmt.Sprintf(
+					"%s gives %s the root group (anongid=0), so it can use whatever group 0 may on the files, and %s is not declared as an administration host",
+					e.label(), f.label, f.label)})
+				continue
+			}
 			severity, what := "", "read and change"
 			if !f.write {
 				severity, what = "medium", "read"
 			}
-			out = append(out, hit{res: e.res, severity: severity, key: "client " + k, message: fmt.Sprintf(
+			out = append(out, hit{res: e.res, severity: severity, key: e.key("client " + k), message: fmt.Sprintf(
 				"%s lets %s act as user 0, so root on that side can %s the files whoever owns them, and %s is not declared as an administration host",
 				e.label(), f.label, what, f.label)})
 		}
@@ -128,13 +172,59 @@ func checkNFSRoot(c *scanInput) []hit {
 	return out
 }
 
-// nfsWideBits are the shortest prefixes that are not called very wide: more
-// than 65536 IPv4 addresses, or more than one IPv6 site.
-func nfsWide(p netip.Prefix) bool {
-	if p.Addr().Is4() {
-		return p.Bits() < 16
+// nfsDisjoint keeps the networks that no other one holds, in address order.
+func nfsDisjoint(nets []netip.Prefix) []netip.Prefix {
+	slices.SortFunc(nets, func(a, b netip.Prefix) int {
+		if d := a.Addr().Compare(b.Addr()); d != 0 {
+			return d
+		}
+		return a.Bits() - b.Bits()
+	})
+	var out []netip.Prefix
+	for _, p := range nets {
+		if n := len(out); n == 0 || !out[n-1].Overlaps(p) {
+			out = append(out, p)
+		}
 	}
-	return p.Bits() < 48
+	return out
+}
+
+// nfsTogether reports the networks of one export that are very wide only when
+// added up.
+func nfsTogether(e nfsExport) []hit {
+	var out []hit
+	for _, v4 := range []bool{true, false} {
+		var nets []netip.Prefix
+		write := map[netip.Prefix]bool{}
+		for _, cl := range e.clients {
+			if cl.Type != model.NFSAddress || model.NFSWide(cl.Net) || cl.Net.Addr().Is4() != v4 {
+				continue
+			}
+			nets = append(nets, cl.Net)
+			write[cl.Net] = write[cl.Net] || slices.ContainsFunc(cl.Sec, func(s model.NFSSec) bool { return s.RW })
+		}
+		limit, family := math.Ldexp(1, 16), "IPv4 /16"
+		if !v4 {
+			limit, family = math.Ldexp(1, 80), "IPv6 /48"
+		}
+		total, access := 0.0, "read"
+		var names []string
+		for _, p := range nfsDisjoint(nets) {
+			total += math.Ldexp(1, p.Addr().BitLen()-p.Bits())
+			names = append(names, p.String())
+		}
+		for _, w := range write {
+			if w {
+				access = "read and write"
+			}
+		}
+		if total <= limit {
+			continue
+		}
+		out = append(out, hit{res: e.res, severity: "medium", key: e.key("together " + nfsSet(names)), message: fmt.Sprintf(
+			"%s is exported to %d networks that together hold more addresses than one %s, with %s access", e.label(), len(names), family, access)})
+	}
+	return out
 }
 
 // checkNFSWide (GPW-074).
@@ -151,12 +241,12 @@ func checkNFSWide(c *scanInput) []hit {
 			case model.NFSHostname:
 				continue
 			case model.NFSAddress:
-				if !everyone && !nfsWide(cl.Net) {
+				if !everyone && !model.NFSWide(cl.Net) {
 					continue
 				}
 			}
 			write := slices.ContainsFunc(cl.Sec, func(s model.NFSSec) bool { return s.RW })
-			key := "client " + strings.ToLower(cl.Host)
+			key := e.key("client " + strings.ToLower(cl.Host))
 			if seen[key] {
 				continue
 			}
@@ -174,6 +264,7 @@ func checkNFSWide(c *scanInput) []hit {
 			out = append(out, hit{res: e.res, severity: severity, key: key, message: fmt.Sprintf(
 				"%s is exported to %s, with %s access", e.label(), who, access)})
 		}
+		out = append(out, nfsTogether(e)...)
 	}
 	return out
 }
@@ -183,27 +274,32 @@ func checkNFSWide(c *scanInput) []hit {
 func checkNFSInsecure(c *scanInput) []hit {
 	var out []hit
 	for _, e := range nfsExports(c) {
-		var who []string
+		var who []model.NFSClient
+		var names []string
 		for _, cl := range e.clients {
 			if slices.ContainsFunc(cl.Sec, func(s model.NFSSec) bool { return s.Insecure && !gssFlavor(s.Flavor) }) {
-				who = append(who, cl.Label)
+				who, names = append(who, cl), append(names, cl.Label)
 			}
 		}
 		if len(who) > 0 {
-			out = append(out, hit{res: e.res, key: "insecure", message: fmt.Sprintf(
+			out = append(out, hit{res: e.res, key: e.key("insecure " + nfsSet(nfsHosts(who))), message: fmt.Sprintf(
 				"%s accepts requests from any source port from %s, so a process without any privilege there can speak NFS to it",
-				e.label(), nfsList(who))})
+				e.label(), nfsList(names))})
 		}
 	}
 	return out
 }
 
-// checkNFSSecSys (GPW-076).
+// nfsShown is how many exports the sec=sys message names.
+const nfsShown = 10
+
+// checkNFSSecSys (GPW-076). It is one finding for the server: it says how NFS
+// works without Kerberos, and one per export would only repeat that.
 func checkNFSSecSys(c *scanInput) []hit {
-	var out []hit
+	var listed, pairs []string
+	exports, kerberosToo := 0, false
 	for _, e := range nfsExports(c) {
 		var who []string
-		kerberosToo := false
 		for _, cl := range e.clients {
 			// Where everybody is one anonymous user, the IDs sent do not matter.
 			sys := slices.ContainsFunc(cl.Sec, func(s model.NFSSec) bool { return s.Flavor == "sys" && nfsIdentity(s, cl.AnonUID) > 0 })
@@ -215,19 +311,30 @@ func checkNFSSecSys(c *scanInput) []hit {
 				continue
 			}
 			who = append(who, cl.Label)
+			pairs = append(pairs, fmt.Sprintf("%q %q", e.path, strings.ToLower(cl.Host)))
 			kerberosToo = kerberosToo || slices.ContainsFunc(cl.Sec, func(s model.NFSSec) bool { return gssFlavor(s.Flavor) })
 		}
 		if len(who) == 0 {
 			continue
 		}
-		msg := fmt.Sprintf("%s accepts sec=sys from %s: the server takes the user and group IDs the client sends, so whoever can send requests from there can act as any of those users. "+
-			"NFS without Kerberos always works this way, so this is not a leak by itself", e.label(), nfsList(who))
-		if kerberosToo {
-			msg += "; Kerberos is offered too, but the client chooses"
+		if exports++; exports <= nfsShown {
+			listed = append(listed, fmt.Sprintf("%s (from %s)", e.label(), nfsList(who)))
 		}
-		out = append(out, hit{res: e.res, key: "sec=sys", message: msg})
 	}
-	return out
+	if exports == 0 {
+		return nil
+	}
+	list := strings.Join(listed, "; ")
+	if exports > nfsShown {
+		list += fmt.Sprintf("; and %d more", exports-nfsShown)
+	}
+	msg := fmt.Sprintf("sec=sys is accepted on %d of the exports: %s. The server takes the user and group IDs the client sends, so whoever can send requests from there can act as any of those users. "+
+		"NFS without Kerberos always works this way, so this is not a leak by itself", exports, list)
+	if kerberosToo {
+		msg += "; some clients are offered Kerberos too, but the client chooses"
+	}
+	server := model.Resource{"kind": "NFSServer", "metadata": map[string]any{"name": "nfs-server"}}
+	return []hit{{res: server, key: "sec=sys " + nfsSet(pairs), message: msg}}
 }
 
 var nfsStrength = map[string]int{"none": 1, "sys": 1, "krb5": 2, "krb5i": 3, "krb5p": 4}
@@ -253,6 +360,9 @@ func nfsMore(outer, inner model.NFSClient) []string {
 					more = append(more, "the user IDs the client sends")
 				}
 			}
+			if outer.AnonGID == 0 && inner.AnonGID != 0 && (o.RootSquash || o.AllSquash) {
+				more = append(more, "the root group")
+			}
 			if o.Insecure && !i.Insecure && !gssFlavor(o.Flavor) {
 				more = append(more, "any source port")
 			}
@@ -272,157 +382,392 @@ func nfsMore(outer, inner model.NFSClient) []string {
 	return slices.Compact(out)
 }
 
-func sameHost(a, b model.NFSClient) bool {
-	if a.Type == model.NFSAddress && b.Type == model.NFSAddress {
-		return a.Net == b.Net
-	}
-	return a.Type == model.NFSWorld && b.Type == model.NFSWorld || strings.EqualFold(a.Host, b.Host)
-}
-
-// nfsRank is how surely an entry covers client, higher winning as in the
-// precedence of exports(5): the same name, then the longest network, then
-// everyone. -1 means it is not known to cover it.
-func nfsRank(entry, client model.NFSClient) int {
-	switch {
-	case sameHost(entry, client):
-		return 1000
-	case entry.Type == model.NFSAddress && client.Type == model.NFSAddress &&
-		entry.Net.Bits() <= client.Net.Bits() && entry.Net.Contains(client.Net.Addr()):
-		return 1 + entry.Net.Bits()
-	case entry.Type == model.NFSWorld:
-		return 0
-	}
-	return -1
-}
-
-// nfsEntry is the entry of e that holds for client, if one is known to.
-func nfsEntry(e nfsExport, client model.NFSClient) (model.NFSClient, int) {
-	var best model.NFSClient
-	rank := -1
-	for _, c := range e.clients {
-		if r := nfsRank(c, client); r > rank {
-			best, rank = c, r
-		}
-	}
-	return best, rank
-}
-
-// nfsPrecedence orders entries as exports(5) does when a client matches more
-// than one: a single host, then a network, a name pattern, a netgroup, and
-// everyone.
+// nfsPrecedence orders entries as lookup_export of nfs-utils 2.8.4 does when a
+// client matches more than one of a path: by the type of client_gettype (one
+// host, network, name pattern, netgroup, *, gss), and within a type the first
+// listed. exportfs -v prints them in that order.
 func nfsPrecedence(c model.NFSClient) int {
 	switch {
-	case c.Type == model.NFSWorld:
-		return 0
-	case c.Type == model.NFSNetgroup:
-		return 1
-	case c.Type == model.NFSWildcard:
+	case c.Type == model.NFSWorld && (c.Host == "<world>" || c.Host == "*"):
+		return 4
+	case c.Type == model.NFSWorld || c.Type == model.NFSWildcard:
 		return 2
-	case c.Type == model.NFSAddress && c.Net.Bits() < c.Net.Addr().BitLen():
+	case c.Type == model.NFSNetgroup:
 		return 3
+	case c.Type == model.NFSGSS:
+		return 5
+	case c.Type == model.NFSAddress && strings.Contains(c.Host, "/"):
+		return 1
 	}
-	return 4
+	return 0
 }
 
-// nfsMayHold reports whether it cannot be told if entry holds for client: a
-// netgroup or a name pattern may hold any host, and a name may be in any
-// network.
-func nfsMayHold(entry, client model.NFSClient) bool {
-	if entry.Type == model.NFSWorld || client.Type == model.NFSWorld || sameHost(entry, client) {
-		return false
-	}
-	// One name is not all of a network.
-	if entry.Type == model.NFSHostname && client.Type == model.NFSAddress && client.Net.Bits() < client.Net.Addr().BitLen() {
-		return false
-	}
-	return entry.Type != model.NFSAddress || client.Type != model.NFSAddress
+// nfsRef is an entry of an export with what comparing it needs.
+type nfsRef struct {
+	c      *model.NFSClient
+	id     string // equal for entries that name the same clients
+	pos    int    // place in the list
+	key    []byte // id as it goes into the hash of a finding's key
+	prec   int
+	rights int // equal for entries that give the same
 }
 
-// nfsSplit reports whether the networks of e inside p cover all of it, so that
-// each part is judged by its own entry.
-func nfsSplit(e nfsExport, p netip.Prefix, depth int) bool {
-	overlaps := false
-	for _, c := range e.clients {
-		if c.Type != model.NFSAddress || !c.Net.Overlaps(p) {
+func (a nfsRef) before(b nfsRef) bool {
+	return a.prec < b.prec || (a.prec == b.prec && a.pos < b.pos)
+}
+
+func nfsIdent(c model.NFSClient) string {
+	switch c.Type {
+	case model.NFSAddress:
+		return c.Net.String()
+	case model.NFSWorld:
+		return "<world>"
+	}
+	return strings.ToLower(c.Host)
+}
+
+// The kinds of entries that may hold a client they do not certainly cover.
+const (
+	nfsNames    = iota // one host by name
+	nfsOthers          // name patterns, netgroups, gss and the like
+	nfsNetworks        // addresses and networks
+	nfsKinds
+)
+
+// nfsIndex answers which entry of one export holds for a client without
+// going through the list.
+type nfsIndex struct {
+	sorted []nfsRef // by id, the entry that holds for each
+	nets   map[netip.Prefix]nfsRef
+	bits   []int    // the prefix lengths in nets
+	world  []nfsRef // at most one
+	// spans are the address ranges the networks cover, merged and in order.
+	spans [][2]netip.Addr
+	// may holds, for each kind, the first entry of each distinct set of rights.
+	may [nfsKinds][]nfsRef
+}
+
+func nfsLast(p netip.Prefix) netip.Addr {
+	b := p.Addr().AsSlice()
+	for i := p.Bits(); i < len(b)*8; i++ {
+		b[i/8] |= 0x80 >> (i % 8)
+	}
+	a, _ := netip.AddrFromSlice(b)
+	return a
+}
+
+type nfsNesting struct {
+	sc   *scope
+	left int
+	// rights numbers the distinct sets of rights, and more remembers what one
+	// gives beyond another.
+	rights map[string]int
+	more   map[[2]int][]string
+}
+
+func (n *nfsNesting) index(e nfsExport) *nfsIndex {
+	x := &nfsIndex{nets: map[netip.Prefix]nfsRef{}}
+	var seen [nfsKinds]map[int]int
+	var nets []netip.Prefix
+	for pos := range e.clients {
+		c := &e.clients[pos]
+		rights := fmt.Sprint(c.Sec, c.AnonUID == 0, c.AnonGID == 0, c.TLSOnly)
+		if _, ok := n.rights[rights]; !ok {
+			n.rights[rights] = len(n.rights)
+		}
+		id := nfsIdent(*c)
+		r := nfsRef{c: c, id: id, key: fmt.Appendf(nil, "%q", id), pos: pos, prec: nfsPrecedence(*c), rights: n.rights[rights]}
+		x.sorted = append(x.sorted, r)
+		kind := nfsOthers
+		switch c.Type {
+		case model.NFSWorld:
+			if len(x.world) == 0 {
+				x.world = []nfsRef{r}
+			} else if r.before(x.world[0]) {
+				x.world[0] = r
+			}
+			continue
+		case model.NFSHostname:
+			kind = nfsNames
+		case model.NFSAddress:
+			kind = nfsNetworks
+			nets = append(nets, c.Net)
+			if old, ok := x.nets[c.Net]; !ok || r.before(old) {
+				x.nets[c.Net] = r
+				x.bits = append(x.bits, c.Net.Bits())
+			}
+		}
+		if seen[kind] == nil {
+			seen[kind] = map[int]int{}
+		}
+		if i, ok := seen[kind][r.rights]; !ok {
+			seen[kind][r.rights] = len(x.may[kind])
+			x.may[kind] = append(x.may[kind], r)
+		} else if r.before(x.may[kind][i]) {
+			x.may[kind][i] = r
+		}
+	}
+	slices.SortFunc(x.sorted, func(a, b nfsRef) int {
+		if d := strings.Compare(a.id, b.id); d != 0 {
+			return d
+		}
+		if a.prec != b.prec {
+			return a.prec - b.prec
+		}
+		return a.pos - b.pos
+	})
+	x.sorted = slices.CompactFunc(x.sorted, func(a, b nfsRef) bool { return a.id == b.id })
+	slices.Sort(x.bits)
+	x.bits = slices.Compact(x.bits)
+	for _, p := range nfsDisjoint(nets) {
+		first, last := p.Addr(), nfsLast(p)
+		if k := len(x.spans); k > 0 && x.spans[k-1][1].Next() == first {
+			x.spans[k-1][1] = last
 			continue
 		}
-		if c.Net.Bits() <= p.Bits() {
-			return true
-		}
-		overlaps = true
+		x.spans = append(x.spans, [2]netip.Addr{first, last})
 	}
-	if !overlaps || depth == 0 || p.Bits() >= p.Addr().BitLen() {
-		return false
-	}
-	low := netip.PrefixFrom(p.Addr(), p.Bits()+1)
-	b := p.Addr().AsSlice()
-	b[p.Bits()/8] |= 0x80 >> (p.Bits() % 8)
-	high, _ := netip.AddrFromSlice(b)
-	return nfsSplit(e, low, depth-1) && nfsSplit(e, netip.PrefixFrom(high, p.Bits()+1), depth-1)
+	return x
 }
 
-// checkNFSNested (GPW-077). exports(5), Subdirectory Exports, and a test on a
-// Linux 6.12 server with nfs-utils 2.8.3: on one file system, a client of the
-// outer export reaches the files of the inner one with the outer options.
-func checkNFSNested(c *scanInput) []hit {
-	exports := nfsExports(c)
-	byPath := map[string]nfsExport{}
-	for _, e := range exports {
-		byPath[e.path] = e
+// holds is the entry that holds for client, if one is known to cover it: the
+// same name (the entry same, if there is one), a network around it, or
+// everyone.
+func (x *nfsIndex) holds(client, same *nfsRef) (best nfsRef, found bool) {
+	if same != nil {
+		best, found = *same, true
 	}
-	var out []hit
-	for _, inner := range exports {
-		for dir := inner.path; dir != "/" && !c.sc.stopped(); {
-			dir = path.Dir(dir)
-			if outer, ok := byPath[dir]; ok {
-				out = append(out, nfsCompare(c.sc, outer, inner)...)
+	take := func(r nfsRef) {
+		if !found || r.before(best) {
+			best, found = r, true
+		}
+	}
+	if client.c.Type == model.NFSAddress {
+		for _, bits := range x.bits {
+			if bits > client.c.Net.Bits() {
+				break
+			}
+			if p, err := client.c.Net.Addr().Prefix(bits); err == nil {
+				if r, ok := x.nets[p]; ok {
+					take(r)
+				}
 			}
 		}
 	}
-	return out
+	for _, r := range x.world {
+		take(r)
+	}
+	return best, found
 }
 
-func nfsCompare(sc *scope, outer, inner nfsExport) []hit {
-	var who, reasons []string
-	for _, client := range slices.Concat(outer.clients, inner.clients) {
-		o, rank := nfsEntry(outer, client)
-		if rank < 0 || client.Admin {
-			continue // not let in, or declared to administer the data
+// covered reports whether the networks together cover all of p, so that each
+// part is judged by its own entry.
+func (x *nfsIndex) covered(p netip.Prefix) bool {
+	i, found := slices.BinarySearchFunc(x.spans, p.Addr(), func(s [2]netip.Addr, a netip.Addr) int { return s[0].Compare(a) })
+	if !found {
+		i--
+	}
+	return i >= 0 && x.spans[i][1].Compare(nfsLast(p)) >= 0
+}
+
+// nfsKindsFor are the kinds of entries that may hold client without that being
+// known: a netgroup or a name pattern may hold any host, a name may be in any
+// network and a network may hold any name. One name is not all of a network,
+// unless the question is whether some of it gets in.
+func nfsKindsFor(client *model.NFSClient, some bool) []int {
+	switch {
+	case client.Type == model.NFSWorld:
+		return nil
+	case client.Type != model.NFSAddress:
+		return nfsAllKinds
+	case some || client.Net.Bits() == client.Net.Addr().BitLen():
+		return nfsAllKinds[:nfsNetworks]
+	}
+	return nfsAllKinds[nfsOthers:nfsNetworks]
+}
+
+var (
+	nfsAllKinds  = []int{nfsNames, nfsOthers, nfsNetworks}
+	nfsNotListed = []string{"access, as that export does not list the client"}
+)
+
+// gives is nfsMore, remembered for each pair of rights.
+func (n *nfsNesting) gives(outer, inner nfsRef) []string {
+	k := [2]int{outer.rights, inner.rights}
+	more, ok := n.more[k]
+	if !ok {
+		more = nfsMore(*outer.c, *inner.c)
+		n.more[k] = more
+	}
+	return more
+}
+
+// would reports whether one of the entries that may hold client, and that
+// comes before the entry held, would give the answer want.
+func (n *nfsNesting) would(x *nfsIndex, kinds []int, held *nfsRef, want bool, excess func(nfsRef) bool) bool {
+	for _, k := range kinds {
+		for _, m := range x.may[k] {
+			n.left--
+			if (held == nil || m.before(*held)) && excess(m) == want {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// nfsSome counts clients and keeps the first few names.
+type nfsSome struct {
+	first []string
+	n     int
+}
+
+func (s *nfsSome) add(name string) {
+	if s.n++; s.n <= nfsListed {
+		s.first = append(s.first, name)
+	}
+}
+
+func (s nfsSome) String() string {
+	if s.n > nfsListed {
+		return fmt.Sprintf("%s and %d more", strings.Join(s.first, ", "), s.n-nfsListed)
+	}
+	return strings.Join(s.first, ", ")
+}
+
+type nfsNode struct {
+	e nfsExport
+	x *nfsIndex
+}
+
+// compare judges one pair of nested exports for every client either one names.
+func (n *nfsNesting) compare(outer, inner nfsNode) []hit {
+	ox, ix := outer.x, inner.x
+	var who, unsureWho, admins nfsSome
+	reasons := map[string]bool{}
+	ids := sha256.New()
+	var counted *string
+	crossmnt := false
+	// Both lists are in order of id, so one pass meets every client once and
+	// sees which list names it.
+	for a, b := ox.sorted, ix.sorted; len(a)+len(b) > 0; {
+		var client, inA, inB *nfsRef
+		switch {
+		case len(b) == 0 || (len(a) > 0 && a[0].id < b[0].id):
+			inA, a = &a[0], a[1:]
+			client = inA
+		case len(a) == 0 || b[0].id < a[0].id:
+			inB, b = &b[0], b[1:]
+			client = inB
+		default:
+			inA, inB, a, b = &a[0], &b[0], a[1:], b[1:]
+			client = inA
+		}
+		n.left--
+		o, outerHolds := ox.holds(client, inA)
+		i, innerHolds := ix.holds(client, inB)
+		if !outerHolds {
+			// The outer export may still let it in.
+			if innerHolds && n.would(ox, nfsKindsFor(client.c, true), nil, true,
+				func(m nfsRef) bool { return len(n.gives(m, i)) > 0 }) {
+				unsureWho.add(client.c.Label)
+			}
+			continue
 		}
 		var more []string
-		unsure := false
-		i, held := nfsEntry(inner, client)
-		if held >= 0 {
-			more = nfsMore(o, i)
-		} else {
-			if client.Type == model.NFSAddress && nfsSplit(inner, client.Net, 16) {
-				continue
-			}
-			more = []string{"access, as that export does not list the client"}
+		switch {
+		case innerHolds:
+			more = n.gives(o, i)
+		case client.c.Type == model.NFSAddress && ix.covered(client.c.Net):
+			continue
+		default:
+			more = nfsNotListed
 		}
-		// An entry whose members are not known may be the one that holds. It
-		// only matters when it would change the answer.
-		for _, m := range inner.clients {
-			if nfsMayHold(m, client) && (held < 0 || nfsPrecedence(m) > nfsPrecedence(i)) && (len(nfsMore(o, m)) == 0) == (len(more) > 0) {
-				unsure = true
-			}
+		// An entry whose members are not known may be the one that holds, on
+		// either side. It only matters when it would change the answer.
+		var held *nfsRef
+		if innerHolds {
+			held = &i
 		}
-		if held >= 0 && sameHost(i, client) {
-			unsure = false // the same name has the first word
+		none := len(more) == 0
+		unsure := n.would(ix, nfsKindsFor(client.c, false), held, none,
+			func(m nfsRef) bool { return len(n.gives(o, m)) > 0 })
+		if !unsure && innerHolds {
+			unsure = n.would(ox, nfsKindsFor(client.c, false), &o, none,
+				func(m nfsRef) bool { return len(n.gives(m, i)) > 0 })
 		}
 		switch {
 		case unsure:
-			sc.unknown("%s inside %s: it is not known which entry of the inner export holds for %s", inner.label(), outer.label(), client.Label)
-		case len(more) > 0:
-			who = append(who, client.Label)
-			reasons = append(reasons, more...)
+			unsureWho.add(client.c.Label)
+		case none:
+		case client.c.Admin:
+			admins.add(client.c.Label)
+		default:
+			who.add(client.c.Label)
+			ids.Write(client.key)
+			// The same answer comes back for most clients of a large list.
+			if seen := &more[0]; seen != counted {
+				counted = seen
+				for _, r := range more {
+					reasons[r] = true
+				}
+			}
+			crossmnt = crossmnt || o.c.CrossMnt
 		}
 	}
-	if len(who) == 0 {
+	from, to := outer.e.label(), inner.e.label()
+	if unsureWho.n > 0 {
+		n.sc.unknown("%s inside %s: it is not known which entry holds for %s, and so whether %s gives more", to, from, unsureWho, from)
+	}
+	if admins.n > 0 {
+		n.sc.uncovered("what %s gives beyond %s to the administration hosts %s is not reported", from, to, admins)
+	}
+	if who.n == 0 {
 		return nil
 	}
-	return []hit{{res: outer.res, key: "inner " + inner.path, message: fmt.Sprintf(
-		"%s is exported and holds the export %s, and gives %s more than that export does: %s. "+
-			"Unless %s is a file system of its own, a client of %s reaches its files with the options of %s. The export list does not show file systems",
-		outer.label(), inner.label(), nfsList(who), nfsList(reasons), inner.label(), outer.label(), outer.label())}}
+	limit := fmt.Sprintf("Unless %s is a file system of its own, a client of %s reaches its files with the options of %s. The export list does not show file systems", to, from, from)
+	if crossmnt {
+		limit = fmt.Sprintf("%s has crossmnt, which also hands out a file system mounted below it with its own options, so making %s a file system of its own does not keep out a client that it does not list", from, to)
+	}
+	return []hit{{res: outer.e.res, key: outer.e.key(fmt.Sprintf("inner %q %x", inner.e.path, ids.Sum(nil))), message: fmt.Sprintf(
+		"%s is exported and holds the export %s, and gives %s more than that export does: %s. %s",
+		from, to, who, nfsList(slices.Sorted(maps.Keys(reasons))), limit)}}
+}
+
+// nfsBudget bounds the client comparisons of nested exports, so that no list
+// takes minutes. It is more than any list the collector keeps needs, unless
+// exports are nested very deeply.
+const nfsBudget = 40_000_000
+
+// checkNFSNested (GPW-077). exports(5), Subdirectory Exports, and a test on a
+// Linux 6.12 server with nfs-utils 2.8.3: on one file system, a client of the
+// outer export reaches the files of the inner one with the outer options. With
+// crossmnt, path_matches of nfs-utils also hands out a file system mounted
+// below the outer export with the outer options.
+func checkNFSNested(c *scanInput) []hit {
+	exports := nfsExports(c)
+	// With "/" sorting first, an export is followed by everything below it.
+	order := func(p string) string { return strings.ReplaceAll(p, "/", "\x00") }
+	slices.SortFunc(exports, func(a, b nfsExport) int { return strings.Compare(order(a.path), order(b.path)) })
+	above := func(a, b string) bool {
+		return a != b && (a == "/" || (len(b) > len(a) && b[len(a)] == '/' && b[:len(a)] == a))
+	}
+	n := &nfsNesting{sc: c.sc, left: nfsBudget, rights: map[string]int{}, more: map[[2]int][]string{}}
+	var out []hit
+	var stack []nfsNode
+	for _, e := range exports {
+		for len(stack) > 0 && !above(stack[len(stack)-1].e.path, e.path) {
+			stack = stack[:len(stack)-1]
+		}
+		inner := nfsNode{e, n.index(e)}
+		for i := len(stack) - 1; i >= 0; i-- {
+			if n.left <= 0 || c.sc.stopped() {
+				c.sc.notes = append(c.sc.notes, note{SkipSetting, "the export list is too large to compare every nested export, so some were not judged"})
+				return out
+			}
+			out = append(out, n.compare(stack[i], inner)...)
+		}
+		stack = append(stack, inner)
+	}
+	return out
 }

@@ -2222,14 +2222,17 @@ adminHosts:
 
 A client of the export list counts as one of them when it is written the same
 way, or when it is an address or network inside a listed one. Names are not
-resolved. A file that declares every machine is refused.
+resolved. A network wider than `/16` for IPv4 or `/48` for IPv6 is refused, and
+so is the whole file then. Every finding that an entry held back is listed with
+its export, under "What a passing setting does not cover" and in the report's
+`notes`.
 
 | ID | Severity | What is flagged |
 |---|---|---|
-| GPW-073 | high, medium when read only | A client that is not an administration host can act as user 0: `no_root_squash`, or `anonuid=0` |
-| GPW-074 | high for read and write by everyone, else medium | An export to everyone (`<world>` or `*`, or a `/0` network), or to a very wide network: IPv4 shorter than `/16`, IPv6 shorter than `/48`. The two limits are GPUWarden's choice |
+| GPW-073 | high, medium when read only or group only | A client that is not an administration host can act as user 0 (`no_root_squash`, or `anonuid=0`), or gets the root group (`anongid=0`) |
+| GPW-074 | high for read and write by everyone, else medium | An export to everyone (`<world>` or `*`, or a `/0` network), or to a very wide network: IPv4 shorter than `/16`, IPv6 shorter than `/48`, one network or several added up. The two limits are GPUWarden's choice |
 | GPW-075 | low | `insecure`: requests without Kerberos may come from any source port |
-| GPW-076 | low | `sec=sys` is accepted, also next to Kerberos. The server takes the user and group IDs the client sends. This is how NFS works without Kerberos and is not a leak by itself |
+| GPW-076 | low | One finding for the server, listing the exports where `sec=sys` is accepted, also next to Kerberos. The server takes the user and group IDs the client sends. This is how NFS works without Kerberos and is not a leak by itself |
 | GPW-077 | medium | An exported directory holds another export, and gives some client more than that export does: write access, root, its own user IDs, a weaker security flavor, any source port or no TLS, or access that the inner export does not give at all. Declared administration hosts are left out |
 
 About GPW-077: exports(5) says that clients may reach files outside an exported
@@ -2240,17 +2243,29 @@ when both were on one file system. An inner directory on a file system of its
 own stayed hidden from that client. The export list does not show file systems,
 so check that before you act.
 
+With `crossmnt` on the outer export, a file system of its own is no protection
+against a client that the inner export does not list: nfs-utils hands it out
+with the outer options. This was read in its source
+(`support/export/cache.c`, `path_matches`), not tried on a server.
+
+When several entries of one export match a client, GPUWarden follows
+`lookup_export` in the same file: one host first, then networks, name patterns,
+netgroups and `*`. Within a kind the first listed wins, not the narrowest
+network. `exportfs -v` keeps that order.
+
 What is not judged, and listed as such:
 
 - How many machines a netgroup (`@name`), a name pattern (`*.example.com`) or
   the older `gss/krb5` form stands for.
-- Whether such an entry, or a host name, holds a client of a nested export. No
-  name is resolved.
+- Whether such an entry, or a host name, holds a client of a nested export,
+  where that changes the answer. No name is resolved.
 
 A scan is incomplete (exit 3 without findings at or above `--fail-on`) when the
 file is missing or holds no export, a line was not understood, the last line has
 no end, an option or security flavor is not known, or `admin-hosts.yaml` can't
-be read. A list that was cut off exactly at the end of an export looks complete,
+be read. A line with more than one client, or with one option given two values,
+is also reported, and the value that gives more counts. A list so large that not
+every nested export can be compared is incomplete too. A list that was cut off exactly at the end of an export looks complete,
 so compare the number of lines if in doubt.
 
 Not covered:

@@ -5,6 +5,7 @@ package collect
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -77,15 +78,26 @@ func NFSFromDir(dir string) (*Result, error) {
 		paths = append(paths, p)
 	}
 	slices.Sort(paths)
-	names := labels(paths)
 	for _, p := range paths {
 		res.Resources = append(res.Resources, model.Resource{
 			"kind":     model.KindNFSExport,
-			"metadata": map[string]any{"name": names[p]},
+			"metadata": map[string]any{"name": nfsName(p)},
 			"spec":     map[string]any{"path": p, "clients": exports[p]},
 		})
 	}
 	return res, nil
+}
+
+// nfsName is the printable form of a path. A form that was cut or quoted gets
+// a part of the path's hash, so that two paths stay apart and the name of one
+// does not depend on which others are listed.
+func nfsName(path string) string {
+	name := Printable(path)
+	if name != path {
+		sum := sha256.Sum256([]byte(path))
+		name = fmt.Sprintf("%s #%x", name, sum[:4])
+	}
+	return name
 }
 
 // parseExportfs returns the clients of every exported path. Messages name a
@@ -99,6 +111,28 @@ func parseExportfs(data []byte, admins adminHosts, g *gaps) map[string][]model.N
 	indented := func(s string) bool { return strings.HasPrefix(s, "\t") || strings.HasPrefix(s, " ") }
 	bad := func(n int, why string) { g.add("line %d of %s %s", n+1, NFSFileExports, why) }
 	entries, path, pathLine := 0, "", 0
+	// add reads the client(options) text s of the export at. It reports
+	// whether there is room for more.
+	add := func(n int, at, s string) bool {
+		client, why := parseNFSClient(s)
+		if why != "" {
+			bad(n, why)
+		}
+		if client == nil {
+			return true
+		}
+		if entries == nfsMaxEntries {
+			g.add("%s holds more than %d entries, and the rest was not read", NFSFileExports, nfsMaxEntries)
+			return false
+		}
+		entries++
+		client.Admin = admins.has(*client)
+		if at != "/" {
+			at = strings.TrimRight(at, "/")
+		}
+		out[at] = append(out[at], *client)
+		return true
+	}
 	for n, line := range lines {
 		line = strings.TrimRight(line, "\r")
 		if strings.TrimSpace(line) == "" {
@@ -117,7 +151,10 @@ func parseExportfs(data []byte, admins adminHosts, g *gaps) map[string][]model.N
 				bad(pathLine, "has a path without a client")
 				path = ""
 			}
-			if n+1 < len(lines) && indented(lines[n+1]) && strings.TrimSpace(lines[n+1]) != "" {
+			// A line that ends in a client is not a path line, whatever
+			// follows it: taking it as one would drop its export.
+			_, last := cutNFSClient(line)
+			if last == "" && n+1 < len(lines) && indented(lines[n+1]) && strings.TrimSpace(lines[n+1]) != "" {
 				path, pathLine = line, n
 				continue
 			}
@@ -132,26 +169,37 @@ func parseExportfs(data []byte, admins adminHosts, g *gaps) map[string][]model.N
 			}
 			at, rest = strings.TrimRight(line[:sep], " \t"), line[sep+1:]
 		}
+		// exportfs prints one client on a line. More of them are still read.
+		var more []string
+		for _, s := range []*string{&rest, &at} {
+			for {
+				head, client := cutNFSClient(*s)
+				if client == "" || head == "" {
+					break
+				}
+				*s, more = head, append(more, client)
+				if len(more) > nfsMaxEntries {
+					break
+				}
+			}
+		}
+		if len(more) > 0 {
+			bad(n, "holds more than one client")
+		}
 		if !strings.HasPrefix(at, "/") || !utf8.ValidString(at) {
 			bad(n, "is not an export")
 			continue
 		}
-		client, why := parseNFSClient(rest)
-		if why != "" {
-			bad(n, why)
+		slices.Reverse(more)
+		full := false
+		for _, s := range append(more, rest) {
+			if full = !add(n, at, s); full {
+				break
+			}
 		}
-		if client == nil {
-			continue
-		}
-		if entries++; entries > nfsMaxEntries {
-			g.add("%s holds more than %d entries, and the rest was not read", NFSFileExports, nfsMaxEntries)
+		if full {
 			break
 		}
-		client.Admin = admins.has(*client)
-		if at != "/" {
-			at = strings.TrimRight(at, "/")
-		}
-		out[at] = append(out[at], *client)
 	}
 	if path != "" {
 		bad(pathLine, "has a path without a client")
@@ -159,9 +207,38 @@ func parseExportfs(data []byte, admins adminHosts, g *gaps) map[string][]model.N
 	return out
 }
 
+// cutNFSClient takes a client(options) off the end of s, after white space. It
+// returns "" as the client when s does not end in one.
+func cutNFSClient(s string) (head, client string) {
+	s = strings.TrimRight(s, " \t")
+	if !strings.HasSuffix(s, ")") {
+		return s, ""
+	}
+	open := strings.LastIndexByte(s, '(')
+	if open < 0 {
+		return s, ""
+	}
+	sep := strings.LastIndexAny(s[:open], " \t")
+	if sep < 0 || sep == open-1 {
+		return s, ""
+	}
+	for _, o := range strings.Split(s[open+1:len(s)-1], ",") {
+		if nfsKnownOption[o] || strings.HasPrefix(o, "sec=") {
+			return strings.TrimRight(s[:sep], " \t"), s[sep+1:]
+		}
+	}
+	return s, ""
+}
+
+// nfsKnownOption are the options that tell an option list from brackets in a
+// path.
+var nfsKnownOption = map[string]bool{"rw": true, "ro": true, "sync": true, "async": true,
+	"secure": true, "insecure": true, "root_squash": true, "no_root_squash": true,
+	"all_squash": true, "no_all_squash": true, "no_subtree_check": true, "wdelay": true, "no_wdelay": true}
+
 // nfsIgnored are the options exportfs -v prints that no rule reads.
 var nfsIgnored = map[string]bool{"sync": true, "async": true, "wdelay": true, "no_wdelay": true,
-	"hide": true, "nohide": true, "crossmnt": true, "no_subtree_check": true, "subtree_check": true,
+	"hide": true, "nohide": true, "no_subtree_check": true, "subtree_check": true,
 	"insecure_locks": true, "nordirplus": true, "security_label": true, "no_acl": true, "pnfs": true}
 
 var nfsFlavors = map[string]string{"sys": "sys", "unix": "sys", "none": "none", "null": "none",
@@ -178,7 +255,7 @@ func parseNFSClient(s string) (*model.NFSClient, string) {
 	if host == "" || !utf8.ValidString(host) || strings.ContainsAny(host, " \t") || strings.ContainsFunc(host, unfit) {
 		return nil, "has no readable client"
 	}
-	c := &model.NFSClient{Host: host, Label: Printable(host), AnonUID: nfsAnonUID}
+	c := &model.NFSClient{Host: host, Label: Printable(host), AnonUID: nfsAnonUID, AnonGID: nfsAnonUID}
 	c.Type, c.Net = nfsClientType(host)
 	why := ""
 	// exportfs prints the options of the export first, then each sec= list
@@ -190,12 +267,33 @@ func parseNFSClient(s string) (*model.NFSClient, string) {
 		set     map[string]bool
 	}
 	var groups []group
+	const repeated = "repeats an option with another value"
+	// Where a value is given twice, the one that gives the client more counts.
+	weaker := map[string]bool{"rw": true, "insecure": true, "root_squash": false, "all_squash": false}
 	set := func(name string, v bool) {
-		if len(groups) == 0 {
-			base[name] = v
-		} else {
-			groups[len(groups)-1].set[name] = v
+		m := base
+		if len(groups) > 0 {
+			m = groups[len(groups)-1].set
 		}
+		if old, ok := m[name]; ok && old != v {
+			why, v = repeated, weaker[name]
+		}
+		m[name] = v
+	}
+	ids := map[string]int{}
+	setID := func(name string, at *int, value string) {
+		id, err := strconv.Atoi(value)
+		if err != nil {
+			why = "has an " + name + " that is not a number"
+			return
+		}
+		if old, ok := ids[name]; ok && old != id {
+			why = repeated
+			if old == 0 {
+				id = 0
+			}
+		}
+		ids[name], *at = id, id
 	}
 	for _, o := range strings.Split(opts, ",") {
 		key, value, _ := strings.Cut(o, "=")
@@ -208,14 +306,13 @@ func parseNFSClient(s string) (*model.NFSClient, string) {
 			set("root_squash", o == "root_squash")
 		case o == "all_squash" || o == "no_all_squash":
 			set("all_squash", o == "all_squash")
-		case nfsIgnored[o], key == "fsid", key == "anongid", key == "reexport", key == "mountpoint", key == "refer", key == "replicas":
+		case o == "crossmnt":
+			c.CrossMnt = true
+		case nfsIgnored[o], key == "fsid", key == "reexport", key == "mountpoint", key == "refer", key == "replicas":
 		case key == "anonuid":
-			uid, err := strconv.Atoi(value)
-			if err != nil {
-				why = "has an anonuid that is not a number"
-				continue
-			}
-			c.AnonUID = uid
+			setID("anonuid", &c.AnonUID, value)
+		case key == "anongid":
+			setID("anongid", &c.AnonGID, value)
 		case key == "sec":
 			gr := group{set: map[string]bool{}}
 			for _, f := range strings.Split(value, ":") {
@@ -336,16 +433,23 @@ func maskBits(mask []byte) int {
 // network.
 type adminHosts struct {
 	names map[string]bool
-	nets  []netip.Prefix
+	nets  map[netip.Prefix]bool
 }
 
 func (a adminHosts) has(c model.NFSClient) bool {
 	if a.names[strings.ToLower(c.Host)] {
 		return true
 	}
-	return c.Type == model.NFSAddress && slices.ContainsFunc(a.nets, func(p netip.Prefix) bool {
-		return p.Bits() <= c.Net.Bits() && p.Contains(c.Net.Addr())
-	})
+	if c.Type != model.NFSAddress {
+		return false
+	}
+	// The client, or a network that holds all of it.
+	for bits := c.Net.Bits(); bits >= 0; bits-- {
+		if p, err := c.Net.Addr().Prefix(bits); err == nil && a.nets[p] {
+			return true
+		}
+	}
+	return false
 }
 
 // nfsAdminHosts reads admin-hosts.yaml. No file means no host is declared. A
@@ -370,15 +474,18 @@ func nfsAdminHosts(dir string) (adminHosts, error) {
 	if err := dec.Decode(new(any)); !errors.Is(err, io.EOF) {
 		return none, fmt.Errorf("%s holds more than one document", NFSFileAdminHosts)
 	}
-	out := adminHosts{names: map[string]bool{}}
+	out := adminHosts{names: map[string]bool{}, nets: map[netip.Prefix]bool{}}
 	for _, h := range f.AdminHosts {
 		kind, p := nfsClientType(h)
 		if h == "*" || kind == model.NFSWorld || (kind == model.NFSAddress && p.Bits() == 0) {
 			return none, fmt.Errorf("%s declares every machine an administration host", NFSFileAdminHosts)
 		}
+		if kind == model.NFSAddress && model.NFSWide(p) {
+			return none, fmt.Errorf("%s declares a very wide network an administration host (wider than /16 for IPv4 or /48 for IPv6)", NFSFileAdminHosts)
+		}
 		out.names[strings.ToLower(h)] = true
 		if kind == model.NFSAddress {
-			out.nets = append(out.nets, p)
+			out.nets[p] = true
 		}
 	}
 	return out, nil
