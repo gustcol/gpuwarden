@@ -8,6 +8,8 @@
 # shellcheck disable=SC2034  # many variables here are read by the files that source this one
 
 set -euo pipefail
+# Package installs must not restart services in the middle of a run.
+export NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive
 
 KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$KIT_DIR/../.." && pwd)"
@@ -84,7 +86,7 @@ os_release() { sed -n "s/^$1=//p" "${OS_RELEASE:-/etc/os-release}" | tr -d '"'; 
 ubuntu_tag() { os_release VERSION_ID | tr -d .; }
 
 # --- time ---
-fmt_hm() { printf '%dh%02dm' $(($1 / 3600)) $((($1 % 3600) / 60)); }
+fmt_hm() { printf '%dh%02dm%02ds' $(($1 / 3600)) $((($1 % 3600) / 60)) $(($1 % 60)); }
 
 # parse_duration 90m|2h|2.5h|5400 -> seconds
 parse_duration() {
@@ -107,9 +109,21 @@ boot_epoch() {
   fi
 }
 
+# Seconds used: since boot, or since the first run when that is longer (some
+# guests report a short uptime).
+used_s() {
+  local now boot since first=""
+  now="$(date +%s)"
+  boot=$((now - $(boot_epoch)))
+  [ -z "${RESULTS:-}" ] || first="$(cat "$RESULTS/first-start" 2>/dev/null || true)"
+  since=$((now - ${first:-$now}))
+  if [ "$since" -gt "$boot" ]; then printf '%s' "$since"; else printf '%s' "$boot"; fi
+}
+
 DEADLINE_S=0
 time_line() {
-  local used=$(($(date +%s) - $(boot_epoch)))
+  local used
+  used="$(used_s)"
   if [ "$DEADLINE_S" -gt 0 ]; then
     if [ "$used" -lt "$DEADLINE_S" ]; then
       log "time: $(fmt_hm "$used") used since boot, $(fmt_hm $((DEADLINE_S - used))) left of $(fmt_hm "$DEADLINE_S")"
@@ -120,7 +134,7 @@ time_line() {
     log "time: $(fmt_hm "$used") used since boot (no --deadline set)"
   fi
 }
-past_deadline() { [ "$DEADLINE_S" -gt 0 ] && [ $(($(date +%s) - $(boot_epoch))) -ge "$DEADLINE_S" ]; }
+past_deadline() { [ "$DEADLINE_S" -gt 0 ] && [ "$(used_s)" -ge "$DEADLINE_S" ]; }
 
 delete_reminder() {
   cat <<'MSG'
@@ -153,6 +167,15 @@ STEP_TITLES=()
 # step NAME LIMIT_SECONDS NEEDS(comma list or -) FLAG(gate|always|-) TITLE
 step() {
   STEP_NAMES+=("$1"); STEP_LIMITS+=("$2"); STEP_NEEDS+=("$3"); STEP_FLAGS+=("$4"); STEP_TITLES+=("$5")
+}
+
+# The commit of the kit: GPUWARDEN_COMMIT, a COMMIT file at the top of an
+# archive, or git.
+repo_commit() {
+  if [ -n "${GPUWARDEN_COMMIT:-}" ]; then printf '%s\n' "$GPUWARDEN_COMMIT"
+  elif [ -s "$REPO_ROOT/COMMIT" ]; then head -n 1 "$REPO_ROOT/COMMIT"
+  else git -C "$REPO_ROOT" -c safe.directory="$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown
+  fi
 }
 
 step_index() {
@@ -192,7 +215,7 @@ write_summary() {
   {
     echo "# $SESSION_TITLE"
     echo
-    echo "- gpuwarden commit: $(git -C "$REPO_ROOT" -c safe.directory="$REPO_ROOT" describe --always --dirty 2>/dev/null || echo unknown)"
+    echo "- gpuwarden commit: $(repo_commit)"
     echo "- written: $(date -u +%FT%TZ)"
     echo
     echo "| Step | What | Verdict | Exit | Seconds | Notes |"
@@ -306,6 +329,7 @@ run_session() {
   mkdir -p "$RESULTS/steps" "$LAB_HOME"
   RESULTS="$(cd "$RESULTS" && pwd)"
   export RESULTS LAB_HOME
+  [ -f "$RESULTS/first-start" ] || date +%s >"$RESULTS/first-start"
   # Keep the deadline for a later run of a single step.
   if [ "$DEADLINE_S" -gt 0 ]; then
     echo "$DEADLINE_S" >"$RESULTS/deadline"

@@ -71,8 +71,6 @@ install_go() {
   tar -C "$LAB_HOME" -xzf "$DL/go$GO_VERSION.tar.gz"
 }
 
-repo_commit() { git -C "$REPO_ROOT" -c safe.directory="$REPO_ROOT" rev-parse --short HEAD 2>/dev/null || echo unknown; }
-
 # GPUWARDEN_BIN=<file> uses a binary built elsewhere. Otherwise build it here.
 step_build() {
   mkdir -p "$BIN"

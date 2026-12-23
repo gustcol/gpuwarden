@@ -20,6 +20,7 @@ step node-check    120 build        -      "node-check in the guest"
 step snp-report    300 fetch,build  -      "SNP report over a fresh nonce, certificates"
 step snp-verify    180 snp-report   -      "gpuwarden attest verify, offline"
 step snp-negative  180 snp-report   -      "wrong nonce, changed byte, wrong policy"
+step snp-sweep     300 snp-report   -      "change every byte of the report in turn (BYTE_SWEEP=1)"
 step versions       60 -            always "versions"
 step sanitize      120 -            always "copy without host names, addresses and ids"
 
@@ -54,6 +55,18 @@ print(next((c["state"] for c in json.load(open(sys.argv[1]))["checks"] if c["id"
     unknown) cant "node-check could not tell whether this is a confidential guest" ;;
     *) fail "node-check does not report an SEV-SNP guest on a VM that has $SEV_GUEST_DEV" ;;
   esac
+}
+
+# Optional: each of the 1184 bytes changed alone must be refused.
+step_snp_sweep() {
+  [ "${BYTE_SWEEP:-0}" = 1 ] || cant "optional and not asked for: sudo env BYTE_SWEEP=1 ... --only snp-sweep"
+  local d
+  d="$(evidence_dir)"
+  snp_ensure_fresh "$d"
+  rc_of offline python3 -I "$KIT_DIR/sweep.py" "$GPUWARDEN" "$d" >"$STEP_DIR/sweep.txt"
+  cat "$STEP_DIR/sweep.txt"
+  [ "$RC" = 0 ] || fail "$(tail -n 1 "$STEP_DIR/sweep.txt")"
+  pass "$(tail -n 1 "$STEP_DIR/sweep.txt")"
 }
 
 run_session "$@"

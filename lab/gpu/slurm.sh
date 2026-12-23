@@ -82,6 +82,9 @@ exit 0
 EPILOG
   chmod 755 "$LAB_HOME/slurm/epilog.sh"
   cp "$LAB_HOME/slurm-src/etc/slurmctld.service" "$LAB_HOME/slurm-src/etc/slurmd.service" /etc/systemd/system/
+  # The upstream unit runs the controller as a slurm user; this lab has none.
+  mkdir -p /etc/systemd/system/slurmctld.service.d
+  printf '[Service]\nUser=root\nGroup=root\n' >/etc/systemd/system/slurmctld.service.d/lab.conf
   : >"$LAB_HOME/slurm-installed"
   run systemctl daemon-reload
   run systemctl enable --now munge
