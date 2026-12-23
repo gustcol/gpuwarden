@@ -1,0 +1,117 @@
+# Two tenants with a network each: their own VLAN or partition key, a default
+# deny MultiNetworkPolicy on the IP network, and RDMA through a device plugin.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-net-red
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: tenant-net-red}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: tenant-quota, namespace: tenant-net-red}
+spec:
+  hard: {limits.cpu: "16", limits.memory: 64Gi}
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: data
+  namespace: tenant-net-red
+  annotations:
+    k8s.v1.cni.cncf.io/resourceName: openshift.io/mlxnics
+spec:
+  config: '{"cniVersion":"1.0.0","type":"sriov","vlan":101,"trust":"off","spoofchk":"on"}'
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: ib
+  namespace: tenant-net-red
+  annotations:
+    k8s.v1.cni.cncf.io/resourceName: nvidia.com/ibvfs
+spec:
+  config: '{"cniVersion":"0.3.1","type":"ib-sriov","pkey":"0x8001"}'
+---
+apiVersion: k8s.cni.cncf.io/v1beta1
+kind: MultiNetworkPolicy
+metadata:
+  name: default-deny
+  namespace: tenant-net-red
+  annotations:
+    k8s.v1.cni.cncf.io/policy-for: data
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: train
+  namespace: tenant-net-red
+  annotations:
+    k8s.v1.cni.cncf.io/networks: '[{"name":"data"},{"name":"ib"}]'
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: train
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      resources:
+        limits:
+          rdma/rdma_shared_device_a: 1
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: tenant-net-blue
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: tenant-net-blue}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: tenant-quota, namespace: tenant-net-blue}
+spec:
+  hard: {limits.cpu: "16", limits.memory: 64Gi}
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: data
+  namespace: tenant-net-blue
+  annotations:
+    k8s.v1.cni.cncf.io/resourceName: openshift.io/mlxnics
+spec:
+  config: '{"cniVersion":"1.0.0","type":"sriov","vlan":102,"trust":"off","spoofchk":"on"}'
+---
+apiVersion: k8s.cni.cncf.io/v1beta1
+kind: MultiNetworkPolicy
+metadata:
+  name: default-deny
+  namespace: tenant-net-blue
+  annotations:
+    k8s.v1.cni.cncf.io/policy-for: tenant-net-blue/data
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]

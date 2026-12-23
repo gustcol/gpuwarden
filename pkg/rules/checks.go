@@ -6,6 +6,7 @@ package rules
 import (
 	"fmt"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
@@ -75,6 +76,11 @@ var checks = map[string]checkFunc{
 	"dra-write":              checkDRAWrite,
 	"batch-for-all":          checkBatchForAll,
 	"mig-capability":         checkMIGCapability,
+
+	"secnet-cross-namespace": checkCrossNamespaceNetwork,
+	"secnet-shared-segment":  checkSharedSegment,
+	"secnet-vf":              checkVirtualFunction,
+	"secnet-no-policy":       checkNoMultiNetworkPolicy,
 }
 
 func podFlag(field, msg string) checkFunc {
@@ -171,15 +177,20 @@ func normalizeHostPath(p string) string {
 	return p
 }
 
-// gpuHostPathVerdict says how a host path relates to the GPU device and driver
-// paths: "direct" when it is one of them or under one, "parent" when it is
+// ipmiDevice matches the BMC device nodes: /dev/ipmi<N>, /dev/ipmi/<N> and
+// /dev/ipmidev/<N>, the names ipmitool opens.
+var ipmiDevice = regexp.MustCompile(`^/dev/ipmi(dev)?([0-9]+|/.*)?$`)
+
+// gpuHostPathVerdict says how a host path relates to the GPU, InfiniBand and
+// IPMI device paths and the GPU driver paths: "direct" when it is one of them or under one, "parent" when it is
 // above one (so mounting it reaches that path too: /, /var/lib/kubelet, /run,
 // /proc), and "" when it is neither. The hostPath rule (GPW-001 family) also
 // fires on a very broad path such as /; the messages differ so the two are not
 // mistaken for one finding.
 func gpuHostPathVerdict(p string) (verdict, protected string) {
 	p = normalizeHostPath(p)
-	if p == "/dev" || strings.HasPrefix(p, "/dev/nvidia") || strings.HasPrefix(p, "/dev/dri") {
+	if p == "/dev" || strings.HasPrefix(p, "/dev/nvidia") || strings.HasPrefix(p, "/dev/dri") ||
+		p == "/dev/infiniband" || strings.HasPrefix(p, "/dev/infiniband/") || ipmiDevice.MatchString(p) {
 		return "direct", p
 	}
 	if p == "/" {
@@ -201,9 +212,23 @@ func gpuHostPathVerdict(p string) (verdict, protected string) {
 	return "", ""
 }
 
-// checkGPUHostPath flags host paths that are, are under, or contain a GPU
-// device or driver path.
-func checkGPUHostPath(res model.Resource, _ []model.Resource, _ *scope) []string {
+// deviceMessage words a direct device mount. InfiniBand is high, the rest
+// keep the rule's critical severity.
+func deviceMessage(path, clean string, sc *scope) string {
+	switch {
+	case strings.HasPrefix(clean, "/dev/infiniband"):
+		return sc.severity(fmt.Sprintf("mounts InfiniBand device path %s directly", path), "high")
+	case ipmiDevice.MatchString(clean):
+		return fmt.Sprintf("mounts IPMI device path %s directly, which reaches the BMC of the node", path)
+	case strings.HasPrefix(clean, "/dev/nvidia-caps-imex-channels"):
+		return fmt.Sprintf("mounts IMEX channel device path %s directly", path)
+	}
+	return fmt.Sprintf("mounts GPU device path %s directly", path)
+}
+
+// checkGPUHostPath flags host paths that are, are under, or contain a GPU,
+// InfiniBand or IPMI device path or a GPU driver path.
+func checkGPUHostPath(res model.Resource, _ []model.Resource, sc *scope) []string {
 	spec, ok := model.PodSpec(res)
 	if !ok {
 		return nil
@@ -216,7 +241,7 @@ func checkGPUHostPath(res model.Resource, _ []model.Resource, _ *scope) []string
 		}
 		switch verdict, prot := gpuHostPathVerdict(p); verdict {
 		case "direct":
-			out = append(out, fmt.Sprintf("mounts GPU device path %s directly", p))
+			out = append(out, deviceMessage(p, prot, sc))
 		case "parent":
 			out = append(out, fmt.Sprintf("mounts host path %s, which contains the GPU device path %s", p, prot))
 		}

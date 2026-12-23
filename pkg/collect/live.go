@@ -177,6 +177,11 @@ var namespacedKinds = []kindSpec{
 	{arg: "resourceslices." + model.DRAAPIGroup, kind: "ResourceSlice", optionalAPI: true, clusterScoped: true},
 	{arg: "resourceclaims." + model.DRAAPIGroup, kind: "ResourceClaim", optionalAPI: true},
 	{arg: "resourceclaimtemplates." + model.DRAAPIGroup, kind: "ResourceClaimTemplate", optionalAPI: true},
+	// Secondary networks (GPW-058 to GPW-061), present only with Multus and
+	// with the MultiNetworkPolicy CRD. A network is judged by every tenant
+	// that uses it, so it is part of the cluster view.
+	{arg: "network-attachment-definitions.k8s.cni.cncf.io", kind: "NetworkAttachmentDefinition", optionalAPI: true, clusterView: true},
+	{arg: "multi-networkpolicies.k8s.cni.cncf.io", kind: "MultiNetworkPolicy", optionalAPI: true},
 	{arg: "replicasets", kind: "ReplicaSet", ownerOnly: true},
 	{arg: "replicationcontrollers", kind: "ReplicationController", ownerOnly: true},
 }
@@ -452,12 +457,19 @@ func GPUConfigMap(r model.Resource) bool {
 	return false
 }
 
-// OnlyGPUConfigMaps drops every ConfigMap that is not a GPU config.
-// Other kinds pass through.
+// multusConfigMap says whether r is the Multus daemon config, which holds the
+// namespaceIsolation setting.
+func multusConfigMap(r model.Resource) bool {
+	_, ok := model.Map(r, "data")["daemon-config.json"]
+	return ok && r.Name() == "multus-daemon-config"
+}
+
+// OnlyGPUConfigMaps drops every ConfigMap that is not a GPU config or the
+// Multus daemon config. Other kinds pass through.
 func OnlyGPUConfigMaps(res []model.Resource) []model.Resource {
 	out := res[:0]
 	for _, r := range res {
-		if r.Kind() == "ConfigMap" && !GPUConfigMap(r) {
+		if r.Kind() == "ConfigMap" && !GPUConfigMap(r) && !multusConfigMap(r) {
 			continue
 		}
 		out = append(out, r)

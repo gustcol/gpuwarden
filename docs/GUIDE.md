@@ -391,6 +391,51 @@ Rules GPW-048 to GPW-051 cover node GPU state and DRA:
 | GPW-050 | high | a GPU DeviceClass exists (DRA), a tenant namespace has GPU pods or claims, and no ResourceQuota in it caps DRA devices (`<class>.deviceclass.resource.k8s.io/devices` or `count/resourceclaims.resource.k8s.io`) |
 | GPW-051 | critical | ResourceClaim or ResourceClaimTemplate in a tenant namespace with `adminAccess: true`, or a tenant namespace labelled `resource.kubernetes.io/admin-access=true` |
 
+Rules GPW-058 to GPW-061 cover secondary networks, the ones Multus adds next
+to the pod network. NetworkPolicy does not reach them.
+
+| Rule | Severity | What it reports |
+| --- | --- | --- |
+| GPW-058 | high, low when the Multus ConfigMap turns `namespaceIsolation` on | tenant pod or workload template that names a NetworkAttachmentDefinition of another tenant namespace, in `k8s.v1.cni.cncf.io/networks` (both forms) or `v1.multus-cni.io/default-network` |
+| GPW-059 | medium, high when the same VLAN or partition key is declared, low when not judged | networks that put two or more tenant namespaces on one segment: macvlan or ipvlan on the same master, the same SR-IOV resource and VLAN (or no VLAN), the same InfiniBand P_Key (or none, or 0x7fff), IPoIB on the same interface. Also what cannot be judged |
+| GPW-060 | high for `trust: on`, medium for `spoofchk: off` | SR-IOV network that tenants can use |
+| GPW-061 | medium | tenant pod on a macvlan, ipvlan or SR-IOV network that no MultiNetworkPolicy in its namespace names |
+
+Notes on these four:
+
+- A tenant is a namespace. Two namespaces of one team count as two tenants.
+  Declare platform namespaces with `--platform-namespaces`, including the
+  namespace of a network operator that is not a system namespace.
+- A network counts for a tenant when it is defined in the tenant's namespace,
+  or when a tenant pod attaches it. Networks in `default` and in
+  `globalNamespaces` are published for everyone: attaching one is not reported
+  by GPW-058, and it counts for GPW-059 only through the pods that use it.
+  Attaching a network in a platform namespace is not reported by GPW-058 either.
+- The Multus setting is read from the `multus-daemon-config` ConfigMap in a
+  platform namespace (`kube-system`, or `openshift-multus` on OpenShift). An
+  install configured by flags or by a file on the node cannot be seen, and
+  GPW-058 says so.
+- GPW-059 reports what the Kubernetes objects say. Switch port VLANs, VXLAN on
+  a DPU and P_Keys that the subnet manager assigns by GUID can separate tenants
+  and are not visible. A declared P_Key is applied by ib-kubernetes, not by the
+  CNI, and is not verified here. The same master name on two nodes is assumed
+  to be the same network.
+- "Not judged" (low) covers: `spec.config` that is missing (the file is on the
+  node) or cannot be read, an SR-IOV network without the `resourceName`
+  annotation, an annotation Multus would refuse, and a referenced network that
+  is not in the scanned objects. Low findings do not change the exit code by
+  default.
+- Only the CNI types macvlan, ipvlan, sriov, ib-sriov and ipoib are judged.
+  host-device, bridge, vlan, bond, OVN-Kubernetes and others are not, and get
+  no finding. Operator objects (SriovNetwork, SriovIBNetwork, MacvlanNetwork,
+  IPoIBNetwork) are not read either: the scan reads the
+  NetworkAttachmentDefinition they create, so a directory that holds only the
+  operator objects shows nothing for them.
+- GPW-060 does not report an unset `spoofChk` or `trust`, because the default
+  depends on the NIC driver.
+- GPW-061 does not check what a policy allows, whether anything enforces it, or
+  InfiniBand networks.
+
 GPW-056 checks the versions of the GPU stack (see
 [Known-vulnerable versions](#known-vulnerable-versions)):
 
@@ -427,6 +472,9 @@ Things worth knowing about these rules:
 - GPW-005 reports SYS_ADMIN and ALL at high severity, and SYS_PTRACE, SYS_MODULE,
   SYS_RAWIO, NET_ADMIN, DAC_READ_SEARCH, BPF and PERFMON at medium. A `CAP_`
   prefix and lower case are accepted.
+- GPW-008 also reports InfiniBand devices (`/dev/infiniband`, high) and IPMI
+  devices (`/dev/ipmi*`, critical); IMEX channels are critical like the GPUs.
+  RDMA through a device plugin resource mounts nothing and is not reported.
 - GPW-008 also reports the kubelet `device-plugins` and `pod-resources`
   directories, `/run/nvidia`, `/var/run/nvidia-container-devices` and
   `/proc/driver/nvidia`, and paths under them. Host paths are cleaned first, so
