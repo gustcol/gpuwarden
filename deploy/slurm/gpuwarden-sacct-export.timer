@@ -2,9 +2,11 @@
 Description=Daily sacct export for gpuwarden correlate
 
 [Timer]
-# Shortly after midnight UTC, whatever the time zone of the host. Persistent
-# runs it after the next boot when the host was down.
-OnCalendar=*-*-* 00:20:00 UTC
+# Hourly, like the cron line in docs/GUIDE.md: a run that finds a day already
+# there does nothing, and one that finds slurmctld's queue to slurmdbd busy is
+# made up an hour later. Persistent runs it after the next boot when the host
+# was down.
+OnCalendar=*-*-* *:20:00 UTC
 Persistent=true
 
 [Install]
