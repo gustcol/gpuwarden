@@ -23,6 +23,7 @@ package correlate
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -55,6 +56,7 @@ const (
 	IDOutflow     = "XLR-003" // S4: large outbound volume to outside the cluster
 	IDCrossTenant = "XLR-004" // S5: traffic between jobs of unrelated tenants
 	IDTelemetry   = "XLR-005" // S7: telemetry stopped or contradicting other layers
+	IDOverShare   = "XLR-006" // waste: more GPUs allocated than agreed; only with Config.Lists
 )
 
 // Rule states.
@@ -251,7 +253,8 @@ type Config struct {
 	MismatchRounds int           // rounds two layers must disagree before it is reported
 
 	// Lists are the operator's own lists. Nil means none. Their pool and
-	// process entries only ever add evidence or findings to XLR-002.
+	// process entries only ever add evidence or findings to XLR-002. With GPU
+	// shares in them, XLR-006 runs.
 	Lists *lists.Lists
 }
 
@@ -414,7 +417,7 @@ type RuleInfo struct{ ID, Scenario, Title string }
 // Rules lists the rules in id order.
 func Rules() []RuleInfo {
 	var out []RuleInfo
-	for _, d := range ruleDefs {
+	for _, d := range append(slices.Clip(ruleDefs), shareRule) {
 		out = append(out, RuleInfo{d.id, d.scenario, d.title})
 	}
 	return out
@@ -431,7 +434,11 @@ func Analyze(ds *Dataset, cfg Config) Report {
 	}
 	has := func(l Layer) bool { return state[l].Status == LayerPresent || state[l].Status == LayerDegraded }
 	ix := newIndex(ds, cfg, has)
-	for _, d := range ruleDefs {
+	defs := ruleDefs
+	if cfg.Lists != nil && len(cfg.Lists.Shares()) > 0 {
+		defs = append(slices.Clip(defs), shareRule)
+	}
+	for _, d := range defs {
 		st := RuleStatus{ID: d.id, Scenario: d.scenario, Title: d.title}
 		st.Status, st.Reason = d.avail(has)
 		if st.Status == StatusNotEvaluated {
