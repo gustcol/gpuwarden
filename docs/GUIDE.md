@@ -438,10 +438,15 @@ job's name on the finding, when no record of the process itself is there.
 When a finding has both kinds and the listed flows can be placed, they have to
 agree. A process of one job and listed flows of another name nobody. When the
 listed flows cannot be placed at all (no stated period, pods on the node, two
-jobs on it at once, a record outside every job or running into the next one),
-the process names its job, and a note says that the listed flows are not
-attributed. That does not hold when one of those records, taken by itself,
-clearly belongs to another job: then nobody is named.
+jobs on it at once, a record that runs from the process's job into the next
+one), the process names its job, and a note says that the listed flows are not
+attributed.
+
+That does not hold when one of those records cannot be the process's job: the
+`sacct` output covers the whole of it, on a node without pods, and the job of
+the process is not among those that held the node then. One other job, several
+or none at all make no difference, and nobody is named. The allowed clock skew
+widens each job at both ends first.
 
 Small flows at regular intervals to a peer that is not listed carry no name. A
 time daemon, a monitoring agent or a license client on the node makes the same

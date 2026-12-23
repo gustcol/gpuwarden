@@ -151,9 +151,9 @@ func (a *attribution) owner(f *Finding, node string) (owners []*Job, unattribute
 		return nil, "", why
 	case why != "":
 		// The cgroup proves the processes on its own. Flows that nothing can
-		// place do not contradict it; a flow that clearly is another job's does.
-		if other := a.elsewhere(f, node, jobs); other != nil {
-			return nil, "", fmt.Sprintf("the matching process records are in %s and a listed record in job %s", jobList(jobs), other.ID)
+		// place do not contradict it; a flow that is not their jobs' does.
+		if other := a.elsewhere(f, node, jobs); other != "" {
+			return nil, "", fmt.Sprintf("the matching process records are in %s and a listed record %s", jobList(jobs), other)
 		}
 		return jobs, why, ""
 	case jobs == nil:
@@ -174,16 +174,26 @@ func (a *attribution) owner(f *Finding, node string) (owners []*Job, unattribute
 	return all, "", ""
 }
 
-// elsewhere returns a job other than jobs that a listed flow record of a
-// finding, judged by itself, belongs to, or nil.
-func (a *attribution) elsewhere(f *Finding, node string, jobs []*Job) *Job {
+// elsewhere says where a listed flow record of a finding was that cannot be of
+// jobs, or returns "". The sacct output has to speak for the whole record, and
+// none of jobs may be among those that held the node then, whether one job did,
+// several or none. slurmAt allows for the clock skew at both ends.
+func (a *attribution) elsewhere(f *Finding, node string, jobs []*Job) string {
 	for _, i := range f.recs {
 		r := a.ix.flows[i]
-		if j, why := a.flowJob(node, r.Time, flowEnd(r), "matching records"); why == "" && !slices.Contains(jobs, j) {
-			return j
+		if a.sacctAlone(node, r.Time, flowEnd(r), "matching records") != "" {
+			continue
+		}
+		holders := a.ix.slurmAt(node, r.Time, flowEnd(r))
+		switch {
+		case slices.ContainsFunc(holders, func(j *Job) bool { return slices.Contains(jobs, j) }):
+		case len(holders) == 0:
+			return fmt.Sprintf("of %s in no job of the sacct file", stamp(r.Time))
+		default:
+			return "in " + jobList(holders)
 		}
 	}
-	return nil
+	return ""
 }
 
 func jobList(jobs []*Job) string {

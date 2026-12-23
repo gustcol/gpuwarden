@@ -339,14 +339,15 @@ func TestProcessNamesWhenListedFlowsCannotBeAttributed(t *testing.T) {
 		want    string
 		because string
 	}{
-		"no stated period":          {1020, 0, nil, true, "1", "does not say which period"},
-		"no period, other's time":   {1300, 0, nil, true, "1", "does not say which period"},
-		"pods on the node":          {1020, 0, func(w *world) { w.pod(1020, 1021, "s1", "x", "p", 1) }, false, "1", "also runs pods"},
-		"a shared node":             {1090, 0, func(w *world) { w.job("3", "c", "s1", 1080, 1100) }, false, "1", "do not all fall inside one job"},
-		"a late packet":             {1150, 0, nil, false, "1", "no Slurm job in the sacct file holds s1"},
-		"a record into the next":    {1090, 200 * 60, nil, false, "1", "do not all fall inside one job"},
-		"clearly in another job":    {1300, 0, nil, false, "", ""},
-		"one of them clearly is":    {1300, 0, func(w *world) { w.flow(1150, "s1", "", "", 100, toPeer("pool.example.com")) }, false, "", ""},
+		"no stated period":        {1020, 0, nil, true, "1", "does not say which period"},
+		"no period, other's time": {1300, 0, nil, true, "1", "does not say which period"},
+		"pods on the node":        {1020, 0, func(w *world) { w.pod(1020, 1021, "s1", "x", "p", 1) }, false, "1", "also runs pods"},
+		"a shared node":           {1090, 0, func(w *world) { w.job("3", "c", "s1", 1080, 1100) }, false, "1", "do not all fall inside one job"},
+		"a record into the next":  {1090, 200 * 60, nil, false, "1", "do not all fall inside one job"},
+		"clearly in another job":  {1300, 0, nil, false, "", ""},
+		"one of them clearly is": {1300, 0, func(w *world) {
+			w.flow(1090, "s1", "", "", 100, func(f *Flow) { f.Peer, f.DurationSeconds = "pool.example.com", 200*60 })
+		}, false, "", ""},
 		"attributable and agreeing": {1020, 0, nil, false, "1", ""},
 	} {
 		w := &world{}
@@ -384,6 +385,54 @@ func TestProcessNamesWhenListedFlowsCannotBeAttributed(t *testing.T) {
 			if !strings.Contains(n, restsOn(onBoth, 1000, 1020)+besides) || f.Entities.Peer != listedPool {
 				t.Errorf("%s: peer %q notes %q", name, f.Entities.Peer, n)
 			}
+		}
+	}
+}
+
+// A listed record that the sacct output can speak for, and whose holders do not
+// include the process's job, is not that job's. One holder, several or none
+// make no difference. Only a clock difference within the skew explains it.
+func TestListedRecordOfOtherJobsContradictsTheProcess(t *testing.T) {
+	skew := DefaultConfig().Skew
+	side := func(w *world) {
+		w.job("3", "c", "s1", 1150, 1180)
+		w.job("4", "b", "s1", 1150, 1180)
+	}
+	for name, c := range map[string]struct {
+		at    time.Time // of the listed record
+		add   func(w *world)
+		named bool
+		note  string
+	}{
+		"two other jobs":                 {at(1160), side, false, "and a listed record in jobs "},
+		"one other job":                  {at(1300), nil, false, "and the listed records in job 2"},
+		"the process's job and another":  {at(1090), func(w *world) { w.job("3", "c", "s1", 1080, 1100) }, true, notListed},
+		"no job":                         {at(1150), nil, false, "in no job of the sacct file"},
+		"at the skew after the end":      {at(1100).Add(skew), nil, true, ""},
+		"past the skew after the end":    {at(1100).Add(skew + time.Second), nil, false, "in no job of the sacct file"},
+		"at the skew before the start":   {at(900).Add(-skew), nil, true, ""},
+		"past the skew before the start": {at(900).Add(-skew - time.Second), nil, false, "in no job of the sacct file"},
+	} {
+		w := &world{}
+		w.proc(1000, 1010, "s1", "", "", "listedminer")
+		inJob(w, "1", "", "")
+		w.flow(0, "s1", "", "", 100, func(f *Flow) { f.Peer, f.Time = "pool.example.com", c.at })
+		w.job("1", "a", "s1", 900, 1100)
+		w.job("2", "b", "s1", 1200, 1500)
+		if c.add != nil {
+			c.add(w)
+		}
+		pollForDays(w) // makes the flow and the process one finding
+		w.span(0, 4400)
+		slices.SortStableFunc(w.flows, func(a, b Flow) int { return a.Time.Compare(b.Time) })
+		f := minerFinding(t, withLists(t, w.ds(t), miningLists))
+		n := strings.Join(f.Notes, "; ")
+		job, account := "", ""
+		if c.named {
+			job, account = "1", "a"
+		}
+		if f.Entities.Job != job || f.Entities.Tenant != account || !strings.Contains(n, c.note) || strings.Contains(n, unnamedNote) == c.named {
+			t.Errorf("%s: %+v, notes %q", name, f.Entities, n)
 		}
 	}
 }
@@ -548,7 +597,7 @@ func TestConsecutiveJobsStopAtTheHorizonOfARunningJob(t *testing.T) {
 func TestNoNameWhileAnotherOwnerWasPossible(t *testing.T) {
 	const rounds, horizon = 4000, 400
 	skew := DefaultConfig().Skew
-	var named, jobNamed, byProcess, beside, onRunning, processWins, peers, unnamed, wrong int
+	var named, jobNamed, byProcess, beside, onRunning, processWins, peers, contradicted, unnamed, wrong int
 	for seed := range rounds {
 		r := rand.New(rand.NewSource(int64(seed)))
 		w := &world{}
@@ -616,6 +665,9 @@ func TestNoNameWhileAnotherOwnerWasPossible(t *testing.T) {
 				continue
 			}
 			if f.Entities.Tenant == "" {
+				if strings.Contains(strings.Join(f.Notes, "; "), "and a listed record") {
+					contradicted++
+				}
 				unnamed++
 				continue
 			}
@@ -643,21 +695,16 @@ func TestNoNameWhileAnotherOwnerWasPossible(t *testing.T) {
 			if strings.Contains(strings.Join(f.Notes, "; "), notListed) {
 				processWins++
 				listed = false
+				// Each listed record that sacct can speak for has to reach a
+				// job of the processes, within the skew.
 				for _, i := range f.recs {
 					fl := w.flows[i]
-					var holding []job
-					touching := 0
-					for _, j := range jobs {
-						from, to := at(j.from).Add(-skew), end(j).Add(skew)
-						if (j.to < 0 || !fl.Time.After(to)) && !flowEnd(fl).Before(from) {
-							touching++
-						}
-						if !fl.Time.Before(from) && !flowEnd(fl).After(to) {
-							holding = append(holding, j)
-						}
-					}
-					clearly := !noSpan && !pods && touching == 1 && len(holding) == 1
-					bad = bad || !process || clearly && !ours(holding[0])
+					reaches := slices.ContainsFunc(f.procs, func(p *TRec) bool {
+						return slices.ContainsFunc(jobs, func(j job) bool {
+							return j.id == p.SlurmJob && (j.to < 0 || !fl.Time.After(at(j.to).Add(skew))) && !flowEnd(fl).Before(at(j.from).Add(-skew))
+						})
+					})
+					bad = bad || !process || !noSpan && !pods && !reaches
 				}
 			}
 			bad = bad || listed && (noSpan || pods)
@@ -706,9 +753,9 @@ func TestNoNameWhileAnotherOwnerWasPossible(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d timelines: %d findings named (%d with a job, %d with a process, %d beside regular flows, %d listed records in running jobs, %d by a process over unattributed flows, %d showing a peer), %d unnamed, %d named while another owner was possible",
-		rounds, named, jobNamed, byProcess, beside, onRunning, processWins, peers, unnamed, wrong)
-	if wrong != 0 || named < 100 || named == jobNamed || byProcess < 50 || beside < 50 || onRunning == 0 || processWins == 0 || peers == 0 {
+	t.Logf("%d timelines: %d findings named (%d with a job, %d with a process, %d beside regular flows, %d listed records in running jobs, %d by a process over unattributed flows, %d showing a peer), %d contradicted, %d unnamed, %d named while another owner was possible",
+		rounds, named, jobNamed, byProcess, beside, onRunning, processWins, peers, contradicted, unnamed, wrong)
+	if wrong != 0 || named < 100 || named == jobNamed || byProcess < 50 || beside < 50 || onRunning == 0 || processWins == 0 || peers == 0 || contradicted == 0 {
 		t.Errorf("%d wrong, %d named, %d with a job, %d with a process, %d beside regular flows, %d on running jobs, %d process wins, %d peers", wrong, named, jobNamed, byProcess, beside, onRunning, processWins, peers)
 	}
 }
