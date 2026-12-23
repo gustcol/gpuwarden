@@ -355,7 +355,7 @@ func evalAll(t *testing.T, rs []rules.Rule, manifest string) []rules.Finding {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return rules.EvaluateWith(rs, res, rules.Options{})
+	return rules.EvaluateWith(rs, res, rules.Options{FromCluster: true})
 }
 
 // Several webhooks of one configuration that trip a rule the same way give one

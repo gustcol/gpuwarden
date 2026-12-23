@@ -82,10 +82,11 @@ var kindsForSCCProof = []string{"SecurityContextConstraints", "Role", "RoleBindi
 
 // templateRunsNonRoot reports whether every pod made from the workload
 // template res is admitted under an SCC that forces a non-root UID. It fails
-// closed: off OpenShift, with missing SCC or RBAC data, with no usable SCC, or
+// closed: in a file scan, off OpenShift, with missing SCC or RBAC data, with no usable SCC, or
 // when any usable SCC (or a grant we cannot read) could allow UID 0, it says no.
 func (sc *scope) templateRunsNonRoot(res model.Resource, all []model.Resource) bool {
-	if sc.platform != PlatformOpenShift || res.Kind() == "Pod" {
+	// Files cannot show that they hold every SCC and binding of the cluster.
+	if !sc.fromCluster || sc.platform != PlatformOpenShift || res.Kind() == "Pod" {
 		return false
 	}
 	for _, kind := range kindsForSCCProof {

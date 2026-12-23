@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -33,6 +34,11 @@ type textReport struct {
 	Findings  []rules.Finding
 	Platform  string
 	Skips     []rules.Skip
+	// SystemNamespaces were declared with --system-namespaces. The next two
+	// say what the scan left out because it is in a system namespace.
+	SystemNamespaces  []string
+	SkippedResources  int
+	SkippedNamespaces []string
 }
 
 func main() {
@@ -119,9 +125,9 @@ Scan options:
   --html <file>      also write the report as one self-contained HTML page
   --platform <name>  kubernetes, openshift or auto (default auto). Rules that name the
                      other platform are skipped (informational). auto on --live means
-                     openshift when the cluster serves security.openshift.io, on --dir
-                     when SecurityContextConstraints are present, otherwise kubernetes
-                     (live) or unknown (dir: every rule runs). --openshift is an alias
+                     openshift when the cluster serves security.openshift.io, otherwise
+                     kubernetes. auto on --dir is unknown and every rule runs: files
+                     cannot choose the platform. --openshift is an alias
                      for --platform openshift
   --fail-on <sev>    exit 1 when a finding is at least this severe (default high)
   --kubeconfig <file>  with --live: kubeconfig to use (passed to kubectl/oc on every call)
@@ -130,13 +136,16 @@ Scan options:
   --profile <name>   nebius-mk8s, soperator, openshift or k3s: preset platform namespaces
   --platform-namespaces <list>  namespaces you declare as platform components, not
                      tenants (comma list, repeatable)
+  --system-namespaces <list>  namespaces (names or globs) to leave out as system
+                     namespaces. Their service accounts are not tenants (comma list,
+                     repeatable). With --dir nothing else is left out
   --allow-skipped    do not exit 3 when the scan is incomplete (see below)
   --namespace <ns>   only read and report this namespace. With --live the namespace must
                      exist (the read fails otherwise). With --dir it is only a filter on
-                     the files: a name that matches nothing reports the cluster scoped
-                     objects and nothing else
+                     the files: a name no object is in ends with exit 3
   --include-system   also check system namespaces (kube-system, openshift-* on OpenShift,
-                     GPU operator namespaces that hold the operator); skipped by default.
+                     GPU operator namespaces that hold the operator). --live skips them
+                     by default, --dir checks them.
                      A namespace named with --namespace is always checked.
 
 Exit codes:
@@ -146,9 +155,9 @@ Exit codes:
   3  no failing finding, but the scan is incomplete: some rules were skipped because
      their input could not be read (for example NetworkPolicy), or --dir skipped files
      it could not read (dangling or outside symlink, malformed file), or the input held
-     no Kubernetes objects at all, or a Slurm rule could not judge a setting it
-     needs. Use --allow-skipped to accept skipped rules and
-     skipped files. An empty input is always exit 3.
+     no Kubernetes objects at all, or none in the --namespace you named, or a Slurm
+     rule could not judge a setting it needs. Use --allow-skipped to accept
+     skipped rules and skipped files. An empty input or namespace is always exit 3.
      If every manifest file fails the scan stops with 2.`))
 }
 
@@ -206,6 +215,8 @@ func scan(args []string) (code int) {
 	openshift := fs.Bool("openshift", false, "alias for --platform openshift")
 	var platformNS nameList
 	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): not tenants for GPW-034 to GPW-039; comma list, repeatable")
+	var systemNS nameList
+	fs.Var(&systemNS, "system-namespaces", "namespaces to leave out as system namespaces, names or globs; comma list, repeatable")
 	slurmLive := fs.Bool("slurm", false, "scan a Slurm cluster with scontrol (read only)")
 	slurmDir := fs.String("slurm-dir", "", "directory with saved scontrol output and cgroup.conf/gres.conf")
 	fabricDir := fs.String("fabric-dir", "", "directory with saved InfiniBand files: partitions.conf, opensm.conf, tenants.yaml and smpquery-pkeys-*.txt")
@@ -254,9 +265,19 @@ func scan(args []string) (code int) {
 			metrics: metrics})
 	}
 	if *slurmLive || *slurmDir != "" {
+		if len(systemNS) > 0 {
+			fmt.Fprintln(os.Stderr, "error: --system-namespaces does not apply to a Slurm scan")
+			return 2
+		}
 		return scanSlurm(slurmScan{live: *slurmLive, dir: *slurmDir, otherSource: *dir != "" || *live,
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
 			metrics: metrics})
+	}
+	for _, p := range systemNS {
+		if _, err := path.Match(p, ""); err != nil {
+			fmt.Fprintf(os.Stderr, "error: --system-namespaces: bad pattern %q\n", p)
+			return 2
+		}
 	}
 	if (*dir == "") == !*live {
 		fmt.Fprintln(os.Stderr, "error: give exactly one of --dir or --live")
@@ -290,8 +311,11 @@ func scan(args []string) (code int) {
 	var resources []model.Resource
 	opts := rules.Options{IncludeSystem: *includeSystem, Explicit: *namespace, PlatformNamespaces: platformNS.list(),
 		TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers}
+	opts.FromCluster = *live
+	opts.SystemNamespaces = systemNS.list()
 	var clusterInfo collect.ClusterInfo
 	var skippedInputs []collect.SkippedInput
+	var ignored *report.IgnoredFiles
 	if len(opts.PlatformNamespaces) > 0 {
 		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not counted as tenants by GPW-034 to GPW-039: %s\n",
 			strings.Join(opts.PlatformNamespaces, ", "))
@@ -321,11 +345,19 @@ func scan(args []string) (code int) {
 	} else {
 		dr, err := collect.ScanDir(*dir)
 		for _, sk := range dr.Skipped {
-			fmt.Fprintf(os.Stderr, "warning: skipped %s: %s\n", sk.Path, sk.Reason)
+			fmt.Fprintf(os.Stderr, "warning: skipped %s: %s\n", collect.Quoted(sk.Path), sk.Reason)
 		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			return 2
+		}
+		if ignored = report.BuildIgnored(dr.Ignored); ignored != nil {
+			more := ""
+			if n := ignored.Count - len(ignored.Examples); n > 0 {
+				more = fmt.Sprintf(" and %d more", n)
+			}
+			fmt.Fprintf(os.Stderr, "note: ignored what is not a Kubernetes object, such as Helm values, in %d files: %s%s\n",
+				ignored.Count, quotedList(ignored.Examples), more)
 		}
 		resources, skippedInputs = dr.Resources, dr.Skipped
 		if countObjects(resources) == 0 {
@@ -339,6 +371,15 @@ func scan(args []string) (code int) {
 		platform, platformSource = "", "undetermined" // every rule applies
 	}
 	opts.Platform = platform
+	if !*live && platform == "" && rules.DetectPlatform(resources) == rules.PlatformOpenShift {
+		fmt.Fprintln(os.Stderr, "note: the files hold SecurityContextConstraints, but files do not choose the platform, so every rule runs; pass --platform openshift if they are for OpenShift")
+	}
+	emptyNamespace := !*live && *namespace != "" && !hasNamespace(resources, *namespace)
+	if emptyNamespace {
+		skippedInputs = append(skippedInputs, collect.SkippedInput{Path: "--namespace " + *namespace,
+			Reason: "no object in the files is in this namespace, so nothing in it was checked"})
+		fmt.Fprintf(os.Stderr, "warning: no object in the files is in namespace %s, so nothing in it was checked; exit 3 (incomplete) unless a cluster scoped finding fails the scan\n", *namespace)
+	}
 	if *live && platform == rules.PlatformOpenShift && !opts.NotCollected["SecurityContextConstraints"] && collect.MissingSCCs(resources) {
 		if opts.NotCollected == nil {
 			opts.NotCollected = map[string]bool{}
@@ -348,9 +389,10 @@ func scan(args []string) (code int) {
 	}
 	// The cluster-wide reads that --namespace needs for the GPU rules are not
 	// part of what the report covers, so they are not counted as skipped.
-	if n, ns := rules.SkippedSystem(inRequestedScope(resources, *namespace), opts); n > 0 {
+	skippedResources, skippedNamespaces := rules.SkippedSystem(inRequestedScope(resources, *namespace), opts)
+	if skippedResources > 0 {
 		fmt.Fprintf(os.Stderr, "skipped %d resources in %d system namespaces: %s (use --include-system)\n",
-			n, len(ns), strings.Join(ns, ", "))
+			skippedResources, len(skippedNamespaces), quotedList(skippedNamespaces))
 	}
 	findings := rules.EvaluateWith(rs, resources, opts)
 	if *namespace != "" {
@@ -362,6 +404,14 @@ func scan(args []string) (code int) {
 		}
 		findings = kept
 	}
+	if !*live && *namespace == "" {
+		for _, f := range findings {
+			if model.IsSystemNamespace(f.Namespace) {
+				fmt.Fprintln(os.Stderr, "note: some findings are in system namespaces such as kube-system. Files do not show what the platform installed, so a --dir scan checks those too. For a dump of your own cluster, name the ones to leave out with --system-namespaces")
+				break
+			}
+		}
+	}
 
 	skips := append(rules.Skips(rs, opts), rules.CiliumNotes(rs, resources, opts)...)
 	skips = append(skips, rules.VersionNotes(rs, resources, opts)...)
@@ -369,6 +419,7 @@ func scan(args []string) (code int) {
 	rep := textReport{
 		Version: version, Source: source, Resources: scanned, Rules: len(rs),
 		Counts: map[string]int{}, Findings: findings, Platform: platform, Skips: skips,
+		SystemNamespaces: opts.SystemNamespaces, SkippedResources: skippedResources, SkippedNamespaces: skippedNamespaces,
 	}
 	worst := 0
 	for _, f := range findings {
@@ -379,17 +430,18 @@ func scan(args []string) (code int) {
 	}
 
 	printText(rep)
-	metrics.set(scanRun(rs, findings, skips, len(skippedInputs) == 0))
+	metrics.set(scanRun(rs, findings, skips, len(skippedInputs) == 0 && !emptyNamespace))
 	if *jsonPath != "" || *htmlPath != "" {
 		out := report.Build(report.Input{
 			Version: version, SourceType: sourceType, SourceLoc: sourceLoc,
 			Platform: platform, PlatformSource: platformSource, Skips: skips,
 			Started: started, Finished: time.Now(),
 			Rules: rs, Resources: scanned, Findings: findings,
-			PlatformNamespaces: opts.PlatformNamespaces,
-			TenantNamespaces:   eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
-			SkippedInputs: reportInputs(skippedInputs),
-			FailOn:        recordedFailOn, Profile: eff.Profile,
+			PlatformNamespaces: opts.PlatformNamespaces, SystemNamespaces: opts.SystemNamespaces,
+			SkippedResources: skippedResources, SkippedNamespaces: skippedNamespaces,
+			TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
+			SkippedInputs: reportInputs(skippedInputs), IgnoredFiles: ignored,
+			FailOn: recordedFailOn, Profile: eff.Profile,
 			ClusterServer: clusterInfo.Server, ClusterContext: clusterInfo.Context,
 			Cluster:   report.BuildCluster(resources, serverVersion),
 			Inventory: report.BuildInventory(resources, opts),
@@ -401,10 +453,23 @@ func scan(args []string) (code int) {
 	}
 	incomplete := rules.Incomplete(skips) || len(skippedInputs) > 0
 	code = exitCode(worst, threshold, incomplete, *allowSkipped)
+	if code == 0 && emptyNamespace {
+		return 3 // like an empty input, --allow-skipped does not turn this into a pass
+	}
 	if code == 3 {
 		fmt.Fprintln(os.Stderr, "error: some rules could not run, or some files were not read, so a clean result proves nothing (use --allow-skipped to accept that)")
 	}
 	return code
+}
+
+// hasNamespace reports whether any object is in ns, or is the Namespace itself.
+func hasNamespace(resources []model.Resource, ns string) bool {
+	for _, r := range inRequestedScope(resources, ns) {
+		if r.Namespace() == ns || r.Name() == ns && (r.Kind() == "Namespace" || r.Kind() == "Project") {
+			return true
+		}
+	}
+	return false
 }
 
 // countObjects is the number of documents that look like Kubernetes objects
@@ -552,23 +617,52 @@ func exitCode(worst, threshold int, incomplete, allowSkipped bool) int {
 	return 0
 }
 
+// quotedList joins names taken from the input.
+func quotedList(names []string) string {
+	out := make([]string, len(names))
+	for i, n := range names {
+		out[i] = collect.Quoted(n)
+	}
+	return strings.Join(out, ", ")
+}
+
 func printText(rep textReport) {
 	fmt.Printf("gpuwarden %s  source=%s  resources=%d  rules=%d\n\n",
 		rep.Version, rep.Source, rep.Resources, rep.Rules)
 	printSkips(rep)
+	printNotChecked(rep)
 	if len(rep.Findings) == 0 {
+		if rep.SkippedResources > 0 {
+			fmt.Println("No findings in what was checked.")
+			return
+		}
 		fmt.Println("No findings.")
 		return
 	}
 	for _, f := range rep.Findings {
-		target := f.Name
+		target := collect.Quoted(f.Name)
 		if f.Namespace != "" {
-			target = f.Namespace + "/" + f.Name
+			target = collect.Quoted(f.Namespace) + "/" + target
 		}
-		fmt.Printf("%-8s %-8s %s %s: %s\n", strings.ToUpper(f.Severity), f.RuleID, f.Kind, target, f.Message)
+		fmt.Printf("%-8s %-8s %s %s: %s\n", strings.ToUpper(f.Severity), f.RuleID, collect.Quoted(f.Kind), target, collect.Escaped(f.Message))
 	}
 	fmt.Printf("\ncritical=%d high=%d medium=%d low=%d\n",
 		rep.Counts["critical"], rep.Counts["high"], rep.Counts["medium"], rep.Counts["low"])
+}
+
+// printNotChecked says, next to the result and not only on stderr, which system
+// namespaces the scan left out.
+func printNotChecked(rep textReport) {
+	if len(rep.SystemNamespaces) > 0 {
+		fmt.Printf("Declared as system namespaces, so not checked and not tenants: %s\n", strings.Join(rep.SystemNamespaces, ", "))
+	}
+	if rep.SkippedResources > 0 {
+		fmt.Printf("NOT CHECKED: %d resources in system namespaces %s (use --include-system)\n",
+			rep.SkippedResources, quotedList(rep.SkippedNamespaces))
+	}
+	if len(rep.SystemNamespaces) > 0 || rep.SkippedResources > 0 {
+		fmt.Println()
+	}
 }
 
 // printSkips lists the rules that did not run. Rules for the other platform
@@ -578,6 +672,7 @@ func printSkips(rep textReport) {
 	var platform []string
 	var explained, missing, notes, versions, settings, releases, files []rules.Skip
 	for _, s := range rep.Skips {
+		s.Detail = collect.Escaped(s.Detail)
 		switch s.Reason {
 		case rules.SkipNotCollected:
 			missing = append(missing, s)

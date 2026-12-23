@@ -146,7 +146,7 @@ func TestQueueBypassGPW052(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := run(t, "GPW-052", tt.manifest, rules.Options{})
+			got := run(t, "GPW-052", tt.manifest, rules.Options{FromCluster: true})
 			if len(got) != tt.want {
 				t.Fatalf("want %d findings, got %+v", tt.want, got)
 			}
@@ -173,7 +173,7 @@ func TestClusterQueueSelectorGPW052(t *testing.T) {
 		{"{namespaceSelector: null}", 0},
 	}
 	for _, tt := range tests {
-		got := run(t, "GPW-052", cq(tt.spec), rules.Options{})
+		got := run(t, "GPW-052", cq(tt.spec), rules.Options{FromCluster: true})
 		if len(got) != tt.want {
 			t.Errorf("%s: want %d, got %+v", tt.spec, tt.want, got)
 			continue
@@ -218,10 +218,10 @@ func TestOptionalAPIsAndSkips(t *testing.T) {
 // its word and the scan is already marked incomplete for GPW-052.
 func TestQueueLabelWhenLocalQueuesNotCollected(t *testing.T) {
 	manifest := kueueCQ + gpuPod(", labels: {kueue.x-k8s.io/queue-name: lq}", "")
-	if got := run(t, "GPW-052", manifest, rules.Options{NotCollected: map[string]bool{"LocalQueue": true}}); len(got) != 0 {
+	if got := run(t, "GPW-052", manifest, rules.Options{FromCluster: true, NotCollected: map[string]bool{"LocalQueue": true}}); len(got) != 0 {
 		t.Errorf("label accepted while LocalQueues are unreadable: %+v", got)
 	}
-	got := run(t, "GPW-052", manifest, rules.Options{})
+	got := run(t, "GPW-052", manifest, rules.Options{FromCluster: true})
 	if len(got) != 1 || !strings.Contains(got[0].Message, "names no LocalQueue") {
 		t.Errorf("message should say why the label does not count: %+v", got)
 	}

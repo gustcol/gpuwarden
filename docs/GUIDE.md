@@ -65,9 +65,9 @@ Scan exit codes: 0 clean, 1 a finding is `high` or worse (change with `--fail-on
 scan is incomplete: some rules did not run because their input could not be
 read, a Slurm rule could not judge a setting it needs, or `--dir` skipped files it could not read (a dangling symlink, a symlink
 that leaves the scanned directory, a malformed file, an object that is not a readable Kubernetes resource such as a `kind` that is not a string or a container list that is not a list, each reported on stderr and
-under `skippedInputs` in the JSON), or the input held no Kubernetes objects at
-all. `--allow-skipped` accepts skipped rules and skipped files, but an empty input
-is always 3. Rules skipped only because they name the other platform are
+under `skippedInputs` in the JSON), or the input held no Kubernetes objects at all, or no object in the
+`--namespace` you named. `--allow-skipped` accepts skipped rules and skipped
+files, but an empty input or namespace is always 3. Rules skipped only because they name the other platform are
 informational and do not change the exit code. `gpuwarden anomaly` uses 3 when
 the telemetry file holds no records. `gpuwarden correlate` uses 3 when an input
 could not be read in full, or a rule was not evaluated or ran degraded
@@ -80,9 +80,10 @@ what `gpuwarden version` and `tool.version` in the JSON report show.
 
 Useful flags: `--namespace <ns>` reads and reports one namespace (live scans:
 it must exist, and it is scanned even if it is a system namespace; with `--dir`
-it is only a filter on the files you give, so a name that matches nothing
-reports the cluster scoped objects and nothing else), `--include-system`
-also checks system namespaces such as kube-system (skipped by default), `--cli oc|kubectl` forces a CLI. If a
+it is only a filter on the files you give, and the scan exits 3 when no object
+is in that namespace), `--include-system` also checks system namespaces such as
+kube-system (a live scan skips them by default), `--system-namespaces` names
+the ones to leave out of a `--dir` scan, `--cli oc|kubectl` forces a CLI. If a
 kind cannot be read (for example NetworkPolicy), the scan warns, skips the
 rules that need it or marks them as run on partial input, and exits 3. An API
 the cluster does not have is not a gap. On OpenShift, a login that can't
@@ -90,6 +91,86 @@ list namespaces reads the projects it can see; that is incomplete too, unless
 `--namespace` names the one you want. Every pod is checked on its own spec;
 a pod finding is merged into its owner's identical finding only when the
 owner chain is verified by uid.
+
+### What a file scan trusts
+
+A file can say anything about the cluster, and whoever opens a pull request
+can add a file. So `scan --dir` takes nothing on trust from what it reads:
+
+- It checks every namespace, `kube-system` and the GPU operator's included. A
+  privileged pod that a change puts there is still a new privileged pod.
+- An SCC object does not make the platform OpenShift. Every rule runs until you
+  pass `--platform`.
+- The SCCs and role bindings in the files do not clear GPW-012, and
+  `status.phase` does not mark a pod as finished.
+- Kueue and Volcano queues in the files do not clear GPW-045 or GPW-052. Only a
+  GPU ResourceQuota does, or a live scan that finds the queue.
+
+For a saved dump of a real cluster you will want to leave the platform out. Name
+it yourself: `--system-namespaces kube-system,kube-public,kube-node-lease,gpu-operator`
+(names or globs, comma list, repeatable). A glob such as `kube-*` would also hide
+a tenant called `kube-team-a`. Add `--platform openshift` where it applies. The report says
+`NOT CHECKED` with the number of resources and the namespaces, and the JSON has
+the same under `skippedNamespaces`. This is a flag and not a config key, so a
+change to a config file in the scanned repository cannot switch it on. The
+service accounts of those namespaces do not count as tenants either, except in
+`kube-public` and `kube-node-lease`, where nothing of Kubernetes runs.
+`--platform-namespaces` is different: those namespaces are not tenants, but
+they are still checked.
+
+`--config` and `--rules` files are trusted. If they live in the repository you
+scan, have changes to them reviewed, or read them from the main branch.
+
+What a clean `--dir` scan does not tell you:
+
+- Grants to service accounts in `kube-system` are not reported, not even
+  cluster-admin, because the platform needs such grants. With `--platform
+  openshift` the same goes for `openshift` and `openshift-*`. Review changes that
+  add one.
+- A ResourceQuota, NetworkPolicy or ServiceAccount in the files counts as if it
+  were applied. A Cilium policy turns GPW-010 for its namespace into a note.
+- Only files ending in `.yaml`, `.yml` or `.json` are read. Other files are not
+  listed as skipped.
+- The pod rules know Pod, Deployment, StatefulSet, DaemonSet, ReplicaSet,
+  ReplicationController, Job, CronJob and DeploymentConfig. A pod template inside
+  another kind, such as PodTemplate, a Volcano Job, PyTorchJob, Rollout,
+  RayCluster or JobSet, is not checked by them. A live scan sees the pods these
+  create.
+- A device plugin config is found by the words in a ConfigMap's `data`. One kept
+  in `binaryData`, or spelled with YAML escapes, is not recognized.
+
+### YAML that means something else to kubectl
+
+The scanner reads manifests the way kubectl does (`sigs.k8s.io/yaml`), so
+`privileged: yes`, `on` and `y` are true, `"yes"` is a string, and a key like `1`
+is the string `"1"`. It also cuts a file into documents where kubectl does: at
+every line that starts with `---`, before any YAML is read, or into JSON values
+when the file starts with `{`. Values and files were compared with
+`sigs.k8s.io/yaml` 1.6.0 and `k8s.io/cli-runtime` 0.38.0.
+
+A file is not read, and the scan exits 3, when it has no single meaning: a
+repeated key, a merge key (`<<`) after a field it also sets, a map or null as a
+key, text after `...`, or text on a separator line. An object may use only the
+plain YAML tags: `!!str`, `!!int`, `!!bool`, `!!float`, `!!null`, `!!map`, `!!seq`
+and `!!binary`. The same goes for a security field with the wrong type, such as
+`privileged: "true"`, for a list item that is not an object, and for an
+object with only one of `kind` and `apiVersion`. The reason is under
+`skippedInputs`.
+
+A document with neither `kind` nor `apiVersion`, such as a Helm `values.yaml` or a
+CI config, is ignored, because kubectl refuses to apply it. So are three files with
+only one of the two, known by name and content: a Helm `Chart.yaml`, the
+`index.yaml` of a Helm repository, and a `kustomization.yaml`. The scan stays
+complete, and it says on stderr and under `ignoredFiles` how many files that were
+and names a few. When a key only looks like one of the two (`Kind`, or `kind` with
+an invisible character in it), the scan exits 3.
+
+Scan rendered output, not sources: `helm template` or `kustomize build` into a
+folder, then `scan --dir` on that folder. A Kustomize patch without a kind is
+ignored here and still changes what is applied, and so do patches written inside
+a `kustomization.yaml` and Helm values. A JSON patch in a file of its own (a list
+with `op` and `path`) gives exit 3. A chart
+template is usually not valid YAML before it is rendered, which gives exit 3.
 
 ### Demos without a GPU
 
@@ -186,7 +267,7 @@ See [docs/LAB.md](LAB.md) for the first run in a lab cluster.
 The catalogue is `pkg/rules/catalogue.yaml`. Each rule names a built-in check
 from `pkg/rules/checks*.go`. Every rule has a manifest that breaks it in
 `test/fixtures/bad` and the test suite fails if a rule stops firing. GPW-022 is
-Kubernetes only: to see it on those fixtures, pass `--platform kubernetes`.
+Kubernetes only: it does not run on them with `--platform openshift`.
 
 Rules GPW-001 to GPW-029 cover pod settings, GPU use, namespaces, RBAC, Pod
 Security Admission and OpenShift SCCs. `bin/gpuwarden rules` lists them with
@@ -345,8 +426,9 @@ Things worth knowing about these rules:
   directories, `/run/nvidia`, `/var/run/nvidia-container-devices` and
   `/proc/driver/nvidia`, and paths under them. Host paths are cleaned first, so
   `/dev//shm` and `/dev/./nvidia0` are caught.
-- `kube-flannel` is a platform namespace only when it holds a flannel
-  DaemonSet. Otherwise it is an ordinary namespace.
+- In a live scan `kube-flannel` is a platform namespace only when it holds a
+  flannel DaemonSet. Otherwise, and in a `--dir` scan, it is an ordinary
+  namespace.
 - GPW-030 to GPW-034, GPW-040 and GPW-041 report one finding per webhook configuration
   (and, for GPW-034, per service namespace) and list the webhook names, so a
   policy engine with a dozen webhooks is one line.
@@ -425,11 +507,11 @@ marked kubernetes only. OpenShift admits pods through SCCs and its label
 syncer manages the PSA labels on tenant namespaces, so a missing label is
 normal there. The platform is never guessed from labels or annotations,
 because tenants can set those. `scan --live` takes it from the cluster
-(whether the `security.openshift.io` API is served), `scan --dir` from the
-presence of SCC objects in the manifests (if a live cluster doesn't answer
-clearly, the platform is `unknown` and the scan is incomplete), and
-`--platform` overrides both
-(`--openshift` is an alias for `--platform openshift`). The same value decides
+(whether the `security.openshift.io` API is served). If the cluster doesn't
+answer clearly, the platform is `unknown` and the scan is incomplete.
+`scan --dir` does not know the platform, even when the manifests hold SCCs, so
+every rule runs. `--platform` sets it for both (`--openshift` is an alias for
+`--platform openshift`). The same value decides
 whether `openshift-*` namespaces count as system namespaces. Skipped rules,
 with the reason (`platform` or `not-collected`), are listed in the text output
 and in the JSON report. The
@@ -437,7 +519,7 @@ rules about a label that is set to privileged or baseline (GPW-023, GPW-024)
 run on both platforms, because that is a deliberate choice.
 
 Some rules look past the single object. GPW-017 follows the pod, then its
-ServiceAccount, then the default (token mounted). On OpenShift, GPW-012 drops
+ServiceAccount, then the default (token mounted). In a live scan of OpenShift, GPW-012 drops
 the finding on a workload template when no SCC its ServiceAccount may use
 admits an arbitrary UID (read from SCCs and RBAC, never from live pods);
 otherwise it stays. Findings on cluster scoped bindings

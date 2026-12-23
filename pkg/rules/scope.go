@@ -14,15 +14,28 @@ import (
 
 // Options tune one evaluation run.
 type Options struct {
+	// FromCluster says the resources were read from the API server by the
+	// scanner itself. Only then do they prove anything about the platform: a
+	// tenant cannot write the status of a ClusterPolicy, but whoever opens a
+	// pull request can write it into a file. Leave it false for files and for
+	// input you did not collect. Then every namespace is checked unless
+	// SystemNamespaces names it, and no object exempts another by saying that
+	// the platform put it there.
+	FromCluster bool
 	// Platform is kubernetes, openshift, or "" when it is not known (a --dir
-	// scan without SCC objects). It decides which rules apply and which
+	// scan without --platform). It decides which rules apply and which
 	// namespace names are reserved: openshift and openshift-* are system
 	// namespaces only on OpenShift, because on plain Kubernetes anyone can
-	// create them. The same value drives both, so they cannot disagree.
+	// create them. The same value drives both, so they cannot disagree. For
+	// files it must come from the user, never from the files.
 	Platform string
 	// IncludeSystem also evaluates objects in system namespaces
 	// (kube-system, openshift-*, the GPU operator namespaces, ...).
 	IncludeSystem bool
+	// SystemNamespaces are names or path.Match globs the user declared to be
+	// system namespaces (--system-namespaces). They are skipped like
+	// kube-system in a live scan, and their service accounts are not tenants.
+	SystemNamespaces []string
 	// NotCollected holds the kinds the collector could not read. Rules that
 	// need one of them are skipped, because "I could not look" must not turn
 	// into "there is no NetworkPolicy".
@@ -225,6 +238,12 @@ func Incomplete(skips []Skip) bool {
 type scope struct {
 	platform string
 	owners   *ownerIndex
+	// fromCluster mirrors Options.FromCluster.
+	fromCluster bool
+	// looksPlatform is system plus what the input claims about itself. In a
+	// file scan that proves nothing, so use it only where it can add a finding
+	// or raise a severity, never to exempt anything.
+	looksPlatform func(ns string) bool
 	// notCollected mirrors Options.NotCollected.
 	notCollected map[string]bool
 	// noted holds, during one check call, the tenant namespaces a message is
@@ -253,6 +272,29 @@ type scope struct {
 	fab *fabricPorts
 	// idx caches the by-kind and by-namespace index of the scan.
 	idx *resIndex
+}
+
+// newScope builds the part of a scope that every user of it needs.
+func newScope(resources []model.Resource, o Options) *scope {
+	system := platformSystem(resources, o)
+	looks := system
+	if !o.FromCluster {
+		claimed := o
+		claimed.FromCluster = true
+		if claimed.Platform == "" {
+			claimed.Platform = DetectPlatform(resources)
+		}
+		looks = platformSystem(resources, claimed)
+	}
+	return &scope{system: system, looksPlatform: looks, platform: o.Platform, fromCluster: o.FromCluster, notCollected: o.NotCollected}
+}
+
+// finished reports whether a pod has ended and holds nothing any more. In a
+// file the status says nothing: the API server ignores it when the file is
+// applied, and the pod runs.
+func (s *scope) finished(pod model.Resource) bool {
+	phase := model.Str(pod, "status", "phase")
+	return s.fromCluster && (phase == "Succeeded" || phase == "Failed")
 }
 
 // draIndex returns the DRA index (device classes, claims, templates, slices).
@@ -323,7 +365,7 @@ func (s *scope) tenant(ns string) bool {
 }
 
 // holdsGPUOperator finds the namespaces that really hold the GPU operator.
-// Two things prove it:
+// Two things prove it, in a live scan only (see Options.FromCluster):
 //
 //   - the namespace a collected ClusterPolicy reports in status.namespace.
 //     A ClusterPolicy is cluster scoped and the operator writes its status, so
@@ -384,15 +426,31 @@ func holdsFlannel(resources []model.Resource) map[string]bool {
 	return out
 }
 
+// declaredSystem reports whether the user named ns in SystemNamespaces.
+func (o Options) declaredSystem(ns string) bool {
+	for _, p := range o.SystemNamespaces {
+		if ok, _ := path.Match(p, ns); ok {
+			return ns != ""
+		}
+	}
+	return false
+}
+
 // platformSystem returns the test for "this namespace belongs to the
-// platform", for the platform and resources of this scan.
+// platform", for the platform and resources of this scan. The kube-* names
+// count everywhere, because every cluster has them. What the resources say
+// counts only when they come from a cluster.
 func platformSystem(resources []model.Resource, o Options) func(ns string) bool {
-	gpu := holdsGPUOperator(resources)
-	flannel := holdsFlannel(resources)
+	var gpu, flannel map[string]bool
+	if o.FromCluster {
+		gpu, flannel = holdsGPUOperator(resources), holdsFlannel(resources)
+	}
 	return func(ns string) bool {
 		switch {
 		case ns == "":
 			return false
+		case o.declaredSystem(ns):
+			return true
 		case model.IsSystemNamespace(ns):
 			return true
 		case o.openshift() && model.IsOpenShiftNamespace(ns):
@@ -402,10 +460,16 @@ func platformSystem(resources []model.Resource, o Options) func(ns string) bool 
 	}
 }
 
-// systemFilter is platformSystem except that a namespace the user named with
-// --namespace is never skipped.
+// systemFilter returns the test for "this namespace is not checked". In a live
+// scan that is every platform namespace. In a file scan it is only what the
+// user declared: a file that puts a privileged pod into kube-system is a
+// change someone is about to make, not something the platform already runs. A
+// namespace the user named with --namespace is never skipped.
 func systemFilter(resources []model.Resource, o Options) func(ns string) bool {
-	system := platformSystem(resources, o)
+	system := o.declaredSystem
+	if o.FromCluster {
+		system = platformSystem(resources, o)
+	}
 	return func(ns string) bool { return ns != o.Explicit && system(ns) }
 }
 

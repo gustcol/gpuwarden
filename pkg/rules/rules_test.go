@@ -158,7 +158,7 @@ func TestSystemNamespacesAreSkipped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if f := rules.EvaluateWith(rs, res, rules.Options{Platform: "openshift"}); len(f) != 0 {
+	if f := rules.EvaluateWith(rs, res, rules.Options{FromCluster: true, Platform: "openshift"}); len(f) != 0 {
 		t.Errorf("system namespaces produced findings: %+v", f)
 	}
 }
@@ -286,7 +286,11 @@ metadata: {name: r, namespace: tenant-x}
 		t.Errorf("kubernetes should skip the SCC rules, got %v", skipped)
 	}
 	scc, _ := collect.Decode([]byte("apiVersion: security.openshift.io/v1\nkind: SecurityContextConstraints\nmetadata: {name: x}\n"))
-	if p, why := rules.ResolvePlatform("auto", false, false, scc); p != "openshift" || why != "scc-objects" {
+	if p, why := rules.ResolvePlatform("auto", true, false, scc); p != "openshift" || why != "scc-objects" {
+		t.Errorf("live with SCC = %q (%s)", p, why)
+	}
+	// Anyone who can change a file can add an SCC to it.
+	if p, why := rules.ResolvePlatform("auto", false, false, scc); p != "" || why != "undetermined" {
 		t.Errorf("dir with SCC = %q (%s)", p, why)
 	}
 }

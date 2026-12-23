@@ -59,7 +59,7 @@ func deployDoc(sa string) string {
 
 func templateFinding(t *testing.T, doc, platform string, notCollected ...string) bool {
 	t.Helper()
-	opts := rules.Options{Platform: platform, NotCollected: map[string]bool{}}
+	opts := rules.Options{FromCluster: true, Platform: platform, NotCollected: map[string]bool{}}
 	for _, k := range notCollected {
 		opts.NotCollected[k] = true
 	}

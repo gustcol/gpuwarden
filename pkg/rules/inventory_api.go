@@ -24,7 +24,7 @@ type GPUSharing struct {
 // or a standalone device plugin DaemonSet, in input order. Entries with fewer
 // than two replicas are kept: they say the config exists and splits nothing.
 func GPUSharingConfigs(all []model.Resource, o Options) []GPUSharing {
-	sc := &scope{system: platformSystem(all, o), platform: o.Platform, notCollected: o.NotCollected}
+	sc := newScope(all, o)
 	var out []GPUSharing
 	for _, res := range all {
 		for _, e := range sharingConfigsOf(res, all, sc) {
@@ -40,7 +40,7 @@ func GPUSharingConfigs(all []model.Resource, o Options) []GPUSharing {
 // GPUResourceNames returns the extra resource names the sharing configs
 // advertise GPUs under, for IsGPUResource and RequestsGPU.
 func GPUResourceNames(all []model.Resource, o Options) map[string]bool {
-	sc := &scope{system: platformSystem(all, o), platform: o.Platform, notCollected: o.NotCollected}
+	sc := newScope(all, o)
 	return sc.gpuResources(all)
 }
 
@@ -56,8 +56,8 @@ func RequestsGPU(container map[string]any, extra map[string]bool) bool {
 // same tenant filter (declared platform namespaces, --tenant-namespaces) and
 // same DRA drivers.
 func inventoryScope(all []model.Resource, o Options) *scope {
-	sc := &scope{system: platformSystem(all, o), platform: o.Platform, notCollected: o.NotCollected,
-		declared: map[string]bool{}, tenantPatterns: o.TenantNamespaces, gpuDrivers: o.GPUDrivers}
+	sc := newScope(all, o)
+	sc.declared, sc.tenantPatterns, sc.gpuDrivers = map[string]bool{}, o.TenantNamespaces, o.GPUDrivers
 	for _, ns := range o.PlatformNamespaces {
 		sc.declared[ns] = true
 	}

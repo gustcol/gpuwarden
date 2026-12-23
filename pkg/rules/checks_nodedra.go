@@ -27,7 +27,7 @@ func tenantGPUNamespacesOnNode(node string, all []model.Resource, sc *scope) []s
 		if !sc.workload(p.Namespace()) {
 			continue
 		}
-		if ph := model.Str(p, "status", "phase"); ph == "Succeeded" || ph == "Failed" {
+		if sc.finished(p) {
 			continue
 		}
 		spec, _ := model.PodSpec(p)

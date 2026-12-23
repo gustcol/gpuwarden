@@ -44,11 +44,13 @@ use the schema in this repository, or open the objects in your copy.
 | `platformSource` | string | `flag`, `api-discovery`, `scc-objects`, `no-scc-api` or `undetermined`. Always `flag` for Slurm |
 | `skippedRules` | array | Rules that did not run, sorted by id. Each has `ruleId`, `reason` (`platform` or `not-collected`) and `detail`. `platform` also covers GPW-114 on a Slurm release older than 25.11. A rule that ran but did not judge some namespaces is not listed here, see `notes` |
 | `notes` | array | Optional, left out when empty. Rules that ran but did not judge some namespaces, a component version or a setting. Each has `ruleId`, `reason` (`cilium-not-evaluated`: a Cilium policy guards the namespaces and GPUWarden does not evaluate it), `namespaces` (sorted) and `detail`; `version-unknown`: GPW-056 or GPW-113 could not read or judge a version, `namespaces` is empty and `detail` names the component; `setting-unknown`: a Slurm rule did not find a value it needs, or found one in a form it does not know, `namespaces` is empty and `detail` names it. `release-unchecked`: the Slurm release is not one the rules were checked against, `namespaces` is empty. Not skips. Only `setting-unknown` makes the scan incomplete; `partition-file`: an InfiniBand scan found `partition_config_file` in `opensm.conf`, and `detail` names the path `partitions.conf` was read as a copy of |
-| `skippedInputs` | array | Optional, left out when empty. Manifest files of a `--dir` scan that were not read (dangling symlink, symlink out of the scanned directory, unreadable, not valid YAML). Each has `path` (relative to the directory) and `reason`. Any entry makes the scan incomplete (exit 3) |
+| `skippedInputs` | array | Optional, left out when empty. Manifest files of a `--dir` scan that were not read (dangling symlink, symlink out of the scanned directory, unreadable, not valid YAML or YAML with more than one meaning), list items and objects that could not be read or have only one of `kind` and `apiVersion`, and a `--namespace` that no object is in. Each has `path` (relative to the directory, or the `--namespace` option) and `reason`. Any entry makes the scan incomplete (exit 3) |
+| `ignoredFiles` | object | Optional, left out when there are none. Files of a `--dir` scan with a document that has neither `kind` nor `apiVersion`, such as a Helm `values.yaml`, or with a Helm `Chart.yaml` or `index.yaml`, or a `kustomization.yaml` with only one of the two: `count` and `examples` (at most 5 paths). Information only, the scan stays complete |
+| `skippedNamespaces` | object | Optional, left out when nothing was skipped. System namespaces that no rule looked at: `resources` (how many objects are in them) and `namespaces` (sorted). In a `--dir` scan only namespaces named with `--system-namespaces` can be here |
 | `startedAt`, `finishedAt` | string | RFC 3339, UTC |
 | `catalogue` | object | `ruleCount`, `bySeverity`, and `rules`: id, severity, platforms and `applied` for each rule |
 | `summary` | object | `resources` in scope (see below), `findings` count, `bySeverity` (all four keys always present) |
-| `scope` | object | What the operator told the scanner. Left out when nothing was declared (no namespaces, config, profile, `--fail-on`, or live cluster). All fields are optional: `platformNamespaces` (sorted namespaces declared to be platform components, from `--platform-namespaces`, `--config` or `--profile`; not tenants for GPW-034 to GPW-039, still scanned otherwise), `tenantNamespaces` (when set, only these names or globs are tenants), `gpuDrivers`, `failOn` (effective threshold, recorded only when `--fail-on` or the config file set it, not for the default), `profile`, and `cluster` with `server` (API server URL) and `context` for a live scan. The effective values are recorded after the config file, profile and flags are combined. The kubeconfig path is not recorded |
+| `scope` | object | What the operator told the scanner. Left out when nothing was declared (no namespaces, config, profile, `--fail-on`, or live cluster). All fields are optional: `platformNamespaces` (sorted namespaces declared to be platform components, from `--platform-namespaces`, `--config` or `--profile`; not tenants for GPW-034 to GPW-039, still scanned otherwise), `systemNamespaces` (names and globs from `--system-namespaces`, not tenants and not scanned), `tenantNamespaces` (when set, only these names or globs are tenants), `gpuDrivers`, `failOn` (effective threshold, recorded only when `--fail-on` or the config file set it, not for the default), `profile`, and `cluster` with `server` (API server URL) and `context` for a live scan. The effective values are recorded after the config file, profile and flags are combined. The kubeconfig path is not recorded |
 | `findings` | array | Always an array, `[]` when clean |
 | `cluster` | object | Optional, see below |
 | `inventory` | object | Optional, see below |
@@ -175,9 +177,9 @@ default:
 - A live scan is `openshift` when the cluster serves the
   `security.openshift.io` API (`api-discovery`), or when SCC objects were
   read (`scc-objects`). Otherwise it is `kubernetes` (`no-scc-api`).
-- A `--dir` scan is `openshift` when SecurityContextConstraints are among the
-  manifests (`scc-objects`), and `unknown` otherwise (`undetermined`), in
-  which case every rule runs.
+- A `--dir` scan is `unknown` (`undetermined`) and every rule runs. SCCs among
+  the manifests do not change that. Reports from older builds could say
+  `openshift` with `scc-objects` here.
 
 Labels, annotations and apiVersions on workloads or namespaces are never
 used, since tenants write them.

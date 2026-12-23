@@ -6,15 +6,12 @@
 package collect
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
+	"maps"
 	"strings"
 
-	"gopkg.in/yaml.v3"
-
+	"github.com/gustcol/gpuwarden/pkg/kubeyaml"
 	"github.com/gustcol/gpuwarden/pkg/model"
 )
 
@@ -27,7 +24,7 @@ func FromDir(dir string) ([]model.Resource, error) {
 		return nil, err
 	}
 	if len(r.Skipped) > 0 {
-		return nil, fmt.Errorf("%s: %s", r.Skipped[0].Path, r.Skipped[0].Reason)
+		return nil, fmt.Errorf("%s: %s", Quoted(r.Skipped[0].Path), r.Skipped[0].Reason)
 	}
 	return r.Resources, nil
 }
@@ -47,37 +44,51 @@ func DecodeJSON(data []byte) ([]model.Resource, error) {
 }
 
 // Decode parses one or more YAML or JSON documents and flattens List objects.
+// Documents and values are the ones kubectl would send, see pkg/kubeyaml.
 func Decode(data []byte) ([]model.Resource, error) {
 	var out []model.Resource
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	for {
-		var doc map[string]any
-		err := dec.Decode(&doc)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		if doc == nil {
-			continue
-		}
+	err := kubeyaml.Documents(data, func(doc map[string]any) error {
 		out = append(out, flatten(doc)...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
+// flatten opens a List the way kubectl does. For kubectl every object with
+// items is a list, whatever its kind, so an object of another kind is returned
+// next to what it holds. An item whose kind and apiVersion are both missing or
+// empty gets those of the list (a PodList holds Pods). An item that is not an object is returned as
+// model.NotRead: it must not disappear.
 func flatten(doc map[string]any) []model.Resource {
 	kind, _ := doc["kind"].(string)
-	items, hasItems := doc["items"].([]any)
-	if !strings.HasSuffix(kind, "List") || !hasItems {
-		return []model.Resource{doc}
-	}
+	rawItems, hasItems := doc["items"]
+	items, isArray := rawItems.([]any)
+	isList := strings.HasSuffix(kind, "List")
 	var out []model.Resource
-	for _, item := range items {
-		if m, ok := item.(map[string]any); ok {
-			out = append(out, flatten(m)...)
+	switch {
+	case !hasItems || kind == "":
+		return []model.Resource{doc}
+	case !isList:
+		out = append(out, doc)
+	case !isArray && rawItems != nil:
+		return []model.Resource{model.NotRead("the items of a list are not an array")}
+	}
+	for i, item := range items {
+		m, ok := item.(map[string]any)
+		if !ok {
+			out = append(out, model.NotRead(fmt.Sprintf("item %d of a list is not an object", i+1)))
+			continue
 		}
+		if unset(m["kind"]) && unset(m["apiVersion"]) {
+			m = maps.Clone(m)
+			m["kind"], m["apiVersion"] = strings.TrimSuffix(kind, "List"), doc["apiVersion"]
+		}
+		out = append(out, flatten(m)...)
 	}
 	return out
 }
+
+func unset(v any) bool { return v == nil || v == "" }

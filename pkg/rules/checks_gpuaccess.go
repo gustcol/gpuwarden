@@ -383,8 +383,12 @@ func hasGPUQuota(ns string, all []model.Resource, sc *scope) bool {
 // collected, whose namespaceSelector matches the namespace and which has a
 // nominalQuota for the resource. Anything missing from the data means no.
 // This is a statement about the namespace; whether each workload actually
-// carries a queue is GPW-052's question.
+// carries a queue is GPW-052's question. A queue in a file limits nothing: the
+// file does not show that Kueue runs, or that this queue is the one in use.
 func kueueCapsResource(ns, resource string, all []model.Resource, sc *scope) bool {
+	if !sc.fromCluster {
+		return false
+	}
 	// Kueue only limits what goes through it. Every workload in the namespace
 	// that asks for this resource must be queue-managed, or one unqueued pod
 	// is enough to use GPUs without any cap.
@@ -395,7 +399,7 @@ func kueueCapsResource(ns, resource string, all []model.Resource, sc *scope) boo
 		if !ok {
 			continue
 		}
-		if p := model.Str(r, "status", "phase"); p == "Succeeded" || p == "Failed" {
+		if sc.finished(r) {
 			continue
 		}
 		asks := false
@@ -487,6 +491,14 @@ func checkQueueBypass(res model.Resource, all []model.Resource, sc *scope) []str
 		kueueOK, why = queueManaged(res, all, sc)
 	}
 	managed := kueueOK || (volcano && model.Str(spec, "schedulerName") == volcanoScheduler)
+	if managed && !sc.fromCluster {
+		// Queues in files can add this finding but not remove it.
+		if hasGPUQuota(res.Namespace(), all, sc) {
+			return nil
+		}
+		return []string{fmt.Sprintf("GPU workload relies on a queue, and namespace %s has no GPU ResourceQuota. Files do not show that the queue is in force in the cluster. Add a GPU ResourceQuota, or check it with a live scan",
+			res.Namespace())}
+	}
 	if managed || hasGPUQuota(res.Namespace(), all, sc) {
 		return nil
 	}

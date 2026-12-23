@@ -58,12 +58,12 @@ func TestNvidiaNonGPUResourcesAreNotGPUs(t *testing.T) {
 			"apiVersion: v1\nkind: Pod\nmetadata: {name: a, namespace: tenant-a}\nspec:\n  nodeName: n1\n  containers: [{name: c, resources: {limits: {" + res + ": 1}}}]\n---\n"
 	}
 	for _, res := range []string{"nvidia.com/hostdev", "nvidia.com/rdma_shared_device_a", "nvidia.com/sriov_netdevice"} {
-		if got := run(t, "GPW-045", pod(res), rules.Options{}); len(got) != 0 {
+		if got := run(t, "GPW-045", pod(res), rules.Options{FromCluster: true}); len(got) != 0 {
 			t.Errorf("GPW-045 on %s: %+v", res, got)
 		}
 	}
 	for _, res := range []string{"nvidia.com/gpu", "nvidia.com/gpu.shared", "nvidia.com/mig-1g.5gb"} {
-		if got := run(t, "GPW-045", pod(res), rules.Options{}); len(got) != 1 {
+		if got := run(t, "GPW-045", pod(res), rules.Options{FromCluster: true}); len(got) != 1 {
 			t.Errorf("GPW-045 on %s: %+v", res, got)
 		}
 	}
@@ -84,10 +84,10 @@ func TestZeroGPURequestNeedsNoQuota(t *testing.T) {
 	pod := func(q string) string {
 		return ns + "apiVersion: v1\nkind: Pod\nmetadata: {name: a, namespace: tenant-a}\nspec: {containers: [{name: c, resources: {limits: {nvidia.com/gpu: " + q + "}}}]}\n---\n"
 	}
-	if got := run(t, "GPW-045", pod(`"0"`), rules.Options{}); len(got) != 0 {
+	if got := run(t, "GPW-045", pod(`"0"`), rules.Options{FromCluster: true}); len(got) != 0 {
 		t.Errorf("zero request: %+v", got)
 	}
-	if got := run(t, "GPW-045", pod(`"1"`), rules.Options{}); len(got) != 1 {
+	if got := run(t, "GPW-045", pod(`"1"`), rules.Options{FromCluster: true}); len(got) != 1 {
 		t.Errorf("one GPU: %+v", got)
 	}
 }
@@ -121,10 +121,10 @@ func TestQuotaDefinitionIsShared(t *testing.T) {
 			if tt.capped {
 				want = 0
 			}
-			if got := run(t, "GPW-045", gpu+gpuQuota(tt.quota), rules.Options{}); len(got) != want {
+			if got := run(t, "GPW-045", gpu+gpuQuota(tt.quota), rules.Options{FromCluster: true}); len(got) != want {
 				t.Errorf("GPW-045: want %d, got %+v", want, got)
 			}
-			if got := run(t, "GPW-052", cq+gpu+gpuQuota(tt.quota), rules.Options{}); len(got) != want {
+			if got := run(t, "GPW-052", cq+gpu+gpuQuota(tt.quota), rules.Options{FromCluster: true}); len(got) != want {
 				t.Errorf("GPW-052: want %d, got %+v", want, got)
 			}
 		})
@@ -206,7 +206,7 @@ func TestKueueOwnerChainGPW052(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := run(t, "GPW-052", tt.manifest, rules.Options{})
+			got := run(t, "GPW-052", tt.manifest, rules.Options{FromCluster: true})
 			if len(got) != tt.want {
 				t.Fatalf("want %d findings, got %+v", tt.want, got)
 			}
@@ -216,7 +216,7 @@ func TestKueueOwnerChainGPW052(t *testing.T) {
 	cron := "apiVersion: batch/v1\nkind: CronJob\nmetadata: {name: c, namespace: tenant-a, uid: cron-uid" + kueueQueueMeta + "}\nspec:\n  jobTemplate:\n    spec:\n      template:\n        spec: {containers: [{name: c, resources: {limits: {nvidia.com/gpu: 1}}}]}\n---\n"
 	job := "apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: j\n  namespace: tenant-a\n  uid: job-uid\n  ownerReferences: [{apiVersion: batch/v1, kind: CronJob, name: c, uid: cron-uid, controller: true}]\n" +
 		"spec:\n  template:\n    spec: {containers: [{name: c, resources: {limits: {nvidia.com/gpu: 1}}}]}\n---\n"
-	if got := run(t, "GPW-052", kueueCQ+kueueLQ+nsAB+cron+job+ownedGPUPod(jobRef), rules.Options{}); len(got) != 0 {
+	if got := run(t, "GPW-052", kueueCQ+kueueLQ+nsAB+cron+job+ownedGPUPod(jobRef), rules.Options{FromCluster: true}); len(got) != 0 {
 		t.Errorf("two level chain: %+v", got)
 	}
 }
@@ -251,7 +251,7 @@ func TestKueueQuotaGPW045(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := run(t, "GPW-045", tt.manifest, rules.Options{}); len(got) != tt.want {
+			if got := run(t, "GPW-045", tt.manifest, rules.Options{FromCluster: true}); len(got) != tt.want {
 				t.Fatalf("want %d findings, got %+v", tt.want, got)
 			}
 		})

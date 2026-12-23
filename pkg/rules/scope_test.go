@@ -13,7 +13,7 @@ import (
 
 func decode(t *testing.T, doc string) []rules.Finding {
 	t.Helper()
-	return evalOpts(t, doc, rules.Options{})
+	return evalOpts(t, doc, rules.Options{FromCluster: true})
 }
 
 func evalOpts(t *testing.T, doc string, opts rules.Options) []rules.Finding {
@@ -51,7 +51,7 @@ func TestPodsInSystemNamespacesAreSkippedByDefault(t *testing.T) {
 	if f := decode(t, systemPod); len(f) != 0 {
 		t.Fatalf("system pod produced findings: %+v", f)
 	}
-	if f := evalOpts(t, systemPod, rules.Options{IncludeSystem: true}); len(f) == 0 {
+	if f := evalOpts(t, systemPod, rules.Options{FromCluster: true, IncludeSystem: true}); len(f) == 0 {
 		t.Fatal("IncludeSystem should bring the findings back")
 	}
 }
@@ -300,15 +300,15 @@ func TestSkippedSystemListsNamespaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Plain Kubernetes: openshift-x is a tenant namespace.
-	n, ns := rules.SkippedSystem(res, rules.Options{})
+	n, ns := rules.SkippedSystem(res, rules.Options{FromCluster: true})
 	if n != 2 || strings.Join(ns, ",") != "kube-system" {
 		t.Fatalf("kubernetes: got %d in %v", n, ns)
 	}
-	n, ns = rules.SkippedSystem(res, rules.Options{Platform: "openshift"})
+	n, ns = rules.SkippedSystem(res, rules.Options{FromCluster: true, Platform: "openshift"})
 	if n != 3 || strings.Join(ns, ",") != "kube-system,openshift-x" {
 		t.Fatalf("openshift: got %d in %v", n, ns)
 	}
-	if n, _ := rules.SkippedSystem(res, rules.Options{IncludeSystem: true}); n != 0 {
+	if n, _ := rules.SkippedSystem(res, rules.Options{FromCluster: true, IncludeSystem: true}); n != 0 {
 		t.Fatalf("nothing is skipped with IncludeSystem, got %d", n)
 	}
 }
@@ -320,7 +320,7 @@ func TestOpenShiftPrefixIsOnlySystemOnOpenShift(t *testing.T) {
 	if f := decode(t, doc); len(f) != 1 {
 		t.Fatalf("plain Kubernetes: tenant namespace must be scanned, got %+v", f)
 	}
-	if f := evalOpts(t, doc, rules.Options{Platform: "openshift"}); len(f) != 0 {
+	if f := evalOpts(t, doc, rules.Options{FromCluster: true, Platform: "openshift"}); len(f) != 0 {
 		t.Fatalf("OpenShift: openshift-* is system, got %+v", f)
 	}
 }
@@ -349,10 +349,10 @@ spec: {template: {spec: {containers: [{name: c}]}}}
 }
 
 func TestExplicitNamespaceIsEvaluatedEvenIfSystem(t *testing.T) {
-	if f := evalOpts(t, systemPod, rules.Options{Explicit: "kube-system"}); len(f) == 0 {
+	if f := evalOpts(t, systemPod, rules.Options{FromCluster: true, Explicit: "kube-system"}); len(f) == 0 {
 		t.Fatal("an explicitly named namespace must be scanned")
 	}
-	if f := evalOpts(t, systemPod, rules.Options{Explicit: "other"}); len(f) != 0 {
+	if f := evalOpts(t, systemPod, rules.Options{FromCluster: true, Explicit: "other"}); len(f) != 0 {
 		t.Fatal("other system namespaces stay skipped")
 	}
 }

@@ -24,9 +24,17 @@ spec:
     metadata:
       labels: {app: nvidia-device-plugin-daemonset}
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
       containers:
         - name: plugin
           image: nvcr.io/nvidia/k8s-device-plugin:v0.17.0
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
 ---
 apiVersion: v1
 kind: ConfigMap

@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -46,13 +47,42 @@ func Printable(s string) string {
 	if len(s) > 80 {
 		s = strings.ToValidUTF8(s[:80], "") + "..."
 	}
-	for _, r := range s {
-		if !unicode.IsPrint(r) || r == unicode.ReplacementChar {
-			return strconv.QuoteToASCII(s)
-		}
-	}
-	return s
+	return Quoted(s)
 }
+
+// ciMarker starts a command in the logs of several CI systems, such as ##vso[ or
+// ##teamcity[, also in the middle of a line. A command that starts with "::" needs a line of its own,
+// and a line end never gets through.
+var ciMarker = regexp.MustCompile(`##+`)
+
+// Quoted is a name taken from the input, such as a file name, quoted when
+// Escaped would change it.
+func Quoted(s string) string {
+	if Escaped(s) == s {
+		return s
+	}
+	return Escaped(strconv.QuoteToASCII(s))
+}
+
+// Escaped is a text with such names in it, without characters that could start
+// a line, color a terminal or reorder text, and without a CI command.
+func Escaped(s string) string {
+	if strings.ContainsFunc(s, unfit) {
+		var b strings.Builder
+		for _, r := range s {
+			if unfit(r) {
+				q := strconv.QuoteToASCII(string(r))
+				b.WriteString(q[1 : len(q)-1])
+			} else {
+				b.WriteRune(r)
+			}
+		}
+		s = b.String()
+	}
+	return ciMarker.ReplaceAllStringFunc(s, func(m string) string { return strings.ReplaceAll(m, "#", `\x23`) })
+}
+
+func unfit(r rune) bool { return !unicode.IsPrint(r) || r == unicode.ReplacementChar }
 
 // labels gives each name its printable form. Names are identities and stay
 // apart even when their printable forms are cut or quoted to the same text:
