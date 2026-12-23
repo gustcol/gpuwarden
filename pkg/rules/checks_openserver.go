@@ -128,16 +128,19 @@ func serverLaunch(words []string, i int) string {
 }
 
 // outputVar stands for the output of one command, pipedVar for the output of
-// anything more, where the words may not be what they seem.
+// anything more, where the words may not be what they seem. Neither can be the
+// name of a variable.
 const (
-	outputVar = "__output"
-	pipedVar  = "__piped"
+	outputVar = "\x01output"
+	pipedVar  = "\x01piped"
 )
 
 var variableName = regexp.MustCompile(`^[A-Za-z_]\w*$`)
 
 // maskSubstitutions puts a variable where a script has $(...) or backquotes,
-// so that splitting it does not break an option from its value. $(NAME) is how
+// so that splitting it does not break an option from its value, and drops the
+// & or | of a redirection such as 2>&1, &> or >|, which is not the end of a
+// command. $(NAME) is how
 // Kubernetes writes a variable. ok is false when the end of one is not found.
 func maskSubstitutions(s string) (string, bool) {
 	var out strings.Builder
@@ -149,6 +152,9 @@ func maskSubstitutions(s string) (string, bool) {
 			if ch == quote {
 				quote = 0
 			}
+		case quote == 0 && (ch == '&' && (i > 0 && (s[i-1] == '>' || s[i-1] == '<') ||
+			i+1 < len(s) && s[i+1] == '>' && (i == 0 || s[i-1] != '&')) || ch == '|' && i > 0 && s[i-1] == '>'):
+			continue
 		case ch == '\\' && i+1 < len(s):
 			out.WriteString(s[i : i+2])
 			i++
@@ -267,14 +273,8 @@ func commandSegments(c map[string]any) (words []string, segments []shellSegment,
 	}
 	script = func(s string, depth int) {
 		for k, command := range split(s) {
-			last := ""
-			if len(words) > start {
-				last = words[len(words)-1]
-			}
-			// A redirection splits a command in two: go on with it. The first
-			// command goes on from the shell that reads it.
-			redirected := strings.HasSuffix(last, ">") || strings.HasSuffix(last, "<") || strings.HasPrefix(command[0], ">")
-			if k > 0 && !redirected {
+			// The first command goes on from the shell that reads it.
+			if k > 0 {
 				end()
 			}
 			put(command, depth)
@@ -392,9 +392,14 @@ func (cc *containerCommand) launches(image string) (found []launched, unknown, m
 				break
 			}
 		}
+		// A command that names a server is never taken for harmless, unless
+		// it asks for help. One that only prints or looks up is not judged.
 		switch {
-		case at < 0 || harmless(one):
+		case at < 0:
 			unknown = unknown || !harmless(one)
+		case slices.Contains(one[at:], "--help") || slices.Contains(one[at:], "--version"):
+		case prints(one[:at]):
+			unknown = true
 		case len(found) == maxLaunches:
 			return found, unknown, true
 		default:
@@ -438,11 +443,19 @@ func (cc *containerCommand) entrypoint(image string) bool {
 	return false
 }
 
+// prints reports words before a launch that only print it or look it up.
+func prints(before []string) bool {
+	return slices.ContainsFunc(before, func(w string) bool {
+		return slices.Contains([]string{"echo", "printf", "which", "pgrep", "pkill", "grep", "test", "[", "[["}, path.Base(w))
+	})
+}
+
 // harmlessCommands serve nothing.
 var harmlessCommands = []string{"sleep", "true", "false", "echo", "printf", "cat", "ls", "mkdir", "cd", "export", "set",
 	"unset", "wait", "trap", "ulimit", "sysctl", "nvidia-smi", "tail", "pgrep", "pkill", "which", "test", "[", "umask",
 	"ln", "cp", "mv", "rm", "chmod", "chown", "date", "tee", "exit", "[[", "grep", "touch", "tr", "done", "fi",
-	"text-generation-benchmark"}
+	// What these fetch is harmless until another command runs it.
+	"curl", "wget", "text-generation-benchmark"}
 
 // harmless reports a command that is known to start no server.
 func harmless(words []string) bool {
@@ -473,6 +486,12 @@ func harmless(words []string) bool {
 					(next == "serve" && slices.Contains(words, "--help"))
 			case "ollama":
 				return slices.Contains([]string{"pull", "create", "list", "show", "run", "rm", "cp", "stop", "ps", "--version", "-v", "--help"}, next)
+			case "hf", "huggingface-cli":
+				return next == "download"
+			case "pip", "pip3":
+				return next == "install"
+			case "uv":
+				return next == "pip" && len(words) > 2 && words[2] == "install"
 			case "text-generation-server":
 				return next == "download-weights"
 			}
@@ -605,7 +624,7 @@ func (cc *containerCommand) resolve(s setting) setting {
 	name := m[1] + m[2] + m[3]
 	e := cc.env[name]
 	if e == nil {
-		return setting{from: s.from, set: true, unknown: s.from + " names " + name + ", which the spec does not set"}
+		return setting{from: s.from, set: true, unknown: s.from + " uses " + name + ", a command or a variable that the spec does not set"}
 	}
 	out := cc.entry(name, e)
 	if strings.Contains(out.value, "$") {
@@ -623,7 +642,13 @@ var keywords = []string{"if", "then", "else", "elif", "while", "until", "do", "{
 // the server when the script exports it.
 func (cc *containerCommand) assigned(l launched, name string) (s setting, found bool) {
 	value := func(w string) (string, bool) { return strings.CutPrefix(w, name+"=") }
+	// An expansion may name any variable.
+	read := setting{from: name, unknown: "the script exports variables that are not read, " + name + " among them perhaps"}
+	expands := func(w string) bool { return strings.HasPrefix(w, "$") }
 	for i := len(l.prefix) - 1; i >= 0; i-- {
+		if slices.Contains(l.prefix[:i], "env") && expands(l.prefix[i]) {
+			return read, true
+		}
 		if v, ok := value(l.prefix[i]); ok {
 			return cc.resolve(setting{value: v, from: name}), true
 		}
@@ -650,6 +675,9 @@ func (cc *containerCommand) assigned(l launched, name string) (s setting, found 
 			}
 		case "export":
 			exported = exported || slices.Contains(words, name)
+			if slices.ContainsFunc(words[1:], expands) {
+				s, found, isBare = read, true, false
+			}
 			for _, w := range words[1:] {
 				if v, ok := value(w); ok {
 					s, found, isBare, exported = cc.resolve(setting{value: v, from: name}), true, false, true

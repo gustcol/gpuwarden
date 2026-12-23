@@ -93,8 +93,8 @@ func TestOpenServerShellRound(t *testing.T) {
 		{"tools around the server", sh("test -d /m && [[ -d /m ]] && touch /tmp/x; grep x /f | tr a b | tee /l; vllm serve m --api-key k || exit 1"), "quiet", "", ""},
 		{"all output redirected", sh("vllm serve m --api-key k &> /log"), "quiet", "", ""},
 		{"redirected sleep", sh("sleep 1 &> /log"), "quiet", "", ""},
-		{"a fetched script", sh("curl -o /s http://x && vllm serve m --api-key k"), "noted", "part of the command", ""},
-		{"an installed package", sh("pip install x; sleep 1"), "noted", "not read", ""},
+		{"a fetched file that is not run", sh("curl -o /s http://x && vllm serve m --api-key k"), "quiet", "", ""},
+		{"an installed package", sh("pip install x; sleep 1"), "quiet", "", ""},
 	}, rules.Options{FromCluster: true})
 }
 
