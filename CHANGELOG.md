@@ -20,42 +20,6 @@ the text of the GitHub release. The version rules are in
 
 ## 0.1.0 - 2026-12-23
 
-- `deploy/slurm/gpuwarden-sacct-export.sh` writes one `sacct` export per day,
-  with a systemd service and timer. `correlate` reads the period and the flags
-  from the file, so it needs no `--sacct-span`, and refuses a file that was
-  cut, joined or edited. The report says when each export was saved. The script
-  skips days that `slurmdbd` may have purged, waits for the `slurmctld` queue
-  to `slurmdbd` to drain, and takes only a directory that others cannot write
-  to. It ran on a real Slurm (25.11.9 built from
-  source, 24.11.5 from Debian) in a lab without GPUs, not under a real cron or
-  systemd.
-- The Slurm scan, `correlate` and the node check hooks have run on a real Slurm
-  for the first time, in the same lab
-  ([what ran](docs/GUIDE.md#what-has-run-on-a-real-slurm)).
-- `gpuwarden correlate --lists <file>` reads your own lists of mining pool
-  endpoints, process names and agreed GPU shares. Matches add to XLR-002, and
-  the new rule XLR-006 reports tenants that were allocated more GPUs than
-  agreed. Nothing is shipped or downloaded. Tried on synthetic recordings
-  only.
-- `gpuwarden correlate --sacct-span <start>/<end>` states what `sacct -S` and
-  `-E` were given, that the export used `-D` and that it was saved at or after
-  the end. A file cannot show which jobs it leaves out, so without it no job is
-  named from `sacct` alone and no tenant is judged to be within its GPU share
-  from `sacct`. The same applies when a requeued job has one row and nothing
-  in the file shows `-D`. What rests on a job shown as running says so.
-- `deploy/gcm/gpuwarden_check.py` runs `gpuwarden node-check` as a Meta GCM
-  health check, with GCM's arguments, logs, sinks and exit codes. It was run
-  inside GCM in a container with made-up node data, not on a GPU node or under
-  Slurm.
-- GPW-067 reports a GPU metrics exporter (dcgm-exporter, AMD
-  device-metrics-exporter or Intel XPU Manager) whose metrics name the pods
-  that use each GPU, with no authentication and no NetworkPolicy that keeps
-  other namespaces away. A default NVIDIA GPU Operator install gets this
-  finding. It is judged in platform namespaces too.
-- `gpuwarden verify b6` fetches the exporter's `/metrics` from a tenant pod
-  and says whether it got them. It keeps no names from them. `gpuwarden
-  verify` without probe names now runs it too, and ends inconclusive when it
-  finds no exporter.
 The first release. GPUWarden checks whether tenants on a shared GPU cluster are
 really kept apart. It reads Kubernetes, OpenShift, Slurm and InfiniBand settings
 and says what lets one tenant reach another. This is early software: it has run
