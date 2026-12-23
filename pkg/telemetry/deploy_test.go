@@ -123,8 +123,8 @@ func TestDeployManifests(t *testing.T) {
 			if got := fmt.Sprint(dig(c, "securityContext", "capabilities", "add")); got != "[DAC_READ_SEARCH SYS_PTRACE]" {
 				t.Errorf("hostPID capabilities = %s", got)
 			}
-			if dig(c, "securityContext", "appArmorProfile", "type") != "Unconfined" {
-				t.Error("hostPID agent must set appArmorProfile Unconfined")
+			if dig(c, "securityContext", "appArmorProfile") != nil {
+				t.Error("appArmorProfile is an opt-in, commented out in the manifest")
 			}
 		}
 		if d["kind"] == "SecurityContextConstraints" {
@@ -135,5 +135,10 @@ func TestDeployManifests(t *testing.T) {
 	}
 	if !hostPID {
 		t.Error("optional overlay should hold the hostPID DaemonSet")
+	}
+	// The opt-in is there to uncomment.
+	data, err := os.ReadFile("../../deploy/agent/optional/hostpid.yaml")
+	if err != nil || !bytes.Contains(data, []byte("# appArmorProfile:\n            #   type: Unconfined")) {
+		t.Errorf("no commented appArmorProfile block: %v", err)
 	}
 }

@@ -56,8 +56,8 @@ device number (character device, major 195 or an NVIDIA major from
 | Field | Type | Notes |
 |---|---|---|
 | `pid` | integer | PID as seen in the agent's `/proc` |
-| `devices` | string[] | fd link targets, for example `/dev/nvidia0`, `/dev/nvidiactl`. The name can be anything. |
-| `deviceMatch` | string | `device` (stat identified the device) or `path` (stat failed, `/dev/nvidia` prefix used) |
+| `devices` | string[] | fd link targets, and for a process in a pod also mapped `/dev/nvidia*` paths, for example `/dev/nvidia0`, `/dev/nvidiactl`. The name can be anything. |
+| `deviceMatch` | string | `device` (stat identified the device) or `path` (the `/dev/nvidia` prefix was used: stat failed, or the device was only mapped) |
 | `cgroup` | string | `kubepods` or `host`, from the cgroup path |
 | `comm`, `exe` | string | `/proc/<pid>/comm` and the `/proc/<pid>/exe` link target, optional |
 | `slurmJob` | string | the Slurm job cgroup of the process: the job id of a `job_<id>` directory, or the SLUID (`s` and 13 characters) that names it from Slurm 26.05 on. Optional, only for processes outside pods |
@@ -70,19 +70,19 @@ Command lines, environment and file contents are never read.
 
 ## `source_state` (source `proc`)
 
-Written only for a round in which `/proc` could not be read in full. A round
-without it says nothing either way: recordings from version 0.1.0 never have
-it.
+Says whether `/proc` was read in full in a round. Since 0.2.0; a recording
+without any was made by an older agent or without `--host-pid`.
 
 | Field | Type | Notes |
 |---|---|---|
-| `state` | string | `error`. The values are those of the agent heartbeat in [events-schema.md](events-schema.md); the agent writes no `ok` record. A reader treats any other value than `ok` as not read |
-| `unreadableProcesses` | integer | processes whose open files could not be read: of the node, or of the pod when the record has a `podUid`. Absent when the whole scan failed |
+| `state` | string | `ok` or `error`, as in the agent heartbeat of [events-schema.md](events-schema.md). A reader treats any other value than `ok` as not read |
+| `unreadableProcesses` | integer | with `error`: processes whose open files were not all read, of the node, or of the pod when the record has a `podUid`. Absent when the whole scan failed |
 | `podUid`, `namespace`, `pod` | string | only on the per pod records, from the cgroup of the unreadable processes; `namespace` and `pod` when the inventory knows the UID |
 
-A round has one record without `podUid`, the total of the node, and one per pod
-that has unreadable processes. The pod counts are part of the total, so do not
-add them up with it. See
+A round with a gap has one record without `podUid`, the total of the node, and
+one per pod that has unreadable processes. The pod counts are part of the
+total, so do not add them up with it. A round without a gap has one `ok` record
+when it has other records, and none otherwise. See
 [TELEMETRY.md](TELEMETRY.md#when-processes-cannot-be-read).
 
 ## Example
@@ -99,7 +99,7 @@ add them up with it. See
 Adding an optional field keeps version 1. Renaming, removing or changing the
 meaning of a field bumps `schemaVersion`. A reader ignores fields it does not
 know. A new record type, such as `source_state`, keeps the version too: the
-tools skip a type they do not know. The JSON schema file does not allow them, so validate a recording with
+rules skip a type they do not know. The JSON schema file does not allow them, so validate a recording with
 the schema of the release that wrote it, or a newer one. `slurmJob`,
 `gpuMinors` and `capMinors` appear only on processes outside pods, so
 recordings of pods alone still pass an older schema.

@@ -7,8 +7,23 @@ package telemetry
 
 import (
 	"os"
+	"runtime"
 	"syscall"
 )
+
+// kcmp(2) is not in the syscall package of every architecture.
+var sysKCMP = map[string]uintptr{"amd64": 312, "arm64": 272}[runtime.GOARCH]
+
+// sameFiles says whether two threads share one file table. It needs the same
+// access as reading their links, and is false when the call fails.
+func sameFiles(a, b int) bool {
+	const kcmpFiles = 2
+	if sysKCMP == 0 {
+		return false
+	}
+	r, _, errno := syscall.Syscall6(sysKCMP, uintptr(a), uintptr(b), kcmpFiles, 0, 0, 0)
+	return errno == 0 && r == 0
+}
 
 // statDevice follows path (a /proc/<pid>/fd/<n> link) and reports the device
 // the descriptor points at.

@@ -19,9 +19,17 @@ cluster, with their full specs, and three Dynamic Resource Allocation kinds.
 {{- if .Values.agent.hostPID }}
 
 WARNING: agent.hostPID is on. The agent runs as root in the host PID namespace
-with CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE, no AppArmor profile and the spc_t
-SELinux type. It can read any file it can reach on the node and attach to every
-process on it.
+with CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE and the spc_t SELinux type. It can
+read any file it can reach on the node.
+{{- if .Values.agent.appArmorUnconfined }}
+
+agent.appArmorUnconfined is on: the agent can attach to host processes and read
+their files. A compromised agent is a compromised node.
+{{- else }}
+
+On a node with AppArmor it cannot read processes under another profile, and
+records them as unreadable. See docs/TELEMETRY.md.
+{{- end }}
 
 Its pods are refused until the namespace allows the privileged level:
 

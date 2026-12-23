@@ -4,6 +4,7 @@
 package correlate
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -98,5 +99,74 @@ func TestReadTelemetryKeepsStatesAndOldRecords(t *testing.T) {
 	l := d.Status(Host)
 	if l.Status != LayerDegraded || strings.ContainsRune(l.Reason, 0x1b) || strings.Contains(l.Reason, "-5") {
 		t.Errorf("host layer: %+v", l)
+	}
+}
+
+// State records must not be rounds or evidence: the rules see the same
+// records with and without them.
+func TestStatesStayOutOfTheTelemetry(t *testing.T) {
+	w := base()
+	w.unread(0, 120, "n1")
+	d := w.ds(t)
+	if len(d.States) != 121 {
+		t.Fatalf("states = %d", len(d.States))
+	}
+	for _, r := range d.Telemetry {
+		if r.Type == telemetry.TypeSourceState {
+			t.Fatal("a state record is among the telemetry")
+		}
+	}
+	// Leaving another layer out keeps what is known about the host view.
+	for _, l := range []Layer{Scheduler, GPU, Network} {
+		if got := hostLayer(run(t, w.ds(t, l))); got.Status != LayerDegraded {
+			t.Errorf("without %s: %+v", l, got)
+		}
+	}
+}
+
+func TestUnreadOnAnAlreadyDegradedHostLayer(t *testing.T) {
+	w := base()
+	w.unread(0, 120, "n1")
+	d := w.ds(t)
+	d.fail("other.jsonl", []Layer{Host}, errors.New("broken"))
+	l := hostLayer(run(t, d))
+	if l.Status != LayerDegraded || !strings.Contains(l.Reason, "broken") || !strings.Contains(l.Reason, "could not read every process") {
+		t.Errorf("host layer: %+v", l)
+	}
+}
+
+func TestUnreadPodsAndOldRecordings(t *testing.T) {
+	w := base()
+	l := hostLayer(run(t, w.ds(t)))
+	if !strings.Contains(strings.Join(l.Notes, "\n"), "no source_state record") || l.Status != LayerPresent {
+		t.Errorf("old recording: %+v", l)
+	}
+	r := w.rec(1, "n1", telemetry.TypeSourceState, telemetry.SourceProc)
+	r.State, r.Namespace, r.Pod = telemetry.StateError, "team-z", "x\x1b"
+	w.recs = append(w.recs, r)
+	l = hostLayer(run(t, w.ds(t)))
+	if len(l.UnreadPods) != 1 || l.UnreadPods[0] != "team-z/x?" || strings.Contains(strings.Join(l.Notes, "\n"), "no source_state record") {
+		t.Errorf("pods: %+v", l)
+	}
+}
+
+func TestUnreadNoteKeepsToTheNodeAndTheTime(t *testing.T) {
+	w := base()
+	w.unread(10, 20, "n1")
+	r := w.rec(50, "n2", telemetry.TypeSourceState, telemetry.SourceProc)
+	r.State = telemetry.StateOK
+	w.recs = append(w.recs, r)
+	ix := &index{ds: w.ds(t)}
+	for _, c := range []struct {
+		node     string
+		from, to int
+		said     bool
+	}{
+		{"n1", 0, 120, true}, {"n1", 20, 30, true}, {"n1", 0, 10, true},
+		{"n1", 0, 9, false}, {"n1", 21, 120, false}, {"n2", 0, 120, false},
+	} {
+		if got := ix.unreadNote(c.node, at(c.from), at(c.to)); (got != "") != c.said {
+			t.Errorf("%+v: %q", c, got)
+		}
 	}
 }

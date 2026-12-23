@@ -362,7 +362,8 @@ could be read for it, `empty` when the files hold no record for it, and
 empty host layer cannot be told from an agent that ran without `--host-pid`,
 so it counts as missing. When the agent recorded that it
 [could not read every process](TELEMETRY.md#when-processes-cannot-be-read),
-the host layer is `degraded`, or `unreadable` without a single GPU process.
+the host layer is `degraded`, or `unreadable` without a single GPU process,
+and lists the pods in `unreadPods`.
 
 None of these states is a clean result. Exit codes:
 

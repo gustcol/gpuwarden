@@ -28,8 +28,7 @@ const (
 	TypeSourceState = "source_state"
 )
 
-// States of a source, the values of the agent heartbeat in pkg/events. The
-// agent only writes StateError.
+// States of a source, the values of the agent heartbeat in pkg/events.
 const (
 	StateOK    = "ok"
 	StateError = "error"
@@ -87,7 +86,7 @@ type Record struct {
 	CapMinors []int `json:"capMinors,omitempty"`
 
 	// source_state
-	State string `json:"state,omitempty"` // "error": the source could not be read in full
+	State string `json:"state,omitempty"` // "ok", or "error": the source could not be read in full
 	// UnreadableProcesses is the number of processes whose open files could
 	// not be read: of the node, or of the pod when the record names one.
 	UnreadableProcesses int `json:"unreadableProcesses,omitempty"`

@@ -33,11 +33,13 @@ func TestExportPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, args := range map[string][]string{
-		"defectdojo symlink":    {"--defectdojo", link},
-		"defectdojo directory":  {"--defectdojo", folder},
-		"openreports symlink":   {"--openreports", link},
-		"openreports directory": {"--openreports", folder},
-		"not .json":             {"--defectdojo", filepath.Join(dir, "r.txt")},
+		"defectdojo symlink":     {"--defectdojo", link},
+		"defectdojo directory":   {"--defectdojo", folder},
+		"openreports symlink":    {"--openreports", link},
+		"openreports directory":  {"--openreports", folder},
+		"policyreport symlink":   {"--policyreport", link},
+		"policyreport directory": {"--policyreport", folder},
+		"not .json":              {"--defectdojo", filepath.Join(dir, "r.txt")},
 	} {
 		if code := scan(append([]string{"--dir", bad}, args...)); code != 2 {
 			t.Errorf("%s: exit %d, want 2", name, code)
@@ -77,22 +79,25 @@ func TestExportsOfALiveScanWithGaps(t *testing.T) {
 			t.Setenv("FAKE_DISCOVERY", c.discovery)
 			dir := t.TempDir()
 			dojo, or := filepath.Join(dir, "d.json"), filepath.Join(dir, "or.yaml")
-			scan([]string{"--live", "--cli", "kubectl", "--fail-on", "critical", "--defectdojo", dojo, "--openreports", or})
+			polr := filepath.Join(dir, "polr.yaml")
+			scan([]string{"--live", "--cli", "kubectl", "--fail-on", "critical", "--defectdojo", dojo, "--openreports", or, "--policyreport", polr})
 			if _, err := os.Stat(dojo); !os.IsNotExist(err) {
 				t.Error("DefectDojo file of an incomplete scan")
 			}
-			data, err := os.ReadFile(or)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got []string
-			for _, result := range strings.Split(string(data), "\n  - ") {
-				if strings.Contains(result, `policy: "`+c.rule+`"`) {
-					got = append(got, regexp.MustCompile(`result: "(\w+)"`).FindStringSubmatch(result)[1])
+			for _, path := range []string{or, polr} {
+				data, err := os.ReadFile(path)
+				if err != nil {
+					t.Fatal(err)
 				}
-			}
-			if strings.Join(got, ",") != "error" {
-				t.Errorf("%s is written as %v, want error", c.rule, got)
+				var got []string
+				for _, result := range strings.Split(string(data), "\n  - ") {
+					if strings.Contains(result, `policy: "`+c.rule+`"`) {
+						got = append(got, regexp.MustCompile(`result: "(\w+)"`).FindStringSubmatch(result)[1])
+					}
+				}
+				if strings.Join(got, ",") != "error" {
+					t.Errorf("%s is written to %s as %v, want error", c.rule, filepath.Base(path), got)
+				}
 			}
 		})
 	}

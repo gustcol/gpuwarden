@@ -6,6 +6,33 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Added
+
+- A Grafana dashboard for the metrics, in
+  `deploy/prometheus/grafana/gpuwarden.json`. A missing, failed, incomplete or
+  old result shows as such and never as zero findings. The Helm chart can
+  install it as a ConfigMap for the Grafana sidecar
+  (`grafanaDashboard.enabled`, off by default).
+- The Helm chart has been run on plain Kubernetes, in a lab without GPUs
+  ([what was tested](docs/INTEGRATIONS.md#what-was-tested)).
+- `gpuwarden scan --policyreport <file>` writes the findings as
+  `wgpolicyk8s.io/v1alpha2` `PolicyReport` and `ClusterPolicyReport` objects,
+  for viewers that do not read OpenReports. It says the same as
+  `--openreports`. Tried in Policy Reporter 2.20.1 and 3.11.2
+  ([what was seen](docs/INTEGRATIONS.md#what-was-tried-in-a-viewer)). Apply one
+  of the two formats, not both.
+- Recordings say whether every process was read, in `source_state` records,
+  with the pods concerned. `anomaly` and `correlate` treat a host view with a
+  gap as incomplete, and `anomaly` exits 3 on a recording with nothing but
+  state records. Version 0.1.0 of the readers judges nothing from them.
+- The chart value `agent.appArmorUnconfined`, off by default.
+
+### Changed
+
+- With `--namespace`, `--openreports` writes only the `Report` of that
+  namespace and no `ClusterReport`. It says how many of the findings it reported
+  are left out and holds the rules that were skipped or could not run.
+
 ### Fixed
 
 - The hostPID agent of 0.1.0 (`deploy/agent/optional/hostpid.yaml` and the
@@ -13,19 +40,29 @@ the text of the GitHub release. The version rules are in
   so a pod that used a GPU without asking stayed out of the process view by
   running as another user. Only the gauge
   `gpuwarden_agent_proc_unreadable_processes` showed it. If you use this
-  variant, apply the new manifest or upgrade the chart, and do not read "no
-  finding" from its earlier recordings as clean. The default agent is not
-  affected. The variant now also adds `CAP_DAC_READ_SEARCH`, which lets the pod
-  read any file it can reach on the node, and runs without an AppArmor profile,
-  so weigh that first. It needs Kubernetes 1.30 or later. On OpenShift, apply
-  the SCC file again.
+  variant: apply the new manifest or upgrade the chart, upgrade the agent and
+  `anomaly` and `correlate` together, on OpenShift apply the SCC file again,
+  and do not read "no finding" from earlier recordings as clean. The variant
+  now also adds `CAP_DAC_READ_SEARCH`, which lets the pod read any file it can
+  reach on the node, so weigh that first. The default agent is not affected.
+- On nodes with AppArmor the variant still cannot read host processes and
+  unconfined or privileged pods. It now records that. Running it without a
+  profile is a separate opt-in
+  ([the risk](docs/TELEMETRY.md#nodes-with-apparmor)).
+- A pod could also hold a GPU out of the agent's view with a thread that
+  unshared its files, by exiting its main thread, or by closing the device
+  after mapping it. The agent now looks for these in pod processes.
+  [Not every way is covered](docs/TELEMETRY.md#no-unreadable-process-is-not-a-complete-view).
 - The agent counted nothing when it could list a process's files but was
   refused the links. It now counts such a process as unreadable, and no longer
   counts a process that exited during the scan.
-- Recordings say when processes could not be read, in `source_state` records,
-  with the pods they belong to. `anomaly` and `correlate` treat that host view
-  as incomplete. Upgrade them with the agent: 0.1.0 skips these records.
-- The agent logs once which capability is missing.
+- Applying the OpenReports file of a `--namespace` scan could drop findings from
+  other namespaces and from the `ClusterReport`, because those objects held only
+  part of them.
+- The report files now say when system namespaces were left out, as a `skip`
+  result named `system-namespaces`.
+- With two report files, one that cannot be written no longer leaves the other
+  already replaced.
 
 ## 0.1.0 - 2026-12-23
 

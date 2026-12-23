@@ -66,8 +66,8 @@ bin/gpuwarden scan --live --context my-cluster
 |---|---|
 | GitHub code scanning | An [example workflow](docs/examples/gpuwarden-code-scanning.yml) shows findings on the lines of your manifests in a pull request |
 | DefectDojo | `scan --defectdojo` writes an import file, and a reimport updates findings instead of adding copies |
-| OpenReports | `scan --openreports` writes Kubernetes report objects that you apply yourself |
-| Prometheus | `scan --metrics` and a small exporter, with example alerts |
+| OpenReports and PolicyReport | `scan --openreports` or `--policyreport` writes Kubernetes report objects that you apply yourself |
+| Prometheus | `scan --metrics` and a small exporter, with example alerts and a [Grafana dashboard](docs/INTEGRATIONS.md#grafana-dashboard) |
 | NVIDIA AI Cluster Runtime | GPUWarden as a validator |
 | NVIDIA AI Cloud Validation Suite | GPUWarden as a step in the suite |
 | Meta GCM | `node-check` as a [GCM health check](docs/INTEGRATIONS.md#inside-meta-gcm), tried in a container with made-up node data |
@@ -133,7 +133,7 @@ names first.
 - [Integrations](docs/INTEGRATIONS.md) with other tools, and what is planned
 - [Use it from your own program](docs/EMBEDDING.md)
 - [Attestation evidence](docs/GUIDE.md#attestation-evidence)
-- [Helm chart](docs/INTEGRATIONS.md#helm-chart) for the scheduled scan and the node agent, installed on OKD 4.20 so far
+- [Helm chart](docs/INTEGRATIONS.md#helm-chart) for the scheduled scan and the node agent, installed on OKD 4.20 and, in a lab, on plain Kubernetes
 - [JSON report format](docs/report-schema.md)
 
 ## Use it safely

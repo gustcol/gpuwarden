@@ -265,13 +265,19 @@ func (d *Dataset) addRecord(r TRec) {
 	d.Telemetry = append(d.Telemetry, r)
 }
 
-// hostGaps is where the recording says that processes could not be read.
-func (d *Dataset) hostGaps() telemetry.Gaps {
-	recs := make([]telemetry.Record, len(d.States))
-	for i, r := range d.States {
-		recs[i] = r.Record
+// hostRecords are the process and state records, which say what the host
+// view covers.
+func (d *Dataset) hostRecords() []telemetry.Record {
+	var recs []telemetry.Record
+	for _, r := range d.States {
+		recs = append(recs, r.Record)
 	}
-	return telemetry.ProcGaps(recs)
+	for _, r := range d.Telemetry {
+		if r.Type == telemetry.TypeGPUProcess {
+			recs = append(recs, r.Record)
+		}
+	}
+	return recs
 }
 
 // LoadSacct reads saved sacct output. Times without a zone are read in loc.
@@ -527,7 +533,15 @@ func (d *Dataset) Status(l Layer) LayerStatus {
 	// Unread processes leave a hole in the host layer. With no process record
 	// at all there is no layer to run a rule on.
 	if l == Host && !d.removed[l] {
-		if gap := SafeText(d.hostGaps().String()); gap != "" {
+		recs := d.hostRecords()
+		gaps := telemetry.ProcGaps(recs)
+		for _, p := range gaps.Pods {
+			st.UnreadPods = append(st.UnreadPods, SafeText(p))
+		}
+		if note := SafeText(telemetry.NoStateNote(recs)); note != "" {
+			st.Notes = append(st.Notes, note)
+		}
+		if gap := SafeText(gaps.String()); gap != "" {
 			switch st.Status {
 			case LayerPresent:
 				st.Status, st.Reason = LayerDegraded, gap

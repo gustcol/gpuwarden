@@ -119,10 +119,11 @@ spec:
             capabilities:
               drop: ["ALL"]
               add: ["DAC_READ_SEARCH", "SYS_PTRACE"]
-            # The default AppArmor profile refuses the links of processes
-            # under another profile, host processes among them.
+            {{- if .Values.agent.appArmorUnconfined }}
+            # The agent can attach to host processes and read their files.
             appArmorProfile:
               type: Unconfined
+            {{- end }}
             seLinuxOptions:
               type: spc_t
             seccompProfile:

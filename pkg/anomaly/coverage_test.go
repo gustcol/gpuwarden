@@ -195,3 +195,25 @@ func TestAssessUnreadableProcesses(t *testing.T) {
 		t.Errorf("state only: %+v", c)
 	}
 }
+
+// State records are not a node reporting: one that sends only those has
+// stopped.
+func TestAssessStatesDoNotHideAStoppedNode(t *testing.T) {
+	cfg := DefaultConfig()
+	recs := rounds("a", 200, func(int, string) bool { return true })
+	recs = append(recs, rounds("b", 100, func(int, string) bool { return true })...)
+	want := Assess(recs, cfg)
+	if !slices.Contains(want.Partial, IDUsageNoRequest) {
+		t.Fatalf("b stopped: %+v", want)
+	}
+	for i := 100; i < 200; i++ {
+		recs = append(recs, telemetry.Record{Type: telemetry.TypeSourceState, Source: telemetry.SourceProc,
+			Time: time.Unix(int64(100000+15*i), 0).UTC(), Node: "b", State: telemetry.StateOK})
+	}
+	got := Assess(recs, cfg)
+	for _, id := range []string{IDUsageNoRequest, IDSpike, IDRise, IDOtherNode} {
+		if !slices.Contains(got.Partial, id) {
+			t.Errorf("%s: %+v", id, got)
+		}
+	}
+}

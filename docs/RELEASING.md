@@ -139,7 +139,8 @@ accept a plugin. For later releases, send the new file the same way.
 
 ### After the release
 
-In a pull request, point the image in `deploy/agent/` at the new tag, and move
+In a pull request, point the image in `deploy/agent/03-daemonset.yaml` and
+`deploy/agent/optional/hostpid.yaml` at the new tag, and move
 the development version in `Makefile`, `cmd/gpuwarden/main.go` and
 `Dockerfile` to the next one.
 

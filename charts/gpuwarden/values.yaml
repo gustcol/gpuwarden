@@ -60,13 +60,17 @@ scan:
 agent:
   enabled: false
   # A second opt-in, with host access. The agent then runs as root in the host
-  # PID namespace with CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE, without an
-  # AppArmor profile, with the spc_t SELinux type. It can read any file it can
-  # reach on the node, list the open files of every process and attach to them,
-  # so weigh it: a compromised agent is close to a compromised node. The
-  # namespace must allow the privileged Pod Security level. On OpenShift it
+  # PID namespace with CAP_DAC_READ_SEARCH, CAP_SYS_PTRACE and the spc_t
+  # SELinux type. It can read any file it can reach on the node, so weigh it.
+  # The namespace must allow the privileged Pod Security level. On OpenShift it
   # also needs an SCC that this chart does not create. See docs/TELEMETRY.md.
   hostPID: false
+  # A third opt-in, only with hostPID and Kubernetes 1.30 or later. On a node
+  # with AppArmor the default profile hides host processes and unconfined or
+  # privileged pods from the agent, which records them as unreadable. true runs
+  # the agent without a profile. It can then attach to host processes and read
+  # their files, so a compromised agent is a compromised node.
+  appArmorUnconfined: false
   interval: 15s
   # A DCGM exporter the pod can reach on its own node (hostPort 9400 or
   # hostNetwork). Empty records the pod inventory only.
@@ -100,3 +104,12 @@ serviceMonitor:
 prometheusRule:
   enabled: false
   labels: {}
+
+# A ConfigMap with the Grafana dashboard, for the sidecar that loads dashboards
+# by label. The sidecar has to search the release namespace. The dashboard reads
+# the metrics of the scan, so something still has to scrape the exporter.
+grafanaDashboard:
+  enabled: false
+  # What your sidecar selects ConfigMaps by. Helm merges this map with yours.
+  labels:
+    grafana_dashboard: "1"

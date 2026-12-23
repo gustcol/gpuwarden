@@ -1,23 +1,26 @@
 # OPT IN. Read docs/TELEMETRY.md ("hostPID variant") before applying.
 #
 # This runs the agent in the host PID namespace, as root, with
-# CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE and without an AppArmor profile,
-# so it can see which processes on the node hold /dev/nvidia* open and map them
-# to pods through their cgroup. That is the only way to catch a pod that uses a
-# GPU without a device plugin allocation (for example NVIDIA_VISIBLE_DEVICES=all
-# on a privileged container).
+# CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE, so it can see which processes on the
+# node hold /dev/nvidia* open and map them to pods through their cgroup. That
+# is the only way to catch a pod that uses a GPU without a device plugin
+# allocation (for example NVIDIA_VISIBLE_DEVICES=all on a privileged
+# container).
 #
-# The risk: a compromise of this pod is close to a compromise of the node.
-#   - DAC_READ_SEARCH lets it read any file it can reach, whatever the file's
-#     permissions, and with hostPID the node's files are reachable through
-#     /proc/<pid>/root. The runtime's default seccomp profile also allows
+# The risk:
+#   - DAC_READ_SEARCH lets the pod read any file it can reach, whatever the
+#     file's permissions. The runtime's default seccomp profile also allows
 #     open_by_handle_at with this capability.
-#   - SYS_PTRACE lets it read the memory of, and attach to, any process.
-#   - With no AppArmor profile, AppArmor does not limit it either.
-# The agent code only lists /proc/<pid>/fd, reads its links and reads
-# /proc/<pid>/cgroup, comm and exe, but the pod has the power. Weigh that
-# against what the variant finds. Only use it on nodes you operate, with an
-# image you built and pinned.
+#   - SYS_PTRACE lets it read the memory of, and attach to, the processes it
+#     is allowed to inspect.
+# The agent code only lists /proc, reads the links, maps, cgroup, comm and exe
+# of processes, but the pod has the power. Weigh that against what the variant
+# finds. Only use it on nodes you operate, with an image you built and pinned.
+#
+# On a node with AppArmor, the runtime's default profile keeps the pod from
+# processes under another profile or none: host processes, unconfined pods,
+# privileged ones too. The agent records them as unreadable. The commented
+# appArmorProfile block below lifts that, at a high price, see there.
 #
 # Apply order:
 #   kubectl delete -f deploy/agent/03-daemonset.yaml     # one agent per node
@@ -106,12 +109,12 @@ spec:
             capabilities:
               drop: ["ALL"]
               add: ["DAC_READ_SEARCH", "SYS_PTRACE"]
-            # The runtime's default AppArmor profile only lets a process
-            # inspect processes under that same profile, so host processes
-            # and unconfined pods could not be read. Nodes without AppArmor
-            # ignore this. The field needs Kubernetes 1.30 or later.
-            appArmorProfile:
-              type: Unconfined
+            # AppArmor: uncomment to let the agent read every process on a
+            # node with AppArmor (Kubernetes 1.30 or later). With Unconfined
+            # the agent can attach to host processes and read their files, so
+            # a compromised agent is a compromised node.
+            # appArmorProfile:
+            #   type: Unconfined
             # On SELinux nodes (OpenShift, RHEL) a container_t process cannot
             # inspect other containers' processes. spc_t lifts that. Untested
             # on a real GPU cluster, see docs/TELEMETRY.md.

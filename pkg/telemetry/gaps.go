@@ -8,6 +8,8 @@ import (
 	"maps"
 	"slices"
 	"strings"
+
+	"github.com/gustcol/gpuwarden/pkg/model"
 )
 
 // Gaps is where the host view of a recording is incomplete, from its
@@ -16,7 +18,9 @@ type Gaps struct {
 	Rounds        int      // collection rounds, over all nodes
 	Nodes         []string // sorted
 	MaxUnreadable int      // most unreadable processes of a node in one round
-	Pods          []string // namespace/pod that could not be inspected, sorted
+	// Pods are the namespace/pod that could not be inspected, those outside
+	// platform namespaces first.
+	Pods []string
 }
 
 // ProcGaps reads the /proc states of recs. A state other than "ok" counts,
@@ -42,6 +46,7 @@ func ProcGaps(recs []Record) Gaps {
 	}
 	g.Rounds = len(rounds)
 	g.Nodes, g.Pods = slices.Sorted(maps.Keys(nodes)), slices.Sorted(maps.Keys(pods))
+	slices.SortStableFunc(g.Pods, func(a, b string) int { return platformRank(a) - platformRank(b) })
 	return g
 }
 
@@ -56,9 +61,45 @@ func (g Gaps) String() string {
 		s += fmt.Sprintf(" (up to %d processes in a round)", g.MaxUnreadable)
 	}
 	if len(g.Pods) > 0 {
-		s += ", among them processes of " + some(g.Pods)
+		s += fmt.Sprintf(", among them processes of %d pod(s) (%s)", len(g.Pods), some(g.Pods))
 	}
 	return s
+}
+
+// platformRank puts the pods of platform namespaces last. It only orders
+// names: nothing is left out or judged by it.
+func platformRank(pod string) int {
+	ns, _, _ := strings.Cut(pod, "/")
+	if model.IsSystemNamespace(ns) || model.IsOpenShiftNamespace(ns) || ns == "gpu-operator" || ns == "nvidia-gpu-operator" {
+		return 1
+	}
+	return 0
+}
+
+// NodesWithoutState are the nodes with process records and no /proc state at
+// all: recordings of an agent before 0.2.0, sorted.
+func NodesWithoutState(recs []Record) []string {
+	procs, stated := map[string]bool{}, map[string]bool{}
+	for _, r := range recs {
+		switch {
+		case r.Type == TypeGPUProcess:
+			procs[r.Node] = true
+		case r.Type == TypeSourceState && r.Source == SourceProc:
+			stated[r.Node] = true
+		}
+	}
+	maps.DeleteFunc(procs, func(node string, _ bool) bool { return stated[node] })
+	return slices.Sorted(maps.Keys(procs))
+}
+
+// NoStateNote is one sentence about NodesWithoutState, empty when there is
+// none.
+func NoStateNote(recs []Record) string {
+	nodes := NodesWithoutState(recs)
+	if len(nodes) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d node(s) have process records and no source_state record (%s), as from an agent before 0.2.0, so it is not known whether every process was read", len(nodes), some(nodes))
 }
 
 // some joins up to three names.

@@ -18,7 +18,8 @@ export KUBECONFIG=/dev/null HELM_CACHE_HOME="$work/cache" \
 
 images=(--set image.repository=registry.example.com/gpuwarden --set image.tag=test
   --set scan.image.repository=registry.example.com/gpuwarden-scanner --set scan.image.tag=test)
-everything=(--set agent.enabled=true --set serviceMonitor.enabled=true --set prometheusRule.enabled=true)
+everything=(--set agent.enabled=true --set serviceMonitor.enabled=true --set prometheusRule.enabled=true
+  --set grafanaDashboard.enabled=true)
 digest="sha256:$(printf 'a%.0s' {1..64})"
 
 template() { # chart, output folder, helm arguments
@@ -39,6 +40,7 @@ echo "== lint and render"
 render default "${images[@]}"
 render everything "${images[@]}" "${everything[@]}"
 render agent-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true
+render apparmor-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true --set agent.appArmorUnconfined=true
 render openshift "${images[@]}" "${everything[@]}" --set platform=openshift
 # lint takes no --api-versions.
 template "$chart" "$work/render/openshift-auto" "${images[@]}" --api-versions security.openshift.io/v1
@@ -57,6 +59,8 @@ want default 'fsGroup: 65532'
 want default 'kubernetes.io/metadata.name: "monitoring"'
 lacks default '--platform'
 lacks default '^kind: DaemonSet'
+lacks default '^kind: ConfigMap'
+want everything 'grafana_dashboard: "1"'
 for s in openshift openshift-auto openshift-hostpid; do
   want "$s" '--platform=openshift'
   want "$s" 'openshift-user-workload-monitoring'
@@ -64,6 +68,12 @@ for s in openshift openshift-auto openshift-hostpid; do
   lacks "$s" 'SecurityContextConstraints$'
 done
 lacks agent-only '^kind: CronJob'
+# `helm upgrade --reuse-values` from a chart without the dashboard keeps the old
+# values, so the new keys are not there.
+template "$chart" "$work/old-values" "${images[@]}" --set grafanaDashboard=null
+! grep -q '^kind: ConfigMap' "$work/old-values/all.yaml" || { echo "old values: a ConfigMap"; exit 1; }
+template "$chart" "$work/old-labels" "${images[@]}" --set grafanaDashboard.enabled=true --set grafanaDashboard.labels=null
+grep -q 'grafana_dashboard: "1"' "$work/old-labels/all.yaml" || { echo "no dashboard labels: the default is missing"; exit 1; }
 
 # Extra arguments stay single list items, whatever they hold.
 # shellcheck disable=SC2016  # the literal text is the point
@@ -94,7 +104,9 @@ refuse 'platform' "${images[@]}" --set platform=eks
 refuse 'limits' "${images[@]}" --set scan.resources.limits=null
 refuse 'need scan.enabled' "${images[@]}" --set scan.enabled=false --set serviceMonitor.enabled=true
 refuse 'need scan.enabled' "${images[@]}" --set scan.enabled=false --set prometheusRule.enabled=true
+refuse 'labels' "${images[@]}" --set grafanaDashboard.labels.x=1
 refuse 'needs agent.enabled' "${images[@]}" --set agent.hostPID=true
+refuse 'needs agent.hostPID' "${images[@]}" --set agent.enabled=true --set agent.appArmorUnconfined=true
 
 echo "== kubeconform"
 # Pinned commits of the schema repositories.

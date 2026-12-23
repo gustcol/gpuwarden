@@ -49,6 +49,7 @@
       "properties": {
         "enabled": {"type": "boolean"},
         "hostPID": {"type": "boolean"},
+        "appArmorUnconfined": {"type": "boolean"},
         "interval": {"type": "string", "pattern": "^[0-9]+(ms|s|m|h)$"},
         "dcgmURL": {"type": "string"},
         "resources": {"$ref": "#/definitions/resources"},
@@ -70,6 +71,14 @@
       "properties": {
         "enabled": {"type": "boolean"},
         "interval": {"type": "string", "pattern": "^[0-9]+(ms|s|m|h)$"},
+        "labels": {"$ref": "#/definitions/stringMap"}
+      }
+    },
+    "grafanaDashboard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {"type": "boolean"},
         "labels": {"$ref": "#/definitions/stringMap"}
       }
     },

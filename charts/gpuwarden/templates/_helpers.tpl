@@ -79,4 +79,7 @@ capabilities:
 {{- if and .Values.agent.hostPID (not .Values.agent.enabled) -}}
 {{- fail "agent.hostPID needs agent.enabled=true" -}}
 {{- end -}}
+{{- if and .Values.agent.appArmorUnconfined (not .Values.agent.hostPID) -}}
+{{- fail "agent.appArmorUnconfined needs agent.hostPID=true" -}}
+{{- end -}}
 {{- end -}}

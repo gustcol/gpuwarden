@@ -28,7 +28,7 @@ A layer has `layer`, `status` (`present`, `degraded`, `absent`, `empty`,
 left out, values that were cut). `degraded` means the layer is used, but an
 input given for it could not be read or rows of it were left out. The host
 layer is also `degraded`, or `unreadable`, when the agent could not read every
-process.
+process, and then has `unreadPods` (namespace/pod).
 
 A rule has `id`, `scenario`, `title`, `status`, `findings` (a count), and
 optionally `reason`, `notes` and `notApplicable`. `notApplicable` lists

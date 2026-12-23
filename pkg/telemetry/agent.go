@@ -44,7 +44,8 @@ type Agent struct {
 	// scrape that failed for another reason.
 	dcgmLacked string
 	scan       ScanOptions // replaced in tests
-	blindSaid  bool        // the unreadable processes were logged
+	blindSaid  bool        // the refused processes were logged
+	budgetSaid bool        // the processes left out by the budget were logged
 }
 
 // NewAgent returns an Agent.
@@ -131,17 +132,26 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 		enabled++
 		state := base
 		state.Type, state.Source, state.State = TypeSourceState, SourceProc, StateError
+		start := time.Now()
 		scan, err := ScanProcWith(a.cfg.ProcRoot, a.scan)
 		if err != nil {
 			failed++
 			a.fail(SourceProc, err)
 			recs = append(recs, state)
 		} else {
+			a.Metrics.SetGauge("gpuwarden_agent_proc_scan_seconds", time.Since(start).Seconds())
+			a.Metrics.SetGauge("gpuwarden_agent_proc_unreadable_processes", float64(scan.Unreadable))
+			a.Metrics.SetGauge("gpuwarden_agent_proc_budget_skipped_processes", float64(scan.Skipped))
+			a.Metrics.SetGauge("gpuwarden_agent_proc_scanned_processes", float64(scan.Scanned))
+			if n := scan.Unreadable - scan.Skipped; n > 0 && !a.blindSaid {
+				a.blindSaid = true
+				a.cfg.Logf("source %s: %d of %d processes could not be read, so the host view is incomplete: %s", SourceProc, n, scan.Scanned, a.blindReason())
+			}
+			if scan.Skipped > 0 && !a.budgetSaid {
+				a.budgetSaid = true
+				a.cfg.Logf("source %s: %d pod processes did not fit in the time budget, so the host view is incomplete", SourceProc, scan.Skipped)
+			}
 			if scan.Unreadable > 0 {
-				if !a.blindSaid {
-					a.blindSaid = true
-					a.cfg.Logf("source %s: %d of %d processes could not be read, so the host view is incomplete: %s", SourceProc, scan.Unreadable, scan.Scanned, a.blindReason())
-				}
 				r := state
 				r.UnreadableProcesses = scan.Unreadable
 				recs = append(recs, r)
@@ -154,8 +164,6 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 					recs = append(recs, r)
 				}
 			}
-			a.Metrics.SetGauge("gpuwarden_agent_proc_unreadable_processes", float64(scan.Unreadable))
-			a.Metrics.SetGauge("gpuwarden_agent_proc_scanned_processes", float64(scan.Scanned))
 			for _, h := range scan.Hits {
 				r := base
 				r.Type, r.Source = TypeGPUProcess, SourceProc
@@ -168,6 +176,12 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 					r.Namespace, r.Pod = p.Namespace, p.Name
 				}
 				recs = append(recs, r)
+			}
+			// Says that the node was checked. Not alone: a round with
+			// nothing else must not look like one with records.
+			if scan.Unreadable == 0 && len(recs) > 0 {
+				state.State = StateOK
+				recs = append(recs, state)
 			}
 		}
 	}

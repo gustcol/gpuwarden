@@ -181,3 +181,75 @@ func TestProcGaps(t *testing.T) {
 		t.Errorf("gaps = %+v", g)
 	}
 }
+
+// An ok state tells a reader that the node was checked. It goes with other
+// records only: alone it would make an empty round look like one.
+func TestAgentStatesPerRound(t *testing.T) {
+	var logs []string
+	a, _ := blindAgent(t, blindRoot(t), "", &logs)
+	a.scan = ScanOptions{}
+	recs, err := a.Collect(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st := states(recs); len(st) != 1 || st[0].State != StateOK || st[0].UnreadableProcesses != 0 {
+		t.Errorf("state records = %+v", st)
+	}
+	empty := NewAgent(Config{Node: "n", HostPID: true, ProcRoot: t.TempDir()})
+	if recs, err = empty.Collect(context.Background()); err != nil || len(recs) != 0 {
+		t.Errorf("nothing to say: %+v, %v", recs, err)
+	}
+	// A gap is written even alone, since leaving it out would hide it.
+	alone := NewAgent(Config{Node: "n", HostPID: true, ProcRoot: blindRoot(t)})
+	alone.scan = ScanOptions{ReadDir: denied(os.ReadDir, 1, syscall.EACCES, "100", "200", "300")}
+	if recs, err = alone.Collect(context.Background()); err != nil || len(states(recs)) != 2 || len(recs) != 2 {
+		t.Errorf("gap alone: %+v, %v", recs, err)
+	}
+}
+
+func TestAgentBudgetIsNoMissingCapability(t *testing.T) {
+	var logs []string
+	root := blindRoot(t)
+	a, _ := blindAgent(t, root, "", &logs)
+	a.scan = ScanOptions{Budget: -1}
+	for range 3 {
+		if _, err := a.Collect(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(logs) != 1 || !strings.Contains(logs[0], "time budget") {
+		t.Errorf("logs = %q", logs)
+	}
+}
+
+// CAP_DAC_OVERRIDE also opens the fd directory, so it is not reported missing.
+func TestDACOverrideCountsForListing(t *testing.T) {
+	var logs []string
+	a, _ := blindAgent(t, blindRoot(t), "CapEff:\t0000000000080002\n", &logs)
+	if got := a.blindReason(); strings.Contains(got, "CAP_DAC") {
+		t.Errorf("reason = %q", got)
+	}
+}
+
+func TestProcGapsTenantPodsFirst(t *testing.T) {
+	var recs []Record
+	for _, p := range [][2]string{{"kube-system", "a"}, {"tenant-z", "b"}, {"openshift-x", "c"}, {"gpu-operator", "d"}, {"tenant-a", "e"}, {"", ""}} {
+		recs = append(recs, Record{Type: TypeSourceState, Source: SourceProc, Time: time.Unix(1, 0), Node: "n", State: StateError,
+			Namespace: p[0], Pod: p[1], UnreadableProcesses: 1})
+	}
+	g := ProcGaps(recs)
+	want := []string{"tenant-a/e", "tenant-z/b", "gpu-operator/d", "kube-system/a", "openshift-x/c"}
+	if !slices.Equal(g.Pods, want) || !strings.Contains(g.String(), "5 pod(s) (tenant-a/e, tenant-z/b, gpu-operator/d, ...)") {
+		t.Errorf("pods = %v, text %q", g.Pods, g.String())
+	}
+}
+
+func TestNodesWithoutState(t *testing.T) {
+	recs := []Record{
+		{Type: TypeGPUProcess, Node: "old"}, {Type: TypeGPUProcess, Node: "new"}, {Type: TypeGPUProcess, Node: "new"},
+		{Type: TypeSourceState, Source: SourceProc, Node: "new", State: StateOK}, {Type: TypePod, Node: "no-host-view"},
+	}
+	if got := NodesWithoutState(recs); !slices.Equal(got, []string{"old"}) || NoStateNote(recs) == "" || NoStateNote(recs[1:]) != "" {
+		t.Errorf("got %v", got)
+	}
+}
