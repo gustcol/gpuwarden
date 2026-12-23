@@ -22,7 +22,7 @@ import (
 )
 
 func runAgent(args []string) int {
-	fs := flag.NewFlagSet("agent", flag.ExitOnError)
+	fs := flag.NewFlagSet(prog+" agent", flag.ExitOnError)
 	node := fs.String("node", firstNonEmpty(os.Getenv("NODE_NAME"), hostname()), "node name (default $NODE_NAME, then the hostname)")
 	interval := fs.Duration("interval", 15*time.Second, "collection interval")
 	dcgm := fs.String("dcgm-url", "", "DCGM exporter metrics URL, for example http://localhost:9400/metrics")
@@ -90,7 +90,7 @@ func runAgent(args []string) int {
 }
 
 func runAnomaly(args []string) (code int) {
-	fs := flag.NewFlagSet("anomaly", flag.ExitOnError)
+	fs := flag.NewFlagSet(prog+" anomaly", flag.ExitOnError)
 	in := fs.String("in", "", "telemetry JSON lines file (- for stdin)")
 	format := fs.String("format", "text", "text or json")
 	failOn := fs.String("fail-on", "", "exit 1 when a finding is at least this severe: low, medium or high. Default: never (exit 0 even with high findings)")
@@ -104,7 +104,7 @@ func runAnomaly(args []string) (code int) {
 	_ = fs.Parse(args)
 	defer func() { code = metrics.finish(code) }()
 	if *in == "" || (*format != "text" && *format != "json") {
-		fmt.Fprintln(os.Stderr, "usage: gpuwarden anomaly --in <telemetry.jsonl> [--format text|json] [--fail-on low|medium|high] [--metrics <file> [--metrics-namespaces]]  (default fail-on: never)")
+		fmt.Fprintln(os.Stderr, asProg("usage: gpuwarden anomaly --in <telemetry.jsonl> [--format text|json] [--fail-on low|medium|high] [--metrics <file> [--metrics-namespaces]]  (default fail-on: never)"))
 		return 2
 	}
 	switch {

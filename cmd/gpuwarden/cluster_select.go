@@ -24,9 +24,9 @@ func announceCluster(sel collect.Selection, info *collect.ClusterInfo, run colle
 }
 
 // errNeedCluster is returned by requireExplicitCluster.
-var errNeedCluster = errors.New("gpuwarden verify creates privileged pods in the cluster. " +
+var errNeedCluster = errors.New(asProg("gpuwarden verify creates privileged pods in the cluster. " +
 	"Name the cluster with --context <name> (and --kubeconfig <file> if needed), " +
-	"or pass --yes to use whatever your kubeconfig points at right now")
+	"or pass --yes to use whatever your kubeconfig points at right now"))
 
 // requireExplicitCluster refuses to create pods unless the cluster was named
 // with --context or the operator accepted the current one with --yes.

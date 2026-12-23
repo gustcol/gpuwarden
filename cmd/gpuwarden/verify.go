@@ -54,7 +54,7 @@ control did not leak, or a run failed). 1 wins over 4.`
 
 func verifyCmd(args []string) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
-	fs.Usage = func() { fmt.Fprintln(os.Stderr, verifyUsage) }
+	fs.Usage = func() { fmt.Fprintln(os.Stderr, asProg(verifyUsage)) }
 	cli := fs.String("cli", "", "oc or kubectl")
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file (passed to the CLI as --kubeconfig)")
 	kctx := fs.String("context", "", "kubeconfig context (passed to the CLI as --context)")
@@ -103,10 +103,10 @@ func verifyCmd(args []string) int {
 		probes = verify.All()
 	}
 	if *docker && (len(probes) != 1 || probes[0].ID != "B1") {
-		fmt.Fprintln(os.Stderr, "error: --docker works with b1 only: gpuwarden verify b1 --docker")
+		fmt.Fprintln(os.Stderr, asProg("error: --docker works with b1 only: gpuwarden verify b1 --docker"))
 		return verify.ExitUsage
 	}
-	fmt.Fprintln(os.Stderr, "gpuwarden verify runs active probes. Use it only on a lab cluster you operate or may test.")
+	fmt.Fprintln(os.Stderr, asProg("gpuwarden verify runs active probes. Use it only on a lab cluster you operate or may test."))
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()

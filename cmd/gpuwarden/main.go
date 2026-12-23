@@ -80,7 +80,7 @@ func run(args []string) int {
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, `gpuwarden: tenant isolation checks for shared GPU clusters
+	fmt.Fprintln(w, asProg(`gpuwarden: tenant isolation checks for shared GPU clusters
 
 Usage:
   gpuwarden scan --dir <manifests>          scan manifest files
@@ -146,7 +146,7 @@ Exit codes:
      it could not read (dangling or outside symlink, malformed file), or the input held
      no Kubernetes objects at all. Use --allow-skipped to accept skipped rules and
      skipped files. An empty input is always exit 3.
-     If every manifest file fails the scan stops with 2.`)
+     If every manifest file fails the scan stops with 2.`))
 }
 
 func loadRules(path string) ([]rules.Rule, error) {
@@ -161,7 +161,7 @@ func loadRules(path string) ([]rules.Rule, error) {
 }
 
 func listRules(args []string) int {
-	fs := flag.NewFlagSet("rules", flag.ExitOnError)
+	fs := flag.NewFlagSet(prog+" rules", flag.ExitOnError)
 	rulesPath := fs.String("rules", "", "catalogue file")
 	_ = fs.Parse(args)
 	rs, err := loadRules(*rulesPath)
@@ -183,7 +183,7 @@ func listRules(args []string) int {
 }
 
 func scan(args []string) (code int) {
-	fs := flag.NewFlagSet("scan", flag.ExitOnError)
+	fs := flag.NewFlagSet(prog+" scan", flag.ExitOnError)
 	dir := fs.String("dir", "", "directory with manifests")
 	live := fs.Bool("live", false, "read from the cluster")
 	cli := fs.String("cli", "", "CLI used with --live: oc or kubectl (default: the first of oc, kubectl that reaches the cluster)")
@@ -456,9 +456,9 @@ func writeReports(rep report.Report, jsonPath, htmlPath string) error {
 
 // renderReport turns a saved JSON report into an HTML page.
 func renderReport(args []string) int {
-	fs := flag.NewFlagSet("report", flag.ExitOnError)
-	from := fs.String("from", "", "JSON report written by gpuwarden scan --json")
-	verifyPath := fs.String("verify", "", "also show the probe results of this gpuwarden verify --json file")
+	fs := flag.NewFlagSet(prog+" report", flag.ExitOnError)
+	from := fs.String("from", "", asProg("JSON report written by gpuwarden scan --json"))
+	verifyPath := fs.String("verify", "", asProg("also show the probe results of this gpuwarden verify --json file"))
 	htmlPath := fs.String("html", "", "write the HTML report to this file")
 	_ = fs.Parse(args)
 	if *from == "" || *htmlPath == "" {
