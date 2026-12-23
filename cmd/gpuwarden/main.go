@@ -303,7 +303,7 @@ func scan(args []string) (code int) {
 	_ = fs.Parse(args)
 	defer func() { code = metrics.finish(code) }()
 	exp.namespace = *namespace
-	if err := exp.prepare(*jsonPath, *htmlPath); err != nil {
+	if err := exp.prepare(*rulesPath, *jsonPath, *htmlPath); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
@@ -372,12 +372,12 @@ func scan(args []string) (code int) {
 	if *fabricDir != "" {
 		return scanFabric(fabricScan{dir: *fabricDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *ufmDir != "",
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
-			metrics: metrics})
+			metrics: metrics, exports: exp})
 	}
 	if *ufmDir != "" {
 		return scanUFM(ufmScan{dir: *ufmDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "",
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
-			metrics: metrics})
+			metrics: metrics, exports: exp})
 	}
 	if *slurmLive || *slurmDir != "" {
 		if len(systemNS) > 0 {

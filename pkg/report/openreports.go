@@ -140,6 +140,12 @@ func OpenReports(r Report, o OpenReportsOptions) ([]byte, error) {
 		if f.Remediation != "" {
 			props["remediation"] = clean(f.Remediation, maxText)
 		}
+		if f.Evidence != "" {
+			props["evidence"] = clean(f.Evidence, maxName)
+		}
+		if f.Unconfirmed {
+			props["unconfirmed"] = "true"
+		}
 		category := "tenant-isolation"
 		if len(f.Controls) > 0 {
 			category = clean(f.Controls[0], maxName)
@@ -157,20 +163,24 @@ func OpenReports(r Report, o OpenReportsOptions) ([]byte, error) {
 
 	// What each rule did. A rule is "passed" only when nothing about it, or
 	// about the input, was left unjudged.
+	// One status for each rule, result and namespace, so that result ids stay
+	// unique when a rule says several things.
+	type key struct{ ns, rule, result string }
+	var order []key
+	messages := map[key][]string{}
 	status := func(ns, rule, result, message string) {
-		id := "gpuwarden/" + result + "/" + rule
-		if ns != "" {
-			id += "/" + ns
+		k := key{ns, rule, result}
+		if messages[k] == nil {
+			order = append(order, k)
 		}
-		add(ns, orResult{
-			Policy: clean(rule, maxName), Category: "rule-status", Result: result,
-			Message: clean(message, maxText), Properties: map[string]string{"resultID": clean(id, maxName)},
-		})
+		if !slices.Contains(messages[k], message) {
+			messages[k] = append(messages[k], message)
+		}
 	}
 	unjudged := map[string]bool{}
 	for _, s := range r.SkippedRules {
 		unjudged[s.RuleID] = true
-		if s.Reason == rules.SkipPlatform {
+		if s.Reason == rules.SkipPlatform || s.Reason == rules.SkipNoClaim {
 			status("", s.RuleID, "skip", "not applicable: "+s.Detail)
 		} else {
 			status("", s.RuleID, "error", "not judged, input not readable: "+s.Detail)
@@ -178,7 +188,11 @@ func OpenReports(r Report, o OpenReportsOptions) ([]byte, error) {
 	}
 	for _, n := range r.Notes {
 		unjudged[n.RuleID] = true
-		status("", n.RuleID, "skip", "not fully judged: "+n.Detail)
+		said := "not fully judged: "
+		if n.Reason == rules.SkipNotCovered {
+			said = "does not cover: "
+		}
+		status("", n.RuleID, "skip", said+n.Detail)
 		for _, ns := range n.Namespaces {
 			if namespaceName.MatchString(ns) {
 				status(ns, n.RuleID, "skip", "not judged in this namespace ("+n.Reason+")")
@@ -190,7 +204,7 @@ func OpenReports(r Report, o OpenReportsOptions) ([]byte, error) {
 		for _, s := range r.SkippedInputs[:min(len(r.SkippedInputs), maxInputsListed)] {
 			paths = append(paths, s.Path)
 		}
-		status("", "input-files", "error", fmt.Sprintf("%d manifest files were not read, so no rule is reported as passed: %s",
+		status("", "input-files", "error", fmt.Sprintf("%d inputs were not read, so no rule is reported as passed: %s",
 			len(r.SkippedInputs), strings.Join(paths, ", ")))
 	}
 	if r.Summary.Resources == 0 {
@@ -202,6 +216,18 @@ func OpenReports(r Report, o OpenReportsOptions) ([]byte, error) {
 				status("", rule.ID, "pass", "no finding in the objects this scan judged")
 			}
 		}
+	}
+
+	for _, k := range order {
+		id := "gpuwarden/" + k.result + "/" + k.rule
+		if k.ns != "" {
+			id += "/" + k.ns
+		}
+		add(k.ns, orResult{
+			Policy: clean(k.rule, maxName), Category: "rule-status", Result: k.result,
+			Message:    clean(strings.Join(messages[k], "; "), maxText),
+			Properties: map[string]string{"resultID": clean(id, maxName)},
+		})
 	}
 
 	namespaces := []string{""} // the ClusterReport is always written

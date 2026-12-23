@@ -77,6 +77,7 @@ type ufmScan struct {
 	failOn       string
 	allowSkipped bool
 	metrics      *metricsOut
+	exports      exports
 }
 
 // scanUFM scans a saved UFM collection. Text output, JSON report and exit codes
@@ -84,6 +85,10 @@ type ufmScan struct {
 func scanUFM(s ufmScan) int {
 	if s.otherSource {
 		fmt.Fprintln(os.Stderr, "error: --ufm-dir can't be combined with another source")
+		return 2
+	}
+	if s.exports.openReports != "" {
+		fmt.Fprintln(os.Stderr, "error: --openreports writes Kubernetes objects and does not take an InfiniBand scan")
 		return 2
 	}
 	threshold := rules.SeverityRank(s.failOn)
@@ -128,14 +133,19 @@ func scanUFM(s ufmScan) int {
 	}
 	printText(rep)
 	s.metrics.set(scanRun(rs, findings, skips, true))
-	if s.jsonPath != "" || s.htmlPath != "" {
+	refused := false
+	if s.jsonPath != "" || s.htmlPath != "" || s.exports.wanted() {
 		out := report.Build(report.Input{
 			Version: version, SourceType: "dir", SourceLoc: s.dir,
 			Platform: rules.PlatformFabric, PlatformSource: "flag", Skips: skips,
 			Started: started, Finished: time.Now(),
 			Rules: rs, Resources: len(res.Resources), Findings: findings,
 		})
-		if err := writeReports(out, s.jsonPath, s.htmlPath); err != nil {
+		err := writeReports(out, s.jsonPath, s.htmlPath)
+		if err == nil {
+			refused, err = s.exports.write(out)
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
 			return 2
 		}
@@ -143,6 +153,9 @@ func scanUFM(s ufmScan) int {
 	code := exitCode(worst, threshold, rules.Incomplete(skips), s.allowSkipped)
 	if code == 3 {
 		fmt.Fprintln(os.Stderr, "error: some input was missing or not understood, so a clean result proves nothing (use --allow-skipped to accept that)")
+	}
+	if refused && code == 0 {
+		return 3
 	}
 	return code
 }

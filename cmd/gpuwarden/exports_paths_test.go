@@ -16,10 +16,13 @@ func TestExportPaths(t *testing.T) {
 	read := func(p string) string { b, _ := os.ReadFile(p); return string(b) }
 	dir := t.TempDir()
 	old := filepath.Join(dir, "old.json")
-	if code := scan([]string{"--dir", bad, "--defectdojo", old}); code != 1 {
+	if code := scan([]string{"--dir", bad, "--defectdojo", old, "--defectdojo-partial"}); code != 1 {
 		t.Fatalf("exit %d", code)
 	}
 	before := read(old)
+	if before == "" {
+		t.Fatal("nothing written")
+	}
 
 	link := filepath.Join(dir, "link.json")
 	if err := os.Symlink(old, link); err != nil {
@@ -43,7 +46,7 @@ func TestExportPaths(t *testing.T) {
 	if read(old) != before {
 		t.Error("the file behind the symlink changed")
 	}
-	if code := scan([]string{"--dir", bad, "--defectdojo", filepath.Join(dir, "R.JSON")}); code != 1 {
+	if code := scan([]string{"--dir", bad, "--defectdojo", filepath.Join(dir, "R.JSON"), "--defectdojo-partial"}); code != 1 {
 		t.Errorf("upper case extension: exit %d", code)
 	}
 

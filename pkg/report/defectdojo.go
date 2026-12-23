@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -27,8 +29,12 @@ import (
 // incomplete scan gives no file unless the caller asks for one.
 
 // The description of a file, which also marks it as ours.
+var dojoDescriptionShape = regexp.MustCompile(`^` + regexp.QuoteMeta(dojoMarker) +
+	`(` + regexp.QuoteMeta(dojoAccepted) + `[A-Za-z0-9, -]*\.)?(` + regexp.QuoteMeta(dojoIncomplete) + `)?$`)
+
 const (
 	dojoMarker     = "GPUWarden tenant isolation checks."
+	dojoAccepted   = " Accepted as not judged or not covered: "
 	dojoIncomplete = " Incomplete scan: upload with close_old_findings=false."
 )
 
@@ -45,18 +51,29 @@ type DefectDojoOptions struct {
 	// AllowUnchecked writes the file of an incomplete scan. It must be
 	// uploaded with close_old_findings=false.
 	AllowUnchecked bool
+	// Accept names rules whose not-judged and not-covered parts the operator
+	// accepts: a reimport may close a finding of theirs that is not fixed.
+	Accept []string
 }
 
 // UncheckedError says why an incomplete scan gave no export.
-type UncheckedError struct{ Reasons []string }
+type UncheckedError struct {
+	Reasons []string
+	// Accept is the list that would accept the not-judged and not-covered
+	// rules among the reasons, empty when there are none.
+	Accept []string
+}
 
 func (e *UncheckedError) Error() string {
 	more := ""
 	if len(e.Reasons) > 1 {
 		more = fmt.Sprintf(" (and %d more)", len(e.Reasons)-1)
 	}
-	return "the scan is incomplete, so a DefectDojo reimport of it could close findings nobody checked: " +
-		e.Reasons[0] + more
+	said := "a DefectDojo reimport of this scan could close findings nobody checked: " + e.Reasons[0] + more
+	if len(e.Accept) > 0 {
+		said += ". To accept what rules did not judge or cover, add --accept-not-judged " + strings.Join(e.Accept, ",")
+	}
+	return said
 }
 
 type dojoReport struct {
@@ -95,9 +112,30 @@ func DefectDojo(r Report, o DefectDojoOptions) ([]byte, error) {
 		Description: dojoMarker,
 		Findings:    []dojoFinding{},
 	}
-	if gaps := Unchecked(r); len(gaps) > 0 {
+	var accepted, refused []string
+	for _, id := range openRules(r) {
+		if slices.Contains(o.Accept, id) {
+			accepted = append(accepted, id)
+		} else {
+			refused = append(refused, id)
+		}
+	}
+	if len(accepted) > 0 {
+		out.Description += dojoAccepted + strings.Join(accepted, ", ") + "."
+	}
+	gaps := Unchecked(r)
+	if len(refused) > 0 {
+		gaps = append(gaps, strings.Join(refused, ", ")+" did not judge or cover everything")
+	}
+	if len(gaps) > 0 {
 		if !o.AllowUnchecked {
-			return nil, &UncheckedError{Reasons: gaps}
+			e := &UncheckedError{Reasons: gaps}
+			if len(refused) > 0 {
+				e.Accept = openRules(r)
+				// The rules are what the reader has to decide on.
+				e.Reasons = append([]string{gaps[len(gaps)-1]}, gaps[:len(gaps)-1]...)
+			}
+			return nil, e
 		}
 		out.Description += dojoIncomplete
 	}
@@ -119,6 +157,13 @@ func DefectDojo(r Report, o DefectDojoOptions) ([]byte, error) {
 		justification := "Rule " + f.RuleID + ": " + clean(f.Title, maxText)
 		if len(f.Controls) > 0 {
 			justification += ". Controls: " + clean(strings.Join(f.Controls, ", "), maxText)
+		}
+		// Neither is compared by a reimport, so they may change.
+		if f.Evidence != "" {
+			justification += ". Evidence: " + clean(f.Evidence, maxName)
+		}
+		if f.Unconfirmed {
+			justification += ". Unconfirmed: what it says is missing may be in input that was not read"
 		}
 		out.Findings = append(out.Findings, dojoFinding{
 			Title:         dojoTitle(f),
@@ -161,8 +206,7 @@ func IsDefectDojoExport(data []byte) bool {
 	if _, err := dec.Token(); err != io.EOF {
 		return false
 	}
-	return d.Type == dojoType && d.Findings != nil &&
-		(d.Description == dojoMarker || d.Description == dojoMarker+dojoIncomplete)
+	return d.Type == dojoType && d.Findings != nil && dojoDescriptionShape.MatchString(d.Description)
 }
 
 // noTags keeps scanned text from reading as markup where a title is shown.
@@ -170,7 +214,7 @@ var noTags = strings.NewReplacer("<", "(", ">", ")")
 
 // dojoTitle is "GPW-001 on Kind namespace/name".
 func dojoTitle(f Finding) string {
-	if f.ClusterWide {
+	if f.NoObject {
 		return noTags.Replace(clean(f.RuleID, 32) + " on the cluster")
 	}
 	name := f.Resource.Name
@@ -185,7 +229,7 @@ func dojoTitle(f Finding) string {
 // stays out of what DefectDojo compares.
 func dojoImpact(f Finding) string {
 	lines := [][2]string{{"message", f.Message}}
-	if f.ClusterWide {
+	if f.NoObject {
 		lines = append(lines, [2]string{"seen on", f.Resource.Kind},
 			[2]string{"namespace", f.Resource.Namespace}, [2]string{"name", f.Resource.Name})
 	}
@@ -194,7 +238,7 @@ func dojoImpact(f Finding) string {
 
 // dojoDescription names the object and the finding.
 func dojoDescription(f Finding, id string) string {
-	if f.ClusterWide {
+	if f.NoObject {
 		return codeBlock([2]string{"rule", f.RuleID}, [2]string{"fingerprint", id})
 	}
 	group, _, found := strings.Cut(f.Resource.APIVersion, "/")

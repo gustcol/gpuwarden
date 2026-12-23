@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/gustcol/gpuwarden/pkg/report"
+	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
 // exports are the scan flags that write results for other products. They only
@@ -21,6 +22,7 @@ import (
 type exports struct {
 	dojo        string
 	dojoPartial bool
+	accept      nameList // --accept-not-judged
 	openReports string
 	namespace   string // --namespace of the scan
 }
@@ -29,21 +31,58 @@ const exportUsage = `  --defectdojo <file>   (name ending in .json) also write D
                      when the scan is incomplete (exit 3), because a reimport would
                      close findings nobody checked
   --defectdojo-partial  write it anyway. Upload that file with close_old_findings=false
+  --accept-not-judged <ids>  write the DefectDojo file although these rules did not judge
+                     or cover everything; a reimport may close findings of theirs
   --openreports <file>  also write OpenReports objects as YAML (you apply them)
                      Both replace only a file GPUWarden wrote; another file there is exit 2`
 
 func (e *exports) register(fs *flag.FlagSet) {
 	fs.StringVar(&e.dojo, "defectdojo", "", "write DefectDojo Generic Findings Import JSON to this file")
 	fs.BoolVar(&e.dojoPartial, "defectdojo-partial", false, "write the DefectDojo file of an incomplete scan too")
+	fs.Var(&e.accept, "accept-not-judged", "rule ids whose not-judged parts do not stop the DefectDojo file; comma list, repeatable")
 	fs.StringVar(&e.openReports, "openreports", "", "write OpenReports YAML to this file")
 }
 
 func (e exports) wanted() bool { return e.dojo != "" || e.openReports != "" }
 
+// checkAccept refuses a rule id that no catalogue has, so that a typing
+// mistake is not read as an acceptance.
+func (e exports) checkAccept(rulesPath string) error {
+	if len(e.accept) == 0 {
+		return nil
+	}
+	if e.dojo == "" {
+		return errors.New("--accept-not-judged needs --defectdojo")
+	}
+	catalogues := []func() ([]rules.Rule, error){rules.Default, rules.DefaultSlurm, rules.DefaultFabric, rules.DefaultUFM}
+	if rulesPath != "" {
+		catalogues = append(catalogues, func() ([]rules.Rule, error) { return loadRules(rulesPath) })
+	}
+	known := map[string]bool{}
+	for _, load := range catalogues {
+		rs, err := load()
+		if err != nil {
+			return err
+		}
+		for _, r := range rs {
+			known[r.ID] = true
+		}
+	}
+	for _, id := range e.accept {
+		if !known[id] {
+			return fmt.Errorf("--accept-not-judged: unknown rule %q", id)
+		}
+	}
+	return nil
+}
+
 // prepare runs before the scan. It refuses paths that cannot be replaced and
 // removes the DefectDojo file of an earlier scan. DefectDojo reads the format
 // from the file name, hence the .json.
-func (e exports) prepare(otherOutputs ...string) error {
+func (e exports) prepare(rulesPath string, otherOutputs ...string) error {
+	if err := e.checkAccept(rulesPath); err != nil {
+		return err
+	}
 	if err := distinct(e.dojo, append(otherOutputs, e.openReports)...); err != nil {
 		return err
 	}
@@ -194,7 +233,7 @@ func (e exports) write(rep report.Report) (refused bool, err error) {
 	if e.dojo == "" {
 		return false, nil
 	}
-	data, err := report.DefectDojo(rep, report.DefectDojoOptions{AllowUnchecked: e.dojoPartial})
+	data, err := report.DefectDojo(rep, report.DefectDojoOptions{AllowUnchecked: e.dojoPartial, Accept: e.accept})
 	var unchecked *report.UncheckedError
 	if errors.As(err, &unchecked) {
 		fmt.Fprintf(os.Stderr, "error: %s not written: %v (--defectdojo-partial writes it anyway)\n", e.dojo, err)

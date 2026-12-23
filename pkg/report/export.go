@@ -8,6 +8,7 @@ package report
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -16,24 +17,41 @@ import (
 
 // Unchecked says, one line per gap, what the scan did not judge. It is empty
 // when a finding missing from the report means the scan looked and did not
-// find it. Rules for another platform are not a gap.
+// find it. Rules for another platform, and rules that need a claim the input
+// does not make, are not a gap. The gaps that leave a run complete
+// (not-judged, not-covered) are not listed either, see openRules.
 func Unchecked(r Report) []string {
 	var out []string
 	for _, s := range r.SkippedRules {
-		if s.Reason != rules.SkipPlatform {
+		if s.Reason != rules.SkipPlatform && s.Reason != rules.SkipNoClaim {
 			out = append(out, fmt.Sprintf("%s did not run or ran on partial input: %s", s.RuleID, clean(s.Detail, maxText)))
 		}
 	}
 	for _, n := range r.Notes {
+		if n.Reason == rules.SkipNotCovered || n.Reason == rules.SkipNotJudged {
+			continue
+		}
 		out = append(out, fmt.Sprintf("%s did not judge everything: %s", n.RuleID, clean(n.Detail, maxText)))
 	}
 	if len(r.SkippedInputs) > 0 {
-		out = append(out, fmt.Sprintf("%d manifest files were not read", len(r.SkippedInputs)))
+		out = append(out, fmt.Sprintf("%d inputs were not read", len(r.SkippedInputs)))
 	}
 	if r.Summary.Resources == 0 {
 		out = append(out, "no objects were read")
 	}
 	return out
+}
+
+// openRules lists, once each, the rules that left something not judged or not
+// covered although the scan counts as complete.
+func openRules(r Report) []string {
+	var out []string
+	for _, n := range r.Notes { // sorted by rule
+		if n.Reason == rules.SkipNotJudged || n.Reason == rules.SkipNotCovered {
+			out = append(out, clean(n.RuleID, maxName))
+		}
+	}
+	return slices.Compact(out)
 }
 
 // Limits on text taken from scanned objects, in characters.

@@ -24,6 +24,7 @@ type fabricScan struct {
 	failOn       string
 	allowSkipped bool
 	metrics      *metricsOut
+	exports      exports
 }
 
 // scanFabric scans saved InfiniBand files. Text output, JSON report and exit
@@ -31,6 +32,10 @@ type fabricScan struct {
 func scanFabric(s fabricScan) int {
 	if s.otherSource {
 		fmt.Fprintln(os.Stderr, "error: give exactly one of --dir, --live, --slurm, --slurm-dir, --fabric-dir or --ufm-dir")
+		return 2
+	}
+	if s.exports.openReports != "" {
+		fmt.Fprintln(os.Stderr, "error: --openreports writes Kubernetes objects and does not take an InfiniBand scan")
 		return 2
 	}
 	threshold := rules.SeverityRank(s.failOn)
@@ -71,14 +76,19 @@ func scanFabric(s fabricScan) int {
 	}
 	printText(rep)
 	s.metrics.set(scanRun(rs, findings, skips, true))
-	if s.jsonPath != "" || s.htmlPath != "" {
+	refused := false
+	if s.jsonPath != "" || s.htmlPath != "" || s.exports.wanted() {
 		out := report.Build(report.Input{
 			Version: version, SourceType: "dir", SourceLoc: s.dir,
 			Platform: rules.PlatformFabric, PlatformSource: "flag", Skips: skips,
 			Started: started, Finished: time.Now(),
 			Rules: rs, Resources: len(res.Resources), Findings: findings,
 		})
-		if err := writeReports(out, s.jsonPath, s.htmlPath); err != nil {
+		err := writeReports(out, s.jsonPath, s.htmlPath)
+		if err == nil {
+			refused, err = s.exports.write(out)
+		}
+		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
 			return 2
 		}
@@ -86,6 +96,9 @@ func scanFabric(s fabricScan) int {
 	code := exitCode(worst, threshold, rules.Incomplete(skips), s.allowSkipped)
 	if code == 3 {
 		fmt.Fprintln(os.Stderr, "error: some input was missing or not understood, so a clean result proves nothing (use --allow-skipped to accept that)")
+	}
+	if refused && code == 0 {
+		return 3
 	}
 	return code
 }
