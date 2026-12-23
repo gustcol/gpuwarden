@@ -64,7 +64,7 @@ requests. The scanner image and the manifests have not been built or applied.
 | `gpuwarden_rule_not_evaluated` | `command`, `rule` | The rule did not run for lack of input |
 | `gpuwarden_rule_partial` | `command`, `rule` | The rule ran but did not judge everything |
 | `gpuwarden_rule_not_applicable` | `command`, `rule` | The rule is for another platform |
-| `gpuwarden_input_newest_timestamp_seconds` | `command`, and `layer` for `correlate` | Time of the newest record read. `anomaly` and `correlate` only |
+| `gpuwarden_input_newest_timestamp_seconds` | `command`, and `layer` for `correlate` (`scheduler` for pod records, `sacct`, `gpu`, `host`, `network`) | Time of the newest record read. `anomaly` and `correlate` only |
 | `gpuwarden_run_complete` | `command` | 1 when all input was read and every applicable rule ran |
 | `gpuwarden_last_run_timestamp_seconds` | `command` | When the last run wrote the file |
 
@@ -91,14 +91,20 @@ node and time):
 - A round has a pod that requests a GPU and no `gpu_usage` record.
 - A GPU is in use (utilization, or 100 MiB of memory or more) and there is no
   `gpu_process` record.
-- A node's records end more than a few rounds before the newest record. This
-  only applies to nodes that send pod or usage records.
+- A round has usage or pod processes and no pod inventory.
+- A node's records end more than five minutes before the newest record (longer
+  if its rounds are far apart). This only applies to nodes that send pod or
+  usage records.
 
-The first two count after more than 4 rounds in a row, one minute at the default
-interval, so a pod starting or stopping and one failed scrape are tolerated. A
-node where every round lacks usage is partial however short the recording is. So
-is a node with a GPU in use and no process record at all, which is what an agent
-without hostPID looks like.
+The first three count when they last more than 4 rounds in a row, one minute at
+the default interval, or when more than 4 rounds and more than 10% of the rounds
+of a node are affected. A GPU pod that appears on a node without one gets 8
+rounds to show usage. A node where every round lacks usage is partial however
+short the recording is. So is a node with a GPU in use and no process record at
+all, which is what an agent without hostPID looks like.
+
+A recording whose times are all in the future is incomplete, since its age
+can't be told.
 
 ### What the metrics give away
 
@@ -262,8 +268,10 @@ A cluster administrator has to
   records can't run its network rules. Both are then incomplete every time, and
   the incomplete alert keeps firing. Silence it for that `command` if you accept
   the gap.
-- `anomaly` can't tell a broken source from a quiet one. A GPU pod that DCGM
-  can't attribute, as with time slicing, reads as a lost source. A namespace with
+- `anomaly` can't tell a broken source from a quiet one. It checks usage by
+  node, not by pod. A GPU pod that DCGM can't attribute, as with time slicing,
+  goes unnoticed while another pod on the node has a record; it reads as a lost
+  source only when the node has none. A namespace with
   fewer samples than `--min-samples` makes the two baseline rules partial. A
   node removed from the cluster during the recording makes it partial.
 - `anomaly` can't see a source that stops on a node with no GPU pod, or a whole
@@ -271,7 +279,7 @@ A cluster administrator has to
   middle of a recording.
 - `GPUWardenInputStale` can fire on a healthy `correlate` setup: with no job
   starting or ending, no GPU in use or no traffic for three hours, that layer's
-  newest record is old. A sacct job that still runs counts from its start.
+  newest record is old. A sacct job that still runs counts from its start, under `layer="sacct"`.
   Silence the layer or raise the limit.
 - A Job started by hand can overlap the scheduled one. The one that finishes
   last wins, even if it read the cluster first, and its timestamp looks fresh.

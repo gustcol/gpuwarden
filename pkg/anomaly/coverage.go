@@ -10,11 +10,44 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/telemetry"
 )
 
-// GapRounds is how many collection rounds in a row a source may be missing on
-// a node before Assess counts it as lost. It covers a pod that is starting or
-// stopping and a single failed scrape. At the agent's default interval of 15s
-// it is one minute.
-const GapRounds = 4
+// Tolerances of Assess. A round is one collection by the agent on one node,
+// every 15s by default.
+const (
+	// GapRounds is how many rounds in a row a source may be missing: a failed
+	// scrape, or a pod that is stopping.
+	GapRounds = 4
+	// gapPercent is the share of rounds a source may miss on a node. It catches
+	// a source that comes and goes without ever missing GapRounds in a row. It
+	// only counts past GapRounds missing rounds.
+	gapPercent = 10
+	// StartRounds is how long a node that had no GPU pod may show no usage
+	// after one appears.
+	StartRounds = 8
+	// nodeSilence is the least time without records before a node counts as
+	// stopped. It covers clocks that differ and logs fetched one after another.
+	nodeSilence = 5 * time.Minute
+)
+
+// gap counts the rounds in which something expected was missing.
+type gap struct{ run, longest, missing, expected int }
+
+func (g *gap) round(expected, missing bool) {
+	if expected {
+		g.expected++
+	}
+	if !expected || !missing {
+		g.run = 0
+		return
+	}
+	g.run++
+	g.missing++
+	g.longest = max(g.longest, g.run)
+}
+
+// lost says whether the node lacks the source for more than the tolerances.
+func (g gap) lost() bool {
+	return g.longest > GapRounds || (g.missing > GapRounds && g.missing*100 > g.expected*gapPercent)
+}
 
 // busyFBMiB is the GPU memory from which a process must be holding the GPU. An
 // allocated but idle GPU can show a little memory with no process.
@@ -39,8 +72,8 @@ const (
 // round (records with the same node and time). It cannot tell a source that
 // failed from one that had nothing to say, so it takes the cautious reading.
 // It follows what Analyze needs for each rule. A source is lost on a node when
-// it is missing for more than GapRounds rounds in a row, or when the node's
-// records end while other nodes go on.
+// it is missing for more than the tolerances above, or when the node's records
+// end while other nodes go on.
 func Assess(recs []telemetry.Record, cfg Config) Coverage {
 	if cfg.MinSamples <= 0 {
 		cfg.MinSamples = DefaultConfig().MinSamples
@@ -107,71 +140,78 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 
 	// Look at each node round by round.
 	silentUsage, silentProc, stopped := false, false, false
+	lostUsageInv, lostProcInv := false, false
 	for node, set := range rounds {
 		times := make([]int64, 0, len(set))
 		for t := range set {
 			times = append(times, t)
 		}
 		slices.Sort(times)
-		usageRun, procRun, usageGaps := 0, 0, 0
+		var noUsage, noProc, noUsageInv, noProcInv gap
+		starting, hadGPUPod, everInv, everUsage, everPodProc := 0, false, false, false, false
+		gaps := 0 // rounds with GPU pods and no usage, the start included
 		var steps []int64
 		for i, t := range times {
 			k := tick{t, node}
 			if i > 0 {
 				steps = append(steps, t-times[i-1])
 			}
-			// GPU pods and no usage: DCGM gave nothing.
-			if gpuPod[k] && !usage[k] {
-				usageRun++
-				usageGaps++
-			} else {
-				usageRun = 0
+			everInv = everInv || inv[k]
+			everUsage = everUsage || usage[k]
+			everPodProc = everPodProc || podProc[k]
+			// GPU pods and no usage: DCGM gave nothing. A pod that has just
+			// arrived on a node without one gets time to start.
+			if gpuPod[k] && !hadGPUPod {
+				starting = StartRounds
+			}
+			hadGPUPod = gpuPod[k] || (hadGPUPod && !inv[k])
+			missing := gpuPod[k] && !usage[k]
+			if missing {
+				gaps++
+			}
+			noUsage.round(gpuPod[k] && !(missing && starting > 0), missing && starting == 0)
+			starting = max(starting-1, 0)
+			if usage[k] {
+				starting = 0
 			}
 			// A GPU in use and no process holding it: the /proc scan gave nothing.
-			if busy[k] && !proc[k] {
-				procRun++
-			} else {
-				procRun = 0
-			}
-			silentUsage = silentUsage || usageRun > GapRounds
-			silentProc = silentProc || procRun > GapRounds
+			noProc.round(busy[k], !proc[k])
+			// Records that need the inventory to be judged, and none.
+			noUsageInv.round(usage[k], !inv[k])
+			noProcInv.round(podProc[k], !inv[k])
 		}
-		silentUsage = silentUsage || usageGaps == len(times)
-		silentProc = silentProc || (busyNodes[node] && !procNodes[node])
+		silentUsage = silentUsage || noUsage.lost() || gaps == len(times)
+		silentProc = silentProc || noProc.lost() || (busyNodes[node] && !procNodes[node])
+		lostUsageInv = lostUsageInv || noUsageInv.lost() || (everUsage && !everInv)
+		lostProcInv = lostProcInv || noProcInv.lost() || (everPodProc && !everInv)
 		// The node stopped reporting while others went on.
 		step := int64(time.Minute)
 		if len(steps) > 0 {
 			slices.Sort(steps)
 			step = steps[len(steps)/2]
 		}
-		stopped = stopped || (heartbeat[node] && newest-times[len(times)-1] > (GapRounds+1)*step)
+		silence := max((GapRounds+1)*step, int64(nodeSilence))
+		stopped = stopped || (heartbeat[node] && newest-times[len(times)-1] > silence)
 	}
-	withInventory := func(ticks map[tick]bool, silent bool) coverState {
-		n := 0
+	withInventory := func(ticks map[tick]bool, lost bool) coverState {
+		known := false
 		for k := range ticks {
-			if inv[k] {
-				n++
-			}
+			known = known || inv[k]
 		}
 		switch {
-		case n == 0:
+		case !known:
 			return covNone
-		case n < len(ticks) || silent:
+		case lost:
 			return covPartial
 		}
 		return covFull
 	}
-	usageInv := withInventory(usage, silentUsage)
+	usageInv := withInventory(usage, silentUsage || lostUsageInv)
 	// ANM-002 judges processes in pods: only their rounds need an inventory.
 	procInv := covNone
 	if len(proc) > 0 && len(inv) > 0 {
 		procInv = covFull
-		for k := range podProc {
-			if !inv[k] {
-				procInv = covPartial
-			}
-		}
-		if silentProc {
+		if silentProc || lostProcInv {
 			procInv = covPartial
 		}
 	}

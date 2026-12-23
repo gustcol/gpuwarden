@@ -122,6 +122,7 @@ func anomalyRun(recs []telemetry.Record, cfg anomaly.Config, findings []anomaly.
 		in.add(rec.Time)
 	}
 	r.Inputs = []findingmetrics.Input{{Newest: in.t}}
+	r.Complete = r.Complete && !in.onlyFuture()
 	for _, f := range findings {
 		r.Findings = append(r.Findings, findingmetrics.Finding{Rule: f.ID, Severity: string(f.Severity), Namespace: f.Namespace})
 	}
@@ -130,17 +131,30 @@ func anomalyRun(recs []telemetry.Record, cfg anomaly.Config, findings []anomaly.
 
 // newest keeps the latest record time it sees. Times ahead of this clock are
 // ignored: one of them would make an old recording look current for ever.
-type newest struct{ t time.Time }
+type newest struct {
+	t     time.Time
+	ahead bool // a time ahead of the clock was seen
+}
 
 func (n *newest) add(t time.Time) {
-	if t.After(n.t) && t.Before(time.Now().Add(5*time.Minute)) {
+	switch {
+	case t.After(time.Now().Add(5 * time.Minute)):
+		n.ahead = true
+	case t.After(n.t):
 		n.t = t
 	}
 }
 
-// layerTimes is the newest record of each layer that was read.
-func layerTimes(ds *correlate.Dataset) []findingmetrics.Input {
-	var sched, gpu, host, network newest
+// onlyFuture means the input has times and none can be true, so its age cannot
+// be told.
+func (n newest) onlyFuture() bool { return n.ahead && n.t.IsZero() }
+
+// layerTimes is the newest record of each layer that was read. The scheduler
+// layer has two sources, so the sacct file gets a time of its own: fresh pod
+// records must not hide an old one. ok is false when the times of a layer are
+// all in the future.
+func layerTimes(ds *correlate.Dataset) (inputs []findingmetrics.Input, ok bool) {
+	var sched, sacct, gpu, host, network newest
 	for _, r := range ds.Telemetry {
 		switch r.Type {
 		case telemetry.TypePod:
@@ -152,23 +166,32 @@ func layerTimes(ds *correlate.Dataset) []findingmetrics.Input {
 		}
 	}
 	for _, j := range ds.Jobs {
-		sched.add(j.Start)
-		sched.add(j.End)
+		sacct.add(j.Start)
+		sacct.add(j.End)
 	}
 	for _, f := range ds.Flows {
 		network.add(f.Time.Add(time.Duration(f.DurationSeconds * float64(time.Second))))
 	}
-	return []findingmetrics.Input{
-		{Layer: string(correlate.Scheduler), Newest: sched.t}, {Layer: string(correlate.GPU), Newest: gpu.t},
-		{Layer: string(correlate.Host), Newest: host.t}, {Layer: string(correlate.Network), Newest: network.t},
+	ok = true
+	for _, l := range []struct {
+		name string
+		n    newest
+	}{
+		{string(correlate.Scheduler), sched}, {"sacct", sacct}, {string(correlate.GPU), gpu},
+		{string(correlate.Host), host}, {string(correlate.Network), network},
+	} {
+		inputs = append(inputs, findingmetrics.Input{Layer: l.name, Newest: l.n.t})
+		ok = ok && !l.n.onlyFuture()
 	}
+	return inputs, ok
 }
 
 func correlateRun(ds *correlate.Dataset, rep correlate.Report) findingmetrics.Run {
+	inputs, timesOK := layerTimes(ds)
 	r := findingmetrics.Run{
-		Complete:   !rep.Incomplete() && !rep.NothingEvaluated(),
+		Complete:   timesOK && !rep.Incomplete() && !rep.NothingEvaluated(),
 		Severities: []string{"high", "medium", "low"},
-		Inputs:     layerTimes(ds),
+		Inputs:     inputs,
 	}
 	inputsRead := true
 	for _, l := range rep.Layers {

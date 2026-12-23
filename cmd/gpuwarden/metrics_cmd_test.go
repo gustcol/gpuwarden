@@ -332,3 +332,53 @@ func TestServeWaitsForRequestsInFlight(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A sacct file that is a week old must not hide behind fresh pod records.
+func TestSacctHasItsOwnInputTime(t *testing.T) {
+	telem, sacct, flows := writeScenarioFiles(t, "benign-training")
+	path := filepath.Join(t.TempDir(), "c.prom")
+	correlateCode(t, "--telemetry", telem, "--sacct", sacct, "--flows", flows, "--metrics", path)
+	out := readMetrics(t, path)
+	has(t, out, `gpuwarden_input_newest_timestamp_seconds{command="correlate",layer="sacct"} `,
+		`gpuwarden_input_newest_timestamp_seconds{command="correlate",layer="scheduler"} `)
+	correlateCode(t, "--sacct", sacct, "--metrics", path)
+	if out = readMetrics(t, path); strings.Contains(out, `layer="scheduler"`) || !strings.Contains(out, `layer="sacct"`) {
+		t.Errorf("sacct alone:\n%s", out)
+	}
+}
+
+func TestRecordingInTheFutureIsIncomplete(t *testing.T) {
+	now := time.Now().Add(48 * time.Hour).UTC().Truncate(time.Second)
+	one, pid, fb := 1, 7, 2000.0
+	var lines []byte
+	for i := range 80 {
+		at := now.Add(time.Duration(i) * 15 * time.Second)
+		for _, rec := range []telemetry.Record{
+			{SchemaVersion: "1", Type: telemetry.TypePod, Time: at, Node: "n", Namespace: "a", Pod: "p", GPURequest: &one},
+			{SchemaVersion: "1", Type: telemetry.TypeGPUUsage, Time: at, Node: "n", Namespace: "a", Pod: "p", FBUsedMiB: &fb},
+			{SchemaVersion: "1", Type: telemetry.TypeGPUProcess, Time: at, Node: "n", Namespace: "a", Pod: "p", PID: &pid},
+		} {
+			b, _ := json.Marshal(rec)
+			lines = append(append(lines, b...), '\n')
+		}
+	}
+	dir := t.TempDir()
+	in, path := filepath.Join(dir, "t.jsonl"), filepath.Join(dir, "a.prom")
+	if err := os.WriteFile(in, lines, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	capture(t, func() int { return run([]string{"anomaly", "--in", in, "--metrics", path}) })
+	has(t, readMetrics(t, path), `gpuwarden_run_complete{command="anomaly"} 0`)
+	correlateCode(t, "--telemetry", in, "--metrics", path)
+	has(t, readMetrics(t, path), `gpuwarden_run_complete{command="correlate"} 0`)
+	n := newest{}
+	n.add(now)
+	if !n.onlyFuture() {
+		t.Error("onlyFuture")
+	}
+	n.add(time.Now().Add(-time.Hour))
+	n.add(time.Time{})
+	if n.onlyFuture() {
+		t.Error("a past time was seen")
+	}
+}

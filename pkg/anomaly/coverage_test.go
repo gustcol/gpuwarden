@@ -108,3 +108,64 @@ func TestAssessSourceThatStopsPartway(t *testing.T) {
 		}
 	}
 }
+
+func TestAssessSparseSource(t *testing.T) {
+	cfg := DefaultConfig()
+	const n = 200
+	for name, c := range map[string]struct {
+		typ  string
+		id   string
+		keep func(int) bool
+	}{
+		// Never more than four in a row, but most rounds are missing.
+		"usage one in five":     {telemetry.TypeGPUUsage, IDUsageNoRequest, func(i int) bool { return i%5 == 0 }},
+		"process one in five":   {telemetry.TypeGPUProcess, IDProcessNoRequest, func(i int) bool { return i%5 == 0 }},
+		"inventory one in five": {telemetry.TypePod, IDUsageNoRequest, func(i int) bool { return i%5 == 0 }},
+	} {
+		got := Assess(rounds("n", n, func(i int, k string) bool { return k != c.typ || c.keep(i) }), cfg)
+		if !slices.Contains(got.Partial, c.id) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+	// Under the share limit: one round in twenty.
+	for _, typ := range []string{telemetry.TypeGPUUsage, telemetry.TypeGPUProcess, telemetry.TypePod} {
+		got := Assess(rounds("n", n, func(i int, k string) bool { return k != typ || i%20 != 7 }), cfg)
+		if len(got.Partial)+len(got.NotEvaluated) != 0 {
+			t.Errorf("%s one in twenty: %+v", typ, got)
+		}
+	}
+}
+
+func TestAssessTolerances(t *testing.T) {
+	cfg := DefaultConfig()
+	const n = 200
+	without := func(typ string, from, to int) []telemetry.Record {
+		return rounds("n", n, func(i int, k string) bool { return k != typ || i < from || i >= to })
+	}
+	// A pod that starts in the middle: six rounds with no usage or process.
+	late := rounds("n", n, func(i int, k string) bool {
+		return i >= 106 || (i < 50) || (i >= 100 && k == telemetry.TypePod)
+	})
+	// Between the two pods the node only has a CPU pod.
+	zero := 0
+	for i := 50; i < 100; i++ {
+		late = append(late, telemetry.Record{Type: telemetry.TypePod, Time: time.Unix(int64(100000+15*i), 0).UTC(), Node: "n", Namespace: "a", Pod: "web", GPURequest: &zero})
+	}
+	for name, recs := range map[string][]telemetry.Record{
+		"pod start":          late,
+		"recording start":    without(telemetry.TypeGPUUsage, 0, StartRounds),
+		"inventory hiccup":   without(telemetry.TypePod, 100, 100+GapRounds),
+		"clocks two minutes": append(rounds("n", n, nil), rounds("m", n-8, nil)...),
+		"fetched later":      append(rounds("n", n, nil), rounds("m", n-19, nil)...), // under five minutes
+	} {
+		if c := Assess(recs, cfg); len(c.Partial)+len(c.NotEvaluated) != 0 {
+			t.Errorf("%s: %+v", name, c)
+		}
+	}
+	if c := Assess(without(telemetry.TypePod, 100, 130), cfg); !slices.Contains(c.Partial, IDUsageNoRequest) {
+		t.Errorf("inventory lost: %+v", c)
+	}
+	if c := Assess(append(rounds("n", n, nil), rounds("m", n-22, nil)...), cfg); len(c.Partial) != 7 {
+		t.Errorf("node silent for over five minutes: %+v", c)
+	}
+}
