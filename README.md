@@ -99,7 +99,7 @@ This is early software, version 0.0.2-dev.
 |---|---|---|
 | Kubernetes and OpenShift rules | Every rule on examples, most of them live on k3s and OKD 4.20 lab clusters, a few GPU rules on a k3s node with an A100 | Most GPU rules on a cluster with GPUs |
 | Slurm rules and `correlate` on Slurm | Slurm 25.11.9 and 24.11.5 in a lab without GPUs, and saved output | A production cluster, GPU nodes at scale |
-| GPU memory probe | NVIDIA RTX A6000 in Docker, A100 80 GB on a one node k3s | MIG, several GPUs or nodes |
+| GPU memory probe | NVIDIA RTX A6000 in Docker, A100 80 GB on a one node k3s with and without MIG | Several GPUs or nodes |
 | Shared memory, scratch and network probes | k3s and OKD 4.20 | Managed GPU clouds |
 | Unrequested GPU probe | k3s with one A100: a `nvidia` RuntimeClass pod got the GPU with the default runtime setting, none with it off | Other platforms |
 | `agent` | One GPU host | Several GPU nodes |

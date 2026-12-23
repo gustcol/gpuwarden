@@ -220,8 +220,8 @@ For each one, record in the diary what the cluster actually showed.
 > values and no `nvidia-smi mig` commands, because I have not checked them for
 > the operator version you will install.
 
-Why: GPW-035 to GPW-038 reason about GPU sharing, and the roadmap lists B1 with
-MIG as open. Hardware needs to support MIG (A100 and H100 do), and the 1 GPU
+Why: GPW-035 to GPW-038 reason about GPU sharing, and B1 with MIG has only run
+on one A100, through the [GPU lab](GPU-LAB.md). Hardware needs to support MIG (A100 and H100 do), and the 1 GPU
 preset must be one that allows it.
 
 Steps:

@@ -6,12 +6,6 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
-### Fixed
-
-- `gpuwarden verify b1` on a MIG GPU could PASS without writer and reader
-  having used the same slice, because every slice reports the whole GPU's UUID.
-  It now compares the MIG device UUIDs and is INCONCLUSIVE without a match.
-
 ### Added
 
 - `deploy/slurm/gpuwarden-sacct-export.sh` writes one `sacct` export per day,
@@ -74,6 +68,9 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- `gpuwarden verify b1` on a MIG GPU could PASS without writer and reader
+  having used the same slice, because every slice reports the whole GPU's UUID.
+  It now compares the MIG device UUIDs and is INCONCLUSIVE without a match.
 - `scontrol listpids` output with a `-1` PID on an `extern` step, or with only
   `No job steps exist on this node.`, is no longer counted as unreadable.
 - XLR-003 no longer says that no Slurm job held a node when a long flow record

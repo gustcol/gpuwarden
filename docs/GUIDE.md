@@ -2507,8 +2507,8 @@ and `--timeout` (default 2s).
 2. Verifier: probes for GPU memory, shared memory, scratch, network and GPU
    access without a request, and the GPU metrics exporter, with a positive control for each (`gpuwarden verify`). B2 to B4 passed on k3s
    and OKD, B1 passed on an RTX A6000 in Docker mode, and B1, B5 and B6 ran
-   on a k3s node with an A100 ([GPU-LAB.md](GPU-LAB.md)). Still open: B1 with
-   MIG through the fixed comparison, and more than one GPU or node.
+   on a k3s node with an A100, with and without MIG ([GPU-LAB.md](GPU-LAB.md)).
+   Still open: more than one GPU or node.
 3. Telemetry agent and anomaly model. A first version exists (`gpuwarden agent`,
    `gpuwarden anomaly`, `deploy/agent/`, see [docs/TELEMETRY.md](TELEMETRY.md)).
    It has run on one GPU host (40 GPU processes matched) and on synthetic data.

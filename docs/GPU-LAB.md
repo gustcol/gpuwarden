@@ -4,9 +4,9 @@ Three scripts that test GPUWarden on real GPU hardware in a few hours. Each one
 runs on a plain Ubuntu 22.04 or 24.04 x86_64 VM that you reach over SSH, from
 any provider. They never create or delete a VM and call no provider API.
 
-Status: session 1 has run on a real SEV-SNP guest and session 2 on a real A100.
-**Session 3 has not run.** Both were run before the latest changes to the kit,
-see [What has been tried](#what-has-been-tried).
+Status: session 1 has run on a real SEV-SNP guest, and session 2 twice on a real
+A100. **Session 3 has not run.** A few things changed after those runs, see
+[What has been tried](#what-has-been-tried).
 
 | Session | VM to rent | Time to book | Script |
 | --- | --- | --- | --- |
@@ -117,18 +117,22 @@ report with any single byte changed was refused.
 
 ## Session 2: A100
 
-| Step | What it does |
-| --- | --- |
-| `t0` to `t4`, `t7` | the test plan of [NEBIUS.md](NEBIUS.md#test-plan) on a one node k3s, with the same pass rules |
-| `b1`, `b1-full` | GPU memory between two tenants, with 8 GiB and with the whole GPU |
-| `b5` | tenant pods without a GPU request: a plain one, one with `NVIDIA_VISIBLE_DEVICES=all` and one with `runtimeClassName: nvidia`. A LEAK can come from the default NVIDIA runtime setting |
-| `b5-hardened` | the same with that setting turned off for unprivileged containers, then put back |
-| `telemetry` | T6: the agent reads dcgm-exporter, a CUDA load runs in a tenant, the records must show GPU use above 0% and `gpuwarden anomaly` must find nothing |
-| `time-slicing` | 4 replicas per GPU. GPW-048 must stay silent with one tenant and fire with two |
-| `gpu-metrics` | can a pod in an open namespace read the exporter, does GPW-067 say so, what does `verify b6` say, and does an ingress policy stop it. An allowed pod must still read them, and so must the first one after the policy is gone |
-| `slurm-install`, `slurm-gpu`, `slurm-epilog` | Slurm on the same node. With `ConstrainDevices=no` a job without `--gres` opens the GPU, with `yes` it can't; GPW-100 and `node-check` must agree. Then `node-check` as a job epilog |
-| `mig-check`, `mig` | a short try at enabling MIG early on; `mig` applies the seven slice layout, scans with a GPU pod in each tenant and runs B1, where PASS or INCONCLUSIVE is right because writer and reader meet on a slice only by luck. Then one slice over the whole GPU, where B1 must PASS |
-| `mig-cross` | two large slices. A writer holds a marker in one while a reader in the other looks for it, after a control in the reader's slice. COULD NOT TELL if the writer let go, or if less than 90% of a slice was written or scanned |
+| Step | What it does | Time on an A100 |
+| --- | --- | --- |
+| `t0` to `t4`, `t7` | the test plan of [NEBIUS.md](NEBIUS.md#test-plan) on a one node k3s, with the same pass rules | 3 min |
+| `b1`, `b1-full` | GPU memory between two tenants, with 8 GiB and with the whole GPU | 1 min, 4 min |
+| `b5` | tenant pods without a GPU request: a plain one, one with `NVIDIA_VISIBLE_DEVICES=all` and one with `runtimeClassName: nvidia`. A LEAK can come from the default NVIDIA runtime setting | 30 s |
+| `b5-hardened` | the same with that setting turned off for unprivileged containers, then put back | 30 s |
+| `telemetry` | T6: the agent reads dcgm-exporter, a CUDA load runs in a tenant, the records must show GPU use above 0% and `gpuwarden anomaly` must find nothing | 5 min |
+| `time-slicing` | 4 replicas per GPU. GPW-048 must stay silent with one tenant and fire with two | 40 s |
+| `gpu-metrics` | can a pod in an open namespace read the exporter, does GPW-067 say so, what does `verify b6` say, and does an ingress policy stop it. An allowed pod must still read them, and so must the first one after the policy is gone | 1.5 min |
+| `slurm-install`, `slurm-gpu`, `slurm-epilog` | Slurm on the same node. With `ConstrainDevices=no` a job without `--gres` opens the GPU, with `yes` it can't; GPW-100 and `node-check` must agree. Then `node-check` as a job epilog | 4 min |
+| `mig-check`, `mig` | a short try at enabling MIG early on; `mig` applies the seven slice layout, scans with a GPU pod in each tenant and runs B1, where PASS or INCONCLUSIVE is right because the reader may never be given the writer's slice. Then one slice over the whole GPU, where B1 must PASS | 9 min |
+| `mig-cross` | two large slices. A writer holds a marker in one while a reader in the other looks for it, after a control in the reader's slice. COULD NOT TELL if the writer let go, or if less than 90% of a slice was written or scanned | 6 min |
+
+
+The steps before these (packages, toolkit, k3s, images, GPU Operator) take about
+3.5 minutes together.
 
 It shows how these rules and probes behave on one datacenter GPU, with these
 driver, operator and exporter versions. It says nothing about several nodes or
@@ -136,8 +140,9 @@ GPUs, NVLink, the fabric, a managed Kubernetes service, or a Slurm that someone
 else configured. B1 passing means this driver didn't hand the next process the
 previous one's memory. It doesn't rule out other leaks.
 
-Expect about an hour of the four, most of it image pulls, the full GPU run of
-B1, the telemetry load and the two MIG steps. A B5 FAIL can be a real finding of the default
+On a VM that already has the driver the steps add up to about 40 minutes, most
+of it the two MIG steps, the telemetry load, Slurm and the full GPU run of B1.
+A driver install and repeated steps come on top. A B5 FAIL can be a real finding of the default
 NVIDIA runtime and not a broken kit.
 
 The telemetry agent runs from an image the kit makes out of the binary it
@@ -151,7 +156,11 @@ shows: every pod then goes through the NVIDIA runtime.
 
 ### What it showed on an A100 80 GB
 
-One run, on a VM with driver 580.196.07, GPU Operator 26.7.3 and CDI on:
+Two runs, each on a fresh VM, with driver 580.196.07, GPU Operator 26.7.3 and
+CDI on. The first ran every step. The second, with a later version of the kit,
+repeated the setup, `b1`, `telemetry`, `time-slicing`, `gpu-metrics`, the Slurm
+install and `slurm-gpu`, and both MIG steps. What is said below about B5, the
+full GPU run of B1 and the job epilog comes from the first run.
 
 - B1 passed with 8 GiB and with the whole GPU: the next process got only zeroed
   memory. That is one driver on one GPU.
@@ -159,19 +168,26 @@ One run, on a VM with driver 580.196.07, GPU Operator 26.7.3 and CDI on:
   `runtimeClassName: nvidia` and no GPU request got the GPU. The plain pod and
   the one that only set `NVIDIA_VISIBLE_DEVICES=all` did not, in this run with
   CDI on. With the setting turned off none of the three got it.
-- A pod in a namespace without a NetworkPolicy read the GPU metrics. GPW-067
-  and `verify b6` said so, and an ingress policy blocked the fetch.
+- A pod in a namespace without a NetworkPolicy read the GPU metrics, GPW-067
+  said so, and an ingress policy on the exporter blocked the fetch. `verify b6`
+  reported a LEAK in the first run. In the second it was INCONCLUSIVE and the
+  step ended COULD NOT TELL: a new pod can reach the exporter until its own
+  egress policy takes effect. A check by hand showed the same: with only an
+  egress policy on the tenant new pods read the metrics for a moment, and with
+  an ingress policy on the exporter they were blocked from the first try.
 - Slurm let a job without `--gres` open the GPU with `ConstrainDevices=no` and
   refused it with `yes`.
 - GPW-048 fired with two tenants on a time sliced GPU and not with one.
 - The telemetry agent ran under a 4 minute load and `anomaly` found nothing.
-- With MIG on, a reader in one 3g.40gb slice did not find what a writer held in
-  the other. This was run by hand, not by the kit.
-
-In that run B1 on MIG could not tell whether writer and reader had used the
-same slice, so its PASS there counts for nothing. `verify b1` now compares the
-MIG devices. The new `mig-cross` step, the MIG comparison, the scan with tenant
-pods and the other changes made after that run have **not run on a GPU**.
+- MIG with seven slices: B1 was INCONCLUSIVE, because in seven attempts the
+  reader never got the writer's slice. With one slice over the whole GPU it
+  passed. `verify b1` compared the MIG devices, not the GPU UUID, which is the
+  same for every slice.
+- MIG across slices: with two 3g.40gb slices, `mig-cross` passed. A reader in
+  one did not find what a writer held in the other, after the control in the
+  reader's own slice had found it.
+- The scan with a GPU pod of each tenant on its own slice reported GPW-038 and
+  none of the rules for a shared GPU. MIG was disabled again after each step.
 
 ## Session 3: confidential GPU VM
 
@@ -196,6 +212,11 @@ certificate you kept. See [Attestation evidence](GUIDE.md#attestation-evidence).
 
 Sessions 1 and 2 on real hardware, as above. In session 1's byte sweep none of
 the 1184 changes was accepted: 626 were rejected and 558 could not be judged.
+Session 1 ran before the later changes to the kit and has not been repeated.
+
+After the second A100 run the fetch in `gpu-metrics` was changed to try a few
+times, because the first request of a new pod can be refused even where the
+policy allows it. That change has only run against a stand-in server.
 
 Without a GPU or SEV-SNP, on an Ubuntu 24.04 VM under KVM:
 
