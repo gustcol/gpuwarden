@@ -31,8 +31,8 @@ func TestHelpAsKubectlPlugin(t *testing.T) {
 	prog = "kubectl gpuwarden"
 	defer func() { prog = old }()
 
-	bare := regexp.MustCompile(`(^|[^ l]|[^l] )gpuwarden (scan|verify|report|rules|agent|anomaly|correlate|version|help)\b`)
-	for _, args := range [][]string{{"help"}, {"verify", "-h"}, {"correlate", "-h"}, {"anomaly"}, {"verify", "b2", "--docker"}} {
+	bare := regexp.MustCompile(`(^|[^ l]|[^l] )gpuwarden (scan|verify|report|rules|agent|anomaly|correlate|flows|version|help)\b`)
+	for _, args := range [][]string{{"help"}, {"verify", "-h"}, {"correlate", "-h"}, {"flows", "-h"}, {"anomaly"}, {"verify", "b2", "--docker"}} {
 		_, out, errOut := capture(t, func() int { return run(args) })
 		text := out + errOut
 		if !strings.Contains(text, "kubectl gpuwarden ") {

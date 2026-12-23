@@ -32,6 +32,7 @@ const (
 	maxTotalNodes = 1_000_000  // node entries of all jobs of one sacct file
 	maxFlowBytes  = 1 << 50    // largest byte counter in a flow record
 	maxFlowSecond = 86400      // longest flow record, seconds
+	maxSampling   = 1 << 30    // largest sampling interval of a flow record
 )
 
 // truncMark ends a value that was cut to maxPathBytes.
@@ -76,6 +77,11 @@ type Flow struct {
 	Protocol        string    `json:"protocol,omitempty"`
 	BytesOut        int64     `json:"bytesOut"` // from the source to the peer
 	BytesIn         int64     `json:"bytesIn"`
+	// Sampling says how the bytes were counted: 1 every packet, N one packet
+	// or record in N, 0 the writer does not know. Left out, nothing is stated.
+	Sampling *int64 `json:"sampling,omitempty"`
+	// Partial is set by a converter that could not use some of its input.
+	Partial bool `json:"partial,omitempty"`
 
 	Ref Ref `json:"-"`
 }
@@ -665,6 +671,8 @@ func checkFlow(f Flow) error {
 		return errors.New("byte counters must be between 0 and 2^50")
 	case !(f.DurationSeconds >= 0) || f.DurationSeconds > maxFlowSecond:
 		return errors.New("durationSeconds must be between 0 and 86400")
+	case f.Sampling != nil && (*f.Sampling < 0 || *f.Sampling > maxSampling):
+		return errors.New("sampling must be between 0 and 2^30")
 	case f.PeerPort < 0 || f.PeerPort > 65535:
 		return errors.New("peerPort must be between 0 and 65535")
 	case (f.Pod == "") != (f.Namespace == ""), (f.PeerPod == "") != (f.PeerNamespace == ""):

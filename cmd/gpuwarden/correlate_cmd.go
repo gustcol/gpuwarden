@@ -37,7 +37,7 @@ nothing. At least one input is required. Every input flag may be repeated.
   --telemetry  agent telemetry (JSON lines of gpuwarden agent): pod inventory (scheduler
                layer), gpu_usage (gpu layer), gpu_process (host layer)
   --sacct      saved output of: sacct -a -X -P -o ` + correlate.SacctFormat + `
-  --flows      flow records, JSON lines (docs/flows-schema.md). GPUWarden has no collector for them yet.
+  --flows      flow records, JSON lines (docs/flows-schema.md). gpuwarden flows converts NetObserv exports.
   --scontrol-jobs saved output of: scontrol -d show job --json (Slurm 24.11 or later; the
                text form is refused). With --sacct, XLR-001 then judges GPU use per job on Slurm.
   --scontrol-pids saved output of scontrol listpids on one node, as node=file. It names the job
@@ -55,6 +55,8 @@ nothing. At least one input is required. Every input flag may be repeated.
                that was not evaluated is listed as such and reports no count, and the run is
                marked incomplete, also with --allow-skipped. --metrics-namespaces adds counts
                by tenant namespace, which anyone who can read the metrics then sees.
+  --known-peers peers you expect, as address or address:port. XLR-002 leaves them out, and
+               XLR-004 does not count one without a pod or node as an end it could not resolve.
   --host-allow host processes that may hold a GPU outside a job. An absolute path matches the
                executable. A bare name matches comm only for records without exe, and is reported.
 

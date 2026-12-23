@@ -82,6 +82,8 @@ func run(args []string) int {
 		return runExporter(args[1:])
 	case "collect-ufm":
 		return collectUFM(args[1:])
+	case "flows":
+		return runFlows(args[1:])
 	}
 	fmt.Fprintf(os.Stderr, "error: unknown command %q\n\n", args[0])
 	usage(os.Stderr)
@@ -113,6 +115,8 @@ Usage:
                                            join saved scheduler, GPU, network and host records and run the
                                            cross-layer rules (offline, see gpuwarden correlate -h)
   gpuwarden exporter --file <metrics file>  serve the file written by --metrics on /metrics
+  gpuwarden flows --from netobserv --in <jsonl> --out <jsonl>
+                                           convert NetObserv flow logs for correlate --flows (see gpuwarden flows -h)
   gpuwarden version                         print the version (also --version)
   gpuwarden help                            print this text on stdout, exit 0 (also -h, --help)
 

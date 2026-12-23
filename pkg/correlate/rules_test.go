@@ -671,3 +671,22 @@ func TestAnalyzeIsDeterministic(t *testing.T) {
 		}
 	}
 }
+
+// An address the operator declared, with no pod or node behind it, has no
+// tenant: it is not an end that could not be resolved.
+func TestCrossTenantKnownPeer(t *testing.T) {
+	storage := func(f *Flow) { f.PeerScope, f.Peer, f.PeerPort = ScopeCluster, "10.0.0.50", 2049 }
+	for _, c := range []struct {
+		known []string
+		want  bool
+	}{{nil, true}, {[]string{"10.0.0.9"}, true}, {[]string{"10.0.0.50"}, false}, {[]string{"10.0.0.50:2049"}, false}} {
+		w := base()
+		w.flow(1, "n1", "team-a", "train", 10, storage)
+		cfg := DefaultConfig()
+		cfg.KnownPeers = c.known
+		s := status(Analyze(w.ds(t), cfg), IDCrossTenant)
+		if got := strings.Contains(allNotes(s), "maps to no job or pod"); got != c.want {
+			t.Errorf("%v: %+v", c.known, s)
+		}
+	}
+}

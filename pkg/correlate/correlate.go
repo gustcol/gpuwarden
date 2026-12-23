@@ -230,7 +230,7 @@ type Config struct {
 	BeaconMaxCV     float64       // largest coefficient of variation of the gaps between flows
 	ProcSettle      time.Duration // processes seen this soon after the first one are the pod's own
 	ProcMinSpan     time.Duration // a later process must stay this long to count: mining is sustained
-	KnownPeers      []string      // outside peers ("address" or "address:port") that are expected, such as a metrics sink
+	KnownPeers      []string      // expected peers ("address" or "address:port"), such as a metrics sink or a storage server
 	MinerNames      []string      // comm names of well-known miners, lower case
 
 	// XLR-003.

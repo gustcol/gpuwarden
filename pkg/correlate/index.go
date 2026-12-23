@@ -97,10 +97,14 @@ type index struct {
 	flowNodes map[string]bool   // nodes named in a flow, as source or as peer
 	flowStart time.Time
 	flowEnd   time.Time
-	start     time.Time // span of the telemetry
-	end       time.Time // end of the telemetry, or of the flows if they go on longer
-	telEnd    time.Time
-	stray     int // rounds dated far from the rest
+	// flow records that are sampled, that do not say, and that come from a
+	// partial conversion; maxSampling is the largest sampling interval.
+	sampled, unsaid, partial int
+	maxSampling              int64
+	start                    time.Time // span of the telemetry
+	end                      time.Time // end of the telemetry, or of the flows if they go on longer
+	telEnd                   time.Time
+	stray                    int // rounds dated far from the rest
 }
 
 func (ix *index) node(name string) *nodeIdx {
@@ -306,6 +310,15 @@ func newIndex(ds *Dataset, cfg Config, has func(Layer) bool) *index {
 		k := wkey{f.Node, f.Namespace, f.Pod}
 		ix.bySrc[k] = append(ix.bySrc[k], i)
 		ix.flowNodes[f.Node] = true
+		if s := f.Sampling; s != nil && *s == 0 {
+			ix.unsaid++
+		} else if s != nil && *s > 1 {
+			ix.sampled++
+			ix.maxSampling = max(ix.maxSampling, *s)
+		}
+		if f.Partial {
+			ix.partial++
+		}
 		if f.PeerNode != "" {
 			ix.flowNodes[f.PeerNode] = true
 		}
@@ -434,6 +447,17 @@ func (ix *index) coverage(uses []Layer) []string {
 			}
 		}
 		return false
+	}
+	if used(Network) {
+		if ix.sampled > 0 {
+			out = append(out, fmt.Sprintf("%d flow record(s) are sampled (up to 1 in %d), so byte counts are lower bounds and contacts may be missing", ix.sampled, ix.maxSampling))
+		}
+		if ix.unsaid > 0 {
+			out = append(out, fmt.Sprintf("%d flow record(s) do not say whether they were sampled, so byte counts and contacts may be incomplete", ix.unsaid))
+		}
+		if ix.partial > 0 {
+			out = append(out, fmt.Sprintf("%d flow record(s) come from a conversion in which some input records could not be used, so part of the traffic may be missing", ix.partial))
+		}
 	}
 	telemetry := !ix.start.IsZero() && (used(Scheduler) || used(GPU) || used(Host))
 	if used(Network) && telemetry {

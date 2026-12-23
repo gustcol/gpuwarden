@@ -2,7 +2,8 @@
 
 This is a first version. It has only run on synthetic recordings. No rule and
 no threshold in it was checked against a real cluster, and there is no
-collector for network flows yet. Read the numbers below as a test that the
+collector for network flows. `gpuwarden flows` converts NetObserv exports,
+and it has not run on a live one. Read the numbers below as a test that the
 code does what the rules say. They are not evidence that it detects a real
 attack.
 
@@ -20,11 +21,19 @@ no language model and no response action in it.
 | host | `--telemetry`: `gpu_process` records (`/proc`, needs `--host-pid`) | which process held an NVIDIA device, in which pod or on the host |
 | network | `--flows`: flow records, [flows-schema.md](flows-schema.md) | who exchanged how many bytes with whom |
 
-Every input is optional, but at least one is required. The network layer has
-no collector in GPUWarden. You have to produce the flow file yourself, for
-example from a CNI flow log or from switch flow export, in the small JSON
-lines format of [flows-schema.md](flows-schema.md). That conversion was not
-tried on real flow data.
+Every input is optional, but at least one is required. GPUWarden collects no
+flow records itself. For the Network Observability operator,
+`gpuwarden flows --from netobserv` converts an export
+([NetObserv input](flows-schema.md#netobserv-input)). For other sources you
+have to write the small JSON lines format of
+[flows-schema.md](flows-schema.md) yourself. Neither path was tried on real
+flow data.
+
+Flow records that are sampled, do not say whether they are, or come from a
+partial conversion make every rule that reads the network layer (XLR-002 to
+XLR-005) degraded. The rules run as usual: sampled byte counts are lower
+bounds, so XLR-003 can miss a transfer, and XLR-005 can take a silence without
+sampled traffic for an outage.
 
 ```
 sacct -a -X -P -S 2026-03-02T06:00:00 -E 2026-03-02T18:00:00 \
@@ -84,7 +93,7 @@ against (S1 to S7).
 | Rule | Scenario | Needs, or it is not evaluated | Also uses | What must be true |
 |---|---|---|---|---|
 | XLR-001 | S3 GPU use outside a job | scheduler, and gpu or host | the other of gpu and host | GPU usage or a GPU process in at least 3 rounds (`--min-rounds`) that maps to no allocation: a pod with no GPU request, a pod the inventory does not list at that time, or host processes on a node where no Slurm job with a GPU runs at that time. Host processes are counted per node, whatever they are called |
-| XLR-002 | S2 hidden mining | one of gpu, network, host | the other two | signals for one pod whose time windows overlap. gpu: any stretch with utilization of 70% or more and a standard deviation of 2 points or less over 30 minutes. network: 8 or more flows of at most 1 MiB to one outside peer at regular intervals (coefficient of variation of the gaps 0.25 or less, judged over any 8 flows in a row; peers in `--known-peers` are left out). host: a process that took a GPU device more than 10 minutes after the pod's first GPU process and stayed 15 minutes or more, or whose name is on a short list of miner names. Late processes are judged together, whatever they are called: their rounds must add up to 15 minutes within 30 |
+| XLR-002 | S2 hidden mining | one of gpu, network, host | the other two | signals for one pod whose time windows overlap. gpu: any stretch with utilization of 70% or more and a standard deviation of 2 points or less over 30 minutes. network: 8 or more flows of at most 1 MiB (for a flow sampled one in N, 1 MiB divided by N) to one outside peer at regular intervals (coefficient of variation of the gaps 0.25 or less, judged over any 8 flows in a row; peers in `--known-peers` are left out, and XLR-004 does not count a declared peer without a pod or node as unresolved). host: a process that took a GPU device more than 10 minutes after the pod's first GPU process and stayed 15 minutes or more, or whose name is on a short list of miner names. Late processes are judged together, whatever they are called: their rounds must add up to 15 minutes within 30 |
 | XLR-003 | S4 large data outflow | network | scheduler, gpu, host | 5 GiB or more (`--outflow-gib`) sent to outside the cluster by one pod or node within one hour. A flow record that covers more than an hour is spread evenly over its duration and counts in every window it overlaps, so long records that overlap add up. gpu: the pod holds GPUs and their mean utilization during the transfer is below 5%. host: the pod holds GPUs and no process of it held a GPU device during the transfer. scheduler: the source is a node no Slurm job held, or a pod the inventory does not list |
 | XLR-004 | S5 traffic between unrelated tenants | scheduler, network | | a cluster flow whose two ends resolve to jobs or pods of different tenants, with no tenant in common and none of them in `--platform-tenants`. A job without account and user has no tenant and is not judged, and neither is a flow whose ends share a tenant only because several tenants hold one node |
 | XLR-005 | S7 telemetry stopped or contradicting | agent telemetry | scheduler, gpu, network, host | silence: a node with a pod inventory reports nothing for more than 3 minutes and more than 4 collection intervals, while flow records that lie inside the silence show traffic to or from it (network) and its pods (same UID) or Slurm jobs are there before and after (scheduler). The recording ends with the last telemetry round or flow, whichever is later. Contradiction: for 5 rounds or more, utilization of 10% or more is attributed to a pod while the agent lists GPU processes on the node but none in that pod, or the other way round: a process of a pod that requests a GPU holds a GPU device while usage is written for other pods but not for it |

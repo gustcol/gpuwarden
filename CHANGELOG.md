@@ -21,6 +21,8 @@ production.
 
 ### Added
 
+- `gpuwarden flows --from netobserv`: converts NetObserv flow logs for
+  `correlate --flows`. It has not been tried on a live NetObserv.
 - `gpuwarden scan`: 78 rules for Kubernetes, OpenShift, Slurm and InfiniBand.
   It reads a live cluster (not for InfiniBand) or saved files, changes nothing,
   and writes text, JSON or a single HTML page. A check it could not run is
