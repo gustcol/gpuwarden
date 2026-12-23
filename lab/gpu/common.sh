@@ -95,7 +95,7 @@ version_of() {
   "$@" 2>&1 | grep -v '^[[:space:]]*$' | head -n 1 || echo "gave no version"
 }
 step_versions() {
-  local f="$RESULTS/versions.txt" t
+  local f="$RESULTS/versions.txt"
   {
     echo "date_utc: $(date -u +%FT%TZ)"
     echo "commit: $(repo_commit)"

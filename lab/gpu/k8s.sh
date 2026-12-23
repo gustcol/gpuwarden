@@ -46,6 +46,8 @@ gw_verify() { # OUT PROBE... ; VRC: 0 pass, 1 leak, 4 inconclusive
 
 step_toolkit() {
   local name debs=()
+  # Some images ship it. Installing another version over it would fail or downgrade.
+  if have nvidia-ctk; then pass "kept the toolkit that was there: $(nvidia-ctk --version 2>&1 | head -n 1)"; fi
   while read -r name _; do debs+=("$DL/${name}_${NCT_VERSION}_amd64.deb"); done <<<"$NCT_DEBS"
   export DEBIAN_FRONTEND=noninteractive
   run apt-get install -y -q -o DPkg::Lock::Timeout=300 "${debs[@]}"
@@ -75,7 +77,7 @@ step_k3s() {
 step_images() {
   local pids=() img
   for img in "$IMAGE_CUDA_PINNED" "$IMAGE_BUSYBOX"; do
-    run k3s ctr -n k8s.io images pull "$img" >"$STEP_DIR/pull-$(basename "${img%%[:@]*}").log" & pids+=($!)
+    run k3s crictl pull "$img" >"$STEP_DIR/pull-$(basename "${img%%[:@]*}").log" & pids+=($!)
   done
   wait_all "${pids[@]}" || fail "an image could not be pulled"
   pass "CUDA and busybox images are on the node"
@@ -83,18 +85,16 @@ step_images() {
 
 helm_lab() { "$BIN/helm" --kubeconfig "$KUBE" "$@"; }
 
-step_gpu_operator() {
-  local cdi=true
-  [ "${GPU_CDI:-1}" = 1 ] || cdi=false
-  tar -C "$BIN" --strip-components=1 -xzf "$DL/helm.tar.gz" linux-amd64/helm
+operator_install() { # CDI(true|false)
   run helm_lab upgrade --install gpu-operator "$DL/gpu-operator.tgz" -n "$GPU_NS" --create-namespace \
-    --set driver.enabled=false --set toolkit.enabled=false --set "cdi.enabled=$cdi" \
-    --set migManager.enabled=true --wait --timeout 10m
-  until_ok 420 sh -c "kubectl --kubeconfig '$KUBE' get nodes -o json | grep -q '\"nvidia.com/gpu\": \"[1-9]'" \
-    || { kc -n "$GPU_NS" get pods; fail "no allocatable nvidia.com/gpu after the operator install"; }
-  until_ok 300 kc -n "$GPU_NS" rollout status ds/nvidia-dcgm-exporter --timeout=10s || note "dcgm-exporter is not ready"
-  kc -n "$GPU_NS" get pods -o wide
-  # A pod that asks for a GPU the ordinary way must get one, or B1 and T6 mean nothing.
+    --set driver.enabled=false --set toolkit.enabled=false --set "cdi.enabled=$1" \
+    --set migManager.enabled=true --wait --timeout 8m
+}
+has_gpu() { kubectl --kubeconfig "$KUBE" get nodes -o json | grep -q '"nvidia.com/gpu": "[1-9]'; }
+
+# A pod that asks for a GPU the ordinary way must get one, or B1 and T6 mean nothing.
+gpu_smoke() {
+  until_ok 240 has_gpu || { note "no allocatable nvidia.com/gpu"; return 1; }
   kc delete pod gpw-smoke -n default --ignore-not-found --wait=true
   kc apply -f - <<YAML
 apiVersion: v1
@@ -108,12 +108,32 @@ spec:
       command: ["nvidia-smi", "-L"]
       resources: {limits: {nvidia.com/gpu: "1"}}
 YAML
-  until_ok 240 sh -c "kubectl --kubeconfig '$KUBE' get pod gpw-smoke -o jsonpath='{.status.phase}' | grep -Eq 'Succeeded|Failed'" || true
+  until_ok 180 sh -c "kubectl --kubeconfig '$KUBE' get pod gpw-smoke -o jsonpath='{.status.phase}' | grep -Eq 'Succeeded|Failed'" || true
   kc logs gpw-smoke >"$STEP_DIR/smoke.log" 2>&1 || true
+  kc describe pod gpw-smoke >"$STEP_DIR/smoke-describe.txt" 2>&1 || true
   cat "$STEP_DIR/smoke.log"
   kc delete pod gpw-smoke --wait=false || true
-  grep -q '^GPU ' "$STEP_DIR/smoke.log" \
-    || fail "a GPU pod sees no GPU. Try again with GPU_CDI=0 (see docs/GPU-LAB.md), after k3s-uninstall.sh"
+  grep -q '^GPU ' "$STEP_DIR/smoke.log"
+}
+
+step_gpu_operator() {
+  local cdi=true
+  [ "${GPU_CDI:-1}" = 1 ] || cdi=false
+  tar -C "$BIN" --strip-components=1 -xzf "$DL/helm.tar.gz" linux-amd64/helm
+  if ! { operator_install "$cdi" && gpu_smoke; }; then
+    kc -n "$GPU_NS" get pods -o wide | tee "$STEP_DIR/pods-first-try.txt" || true
+    [ "$cdi" = true ] || fail "a GPU pod gets no GPU with the nvidia default runtime either"
+    # Second way, tried at once because the VM is billing: no CDI, nvidia as the default runtime.
+    note "with CDI a GPU pod got no GPU; trying with nvidia as the default runtime. This changes what B5 means"
+    mkdir -p /etc/rancher/k3s
+    echo 'default-runtime: nvidia' >/etc/rancher/k3s/config.yaml
+    run systemctl restart k3s
+    until_ok 180 kc wait --for=condition=Ready node --all --timeout=10s || fail "k3s did not come back"
+    cdi=false
+    operator_install "$cdi" && gpu_smoke || { kc -n "$GPU_NS" get pods -o wide || true; fail "a GPU pod gets no GPU either way"; }
+  fi
+  until_ok 300 kc -n "$GPU_NS" rollout status ds/nvidia-dcgm-exporter --timeout=10s || note "dcgm-exporter is not ready"
+  kc -n "$GPU_NS" get pods -o wide
   pass "GPU Operator $GPU_OPERATOR_VERSION, $(gpu_allocatable) allocatable GPU(s), cdi.enabled=$cdi"
 }
 
@@ -208,10 +228,13 @@ spec:
 YAML
 }
 replicas_are() { [ "$(node_label nvidia.com/gpu.replicas)" = "$1" ] && [ "$(gpu_allocatable)" = "$1" ]; }
+replicas_back() { [ "$(node_label nvidia.com/gpu.replicas)" != 4 ]; }
 ts_cleanup() {
   local ns
   for ns in tenant-a tenant-b; do kc -n "$ns" delete pod gpw-share --ignore-not-found --wait=false || true; done
   kc patch clusterpolicies.nvidia.com/cluster-policy --type merge -p '{"spec":{"devicePlugin":{"config":{"name":"","default":""}}}}' || true
+  # The next steps expect one GPU per card again.
+  until_ok 180 replicas_back || log "the node still advertises replicas"
 }
 
 step_time_slicing() {
@@ -355,6 +378,7 @@ step_mig() {
   [ "$(gpu_allocatable)" -ge 1 ] || cant "no allocatable nvidia.com/gpu"
   local layout=all-1g.5gb
   [ "$(gpu_query memory.total)" -lt 60000 ] || layout=all-1g.10gb
+  systemctl stop nvidia-dcgm 2>/dev/null || true
   trap 'mig_set all-disabled || note "MIG is still on: nvidia-smi -mig 0"' EXIT
   mig_set "$layout" || cant "MIG layout $layout was not applied (state $(node_label nvidia.com/mig.config.state)). The kit does not reboot"
   "$NVIDIA_SMI" -L

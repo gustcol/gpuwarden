@@ -36,7 +36,7 @@ step t4            900 build,k3s          -      "T4 verify b2 b3 b4"
 step b1            900 build,gpu-operator -      "T5 verify b1, 8 GiB"
 step b1-full      1500 b1                 -      "T5 verify b1, the whole GPU"
 step b5            600 build,gpu-operator -      "T5 verify b5"
-step b5-hardened   600 b1                 -      "b5 with the env variable ignored"
+step b5-hardened   600 build,gpu-operator -      "b5 with the env variable ignored"
 step telemetry    1500 build,gpu-operator -      "T6 agent with DCGM, load, anomaly"
 step time-slicing  900 build,gpu-operator -      "GPW-048 with time slicing"
 step gpu-metrics   900 build,gpu-operator -      "GPW-067 and verify b6"
@@ -71,30 +71,45 @@ step_preflight() {
 }
 
 step_prereqs() {
+  # An upgrade in the background could swap the driver under the tests.
+  systemctl stop unattended-upgrades apt-daily.timer apt-daily-upgrade.timer 2>/dev/null || true
   apt_install jq make pciutils curl ca-certificates git bzip2
   pass
 }
 
+# MIG mode, current and wanted.
+mig_now() { gpu_query mig.mode.current; }
+mig_mode() { # 0|1
+  local want=Disabled
+  [ "$1" = 0 ] || want=Enabled
+  rc_of "$NVIDIA_SMI" -i 0 -mig "$1"
+  if [ "$(mig_now)" != "$want" ] && [ "$(gpu_query mig.mode.pending)" = "$want" ]; then rc_of "$NVIDIA_SMI" --gpu-reset -i 0; fi
+  [ "$(mig_now)" = "$want" ]
+}
+
 # A VM may get the GPU without the right to change its MIG mode. Find out now.
 step_mig_check() {
-  local cur
+  local cur available=no stuck=0 svc restart=()
   rm -f "$LAB_HOME/mig-available"
-  cur="$(gpu_query mig.mode.current)"
+  cur="$(mig_now)"
   case "$cur" in
     Enabled|Disabled) ;;
     *) pass "MIG NOT available: this GPU does not support it ($cur)" ;;
   esac
-  rc_of "$NVIDIA_SMI" -i 0 -mig 1
-  if [ "$(gpu_query mig.mode.current)" != Enabled ] && [ "$(gpu_query mig.mode.pending)" = Enabled ]; then
-    rc_of "$NVIDIA_SMI" --gpu-reset -i 0
-  fi
-  if [ "$(gpu_query mig.mode.current)" = Enabled ]; then
+  # These hold the GPU, and a held GPU cannot be reset.
+  for svc in nvidia-dcgm dcgm nvidia-persistenced; do
+    if systemctl is-active --quiet "$svc" 2>/dev/null; then restart+=("$svc"); systemctl stop "$svc" || true; fi
+  done
+  if mig_mode 1; then available=yes; fi
+  # Never leave it on: with MIG on and no instances, CUDA finds no device.
+  mig_mode 0 || { [ "$(mig_now)" = Disabled ] || stuck=1; }
+  for svc in "${restart[@]}"; do systemctl start "$svc" || true; done
+  [ "$stuck" = 0 ] || fail "MIG mode is stuck on; CUDA will not work until it is off (nvidia-smi -i 0 -mig 0, then a GPU reset or reboot)"
+  if [ "$available" = yes ]; then
     : >"$LAB_HOME/mig-available"
-    [ "$cur" = Enabled ] || "$NVIDIA_SMI" -i 0 -mig 0
     pass "MIG available"
   fi
-  "$NVIDIA_SMI" -i 0 -mig 0 || true
-  pass "MIG NOT available in this VM (enable exit $RC, needs a GPU reset or a reboot): the mig step will not run"
+  pass "MIG NOT available in this VM (it needs a GPU reset or reboot that is not allowed): the mig step will not run"
 }
 
 step_fetch() {
