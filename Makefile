@@ -10,7 +10,7 @@ VERSION ?= $(shell tag=$$(git describe --tags --exact-match 2>/dev/null); \
 	  if [ -z "$$h" ]; then echo "$(BASE_VERSION)"; \
 	  else d=""; git diff --quiet HEAD 2>/dev/null || d=".dirty"; echo "$(BASE_VERSION)+$$h$$d"; fi; fi)
 
-.PHONY: build test vet fmt check clean release-dry demo correlate-eval
+.PHONY: build test vet fmt check clean release-dry notices demo correlate-eval
 
 build:
 	go build -ldflags "-X main.version=$(VERSION)" -o bin/gpuwarden ./cmd/gpuwarden
@@ -41,6 +41,11 @@ correlate-eval:
 release-dry:
 	rm -rf dist
 	go run ./tools/release -version "$(VERSION)" -out dist
+
+# Rewrites THIRD_PARTY_NOTICES after go.mod changes. A test fails until the
+# file matches.
+notices:
+	go run ./tools/release -notices
 
 # Runs the scanner on the fixtures and on synthetic telemetry, no cluster
 # needed. Findings make a scan exit 1, which is expected for the bad fixtures.

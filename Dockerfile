@@ -14,6 +14,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}"
 
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=build /out/gpuwarden /usr/local/bin/gpuwarden
+COPY LICENSE THIRD_PARTY_NOTICES /licenses/
 USER 65532:65532
 EXPOSE 9402
 ENTRYPOINT ["/usr/local/bin/gpuwarden"]

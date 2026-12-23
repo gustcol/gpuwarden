@@ -20,6 +20,7 @@ production.
 - Downloads for linux and darwin (amd64 and arm64), with signed checksums and
   an SBOM, a multi-arch container image, and a krew manifest so it can run as
   `kubectl gpuwarden`.
+- The license and the third-party notices are in every archive and in the image.
 
 ### What has been tested
 

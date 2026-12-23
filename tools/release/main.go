@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command release builds the release files: one archive per platform with the
-// binary and LICENSE, SHA256SUMS over the archives, and the krew manifest.
+// binary, LICENSE and THIRD_PARTY_NOTICES, SHA256SUMS over the archives, and
+// the krew manifest. With -notices it rewrites THIRD_PARTY_NOTICES instead.
 // The release workflow and `make release-dry` both run it, from the
 // repository root. It signs and publishes nothing.
 //
@@ -73,11 +74,30 @@ type entry struct {
 func main() {
 	version := flag.String("version", "", "version to stamp, for a release the tag (v0.1.0)")
 	out := flag.String("out", "dist", "output directory, must be empty or absent")
+	update := flag.Bool("notices", false, "rewrite "+noticesFile+" from go.mod and stop")
 	flag.Parse()
-	if err := run(*version, *out); err != nil {
+	var err error
+	if *update {
+		err = writeNotices()
+	} else {
+		err = run(*version, *out)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "release:", err)
 		os.Exit(1)
 	}
+}
+
+// writeNotices takes the Go license texts from the release toolchain.
+func writeNotices() error {
+	if err := os.Setenv("GOTOOLCHAIN", goToolchain); err != nil {
+		return err
+	}
+	text, err := notices(".")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(noticesFile, text, 0o644)
 }
 
 func run(version, out string) error {
@@ -98,6 +118,10 @@ func run(version, out string) error {
 	if err != nil {
 		return fmt.Errorf("run from the repository root: %w", err)
 	}
+	thirdParty, err := os.ReadFile(noticesFile)
+	if err != nil {
+		return err
+	}
 	tmp, err := os.MkdirTemp("", "gpuwarden-release-")
 	if err != nil {
 		return err
@@ -113,7 +137,11 @@ func run(version, out string) error {
 			return err
 		}
 		var buf bytes.Buffer
-		if err := writeArchive(&buf, []entry{{"LICENSE", 0o644, license}, {"gpuwarden", 0o755, bin}}); err != nil {
+		if err := writeArchive(&buf, []entry{
+			{"LICENSE", 0o644, license},
+			{noticesFile, 0o644, thirdParty},
+			{"gpuwarden", 0o755, bin},
+		}); err != nil {
 			return err
 		}
 		if err := os.WriteFile(filepath.Join(out, name), buf.Bytes(), 0o644); err != nil {
