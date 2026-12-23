@@ -23,7 +23,7 @@ import (
 type Runner func(ctx context.Context, name string, args ...string) (stdout, stderr []byte, err error)
 
 func execRunner(ctx context.Context, name string, args ...string) ([]byte, []byte, error) {
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, inClusterArgs(args, os.Getenv, fileExists)...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
