@@ -212,6 +212,12 @@ type Config struct {
 	// bus (or by gres.conf), the kernel numbers devices on its own, so this is
 	// not assumed. It matters only with scontrol input.
 	GPUIndexNodes []string
+	// GPUConstrainedNodes are nodes on which the operator says that Slurm
+	// runs with ConstrainDevices=yes, so a job can only open the GPUs it was
+	// given. Elsewhere a program may open every GPU, and what a job holds is
+	// not compared with what it was given. It matters only with scontrol
+	// input.
+	GPUConstrainedNodes []string
 	// Exemptions are platform pods that hold a GPU without a request.
 	Exemptions []anomaly.Exemption
 

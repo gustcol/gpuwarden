@@ -113,13 +113,19 @@ not run against a live Slurm cluster.
 while the job runs. Save it on the cluster, then pass it next to `sacct`:
 
 ```
-scontrol show job -d > jobs.txt           # all jobs, without -o
-scontrol listpids    > pids-gpu01.txt     # optional, run on the node
+scontrol -d show job --json > jobs.json   # all jobs; -d is what adds the GPUs
+scontrol listpids           > pids-gpu01.txt     # optional, run on the node
 
 gpuwarden correlate --telemetry agent.jsonl --sacct sacct.txt \
-  --scontrol-jobs jobs.txt --scontrol-pids gpu01=pids-gpu01.txt \
-  --gpu-index-nodes 'gpu[01-04]'
+  --scontrol-jobs jobs.json --scontrol-pids gpu01=pids-gpu01.txt \
+  --gpu-constrained-nodes 'gpu[01-04]' --gpu-index-nodes 'gpu[01-04]' \
+  --host-allow /usr/bin/nvidia-persistenced,/usr/bin/nv-hostengine
 ```
+
+Only the JSON form is read (Slurm 24.11 or later, `data_parser` v0.0.41 on,
+without `+complex`). The text form of `scontrol show job` prints job names and
+comments as the user wrote them, line breaks included, so a user could write a
+whole record into one and have GPU use blamed on someone else, or hidden.
 
 `sacct` stays the timeline. `scontrol` only adds GPU indices to a run that
 `sacct` also shows, matched on job id, start time (within `--skew`), user,
@@ -127,7 +133,8 @@ account, node list and GPU count. A job's GPUs do not change while it runs,
 so a snapshot taken at any time during the run is good for all of it. A job
 that no snapshot caught has unknown GPUs, and what depends on them is counted
 as not judged. Take snapshots often if jobs are short (from cron, or from a
-prolog), and give every file with its own `--scontrol-jobs`.
+prolog), and give every file with its own `--scontrol-jobs`. Records of one
+run that disagree with each other are not used.
 
 The job of a process comes from its cgroup, which the agent records as
 `slurmJob`, or from `scontrol listpids` for a record without it. The
@@ -137,17 +144,29 @@ With this input XLR-001 also reports:
 
 | Case | Needs |
 |---|---|
-| a job's processes hold more GPUs on a node than the job was given there, including a job that was given none | the job's `scontrol` record |
-| a job's processes hold a GPU index the job was not given | the record and `--gpu-index-nodes` |
-| processes of two jobs hold the same GPU, and both jobs were given whole GPUs of their own | both records. Neither job may be suspended, and both must be more than `--skew` inside their run |
+| a job's processes hold more GPUs on a node than the job was given there, including a job that was given none | the job's `scontrol` record and `--gpu-constrained-nodes` |
+| a job's processes hold a GPU index the job was not given | the record, `--gpu-constrained-nodes` and `--gpu-index-nodes` |
+| processes of two jobs hold the same GPU, and both jobs were given whole GPUs of their own | both records and `--gpu-constrained-nodes`. Neither job may be suspended, and both must be more than `--skew` inside their run |
+| a process in no job cgroup holds a GPU that a job on the node was given | the records, `--gpu-index-nodes`, a record from an agent that writes `gpuMinors`, and at least one job process on that node in the recording |
 | a GPU is in use outside every job (a process in no job cgroup, or a `gpu_usage` record without a pod that shows utilization) and no job on the node was given it | the records of all jobs on the node at that time, and `--gpu-index-nodes` |
 
 The third case is the finding for an exclusive GPU used by two jobs. It is
 part of XLR-001 and not a rule of its own: one of the two uses has no
 allocation behind it, which is what XLR-001 is about, and `scontrol` alone
-cannot say which one. Severity follows the layers as everywhere else: medium
-from `sacct`, `scontrol` and `/proc`, high if the GPU layer agrees. As with
-the rest of XLR-001, a condition has to last `--min-rounds` rounds.
+cannot say which one. There is one finding per node and job (or pair of jobs,
+or use outside every job), with the GPUs of all rounds, and `--min-rounds`
+counts rounds whatever GPUs they show.
+
+Severity is medium: `sacct` with `scontrol`, and `/proc`. A finding about a
+job never has GPU layer evidence, because DCGM samples without a pod are not
+tied to a job. Use outside every job reaches high when `gpu_usage` records for
+a GPU no job holds fall into the same finding.
+
+**`--gpu-constrained-nodes`.** Name a node here when Slurm runs with
+`ConstrainDevices=yes` there. Without it a job can open every GPU of the node,
+and a CUDA program often does, so comparing what a job holds with what it was
+given would report ordinary jobs. On other nodes the first three cases are
+counted as not judged.
 
 **`--gpu-index-nodes`.** A Slurm GPU index is a position in Slurm's own list
 of the node's GPUs: PCI bus order with `AutoDetect=nvml`, or the order of the
@@ -155,20 +174,33 @@ of the node's GPUs: PCI bus order with `AutoDetect=nvml`, or the order of the
 number, and the two need not agree (the `gres.conf` man page says so). DCGM
 has its own numbering too. So name a node here only after checking that index
 N is `/dev/nvidiaN` and DCGM GPU N, with `slurmd -G` on the node and
-`nvidia-smi -q` (Minor Number). On other nodes GPUs are only counted and
-compared between jobs, which needs no mapping.
+`nvidia-smi -q` (Minor Number).
 
-Never judged, and counted in the reason of the rule: nodes where a job holds
-shards or MPS (the GPU has several users by design), MIG (a GPU type such as
-`1g.5gb`, or a process that holds `/dev/nvidia-caps`), a list of indices that
-may be cut or does not match its count, two jobs that claim one index at the
-same time, a cgroup job that `sacct` does not show, a cgroup and `listpids`
-that disagree, and `scontrol` records that could not be read. A job that
-`scontrol` shows and `sacct` does not (an older `sacct` file) silences the
-check of use outside every job on its nodes.
+Not judged, and counted in the reason of the rule:
 
-`--host-allow` applies to processes outside jobs. A process inside a job is
-judged against that job's GPUs whatever it is called.
+- jobs that hold shards or MPS (the GPU has several users by design), or a GPU
+  type that looks like a MIG profile such as `1g.5gb`;
+- a job without a usable record: no snapshot caught it, its list of indices
+  may be cut or does not match its count, or its records disagree;
+- two jobs given the same index at the same time;
+- a suspended job beside another job on one GPU;
+- a process whose job cannot be told, or a cgroup and `listpids` that disagree;
+- a node that no `sacct` row names, for example when the agent writes full
+  host names and Slurm short ones;
+- `scontrol` records that could not be read;
+- records of running jobs that match no `sacct` row. An older `sacct` file also
+  silences the check of use outside every job on those nodes.
+
+A process that holds the capability of a MIG instance (an `nvidia-caps` minor
+above 2) while `scontrol` gives its job whole GPUs is judged as whole GPUs.
+The conflict is counted, and a finding about it has lower confidence. If the
+node is cut into MIG instances under a GPU type that is not a profile name,
+do not name it in `--gpu-constrained-nodes`.
+
+`--host-allow` applies to processes outside jobs. Daemons such as
+`nvidia-persistenced` and the DCGM host engine run outside every job and hold
+all GPUs of a busy node, so allow them by path, as in the command above. A
+process inside a job is judged against that job's GPUs whatever it is called.
 
 ### Severity and confidence
 
@@ -343,18 +375,18 @@ that. Collect the files over a path the monitored nodes cannot write to.
 
 ### What was checked about `scontrol` and the cgroup path
 
-Read in the SchedMD/slurm source, mainly tag `slurm-26-11-1-1`, with the job
-printer also compared against `slurm-24-11-0-1`. Nothing was run.
+Read in the SchedMD/slurm source, tags `slurm-24-11-0-1` to
+`slurm-26-11-1-1`. Nothing was run.
 
-- the record of `scontrol show job -d`, its line order, and the
-  `Nodes=... CPU_IDs=... Mem=... GRES=...` lines, one per group of nodes with
-  the same allocation (`src/scontrol/info_job.c`, `_sprint_job_info`). Job
-  name, command, comment and paths are printed as given, so a record is used
-  only when it has that shape, and a repeated job id is not used at all. A
-  user who puts line breaks in a job name can still make up text that looks
-  like a record. It can only be used if it also matches a run in `sacct`;
-- the `GRES` text: `gpu[:type]:N(IDX:list)`, `name[:type](CNT:N)` and, for
-  shards, `name:N(used/total,...)`. The index list is formatted into 128
+- the JSON of `scontrol show job` (`src/plugins/data_parser`, v0.0.41 to
+  v0.0.46): `job_id`, the array and heterogeneous job numbers,
+  `job_resources.nodes.allocation[].name` and `gres_detail`, one entry per
+  node of the allocation in the same order. Both are filled only with `-d`
+  (`SHOW_DETAIL`, `src/slurmctld/job_mgr.c`);
+- strings are written through json-c (`src/plugins/serializer/json`), which
+  escapes quotes, backslashes and control characters;
+- the `gres_detail` text: `gpu[:type]:N(IDX:list)`, `name[:type](CNT:N)` and,
+  for shards, `name:N(used/total,...)`. The index list is formatted into 128
   bytes and cut there (`src/stepmgr/gres_stepmgr.c`);
 - the `PID JOBID STEPID LOCALID GLOBALID` table of `scontrol listpids`. It
   has no time and no node name, so you give the node, and a job taken from it
@@ -363,15 +395,15 @@ printer also compared against `slurm-24-11-0-1`. Nothing was run.
   cgroup v2 (`src/plugins/cgroup/v2/cgroup_v2.c`), and
   `/slurm/uid_<uid>/job_<id>/step_<id>` on v1 (`src/plugins/cgroup/v1/xcgroup.c`).
   From Slurm 26.05 on, the v2 directory is named by the job's SLUID
-  (`s` and 13 characters) unless `CgroupJobIdPaths=yes`, and
-  `scontrol show job -d` prints the SLUID.
+  (`s` and 13 characters) unless `CgroupJobIdPaths=yes`, and the JSON carries
+  it as `step_id.sluid`. An agent in its own cgroup namespace sees these paths
+  with `/..` in front, which is understood.
 
-Guesses that a live cluster has to settle: that the saved text looks as the
-source suggests; whether Slurm accepts a line break in a job name at all;
-that no setup keeps two jobs on one GPU other than shards, MPS, MIG and
-suspension; what a job's processes hold open when `ConstrainDevices` is off
-(a CUDA program may open the device files of GPUs it never computes on, and
-the rule would report that the job holds them); and the cgroup path of a `slurmd` that runs in a container or
+Guesses that a live cluster has to settle: that the saved output looks as the
+source suggests; that no setup keeps two jobs on one GPU other than shards,
+MPS, MIG and suspension; what a job's processes hold open with and without
+`ConstrainDevices`; the `nvidia-caps` minors (1 and 2 for the two shared
+capabilities); and the cgroup path of a `slurmd` that runs in a container or
 with a changed `CgroupPrepend`, which is not recognized (the job of its
 processes then comes from `listpids`, or is unknown).
 
@@ -405,9 +437,9 @@ Not checked, confirm on lab cluster:
 ## Limits
 
 - With `--scontrol-jobs`, what the agent cannot see stays unseen: a process
-  that holds only `/dev/nvidiactl` is not tied to a GPU, and a job given one
-  GPU that uses another one which no other job's processes hold is only seen
-  on nodes named in `--gpu-index-nodes`.
+  that holds only `/dev/nvidiactl` is not tied to a GPU. A job given one GPU
+  that uses another one which no other job's processes hold is only seen on
+  nodes named in both `--gpu-constrained-nodes` and `--gpu-index-nodes`.
 - GPU usage on Slurm nodes is invisible. The agent writes DCGM samples only
   when they carry a pod label, so for Slurm jobs the gpu layer is empty and
   XLR-001 rests on `/proc` and `sacct` alone (medium at most). XLR-002 sees

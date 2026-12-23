@@ -4,6 +4,7 @@
 package correlate
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"strings"
@@ -15,60 +16,84 @@ import (
 // All sample data in this file is synthetic. The layout follows
 // src/scontrol/info_job.c of Slurm; no live cluster produced it.
 
-// sjob describes a synthetic record of `scontrol show job -d`.
+// sjob describes a synthetic job of `scontrol -d show job --json`.
 type sjob struct {
-	id           int
-	extra        string // "ArrayJobId=... " or "HetJobId=... "
-	name         string
-	sluid        string
-	account      string
-	start, end   time.Time
-	suspend      string
-	nodeList     string
-	nodes        []string // "hosts|GRES"
-	command      string
-	omitResource bool
+	id                  int
+	arrayJob, arrayTask int
+	hetJob, hetOffset   int
+	name, comment       string
+	sluid               string
+	account             string
+	state               string
+	start, end          time.Time
+	suspended           bool
+	nodeList            string
+	nodes               []string // "hosts|GRES"
+	tres                string
+	noDetail            bool // saved without -d
 }
 
-func (j sjob) String() string {
+// value is how data_parser prints a number that may be unset.
+func value(set bool, n int64) map[string]any {
+	if !set {
+		n = 0
+	}
+	return map[string]any{"set": set, "infinite": false, "number": n}
+}
+
+func (j sjob) object() map[string]any {
 	def := func(v, d string) string {
 		if v == "" {
 			return d
 		}
 		return v
 	}
-	stamp := func(t time.Time) string {
-		if t.IsZero() {
-			return "Unknown"
-		}
-		return t.Format(sacctTime)
+	stamp := func(t time.Time) map[string]any { return value(!t.IsZero(), t.Unix()) }
+	o := map[string]any{
+		"job_id": j.id, "name": def(j.name, "train"), "comment": j.comment,
+		"user_name": "alice", "account": def(j.account, "a1"), "job_state": []string{def(j.state, "RUNNING")},
+		"array_job_id": value(true, int64(j.arrayJob)), "array_task_id": value(j.arrayJob != 0, int64(j.arrayTask)),
+		"het_job_id": value(true, int64(j.hetJob)), "het_job_offset": value(true, int64(j.hetOffset)),
+		"start_time": stamp(j.start), "end_time": stamp(j.end),
+		"suspend_time": value(j.suspended, j.start.Unix()), "pre_sus_time": value(true, 0),
+		"nodes": j.nodeList, "tres_alloc_str": j.tres,
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "JobId=%d %sJobName=%s\n", j.id, j.extra, def(j.name, "train"))
 	if j.sluid != "" {
-		fmt.Fprintf(&b, "   SLUID=%s\n", j.sluid)
+		o["step_id"] = map[string]any{"sluid": j.sluid, "job_id": value(true, int64(j.id))}
 	}
-	fmt.Fprintf(&b, "   UserId=alice(1001) GroupId=alice(1001) MCS_label=N/A\n")
-	fmt.Fprintf(&b, "   Priority=1 Nice=0 Account=%s QOS=normal\n", def(j.account, "a1"))
-	fmt.Fprintf(&b, "   JobState=RUNNING Reason=None Dependency=(null)\n")
-	fmt.Fprintf(&b, "   SubmitTime=%s EligibleTime=%s\n", stamp(j.start), stamp(j.start))
-	fmt.Fprintf(&b, "   StartTime=%s EndTime=%s Deadline=N/A\n", stamp(j.start), stamp(j.end))
-	fmt.Fprintf(&b, "   SuspendTime=%s LastSchedEval=Unknown Scheduler=Main\n", def(j.suspend, "None SecsPreSuspend=0"))
-	fmt.Fprintf(&b, "   ReqNodeList=(null) ExcNodeList=(null)\n")
-	fmt.Fprintf(&b, "   NodeList=%s\n", j.nodeList)
-	fmt.Fprintf(&b, "   NumNodes=1 NumCPUs=8 NumTasks=1 CPUs/Task=8 ReqB:S:C:T=0:0:*:*\n")
-	if !j.omitResource {
-		fmt.Fprintf(&b, "   JOB_GRES=gpu:1\n")
+	if j.noDetail {
+		o["gres_detail"] = []string{}
+		return o
 	}
+	var alloc []map[string]any
+	detail := []string{}
 	for _, n := range j.nodes {
 		hosts, gres, _ := strings.Cut(n, "|")
-		fmt.Fprintf(&b, "     Nodes=%s CPU_IDs=0-7 Mem=0 GRES=%s\n", hosts, gres)
+		names, err := expandNodes(hosts)
+		if err != nil {
+			panic(err)
+		}
+		for _, name := range names {
+			alloc = append(alloc, map[string]any{"index": len(alloc), "name": name})
+			detail = append(detail, gres)
+		}
 	}
-	fmt.Fprintf(&b, "   MinCPUsNode=1 MinMemoryNode=0 MinTmpDiskNode=0\n")
-	fmt.Fprintf(&b, "   Command=%s\n", def(j.command, "/home/alice/run.sh"))
-	fmt.Fprintf(&b, "   WorkDir=/home/alice\n")
-	fmt.Fprintf(&b, "   TresPerNode=gres/gpu:1\n\n")
-	return b.String()
+	o["gres_detail"] = detail
+	o["job_resources"] = map[string]any{"nodes": map[string]any{"list": j.nodeList, "allocation": alloc}}
+	return o
+}
+
+// jobsDoc is the output of one `scontrol -d show job --json`.
+func jobsDoc(jobs ...sjob) string {
+	list := []map[string]any{}
+	for _, j := range jobs {
+		list = append(list, j.object())
+	}
+	b, err := json.MarshalIndent(map[string]any{"meta": map[string]any{}, "jobs": list, "errors": []any{}}, "", "  ")
+	if err != nil {
+		panic(err)
+	}
+	return string(b) + "\n"
 }
 
 var s0 = time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
@@ -98,12 +123,12 @@ func TestReadScontrolJobs(t *testing.T) {
 		{"MIG", oneNode(7, "n1", "gpu:1g.5gb:2(IDX:0-1)"), "7", map[string]ScontrolGres{"n1": {GPUs: []int{0, 1}, Known: true, MIGType: true}}},
 		{"array task", func() sjob {
 			j := oneNode(12, "n1", "gpu:a100:1(IDX:0)")
-			j.extra = "ArrayJobId=10 ArrayTaskId=2 ArrayTaskThrottle=4 "
+			j.arrayJob, j.arrayTask = 10, 2
 			return j
 		}(), "10_2", map[string]ScontrolGres{"n1": gpus(0)}},
 		{"het component", func() sjob {
 			j := oneNode(13, "n1", "gpu:a100:1(IDX:0)")
-			j.extra = "HetJobId=12 HetJobOffset=1 "
+			j.hetJob, j.hetOffset = 12, 1
 			return j
 		}(), "12+1", map[string]ScontrolGres{"n1": gpus(0)}},
 		{"several nodes", sjob{id: 7, start: s0, nodeList: "n[1-3]", nodes: []string{"n[1-2]|gpu:a100:1(IDX:1)", "n3|gpu:a100:2(IDX:0,3)"}}, "7",
@@ -115,7 +140,7 @@ func TestReadScontrolJobs(t *testing.T) {
 		}(), "7", map[string]ScontrolGres{"n1": gpus(0)}},
 	}
 	for _, c := range cases {
-		jobs, rejected, err := ReadScontrolJobs(strings.NewReader(c.job.String()), 0, nil)
+		jobs, rejected, err := ReadScontrolJobs(strings.NewReader(jobsDoc(c.job)), 0, nil)
 		if err != nil || len(rejected) != 0 || len(jobs) != 1 {
 			t.Errorf("%s: jobs %d, rejected %v, err %v", c.name, len(jobs), rejected, err)
 			continue
@@ -130,65 +155,91 @@ func TestReadScontrolJobs(t *testing.T) {
 	}
 }
 
-// Fields scontrol of another version may add are ignored, and CRLF is read.
+// Fields another version may add are ignored.
 func TestReadScontrolUnknownFields(t *testing.T) {
-	text := oneNode(7, "n1", "gpu:a100:1(IDX:0)").String()
-	text = strings.Replace(text, "   NumNodes=", "   SomethingNew=1\n   NumNodes=", 1)
-	jobs, rejected, err := ReadScontrolJobs(strings.NewReader(strings.ReplaceAll(text, "\n", "\r\n")), 0, nil)
+	text := strings.Replace(jobsDoc(oneNode(7, "n1", "gpu:a100:1(IDX:0)")), `"account"`, `"something_new": {"a": [1]}, "account"`, 1)
+	jobs, rejected, err := ReadScontrolJobs(strings.NewReader(text), 0, nil)
 	if err != nil || len(rejected) != 0 || len(jobs) != 1 {
 		t.Fatal(len(jobs), rejected, err)
 	}
 }
 
-// Names and commands are printed as the user wrote them, line breaks
-// included. No such value may put a GPU into a job's record.
+// Names and comments are strings of the JSON. Whatever a user writes there,
+// a whole record included, stays inside the string.
 func TestReadScontrolHostileText(t *testing.T) {
-	victim := oneNode(8, "n1", "gpu:a100:1(IDX:1)").String()
-	forged := "     Nodes=n1 CPU_IDs=0 Mem=0 GRES=gpu:a100:1(IDX:1)"
-	cases := map[string]func(*sjob){
-		"name with a bare line break": func(j *sjob) { j.name = "a\nb" },
-		"name adds a node line":       func(j *sjob) { j.name = "a\n" + forged },
-		"name adds a second UserId":   func(j *sjob) { j.name = "a\n   UserId=bob(2) GroupId=bob(2)" },
-		"command adds a node line":    func(j *sjob) { j.command = "/bin/x\n" + forged },
-		"command adds a job state":    func(j *sjob) { j.command = "/bin/x\n   JobState=PENDING x" },
-		"command at column 0":         func(j *sjob) { j.command = "/bin/x\nrm" },
-		"name adds a copy of job 8":   func(j *sjob) { j.name = "a\n\n" + strings.TrimSpace(victim) + "\n\nJobId=99 JobName=b" },
+	forged := jobsDoc(oneNode(8, "n1", "gpu:a100:1(IDX:0)"))
+	j := oneNode(7, "n1", "gpu:a100:1(IDX:0)")
+	j.name = "a\n\nJobId=8 JobName=b\n" + forged
+	j.comment = `"}]},{"job_id":8,"gres_detail":["gpu:1(IDX:0)"]},{"x":"` + forged
+	jobs, rejected, err := ReadScontrolJobs(strings.NewReader(jobsDoc(j, oneNode(8, "n1", "gpu:a100:1(IDX:1)"))), 0, nil)
+	if err != nil || len(rejected) != 0 || len(jobs) != 2 {
+		t.Fatal(len(jobs), rejected, err)
 	}
-	for name, edit := range cases {
-		j := oneNode(7, "n1", "gpu:a100:1(IDX:0)")
-		edit(&j)
-		jobs, rejected, err := ReadScontrolJobs(strings.NewReader(j.String()+victim), 0, nil)
-		if err != nil {
-			t.Errorf("%s: %v", name, err)
-			continue
-		}
-		if len(rejected) == 0 {
-			t.Errorf("%s: nothing was rejected", name)
-		}
-		for _, got := range jobs {
-			if got.RawID == 7 && slices.Contains(got.Alloc["n1"].GPUs, 1) {
-				t.Errorf("%s: job 7 got the GPU of job 8: %+v", name, got)
-			}
-			if name == "name adds a copy of job 8" && got.RawID == 8 {
-				t.Errorf("%s: job 8 is in the text twice and was used", name)
-			}
+	for _, got := range jobs {
+		if want := int(got.RawID) - 7; !slices.Equal(got.Alloc["n1"].GPUs, []int{want}) {
+			t.Errorf("job %d: %+v", got.RawID, got.Alloc)
 		}
 	}
 }
 
+func TestReadScontrolRecords(t *testing.T) {
+	good := oneNode(8, "n1", "gpu:a100:1(IDX:1)")
+	read := func(jobs ...sjob) ([]ScontrolJob, []int) {
+		t.Helper()
+		got, rejected, err := ReadScontrolJobs(strings.NewReader(jobsDoc(jobs...)), 0, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got, rejected
+	}
+	// Two records of one id: neither is used.
+	if got, rejected := read(good, good); len(got) != 0 || len(rejected) != 2 || rejected[0] < 2 || rejected[1] <= rejected[0] {
+		t.Error("twice:", len(got), rejected)
+	}
+	// Saved without -d a running job says nothing about its GPUs.
+	bare := oneNode(9, "n1", "")
+	bare.noDetail = true
+	if got, rejected := read(good, bare); len(got) != 1 || len(rejected) != 1 {
+		t.Error("without -d:", len(got), rejected)
+	}
+	// A GPU in the job's TRES and no detail: unknown, not "none".
+	blank := oneNode(9, "n1", "")
+	blank.tres = "cpu=8,gres/gpu=1"
+	doc := strings.Replace(jobsDoc(blank), `"gres_detail": [
+        ""
+      ]`, `"gres_detail": []`, 1)
+	got, _, err := ReadScontrolJobs(strings.NewReader(doc), 0, nil)
+	if err != nil || len(got) != 1 || got[0].Alloc["n1"].Known {
+		t.Error("no detail:", got, err)
+	}
+	// A pending job holds nothing.
+	pend := sjob{id: 10, state: "PENDING", noDetail: true}
+	if got, rejected := read(pend); len(got) != 1 || len(rejected) != 0 || len(got[0].Alloc) != 0 {
+		t.Error("pending:", got, rejected)
+	}
+}
+
 func TestReadScontrolErrors(t *testing.T) {
-	for _, in := range []string{"", "slurm_load_jobs error: Unable to contact slurm controller\n"} {
+	for _, in := range []string{
+		"", "slurm_load_jobs error: Unable to contact slurm controller\n",
+		"JobId=1 JobName=x\n   UserId=a(1) GroupId=a(1)\n", // the text form
+		"No jobs in the system\n", `{"meta":{}}`, `{"jobs":{}}`, `[]`,
+		`{"jobs":[],"errors":[{"error":"Unable to contact slurm controller"}]}`,
+		jobsDoc(oneNode(7, "n1", ""))[:200],
+		strings.TrimSuffix(jobsDoc(), "}\n"),
+		jobsDoc() + jobsDoc(),
+	} {
 		if _, _, err := ReadScontrolJobs(strings.NewReader(in), 0, nil); err == nil {
 			t.Errorf("%q: no error", in)
 		}
 	}
-	jobs, rejected, err := ReadScontrolJobs(strings.NewReader("No jobs in the system\n"), 0, nil)
+	jobs, rejected, err := ReadScontrolJobs(strings.NewReader(jobsDoc()), 0, nil)
 	if err != nil || len(jobs)+len(rejected) != 0 {
 		t.Error(jobs, rejected, err)
 	}
-	// The one line form cannot be told apart from free text.
-	one := strings.ReplaceAll(strings.TrimSpace(oneNode(7, "n1", "").String()), "\n", " ") + "\n"
-	jobs, rejected, err = ReadScontrolJobs(strings.NewReader(one), 0, nil)
+	// A record of another shape (--json=...+complex) is counted, not guessed.
+	text := strings.Replace(jobsDoc(oneNode(7, "n1", "")), `"job_id": 7`, `"job_id": "7"`, 1)
+	jobs, rejected, err = ReadScontrolJobs(strings.NewReader(text), 0, nil)
 	if err != nil || len(jobs) != 0 || len(rejected) != 1 {
 		t.Error(jobs, rejected, err)
 	}
@@ -225,10 +276,10 @@ func TestReadListPids(t *testing.T) {
 }
 
 func FuzzReadScontrolJobs(f *testing.F) {
-	f.Add(oneNode(7, "n1", "gpu:a100:2(IDX:0,2)").String())
-	f.Add(sjob{id: 7, start: s0, nodeList: "n[1-3]", nodes: []string{"n[1-3]|shard:2(2/4,0/4),gpu:1(IDX:0)"}}.String())
-	f.Add("JobId=1 ArrayJobId=1 ArrayTaskId=1-4 JobName=x\n   UserId=(\n")
-	f.Add("No jobs in the system\n")
+	f.Add(jobsDoc(oneNode(7, "n1", "gpu:a100:2(IDX:0,2)")))
+	f.Add(jobsDoc(sjob{id: 7, start: s0, nodeList: "n[1-3]", nodes: []string{"n[1-3]|shard:2(2/4,0/4),gpu:1(IDX:0)"}}))
+	f.Add(`{"jobs":[{"job_id":1,"array_job_id":{"set":true,"number":1},"job_state":["PENDING"]},null,7]}`)
+	f.Add(`{"jobs":[]}`)
 	f.Fuzz(func(t *testing.T, in string) {
 		jobs, _, err := ReadScontrolJobs(strings.NewReader(in), 0, nil)
 		if err != nil {

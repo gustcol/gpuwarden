@@ -30,7 +30,7 @@ rule details and known limits.
   offline and runs five cross-layer rules (XLR-001 to XLR-005). A finding
   lists its evidence per layer, and a rule that lacks a layer is reported as
   not evaluated. It has only run on synthetic recordings, and there is no
-  flow collector yet. On Slurm, saved `scontrol show job -d` output
+  flow collector yet. On Slurm, saved `scontrol -d show job --json` output
   (`--scontrol-jobs`) lets XLR-001 tell which job was given which GPU. That
   has not run against a live Slurm cluster either. See
   [docs/CORRELATE.md](CORRELATE.md).

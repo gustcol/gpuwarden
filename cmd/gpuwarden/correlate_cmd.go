@@ -24,6 +24,7 @@ func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
 const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]... [--sacct <sacct.txt>]... [--flows <flows.jsonl>]...
                            [--scontrol-jobs <jobs.txt>]... [--scontrol-pids node=<pids.txt>]... [--gpu-index-nodes list]
+                           [--gpu-constrained-nodes list]
                            [--skew 30s] [--sacct-tz UTC] [--platform-tenants a,b] [--slurm-nodes list] [--host-allow /path,name]
                            [--known-peers addr,addr:port] [--min-rounds 3] [--outflow-gib 5]
                            [--format text|json] [--json <file>] [--fail-on low|medium|high] [--allow-skipped]
@@ -37,12 +38,15 @@ nothing. At least one input is required. Every input flag may be repeated.
                layer), gpu_usage (gpu layer), gpu_process (host layer)
   --sacct      saved output of: sacct -a -X -P -o ` + correlate.SacctFormat + `
   --flows      flow records, JSON lines (docs/flows-schema.md). GPUWarden has no collector for them yet.
-  --scontrol-jobs saved output of: scontrol show job -d (without -o). With --sacct, XLR-001
-               then judges GPU use per job and GPU on Slurm. --sacct-tz applies to its times too.
+  --scontrol-jobs saved output of: scontrol -d show job --json (Slurm 24.11 or later; the
+               text form is refused). With --sacct, XLR-001 then judges GPU use per job on Slurm.
   --scontrol-pids saved output of scontrol listpids on one node, as node=file. It names the job
                of a process whose record has no job cgroup.
-  --gpu-index-nodes nodes, as for --slurm-nodes, on which Slurm GPU index N is /dev/nvidiaN and
-               DCGM GPU N (check with slurmd -G and nvidia-smi). Without it GPUs are only counted.
+  --gpu-constrained-nodes nodes, as for --slurm-nodes, where Slurm runs with ConstrainDevices=yes
+               (cgroup.conf). Only there is a job's use compared with what it was given: without it
+               a program may open every GPU, and these cases are counted as not judged.
+  --gpu-index-nodes nodes on which Slurm GPU index N is /dev/nvidiaN and DCGM GPU N (check with
+               slurmd -G and nvidia-smi). Without it GPUs are only counted.
   --slurm-nodes nodes you declare to be Slurm nodes without a pod inventory, as names or a host
                list (gpu[01-04],login1). Checks that need the inventory are reported as not
                applicable for them and no longer make the run incomplete. Nothing is inferred
@@ -75,10 +79,11 @@ func runCorrelate(args []string) (code int) {
 	known := fs.String("known-peers", "", "")
 	var slurmNodes multiFlag
 	fs.Var(&slurmNodes, "slurm-nodes", "")
-	var scontrolJobs, scontrolPids, indexNodes multiFlag
+	var scontrolJobs, scontrolPids, indexNodes, confinedNodes multiFlag
 	fs.Var(&scontrolJobs, "scontrol-jobs", "")
 	fs.Var(&scontrolPids, "scontrol-pids", "")
 	fs.Var(&indexNodes, "gpu-index-nodes", "")
+	fs.Var(&confinedNodes, "gpu-constrained-nodes", "")
 	d := correlate.DefaultConfig()
 	skew := fs.Duration("skew", d.Skew, "")
 	tz := fs.String("sacct-tz", "UTC", "")
@@ -141,6 +146,14 @@ func runCorrelate(args []string) (code int) {
 			return 2
 		}
 		cfg.GPUIndexNodes = append(cfg.GPUIndexNodes, names...)
+	}
+	for _, list := range confinedNodes {
+		names, err := correlate.ExpandNodeList(list)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error: --gpu-constrained-nodes:", err)
+			return 2
+		}
+		cfg.GPUConstrainedNodes = append(cfg.GPUConstrainedNodes, names...)
 	}
 	if len(scontrolJobs)+len(scontrolPids) > 0 && (len(sacct) == 0 || len(scontrolJobs) == 0) {
 		fmt.Fprintln(os.Stderr, "error: --scontrol-jobs needs --sacct, and --scontrol-pids needs --scontrol-jobs")

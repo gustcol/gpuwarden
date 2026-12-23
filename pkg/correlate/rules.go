@@ -66,9 +66,11 @@ func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
 type outsideSubject struct {
 	wkey
-	Host bool   // GPU use on the node outside every pod
-	Job  string // Slurm job id(s), only with scontrol input
-	GPU  string // GPU number(s), only with scontrol input
+	Host bool // GPU use on the node outside every pod
+	// Only with scontrol input: a finding per job and node, whatever set of
+	// GPUs a round shows.
+	Slurm bool
+	Job   string // Slurm job id(s), empty outside every job
 }
 
 type outsideAcc struct {
@@ -82,7 +84,9 @@ type outsideAcc struct {
 	pid         *int
 	gpu         string
 	tenant      string // of the Slurm job, only with scontrol input
-	weak        bool
+	gpus        map[int]bool
+	reason      func(gpus string) string
+	weak, mig   bool
 }
 
 func ruleOutsideJob(ix *index) ruleOut {
@@ -137,12 +141,15 @@ func ruleOutsideJob(ix *index) ruleOut {
 				if v.covered {
 					continue
 				}
-				a := get(outsideSubject{wkey{Node: r.Node}, true, v.job, v.gpu})
-				if a.schedReason == "" {
-					a.schedReason, a.schedRefs, a.schedFound = v.reason, v.refs, true
-					a.tenant, a.gpu = v.tenant, v.gpu
+				a := get(outsideSubject{wkey: wkey{Node: r.Node}, Host: true, Slurm: true, Job: v.job})
+				if a.reason == nil {
+					a.reason, a.schedRefs, a.schedFound = v.reason, v.refs, true
+					a.tenant, a.gpus = v.tenant, map[int]bool{}
 				}
-				a.weak = a.weak || v.weak
+				for _, g := range v.gpus {
+					a.gpus[g] = true
+				}
+				a.weak, a.mig = a.weak || v.weak, a.mig || v.mig
 				a.times[r.Time.Unix()] = r.Time
 				if r.Type == telemetry.TypeGPUUsage {
 					a.gpuRefs = append(a.gpuRefs, r.Ref)
@@ -265,6 +272,10 @@ func ruleOutsideJob(ix *index) ruleOut {
 			continue
 		}
 		ts := sortedTimes(a.times)
+		if a.reason != nil {
+			a.gpu = intList(sortedKeys(a.gpus))
+			a.schedReason = a.reason(a.gpu)
+		}
 		f := Finding{
 			Entities:     Entities{Node: s.Node, Namespace: s.Namespace, Pod: s.Pod, Tenant: s.Namespace, GPU: a.gpu, Job: s.Job},
 			Window:       Window{ts[0], ts[len(ts)-1]},
@@ -276,6 +287,10 @@ func ruleOutsideJob(ix *index) ruleOut {
 		if a.weak {
 			f.ambiguous = true
 			f.Notes = append(f.Notes, "the job of a process comes from scontrol listpids alone, which says nothing about when the PID was listed")
+		}
+		if a.mig {
+			f.ambiguous = true
+			f.Notes = append(f.Notes, "a process also holds a MIG capability, although scontrol gives whole GPUs: check whether the node is cut into MIG instances")
 		}
 		if len(a.names) == 1 {
 			f.Entities.Process, f.Entities.PID = a.names[0], a.pid

@@ -24,10 +24,11 @@ type slurmVerdict struct {
 	covered bool   // the use belongs to an allocation: the node rule has nothing to add
 	job     string // sacct job id(s), empty for use outside every job
 	tenant  string
-	gpu     string
-	reason  string // set for a finding
+	gpus    []int                    // the GPUs the finding is about
+	reason  func(gpus string) string // set for a finding; gpus are those of all rounds
 	refs    []Ref
 	weak    bool // the job comes from listpids alone, which has no time
+	mig     bool // a MIG capability is held although the records give whole GPUs
 }
 
 type slurmUnjudged int
@@ -38,6 +39,11 @@ const (
 	sharedGPU
 	contradiction
 	unknownJob
+	unconstrained
+	unknownNode
+	unrecognized
+	suspendedJob
+	disagreement
 	unjudgedKinds
 )
 
@@ -46,7 +52,12 @@ var slurmUnjudgedText = [unjudgedKinds]string{
 	undeclaredIndex: "on nodes where --gpu-index-nodes does not say that a Slurm GPU index is the device number",
 	sharedGPU:       "on GPUs that are shared (shard, MPS) or cut into MIG instances",
 	contradiction:   "where the job cgroup, scontrol listpids or the GPU lists of two jobs contradict each other",
-	unknownJob:      "of processes in the cgroup of a job that sacct does not show on the node at that time",
+	unknownJob:      "of processes whose job cannot be told (no sacct row on the node at that time, more than one, or rows that contradict each other)",
+	unconstrained:   "of jobs that hold more or other GPUs than they were given, on nodes that --gpu-constrained-nodes does not name",
+	unknownNode:     "of nodes that no sacct row names (check that both use the same node names)",
+	unrecognized:    "of processes that cannot be told to be outside every job (an older agent, or no job cgroup was recognized on the node)",
+	suspendedJob:    "of two jobs on one GPU where one is or was suspended",
+	disagreement:    "of jobs whose scontrol records disagree with each other",
 }
 
 // slurmRun is one run of a job that has a scontrol record.
@@ -57,16 +68,21 @@ type slurmRun struct {
 }
 
 type slurmGPU struct {
-	ix       *index
-	runs     map[*Job]*slurmRun // nil entry: two records disagree
-	byRaw    map[string][]*Job  // cgroup job name (job_<id> number or SLUID)
-	pids     map[string]map[int]uint32
-	declared map[string]bool
-	anyGPU   bool
-	unmatch  map[string][]*ScontrolJob // by node: records that match no sacct run
-	unmatchN int
-	verdicts map[int]slurmVerdict
-	unjudged [unjudgedKinds]map[int]bool
+	ix        *index
+	runs      map[*Job]*slurmRun // nil entry: two records disagree
+	byRaw     map[string][]*Job  // cgroup job name (job_<id> number or SLUID)
+	pids      map[string]map[int]uint32
+	declared  map[string]bool // --gpu-index-nodes
+	confined  map[string]bool // --gpu-constrained-nodes
+	aware     map[string]bool // nodes on which the agent recognized a job cgroup
+	disagreed int             // records that disagree about one run
+	migHeld   map[int]bool    // records with a MIG capability beside whole GPUs
+	running   int             // running records that match no sacct run
+	anyGPU    bool
+	unmatch   map[string][]*ScontrolJob // by node: records that match no sacct run
+	unmatchN  int
+	verdicts  map[int]slurmVerdict
+	unjudged  [unjudgedKinds]map[int]bool
 }
 
 func (s *slurmGPU) skip(why slurmUnjudged, i int) {
@@ -79,16 +95,26 @@ func (s *slurmGPU) skip(why slurmUnjudged, i int) {
 func newSlurmGPU(ix *index) *slurmGPU {
 	s := &slurmGPU{
 		ix: ix, runs: map[*Job]*slurmRun{}, byRaw: map[string][]*Job{}, pids: map[string]map[int]uint32{},
-		declared: map[string]bool{}, unmatch: map[string][]*ScontrolJob{}, anyGPU: ix.sacctHasGPU, verdicts: map[int]slurmVerdict{},
+		declared: map[string]bool{}, confined: map[string]bool{}, aware: map[string]bool{}, migHeld: map[int]bool{}, unmatch: map[string][]*ScontrolJob{}, anyGPU: ix.sacctHasGPU, verdicts: map[int]slurmVerdict{},
 	}
 	for _, n := range ix.cfg.GPUIndexNodes {
 		s.declared[n] = true
+	}
+	for _, n := range ix.cfg.GPUConstrainedNodes {
+		s.confined[n] = true
+	}
+	for i := range ix.ds.Telemetry {
+		if r := &ix.ds.Telemetry[i]; r.Type == telemetry.TypeGPUProcess && r.SlurmJob != "" {
+			s.aware[r.Node] = true
+		}
 	}
 	byID := map[string][]*Job{}
 	for _, j := range ix.ds.merged() {
 		byID[j.ID] = append(byID[j.ID], j)
 	}
 	data := ix.ds.scontrol
+	bad := disagreeing(data.jobs, ix.cfg.Skew)
+	s.disagreed = len(bad)
 	for i := range data.jobs {
 		r := &data.jobs[i]
 		for _, g := range r.Alloc {
@@ -103,8 +129,23 @@ func newSlurmGPU(ix *index) *slurmGPU {
 				match = j
 			}
 		}
+		if bad[i] {
+			// Neither the run nor its number can be trusted.
+			if match != nil {
+				s.runs[match] = nil
+				continue
+			}
+			for name := range r.Alloc {
+				s.unmatch[name] = append(s.unmatch[name], r)
+			}
+			continue
+		}
 		if match == nil {
-			s.unmatchN++
+			if r.Running {
+				s.running++
+			} else {
+				s.unmatchN++
+			}
 			for name := range r.Alloc {
 				s.unmatch[name] = append(s.unmatch[name], r)
 			}
@@ -117,9 +158,11 @@ func newSlurmGPU(ix *index) *slurmGPU {
 		}
 		old, seen := s.runs[match]
 		switch {
+		case seen && old == nil:
+			// disputed before
 		case !seen:
 			s.runs[match] = &slurmRun{alloc: r.Alloc, suspended: r.Suspended, ref: r.Ref}
-		case old != nil && sameAlloc(old.alloc, r.Alloc):
+		case sameAlloc(old.alloc, r.Alloc):
 			old.suspended = old.suspended || r.Suspended
 		default:
 			s.runs[match] = nil
@@ -138,6 +181,43 @@ func newSlurmGPU(ix *index) *slurmGPU {
 	}
 	s.judge()
 	return s
+}
+
+// disagreeing returns the records that tell another story than a record of the
+// same run: the same job_id or the same sacct id and a start within the clock
+// skew, with another id, user, account or GPU list.
+func disagreeing(jobs []ScontrolJob, skew time.Duration) map[int]bool {
+	groups := map[string][]int{}
+	for i := range jobs {
+		r := &jobs[i]
+		if r.Start.IsZero() || len(r.Alloc) == 0 {
+			continue
+		}
+		raw := "raw " + strconv.FormatUint(uint64(r.RawID), 10)
+		groups[raw] = append(groups[raw], i)
+		groups["id "+r.ID] = append(groups["id "+r.ID], i)
+	}
+	out := map[int]bool{}
+	for _, g := range groups {
+		slices.SortStableFunc(g, func(a, b int) int { return jobs[a].Start.Compare(jobs[b].Start) })
+		// Neighbors are enough: what differs within the skew differs
+		// between two of them.
+		from, bad := 0, false
+		for k := 1; k <= len(g); k++ {
+			if k < len(g) && jobs[g[k]].Start.Sub(jobs[g[k-1]].Start) <= skew {
+				a, b := &jobs[g[k-1]], &jobs[g[k]]
+				bad = bad || a.RawID != b.RawID || a.ID != b.ID || a.User != b.User || a.Account != b.Account || !sameAlloc(a.Alloc, b.Alloc)
+				continue
+			}
+			if bad {
+				for _, i := range g[from:k] {
+					out[i] = true
+				}
+			}
+			from, bad = k, false
+		}
+	}
+	return out
 }
 
 // sameRun reports whether a scontrol record describes this run of the job.
@@ -190,16 +270,27 @@ func (s *slurmGPU) gres(j *Job, node string) (ScontrolGres, *slurmRun, bool) {
 	return g, run, ok && g.Known
 }
 
+// Minors of nvidia-caps that say nothing about MIG instances: the MIG
+// configuration capability is 1 and the monitor capability 2.
+const lastSharedCap = 2
+
 // deviceGPUs returns the device numbers of the GPUs a process holds. The
 // numbers the agent took from stat are preferred: a tenant with its own mount
 // namespace can give a device node any name. mig is set for a process that
-// also holds a MIG capability device.
+// also holds the capability of a MIG instance.
 func deviceGPUs(r *TRec) (gpus []int, mig bool) {
-	for _, d := range r.Devices {
-		if strings.HasPrefix(d, "/dev/nvidia-caps/") {
-			mig = true
+	caps := r.CapMinors
+	if len(r.GPUMinors) == 0 && len(caps) == 0 {
+		// An older recording has the names only.
+		for _, d := range r.Devices {
+			if rest, ok := strings.CutPrefix(d, "/dev/nvidia-caps/nvidia-cap"); ok {
+				if n, err := strconv.Atoi(rest); err == nil {
+					caps = append(caps, n)
+				}
+			}
 		}
 	}
+	mig = slices.ContainsFunc(caps, func(c int) bool { return c > lastSharedCap })
 	if len(r.GPUMinors) > 0 {
 		for _, m := range r.GPUMinors {
 			if m >= 0 && m < maxGPUs {
@@ -240,8 +331,9 @@ type attributed struct {
 
 // jobOf finds the job of a process from its cgroup, and from scontrol
 // listpids when the record has no cgroup job. The environment of the process
-// is never read. It returns ok=false for a process of no known job.
-func (s *slurmGPU) jobOf(i int, r *TRec) (j *Job, weak, ok bool) {
+// is never read. It returns ok=false for a process of no known job, and
+// outside=true when nothing puts it into a job.
+func (s *slurmGPU) jobOf(i int, r *TRec) (j *Job, weak, ok, outside bool) {
 	name := r.SlurmJob
 	if r.PID != nil {
 		if raw, listed := s.pids[r.Node][*r.PID]; listed {
@@ -249,17 +341,17 @@ func (s *slurmGPU) jobOf(i int, r *TRec) (j *Job, weak, ok bool) {
 			switch {
 			case raw == 0:
 				s.skip(contradiction, i)
-				return nil, false, false
+				return nil, false, false, false
 			case name == "":
 				name, weak = other, true
 			case !strings.HasPrefix(name, "s") && name != other:
 				s.skip(contradiction, i)
-				return nil, false, false
+				return nil, false, false, false
 			}
 		}
 	}
 	if name == "" {
-		return nil, false, false
+		return nil, false, false, true
 	}
 	var found []*Job
 	known := s.byRaw[name]
@@ -272,13 +364,12 @@ func (s *slurmGPU) jobOf(i int, r *TRec) (j *Job, weak, ok bool) {
 		}
 	}
 	if len(found) != 1 || found[0].Conflict {
-		if weak {
-			return nil, false, false // an old or reused PID proves nothing
-		}
+		// From listpids alone this may be an old or reused PID, which proves
+		// nothing, and that the process is outside every job least of all.
 		s.skip(unknownJob, i)
-		return nil, false, false
+		return nil, false, false, false
 	}
-	return found[0], weak, true
+	return found[0], weak, true, false
 }
 
 func (s *slurmGPU) judge() {
@@ -307,9 +398,9 @@ func (s *slurmGPU) judge() {
 			if len(gpus) == 0 {
 				continue
 			}
-			j, weak, ok := s.jobOf(i, r)
+			j, weak, ok, outside := s.jobOf(i, r)
 			if !ok {
-				if r.SlurmJob == "" {
+				if outside {
 					loose = append(loose, i)
 				}
 				continue
@@ -373,11 +464,15 @@ func (s *slurmGPU) judgeJob(a *attributed) {
 	g, run, ok := s.gres(a.job, a.node)
 	switch {
 	case !ok:
+		why := unknownIndices
+		if s.disputedJob(a.job) {
+			why = disagreement
+		}
 		for _, i := range a.recs {
-			s.skip(unknownIndices, i)
+			s.skip(why, i)
 		}
 		return
-	case g.Shared || g.MIGType || a.mig:
+	case g.Shared || g.MIGType:
 		for _, i := range a.recs {
 			s.skip(sharedGPU, i)
 		}
@@ -385,11 +480,14 @@ func (s *slurmGPU) judgeJob(a *attributed) {
 	case !s.anyGPU:
 		return // the cluster may not record GPUs at all
 	}
-	var held []int
-	for i := range a.held {
-		held = append(held, i)
+	// The record of whole GPUs stands; a MIG capability beside it is noted.
+	mig := a.mig && len(g.GPUs) > 0
+	if mig {
+		for _, i := range a.recs {
+			s.migHeld[i] = true
+		}
 	}
-	slices.Sort(held)
+	held := sortedKeys(a.held)
 	var outside []int
 	declared := s.declared[a.node]
 	if declared {
@@ -399,18 +497,33 @@ func (s *slurmGPU) judgeJob(a *attributed) {
 			}
 		}
 	}
-	v := slurmVerdict{job: a.job.ID, tenant: a.job.Tenant, refs: []Ref{run.ref, a.job.Ref}, weak: a.weak}
+	more := len(held) > len(g.GPUs)
+	if (len(outside) > 0 || more) && !s.confined[a.node] {
+		// Without ConstrainDevices a program may open every GPU of the node.
+		// The node rule stays as it is without scontrol input.
+		for _, i := range a.recs {
+			s.skip(unconstrained, i)
+		}
+		return
+	}
+	job, node := a.job.ID, a.node
+	v := slurmVerdict{job: job, tenant: a.job.Tenant, refs: []Ref{run.ref, a.job.Ref}, weak: a.weak, mig: mig}
 	switch {
 	case len(outside) > 0:
-		given := "no GPU on " + a.node
+		given := "no GPU on " + node
 		if len(g.GPUs) > 0 {
-			given = fmt.Sprintf("GPU %s on %s", intList(g.GPUs), a.node)
+			given = fmt.Sprintf("GPU %s on %s", intList(g.GPUs), node)
 		}
-		v.gpu = intList(outside)
-		v.reason = fmt.Sprintf("job %s was given %s, and its processes hold GPU %s", a.job.ID, given, v.gpu)
-	case len(held) > len(g.GPUs):
-		v.gpu = intList(held)
-		v.reason = fmt.Sprintf("job %s was given %d GPU(s) on %s, and its processes hold %d (device numbers %s)", a.job.ID, len(g.GPUs), a.node, len(held), v.gpu)
+		v.gpus = outside
+		v.reason = func(gpus string) string {
+			return fmt.Sprintf("job %s was given %s, and its processes hold GPU %s", job, given, gpus)
+		}
+	case more:
+		n := len(g.GPUs)
+		v.gpus = held
+		v.reason = func(gpus string) string {
+			return fmt.Sprintf("job %s was given %d GPU(s) on %s, and its processes hold more than that at once (device numbers %s)", job, n, node, gpus)
+		}
 	default:
 		if !declared && len(g.GPUs) > 0 {
 			for _, i := range a.recs {
@@ -425,6 +538,12 @@ func (s *slurmGPU) judgeJob(a *attributed) {
 	}
 }
 
+// disputedJob reports whether the records of the run disagree.
+func (s *slurmGPU) disputedJob(j *Job) bool {
+	run, seen := s.runs[j]
+	return seen && run == nil
+}
+
 // judgeHolders reports a GPU that processes of two jobs hold at once, when
 // neither job may share it. It needs no index: the device number names one
 // GPU of the node whatever Slurm calls it.
@@ -435,7 +554,9 @@ func (s *slurmGPU) judgeHolders(gpu int, holders []*attributed) {
 	skew := s.ix.cfg.Skew
 	var ids, tenants []string
 	var refs []Ref
-	weak := false
+	weak, mig, suspended := false, false, false
+	given := map[int]bool{}
+	clash := false
 	for _, a := range holders {
 		if a.done {
 			return // already reported for the job that was not given it
@@ -443,21 +564,46 @@ func (s *slurmGPU) judgeHolders(gpu int, holders []*attributed) {
 		g, run, ok := s.gres(a.job, a.node)
 		// Only jobs well inside their run: around a start or an end the
 		// processes of the one before may still be there.
-		if !ok || g.Shared || g.MIGType || a.mig || run.suspended || len(g.GPUs) == 0 ||
+		if !ok || g.Shared || g.MIGType || len(g.GPUs) == 0 ||
 			a.t.Before(a.job.Start.Add(skew)) || a.t.After(jobEnd(a.job).Add(-skew)) {
 			return
+		}
+		for _, x := range g.GPUs {
+			clash = clash || given[x]
+			given[x] = true
 		}
 		ids = append(ids, a.job.ID)
 		tenants = append(tenants, a.job.Tenant)
 		refs = append(refs, run.ref, a.job.Ref)
-		weak = weak || a.weak
+		weak, mig, suspended = weak || a.weak, mig || a.mig, suspended || run.suspended
+	}
+	node := holders[0].node
+	why := unjudgedKinds
+	switch {
+	case suspended:
+		why = suspendedJob
+	case clash:
+		why = contradiction // the records give one index to two of the jobs
+	case !s.confined[node]:
+		why = unconstrained
+	}
+	if why != unjudgedKinds {
+		for _, a := range holders {
+			for _, i := range a.recs {
+				s.skip(why, i)
+			}
+		}
+		return
 	}
 	slices.Sort(ids)
 	slices.Sort(tenants)
 	v := slurmVerdict{
-		job: strings.Join(ids, ", "), tenant: strings.Join(slices.Compact(tenants), ", "), gpu: strconv.Itoa(gpu), refs: refs, weak: weak,
+		job: strings.Join(ids, ", "), tenant: strings.Join(slices.Compact(tenants), ", "), gpus: []int{gpu}, refs: refs, weak: weak, mig: mig,
 	}
-	v.reason = fmt.Sprintf("jobs %s hold GPUs of their own on %s, and processes of each hold the same GPU (device number %d)", v.job, holders[0].node, gpu)
+	job := v.job
+	v.reason = func(gpus string) string {
+		return fmt.Sprintf("jobs %s hold GPUs of their own on %s, and processes of each hold the same GPU (device number %s)", job, node, gpus)
+	}
 	for _, a := range holders {
 		for _, i := range a.recs {
 			s.verdicts[i] = v
@@ -470,9 +616,10 @@ func (s *slurmGPU) judgeHolders(gpu int, holders []*attributed) {
 func (s *slurmGPU) judgeLoose(i int) {
 	ix := s.ix
 	r := &ix.ds.Telemetry[i]
+	process := r.Type == telemetry.TypeGPUProcess
 	var gpus []int
 	mig := false
-	if r.Type == telemetry.TypeGPUProcess {
+	if process {
 		if ok, _ := ix.hostAllowed(r); ok {
 			return
 		}
@@ -485,7 +632,12 @@ func (s *slurmGPU) judgeLoose(i int) {
 	}
 	jobs := ix.slurmAt(r.Node, r.Time, r.Time)
 	// With no GPU job on the node the node rule already reports a process.
-	if r.Type == telemetry.TypeGPUProcess && !slices.ContainsFunc(jobs, func(j *Job) bool { return j.GPUs > 0 }) {
+	if process && !slices.ContainsFunc(jobs, func(j *Job) bool { return j.GPUs > 0 }) {
+		return
+	}
+	// A node may be written one way by the agent and another way by sacct.
+	if n := ix.nodes[r.Node]; n == nil || len(n.slurm) == 0 {
+		s.skip(unknownNode, i)
 		return
 	}
 	if ix.ds.sacctSkipped > 0 {
@@ -509,7 +661,7 @@ func (s *slurmGPU) judgeLoose(i int) {
 		case j.Conflict || !ok:
 			s.skip(unknownIndices, i)
 			return
-		case g.Shared || g.MIGType || mig:
+		case g.Shared || g.MIGType:
 			s.skip(sharedGPU, i)
 			return
 		}
@@ -527,26 +679,53 @@ func (s *slurmGPU) judgeLoose(i int) {
 		s.skip(undeclaredIndex, i)
 		return
 	}
+	mig = mig && len(held) > 0
+	if mig {
+		s.migHeld[i] = true
+	}
 	var free []int
 	for _, x := range gpus {
 		if !held[x] {
 			free = append(free, x)
 		}
 	}
-	if len(free) == 0 {
-		s.verdicts[i] = slurmVerdict{covered: true}
-		return
-	}
-	if !s.anyGPU {
-		return
-	}
 	slices.Sort(ids)
-	v := slurmVerdict{gpu: intList(free), refs: refs}
-	if len(ids) == 0 {
-		v.reason = fmt.Sprintf("GPU %s of %s is in use, and no Slurm job in the sacct file holds the node at that time", v.gpu, r.Node)
-		v.refs = ix.nearestJobs(r.Node, r.Time)
-	} else {
-		v.reason = fmt.Sprintf("GPU %s of %s is in use outside the jobs that hold it, and none of the job(s) on the node (%s) was given it", v.gpu, r.Node, strings.Join(ids, ", "))
+	node, on := r.Node, strings.Join(ids, ", ")
+	v := slurmVerdict{gpus: free, refs: refs, mig: mig}
+	switch {
+	case len(free) == 0:
+		if !process {
+			s.verdicts[i] = slurmVerdict{covered: true} // the use of the jobs themselves
+			return
+		}
+		// A process outside every job on the GPU of a job. A record of an
+		// older agent, or a node whose cgroup paths were never recognized,
+		// does not show that it is outside.
+		if len(r.GPUMinors) == 0 || !s.aware[node] {
+			s.skip(unrecognized, i)
+			s.verdicts[i] = slurmVerdict{covered: true}
+			return
+		}
+		v.gpus = gpus
+		v.reason = func(g string) string {
+			return fmt.Sprintf("a process in no Slurm job cgroup holds GPU %s of %s, which the job(s) on the node (%s) were given", g, node, on)
+		}
+	case !s.anyGPU:
+		return
+	case len(ids) == 0:
+		v.reason = func(g string) string {
+			return fmt.Sprintf("GPU %s of %s is in use, and no Slurm job in the sacct file holds the node at that time", g, node)
+		}
+		v.refs = ix.nearestJobs(node, r.Time)
+	case process && len(free) < len(gpus) && len(r.GPUMinors) > 0 && s.aware[node]:
+		v.gpus = gpus
+		v.reason = func(g string) string {
+			return fmt.Sprintf("a process in no Slurm job cgroup holds GPU %s of %s, and the job(s) on the node (%s) were given only some of these", g, node, on)
+		}
+	default:
+		v.reason = func(g string) string {
+			return fmt.Sprintf("GPU %s of %s is in use outside the jobs that hold it, and none of the job(s) on the node (%s) was given it", g, node, on)
+		}
 	}
 	s.verdicts[i] = v
 }
@@ -578,8 +757,26 @@ func (s *slurmGPU) report() (notes, unjudged []string) {
 			unjudged = append(unjudged, fmt.Sprintf("%d GPU record(s) %s were not judged per GPU", len(m), slurmUnjudgedText[why]))
 		}
 	}
+	if len(s.migHeld) > 0 {
+		unjudged = append(unjudged, fmt.Sprintf("%d GPU record(s) hold a MIG capability although scontrol gives whole GPUs there; they were judged as whole GPUs, check the node", len(s.migHeld)))
+	}
+	if s.running > 0 {
+		unjudged = append(unjudged, fmt.Sprintf("%d scontrol record(s) of running jobs match no job of the sacct file, so what those jobs hold was not judged (is the sacct output older, or --sacct-tz wrong?)", s.running))
+	}
+	if s.disagreed > 0 {
+		unjudged = append(unjudged, fmt.Sprintf("%d scontrol record(s) disagree with another record of the same job and were not used", s.disagreed))
+	}
 	if s.unmatchN > 0 {
 		notes = append(notes, fmt.Sprintf("%d scontrol record(s) match no job of the sacct file (same id, start, user, account, nodes and GPU count) and were not used", s.unmatchN))
 	}
 	return notes, unjudged
+}
+
+func sortedKeys(m map[int]bool) []int {
+	var out []int
+	for k := range m {
+		out = append(out, k)
+	}
+	slices.Sort(out)
+	return out
 }

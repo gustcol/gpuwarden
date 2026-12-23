@@ -5,6 +5,7 @@ package correlate
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +23,8 @@ type slurmCase struct {
 	records  []sjob
 	pids     string
 	recs     []telemetry.Record
-	declared []string
+	declared []string // --gpu-index-nodes
+	loose    []string // nodes without ConstrainDevices; others of declared have it
 }
 
 func allocRow(id, account, node string, gpus int, start, end time.Time) string {
@@ -71,11 +73,7 @@ func (c slurmCase) run(t *testing.T) ([]Finding, RuleStatus) {
 		t.Fatal(err)
 	}
 	if c.records != nil {
-		var b strings.Builder
-		for _, j := range c.records {
-			b.WriteString(j.String())
-		}
-		if err := d.AddScontrolJobs("jobs.txt", b.String(), nil); err != nil {
+		if err := d.AddScontrolJobs("jobs.json", jobsDoc(c.records...), nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -86,6 +84,11 @@ func (c slurmCase) run(t *testing.T) ([]Finding, RuleStatus) {
 	}
 	cfg := DefaultConfig()
 	cfg.GPUIndexNodes = c.declared
+	for _, n := range []string{"n1", "n2"} {
+		if !slices.Contains(c.loose, n) {
+			cfg.GPUConstrainedNodes = append(cfg.GPUConstrainedNodes, n)
+		}
+	}
 	rep := Analyze(d, cfg)
 	var fs []Finding
 	for _, f := range rep.Findings {
@@ -171,7 +174,7 @@ func TestSlurmGPUOwner(t *testing.T) {
 			c.sacct = c.sacct[:1]
 			c.recs = gpuProc("n1", "", 2, 1, mid)
 		}},
-		{name: "a job neither file shows", unjudged: "sacct does not show", edit: func(c *slurmCase) {
+		{name: "a job neither file shows", unjudged: "cannot be told", edit: func(c *slurmCase) {
 			c.recs = gpuProc("n1", "555", 2, 3, mid)
 		}},
 		{name: "node missing from the record", unjudged: "no usable scontrol record", edit: func(c *slurmCase) {
@@ -188,12 +191,12 @@ func TestSlurmGPUOwner(t *testing.T) {
 			c.records[1].nodes = []string{"n1|gpu:1g.5gb:1(IDX:1)"}
 			c.recs = cat(gpuProc("n1", "100", 1, 0, mid), gpuProc("n1", "101", 2, 0, mid))
 		}},
-		{name: "suspended job keeps its GPU", unjudged: "", edit: func(c *slurmCase) {
+		{name: "suspended job keeps its GPU", unjudged: "suspended", edit: func(c *slurmCase) {
 			c.declared = nil
-			c.records[0].suspend = "2026-03-01T12:05:00 SecsPreSuspend=300"
+			c.records[0].suspended = true
 			c.recs = cat(gpuProc("n1", "100", 1, 0, mid), gpuProc("n1", "101", 2, 0, mid))
 		}},
-		{name: "one job ends as the next starts on its GPU", edit: func(c *slurmCase) {
+		{name: "one job ends as the next starts on its GPU", want: " 0", edit: func(c *slurmCase) {
 			c.sacct = []string{allocRow("100", "a1", "n1", 1, s0, mid), allocRow("101", "a2", "n1", 1, mid, time.Time{})}
 			c.records[0].end = mid
 			c.records[1] = sjob{id: 101, account: "a2", start: mid, nodeList: "n1", nodes: []string{"n1|gpu:a100:1(IDX:0)"}}
@@ -214,7 +217,7 @@ func TestSlurmGPUOwner(t *testing.T) {
 		}},
 		{name: "array task found by its raw id", want: "90_3 0", edit: func(c *slurmCase) {
 			c.sacct[1] = allocRow("90_3", "a2", "n1", 1, s0, s0.Add(time.Hour))
-			c.records[1].extra = "ArrayJobId=90 ArrayTaskId=3 "
+			c.records[1].arrayJob, c.records[1].arrayTask = 90, 3
 			c.recs = gpuProc("n1", "101", 2, 0, mid)
 		}},
 		{name: "utilized GPU no job holds", want: " 3", edit: func(c *slurmCase) {
@@ -238,7 +241,7 @@ func TestSlurmGPUOwner(t *testing.T) {
 				if err := d.AddSacct("s", SacctFormatHeader+"\n"+strings.Join(c.sacct, "\n")+"\n", nil); err != nil {
 					t.Fatal(err)
 				}
-				if err := d.AddScontrolJobs("j", c.records[0].String()+c.records[1].String(), nil); err != nil {
+				if err := d.AddScontrolJobs("j", jobsDoc(c.records...), nil); err != nil {
 					t.Fatal(err)
 				}
 				cfg := DefaultConfig()
