@@ -35,7 +35,6 @@ def unknown(why: str) -> NoReturn:
 try:
     import click
     from gcm.health_checks.check_utils.runtime import HealthCheckRuntime
-    from gcm.health_checks.cli.health_checks import health_checks
     from gcm.health_checks.click import (
         common_arguments,
         telemetry_argument,
@@ -221,6 +220,12 @@ def check_gpuwarden(
 
 
 def main() -> None:
+    # Imported here, so that a GCM that loads this file as a plugin can import
+    # it while it builds its group.
+    try:
+        from gcm.health_checks.cli.health_checks import health_checks
+    except Exception as e:
+        unknown(f"GCM cannot be imported: {type(e).__name__}")
     health_checks.add_command(check_gpuwarden)
     if len(sys.argv) < 2:
         unknown("no command given, use check-gpuwarden")

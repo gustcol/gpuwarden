@@ -250,6 +250,15 @@ def test_gcm_checks_are_still_there(tmp_path):
     assert "check-gpuwarden" in got.stdout and "check-nvidia-smi" in got.stdout
 
 
+def test_importing_the_check_does_not_import_the_group():
+    """A GCM that loads it as a plugin imports it while it builds the group."""
+    code = "import sys, gpuwarden_check; print('gcm.health_checks.cli.health_checks' in sys.modules)"
+    got = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, timeout=60, cwd=CHECK.parent
+    )
+    assert got.stdout == "False\n", got.stdout + got.stderr
+
+
 def test_without_gcm_is_unknown(tmp_path):
     (tmp_path / "gcm.py").write_text("raise ImportError('no gcm here')\n")
     (tmp_path / "copy.py").write_text(CHECK.read_text())
