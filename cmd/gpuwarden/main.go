@@ -107,6 +107,8 @@ func run(args []string) int {
 		return aicrScan(args[1:], os.Stdout)
 	case "node-check":
 		return nodeCheck(args[1:])
+	case "attest":
+		return attestCmd(args[1:])
 	}
 	fmt.Fprintf(os.Stderr, "error: unknown command %q\n\n", args[0])
 	usage(os.Stderr)
@@ -148,6 +150,8 @@ Usage:
   gpuwarden node-check [--format nagios|json|npd|nhc]
                                            isolation checks on this node, for health check slots
                                            (read only, see gpuwarden node-check -h)
+  gpuwarden attest nonce|verify             check an SEV-SNP report or an NVIDIA attestation token
+                                           offline against your own nonce (see gpuwarden attest -h)
   gpuwarden version                         print the version (also --version)
   gpuwarden help                            print this text on stdout, exit 0 (also -h, --help)
 

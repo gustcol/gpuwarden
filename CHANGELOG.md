@@ -24,6 +24,14 @@ production.
 - A Helm chart in `charts/gpuwarden` for the scheduled scan with its Prometheus
   exporter and, as an option, the node agent. You build the images yourself. The
   chart has not been installed on a cluster yet.
+- `gpuwarden attest nonce` and `gpuwarden attest verify`: check an AMD SEV-SNP
+  report and an NVIDIA attestation token offline against your own nonce. Tested
+  on made-up evidence with test keys, on one published SEV-SNP report (from
+  go-sev-guest) and on the format of one published NRAS token (from NVIDIA's
+  attestation-sdk, whose signature can no longer be checked). Not tried on real
+  hardware of our own. No NVIDIA root is built in: you name the certificate to
+  trust, and token items say "signed under the anchor you gave". Claims version
+  4.0 has never been tried on a real token.
 - `gpuwarden node-check`: isolation checks on one GPU node, for the health
   check slots of Slurm, Node Health Check and Node Problem Detector.
   Experimental: it ran on one host with an NVIDIA GPU, as a normal user, and
