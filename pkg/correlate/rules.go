@@ -1163,6 +1163,7 @@ func ruleCrossTenant(ix *index) ruleOut {
 					if note := restsOnRunning("the name rests on", jobs...); note != "" {
 						f.Notes = append(f.Notes, note)
 					}
+					owner.restsOnExport(&f, jobs...)
 				}
 				// Several tenants hold the end: the flow is of one of
 				// them, so none is put down as its tenant.

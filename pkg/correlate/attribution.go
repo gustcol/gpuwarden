@@ -49,6 +49,7 @@ func (a *attribution) name(f *Finding, node string) {
 		if note := restsOnRunning("the name rests on", jobs...); note != "" {
 			f.Notes = append(f.Notes, note)
 		}
+		a.restsOnExport(f, jobs...)
 	}
 	switch {
 	case why != "":
@@ -121,6 +122,18 @@ func (a *attribution) nameFlows(f *Finding, node string, from, to time.Time, wha
 	f.Entities.Job, f.Entities.Tenant = j.ID, j.Tenant
 	if note := restsOnRunning("the name rests on", j); note != "" {
 		f.Notes = append(f.Notes, note)
+	}
+	a.restsOnExport(f, j)
+}
+
+// restsOnExport says, next to a name that sacct alone gave, when the exports
+// were saved that it was read from.
+func (a *attribution) restsOnExport(f *Finding, jobs ...*Job) {
+	for _, j := range jobs {
+		e, ok := a.ix.ds.exported[j.Ref.Src]
+		if ok && !slices.Contains(f.Notes, e.savedNote()) {
+			f.Notes = append(f.Notes, e.savedNote())
+		}
 	}
 }
 

@@ -148,3 +148,100 @@ func TestStatementLineIsAlwaysPrintedForAGivenPeriod(t *testing.T) {
 		t.Errorf("%q", n)
 	}
 }
+
+func savedNote(day, saved string) string {
+	return "the export of " + day + " was saved at " + saved + "; jobs that reached slurmdbd later are not in it"
+}
+
+// A job can reach slurmdbd after the export was saved, so the report always
+// says when that was, also next to a name that rests on the export.
+func TestSaveTimeOfAnExportIsAlwaysSaid(t *testing.T) {
+	const row = "1|u|a|gpu|COMPLETED|2026-03-01T01:00:00|2026-03-01T03:00:00|s1|gres/gpu=2|c|0"
+	want := savedNote("2026-03-01", savedAt)
+	for header, unchecked := range map[string]bool{
+		exportHeader(day1, day2, savedAt, allFlags) + " queue=empty":   false,
+		exportHeader(day1, day2, savedAt, allFlags) + " queue=unknown": true,
+		exportHeader(day1, day2, savedAt, allFlags):                    true,
+	} {
+		d := NewDataset()
+		w := &world{}
+		w.flow(120, "s1", "", "", 100, nil)
+		d.AddFlows("flows.jsonl", w.flows)
+		if err := d.AddSacct("day.txt", exportFile(header, row), time.UTC); err != nil {
+			t.Fatal(err)
+		}
+		rep := withLists(t, d, miningLists)
+		f := minerFinding(t, rep)
+		if f.Entities.Tenant != "a" {
+			t.Fatalf("%+v", f)
+		}
+		for where, n := range map[string]string{"report": schedulerNotes(rep), "finding": strings.Join(f.Notes, "; ")} {
+			if !strings.Contains(n, want) || strings.Contains(n, "could not be checked") != unchecked {
+				t.Errorf("%s of %q: %q", where, header, n)
+			}
+		}
+	}
+}
+
+func TestExportFromTheFutureIsRefused(t *testing.T) {
+	for _, h := range []string{
+		exportHeader(day1, day2, "2099-01-01T00:00:00Z", allFlags),
+		exportHeader(day1, "2099-01-01T00:00:00Z", "2099-01-01T00:15:00Z", allFlags),
+	} {
+		d, rep, err := exportRun(t, exportFile(h, requeuedRow))
+		if err == nil || !strings.Contains(err.Error(), "future") || len(d.Jobs) != 0 || !rep.Incomplete() {
+			t.Errorf("%v", err)
+		}
+	}
+}
+
+// Node names repeat between clusters, so their exports are not mixed.
+func TestExportsOfTwoClustersAreRefused(t *testing.T) {
+	next := exportHeader(day2, "2026-03-03T00:00:00Z", "2026-03-03T00:15:00Z", allFlags)
+	other := "8|u|a|gpu|COMPLETED|2026-03-02T01:00:00|2026-03-02T03:00:00|s1|gres/gpu=2|d|0"
+	d := NewDataset()
+	if err := d.AddSacct("one.txt", goodExport(), time.UTC); err != nil {
+		t.Fatal(err)
+	}
+	err := d.AddSacct("two.txt", exportFile(next, other), time.UTC)
+	if err == nil || !strings.Contains(err.Error(), "cluster") || len(d.Jobs) != 1 {
+		t.Errorf("%v, %d jobs", err, len(d.Jobs))
+	}
+}
+
+// Telemetry that goes on after the last export asks for the next one.
+func TestRecordsAfterTheLastExport(t *testing.T) {
+	d := NewDataset()
+	w := &world{}
+	w.flow(24*60+30, "s1", "", "", 100, nil)
+	d.AddFlows("flows.jsonl", w.flows)
+	if err := d.AddSacct("day.txt", goodExport(), time.UTC); err != nil {
+		t.Fatal(err)
+	}
+	if n := schedulerNotes(withLists(t, d, miningLists)); !strings.Contains(n, "add the export of the next day or cut the telemetry at "+day2) {
+		t.Errorf("%q", n)
+	}
+}
+
+// Quiet days at the end of a stated period are still part of it.
+func TestQuietDaysInAGivenPeriod(t *testing.T) {
+	w := &world{}
+	w.job("1", "a", "s1", 0, 10)
+	w.job("2", "a", "s1", 20, 30)
+	w.span(0, 5*24*60)
+	d := w.ds(t)
+	rep := shareReport(t, d, "gpuShares:\n  window: 24h\n  tenants: {a: 1}\n")
+	st, _ := ruleStatus(rep, IDOverShare)
+	n := ruleNotes(rep, IDOverShare)
+	if !strings.Contains(n, "to 2026-03-06T00:00:00Z") || strings.Contains(n+st.Reason, "far from the rest") {
+		t.Errorf("%q %q", n, st.Reason)
+	}
+}
+
+// A day without jobs gives no record, and was saved at some time all the same.
+func TestSaveTimeOfAnEmptyExportIsSaid(t *testing.T) {
+	_, rep, err := exportRun(t, exportFile(exportHeader(day1, day2, savedAt, allFlags)+" queue=empty"))
+	if n := schedulerNotes(rep); err != nil || !strings.Contains(n, savedNote("2026-03-01", savedAt)) {
+		t.Errorf("%v %q", err, n)
+	}
+}

@@ -107,6 +107,8 @@ type Job struct {
 	End    time.Time // zero while the job is still running
 	State  string
 	Ref    Ref
+	// Cluster is the Cluster column of sacct.
+	Cluster string
 	// Conflict is set when the sacct output holds rows for this JobID that
 	// contradict each other. Such a job proves nothing either way.
 	Conflict bool
@@ -136,7 +138,8 @@ type Dataset struct {
 	spans        []statedSpan   // periods stated for the sacct files
 	hidden       map[int]string // by source: requeued jobs that may hide a run
 	proven       map[int]bool   // by source: files that show -D was used
-	exported     map[int]Window // by source: the period an export states
+	exported     map[int]export // by source: the header of an export
+	cluster      string         // the cluster the exports are of
 	skippedAt    []string
 	truncated    int // gpu_process records with a comm, exe or device path that was cut
 	problems     map[Layer]string
@@ -377,7 +380,7 @@ func (d *Dataset) Without(l Layer) *Dataset {
 		drop[telemetry.TypeGPUProcess] = true
 	}
 	if l != Scheduler {
-		c.Jobs, c.spans, c.hidden, c.proven, c.exported = d.Jobs, d.spans, d.hidden, d.proven, d.exported
+		c.Jobs, c.spans, c.hidden, c.proven, c.exported, c.cluster = d.Jobs, d.spans, d.hidden, d.proven, d.exported, d.cluster
 	}
 	if l != Network {
 		c.Flows = d.Flows
@@ -448,6 +451,10 @@ func (d *Dataset) Status(l Layer) LayerStatus {
 		}
 	default:
 		st.Status = LayerPresent
+	}
+	// Also for a day without jobs, which leaves the layer empty.
+	if l == Scheduler && !d.removed[l] {
+		st.Notes = append(st.Notes, d.exportNotes()...)
 	}
 	if st.Status == LayerPresent || st.Status == LayerDegraded {
 		// Each of these leaves the layer usable and the report incomplete.
@@ -872,7 +879,7 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 		}
 		j := Job{
 			Kind: "slurm", ID: id, Name: strings.ToValidUTF8(name, "?"), User: get("user"), Tenant: get("account"),
-			Nodes: names, GPUs: tresGPUs(get("alloctres")), Start: start, End: end, State: state, Ref: Ref{src, n},
+			Nodes: names, GPUs: tresGPUs(get("alloctres")), Start: start, End: end, State: state, Ref: Ref{src, n}, Cluster: get("cluster"),
 		}
 		if j.Tenant == "" {
 			j.Tenant = j.User

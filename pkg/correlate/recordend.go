@@ -82,10 +82,10 @@ func (ix *index) recordEnd() recordEnd {
 		}
 	}
 	e.at = times[n-1]
-	// The end of an export is when it was asked for, not an odd record time:
-	// two quiet days before it must not make it one.
+	// The end of a stated period is what sacct was asked for, not an odd
+	// record time: quiet days before it must not make it one.
 	if ix.hasSacct {
-		for _, w := range ix.ds.exported {
+		for _, w := range ix.ds.spans {
 			for _, t := range times[n:] {
 				if t.After(e.at) && !t.After(w.End) {
 					e.ignored-- // it was not odd after all
