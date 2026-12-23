@@ -77,8 +77,9 @@ it must exist, and it is scanned even if it is a system namespace; with `--dir`
 it is only a filter on the files you give, so a name that matches nothing
 reports the cluster scoped objects and nothing else), `--include-system`
 also checks system namespaces such as kube-system (skipped by default), `--cli oc|kubectl` forces a CLI. If a
-kind cannot be read (for example NetworkPolicy), the scan warns and skips the
-rules that need it instead of guessing. Every pod is checked on its own spec;
+kind cannot be read (for example NetworkPolicy), the scan warns, skips the
+rules that need it or marks them as run on partial input, and exits 3. An API
+the cluster does not have is not a gap. Every pod is checked on its own spec;
 a pod finding is merged into its owner's identical finding only when the
 owner chain is verified by uid.
 
@@ -417,7 +418,9 @@ syncer manages the PSA labels on tenant namespaces, so a missing label is
 normal there. The platform is never guessed from labels or annotations,
 because tenants can set those. `scan --live` takes it from the cluster
 (whether the `security.openshift.io` API is served), `scan --dir` from the
-presence of SCC objects in the manifests, and `--platform` overrides both
+presence of SCC objects in the manifests (if a live cluster doesn't answer
+clearly, the platform is `unknown` and the scan is incomplete), and
+`--platform` overrides both
 (`--openshift` is an alias for `--platform openshift`). The same value decides
 whether `openshift-*` namespaces count as system namespaces. Skipped rules,
 with the reason (`platform` or `not-collected`), are listed in the text output
