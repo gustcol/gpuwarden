@@ -238,6 +238,14 @@ many source records support it, and up to five of them as `file:line`. When
 the evidence is that a record is missing (no job covers the node, no process
 in the pod), the count is 0 and the references point at nearby records.
 
+That no job in the `sacct` output held a node or a GPU counts only inside a
+period stated with `--sacct-span`, since the file may otherwise leave the job
+out. The same goes for "the jobs there were given no GPU". Outside it the
+finding stays, a note says what was not counted, and the severity comes from
+the other layers. What the pod inventory or the job cgroup of a process shows
+counts either way. For XLR-001 one round inside the period is enough, even if
+the use began before it. XLR-003 needs the period to cover the whole transfer.
+
 The severity is the number of layers that contribute evidence:
 
 | Layers with evidence | Severity | Confidence |
@@ -534,8 +542,13 @@ round a minute, with clock offsets of up to 10 seconds between nodes.
 go run ./tools/synth -list
 go run ./tools/synth -scenario s2-obvious -seed 1 -dir out/s2
 gpuwarden correlate --telemetry out/s2/telemetry.jsonl --sacct out/s2/sacct.txt \
-  --flows out/s2/flows.jsonl --platform-tenants monitoring --slurm-nodes 'slurm-node-[0-1]'
+  --flows out/s2/flows.jsonl --platform-tenants monitoring --slurm-nodes 'slurm-node-[0-1]' \
+  --sacct-span 2026-03-02T06:00:00/2026-03-02T17:59:00
 ```
+
+`--sacct-span` is the period the recordings cover. Without it, what rests on a
+job being absent from `sacct.txt` is not counted, and `s3-slow` is rated low
+instead of medium.
 
 Without `--slurm-nodes` that run prints the same findings and exits 3: the
 recording has two Slurm nodes without a pod inventory, which XLR-005 cannot

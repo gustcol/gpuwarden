@@ -6,6 +6,7 @@ package correlate
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -79,6 +80,8 @@ type outsideAcc struct {
 	names       []string
 	pid         *int
 	gpu         string
+	missing     string // a statement that a job missing from sacct would undo
+	weak        bool   // the reason is what is left without that statement
 }
 
 func ruleOutsideJob(ix *index) ruleOut {
@@ -119,6 +122,9 @@ func ruleOutsideJob(ix *index) ruleOut {
 		return fmt.Sprintf("the pod inventory of %s has no pod %s/%s at that time", k.Node, k.Namespace, k.Pod), []Ref{ix.nodes[k.Node].FirstPod}, false, true
 	}
 
+	// The periods for which the sacct output is stated to list every job.
+	seen := ix.sacctSeen()
+
 	// With scontrol input, some records are judged per GPU.
 	var slurm *slurmGPU
 	if ix.ds.scontrol.given && ix.hasSacct {
@@ -152,6 +158,9 @@ func ruleOutsideJob(ix *index) ruleOut {
 			var reason string
 			var refs []Ref
 			found := false
+			// What a missing job would undo, and whether the reason is only
+			// what is left without it.
+			missing, weak := "", false
 			s := outsideSubject{wkey: k}
 			switch {
 			case inPod:
@@ -204,16 +213,29 @@ func ruleOutsideJob(ix *index) ruleOut {
 					continue
 				}
 				s = outsideSubject{wkey{Node: r.Node}, true}
+				listed := seen.covers(r.Time, r.Time, ix.cfg.Skew)
 				switch {
 				case len(jobs) > 0:
 					reason = fmt.Sprintf("the Slurm job(s) that hold %s at that time (%s) were allocated no GPU", r.Node, jobIDs(jobs))
 					refs, found = []Ref{jobs[0].Ref}, true
+					// A job with a GPU may be missing, unless the cgroup of
+					// the process names one of these.
+					if !listed && !slices.ContainsFunc(jobs, func(j *Job) bool { return j.ID == r.SlurmJob }) {
+						missing, reason, refs, found = reason, "", nil, false
+					}
 				case ix.hasSacct && ix.inventory(r.Node):
 					reason = fmt.Sprintf("the process runs outside every pod, and no Slurm job in the sacct file holds %s at that time", r.Node)
 					refs = []Ref{ix.nodes[r.Node].FirstPod}
+					if !listed {
+						missing, weak = fmt.Sprintf("no Slurm job in the sacct file holds %s at that time", r.Node), true
+						reason = fmt.Sprintf("the process runs outside every pod on %s", r.Node)
+					}
 				case ix.hasSacct:
 					reason = fmt.Sprintf("no Slurm job in the sacct file holds %s at that time", r.Node)
 					refs = ix.nearestJobs(r.Node, r.Time)
+					if !listed {
+						missing, reason, refs = reason, "", nil
+					}
 				case ix.inventory(r.Node):
 					reason = fmt.Sprintf("the process runs outside every pod on %s", r.Node)
 					refs = []Ref{ix.nodes[r.Node].FirstPod}
@@ -223,8 +245,11 @@ func ruleOutsideJob(ix *index) ruleOut {
 				}
 			}
 			a := get(s)
-			if a.schedReason == "" {
-				a.schedReason, a.schedRefs, a.schedFound = reason, refs, found
+			if reason != "" && (a.schedReason == "" || (a.weak && !weak)) {
+				a.schedReason, a.schedRefs, a.schedFound, a.weak = reason, refs, found, weak
+			}
+			if a.missing == "" {
+				a.missing = missing
 			}
 			a.hostRefs = append(a.hostRefs, r.Ref)
 			a.times[r.Time.Unix()] = r.Time
@@ -250,10 +275,15 @@ func ruleOutsideJob(ix *index) ruleOut {
 		if len(a.names) == 1 {
 			f.Entities.Process, f.Entities.PID = a.names[0], a.pid
 		}
+		if a.missing != "" && (a.schedReason == "" || a.weak) {
+			f.Notes = append(f.Notes, a.missing+"; "+unlisted)
+		}
 		if a.schedFound {
 			f.Evidence = append(f.Evidence, ix.evidence(Scheduler, a.schedReason, a.schedRefs))
 		} else {
-			f.Evidence = append(f.Evidence, ix.absence(Scheduler, a.schedReason, a.schedRefs...))
+			if a.schedReason != "" {
+				f.Evidence = append(f.Evidence, ix.absence(Scheduler, a.schedReason, a.schedRefs...))
+			}
 			if s.Host && ix.ds.sacctSkipped > 0 {
 				// The missing job may be one of the rows that were left out.
 				f.ambiguous = true
@@ -925,8 +955,12 @@ func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, f
 			owner.nameFlows(&f, k.Node, first, last, "flow records")
 		}
 		if len(js) == 0 && ix.hasSacct && !ix.inventory(k.Node) {
-			f.Evidence = append(f.Evidence, ix.absence(Scheduler,
-				fmt.Sprintf("no Slurm job in the sacct file held %s during the transfer", k.Node), ix.nearestJobs(k.Node, start)...))
+			none := fmt.Sprintf("no Slurm job in the sacct file held %s during the transfer", k.Node)
+			if owner.seen.covers(start, end, ix.cfg.Skew) {
+				f.Evidence = append(f.Evidence, ix.absence(Scheduler, none, ix.nearestJobs(k.Node, start)...))
+			} else {
+				f.Notes = append(f.Notes, none+"; "+unlisted)
+			}
 		}
 	case job == nil && ix.inventoryAt(k.Node, start) && ix.inventory(k.Node):
 		f.Evidence = append(f.Evidence, ix.absence(Scheduler,

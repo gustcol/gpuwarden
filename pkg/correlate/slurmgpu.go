@@ -30,6 +30,9 @@ type slurmVerdict struct {
 	weak    bool   // the job comes from listpids alone, which has no time
 	mig     bool   // a MIG capability is held although the records give whole GPUs
 	run     string // the run(s) of the job(s): a requeued job starts again
+	// unlisted is set where the reason rests on the sacct output listing every
+	// job, and no stated period says it does.
+	unlisted bool
 }
 
 type slurmUnjudged int
@@ -84,6 +87,7 @@ type slurmGPU struct {
 	anyGPU    bool
 	unmatch   map[string][]*ScontrolJob // by node: records that match no sacct run
 	unmatchN  int
+	seen      sacctSeen
 	brief     []string // one name per record of use that did not last
 	shared    bool     // some record holds shards or MPS
 	verdicts  map[int]slurmVerdict
@@ -100,7 +104,7 @@ func (s *slurmGPU) skip(why slurmUnjudged, i int, job string) {
 
 func newSlurmGPU(ix *index) *slurmGPU {
 	s := &slurmGPU{
-		ix: ix, runs: map[*Job]*slurmRun{}, byRaw: map[string][]*Job{}, pids: map[string]map[int]uint32{},
+		ix: ix, seen: ix.sacctSeen(), runs: map[*Job]*slurmRun{}, byRaw: map[string][]*Job{}, pids: map[string]map[int]uint32{},
 		declared: map[string]bool{}, confined: map[string]bool{}, aware: map[string]bool{}, migHeld: map[int]bool{}, unmatch: map[string][]*ScontrolJob{}, anyGPU: ix.sacctHasGPU, verdicts: map[int]slurmVerdict{},
 	}
 	for _, n := range ix.cfg.GPUIndexNodes {
@@ -750,6 +754,7 @@ func (s *slurmGPU) judgeLoose(i int) {
 	slices.Sort(ids)
 	node, on := r.Node, strings.Join(ids, ", ")
 	v := slurmVerdict{gpus: free, refs: refs, mig: mig}
+	unlistedHere := !s.seen.covers(r.Time, r.Time, ix.cfg.Skew)
 	switch {
 	case len(free) == 0:
 		if !process {
@@ -775,12 +780,15 @@ func (s *slurmGPU) judgeLoose(i int) {
 			return fmt.Sprintf("GPU %s of %s is in use, and no Slurm job in the sacct file holds the node at that time", g, node)
 		}
 		v.refs = ix.nearestJobs(node, r.Time)
+		v.unlisted = unlistedHere
 	case process && len(free) < len(gpus) && len(r.GPUMinors) > 0 && s.aware[node]:
 		v.gpus = gpus
 		v.reason = func(g string) string {
 			return fmt.Sprintf("a process in no Slurm job cgroup holds GPU %s of %s, and the job(s) on the node (%s) were given only some of these", g, node, on)
 		}
 	default:
+		// A process in no job cgroup is outside every job, listed or not.
+		v.unlisted = unlistedHere && !(process && len(r.GPUMinors) > 0 && s.aware[node])
 		v.reason = func(g string) string {
 			return fmt.Sprintf("GPU %s of %s is in use outside the jobs that hold it, and none of the job(s) on the node (%s) was given it", g, node, on)
 		}

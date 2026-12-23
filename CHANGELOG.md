@@ -35,6 +35,10 @@ the text of the GitHub release. The version rules are in
   job at the start of a flow record that ran on past it. The findings are still
   reported, now without a job or tenant when the records do not all fall inside
   one job, the node also runs pods, or `--sacct-span` does not cover them.
+- `correlate`: XLR-001 and XLR-003 counted "no Slurm job held this node" as
+  evidence although the `sacct` file could be missing the job. It now counts
+  only in a period stated with `--sacct-span`, so these findings can be rated
+  lower without it.
 
 ### Security
 

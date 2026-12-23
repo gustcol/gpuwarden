@@ -230,6 +230,7 @@ func TestOutsideJobHostProcessAndSacct(t *testing.T) {
 	w.proc(10, 30, "s1", "", "", "python3") // inside job 100
 	w.proc(50, 60, "s1", "", "", "python3") // between the jobs
 	w.proc(90, 99, "s1", "", "", "python3") // inside job 101, still running
+	w.span(0, 120)
 	f := one(t, run(t, w.ds(t)), IDOutsideJob)
 	if f.Severity != anomaly.Medium || layers(f) != "scheduler,host" || f.Entities.Node != "s1" {
 		t.Errorf("got %s %s %+v", f.Severity, layers(f), f.Entities)
@@ -421,6 +422,7 @@ func TestOutflowNotEvaluated(t *testing.T) {
 func TestOutflowFromNodeWithoutJob(t *testing.T) {
 	w := base()
 	w.job("100", "acct-a", "s1", 0, 20)
+	w.span(0, 120)
 	for t := 60; t <= 70; t++ {
 		w.flow(t, "s1", "", "", 1<<30, nil)
 	}

@@ -177,7 +177,8 @@ func (s *slurmGPU) finding(node string, hits []slurmHit, first time.Time) Findin
 	times := map[int64]time.Time{}
 	all := map[int]bool{}
 	sentences := map[string]map[int]bool{} // each reason with its own GPUs
-	var said []string
+	var texts []string                     // the reasons, in order of first use
+	counted := map[string][]Ref{}          // refs of those that some round in a stated period has
 	var schedRefs, gpuRefs, hostRefs []Ref
 	var names []string
 	var pid *int
@@ -187,8 +188,12 @@ func (s *slurmGPU) finding(node string, hits []slurmHit, first time.Time) Findin
 		text := h.v.reason("{gpus}")
 		if sentences[text] == nil {
 			sentences[text] = map[int]bool{}
-			said = append(said, text)
-			schedRefs = append(schedRefs, h.v.refs...)
+			texts = append(texts, text)
+		}
+		// One round inside a stated period is enough for a reason to count,
+		// whenever the use began.
+		if _, ok := counted[text]; !ok && !h.v.unlisted {
+			counted[text] = h.v.refs
 		}
 		for _, g := range h.v.gpus {
 			sentences[text][g], all[g] = true, true
@@ -210,10 +215,21 @@ func (s *slurmGPU) finding(node string, hits []slurmHit, first time.Time) Findin
 		Window:       Window{ts[0], ts[len(ts)-1]},
 		DetectableAt: first,
 	}
-	for i, text := range said {
-		said[i] = strings.ReplaceAll(text, "{gpus}", intList(sortedKeys(sentences[text])))
+	var said, unsaid []string
+	for _, text := range texts {
+		sentence := strings.ReplaceAll(text, "{gpus}", intList(sortedKeys(sentences[text])))
+		if refs, ok := counted[text]; ok {
+			said, schedRefs = append(said, sentence), append(schedRefs, refs...)
+		} else {
+			unsaid = append(unsaid, sentence)
+		}
 	}
-	f.Evidence = append(f.Evidence, ix.evidence(Scheduler, strings.Join(said, "; "), schedRefs))
+	if len(said) > 0 {
+		f.Evidence = append(f.Evidence, ix.evidence(Scheduler, strings.Join(said, "; "), schedRefs))
+	}
+	for _, sentence := range unsaid {
+		f.Notes = append(f.Notes, sentence+"; "+unlisted)
+	}
 	if weak {
 		f.ambiguous = true
 		f.Notes = append(f.Notes, "the job of a process comes from scontrol listpids alone, which says nothing about when the PID was listed")

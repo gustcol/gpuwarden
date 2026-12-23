@@ -251,6 +251,9 @@ func analyze(t *testing.T, c slurmCase, docs ...string) ([]Finding, RuleStatus) 
 	if err := d.AddSacct("s", SacctFormatHeader+"\n"+strings.Join(c.sacct, "\n")+"\n", nil); err != nil {
 		t.Fatal(err)
 	}
+	if err := d.StateSacctSpan(Window{s0.Add(-24 * time.Hour), s0.Add(24 * time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
 	for i, doc := range docs {
 		_ = d.AddScontrolJobs(fmt.Sprint("jobs", i), doc, nil)
 	}
