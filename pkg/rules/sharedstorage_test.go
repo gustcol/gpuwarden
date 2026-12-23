@@ -538,3 +538,65 @@ func TestKubeletVolumeLongPath(t *testing.T) {
 		}
 	}
 }
+
+// With a tenant label or a tenant map, volumes are compared between tenants,
+// not between namespaces.
+func TestSharedVolumeDirectoryGrouped(t *testing.T) {
+	volume := func(ns, server string) string { return "---\n" + nfsPV("pv-"+ns, ns, server, "/data") + "\n" }
+	two := volume("red-1", "filer") + volume("red-2", "filer")
+	three := two + volume("blue", "filer")
+	labelled := labelled("red-1", "red") + labelled("red-2", "red") + adminRBAC
+	for name, c := range map[string]struct {
+		objects string
+		opts    rules.Options
+	}{
+		"map":   {"", mapped()},
+		"label": {labelled, byLabel()},
+	} {
+		pods := nodeCluster("", "red-1", "red-2")
+		if got := run(t, "GPW-068", pods+c.objects+two, rules.Options{FromCluster: true}); len(got) != 2 {
+			t.Fatalf("%s: without grouping: %s", name, describe(got))
+		}
+		if got := run(t, "GPW-068", pods+c.objects+two, c.opts); len(got) != 0 {
+			t.Errorf("%s: one team in two namespaces: %s", name, describe(got))
+		}
+		all := pods + c.objects + three + teamPod("blue", "")
+		got := run(t, "GPW-068", all, c.opts)
+		before := run(t, "GPW-068", all, rules.Options{FromCluster: true})
+		if len(got) != 3 {
+			t.Fatalf("%s: a third team must still be reported: %s", name, describe(got))
+		}
+		for i, f := range got {
+			// Grouping leaves fingerprints as they were.
+			if b := before[i]; f.Name != b.Name || f.AffectedNamespace != b.AffectedNamespace || f.Key != b.Key || f.Severity != b.Severity {
+				t.Errorf("%s: %+v was %+v", name, f, b)
+			}
+			// A volume of the same team is not another tenant's.
+			own := strings.HasPrefix(f.AffectedNamespace, "red")
+			if own != strings.HasSuffix(f.Message, "pv-blue of namespace blue") || own == strings.Contains(f.Message, "pv-red-") {
+				t.Errorf("%s: %s", name, f.Message)
+			}
+		}
+	}
+	// A namespace that is kept apart is compared by itself.
+	apart := rules.Options{FromCluster: true, TenantMap: map[string]string{"red-1": "red"}}
+	if got := run(t, "GPW-068", nodeCluster("", "red-1", "red-2")+two, apart); len(got) != 2 {
+		t.Errorf("kept apart: %s", describe(got))
+	}
+	// Two names for one server within one tenant are nothing to note.
+	m := nodeCluster("", "red-1", "red-2") + volume("red-1", "filer") + volume("red-2", "10.0.0.1")
+	if said := judge(t, m, mapped()).said("GPW-068", rules.SkipNotJudged); strings.Contains(said, "was not judged") {
+		t.Errorf("one team, two server names: %q", said)
+	}
+	// The count in a capped message counts tenants.
+	many := nodeCluster("", "red-1", "red-2") + two
+	for i := range 9 {
+		ns := fmt.Sprintf("team-%d", i)
+		many += teamPod(ns, "") + volume(ns, "filer")
+	}
+	for _, f := range run(t, "GPW-068", many, mapped()) {
+		if f.AffectedNamespace == "team-0" && !strings.HasSuffix(f.Message, "and others; 9 other tenants in all") {
+			t.Error(f.Message)
+		}
+	}
+}

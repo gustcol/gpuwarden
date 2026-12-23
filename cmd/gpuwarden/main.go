@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path"
 	"slices"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/collect"
+	"github.com/gustcol/gpuwarden/pkg/events"
 	"github.com/gustcol/gpuwarden/pkg/model"
 	"github.com/gustcol/gpuwarden/pkg/report"
 	"github.com/gustcol/gpuwarden/pkg/rules"
@@ -45,6 +47,7 @@ type textReport struct {
 	SystemNamespaces  []string
 	SkippedResources  int
 	SkippedNamespaces []string
+	Grouping          *rules.Grouping
 }
 
 func main() {
@@ -302,6 +305,8 @@ func scan(args []string) (code int) {
 	openshift := fs.Bool("openshift", false, "alias for --platform openshift")
 	var platformNS nameList
 	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068 and 072, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047 and 052; comma list, repeatable")
+	tenantLabel := fs.String("tenant-label", "", "namespace label key that names the tenant, such as capsule.clastix.io/tenant: the rules that compare tenants count tenants, not namespaces (--live only)")
+	tenantMapFile := fs.String("tenant-map", "", "YAML file that names the tenant of each namespace under \"namespaces\" (docs/GUIDE.md)")
 	var systemNS nameList
 	fs.Var(&systemNS, "system-namespaces", "namespaces to leave out as system namespaces, names or globs; comma list, repeatable")
 	slurmLive := fs.Bool("slurm", false, "scan a Slurm cluster with scontrol (read only)")
@@ -348,6 +353,20 @@ func scan(args []string) (code int) {
 	}
 	platformNS = eff.PlatformNamespaces
 	*failOn = eff.FailOn
+	if (*tenantLabel != "" || *tenantMapFile != "") && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "") {
+		fmt.Fprintln(os.Stderr, "error: --tenant-label and --tenant-map group Kubernetes namespaces and do not apply to a Slurm or InfiniBand scan")
+		return 2
+	}
+	if *tenantLabel != "" {
+		if !rules.ValidLabelKey(*tenantLabel) {
+			fmt.Fprintf(os.Stderr, "error: --tenant-label: %q is not a label key\n", *tenantLabel)
+			return 2
+		}
+		eff.TenantLabel = *tenantLabel
+	}
+	if *tenantMapFile != "" {
+		eff.TenantMapFile = *tenantMapFile
+	}
 	// scope.failOn is recorded only when a flag or the config file set it.
 	recordedFailOn := ""
 	if failOnSet || fileCfg.FailOn != "" {
@@ -453,13 +472,29 @@ func scan(args []string) (code int) {
 		}
 	}
 
+	var tenantMap events.TenantMap
+	if eff.TenantMapFile != "" {
+		if tenantMap, err = events.LoadTenantMap(eff.TenantMapFile); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+		if len(tenantMap.Namespaces) == 0 {
+			fmt.Fprintf(os.Stderr, "error: tenant map %s names no namespace under \"namespaces\"\n", eff.TenantMapFile)
+			return 2
+		}
+		// The namespaces a tenant map lists as platform services are declared
+		// platform namespaces here too.
+		platformNS = uniqueSorted(append(platformNS, tenantMap.Platform...))
+	}
+
 	started := time.Now()
 	var dirResult collect.DirResult
 	var resources []model.Resource
 	opts := rules.Options{IncludeSystem: *includeSystem, PlatformNamespaces: platformNS.list(),
 		TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
 		ConfidentialNamespaces: eff.ConfidentialNamespaces, ConfidentialHandlers: eff.ConfidentialHandlers,
-		OrdinaryHandlers: eff.OrdinaryHandlers}
+		OrdinaryHandlers: eff.OrdinaryHandlers,
+		TenantLabel:      eff.TenantLabel, TenantMap: tenantMap.Namespaces}
 	opts.FromCluster = *live
 	opts.SystemNamespaces = systemNS.list()
 	if *namespace != "" {
@@ -561,6 +596,7 @@ func scan(args []string) (code int) {
 		Version: version, Source: source, Resources: scanned, Rules: len(rs),
 		Counts: map[string]int{}, Findings: findings, Platform: platform, Skips: skips,
 		SystemNamespaces: opts.SystemNamespaces, SkippedResources: ran.SkippedResources, SkippedNamespaces: ran.SkippedNamespaces,
+		Grouping: ran.Grouping,
 	}
 	worst := 0
 	for _, f := range findings {
@@ -583,6 +619,7 @@ func scan(args []string) (code int) {
 			PlatformNamespaces: opts.PlatformNamespaces, SystemNamespaces: opts.SystemNamespaces,
 			SkippedResources: ran.SkippedResources, SkippedNamespaces: ran.SkippedNamespaces,
 			TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
+			TenantGrouping:         ran.Grouping,
 			ConfidentialNamespaces: eff.ConfidentialNamespaces, ConfidentialHandlers: eff.ConfidentialHandlers,
 			OrdinaryHandlers: eff.OrdinaryHandlers,
 			SkippedInputs:    reportInputs(skippedInputs), IgnoredFiles: ignored,
@@ -612,6 +649,9 @@ func scan(args []string) (code int) {
 	if *sarifPath != "" {
 		in := sarif.Input{Rules: rs, Findings: findings, Fingerprint: report.Fingerprint, Skips: skips, Incomplete: incomplete,
 			Notices: ignoredNotice(ignored), ExitCode: code}
+		if ran.Grouping != nil {
+			in.Notices = append(in.Notices, groupingText(ran.Grouping)...)
+		}
 		switch {
 		case emptyNamespace:
 			in.NotChecked = append(in.NotChecked, "no object in the files is in namespace "+*namespace+" (--namespace), so nothing in it was checked")
@@ -769,6 +809,41 @@ func quotedList(names []string) string {
 	return strings.Join(out, ", ")
 }
 
+// groupingText says in lines what tenant grouping did.
+func groupingText(g *rules.Grouping) []string {
+	by := []string{}
+	if g.Label != "" {
+		by = append(by, "label "+g.Label)
+	}
+	if g.Map {
+		by = append(by, "the tenant map")
+	}
+	out := []string{fmt.Sprintf("Tenant grouping by %s: %d namespaces counted with others", strings.Join(by, " and "), g.JoinedNamespaces)}
+	if g.LabelNotUsed != "" {
+		out = append(out, "The label was not used: "+g.LabelNotUsed)
+	}
+	if len(g.Unmatched) > 0 {
+		out = append(out, "Entries of the tenant map that match no tenant namespace: "+quotedList(g.Unmatched))
+	}
+	switch {
+	case g.Removed == nil:
+		out = append(out, "How many findings grouping removed was not counted: without it the scan is over its limits")
+	case len(g.Removed) > 0:
+		rules := make([]string, 0, len(g.Removed))
+		for _, id := range slices.Sorted(maps.Keys(g.Removed)) {
+			rules = append(rules, fmt.Sprintf("%s %d", id, g.Removed[id]))
+		}
+		out = append(out, "Findings removed by grouping: "+strings.Join(rules, ", "))
+	}
+	for _, t := range g.Tenants {
+		out = append(out, fmt.Sprintf("  tenant %s: %s", strconv.Quote(t.Name), quotedList(t.Namespaces)))
+	}
+	for _, a := range g.Apart {
+		out = append(out, fmt.Sprintf("  kept apart %s: %s", collect.Quoted(a.Namespace), a.Reason))
+	}
+	return out
+}
+
 func printText(rep textReport) {
 	fmt.Printf("gpuwarden %s  source=%s  resources=%d  rules=%d\n\n",
 		rep.Version, rep.Source, rep.Resources, rep.Rules)
@@ -778,6 +853,12 @@ func printText(rep textReport) {
 			names[i] = collect.Escaped(strconv.Quote(h))
 		}
 		fmt.Printf("Runtime handlers the config calls ordinary: %s\n\n", strings.Join(names, ", "))
+	}
+	if rep.Grouping != nil {
+		for _, line := range groupingText(rep.Grouping) {
+			fmt.Println(collect.Escaped(line))
+		}
+		fmt.Println()
 	}
 	printSkips(rep)
 	printNotChecked(rep)

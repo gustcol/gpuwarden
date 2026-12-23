@@ -5,7 +5,6 @@ package rules
 
 import (
 	"encoding/json"
-	"fmt"
 	"maps"
 	"net/netip"
 	"net/url"
@@ -369,16 +368,36 @@ type tenantVolume struct {
 	readOnly bool
 }
 
-// holders is what is kept about the volumes at one directory.
+// holder is a volume and the namespace of it that holds the volume.
+type holder struct {
+	volume    int
+	namespace string
+}
+
+// holders is what is kept about the volumes at one directory. They are filed
+// by tenant, which is the namespace unless the operator grouped some.
 type holders struct {
-	// volumes are up to two volumes of a namespace, so that there is one left
+	// volumes are up to two volumes of a tenant, so that there is one left
 	// when the volume being judged is skipped.
-	volumes map[string][]int
-	// namespaces are the keys of volumes, in the order they were seen.
-	namespaces []string
-	// writers and named are up to two namespaces that write here, and that
-	// are in --namespace: enough to say whether another one does.
+	volumes map[string][]holder
+	// tenants are the keys of volumes, in the order they were seen.
+	tenants []string
+	// writers and named are up to two tenants that write here, and that have
+	// a namespace in --namespace: enough to say whether another one does.
 	writers, named []string
+}
+
+// tenantsOf are the tenants of the namespaces, each once.
+func (s *scope) tenantsOf(namespaces []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, ns := range namespaces {
+		if t := s.tenantOf(ns); !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // upToTwo adds s to a list that never holds more than two.
@@ -497,19 +516,19 @@ func tenantVolumes(c *scanInput) []tenantVolume {
 }
 
 // heldAt is a directory that reaches the volume being judged. ownOnly is how
-// many of its namespaces hold nothing there but that volume.
+// many of its tenants hold nothing there but that volume.
 type heldAt struct {
 	*holders
 	ownOnly int
 }
 
-// countOthers says how many namespaces other than victim reach volume i.
-// Namespaces at two directories are not added up, since one can be at both.
+// countOthers says how many tenants other than victim reach volume i.
+// Tenants at two directories are not added up, since one can be at both.
 func countOthers(held []heldAt, i int, victim string, listed int) string {
 	most, places := listed, 0
 	for _, h := range held {
-		n := len(h.namespaces) - h.ownOnly
-		if slices.ContainsFunc(h.volumes[victim], func(j int) bool { return j != i }) {
+		n := len(h.tenants) - h.ownOnly
+		if slices.ContainsFunc(h.volumes[victim], func(x holder) bool { return x.volume != i }) {
 			n--
 		}
 		if n > 0 {
@@ -518,12 +537,12 @@ func countOthers(held []heldAt, i int, victim string, listed int) string {
 		}
 	}
 	if places > 1 {
-		return fmt.Sprintf("at least %d other namespaces in all", most)
+		return "at least " + strconv.Itoa(most)
 	}
-	return fmt.Sprintf("%d other namespaces in all", most)
+	return strconv.Itoa(most)
 }
 
-// GPW-068. A volume is reported once for each tenant that holds it, when
+// GPW-068. A volume is reported once for each namespace that holds it, when
 // another tenant holds a volume on the same directory or on a parent of it.
 // A tenant can cause many volumes, so the work for one volume does not grow
 // with their number.
@@ -544,22 +563,23 @@ func checkSharedDirectory(c *scanInput) []hit {
 				k := dirKey{v.dir.kind, id, v.dir.path, node}
 				h := at[k]
 				if h == nil {
-					h = &holders{volumes: map[string][]int{}}
+					h = &holders{volumes: map[string][]holder{}}
 					at[k] = h
 				}
 				for _, ns := range v.nss {
-					held := h.volumes[ns]
+					t := c.sc.tenantOf(ns)
+					held := h.volumes[t]
 					if held == nil {
-						h.namespaces = append(h.namespaces, ns)
+						h.tenants = append(h.tenants, t)
 					}
-					if len(held) < 2 && !slices.Contains(held, i) {
-						h.volumes[ns] = append(held, i)
+					if len(held) < 2 && !slices.ContainsFunc(held, func(x holder) bool { return x.volume == i }) {
+						h.volumes[t] = append(held, holder{i, ns})
 					}
 					if !v.readOnly {
-						h.writers = upToTwo(h.writers, ns)
+						h.writers = upToTwo(h.writers, t)
 					}
 					if asked[ns] {
-						h.named = upToTwo(h.named, ns)
+						h.named = upToTwo(h.named, t)
 					}
 				}
 			}
@@ -575,9 +595,10 @@ func checkSharedDirectory(c *scanInput) []hit {
 		if v.dir.nodes != nil {
 			nodes = append([]string{""}, v.dir.nodes...)
 		}
-		// found is a few of the namespaces whose volumes reach v, one more
-		// than a message names besides the namespace it is about.
-		found := map[string]int{} // namespace -> volume
+		// found is a few of the tenants whose volumes reach v, one more than a
+		// message names besides the tenant it is about.
+		found := map[string]holder{}
+		own := c.sc.tenantsOf(v.nss)
 		var held []heldAt
 		var writers, named []string
 		for p := v.dir.path; ; p = parent(p) {
@@ -588,31 +609,31 @@ func checkSharedDirectory(c *scanInput) []hit {
 						continue
 					}
 					at := heldAt{holders: h}
-					for _, ns := range v.nss {
-						if only := h.volumes[ns]; len(only) == 1 && only[0] == i {
+					for _, t := range own {
+						if only := h.volumes[t]; len(only) == 1 && only[0].volume == i {
 							at.ownOnly++
 						}
 					}
 					held = append(held, at)
 					taken := 0
-					for _, ns := range h.namespaces {
+					for _, t := range h.tenants {
 						if taken > maxPlaces+1 {
 							break
 						}
-						j := slices.IndexFunc(h.volumes[ns], func(j int) bool { return j != i })
+						j := slices.IndexFunc(h.volumes[t], func(x holder) bool { return x.volume != i })
 						if j < 0 {
 							continue
 						}
 						taken++
-						if _, ok := found[ns]; !ok && len(found) <= 4*maxPlaces {
-							found[ns] = h.volumes[ns][j]
+						if _, ok := found[t]; !ok && len(found) <= 4*maxPlaces {
+							found[t] = h.volumes[t][j]
 						}
 					}
-					for _, ns := range h.writers {
-						writers = upToTwo(writers, ns)
+					for _, t := range h.writers {
+						writers = upToTwo(writers, t)
 					}
-					for _, ns := range h.named {
-						named = upToTwo(named, ns)
+					for _, t := range h.named {
+						named = upToTwo(named, t)
 					}
 				}
 			}
@@ -623,17 +644,18 @@ func checkSharedDirectory(c *scanInput) []hit {
 		if len(found) == 0 {
 			continue
 		}
-		reach := make([]string, 0, len(found))
-		for ns, j := range found {
-			reach = append(reach, printable(volumes[j].res.Name())+" of namespace "+printable(ns))
+		type reaching struct{ tenant, text string }
+		reach := make([]reaching, 0, len(found))
+		for t, x := range found {
+			reach = append(reach, reaching{t, printable(volumes[x.volume].res.Name()) + " of namespace " + printable(x.namespace)})
 		}
-		sort.Strings(reach)
+		sort.Slice(reach, func(i, j int) bool { return reach[i].text < reach[j].text })
 		for _, victim := range v.nss {
 			var others []string
-			own := " of namespace " + printable(victim)
+			tenant := c.sc.tenantOf(victim)
 			for _, o := range reach {
-				if !strings.HasSuffix(o, own) {
-					others = append(others, o)
+				if o.tenant != tenant {
+					others = append(others, o.text)
 				}
 			}
 			if len(others) == 0 {
@@ -641,15 +663,21 @@ func checkSharedDirectory(c *scanInput) []hit {
 			}
 			list := strings.Join(others, ", ")
 			if len(others) > maxPlaces {
-				list = strings.Join(others[:maxPlaces], ", ") + " and others; " + countOthers(held, i, victim, len(others))
+				count := countOthers(held, i, tenant, len(others))
+				// With a grouping, what was counted is tenants.
+				what := "namespaces"
+				if len(c.sc.grouped) > 0 {
+					what = "tenants"
+				}
+				list = strings.Join(others[:maxPlaces], ", ") + " and others; " + count + " other " + what + " in all"
 			}
 			severity := ""
-			if v.readOnly && !otherThan(writers, victim) {
+			if v.readOnly && !otherThan(writers, tenant) {
 				severity = "medium"
 			}
 			// named keeps the finding in a --namespace scan of the tenant
 			// that reaches, not only of the one that is reached.
-			out = append(out, hit{res: v.res, affected: victim, severity: severity, clusterWide: otherThan(named, victim), key: "shared directory",
+			out = append(out, hit{res: v.res, affected: victim, severity: severity, clusterWide: otherThan(named, tenant), key: "shared directory",
 				message: "the volume of namespace " + printable(victim) + " is on a directory of " + v.dir.kind +
 					" storage that another tenant's volume names too, itself or a parent of it: " + list})
 		}
@@ -657,7 +685,7 @@ func checkSharedDirectory(c *scanInput) []hit {
 	return out
 }
 
-// looseAt counts the pairs of system and namespace filed at a directory, so
+// looseAt counts the pairs of system and tenant filed at a directory, so
 // that whether another tenant is there under another system takes no walk.
 type looseAt struct {
 	pairs          map[[2]string]bool
@@ -688,8 +716,8 @@ func (l *looseAt) otherThan(system string, nss []string) bool {
 
 // monitorList is one list of cephfs monitors at a directory.
 type monitorList struct {
-	ids []string
-	nss map[string]bool
+	ids     []string
+	tenants map[string]bool
 }
 
 // noteLooseNames records the volumes that would share a directory if two
@@ -711,8 +739,8 @@ func noteLooseNames(c *scanInput, volumes []tenantVolume) {
 			if at[k] == nil {
 				at[k] = &looseAt{map[[2]string]bool{}, map[string]int{}, map[string]int{}}
 			}
-			for _, ns := range v.nss {
-				at[k].add(system(v.dir), ns)
+			for _, t := range c.sc.tenantsOf(v.nss) {
+				at[k].add(system(v.dir), t)
 			}
 		}
 		if v.dir.kind == "cephfs monitor" {
@@ -726,14 +754,14 @@ func noteLooseNames(c *scanInput, volumes []tenantVolume) {
 				l = &monitorList{v.dir.ids, map[string]bool{}}
 				lists[system(v.dir)] = l
 			}
-			for _, ns := range v.nss {
-				l.nss[ns] = true
+			for _, t := range c.sc.tenantsOf(v.nss) {
+				l.tenants[t] = true
 			}
 		}
 	}
 	// otherMonitors reports whether another tenant is at a directory under a
 	// list with no monitor of v.
-	otherMonitors := func(v tenantVolume, p string) bool {
+	otherMonitors := func(v tenantVolume, own []string, p string) bool {
 		lists := monitors[p]
 		if len(lists) > maxMonitorLists {
 			return true
@@ -742,8 +770,8 @@ func noteLooseNames(c *scanInput, volumes []tenantVolume) {
 			if slices.ContainsFunc(l.ids, func(id string) bool { return slices.Contains(v.dir.ids, id) }) {
 				continue
 			}
-			for ns := range l.nss {
-				if !slices.Contains(v.nss, ns) {
+			for t := range l.tenants {
+				if !slices.Contains(own, t) {
 					return true
 				}
 			}
@@ -755,7 +783,7 @@ func noteLooseNames(c *scanInput, volumes []tenantVolume) {
 		if v.dir.looks == nil {
 			continue
 		}
-		own := system(v.dir)
+		own, tenants := system(v.dir), c.sc.tenantsOf(v.nss)
 		// Where every volume names one system there is nothing to walk up for.
 		if !slices.ContainsFunc(v.dir.looks, func(name string) bool {
 			return len(systems[name]) > 1 || len(systems[name]) == 1 && !systems[name][own]
@@ -764,8 +792,8 @@ func noteLooseNames(c *scanInput, volumes []tenantVolume) {
 			continue
 		}
 		for p := v.dir.path; ; p = parent(p) {
-			if slices.ContainsFunc(v.dir.looks, func(name string) bool { return at[place{name, p}].otherThan(own, v.nss) }) ||
-				v.dir.kind == "cephfs monitor" && otherMonitors(v, p) {
+			if slices.ContainsFunc(v.dir.looks, func(name string) bool { return at[place{name, p}].otherThan(own, tenants) }) ||
+				v.dir.kind == "cephfs monitor" && otherMonitors(v, tenants, p) {
 				names = append(names, printable(v.res.Name()))
 				break
 			}

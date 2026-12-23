@@ -298,6 +298,7 @@ func evaluate(ctx context.Context, rs []Rule, resources []model.Resource, opts O
 	}
 	owners := newOwnerIndex(resources)
 	sc := newScope(resources, opts)
+	sc.grouped, _ = sc.groupTenants(resources, opts)
 	sc.owners = owners
 	sc.ctx = ctx
 	for _, rule := range rs {

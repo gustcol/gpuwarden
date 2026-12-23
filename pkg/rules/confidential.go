@@ -354,6 +354,8 @@ func WithSettingNotes(skips []Skip, rs []Rule, resources []model.Resource, o Opt
 func withSettingNotes(ctx context.Context, skips []Skip, rs []Rule, resources []model.Resource, o Options) []Skip {
 	sc := newScope(resources, o)
 	sc.ctx = ctx
+	// A note must compare the same tenants as the findings do.
+	sc.grouped, _ = sc.groupTenants(resources, o)
 	claimed := sc.claims(resources).any()
 	var unread []string
 	for _, kind := range claimKinds {

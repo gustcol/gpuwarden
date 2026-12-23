@@ -191,6 +191,16 @@ func readsSharingNames(id string) bool {
 	return id == "GPW-009" || id == "GPW-045" || id == "GPW-047"
 }
 
+// comparesTenants lists the rules that count tenants. A tenant label or a
+// tenant map lets several namespaces count as one, which takes findings out.
+func comparesTenants(id string) bool {
+	switch id {
+	case "GPW-035", "GPW-036", "GPW-037", "GPW-038", "GPW-048", "GPW-058", "GPW-059", "GPW-065", "GPW-068":
+		return true
+	}
+	return false
+}
+
 // scanStates says for each rule of the scan how many findings it has and
 // whether it judged all of its input.
 func scanStates(r report.Report) map[string]state {
@@ -247,6 +257,11 @@ func scanStates(r report.Report) map[string]state {
 		}
 		if s.gap == "" && r.Scope != nil && len(r.Scope.PlatformNamespaces) > 0 && readsSharingNames(rule.ID) {
 			s.gap = "platform namespaces were declared, and a GPU sharing config in one changes what counts as a GPU request"
+		}
+		// What was grouped rests on the operator's word, like a declared
+		// platform namespace.
+		if s.gap == "" && r.Scope != nil && r.Scope.TenantGrouping != nil && comparesTenants(rule.ID) {
+			s.gap = "namespaces were grouped into tenants on the operator's word, and this rule compares tenants"
 		}
 		states[rule.ID] = s
 	}
@@ -344,6 +359,9 @@ func notes(r report.Report, v *verify.Report) []string {
 	}
 	if n := len(s.PlatformNamespaces); n > 0 {
 		out = append(out, fmt.Sprintf("%d namespaces were declared as platform namespaces, which some rules do not judge as tenants.", n))
+	}
+	if g := s.TenantGrouping; g != nil {
+		out = append(out, fmt.Sprintf("The operator asked for namespaces to be grouped into tenants (%d counted with others), which the rules that compare tenants rely on.", g.JoinedNamespaces))
 	}
 	if r.SkippedNamespaces != nil {
 		out = append(out, fmt.Sprintf("%d objects in system namespaces were left out.", r.SkippedNamespaces.Resources))

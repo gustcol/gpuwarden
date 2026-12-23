@@ -33,7 +33,7 @@ var notPodAnnotations = []string{
 	"nvidia.com/cuda.driver-version.revision", "nvidia.com/device-plugin.config", "nvidia.com/gpu.",
 	"nvidia.com/gpu.count", "nvidia.com/gpu.present", "nvidia.com/gpu.product", "nvidia.com/gpu.replicas",
 	"nvidia.com/gpu.sharing-strategy", "nvidia.com/mig.config", "nvidia.com/mig.config.state", "nvidia.com/mig.strategy",
-	"pod-security.kubernetes.io/enforce", "ray.io/cluster",
+	"pod-security.kubernetes.io/enforce", "ray.io/cluster", capsuleLabel, capsuleAPIGroup,
 	// Keys of volume attributes and node selectors, a CSIDriver label and an
 	// API group of the shared storage rules.
 	"csi.storage.k8s.io/pvc/name", "csi.storage.k8s.io/pvc/namespace", "csi.storage.k8s.io/pv/name", "csi.storage.k8s.io/ephemeral", "csi.ibm.com/",

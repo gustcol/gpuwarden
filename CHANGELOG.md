@@ -19,6 +19,15 @@ the text of the GitHub release. The version rules are in
   declared platform namespaces, GPW-068 and 072 are not fully judged.
 - A live scan now lists PersistentVolumes and CSIDrivers. Apply
   `deploy/scanner-rbac.yaml` again, or the scan exits 3.
+- `scan --tenant-label <key>` and `--tenant-map <file>` (also `tenantLabel` and
+  `tenantMap` in the config file, `TenantLabel` and `TenantMap` in `pkg/scan`)
+  say which namespaces belong to one tenant, as with Capsule. GPW-035 to 038,
+  048, 058, 059, 065 and 068 then count tenants, not namespaces. Grants and
+  per-namespace rules do not change. Nothing is grouped on its own. A label is
+  used only in a live scan, and only when tenants cannot write it. The report
+  says what was grouped, what was kept apart and how many findings that took
+  out, under `scope.tenantGrouping`. `gpuwarden controls` does not count those
+  rules as fully judged in such a report.
 - `gpuwarden controls` lists which rules and probes are evidence toward NIST
   SP 800-234, SP 800-53 Rev 5 and the Kubernetes AI Conformance requirement
   `secure_accelerator_access`, and what each one leaves open. With
