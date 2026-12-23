@@ -47,12 +47,18 @@ func closedAddress(t *testing.T) string {
 }
 
 // The real script, run with sh, wget and awk against a stub exporter.
-func TestB6ClientScript(t *testing.T) {
+// needClientTools skips a test that runs the client script for real.
+func needClientTools(t *testing.T) {
+	t.Helper()
 	for _, tool := range []string{"sh", "awk", "timeout", "head", "tr", "fold", "nc"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip(tool + " is not installed")
 		}
 	}
+}
+
+func TestB6ClientScript(t *testing.T) {
+	needClientTools(t)
 	open := stubServer(t, 200, stubMetrics)
 	ownOnly := stubServer(t, 200, strings.ReplaceAll(stubMetrics, "secret-team", TenantB))
 	upper := stubServer(t, 200, "# TYPE gpu_nodes_total gauge\ngpu_nodes_total{NAMESPACE=\"secret-team\",POD=\"secret-model-0\"} 1\n")

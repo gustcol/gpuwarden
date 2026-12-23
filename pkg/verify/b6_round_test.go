@@ -16,6 +16,7 @@ import (
 // What an answer holds cannot stall the client, redirect it or pass for a GPU
 // metric.
 func TestB6Answers(t *testing.T) {
+	needClientTools(t)
 	control, open := stubServer(t, 200, stubMetrics), stubServer(t, 200, stubMetrics)
 	// One line that a scan which copies the rest of the line on each label
 	// needs minutes for.
