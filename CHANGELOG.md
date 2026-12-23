@@ -76,6 +76,25 @@ the text of the GitHub release. The version rules are in
   instead of blaming the user's rights.
 - The Slurm Prolog, Epilog and health check hooks and the NHC check say when
   the node check was killed for taking too long.
+- Pods of a DaemonSet or Deployment that a custom resource owns, as operators
+  do, repeated every finding of the workload. They now merge into it. Findings
+  on workloads keep their fingerprints. If you dismissed the workload's finding
+  in another tool, you no longer see its pods there either.
+- A dismissed finding on a workload also covers its pods that differ from the
+  template in scheduling, compute or an annotation nothing is known to read,
+  since they are listed on that finding.
+- A ReplicaSet or Job is now merged into a workload only when it holds the
+  same pod spec as the workload's template. A pod may also differ in scheduling
+  and in cpu, memory, ephemeral storage and huge pages; the workload's finding
+  then names up to five such pods and the fields that differ, in the new
+  `differingPods` field. A pod with an annotation that nothing known writes or
+  reads is listed there too, by key. A pod with any other difference keeps all
+  its findings. Expect them for each pod where a service mesh injects a sidecar
+  or a webhook injects a variable, a volume or a label.
+- A confirmed pod finding is no longer merged into an unconfirmed finding on
+  its workload, as GPW-012 had on OpenShift when the SCCs were not read.
+- The help for `--platform-namespaces` named only GPW-034 to 039. The flag
+  affects more rules, and the help and the guide now list them.
 - A live scan inside a pod failed with "connection to the server
   localhost:8080 was refused" when the pod had no kubeconfig, so the scan job
   of the Helm chart and of `deploy/prometheus` never ran. `kubectl` ignores the
@@ -100,6 +119,16 @@ the text of the GitHub release. The version rules are in
   lower without it. The rule is then `degraded` and the run exits 3.
 
 ### Security
+
+- Anyone who could create objects in a namespace could hide findings. An object
+  that named another one as its controller was left out of the report when both
+  had the same rule and message, even if it ran a different image or was not a
+  workload at all, such as a RayCluster, a RoleBinding or a
+  NetworkAttachmentDefinition. That is how a second binding of `cluster-admin`
+  to `system:authenticated` could go unreported. The other object's finding was
+  still reported. Every build before this one is affected. An object is now
+  merged only when its pod spec was read and compared. Scan again if you rely
+  on earlier reports.
 
 ## 0.1.0 (not released yet)
 

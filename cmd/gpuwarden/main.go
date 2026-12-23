@@ -296,7 +296,7 @@ func scan(args []string) (code int) {
 	platformFlag := fs.String("platform", "auto", "kubernetes, openshift or auto")
 	openshift := fs.Bool("openshift", false, "alias for --platform openshift")
 	var platformNS nameList
-	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): not tenants for GPW-034 to GPW-039; comma list, repeatable")
+	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047 and 052; comma list, repeatable")
 	var systemNS nameList
 	fs.Var(&systemNS, "system-namespaces", "namespaces to leave out as system namespaces, names or globs; comma list, repeatable")
 	slurmLive := fs.Bool("slurm", false, "scan a Slurm cluster with scontrol (read only)")
@@ -464,7 +464,7 @@ func scan(args []string) (code int) {
 	var skippedInputs []collect.SkippedInput
 	var ignored *report.IgnoredFiles
 	if len(opts.PlatformNamespaces) > 0 {
-		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not counted as tenants by GPW-034 to GPW-039: %s\n",
+		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066: %s\n",
 			strings.Join(opts.PlatformNamespaces, ", "))
 	}
 	source, sourceType, sourceLoc := "dir:"+*dir, "dir", *dir
@@ -796,6 +796,9 @@ func printText(rep textReport) {
 			mark, unconfirmed = " [unconfirmed]", true
 		}
 		fmt.Printf("%-8s %-8s %s %s: %s%s\n", strings.ToUpper(f.Severity), f.RuleID, collect.Quoted(f.Kind), target, collect.Escaped(f.Message), mark)
+		if f.Differing != nil {
+			fmt.Printf("         %s\n", collect.Escaped(f.Differing.String()))
+		}
 	}
 	if unconfirmed {
 		fmt.Println("\n[unconfirmed]: what is missing may be in input that was not read.")

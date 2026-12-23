@@ -208,6 +208,26 @@ type Finding struct {
 	// on: "configured" or "node-reported". Neither is attestation. Empty for the
 	// other rules.
 	Evidence string `json:"evidence"`
+	// DifferingPods names the pods whose copy of this finding was merged into
+	// it although they differ from the template. Nil when there
+	// are none. Message and Fingerprint do not change with it.
+	DifferingPods *DifferingPods `json:"differingPods,omitempty"`
+}
+
+// DifferingPods is how many pods differ from the template of a finding's
+// object, and up to five of them, by name.
+type DifferingPods struct {
+	Count int            `json:"count"`
+	Pods  []DifferingPod `json:"pods"`
+}
+
+// DifferingPod is one pod and the fields where it differs: paths, never
+// values. Resources come first, then placement.
+// Omitted counts the fields left out.
+type DifferingPod struct {
+	Name    string   `json:"name"`
+	Fields  []string `json:"fields"`
+	Omitted int      `json:"omitted,omitempty"`
 }
 
 // Object identifies a Kubernetes object.
@@ -467,6 +487,17 @@ func missingNamespaces(resources []model.Resource, opts Options) []Gap {
 	return gaps
 }
 
+func differingPods(d *rules.Differing) *DifferingPods {
+	if d == nil {
+		return nil
+	}
+	out := &DifferingPods{Count: d.Count, Pods: make([]DifferingPod, len(d.Pods))}
+	for i, p := range d.Pods {
+		out.Pods[i] = DifferingPod(p)
+	}
+	return out
+}
+
 func newResult(rep report.Report, catalogue []rules.Rule, ran rules.Outcome, gaps []Gap, kindsMissing bool) *Result {
 	res := &Result{
 		Notes: []Note{}, Gaps: []Gap{},
@@ -477,7 +508,8 @@ func newResult(rep report.Report, catalogue []rules.Rule, ran rules.Outcome, gap
 		res.Findings = append(res.Findings, Finding{
 			Fingerprint: f.Fingerprint, RuleID: f.RuleID, Severity: Severity(f.Severity), Title: f.Title, Message: f.Message,
 			Namespace: f.Namespace, Remediation: f.Remediation, Controls: f.Controls, Unconfirmed: f.Unconfirmed, Evidence: f.Evidence,
-			Object: Object{APIVersion: f.Resource.APIVersion, Kind: f.Resource.Kind, Namespace: f.Resource.Namespace, Name: f.Resource.Name},
+			Object:        Object{APIVersion: f.Resource.APIVersion, Kind: f.Resource.Kind, Namespace: f.Resource.Namespace, Name: f.Resource.Name},
+			DifferingPods: differingPods(f.DifferingPods),
 		})
 	}
 	unjudged := map[string]string{}

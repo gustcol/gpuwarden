@@ -203,6 +203,9 @@ type Finding struct {
 	// Unconfirmed is true when the finding says that something is missing and it
 	// may be in input that was not read. Optional, left out when false.
 	Unconfirmed bool `json:"unconfirmed,omitempty"`
+	// DifferingPods names the pods whose copy of this finding was merged into
+	// it although they differ from the template.
+	DifferingPods *rules.Differing `json:"differingPods,omitempty"`
 	// NoObject marks a finding about the whole cluster; Resource is then only
 	// the object that showed the problem first.
 	NoObject bool `json:"-"`
@@ -290,6 +293,7 @@ func Build(in Input) Report {
 			Message:   f.Message, Remediation: f.Remediation, Controls: controls,
 			Evidence:    f.Evidence,
 			Fingerprint: fingerprint(f), Unconfirmed: f.Unconfirmed, NoObject: f.NoObject,
+			DifferingPods: f.Differing,
 		})
 	}
 	sortFindings(findings)

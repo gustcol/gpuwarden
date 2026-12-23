@@ -48,8 +48,7 @@ func Run(ctx context.Context, rs []Rule, resources []model.Resource, o Options) 
 		findings = kept
 	}
 	for i, f := range findings {
-		findings[i].Unconfirmed = len(f.Absent) > 0 &&
-			(o.Unread || slices.ContainsFunc(f.Absent, func(kind string) bool { return o.NotCollected[kind] || o.PartlyRead[kind] }))
+		findings[i].Unconfirmed = o.unconfirmed(f.Absent)
 	}
 	covered := requestedScope(resources, o.Namespaces)
 	out := Outcome{Findings: findings, Resources: len(covered)}
@@ -61,6 +60,13 @@ func Run(ctx context.Context, rs []Rule, resources []model.Resource, o Options) 
 		return Outcome{}, err
 	}
 	return out, nil
+}
+
+// unconfirmed reports whether objects of a kind in absent were, or may have
+// been, in input that was not read.
+func (o Options) unconfirmed(absent []string) bool {
+	return len(absent) > 0 &&
+		(o.Unread || slices.ContainsFunc(absent, func(kind string) bool { return o.NotCollected[kind] || o.PartlyRead[kind] }))
 }
 
 // requestedScope returns the resources a scan limited to namespaces covers: the

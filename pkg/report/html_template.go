@@ -155,7 +155,7 @@ thead{display:table-header-group}
 <table>
 <thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
 <tbody>
-{{range .Findings}}<tr class="f"><th scope="row" class="mono">{{.RuleID}}</th><td>{{.Title}}</td><td>{{.Resource.Kind}}</td><td class="mono wrap">{{.Resource.Namespace}}</td><td class="mono wrap">{{.Resource.Name}}</td><td class="wrap">{{if .Unconfirmed}}<span class="tag nc" title="What is missing may be in input that was not read">unconfirmed</span> {{end}}{{.Message}}</td><td class="wrap">{{.Remediation}}</td></tr>
+{{range .Findings}}<tr class="f"><th scope="row" class="mono">{{.RuleID}}</th><td>{{.Title}}</td><td>{{.Resource.Kind}}</td><td class="mono wrap">{{.Resource.Namespace}}</td><td class="mono wrap">{{.Resource.Name}}</td><td class="wrap">{{if .Unconfirmed}}<span class="tag nc" title="What is missing may be in input that was not read">unconfirmed</span> {{end}}{{.Message}}{{with .DifferingPods}}<br><span class="muted">{{.String}}</span>{{end}}</td><td class="wrap">{{.Remediation}}</td></tr>
 {{end}}</tbody>
 </table>
 {{end}}</section>
