@@ -35,6 +35,9 @@ production.
   newer.
 - `gpuwarden correlate`: joins scheduler, GPU, network and host records.
   Experimental.
+- `--metrics` on `scan`, `anomaly` and `correlate` writes the result as
+  Prometheus metrics, and `gpuwarden exporter` serves that file. Example
+  manifests and alert rules are in `deploy/`. Not yet tried on a live cluster.
 - Downloads for linux and darwin (amd64 and arm64), with signed checksums and
   an SBOM, a multi-arch container image, and a krew manifest so it can run as
   `kubectl gpuwarden`.
