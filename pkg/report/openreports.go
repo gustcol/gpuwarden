@@ -22,7 +22,7 @@ import (
 // The OpenReports export is a YAML stream of openreports.io/v1alpha1 objects
 // (openreports/reports-api v0.2.1): one Report per namespace a finding affects
 // and one ClusterReport for cluster scoped findings and the state of each
-// rule. The scanner only writes the file, the operator applies it.
+// rule. A narrowed scan writes the Report of its namespace only. The scanner only writes the file, the operator applies it.
 //
 // PolicyReports writes the same results as wgpolicyk8s.io/v1alpha2 objects
 // (kubernetes-sigs/wg-policy-prototypes), for viewers that do not read
@@ -53,7 +53,9 @@ var (
 
 // OpenReportsOptions changes what OpenReports and PolicyReports write.
 type OpenReportsOptions struct {
-	// Namespace is the namespace the scan was narrowed to. The rules then say
+	// Namespace is the namespace the scan was narrowed to. Only the object of
+	// that namespace is written: applying an object replaces its results, and a
+	// narrowed scan has only part of what belongs in any other. The rules say
 	// nothing about the rest of the cluster, so no rule is reported as passed.
 	Namespace string
 }
@@ -155,6 +157,10 @@ func (format reportFormat) render(r Report, o OpenReportsOptions) ([]byte, error
 	if t, err := time.Parse(time.RFC3339, r.StartedAt); err == nil {
 		at.Seconds = t.Unix()
 	}
+	only := o.Namespace
+	if only != "" && !namespaceName.MatchString(only) {
+		return nil, fmt.Errorf("%q is not a namespace name, so no %s can be written for it", clean(only, maxName), format.kind)
+	}
 	byNamespace := map[string][]orResult{} // "" is the ClusterReport
 	add := func(ns string, res orResult) {
 		if !namespaceName.MatchString(ns) {
@@ -166,6 +172,7 @@ func (format reportFormat) render(r Report, o OpenReportsOptions) ([]byte, error
 
 	failed := map[string]bool{}
 	seen := map[string]bool{}
+	outside := 0 // findings a narrowed scan has no object for
 	for _, f := range r.Findings {
 		id := f.Fingerprint
 		failed[f.RuleID] = true
@@ -173,6 +180,10 @@ func (format reportFormat) render(r Report, o OpenReportsOptions) ([]byte, error
 			continue
 		}
 		seen[id] = true
+		if only != "" && f.Namespace != only {
+			outside++
+			continue
+		}
 		props := map[string]string{"resultID": id, "title": clean(f.Title, maxText)}
 		if f.Remediation != "" {
 			props["remediation"] = clean(f.Remediation, maxText)
@@ -206,6 +217,9 @@ func (format reportFormat) render(r Report, o OpenReportsOptions) ([]byte, error
 	var order []key
 	messages := map[key][]string{}
 	status := func(ns, rule, result, message string) {
+		if only != "" {
+			ns = only // there is no cluster object to hold it
+		}
 		k := key{ns, rule, result}
 		if messages[k] == nil {
 			order = append(order, k)
@@ -231,7 +245,7 @@ func (format reportFormat) render(r Report, o OpenReportsOptions) ([]byte, error
 		}
 		status("", n.RuleID, "skip", said+n.Detail)
 		for _, ns := range n.Namespaces {
-			if namespaceName.MatchString(ns) {
+			if namespaceName.MatchString(ns) && (only == "" || ns == only) {
 				status(ns, n.RuleID, "skip", "not judged in this namespace ("+n.Reason+")")
 			}
 		}
@@ -243,6 +257,13 @@ func (format reportFormat) render(r Report, o OpenReportsOptions) ([]byte, error
 		}
 		status("", "input-files", "error", fmt.Sprintf("%d inputs were not read, so no rule is reported as passed: %s",
 			len(r.SkippedInputs), strings.Join(paths, ", ")))
+	}
+	if outside > 0 {
+		status("", "outside-namespace", "skip", fmt.Sprintf("%d findings on cluster scoped objects or in other namespaces are not in this file; scan without --namespace to report them", outside))
+	}
+	if s := r.SkippedNamespaces; s != nil && s.Resources > 0 {
+		status("", "system-namespaces", "skip", fmt.Sprintf("%d resources in system namespaces were not checked: %s",
+			s.Resources, strings.Join(s.Namespaces, ", ")))
 	}
 	if r.Summary.Resources == 0 {
 		status("", "input-objects", "error", "no objects were read, so nothing was checked")
@@ -274,6 +295,9 @@ func (format reportFormat) render(r Report, o OpenReportsOptions) ([]byte, error
 		}
 	}
 	slices.Sort(namespaces)
+	if only != "" {
+		namespaces = []string{only}
+	}
 
 	var buf bytes.Buffer
 	for _, ns := range namespaces {

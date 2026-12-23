@@ -192,20 +192,38 @@ func distinct(path string, others ...string) error {
 // writeExport replaces path with a rename, so no reader sees half a file. A new
 // file follows the umask and an existing one keeps its mode: an export lists
 // weak spots, so who may read it is the user's decision.
-func writeExport(path string, data []byte) (err error) {
+func writeExport(path string, data []byte) error {
+	s, err := stageExport(path, data)
+	if err != nil {
+		return err
+	}
+	defer s.discard()
+	return s.commit()
+}
+
+// stagedFile is a complete export that has not replaced its target yet.
+type stagedFile struct{ tmp, path string }
+
+func (s *stagedFile) commit() error { return os.Rename(s.tmp, s.path) }
+
+// discard removes what commit did not move.
+func (s *stagedFile) discard() { _ = os.Remove(s.tmp) }
+
+// stageExport writes data beside path.
+func stageExport(path string, data []byte) (s *stagedFile, err error) {
 	mode, existing := fs.FileMode(0o666), false
 	switch st, err := os.Lstat(path); {
 	case err == nil && !st.Mode().IsRegular():
-		return fmt.Errorf("%s exists and is not a regular file", path)
+		return nil, fmt.Errorf("%s exists and is not a regular file", path)
 	case err == nil:
 		mode, existing = st.Mode().Perm(), true
 	case !errors.Is(err, fs.ErrNotExist):
-		return err
+		return nil, err
 	}
 	tmp := filepath.Join(filepath.Dir(path), fmt.Sprintf(".gpuwarden-%016x.tmp", rand.Uint64()))
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() {
 		if err != nil {
@@ -214,20 +232,20 @@ func writeExport(path string, data []byte) (err error) {
 		}
 	}()
 	if _, err = f.Write(data); err != nil {
-		return err
+		return nil, err
 	}
 	if existing { // the umask must not take away what the file had
 		if err = f.Chmod(mode); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	if err = f.Sync(); err != nil {
-		return err
+		return nil, err
 	}
 	if err = f.Close(); err != nil {
-		return err
+		return nil, err
 	}
-	return os.Rename(tmp, path)
+	return &stagedFile{tmp: tmp, path: path}, nil
 }
 
 // removeStale deletes the DefectDojo file of an earlier scan, so a scan that
@@ -244,6 +262,14 @@ func (e exports) removeStale() error {
 // write writes the requested files. refused is true when the DefectDojo file
 // was asked for and not written because the scan is incomplete.
 func (e exports) write(rep report.Report) (refused bool, err error) {
+	// Both report files are written beside their targets first, so that one
+	// that cannot be written leaves the other as it was.
+	var staged []*stagedFile
+	defer func() {
+		for _, s := range staged {
+			s.discard()
+		}
+	}()
 	for _, out := range []struct {
 		path   string
 		render func(report.Report, report.OpenReportsOptions) ([]byte, error)
@@ -252,10 +278,17 @@ func (e exports) write(rep report.Report) (refused bool, err error) {
 			continue
 		}
 		data, err := out.render(rep, report.OpenReportsOptions{Namespace: e.namespace})
-		if err == nil {
-			err = writeExport(out.path, data)
-		}
 		if err != nil {
+			return false, err
+		}
+		s, err := stageExport(out.path, data)
+		if err != nil {
+			return false, err
+		}
+		staged = append(staged, s)
+	}
+	for _, s := range staged {
+		if err := s.commit(); err != nil {
 			return false, err
 		}
 	}

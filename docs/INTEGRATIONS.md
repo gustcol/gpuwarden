@@ -1012,20 +1012,31 @@ A cluster that always has such a gap gets no new reports this way. The `error`
 results in the file say what is missing.
 
 Without the delete, the report of a namespace that is now clean keeps its old
-findings. With `--namespace`, leave the delete out, or it removes the reports of
-every other namespace.
+findings.
+
+With `--namespace`, the file holds the `Report` of that namespace and nothing
+else, so delete only that one. In the script, add `--namespace "$ns"` to the
+scan and replace the two `kubectl delete` lines with this one:
+
+```bash
+kubectl delete reports.openreports.io -n "$ns" -l "$label" || exit
+```
+
+Findings on cluster scoped objects and in other namespaces are not in that file.
+A result named `outside-namespace` says how many, and only a scan without
+`--namespace` updates them.
 
 | Result | Meaning |
 | --- | --- |
 | `fail` | A finding. `policy` is the rule id, `resources` the object |
 | `pass` | The rule ran on everything it reads and found nothing. Not written with `--namespace`, when manifest files were skipped or when no objects were read |
-| `skip` | The rule does not apply (another platform, or no claim), did not judge everything, or says what a passing setting does not cover |
+| `skip` | The rule does not apply (another platform, or no claim), did not judge everything, or says what a passing setting does not cover. Also `system-namespaces` when some were left out, and `outside-namespace` with `--namespace` |
 | `error` | The rule could not run, or files or objects were not read |
 
 The objects are named `gpuwarden`, and `gpuwarden-2` and so on when one would
-grow past about 512 KiB. Findings on cluster scoped objects, and on namespace
-names that Kubernetes would refuse, are in the `ClusterReport`. A `Report` can
-only be applied where its namespace exists.
+grow past about 512 KiB. Without `--namespace`, findings on cluster scoped
+objects, and on namespace names that Kubernetes would refuse, are in the
+`ClusterReport`. A `Report` can only be applied where its namespace exists.
 
 Who can read reports in a tenant namespace can read what is weak there, so check
 your roles first. Who can write them can change them, so treat them as a view
@@ -1089,7 +1100,8 @@ kubectl delete clusterpolicyreports.wgpolicyk8s.io -l "$label" || exit
 kubectl apply --server-side -f gpuwarden-policyreports.yaml
 ```
 
-With `--namespace`, leave the delete out, as above.
+With `--namespace`, do as described for OpenReports and delete only
+`policyreports.wgpolicyk8s.io -n "$ns"`.
 
 ### Which viewers read what
 
