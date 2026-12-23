@@ -113,9 +113,11 @@ type Finding struct {
 
 	thin      bool // the evidence is thin, so the severity is capped at low
 	ambiguous bool // the join to a job was not unique
-	// What the operator lists matched, to put a finding about a node on a job.
-	procs []*TRec
-	flows bool
+	// To put a finding about a node on a job: the host records a list matched,
+	// whether flow records are part of it, and whether a list alone made it.
+	procs  []*TRec
+	flows  bool
+	listed bool
 }
 
 // RuleStatus says whether a rule ran.

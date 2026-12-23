@@ -368,7 +368,7 @@ type signal struct {
 	ev                 Evidence
 	peer, proc, gpu    string
 	procs              []*TRec // host records a list matched
-	flows              bool    // flow records a list matched
+	flows              bool    // rests on flow records, regular ones or listed
 	uncounted          bool    // says too little to count toward the severity
 }
 
@@ -417,6 +417,7 @@ func ruleHiddenMiner(ix *index) ruleOut {
 				s.peer = fmt.Sprintf("%s:%d", pk.Peer, pk.Port)
 			}
 			s.ev.Reason = fmt.Sprintf("%d small flows to %s outside the cluster at regular intervals", s.ev.Records, s.peer)
+			s.flows = true
 			add(pk.wkey, s)
 		}
 	}
@@ -459,7 +460,23 @@ func ruleHiddenMiner(ix *index) ruleOut {
 	if l := ix.cfg.Lists; l != nil {
 		ix.addListSignals(&out)
 	}
+	ix.nameNodeFindings(out.findings)
 	return out
+}
+
+// nameNodeFindings puts the findings of a node on a Slurm job. It runs when a
+// finding holds all its evidence, so that the whole of it has to be that of
+// the job: a list match that reaches further takes the name away. A finding
+// that rests on GPU records alone, or that only gained process matches, says
+// nothing about its job and is left as it is.
+func (ix *index) nameNodeFindings(fs []Finding) {
+	who := ix.attribution(ix.sacctSeen())
+	for i := range fs {
+		f := &fs[i]
+		if f.Entities.Pod == "" && f.Entities.Namespace == "" && (f.flows || f.listed) {
+			who.name(f, f.Entities.Node)
+		}
+	}
 }
 
 // groupSignals makes one finding of the signals of a workload whose windows

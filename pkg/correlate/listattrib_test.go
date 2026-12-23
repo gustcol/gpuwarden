@@ -60,8 +60,7 @@ func TestListMatchIsOnlyAttributedToAJobThatHoldsAllOfIt(t *testing.T) {
 	}
 }
 
-// After the last time in the file, nothing says the job was still running. A
-// process in its cgroup is its own, whenever it was seen.
+// After the end of the stated period, nothing says the job was still running.
 func TestRunningJobIsNamedOnlyUpToTheEndOfTheFile(t *testing.T) {
 	for to, want := range map[int]string{30: "1", 200: ""} {
 		w := &world{}
@@ -70,7 +69,7 @@ func TestRunningJobIsNamedOnlyUpToTheEndOfTheFile(t *testing.T) {
 		}
 		w.job("1", "a", "s1", 0, -1)
 		w.job("2", "b", "s2", 0, 60)
-		w.span(0, 240)
+		w.span(0, 60)
 		if f := minerFinding(t, withLists(t, w.ds(t), miningLists)); f.Entities.Job != want {
 			t.Errorf("records to %d: job %q, want %q", to, f.Entities.Job, want)
 		}
@@ -131,5 +130,70 @@ func TestSacctFilesWithAHoleDoNotCoverTheWindow(t *testing.T) {
 		if st, _ := ruleStatus(Analyze(d, cfg), IDOverShare); st.Status != want {
 			t.Errorf("second period from %d: %+v", meets, st)
 		}
+	}
+}
+
+// Flow records say the same about their owner whether their regularity or a
+// pool list made them a finding, so both are named on the same proof.
+func TestRegularFlowsOfANodeAreNamedLikeListedOnes(t *testing.T) {
+	for name, c := range map[string]struct {
+		jobs       int // jobs that hold s1 during the flows
+		pods, span bool
+		want       string
+	}{
+		"one job":           {1, false, true, "1"},
+		"two jobs":          {2, false, true, ""},
+		"no stated period":  {1, false, false, ""},
+		"the node has pods": {1, true, true, ""},
+	} {
+		w := &world{}
+		for i := 20; i < 32; i++ {
+			w.flow(i, "s1", "", "", 100, nil)
+		}
+		w.job("1", "a", "s1", 10, 40)
+		if c.jobs == 2 {
+			w.job("2", "b", "s1", 10, 40)
+		}
+		if c.pods {
+			w.pod(20, 31, "s1", "ns", "p", 1)
+		}
+		if c.span {
+			w.span(0, 90)
+		}
+		cfg := DefaultConfig()
+		for kind, rep := range map[string]Report{"without lists": Analyze(w.ds(t), cfg), "with lists": withLists(t, w.ds(t), miningLists)} {
+			f := minerFinding(t, rep)
+			account := map[string]string{"1": "a"}[c.want]
+			if f.Entities.Job != c.want || f.Entities.Tenant != account {
+				t.Errorf("%s, %s: job %q tenant %q, want %q", name, kind, f.Entities.Job, f.Entities.Tenant, c.want)
+			}
+			if n := strings.Join(f.Notes, "; "); (c.want == "") != strings.Contains(n, unnamedNote) {
+				t.Errorf("%s, %s: notes %q", name, kind, n)
+			}
+		}
+	}
+}
+
+// A list match that runs on past the job joins the finding of the regular
+// flows. The finding as a whole no longer lies in one job, so it keeps its
+// evidence and its severity and names nobody.
+func TestListMatchBeyondTheJobLeavesTheFindingUnnamed(t *testing.T) {
+	w := &world{}
+	for i := 20; i < 32; i++ {
+		w.flow(i, "s1", "", "", 100, nil)
+	}
+	for _, i := range []int{31, 33, 50, 60} {
+		w.flow(i, "s1", "", "", 100, func(f *Flow) { f.Peer = "pool.example.com" })
+	}
+	w.job("1", "a", "s1", 10, 40)
+	w.job("2", "b", "s1", 45, 90)
+	w.span(0, 90)
+	before := minerFinding(t, Analyze(w.ds(t), DefaultConfig()))
+	after := minerFinding(t, withLists(t, w.ds(t), "pools: [pool.example.com]\n"))
+	if before.Entities.Job != "1" || after.Entities.Job != "" || after.Entities.Tenant != "" {
+		t.Errorf("before %+v, after %+v", before.Entities, after.Entities)
+	}
+	if after.Severity.Rank() < before.Severity.Rank() || len(after.Evidence) <= len(before.Evidence) {
+		t.Errorf("%+v", after)
 	}
 }

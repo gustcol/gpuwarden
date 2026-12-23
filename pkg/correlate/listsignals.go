@@ -47,7 +47,6 @@ func (ix *index) addListSignals(out *ruleOut) {
 		found[k] = append(found[k], i)
 		before[i] = f.Window
 	}
-	who := ix.attribution(ix.sacctSeen())
 	for _, k := range keys {
 		ss := sigs[k]
 		sort.SliceStable(ss, func(i, j int) bool {
@@ -82,9 +81,7 @@ func (ix *index) addListSignals(out *ruleOut) {
 			}
 		}
 		for _, f := range ix.groupSignals(k, rest) {
-			if k.Pod == "" {
-				who.name(&f, k.Node)
-			}
+			f.listed = true
 			out.findings = append(out.findings, f)
 		}
 	}
