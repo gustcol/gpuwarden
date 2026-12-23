@@ -85,8 +85,7 @@ the rule and can also change it.
 
 1. In a pull request, move what is under "Unreleased" into a section headed
    `## 0.1.0 - YYYY-MM-DD`, above the older versions, and leave "Unreleased"
-   empty on top. The section for 0.1.0 is already there: give it the date in
-   place of "(not released yet)". Check that its list of what is tested still
+   empty on top. Check that its list of what is tested still
    matches the README. Merge it.
 2. Update your copy and try the build. This signs and publishes nothing:
 
@@ -146,16 +145,10 @@ the development version in `Makefile`, `cmd/gpuwarden/main.go` and
 
 ## Immutable releases
 
-This is a repository setting, off today, and the owner decides. Left off, you
-can remove or replace single files of a bad release, and so can anyone who gets
-write access; only the signature check would show it. Turned on, published files
-and their tag are locked: you can still edit the notes and the prerelease mark,
-but the only way to remove a file is to delete the whole release, and its tag
-name can't be used again.
-
-The recommendation is to turn it on before the first release. A bad release
-gets a new version either way, and users who only download and run are then
-protected from swapped files.
+This repository setting is on. Once a release is published, its files and its tag
+are locked, also for someone who gets write access. You can still edit the notes
+and the prerelease mark. The only way to remove a file is to delete the whole
+release, and its tag name can't be used again. A bad release gets a new version.
 
 ## Verify a download
 
@@ -260,16 +253,14 @@ already exists.
    gh release edit v0.1.0 --prerelease
    ```
 
-2. If running the files can cause harm, remove them and keep the page with the
-   warning:
+2. If running the files can cause harm, delete the release. Its files are locked,
+   so single files can't be removed:
 
    ```bash
-   gh release delete-asset v0.1.0 gpuwarden-v0.1.0-linux-amd64.tar.gz
+   gh release delete v0.1.0
    ```
 
-   Do this for each archive. With immutable releases turned on, delete the
-   release instead (`gh release delete v0.1.0`). In the package settings, delete
-   the image version.
+   In the package settings, delete the image version.
 3. Release the fixed version. If the plugin is in the krew index, send the new
    manifest right away.
 4. For a security problem, publish an advisory from the Security tab, as

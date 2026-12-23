@@ -190,9 +190,9 @@ terminal keeps its own order and is not covered by this schema.
 
 ## Tool version
 
-`tool.version` is what `gpuwarden version` prints: `0.0.2-dev+<short commit>`
+`tool.version` is what `gpuwarden version` prints: `0.2.0-dev+<short commit>`
 for a `make build` from a checkout (`.dirty` is added when the tree has
-changes), and the tag itself (for example `v0.0.2`) for a release build.
+changes), and the tag itself (for example `v0.1.0`) for a release build.
 
 ## Platform
 
@@ -272,7 +272,7 @@ rule that ran on partial input (GPW-017 without ServiceAccounts) is listed in
 ```json
 {
   "schemaVersion": "1",
-  "tool": { "name": "gpuwarden", "version": "0.0.2-dev+0a067e0" },
+  "tool": { "name": "gpuwarden", "version": "0.2.0-dev+0a067e0" },
   "source": { "type": "dir", "location": "test/fixtures/bad" },
   "platform": "unknown",
   "platformSource": "undetermined",

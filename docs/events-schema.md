@@ -72,6 +72,6 @@ slice and not leave them nil, which would be written as `null`.
 {"schemaVersion":"1","kind":"proc","source":"tetragon","time":"2026-03-01T12:01:05Z","node":"node-1","namespace":"tenant-a","pod":"job-0","proc":{"pid":4242,"ppid":4200,"uid":1000,"binary":"/usr/bin/python3","cgroup":"kubepods"}}
 {"schemaVersion":"1","kind":"rdma_counter","source":"rdma_sysfs","time":"2026-03-01T12:02:00Z","node":"node-1","rdmaCounter":{"device":"mlx5_0","port":1,"group":"counters","name":"port_rcv_errors","value":0}}
 {"schemaVersion":"1","kind":"rdma_resource","source":"rdma_tool","time":"2026-03-01T12:02:00Z","node":"node-1","rdmaResource":{"device":"mlx5_0","port":1,"type":"qp","id":"17","qpType":"RC","state":"RTS","pid":4242,"comm":"python3"}}
-{"schemaVersion":"1","kind":"heartbeat","source":"agent","time":"2026-03-01T12:02:15Z","node":"node-1","heartbeat":{"seq":7,"agentVersion":"0.0.2-dev","configHash":"9f2c","sources":{"dcgm":"ok","proc":"off"}}}
+{"schemaVersion":"1","kind":"heartbeat","source":"agent","time":"2026-03-01T12:02:15Z","node":"node-1","heartbeat":{"seq":7,"agentVersion":"0.2.0-dev","configHash":"9f2c","sources":{"dcgm":"ok","proc":"off"}}}
 {"schemaVersion":"1","kind":"usage","source":"cgroup","time":"2026-03-01T12:03:00Z","node":"node-1","jobId":"slurm:1001","usage":{"cpuCores":3.5,"cpuLimitCores":8,"windowSeconds":60}}
 ```

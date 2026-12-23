@@ -72,5 +72,6 @@ func b4Run(broken bool) func(context.Context, *Env) ModeResult {
 // no NetworkPolicy. The client cannot be in tenant-b for the control: tenant-b
 // has a default-deny egress policy, which would block it on purpose.
 func b4() Probe {
-	return Probe{ID: "B4", Name: "network", Broken: b4Run(true), Isolated: b4Run(false)}
+	return Probe{ID: "B4", Name: "network", Broken: b4Run(true), Isolated: b4Run(false),
+		LeakReason: "a pod of one tenant reached a pod of another; a policy may be missing or not enforced, or may start late on a new pod: "}
 }

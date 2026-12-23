@@ -68,7 +68,7 @@ func TestB6ManyTargets(t *testing.T) {
 	for _, n := range []int{1, 8, 50, 500} {
 		env, calls := fakeTools(t, 0)
 		budget := b6Budget(b6Wait(n, false, 3*time.Minute))
-		got, detail := runScript(t, env, b6ClientScript(dropped(n), "stub:9400", 1, budget))
+		got, detail := runScript(t, env, b6ClientScript(dropped(n), "stub:9400", 1, budget, 0))
 		// Two connects for each dropped target, one for the stub.
 		if got != NotFound || calls() != 2*n+1 {
 			t.Errorf("%d targets: %s %q, %d connects", n, got, detail, calls())
@@ -83,7 +83,7 @@ func TestB6ManyTargets(t *testing.T) {
 // Out of time is never "blocked", and says what would be enough.
 func TestB6OutOfTime(t *testing.T) {
 	env, calls := fakeTools(t, 10)
-	got, detail := runScript(t, env, b6ClientScript(dropped(500), "stub:9400", 1, 60*time.Second))
+	got, detail := runScript(t, env, b6ClientScript(dropped(500), "stub:9400", 1, 60*time.Second, 0))
 	if got != Errored || !strings.Contains(detail, "of 500") || !strings.Contains(detail, "are left; --timeout ") {
 		t.Errorf("%s %q", got, detail)
 	}
@@ -93,7 +93,7 @@ func TestB6OutOfTime(t *testing.T) {
 	// What was found before the time ran out stands.
 	env, _ = fakeTools(t, 10)
 	targets := append([]Target{{"open:9400", proofLive}}, dropped(500)...)
-	if got, detail := runScript(t, env, b6ClientScript(targets, "stub:9400", 1, 60*time.Second)); got != Found {
+	if got, detail := runScript(t, env, b6ClientScript(targets, "stub:9400", 1, 60*time.Second, 0)); got != Found {
 		t.Errorf("found: %s %q", got, detail)
 	}
 }
@@ -151,7 +151,7 @@ func TestB6ReadsEndEarly(t *testing.T) {
 		targets[i] = Target{open, proofLive}
 	}
 	start := time.Now()
-	out, err := exec.Command("sh", "-c", b6ClientScript(targets, open, 5, time.Hour)).Output()
+	out, err := exec.Command("sh", "-c", b6ClientScript(targets, open, 5, time.Hour, 0)).Output()
 	got, detail := parseOutcome(string(out))
 	if took := time.Since(start); err != nil || got != Found || took > 20*time.Second {
 		t.Errorf("%v %s %q after %s", err, got, detail, took)
