@@ -57,7 +57,7 @@ func collectUFM(args []string) int {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		fmt.Printf("%-8s %s\n", name, got.Inputs[name])
+		fmt.Printf("%-8s %s\n", name, collect.Escaped(got.Inputs[name]))
 	}
 	fmt.Printf("\nSaved in %s. Add %s there, then run: gpuwarden scan --ufm-dir %s\n", *out, collect.FabricFileTenants, *out)
 	if !got.Complete() {

@@ -180,3 +180,40 @@ func TestFabricConflictNamesUFMDir(t *testing.T) {
 		t.Errorf("message %q", errOut)
 	}
 }
+
+// Names and status texts from a saved collection can't start a line, color a
+// terminal or give a command to a CI system.
+func TestScanUFMEscapesNames(t *testing.T) {
+	dir := copyWithout(t, "../../test/fixtures/ufm/bad", "")
+	for file, edit := range map[string][2]string{
+		"tenants.yaml":        {"team-a:", `"a\e[2J\n##vso[task]":`},
+		"ufm-collection.json": {`"pkeys": "ok"`, `"pkeys": "x\u001b[2J\n##teamcity[y]"`},
+	} {
+		p := filepath.Join(dir, file)
+		data, err := os.ReadFile(p)
+		if err != nil || !strings.Contains(string(data), edit[0]) {
+			t.Fatalf("%s does not hold %q: %v", file, edit[0], err)
+		}
+		if err := os.WriteFile(p, []byte(strings.Replace(string(data), edit[0], edit[1], 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report := filepath.Join(t.TempDir(), "r.json")
+	code, out, errOut := capture(t, func() int { return run([]string{"scan", "--ufm-dir", dir, "--json", report}) })
+	if code != 1 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	all := out + errOut
+	if strings.Contains(all, "\x1b") || strings.Contains(all, "##") || strings.Contains(all, "\n[task]") {
+		t.Errorf("output: %q", all)
+	}
+	for _, want := range []string{"vso[task]", "teamcity[y]"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("%s is not shown, so the case tests nothing: %q", want, all)
+		}
+	}
+	data, err := os.ReadFile(report)
+	if err != nil || strings.Contains(string(data), `\u001b`) {
+		t.Errorf("JSON report: %v\n%s", err, data)
+	}
+}
