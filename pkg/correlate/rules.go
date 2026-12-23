@@ -365,6 +365,7 @@ func sortedTimes(m map[int64]time.Time) []time.Time {
 type signal struct {
 	layer              Layer
 	start, end, detect time.Time
+	heldTo             time.Time // end of the longest record, when end is not it
 	ev                 Evidence
 	peer, proc, gpu    string
 	procs              []*TRec // host records a list matched
@@ -517,6 +518,7 @@ func (f *Finding) add(s signal) {
 	f.Evidence = append(f.Evidence, s.ev)
 	f.procs = append(f.procs, s.procs...)
 	f.flows = f.flows || s.flows
+	f.heldTo = maxTime(f.heldTo, s.heldTo)
 	f.Window.Start = minTime(f.Window.Start, s.start)
 	f.Window.End = maxTime(f.Window.End, s.end)
 	f.DetectableAt = maxTime(f.DetectableAt, s.detect)
@@ -617,10 +619,12 @@ func (ix *index) beacons(idx []int) []signal {
 			last = at[runEnd+1]
 		}
 		var refs []Ref
+		var heldTo time.Time
 		for _, i := range idx[at[runStart]:last] {
 			refs = append(refs, ix.flows[i].Ref)
+			heldTo = maxTime(heldTo, flowEnd(ix.flows[i]))
 		}
-		out = append(out, signal{layer: Network, start: when(runStart), end: when(runEnd), detect: detect, ev: ix.evidence(Network, "", refs)})
+		out = append(out, signal{layer: Network, start: when(runStart), end: when(runEnd), heldTo: heldTo, detect: detect, ev: ix.evidence(Network, "", refs)})
 		runStart = -1
 	}
 	for n := 1; n < len(at); n++ {

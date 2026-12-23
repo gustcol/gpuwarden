@@ -118,6 +118,8 @@ type Finding struct {
 	procs  []*TRec
 	flows  bool
 	listed bool
+	// heldTo is how far the records reach, where that is past the window.
+	heldTo time.Time
 }
 
 // RuleStatus says whether a rule ran.

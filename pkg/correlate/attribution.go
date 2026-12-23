@@ -89,7 +89,7 @@ func (a *attribution) owner(f *Finding, node string) ([]*Job, string) {
 	}
 	// The one job that holds all the flow records also held the node when the
 	// processes ran, so it is the job of the processes too.
-	j, why := a.flowJob(node, f.Window.Start, f.Window.End, "matching records")
+	j, why := a.flowJob(node, f.Window.Start, maxTime(f.Window.End, f.heldTo), "matching records")
 	if why != "" {
 		return nil, why
 	}

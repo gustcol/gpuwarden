@@ -197,3 +197,56 @@ func TestListMatchBeyondTheJobLeavesTheFindingUnnamed(t *testing.T) {
 		t.Errorf("%+v", after)
 	}
 }
+
+// The window of regular flows ends where the last one starts, but each record
+// runs on for its duration. Whose flows they are is judged to the end of the
+// longest, or bytes of the next tenant's job are put on the one before.
+func TestRegularFlowsAreOwnedToTheEndOfTheirRecords(t *testing.T) {
+	const past = 20 * 60 // seconds: from any tick used here into job 2
+	lasting := func(s float64) func(*Flow) { return func(f *Flow) { f.DurationSeconds = s } }
+	for name, c := range map[string]struct {
+		records func(w *world)
+		want    string
+	}{
+		"no duration":           {func(*world) {}, "1"},
+		"all end inside":        {func(w *world) { w.flows[11].DurationSeconds = 5 * 60 }, "1"},
+		"the last reaches past": {func(w *world) { w.flows[11].DurationSeconds = past }, ""},
+		"one in the middle":     {func(w *world) { w.flows[5].DurationSeconds = past + 6*60 }, ""},
+		"a duplicate of the last second": {func(w *world) {
+			w.flow(31, "s1", "", "", 100, lasting(past))
+		}, ""},
+		"a duplicate of an earlier second": {func(w *world) {
+			w.flow(25, "s1", "", "", 100, lasting(past+6*60))
+		}, ""},
+		"the other of two peers": {func(w *world) {
+			for i := 20; i < 32; i++ {
+				w.flow(i, "s1", "", "", 100, func(f *Flow) {
+					f.Peer = "203.0.113.200"
+					if i == 20 {
+						f.DurationSeconds = past + 11*60
+					}
+				})
+			}
+		}, ""},
+	} {
+		w := &world{}
+		for i := 20; i < 32; i++ {
+			w.flow(i, "s1", "", "", 100, nil)
+		}
+		c.records(w)
+		w.job("1", "a", "s1", 10, 40)
+		w.job("2", "b", "s1", 45, 90)
+		w.span(0, 90)
+		for kind, rep := range map[string]Report{"without lists": Analyze(w.ds(t), DefaultConfig()), "with lists": withLists(t, w.ds(t), miningLists)} {
+			f := minerFinding(t, rep)
+			account := map[string]string{"1": "a"}[c.want]
+			if f.Entities.Job != c.want || f.Entities.Tenant != account {
+				t.Errorf("%s, %s: job %q tenant %q, want %q", name, kind, f.Entities.Job, f.Entities.Tenant, c.want)
+			}
+			// What is shown does not change with the durations.
+			if kind == "without lists" && (!f.Window.Start.Equal(at(20)) || !f.Window.End.Equal(at(31)) || f.DetectableAt.After(at(31))) {
+				t.Errorf("%s: window %v, detectable %v", name, f.Window, f.DetectableAt)
+			}
+		}
+	}
+}
