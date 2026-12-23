@@ -94,15 +94,30 @@ func (d *Dataset) StateSacctSpan(w Window) error {
 	if !w.End.After(w.Start) {
 		return errors.New("the end is not after the start")
 	}
-	var latest time.Time
-	for _, j := range d.Jobs {
-		if j.Ref.Src == d.lastSacct {
-			latest = maxTime(latest, maxTime(j.Start, j.End))
-		}
-	}
-	if w.End.Before(latest) {
-		return fmt.Errorf("the end %s is before the latest time in %s (%s)", stamp(w.End), d.Sources[d.lastSacct], stamp(latest))
-	}
 	d.spans = append(d.spans, w)
 	return nil
+}
+
+// LateStart notes a job of the sacct file read last that starts after the
+// stated end, or returns "". It does not contradict the statement: without -s,
+// sacct -E selects on the time a job became eligible, which the file does not
+// hold, so a job that waited in the queue is listed with a later start. It is
+// worth a look all the same, since a mistyped -E looks like this too.
+func (d *Dataset) LateStart(w Window) string {
+	for _, j := range d.Jobs {
+		if j.Ref.Src == d.lastSacct && j.Start.After(w.End) {
+			return fmt.Sprintf("job %s in %s starts at %s, after the stated end %s; sacct -E selects on the time a job became eligible, so this happens to a job that waited in the queue, and nothing after the end is judged",
+				j.ID, d.Sources[d.lastSacct], stamp(j.Start), stamp(w.End))
+		}
+	}
+	return ""
+}
+
+// statedEnd is the latest end of the stated periods. Nothing the sacct files
+// say about later times is complete, so nothing later is judged from them.
+func (d *Dataset) statedEnd() (end time.Time, ok bool) {
+	for _, w := range d.spans {
+		end = maxTime(end, w.End)
+	}
+	return end, len(d.spans) > 0
 }

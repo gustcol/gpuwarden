@@ -222,6 +222,9 @@ func runCorrelate(args []string) (code int) {
 				fmt.Fprintln(os.Stderr, "error: --sacct-span:", err)
 				return 2
 			}
+			if note := ds.LateStart(spans[i]); note != "" {
+				fmt.Fprintln(os.Stderr, "warning: --sacct-span:", correlate.SafeText(note))
+			}
 		}
 	}
 	for _, p := range flows {

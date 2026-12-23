@@ -273,6 +273,9 @@ func (ix *index) addJobs(a *allocation, seen sacctSeen) {
 	noTenant := 0
 	for _, j := range ix.ds.merged() {
 		end := seen.until(j)
+		if stated, ok := ix.ds.statedEnd(); ok {
+			end = minTime(end, stated)
+		}
 		if end.Before(a.t0) && !j.End.IsZero() {
 			continue
 		}

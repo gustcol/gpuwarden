@@ -80,14 +80,15 @@ func TestCorrelateSacctSpan(t *testing.T) {
 		code  int
 		want  string
 	}{
-		"not stated":        {nil, 0, "--sacct-span"},
-		"stated":            {[]string{"--sacct-span", start + "/" + end}, 0, ""},
-		"one for two files": {[]string{"--sacct", sacct, "--sacct-span", start + "/" + end}, 2, "one --sacct-span for each --sacct"},
-		"no slash":          {[]string{"--sacct-span", start}, 2, "--sacct-span"},
-		"relative":          {[]string{"--sacct-span", "now-1days/now"}, 2, "--sacct-span"},
-		"end before start":  {[]string{"--sacct-span", end + "/" + start}, 2, "not after the start"},
-		"end too early":     {[]string{"--sacct-span", start + "/" + o.SacctSpan.End.Add(-time.Hour).Format(form)}, 2, "before the latest time"},
-		"in the future":     {[]string{"--sacct-span", start + "/2999-01-01"}, 2, "in the future"},
+		"not stated":           {nil, 0, "--sacct-span"},
+		"stated":               {[]string{"--sacct-span", start + "/" + end}, 0, ""},
+		"one for two files":    {[]string{"--sacct", sacct, "--sacct-span", start + "/" + end}, 2, "one --sacct-span for each --sacct"},
+		"no slash":             {[]string{"--sacct-span", start}, 2, "--sacct-span"},
+		"relative":             {[]string{"--sacct-span", "now-1days/now"}, 2, "--sacct-span"},
+		"end before start":     {[]string{"--sacct-span", end + "/" + start}, 2, "not after the start"},
+		"jobs end after E":     {[]string{"--sacct-span", start + "/" + o.SacctSpan.End.Add(-time.Minute).Format(form)}, 0, ""},
+		"a job starts after E": {[]string{"--sacct-span", start + "/" + o.SacctSpan.Start.Add(time.Hour).Format(form)}, 0, "after the stated end"},
+		"in the future":        {[]string{"--sacct-span", start + "/2999-01-01"}, 2, "in the future"},
 	} {
 		code, out, errOut := correlateCode(t, append(append([]string{}, args...), c.extra...)...)
 		all := out + errOut

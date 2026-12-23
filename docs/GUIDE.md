@@ -460,9 +460,15 @@ gpuwarden correlate --sacct sacct.txt \
 - With several `--sacct` files give one `--sacct-span` for each, in the same
   order. The window counts as covered by all of them together, so split an
   export by time, not by account.
-- An end before the latest time in the file, or in the future, is refused. If
-  `sacct` printed a later time than `-E`, for a job that ended afterwards, take
-  the export again up to the present.
+- Everything is judged up to `-E` and cut off there. A nightly export with
+  `-E` at midnight, run a few minutes later, holds jobs that ended after
+  midnight, and that is fine. An end in the future is refused.
+- A job may even start after `-E`. Without `-s`, `sacct` selects on the time a
+  job became eligible to run ([the query in
+  slurmdbd](https://github.com/SchedMD/slurm/blob/master/src/plugins/accounting_storage/mysql/as_mysql_jobacct_process.c)),
+  so a job that waited in the queue is listed with a later start. It draws a
+  warning with its time, in case `-E` was mistyped, and nothing of it counts.
+- Do not use `-s` for this export. It lists only jobs in the states you name.
 - Without it no job is named from `sacct` alone and no tenant is judged to be
   within its share from `sacct`. Use over the share is still reported.
 
@@ -473,7 +479,9 @@ is rated low, and it runs only when the lists hold `gpuShares`.
 
 **What is measured.** The average number of GPUs allocated to a tenant over
 the window: GPU-hours divided by the length of the window. The window ends at
-the last pod round or `sacct` time. A pod counts its GPU request for as long as
+the last pod round, `sacct` time or stated `-E`, and no `sacct` time counts
+past the stated `-E`. A job shown as still running counts up to the last time
+in its file, so one that ran through `-E` can leave a tenant not judged. A pod counts its GPU request for as long as
 the inventory lists it. A Slurm job counts the GPUs of `AllocTRES` from start
 to end. This is what was allocated, not what was computed on. A tenant is over
 its share when the average is above the number, with no margin.

@@ -48,11 +48,21 @@ func (ix *index) recordEnd() recordEnd {
 		}
 	}
 	if ix.hasSacct {
+		// The scheduler records reach the stated end of the sacct output,
+		// whether or not a job started or ended near it, and no further.
+		end, stated := ix.ds.statedEnd()
+		if stated {
+			times = append(times, end)
+		}
 		for _, j := range ix.ds.Jobs {
 			for _, t := range []time.Time{j.Start, j.End} {
-				if !t.IsZero() {
-					times = append(times, t)
+				if t.IsZero() {
+					continue
 				}
+				if stated {
+					t = minTime(t, end)
+				}
+				times = append(times, t)
 			}
 		}
 	}

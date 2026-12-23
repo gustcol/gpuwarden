@@ -122,8 +122,9 @@ func TestSacctSpanMustFitTheFile(t *testing.T) {
 	w := &world{}
 	w.job("1", "b", "s1", 0, 240)
 	d := w.ds(t)
-	if err := d.StateSacctSpan(Window{at(0), at(239)}); err == nil {
-		t.Error("an end before the latest time of the file was taken")
+	// A job may end after E: the export ran later than E.
+	if err := d.StateSacctSpan(Window{at(0), at(239)}); err != nil {
+		t.Error(err)
 	}
 	if err := d.StateSacctSpan(Window{at(240), at(0)}); err == nil {
 		t.Error("an end before the start was taken")
