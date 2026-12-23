@@ -332,7 +332,7 @@ func reachesKubeletVolumes(p string) (reaches, wholeKubelet bool) {
 	if p == "" {
 		return false, false
 	}
-	clean, throughProc := behindProc(normalizeHostPath(p))
+	clean, throughProc := behindProc(p)
 	for _, d := range volumeHostDirs {
 		if clean == d || strings.HasPrefix(clean, d+"/") || clean == "/" || strings.HasPrefix(d, clean+"/") {
 			return true, !throughProc && (clean == "/" || clean == "/var/lib/kubelet" || strings.HasPrefix("/var/lib/kubelet", clean+"/"))
@@ -341,19 +341,24 @@ func reachesKubeletVolumes(p string) (reaches, wholeKubelet bool) {
 	return false, false
 }
 
-// behindProc is the host directory that a path through /proc/<pid>/root or
-// /proc/<pid>/cwd leads to, and any other path as it is. Such a path can go
+// behindProc is the clean host directory that a path through /proc/<pid>/root
+// or /proc/<pid>/cwd leads to, and any other path cleaned. Such a path can go
 // through /proc again, any number of times. The working directory of a process
-// is not known, so it counts as the root.
+// is not known, so it counts as the root. A tenant writes the path, so it is
+// cleaned once and each hop only moves along it.
 func behindProc(p string) (dir string, through bool) {
-	for {
-		// The match ends with the slash after the link, or at the end of p.
-		m := hostProcRoot.FindStringIndex(p)
-		if m == nil {
-			return p, through
+	p = path.Clean(p)
+	at := 0
+	// The match ends with the slash after the link, or at the end of the path.
+	for m := hostProcRoot.FindStringIndex(p); m != nil; m = hostProcRoot.FindStringIndex(p[at:]) {
+		through = true
+		end := at + m[1]
+		if p[end-1] != '/' {
+			return "/", true
 		}
-		p, through = normalizeHostPath("/"+p[m[1]:]), true
+		at = end - 1
 	}
+	return normalizeHostPath(p[at:]), through
 }
 
 // checkGPUEnvBypass flags containers that set NVIDIA_VISIBLE_DEVICES by hand

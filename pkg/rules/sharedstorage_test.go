@@ -5,6 +5,7 @@ package rules_test
 
 import (
 	"fmt"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -507,5 +508,33 @@ func TestScaleDriverWithoutSettings(t *testing.T) {
 	with := docs(driver, scaleConfig(`{"clusters":[{"id":"1","secureSslMode":true}]}`))
 	if said := judge(t, with, rules.Options{}).said("GPW-071", rules.SkipNotJudged); strings.Contains(said, note) {
 		t.Errorf("with settings: %q", said)
+	}
+}
+
+// A tenant writes the path, so following it through /proc must not copy it at
+// every step. The bytes allocated are counted, which a busy machine does not
+// change the way it changes the time.
+func TestKubeletVolumeLongPath(t *testing.T) {
+	rs, err := rules.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs = slices.DeleteFunc(rs, func(r rules.Rule) bool { return r.ID != "GPW-072" })
+	for end, want := range map[string]int{"/etc": 0, "/var/lib/kubelet/pods": 1} {
+		p := strings.Repeat("/proc/1/root", 20000) + end
+		res, err := collect.Decode([]byte("apiVersion: v1\nkind: Pod\nmetadata: {name: p, namespace: team}\nspec: {containers: [{name: c, image: i}], volumes: [{name: v, hostPath: {path: '" + p + "'}}]}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		found := rules.EvaluateWith(rs, res, rules.Options{})
+		runtime.ReadMemStats(&after)
+		if len(found) != want {
+			t.Errorf("%s: %d findings, want %d", end, len(found), want)
+		}
+		if used := after.TotalAlloc - before.TotalAlloc; used > uint64(1000*len(p)) {
+			t.Errorf("%s: %d bytes allocated for a path of %d", end, used, len(p))
+		}
 	}
 }
