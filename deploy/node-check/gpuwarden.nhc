@@ -18,7 +18,7 @@ function gpuwarden_started() { # start time of a process that still runs
 }
 
 function check_gpuwarden_node() {
-    local line='' out pid i rc=124 old='' since='' bin=${GPUWARDEN_BIN:-/usr/local/bin/gpuwarden}
+    local line='' killed='' out pid i rc=124 old='' since='' bin=${GPUWARDEN_BIN:-/usr/local/bin/gpuwarden}
     local wait_s=${GPUWARDEN_WAIT:-10} run=${GPUWARDEN_RUN:-/run}
     local stuck=$run/gpuwarden-node-check.stuck
 
@@ -43,6 +43,7 @@ function check_gpuwarden_node() {
         sleep 0.1
     done
     if [[ $'\n'$(jobs -rp)$'\n' == *$'\n'$pid$'\n'* ]]; then
+        killed="not finished: killed after $wait_s s"
         kill -KILL "$pid" 2>/dev/null
         sleep 0.5
         if [[ $since && $(gpuwarden_started "$pid") == "$since" ]]; then
@@ -54,6 +55,7 @@ function check_gpuwarden_node() {
     fi
     line=$(head -c 4096 "$out")
     rm -f "$out"
+    [[ -z $killed ]] || line=$killed${line:+", it had written: $line"}
     if [[ $rc -eq 1 ]]; then
         die 1 "check_gpuwarden_node:  $line"
         return 1
