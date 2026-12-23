@@ -88,12 +88,24 @@ case "$*" in
 	echo
 	echo "SlurmDBD configuration:"
 	echo "PidFile                = /run/slurmdbd.pid"
+	[ -z "${STUB_PURGE-NONE}" ] || echo "PurgeJobAfter          = ${STUB_PURGE-NONE}"
 	[ -z "${STUB_PRIVATE-none}" ] || echo "PrivateData            = ${STUB_PRIVATE-none}"
 	echo "SlurmUser              = slurm(990)"
 	;;
 *"show user"*) echo "${STUB_LEVEL-None}" ;;
 *) exit 1 ;;
 esac
+`,
+	"sdiag": `#!/usr/bin/env bash
+[ "${STUB_QUEUE-0}" != unreadable ] || { echo "sdiag: error: no" >&2; exit 1; }
+queue=${STUB_QUEUE-0}
+# A queue that drains: empty once the script has waited.
+[ "$queue" != drains ] || { queue=7; [ ! -e "$STUB_LOG.slept" ] || queue=0; }
+echo "Agent queue size:    0"
+echo "DBD Agent queue size: $queue"
+`,
+	"sleep": `#!/usr/bin/env bash
+echo "$1" >>"$STUB_LOG.slept"
 `,
 	"id": `#!/usr/bin/env bash
 case $1 in
@@ -171,10 +183,22 @@ func load(t *testing.T, dir string, names []string) *correlate.Dataset {
 	return d
 }
 
+// outDir is a folder that only its owner can write to, in one too.
+func outDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, d := range []string{dir, filepath.Dir(dir)} {
+		if err := os.Chmod(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
 const noon = "2026-03-03T12:00:00Z"
 
 func TestExportsTheLastDaysAndCorrelateReadsThem(t *testing.T) {
-	dir := t.TempDir()
+	dir := outDir(t)
 	r := export(t, dir, noon, "")
 	want := []string{"sacct-2026-03-01.txt", "sacct-2026-03-02.txt"}
 	if r.code != 0 || !slices.Equal(files(t, dir), want) {
@@ -208,8 +232,8 @@ func TestExportsTheLastDaysAndCorrelateReadsThem(t *testing.T) {
 // The periods meet at UTC midnight whatever the local clock does. Europe moves
 // its clocks on 29 March 2026.
 func TestDaysMeetAcrossADaylightSavingChange(t *testing.T) {
-	dir := t.TempDir()
-	for _, now := range []string{"2026-03-28T23:30:00Z", "2026-03-29T22:30:00Z", "2026-03-30T00:05:00Z"} {
+	dir := outDir(t)
+	for _, now := range []string{"2026-03-28T23:30:00Z", "2026-03-29T22:30:00Z", "2026-03-30T00:25:00Z"} {
 		if r := export(t, dir, now, ""); r.code != 0 {
 			t.Fatalf("%s: exit %d %s", now, r.code, r.msg)
 		}
@@ -231,7 +255,7 @@ func TestDaysMeetAcrossADaylightSavingChange(t *testing.T) {
 }
 
 func TestOldSlurmWithoutSomeColumns(t *testing.T) {
-	dir := t.TempDir()
+	dir := outDir(t)
 	r := export(t, dir, noon, "", "STUB_COLUMNS=Cluster")
 	if r.code != 0 || !strings.Contains(r.log, "AllocTRES,Cluster\n") || strings.Contains(r.log, "Restarts") {
 		t.Fatalf("exit %d %s\n%s", r.code, r.msg, r.log)
@@ -257,7 +281,7 @@ func TestNothingIsLeftOfAFailedExport(t *testing.T) {
 		// ulimit -f counts blocks of 1024 bytes: writes fail as on a full disk.
 		"the disk is full": {limit: "trap '' XFSZ; ulimit -f 4; ", env: []string{"STUB_ROWS=500"}, code: 3, want: "write"},
 	} {
-		dir := t.TempDir()
+		dir := outDir(t)
 		r := export(t, dir, noon, c.limit, c.env...)
 		if r.code != c.code || !strings.Contains(r.msg, c.want) {
 			t.Errorf("%s: exit %d, want %d with %q\n%s", name, r.code, c.code, c.want, r.msg)
@@ -269,7 +293,7 @@ func TestNothingIsLeftOfAFailedExport(t *testing.T) {
 }
 
 func TestADayThatFailsDoesNotStopTheOthers(t *testing.T) {
-	dir := t.TempDir()
+	dir := outDir(t)
 	r := export(t, dir, noon, "", "STUB_MODE=fail-one-day")
 	if r.code != 3 || !slices.Equal(files(t, dir), []string{"sacct-2026-03-02.txt"}) {
 		t.Errorf("exit %d %v\n%s", r.code, files(t, dir), r.msg)
@@ -292,7 +316,7 @@ func TestOnlyACallerWhoSeesAllJobsExports(t *testing.T) {
 		"private in slurmdbd only":  {[]string{"STUB_PRIVATE=jobs", "STUB_LOCAL_PRIVATE=none"}, 5},
 		"slurmdbd does not say":     {[]string{"STUB_PRIVATE="}, 5},
 	} {
-		dir := t.TempDir()
+		dir := outDir(t)
 		r := export(t, dir, noon, "", c.env...)
 		if r.code != c.code || (c.code != 0) != (len(files(t, dir)) == 0) {
 			t.Errorf("%s: exit %d, want %d, files %v\n%s", name, r.code, c.code, files(t, dir), r.msg)
@@ -306,5 +330,184 @@ func TestOnlyACallerWhoSeesAllJobsExports(t *testing.T) {
 func TestUsageAndDirectory(t *testing.T) {
 	if r := export(t, filepath.Join(t.TempDir(), "absent"), noon, ""); r.code != 4 {
 		t.Errorf("absent directory: exit %d %s", r.code, r.msg)
+	}
+}
+
+func mkdir(t *testing.T, path string, mode os.FileMode) string {
+	t.Helper()
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// Whoever can write to the folder, or to one above it, can put links in the
+// way of a script that runs as root, or files that pass for exports.
+func TestAFolderThatOthersCanWriteToIsRefused(t *testing.T) {
+	for name, c := range map[string]struct {
+		parent, out os.FileMode
+		code        int
+	}{
+		"private":                  {0o700, 0o700, 0},
+		"others can read":          {0o755, 0o755, 0},
+		"the group can write":      {0o700, 0o770, 4},
+		"everybody can write":      {0o700, 0o707, 4},
+		"sticky, the folder":       {0o700, 0o777 | os.ModeSticky, 4},
+		"a parent others write to": {0o777, 0o700, 4},
+		// Like /tmp: others cannot rename or remove what is not theirs.
+		"a sticky parent": {0o777 | os.ModeSticky, 0o700, 0},
+	} {
+		base := outDir(t)
+		parent := mkdir(t, filepath.Join(base, "p"), c.parent)
+		out := mkdir(t, filepath.Join(parent, "out"), c.out)
+		r := export(t, out, noon, "")
+		if r.code != c.code || (c.code != 0) != (len(files(t, out)) == 0) || (c.code != 0) != (r.log == "") {
+			t.Errorf("%s: exit %d, want %d, files %v\n%s", name, r.code, c.code, files(t, out), r.msg)
+		}
+	}
+	base := outDir(t)
+	out := mkdir(t, filepath.Join(base, "out"), 0o700)
+	if err := os.Symlink(out, filepath.Join(base, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if r := export(t, filepath.Join(base, "link"), noon, ""); r.code != 4 || !strings.Contains(r.msg, "symbolic link") {
+		t.Errorf("a link: exit %d %s", r.code, r.msg)
+	}
+}
+
+func TestAnExistingDayMustBeAFileOfTheCaller(t *testing.T) {
+	for name, make := range map[string]func(path, other string) error{
+		"a link":         func(p, other string) error { return os.Symlink(other, p) },
+		"a link to none": func(p, other string) error { return os.Symlink(other+".none", p) },
+		"a folder":       func(p, _ string) error { return os.Mkdir(p, 0o700) },
+	} {
+		dir := outDir(t)
+		other := filepath.Join(outDir(t), "other")
+		if err := os.WriteFile(other, []byte("keep"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := make(filepath.Join(dir, "sacct-2026-03-02.txt"), other); err != nil {
+			t.Fatal(err)
+		}
+		r := export(t, dir, noon, "")
+		if r.code != 4 || !strings.Contains(r.msg, "sacct-2026-03-02.txt") || !slices.Contains(files(t, dir), "sacct-2026-03-01.txt") {
+			t.Errorf("%s: exit %d %v\n%s", name, r.code, files(t, dir), r.msg)
+		}
+		if b, _ := os.ReadFile(other); string(b) != "keep" {
+			t.Errorf("%s: the other file was written", name)
+		}
+	}
+}
+
+func TestOldWorkFoldersAreRemoved(t *testing.T) {
+	dir := outDir(t)
+	elsewhere := outDir(t)
+	old := time.Now().Add(-72 * time.Hour)
+	for _, n := range []string{".export.killed", ".export.newone"} {
+		mkdir(t, filepath.Join(dir, n), 0o700)
+		if err := os.WriteFile(filepath.Join(dir, n, "table"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, p := range []string{filepath.Join(dir, ".export.killed"), elsewhere} {
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(dir, ".export.linked")); err != nil {
+		t.Fatal(err)
+	}
+	if r := export(t, dir, noon, ""); r.code != 0 {
+		t.Fatalf("exit %d %s", r.code, r.msg)
+	}
+	want := []string{".export.linked", ".export.newone", "sacct-2026-03-01.txt", "sacct-2026-03-02.txt"}
+	if !slices.Equal(files(t, dir), want) {
+		t.Errorf("%v", files(t, dir))
+	}
+	if _, err := os.Stat(elsewhere); err != nil {
+		t.Error(err)
+	}
+}
+
+func header(t *testing.T, dir string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, "sacct-2026-03-02.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	line, _, _ := strings.Cut(string(b), "\n")
+	return line
+}
+
+// What slurmctld has not sent to slurmdbd yet is not in sacct.
+func TestQueueOfSlurmctld(t *testing.T) {
+	for queue, c := range map[string]struct {
+		code  int
+		files int
+		want  string
+	}{
+		"0":          {0, 2, "queue=empty"},
+		"drains":     {0, 2, "queue=empty"},
+		"3":          {3, 0, ""},
+		"unreadable": {0, 2, "queue=unknown"},
+		"odd":        {0, 2, "queue=unknown"},
+	} {
+		dir := outDir(t)
+		r := export(t, dir, noon, "", "STUB_QUEUE="+queue)
+		if r.code != c.code || len(files(t, dir)) != c.files {
+			t.Errorf("%s: exit %d %v\n%s", queue, r.code, files(t, dir), r.msg)
+			continue
+		}
+		if c.files > 0 && !strings.HasSuffix(header(t, dir), " "+c.want) {
+			t.Errorf("%s: %s", queue, header(t, dir))
+		}
+		if c.code == 3 && !strings.Contains(r.msg, "DBD Agent queue") {
+			t.Errorf("%s: %s", queue, r.msg)
+		}
+	}
+}
+
+func TestPurgedDaysAreNotWritten(t *testing.T) {
+	const night = "2026-03-03T00:20:00Z"
+	both := []string{"sacct-2026-03-01.txt", "sacct-2026-03-02.txt"}
+	last := both[1:]
+	for name, c := range map[string]struct {
+		purge, now string
+		code       int
+		want       []string
+	}{
+		"not purged":                 {"NONE", night, 0, both},
+		"months":                     {"1 months*", night, 0, both},
+		"days":                       {"1 days", night, 0, last},
+		"hours":                      {"48 hours", night, 0, last},
+		"yesterday may be gone":      {"1 days", noon, 3, nil},
+		"a few hours":                {"6 hours*", night, 3, nil},
+		"a value nobody can read":    {"soon", night, 3, nil},
+		"slurmdbd does not say this": {"", night, 3, nil},
+	} {
+		dir := outDir(t)
+		r := export(t, dir, c.now, "", "STUB_PURGE="+c.purge)
+		if r.code != c.code || !slices.Equal(files(t, dir), c.want) {
+			t.Errorf("%s: exit %d %v, want %d %v\n%s", name, r.code, files(t, dir), c.code, c.want, r.msg)
+		}
+		if len(c.want) < 2 && !strings.Contains(r.msg, "PurgeJobAfter") {
+			t.Errorf("%s: %s", name, r.msg)
+		}
+	}
+}
+
+func TestADayWaitsAQuarterOfAnHour(t *testing.T) {
+	dir := outDir(t)
+	if r := export(t, dir, "2026-03-03T00:14:59Z", ""); r.code != 0 || !slices.Equal(files(t, dir), []string{"sacct-2026-03-01.txt"}) {
+		t.Fatalf("exit %d %v %s", r.code, files(t, dir), r.msg)
+	}
+	if r := export(t, dir, "2026-03-03T00:15:00Z", ""); r.code != 0 || len(files(t, dir)) != 2 {
+		t.Errorf("exit %d %v %s", r.code, files(t, dir), r.msg)
+	}
+	if r := export(t, outDir(t), "2099-01-01T12:00:00Z", ""); r.code != 2 {
+		t.Errorf("a time in the future: exit %d %s", r.code, r.msg)
 	}
 }
