@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -559,23 +560,29 @@ func TestProbesOfAnotherPlatformDoNotCountAsFoundNothing(t *testing.T) {
 	}
 }
 
-// Declaring platform namespaces leaves only the rules that do not count them
-// as tenants open.
+// Declaring platform namespaces leaves open only the rules that do not count
+// them as tenants, and those a sharing config there can change.
 func TestPlatformNamespacesLeaveOnlyTheirRulesOpen(t *testing.T) {
 	r := scanReport(t, nil)
 	r.Scope.PlatformNamespaces = []string{"cert-manager"}
 	res := Assess(load(t), r, allProbes(verify.Pass, verify.NotFound))
-	if a := find(t, res, aiAccess); a.Rank() != RankNothing {
-		t.Errorf("a control of rules that judge platform namespaces: %+v", a.Gaps)
-	}
-	a := find(t, res, "SP 800-53 AC-6")
-	var open []string
-	for _, g := range a.Gaps {
-		open = append(open, g.ID)
-	}
-	slices.Sort(open)
-	if !slices.Equal(open, []string{"GPW-042", "GPW-051", "GPW-054"}) {
-		t.Errorf("open: %v", open)
+	for control, want := range map[string][]string{
+		aiAccess:          {"GPW-009"},
+		"SP 800-53 AC-3":  {"GPW-009", "GPW-047", "GPW-053", "GPW-066"},
+		"SP 800-53 AC-6":  {"GPW-042", "GPW-051", "GPW-054"},
+		"SP 800-53 SC-39": nil,
+	} {
+		var open []string
+		for _, g := range find(t, res, control).Gaps {
+			// Fabric rules are open anyway: they did not run in this scan.
+			if strings.Contains(g.Why, "platform namespaces") {
+				open = append(open, g.ID)
+			}
+		}
+		slices.Sort(open)
+		if !slices.Equal(open, want) {
+			t.Errorf("%s open: %v, want %v", control, open, want)
+		}
 	}
 }
 
@@ -588,6 +595,9 @@ func TestPlatformRulesMatchTheSchema(t *testing.T) {
 	if !strings.Contains(string(doc), "not judged as tenants by "+platformRules+".") {
 		t.Error("docs/report.schema.json names other rules than " + platformRules)
 	}
+	if !strings.Contains(string(doc), "count for GPW-009, 045 and 047") {
+		t.Error("docs/report.schema.json leaves out the rules a sharing config changes")
+	}
 	for id, want := range map[string]bool{"GPW-033": false, "GPW-034": true, "GPW-039": true, "GPW-040": false,
 		"GPW-042": true, "GPW-047": false, "GPW-055": false, "GPW-056": true, "GPW-066": true, "GPW-067": false} {
 		if skipsPlatformNamespaces(id) != want {
@@ -596,36 +606,86 @@ func TestPlatformRulesMatchTheSchema(t *testing.T) {
 	}
 }
 
+// A sharing config in tenant-a renames the GPU. It is read only when the
+// namespace is declared, and tenant-b then counts as requesting a GPU.
+const renamedInTenant = `
+apiVersion: nvidia.com/v1
+kind: ClusterPolicy
+metadata: {name: policy}
+spec: {devicePlugin: {config: {name: plugin-config, default: any}}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: plugin-config, namespace: tenant-a}
+data:
+  any: |
+    version: v1
+    sharing:
+      timeSlicing:
+        resources: [{name: nvidia.com/gpu, rename: example.com/widget, replicas: 4}]
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata: {name: nvidia}
+handler: nvidia
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: b, namespace: tenant-b}
+spec:
+  runtimeClassName: nvidia
+  containers:
+    - name: c
+      env: [{name: NVIDIA_VISIBLE_DEVICES, value: all}]
+      resources: {limits: {example.com/widget: 1}}
+`
+
 // A rule that loses findings when its namespace is declared a platform
-// namespace must be in the list.
+// namespace must be in one of the two lists.
 func TestNoOtherRuleDropsPlatformNamespaces(t *testing.T) {
-	dr, err := collect.ScanDir("../../test/fixtures/bad")
-	if err != nil {
+	renamed := t.TempDir()
+	if err := os.WriteFile(filepath.Join(renamed, "renamed.yaml"), []byte(renamedInTenant), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	namespaces := map[string]bool{}
-	for _, r := range dr.Resources {
-		namespaces[r.Namespace()] = true
-		if r.Kind() == "Namespace" || r.Kind() == "Project" {
-			namespaces[r.Name()] = true
-		}
-	}
-	delete(namespaces, "")
-	found := func(o rules.Options) map[string]int {
-		ran, err := rules.Run(context.Background(), catalogue(t), dr.Resources, o)
+	lost := map[string]bool{}
+	for _, dir := range []string{"../../test/fixtures/bad", renamed} {
+		dr, err := collect.ScanDir(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		n := map[string]int{}
-		for _, f := range ran.Findings {
-			n[f.RuleID]++
+		namespaces := map[string]bool{}
+		for _, r := range dr.Resources {
+			namespaces[r.Namespace()] = true
+			if r.Kind() == "Namespace" || r.Kind() == "Project" {
+				namespaces[r.Name()] = true
+			}
 		}
-		return n
+		delete(namespaces, "")
+		found := func(o rules.Options) map[string]int {
+			ran, err := rules.Run(context.Background(), catalogue(t), dr.Resources, o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n := map[string]int{}
+			for _, f := range ran.Findings {
+				n[f.RuleID]++
+			}
+			return n
+		}
+		declared := found(rules.Options{PlatformNamespaces: slices.Collect(maps.Keys(namespaces))})
+		for id, n := range found(rules.Options{}) {
+			if declared[id] >= n {
+				continue
+			}
+			lost[id] = true
+			if !skipsPlatformNamespaces(id) && !readsSharingNames(id) {
+				t.Errorf("%s: %d findings, %d with every namespace declared", id, n, declared[id])
+			}
+		}
 	}
-	declared := found(rules.Options{PlatformNamespaces: slices.Collect(maps.Keys(namespaces))})
-	for id, n := range found(rules.Options{}) {
-		if declared[id] < n && !skipsPlatformNamespaces(id) {
-			t.Errorf("%s: %d findings, %d with every namespace declared", id, n, declared[id])
+	for _, id := range []string{"GPW-009", "GPW-047"} {
+		if !lost[id] {
+			t.Errorf("%s: the renamed GPU case no longer clears it", id)
 		}
 	}
 }

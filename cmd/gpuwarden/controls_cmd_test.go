@@ -164,7 +164,7 @@ func TestControlsSwappedCheckIsNotTheBestResult(t *testing.T) {
 
 // A profile declares platform namespaces. A control whose rules judge them
 // anyway can still have the best result.
-func TestControlsOpenShiftProfileKeepsUnaffectedControls(t *testing.T) {
+func TestControlsOpenShiftProfileDeclaresANamespace(t *testing.T) {
 	_, fine, _ := strings.Cut(twoTenants, "---\n")
 	dir := t.TempDir()
 	writeFile(t, dir, "pods.yaml", fine)
@@ -182,9 +182,91 @@ func TestControlsOpenShiftProfileKeepsUnaffectedControls(t *testing.T) {
 	_, out, errOut := capture(t, func() int {
 		return run([]string{"controls", "--results", scan, "--verify", tempFile(t, "v.json", string(data))})
 	})
-	_, line, _ := strings.Cut(out, "evidence toward AI Conformance 1.37 secure_accelerator_access ")
-	line, _, _ = strings.Cut(line, "\n")
-	if !strings.HasSuffix(line, bestResult) || !strings.Contains(out, "platform namespaces") {
-		t.Errorf("%s\n%s%s", line, out, errOut)
+	// The profile declares cert-manager, so the rules a sharing config there
+	// could change stay open. A control without such rules says nothing of it.
+	block := func(control string) string {
+		_, b, _ := strings.Cut(out, "evidence toward "+control+" for the objects scanned on ")
+		b, _, _ = strings.Cut(b, "\nevidence toward ")
+		b, _, _ = strings.Cut(b, "\n\n")
+		return b
+	}
+	ai := block("AI Conformance 1.37 secure_accelerator_access")
+	first, _, _ := strings.Cut(ai, "\n")
+	if first == "" || strings.HasSuffix(first, bestResult) || !strings.Contains(ai, "sharing config") {
+		t.Errorf("%s\n%s%s", ai, out, errOut)
+	}
+	if sc := block("SP 800-53 SC-39"); sc == "" || strings.Contains(sc, "platform namespaces") {
+		t.Errorf("SC-39: %s\n%s", sc, out)
+	}
+}
+
+// A sharing config in a declared namespace renames the GPU. The new name then
+// counts as a GPU request, which clears findings of GPW-009 and GPW-047.
+func TestControlsSharingConfigInPlatformNamespace(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "renamed.yaml", `
+apiVersion: nvidia.com/v1
+kind: ClusterPolicy
+metadata: {name: policy}
+spec: {devicePlugin: {config: {name: plugin-config, default: any}}}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: plugin-config, namespace: tenant-a}
+data:
+  any: |
+    version: v1
+    sharing:
+      timeSlicing:
+        resources: [{name: nvidia.com/gpu, rename: example.com/widget, replicas: 4}]
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata: {name: nvidia}
+handler: nvidia
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: b, namespace: tenant-b}
+spec:
+  runtimeClassName: nvidia
+  containers:
+    - name: c
+      env: [{name: NVIDIA_VISIBLE_DEVICES, value: all}]
+      resources: {limits: {example.com/widget: 1}}
+`)
+	var probes []verify.ProbeResult
+	for _, p := range verify.All() {
+		probes = append(probes, verify.ProbeResult{ID: p.ID, Name: p.Name, Verdict: verify.Pass,
+			Broken: &verify.ModeResult{Outcome: verify.Found}, Isolated: &verify.ModeResult{Outcome: verify.NotFound}})
+	}
+	data, err := verify.Marshal(verify.BuildReport(verify.Meta{CLI: "kubectl", Platform: "kubernetes"}, probes))
+	if err != nil {
+		t.Fatal(err)
+	}
+	probed := tempFile(t, "v.json", string(data))
+	result := func(extra ...string) (string, string) {
+		scan := filepath.Join(t.TempDir(), "scan.json")
+		capture(t, func() int { return run(append([]string{"scan", "--dir", dir, "--json", scan}, extra...)) })
+		_, out, errOut := capture(t, func() int {
+			return run([]string{"controls", "--results", scan, "--verify", probed})
+		})
+		_, block, ok := strings.Cut(out, "evidence toward AI Conformance 1.37 secure_accelerator_access ")
+		if !ok {
+			t.Fatalf("no result: %s%s", out, errOut)
+		}
+		block, _, _ = strings.Cut(block, "\nevidence toward ")
+		return out, block
+	}
+	out, _ := result()
+	for _, id := range []string{"GPW-009", "GPW-047"} {
+		if !strings.Contains(out, id+" (1 finding)") {
+			t.Fatalf("%s not found without the option:\n%s", id, out)
+		}
+	}
+	out, after := result("--platform-namespaces", "tenant-a")
+	first, _, _ := strings.Cut(after, "\n")
+	if strings.HasSuffix(first, bestResult) || !strings.Contains(after, "sharing config") {
+		t.Errorf("looks clean with the config in a declared namespace:\n%s", out)
 	}
 }

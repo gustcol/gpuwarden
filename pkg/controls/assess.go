@@ -184,6 +184,13 @@ func skipsPlatformNamespaces(id string) bool {
 	return err == nil && (n >= 34 && n <= 39 || n == 42 || n >= 48 && n <= 54 || n >= 56 && n <= 66)
 }
 
+// readsSharingNames lists the rules that fire on a missing GPU request, or per
+// requested resource. A GPU sharing config in a declared namespace adds names
+// that count as a GPU, so declaring the namespace can change their findings.
+func readsSharingNames(id string) bool {
+	return id == "GPW-009" || id == "GPW-045" || id == "GPW-047"
+}
+
 // scanStates says for each rule of the scan how many findings it has and
 // whether it judged all of its input.
 func scanStates(r report.Report) map[string]state {
@@ -237,6 +244,9 @@ func scanStates(r report.Report) map[string]state {
 		// as tenants, and nothing checks that the operator was right.
 		if s.gap == "" && r.Scope != nil && len(r.Scope.PlatformNamespaces) > 0 && skipsPlatformNamespaces(rule.ID) {
 			s.gap = "platform namespaces were declared, which this rule does not judge as tenants"
+		}
+		if s.gap == "" && r.Scope != nil && len(r.Scope.PlatformNamespaces) > 0 && readsSharingNames(rule.ID) {
+			s.gap = "platform namespaces were declared, and a GPU sharing config in one changes what counts as a GPU request"
 		}
 		states[rule.ID] = s
 	}

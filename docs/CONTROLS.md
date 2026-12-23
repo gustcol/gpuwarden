@@ -52,9 +52,17 @@ rule counts as `found nothing` when the scan was narrowed with:
 Platform namespaces, from `--platform-namespaces`, a config file or a
 `--profile`, are read, but GPW-034 to 039, 042, 048 to 054 and 056 to 066 do
 not count them as tenants, and nothing can check that they hold no tenant. Those
-rules are then not fully judged. The other rules are not affected, so a control
-that maps none of them can still end in
-`nothing found by the mapped rules and probes`.
+rules are then not fully judged.
+
+GPW-009, 045 and 047 are not fully judged either. A GPU sharing config in a
+declared namespace is read, and the resource names it advertises then count as a
+GPU request. That can clear a finding of these rules.
+
+A control that maps none of these rules can still end in
+`nothing found by the mapped rules and probes`. AI Conformance
+`secure_accelerator_access` maps GPW-009, so it cannot with any declared
+platform namespace. That includes `--profile openshift`, which declares
+`cert-manager`.
 
 A probe that passed on another platform than the scan's is not fully judged
 either, such as an `openshift` or docker host run next to a `kubernetes` scan. A
