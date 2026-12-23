@@ -915,6 +915,8 @@ infrastructure:          # subnet manager, storage, gateways
 ```
 
 List every host port that UFM shows, under a tenant or under `infrastructure`.
+One listed GUID accounts for one port. If two ports depend on the same GUID,
+both are reported as unaccounted for.
 A switch port needs no entry when UFM's system list also calls its GUID a
 switch; calling itself a switch port is not enough. A switch GUID that is a
 member of a partition does need one.

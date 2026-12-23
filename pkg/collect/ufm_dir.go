@@ -209,29 +209,65 @@ func UFMFromDir(dir string) (*Result, error) {
 }
 
 // unmatchedPorts lists the host ports that tenants.yaml does not account for.
-// A port name starts with a GUID and there is a "guid" field; the guide does
-// not say which is the port's. Either one matches only when no other port has
-// it, so a node GUID can't stand for two ports. A port that calls itself a
-// switch port is left out only if UFM also lists both values as a switch.
+// A port has a "guid" field and a name that starts with a GUID. In the guide's
+// examples both are the port's GUID; either one is accepted. A listed GUID
+// accounts for one port at most, whichever field it shows in: a port takes a
+// GUID only when no other port still waiting holds it, so ports that depend on
+// the same one are all listed. A port that calls itself a switch port is left
+// out only if UFM also lists both values as a switch.
 func unmatchedPorts(ports []ufmPort, known, switches map[string]bool) []string {
-	start := func(p ufmPort) string {
-		prefix, _, _ := strings.Cut(p.Name, "_")
-		guid, _ := ufmGUID(prefix) // "" for a zero GUID, which is never listed
-		return guid
-	}
-	byStart, byGUID := map[string]int{}, map[string]int{}
+	var hosts []ufmPort
+	var values [][]string // the GUIDs of each host port, each once
+	holders := map[string][]int{}
+	waiting := map[string]int{} // unmatched ports that hold a GUID
 	for _, p := range ports {
-		byStart[start(p)]++
-		byGUID[p.GUID]++
+		prefix, _, _ := strings.Cut(p.Name, "_")
+		start, ok := ufmGUID(prefix)
+		if p.Description == ufmSwitchPort && switches[start] && switches[p.GUID] {
+			continue
+		}
+		own := []string{p.GUID}
+		if ok && start != p.GUID {
+			own = append(own, start)
+		}
+		for _, g := range own {
+			holders[g] = append(holders[g], len(hosts))
+			waiting[g]++
+		}
+		hosts, values = append(hosts, p), append(values, own)
+	}
+	var ready []string
+	for g, n := range waiting {
+		if n == 1 && known["0x"+g] {
+			ready = append(ready, g)
+		}
+	}
+	// Matching a port can leave another as the only holder of its second GUID.
+	// What can be matched does not depend on the order.
+	matched := make([]bool, len(hosts))
+	for len(ready) > 0 {
+		g := ready[len(ready)-1]
+		ready = ready[:len(ready)-1]
+		if waiting[g] != 1 {
+			continue
+		}
+		for _, i := range holders[g] {
+			if matched[i] {
+				continue
+			}
+			matched[i] = true
+			for _, other := range values[i] {
+				waiting[other]--
+				if waiting[other] == 1 && known["0x"+other] {
+					ready = append(ready, other)
+				}
+			}
+			break
+		}
 	}
 	var out []string
-	for _, p := range ports {
-		s := start(p)
-		switch {
-		case p.Description == ufmSwitchPort && switches[s] && switches[p.GUID]:
-		case byStart[s] == 1 && known["0x"+s]:
-		case byGUID[p.GUID] == 1 && known["0x"+p.GUID]:
-		default:
+	for i, p := range hosts {
+		if !matched[i] {
 			out = append(out, fmt.Sprintf("port %s, guid 0x%s", p.Name, p.GUID))
 		}
 	}
