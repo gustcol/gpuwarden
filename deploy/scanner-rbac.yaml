@@ -107,6 +107,14 @@ rules:
   - apiGroups: ["resource.k8s.io"]
     resources: ["deviceclasses", "resourceslices", "resourceclaims", "resourceclaimtemplates"]
     verbs: ["get", "list"]
+  # Slurm on Kubernetes (optional): the Slinky and Soperator custom resources.
+  # Their slurm.conf is read from ConfigMaps. Secrets are never granted.
+  - apiGroups: ["slinky.slurm.net"]
+    resources: ["controllers", "nodesets"]
+    verbs: ["get", "list"]
+  - apiGroups: ["slurm.nebius.ai"]
+    resources: ["slurmclusters"]
+    verbs: ["get", "list"]
   # KubeRay (optional)
   - apiGroups: ["ray.io"]
     resources: ["rayclusters"]

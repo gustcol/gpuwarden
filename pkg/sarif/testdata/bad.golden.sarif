@@ -718,10 +718,10 @@
                 "text": "Validating webhook on pods can be skipped by pod labels or match conditions"
               },
               "fullDescription": {
-                "text": "Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip."
+                "text": "Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip. A webhook that serves one scheduler or one integration, such as slurm-bridge's, needs its condition. There, check that nothing it enforces is meant to hold for other pods, and enforce what is with a policy that every pod passes."
               },
               "help": {
-                "text": "Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip."
+                "text": "Remove the objectSelector and the matchConditions so the webhook sees every pod. Whoever creates a pod chooses its labels and annotations, so a selector or a condition on them is a switch the tenant can flip. A webhook that serves one scheduler or one integration, such as slurm-bridge's, needs its condition. There, check that nothing it enforces is meant to hold for other pods, and enforce what is with a policy that every pod passes."
               },
               "defaultConfiguration": {
                 "level": "error"

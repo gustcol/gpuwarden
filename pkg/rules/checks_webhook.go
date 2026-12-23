@@ -5,10 +5,13 @@ package rules
 
 import (
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -157,6 +160,69 @@ func matchConditionNames(w map[string]any) []string {
 	return names
 }
 
+// schedulerCondition matches the one condition that splits all pods in two:
+// every pod has a schedulerName, the API server fills it in.
+var schedulerCondition = regexp.MustCompile(`^object\.spec\.schedulerName\s*(==|!=)\s*("[a-z0-9.-]+"|'[a-z0-9.-]+')$`)
+
+func onlyScheduler(w map[string]any) (op, name string) {
+	conds := model.Slice(w, "matchConditions")
+	if len(conds) != 1 || len(model.Map(w, "objectSelector")) > 0 {
+		return "", ""
+	}
+	m := schedulerCondition.FindStringSubmatch(strings.TrimSpace(model.Str(conds[0], "expression")))
+	if m == nil {
+		return "", ""
+	}
+	return m[1], strings.Trim(m[2], `"'`)
+}
+
+// splitByScheduler reports whether w and another webhook of its configuration
+// are two halves of one: one for the pods of a scheduler, one for all others,
+// and everything else the same, the namespaceSelector included. Together they
+// see every pod that either of them selects.
+func splitByScheduler(w map[string]any, all []map[string]any) bool {
+	op, name := onlyScheduler(w)
+	if op == "" {
+		return false
+	}
+	rest := func(m map[string]any) map[string]any {
+		out := maps.Clone(m)
+		delete(out, "name")
+		delete(out, "matchConditions")
+		return out
+	}
+	return slices.ContainsFunc(all, func(other map[string]any) bool {
+		op2, name2 := onlyScheduler(other)
+		return op2 != "" && op2 != op && name2 == name && reflect.DeepEqual(rest(w), rest(other))
+	})
+}
+
+// splitLeftOut names the tenant namespaces that the halves of a split mutating
+// webhook do not select. GPW-039 does it for validating ones.
+func splitLeftOut(res model.Resource, all []model.Resource, sc *scope) []string {
+	webhooks := webhooksOf(res, kindMutatingWebhook)
+	var g grouper // namespace -> halves that skip it
+	for _, w := range webhooks {
+		sel := model.Map(w, "namespaceSelector")
+		if len(sel) == 0 || !coversPodCreation(w) || !splitByScheduler(w, webhooks) {
+			continue
+		}
+		labels := tenantNamespaceLabels(all, sc)
+		for _, ns := range sortedLabelNamespaces(labels) {
+			if !sc.slurm[ns] && !selectorMatches(sel, labels[ns]) {
+				g.add(ns, model.Str(w, "name"))
+			}
+		}
+	}
+	var out []string
+	g.each(func(ns string, names []string) {
+		out = append(out, sc.affects(fmt.Sprintf(
+			"%s pods by scheduler name, and neither namespaceSelector matches tenant namespace %s, so pods there are never changed",
+			subject(names, "splits", "split"), ns), ns))
+	})
+	return out
+}
+
 // checkWebhookSkippable flags a webhook of one kind on pods that only applies
 // to some pods (GPW-032 for validating, GPW-041 for mutating). The pod's
 // labels are written by whoever creates the pod, so the tenant picks the labels that keep the webhook away: leave
@@ -166,8 +232,12 @@ func matchConditionNames(w map[string]any) []string {
 // this finding go away. Webhooks of one configuration with the same selector
 // keys, or the same condition names, are reported together.
 func checkWebhookSkippable(kind string) checkFunc {
-	return func(res model.Resource, _ []model.Resource, sc *scope) []string {
-		return webhookSkippable(res, kind)
+	return func(res model.Resource, all []model.Resource, sc *scope) []string {
+		out := webhookSkippable(res, kind)
+		if kind == kindMutatingWebhook {
+			out = append(out, splitLeftOut(res, all, sc)...)
+		}
+		return out
 	}
 }
 
@@ -175,14 +245,15 @@ func webhookSkippable(res model.Resource, kind string) []string {
 	var out []string
 	{
 		var byKeys, byConds grouper
-		for _, w := range webhooksOf(res, kind) {
+		webhooks := webhooksOf(res, kind)
+		for _, w := range webhooks {
 			if !coversPodCreation(w) {
 				continue
 			}
 			if keys := selectorKeys(model.Map(w, "objectSelector")); len(keys) > 0 {
 				byKeys.add(strings.Join(keys, ", "), model.Str(w, "name"))
 			}
-			if names := matchConditionNames(w); len(names) > 0 {
+			if names := matchConditionNames(w); len(names) > 0 && !splitByScheduler(w, webhooks) {
 				byConds.add(strings.Join(names, ", "), model.Str(w, "name"))
 			}
 		}
@@ -307,7 +378,7 @@ func checkWebhookTenantService(res model.Resource, _ []model.Resource, sc *scope
 		services := map[string]map[string]bool{}
 		for _, w := range webhooksOf(res, kind) {
 			t := targetOf(w)
-			if !sc.workload(t.namespace) {
+			if !sc.workload(t.namespace) || sc.slurm[t.namespace] {
 				continue
 			}
 			g.add(t.namespace, model.Str(w, "name"))
@@ -449,7 +520,7 @@ func checkValidatingNamespaceCoverage(res model.Resource, all []model.Resource, 
 			labels = tenantNamespaceLabels(all, sc)
 		}
 		for _, ns := range sortedLabelNamespaces(labels) {
-			if !selectorMatches(sel, labels[ns]) {
+			if !sc.slurm[ns] && !selectorMatches(sel, labels[ns]) {
 				g.add(ns, model.Str(w, "name"))
 			}
 		}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/collect"
+	"github.com/gustcol/gpuwarden/pkg/model"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
@@ -598,5 +599,25 @@ func TestSharedVolumeDirectoryGrouped(t *testing.T) {
 		if f.AffectedNamespace == "team-0" && !strings.HasSuffix(f.Message, "and others; 9 other tenants in all") {
 			t.Error(f.Message)
 		}
+	}
+}
+
+// Shared storage is as real in a namespace declared to hold Slurm, so the
+// storage rules judge it as any other.
+func TestSharedStorageInSlurmNamespace(t *testing.T) {
+	m := docs(nfsPV("a", "slurm", "filer", "/x"), nfsPV("b", "team-b", "filer", "/x"),
+		"apiVersion: v1\nkind: Pod\nmetadata: {name: p, namespace: slurm}\nspec: {containers: [{name: c, image: i}], volumes: [{name: v, hostPath: {path: /var/lib/kubelet/pods}}]}")
+	o := rules.Options{SlurmNamespaces: []string{"slurm"},
+		SlurmClusters: []model.SlurmCluster{{Object: model.Resource{"apiVersion": "slinky.slurm.net/v1beta1", "kind": "Controller",
+			"metadata": map[string]any{"name": "c", "namespace": "slurm"}}}}}
+	if len(o.SlurmNamespacesWithoutCluster()) != 0 {
+		t.Fatal("the namespace holds no cluster, so the test shows nothing")
+	}
+	got := judge(t, m, o)
+	if n := len(got.of("GPW-068")); n != 2 {
+		t.Errorf("GPW-068: %d findings", n)
+	}
+	if n := len(got.of("GPW-072")); n != 1 {
+		t.Errorf("GPW-072: %d findings", n)
 	}
 }
