@@ -30,6 +30,19 @@ the text of the GitHub release. The version rules are in
   result named `system-namespaces`.
 - With two report files, one that cannot be written no longer leaves the other
   already replaced.
+- Also in 0.1.0: a tenant who can create pods could keep GPW-009 and GPW-047
+  quiet by requesting a GPU resource that does not exist, such as
+  `nvidia.com/mig-none`, on a pod with `nodeName`. Kubernetes starts such a pod.
+  These two rules now count a request only under a name the NVIDIA device
+  plugin or a sharing config can publish, or one a live node offers. When the
+  scan has nodes, a node also has to offer it, so a workload for a GPU node
+  pool that is scaled to zero can now be reported. GPW-009 also no longer
+  accepts an AMD or Intel request as a reason for `NVIDIA_VISIBLE_DEVICES`.
+- Also in 0.1.0: GPW-009 did not see GPUs asked for through a mount of
+  `/dev/null` below `/var/run/nvidia-container-devices`. It does now. This
+  matters where NVIDIA's container toolkit accepts device lists from volume
+  mounts and tenants may use hostPath volumes. Scan again if that is your
+  cluster.
 
 ## 0.1.0 - 2026-12-23
 

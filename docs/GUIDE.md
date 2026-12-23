@@ -820,12 +820,44 @@ Rule GPW-042 (binding to a tenant) belongs with the RBAC rules:
 | --- | --- | --- |
 | GPW-042 | high, critical for `*` or cluster-admin, or for a RoleBinding in a platform namespace | ClusterRoleBinding that gives a tenant service account (the default one too), the `system:serviceaccounts:<tenant>` group or a broad group a ClusterRole that allows wildcards, secrets get/list/watch, pods create, pods/exec create, nodes/proxy, escalate, bind or impersonate, or writes on webhook configurations, the NVIDIA ClusterPolicy or DRA DeviceClasses. A role that was not collected is reported as unreadable. Subjects that GPW-021 already reports (cluster-admin, admin or edit to a broad group, cluster-admin to a tenant service account group) are left to GPW-021. A RoleBinding is reported when it binds a tenant service account (or its group or user form) from another namespace, or a broad group (system:authenticated, system:serviceaccounts, anonymous) in any namespace: high, critical when the binding is in kube-system, an OpenShift, operator or declared platform namespace. RoleBindings in the account's own namespace are not reported. "Full cluster access" (critical) needs a wildcard resource with a write or wildcard verb in `*`, the core group or a privilege-bearing group (rbac, admissionregistration, certificates, authentication, authorization, apiextensions, apiregistration, oauth.openshift.io, user.openshift.io, security.openshift.io), or an unscoped escalate, bind or impersonate on a wildcard resource; a wildcard resource in other named API groups is high when it can write and not reported when read-only, except for secrets, OAuth tokens and identities. A wildcard verb on any resource is always at least high ("all verbs on ..."). Also covered: writes on CustomResourceDefinitions and APIServices, and deletecollection wherever delete counts. Also covered: writes on NetworkPolicies, namespace update or patch, ResourceQuota and LimitRange changes, pods/ephemeralcontainers and admission policies |
 
+GPW-009 reports the two ways a pod spec can ask NVIDIA's container toolkit for
+GPUs past the scheduler. Both are high.
+
+- `NVIDIA_VISIBLE_DEVICES` set in a container that does not request an NVIDIA
+  GPU (`amd.com/gpu` and `gpu.intel.com/*` requests do not excuse it). A
+  container that holds a GPU through DRA is left out.
+- A hostPath volume mounted below `/var/run/nvidia-container-devices`, with or
+  without a GPU request. The toolkit reads a `/dev/null` mounted there as the
+  name of a device (also the `cdi/` and `imex/` forms) when
+  `accept-nvidia-visible-devices-as-volume-mounts` is on, which it is not by
+  default, and takes it over the variable. The path is compared as written:
+  `/run/nvidia-container-devices` is not read. A mount with a `subPath`, an
+  `emptyDir` or a ConfigMap is not a `/dev/null` mount. Another host path is
+  reported too, since it may be a link to `/dev/null`. The device plugin's
+  `volume-mounts` strategy adds its own mounts at the runtime, not in the pod
+  spec.
+
+For GPW-009 and GPW-047 a request silences the finding only when it can be
+handed out. This matters with `nodeName`: the kubelet drops a resource its node
+does not have and starts the pod. The quantity must be above zero, and:
+
+- With Node objects that report `status.allocatable`, the named node has to
+  list the resource, or, without `nodeName` or when that node was not read, some
+  node has to. A GPU node pool that is scaled to zero therefore offers nothing.
+- Without such Node objects, and always for files, the name has to be
+  `nvidia.com/gpu`, a MIG profile such as `nvidia.com/mig-1g.5gb`, either with
+  `.shared`, or a name a sharing config in the input publishes. A live node can
+  also offer any other `nvidia.com/gpu.*` name; a node written in a file
+  cannot.
+- A resource a GPU DeviceClass names in `extendedResourceName` counts without a
+  node.
+
 Rules GPW-046, GPW-047 and GPW-052 cover GPU access outside the device plugin and batch queues:
 
 | Rule | Severity | What it reports |
 | --- | --- | --- |
 | GPW-046 | high | GPU operator ClusterPolicy with the container toolkit enabled and a volume-mounts or CDI device list strategy (toolkit or device plugin env `DEVICE_LIST_STRATEGY`, or `cdi.enabled`) that does not set toolkit env `ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false`: an unprivileged pod with `NVIDIA_VISIBLE_DEVICES=all` gets every GPU without requesting one |
-| GPW-047 | high | workload with a `runtimeClassName` whose RuntimeClass handler starts with `nvidia` and no GPU resource request |
+| GPW-047 | high | workload with a `runtimeClassName` whose RuntimeClass handler starts with `nvidia` and no NVIDIA GPU resource request that can be handed out (see above) |
 | GPW-052 | high | Kueue or Volcano is installed (a ClusterQueue, LocalQueue or Volcano Queue exists) and a GPU workload in a tenant namespace has no `kueue.x-k8s.io/queue-name` label (Volcano: `schedulerName` is not `volcano`) while the namespace has no GPU ResourceQuota. A Kueue ClusterQueue with an empty `namespaceSelector` (`{}` matches every namespace) is reported at medium severity under the same rule |
 
 Notes on GPW-046, GPW-047 and GPW-052:
@@ -1236,8 +1268,9 @@ Things worth knowing about these rules:
   The list is printed on stderr and recorded in the JSON report
   (`scope.platformNamespaces`) and the HTML header. Without the flag nothing is
   exempted.
-- A GPU is any `nvidia.com/*` resource, `amd.com/gpu`, `gpu.intel.com/*`, any
-  `rename` value of a sharing config in force, and `<name>.shared`. A node is a
+- A GPU is `nvidia.com/gpu`, `nvidia.com/gpu.*`, `nvidia.com/mig-*`,
+  `amd.com/gpu`, `gpu.intel.com/*`, any `rename` value of a sharing config in
+  force, and `<name>.shared`. GPW-009 and GPW-047 are stricter, see above. A node is a
   GPU node when one of them is allocatable with a positive quantity, and a pod
   asks for a GPU when it requests or limits one.
 - GPW-035 to GPW-038 see pods across namespaces. With `--namespace` a live scan

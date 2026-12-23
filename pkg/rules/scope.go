@@ -321,6 +321,10 @@ type scope struct {
 	tenantPatterns []string
 	// gpuNames caches the resource names the sharing configs advertise.
 	gpuNames map[string]bool
+	// nodeOffers and offered cache what the nodes have allocatable, see
+	// scope.allocatable.
+	nodeOffers map[string]map[string]any
+	offered    map[string]bool
 	// dra caches the DRA index of the scan.
 	dra *model.DRAIndex
 	// gpuDrivers holds Options.GPUDrivers.

@@ -60,11 +60,11 @@ rules:
     remediation: Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia). Get RDMA devices through a device plugin resource and IMEX channels through a ComputeDomain claim, not through /dev/infiniband or /dev/nvidia-caps-imex-channels. A tenant pod needs no IPMI device; leave BMC access to platform components.
 
   - id: GPW-009
-    title: NVIDIA_VISIBLE_DEVICES set without a GPU request
+    title: GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES or a device mount
     severity: high
     check: gpu-env-bypass
     controls: ["tenant-isolation/gpu"]
-    remediation: Remove the variable and request the GPU as a resource, so the scheduler and quotas see it.
+    remediation: Remove the variable, and any hostPath mount under /var/run/nvidia-container-devices, and request the GPU as a resource, so the scheduler and quotas see it. A request counts only under a name the NVIDIA device plugin publishes or a node offers. The mounts need a hostPath volume, so keep tenants from using one (the Pod Security baseline level does). Where volume mounts are accepted, turning the variable off for unprivileged pods does not stop them.
 
   - id: GPW-010
     title: Tenant namespace without NetworkPolicy
@@ -329,7 +329,7 @@ rules:
     severity: high
     check: gpu-toolkit-envvar
     controls: ["tenant-isolation/gpu"]
-    remediation: In the ClusterPolicy set toolkit.env ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false while the device list strategy is volume-mounts or CDI. Otherwise an unprivileged pod with NVIDIA_VISIBLE_DEVICES=all, set in the pod or baked into the image (nvidia/cuda images do this), gets every GPU without requesting one and skips the device plugin and the GPU quota. An image that sets the variable cannot be seen in the manifest, so confirm the fix with an active probe (a pod with no GPU request that runs nvidia-smi -L). Without a ClusterPolicy (drivers installed on the host) this rule reports nothing and the probe is the only check.
+    remediation: In the ClusterPolicy set toolkit.env ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false while the device list strategy is volume-mounts or CDI. Otherwise an unprivileged pod with NVIDIA_VISIBLE_DEVICES=all, set in the pod or baked into the image (nvidia/cuda images do this), gets every GPU without requesting one and skips the device plugin and the GPU quota. An image that sets the variable cannot be seen in the manifest, so confirm the fix with an active probe (a pod with no GPU request that runs nvidia-smi -L). Without a ClusterPolicy (drivers installed on the host) this rule reports nothing and the probe is the only check. Where volume mounts are accepted, also keep tenants from using hostPath volumes, since a mount of /dev/null asks for GPUs the same way (GPW-009).
 
   - id: GPW-047
     title: Workload uses the NVIDIA runtime class without requesting a GPU

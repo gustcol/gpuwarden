@@ -276,7 +276,8 @@ func checkHostPath(match func(string) bool, format string) checkFunc {
 // checkGPUEnvBypass flags containers that set NVIDIA_VISIBLE_DEVICES by hand
 // without requesting a GPU resource. Where the NVIDIA runtime is the default
 // runtime, that variable can expose GPUs the scheduler never assigned to the
-// pod, which bypasses the device plugin and any per-tenant GPU quota.
+// pod, which bypasses the device plugin and any per-tenant GPU quota. It also
+// reports the other way of asking, see deviceListMounts.
 func checkGPUEnvBypass(res model.Resource, all []model.Resource, sc *scope) []string {
 	spec, ok := model.PodSpec(res)
 	if !ok {
@@ -289,7 +290,12 @@ func checkGPUEnvBypass(res model.Resource, all []model.Resource, sc *scope) []st
 	// other containers.
 	dra := sc.draIndex(all)
 	for _, c := range model.Containers(spec) {
-		if dra.ContainerUsesGPU(res.Namespace(), spec, c) || requestsGPU(c, sc.gpuResources(all)) {
+		out = append(out, deviceListMounts(spec, c)...)
+		if dra.ContainerUsesGPU(res.Namespace(), spec, c) {
+			continue
+		}
+		requested, rejected := sc.nvidiaRequest(spec, c, all)
+		if requested {
 			continue
 		}
 		for _, e := range model.Slice(c, "env") {
@@ -305,27 +311,18 @@ func checkGPUEnvBypass(res model.Resource, all []model.Resource, sc *scope) []st
 				if len(model.Slice(c, "resources", "claims")) > 0 {
 					kinds = slices.Concat(kinds, draKinds)
 				}
-				out = append(out, sc.absent(msg, kinds...))
+				out = append(out, sc.absent(sc.rejectedRequest(msg, rejected), kinds...))
 			}
 		}
 	}
 	return out
 }
 
-// requestsGPU reports whether a container requests or limits a GPU resource
-// with a quantity above zero, see model.RequestsGPU. extra holds the names
-// the sharing configs advertise.
-//
-// An unreadable quantity is not a request here, which is right where a request
-// suppresses a finding (GPW-009). Where a request raises one, use
-// requestsGPUOrUnreadable.
-func requestsGPU(container map[string]any, extra map[string]bool) bool {
-	return model.RequestsGPU(container, extra)
-}
-
-// requestsGPUOrUnreadable is requestsGPU for the rules where a request raises
-// a finding (quota, queue, inventory): a GPU quantity that cannot be read
-// counts as a request.
+// requestsGPUOrUnreadable reports whether a container asks for a GPU resource,
+// for the rules where a request raises a finding (quota, queue, inventory): a
+// GPU quantity that cannot be read counts as a request. extra holds the names
+// the sharing configs advertise. Where a request suppresses a finding, use
+// scope.nvidiaRequest.
 func requestsGPUOrUnreadable(container map[string]any, extra map[string]bool) bool {
 	return model.RequestsGPUOrUnreadable(container, extra)
 }

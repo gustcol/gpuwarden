@@ -104,21 +104,6 @@ func hasGPURequest(spec map[string]any, all []model.Resource, sc *scope) bool {
 	return false
 }
 
-// hasNvidiaGPURequest reports whether a container asks for more than zero of
-// an NVIDIA GPU resource (nvidia.com/gpu, nvidia.com/gpu.*, nvidia.com/mig-*,
-// or a name a sharing config advertises). A zero quantity, a quantity that
-// cannot be read, or an AMD or Intel resource does not count: none of them
-// takes a GPU from the NVIDIA device plugin.
-func hasNvidiaGPURequest(spec map[string]any, all []model.Resource, sc *scope) bool {
-	extra := sc.gpuResources(all)
-	for _, c := range model.Containers(spec) {
-		if model.RequestsNvidiaGPU(c, extra) {
-			return true
-		}
-	}
-	return false
-}
-
 // checkNvidiaRuntimeNoGPU flags a workload that runs under the NVIDIA runtime
 // class without requesting a GPU. The runtime injects the GPUs named by
 // NVIDIA_VISIBLE_DEVICES (often all, from the image), and the scheduler never
@@ -129,14 +114,23 @@ func checkNvidiaRuntimeNoGPU(res model.Resource, all []model.Resource, sc *scope
 		return nil
 	}
 	name := model.Str(spec, "runtimeClassName")
-	if name == "" || hasNvidiaGPURequest(spec, all, sc) {
+	if name == "" {
 		return nil
+	}
+	var rejected []string
+	for _, c := range model.Containers(spec) {
+		ok, names := sc.nvidiaRequest(spec, c, all)
+		if ok {
+			return nil
+		}
+		rejected = append(rejected, names...)
 	}
 	for _, rc := range sc.index(all).byKindName["RuntimeClass"][name] {
 		handler := model.Str(rc, "handler")
 		if strings.HasPrefix(strings.ToLower(handler), runtimeHandlerPrefix) {
-			return []string{sc.absent(fmt.Sprintf("runtimeClassName %s (handler %s) starts the NVIDIA runtime but no container requests an NVIDIA GPU (a quantity above zero): the runtime can hand out GPUs the scheduler never assigned",
-				name, handler), gpuNameKinds...)}
+			msg := fmt.Sprintf("runtimeClassName %s (handler %s) starts the NVIDIA runtime but no container requests an NVIDIA GPU (a quantity above zero): the runtime can hand out GPUs the scheduler never assigned",
+				name, handler)
+			return []string{sc.absent(sc.rejectedRequest(msg, rejected), gpuNameKinds...)}
 		}
 	}
 	return nil

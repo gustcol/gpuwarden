@@ -42,6 +42,9 @@ spec:
     - name: train
       image: registry.access.redhat.com/ubi9/ubi-minimal
       command: ["sleep", "3600"]
+      # With a request for a GPU a node offers, the variable is not reported.
+      env:
+        - {name: NVIDIA_VISIBLE_DEVICES, value: all}
       resources:
         limits:
           nvidia.com/gpu: 1
