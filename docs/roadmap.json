@@ -115,7 +115,7 @@
           "id": "rule-gpu-metrics",
           "title": "GPU metrics endpoint reachable by tenants",
           "summary": "A rule and a network probe that check whether a tenant can read the GPU metrics exporter, which shows other tenants' pod names and load.",
-          "status": "next",
+          "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "The rule passes its fixtures and the probe gives a clear result against a stub exporter on a CPU-only lab."
@@ -313,7 +313,7 @@
         {
           "id": "node-check",
           "title": "Node check for existing health tools",
-          "summary": "A quick, read-only check of one node with the exit codes that Meta GCM, Node Health Check, Slurm and Node Problem Detector expect. The check is in; runs inside those tools are still to come.",
+          "summary": "A quick, read-only check of one node with the exit codes that Meta GCM, Node Health Check, Slurm and Node Problem Detector expect. The check is in. Runs inside those tools are still to come, with Meta GCM first.",
           "status": "active",
           "scenarios": [
             "S3"
@@ -430,7 +430,7 @@
           "id": "abuse-lists",
           "title": "Operator lists and agreed shares",
           "summary": "Local files with mining pool names, process names and each tenant's agreed GPU share. Nothing is shipped or downloaded.",
-          "status": "next",
+          "status": "done",
           "scenarios": [
             "S2"
           ],
@@ -519,8 +519,8 @@
         {
           "id": "waste-share",
           "title": "Tenants over their agreed share",
-          "summary": "A tenant's GPU-hours over a day compared with its agreed share. Reported as waste.",
-          "status": "next",
+          "summary": "A tenant's GPU-hours over a day compared with its agreed share. Reported as overuse, not as an attack. The rule is in, and an agreed margin is still to come.",
+          "status": "active",
           "scenarios": [
             "S2"
           ],
