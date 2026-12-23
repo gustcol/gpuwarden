@@ -99,6 +99,9 @@ type Options struct {
 	// PlatformNamespaces are namespaces with platform components, such as a
 	// policy engine. The rules that compare tenants do not count them.
 	PlatformNamespaces []string
+	// SlurmNamespaces are namespaces that hold a Slurm cluster and no
+	// Kubernetes tenant, see rules.Options.SlurmNamespaces.
+	SlurmNamespaces []string
 	// TenantNamespaces, when set, are the only namespaces that count as
 	// tenants. Names or path.Match patterns such as "team-*". One that matches
 	// nothing in the input makes the scan incomplete.
@@ -347,6 +350,13 @@ func Run(ctx context.Context, in Input, opts Options) (result *Result, err error
 			gaps = append(gaps, Gap{Input: kind, Reason: GapNotCollected, Detail: "the caller could read only part of this kind"})
 		}
 	}
+	o.SlurmNamespaces, o.SlurmClusters = opts.SlurmNamespaces, collect.SlurmClusters(resources)
+	if len(opts.Rules) == 0 {
+		if selected, err = rules.WithSlurmClusters(selected, o); err != nil {
+			return nil, fmt.Errorf("scan: %w", err)
+		}
+		catalogue = selected
+	}
 	ran, err := rules.Run(ctx, selected, resources, o)
 	if err != nil {
 		return nil, wrap(err)
@@ -396,7 +406,7 @@ func (o Options) check() error {
 		return errors.New("a limit is negative")
 	}
 	for _, list := range [][]string{o.Namespaces, o.PlatformNamespaces, o.TenantNamespaces, o.GPUDrivers, o.SystemNamespaces,
-		o.ConfidentialNamespaces, o.ConfidentialHandlers, o.OrdinaryHandlers} {
+		o.ConfidentialNamespaces, o.ConfidentialHandlers, o.OrdinaryHandlers, o.SlurmNamespaces} {
 		for _, v := range list {
 			if v == "" {
 				return errors.New("an option holds an empty name")

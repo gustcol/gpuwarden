@@ -297,6 +297,8 @@ func scan(args []string) (code int) {
 	openshift := fs.Bool("openshift", false, "alias for --platform openshift")
 	var platformNS nameList
 	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047 and 052; comma list, repeatable")
+	var slurmNS nameList
+	fs.Var(&slurmNS, "slurm-namespaces", "namespaces you declare to hold a Slurm cluster and no Kubernetes tenant: GPW-011, 034, 039 and 045 do not judge them, nor GPW-012 and 013 their privileged containers; comma list, repeatable")
 	var systemNS nameList
 	fs.Var(&systemNS, "system-namespaces", "namespaces to leave out as system namespaces, names or globs; comma list, repeatable")
 	slurmLive := fs.Bool("slurm", false, "scan a Slurm cluster with scontrol (read only)")
@@ -342,6 +344,7 @@ func scan(args []string) (code int) {
 		return 2
 	}
 	platformNS = eff.PlatformNamespaces
+	slurmNS = uniqueSorted(append(slurmNS.list(), eff.SlurmNamespaces...))
 	*failOn = eff.FailOn
 	// scope.failOn is recorded only when a flag or the config file set it.
 	recordedFailOn := ""
@@ -454,7 +457,7 @@ func scan(args []string) (code int) {
 	opts := rules.Options{IncludeSystem: *includeSystem, PlatformNamespaces: platformNS.list(),
 		TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
 		ConfidentialNamespaces: eff.ConfidentialNamespaces, ConfidentialHandlers: eff.ConfidentialHandlers,
-		OrdinaryHandlers: eff.OrdinaryHandlers}
+		OrdinaryHandlers: eff.OrdinaryHandlers, SlurmNamespaces: slurmNS.list()}
 	opts.FromCluster = *live
 	opts.SystemNamespaces = systemNS.list()
 	if *namespace != "" {
@@ -534,6 +537,14 @@ func scan(args []string) (code int) {
 			Reason: "no object in the files is in this namespace, so nothing in it was checked"})
 		fmt.Fprintf(os.Stderr, "warning: no object in the files is in namespace %s, so nothing in it was checked; exit 3 (incomplete) unless a cluster scoped finding fails the scan\n", *namespace)
 	}
+	// Slurm on Kubernetes. A catalogue of your own is run as it is.
+	opts.SlurmClusters = collect.SlurmClusters(resources)
+	if *rulesPath == "" {
+		if rs, err = rules.WithSlurmClusters(rs, opts); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+	}
 	ran, err := rules.Run(context.Background(), rs, resources, opts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -576,6 +587,7 @@ func scan(args []string) (code int) {
 			Started: started, Finished: time.Now(),
 			Rules: rs, Resources: scanned, Findings: findings,
 			PlatformNamespaces: opts.PlatformNamespaces, SystemNamespaces: opts.SystemNamespaces,
+			SlurmNamespaces:  opts.SlurmNamespaces,
 			SkippedResources: ran.SkippedResources, SkippedNamespaces: ran.SkippedNamespaces,
 			TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
 			ConfidentialNamespaces: eff.ConfidentialNamespaces, ConfidentialHandlers: eff.ConfidentialHandlers,

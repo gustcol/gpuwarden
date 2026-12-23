@@ -70,6 +70,8 @@ type Report struct {
 // what was exempted from the tenant rules.
 type Scope struct {
 	PlatformNamespaces []string `json:"platformNamespaces,omitempty"`
+	// SlurmNamespaces are those of --slurm-namespaces.
+	SlurmNamespaces []string `json:"slurmNamespaces,omitempty"`
 	// SystemNamespaces are the names and globs of --system-namespaces.
 	SystemNamespaces []string `json:"systemNamespaces,omitempty"`
 	// TenantNamespaces, GPUDrivers, FailOn and Profile are the effective
@@ -228,6 +230,8 @@ type Input struct {
 	Findings       []rules.Finding
 	// PlatformNamespaces are the namespaces declared with --platform-namespaces.
 	PlatformNamespaces []string
+	// SlurmNamespaces are the namespaces declared with --slurm-namespaces.
+	SlurmNamespaces []string
 	// SystemNamespaces are the ones declared with --system-namespaces.
 	// SkippedResources and SkippedNamespaces are what rules.SkippedSystem said.
 	SystemNamespaces  []string
@@ -373,6 +377,7 @@ func buildScope(in Input) *Scope {
 	}
 	s := Scope{
 		PlatformNamespaces: sorted(in.PlatformNamespaces),
+		SlurmNamespaces:    sorted(in.SlurmNamespaces),
 		SystemNamespaces:   sorted(in.SystemNamespaces),
 		TenantNamespaces:   sorted(in.TenantNamespaces),
 		GPUDrivers:         sorted(in.GPUDrivers),
@@ -386,7 +391,7 @@ func buildScope(in Input) *Scope {
 	if in.ClusterServer != "" || in.ClusterContext != "" {
 		s.Cluster = &ClusterScope{Server: in.ClusterServer, Context: in.ClusterContext}
 	}
-	if s.PlatformNamespaces == nil && s.SystemNamespaces == nil && s.TenantNamespaces == nil && s.GPUDrivers == nil &&
+	if s.PlatformNamespaces == nil && s.SlurmNamespaces == nil && s.SystemNamespaces == nil && s.TenantNamespaces == nil && s.GPUDrivers == nil &&
 		s.ConfidentialNamespaces == nil && s.ConfidentialHandlers == nil && s.OrdinaryHandlers == nil &&
 		s.FailOn == "" && s.Profile == "" && s.Cluster == nil {
 		return nil

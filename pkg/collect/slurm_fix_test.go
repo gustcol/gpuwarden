@@ -268,3 +268,26 @@ func TestParseSlurmPairsLongTextIsFast(t *testing.T) {
 		t.Errorf("reason is %d bytes", len(got["reason"]))
 	}
 }
+
+// Only the Slurm files of a ConfigMap are kept, never slurmdbd.conf, which
+// holds the database password.
+func TestSlurmConfigMapsAreTrimmed(t *testing.T) {
+	res, err := Decode([]byte(`
+{apiVersion: v1, kind: ConfigMap, metadata: {name: c-config, namespace: s}, data: {slurm.conf: a=b, extra.conf: c=d, slurmdbd.conf: StoragePass=x, run.sh: x}}
+---
+{apiVersion: v1, kind: ConfigMap, metadata: {name: other, namespace: s}, data: {app.conf: a=b}}
+---
+{apiVersion: v1, kind: ConfigMap, metadata: {name: empty, namespace: s}}
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := FilterConfigMaps(res)
+	if len(got) != 1 || got[0].Name() != "c-config" {
+		t.Fatalf("kept: %v", got)
+	}
+	data := model.Map(got[0], "data")
+	if len(data) != 2 || data["slurm.conf"] != "a=b" || data["extra.conf"] != "c=d" {
+		t.Errorf("data: %v", data)
+	}
+}

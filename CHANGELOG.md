@@ -6,6 +6,21 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Added
+
+- A Kubernetes scan judges Slurm clusters that the Slinky slurm-operator or
+  Soperator run: it reads `slurm.conf`, `cgroup.conf` and `gres.conf` from
+  their ConfigMaps and applies the Slurm rules. Secrets are never read. What a
+  ConfigMap does not show is listed as not judged
+  ([how](docs/GUIDE.md#slurm-on-kubernetes)). Apply `deploy/scanner-rbac.yaml`
+  again to let the scanner list the custom resources.
+- `--slurm-namespaces` (config key `slurmNamespaces`) declares namespaces that
+  hold a Slurm cluster and no Kubernetes tenant. In them GPW-011, 034, 039 and
+  045 no longer report, and GPW-012 and 013 skip privileged containers, which
+  GPW-004 still reports.
+- GPW-032 and GPW-041 no longer report the two webhooks that slurm-bridge
+  installs, which split pods by scheduler name between them.
+
 ## 0.1.0 - 2026-12-23
 
 The first release. GPUWarden checks whether tenants on a shared GPU cluster are

@@ -68,7 +68,8 @@ thead{display:table-header-group}
 <dl class="meta">
 <dt>Tool</dt><dd>{{.R.Tool.Name}} {{.R.Tool.Version}}</dd>
 <dt>Source</dt><dd>{{.R.Source.Type}}: <span class="mono">{{.R.Source.Location}}</span></dd>
-<dt>Platform</dt><dd>{{.R.Platform}} <span class="muted">(decided by {{.R.PlatformSource}})</span></dd>{{if and .R.Scope .R.Scope.PlatformNamespaces}}
+<dt>Platform</dt><dd>{{.R.Platform}} <span class="muted">(decided by {{.R.PlatformSource}})</span></dd>{{if and .R.Scope .R.Scope.SlurmNamespaces}}
+<dt>Slurm namespaces</dt><dd>{{range $i, $ns := .R.Scope.SlurmNamespaces}}{{if $i}}, {{end}}{{$ns}}{{end}} <span class="muted">(declared by the operator to hold no Kubernetes tenant)</span></dd>{{end}}{{if and .R.Scope .R.Scope.PlatformNamespaces}}
 <dt>Platform namespaces</dt><dd>{{range $i, $ns := .R.Scope.PlatformNamespaces}}{{if $i}}, {{end}}{{$ns}}{{end}} <span class="muted">(declared by the operator, not counted as tenants)</span></dd>{{end}}
 {{with .R.Cluster}}{{if .KubernetesVersion}}<dt>Kubernetes</dt><dd>{{.KubernetesVersion}}</dd>
 {{end}}{{if .NodeCount}}<dt>Nodes</dt><dd>{{.NodeCount}}</dd>

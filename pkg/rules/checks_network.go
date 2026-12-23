@@ -951,6 +951,9 @@ func checkGPUNoQuota(res model.Resource, all []model.Resource, sc *scope) []stri
 		return nil
 	}
 	ns := res.Name()
+	if sc.slurm[ns] {
+		return nil
+	}
 	names := sc.gpuResources(all)
 	used := map[string]bool{}
 	ix := sc.index(all)

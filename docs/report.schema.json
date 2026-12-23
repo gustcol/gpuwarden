@@ -41,6 +41,11 @@
           "items": { "type": "string" },
           "description": "Sorted namespaces the operator declared to be platform components (--platform-namespaces, --config, --profile). They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054 and 056 to 066."
         },
+        "slurmNamespaces": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Sorted namespaces the operator declared to hold a Slurm cluster and no Kubernetes tenant (--slurm-namespaces, --config)."
+        },
         "tenantNamespaces": {
           "type": "array",
           "items": { "type": "string" },

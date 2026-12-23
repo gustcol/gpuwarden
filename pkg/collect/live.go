@@ -530,14 +530,18 @@ func FilterConfigMaps(res []model.Resource) []model.Resource {
 	out := res[:0]
 	for _, r := range res {
 		if r.Kind() == "ConfigMap" && !GPUConfigMap(r) && !multusConfigMap(r) && !exporterConfigMap(r) {
-			if !CiliumConfig(r) {
-				continue
-			}
 			data := map[string]any{}
-			for _, k := range ciliumKeys {
-				if v, ok := model.Map(r, "data")[k]; ok {
-					data[k] = v
+			switch {
+			case CiliumConfig(r):
+				for _, k := range ciliumKeys {
+					if v, ok := model.Map(r, "data")[k]; ok {
+						data[k] = v
+					}
 				}
+			case slurmConfigMap(r):
+				data = slurmData(r)
+			default:
+				continue
 			}
 			r = model.Resource{"apiVersion": "v1", "kind": "ConfigMap",
 				"metadata": map[string]any{"name": r.Name(), "namespace": r.Namespace()}, "data": data}

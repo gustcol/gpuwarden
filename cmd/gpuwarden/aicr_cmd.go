@@ -214,8 +214,13 @@ func aicrScan(args []string, w io.Writer) int {
 		PlatformNamespaces: opts.config.PlatformNamespaces,
 		TenantNamespaces:   opts.config.TenantNamespaces,
 		GPUDrivers:         opts.config.GPUDrivers,
+		SlurmNamespaces:    opts.config.SlurmNamespaces,
 	}
 	collectedOptions(&o, res, opts.platform)
+	o.SlurmClusters = collect.SlurmClusters(resources)
+	if rs, err = rules.WithSlurmClusters(rs, o); err != nil {
+		return incomplete("the rule catalogue could not be loaded")
+	}
 
 	// A grant to the run namespace counts whatever the user calls a tenant, so
 	// the rules get it next to the user's patterns. countTenants does not.
