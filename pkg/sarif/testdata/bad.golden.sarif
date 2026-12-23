@@ -3682,6 +3682,30 @@
           "ruleIndex": 12,
           "level": "warning",
           "message": {
+            "text": "DaemonSet gpu-operator/nvidia-device-plugin-daemonset: container plugin does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-sharing.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 20
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "f967644e3099b735d7216558810ceefb:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
             "text": "Pod tenant-gpu-b/gpu-job-b: container c does not set runAsNonRoot or a non-zero runAsUser"
           },
           "locations": [
@@ -3747,6 +3771,78 @@
           ],
           "partialFingerprints": {
             "primaryLocationLineHash": "8966553778fd94d8a184679a664d5fa7:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: container plugin does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-standalone.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "a0aa19e12f3dc4a873550e9df0784614:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "Deployment gpu-operator/gpu-operator: container gpu-operator does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-versions.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "8899f10788049c561770edbf90c3e22a:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "DaemonSet gpu-operator/nvidia-container-toolkit-daemonset: container nvidia-container-toolkit-daemonset does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-versions.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 20
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "147af5f18f5b43e00e2b1f4a56dd48fb:1"
           }
         },
         {
@@ -4162,6 +4258,30 @@
           "ruleIndex": 13,
           "level": "warning",
           "message": {
+            "text": "DaemonSet gpu-operator/nvidia-device-plugin-daemonset: container plugin does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-sharing.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 20
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "e1d9dbe21f8ade92f2c66e2429f9d7b6:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
             "text": "Pod tenant-gpu-b/gpu-job-b: container c does not set allowPrivilegeEscalation to false"
           },
           "locations": [
@@ -4227,6 +4347,78 @@
           ],
           "partialFingerprints": {
             "primaryLocationLineHash": "ae95417486dcbf040a64dc85265da310:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: container plugin does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-standalone.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "7046530bf266ae3e53cf5a87d75f229d:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "Deployment gpu-operator/gpu-operator: container gpu-operator does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-versions.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "f11f9bc7e8680050a2cae4db564e8f4b:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "DaemonSet gpu-operator/nvidia-container-toolkit-daemonset: container nvidia-container-toolkit-daemonset does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-versions.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 20
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "246ddb02e3560447b284e2d52a677f9b:1"
           }
         },
         {
@@ -5578,6 +5770,30 @@
           "ruleIndex": 17,
           "level": "note",
           "message": {
+            "text": "DaemonSet gpu-operator/nvidia-device-plugin-daemonset: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-sharing.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 20
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "42fc5bc016df8df4fc16d5a02ec57a5e:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
             "text": "Pod tenant-gpu-b/gpu-job-b: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
           },
           "locations": [
@@ -5643,6 +5859,78 @@
           ],
           "partialFingerprints": {
             "primaryLocationLineHash": "1d4f006c4a8f693e61ebda9d0aa3677b:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
+            "text": "DaemonSet kube-system/nvdp-nvidia-device-plugin: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-standalone.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 5
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "9818b948cd7c0ac3a7240e4bcd598409:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
+            "text": "Deployment gpu-operator/gpu-operator: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-versions.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "7e2c9650507f073e062265f57d028404:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
+            "text": "DaemonSet gpu-operator/nvidia-container-toolkit-daemonset: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-versions.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 20
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationLineHash": "a1ac71eb8ad62ed19f1f8702fc50a478:1"
           }
         },
         {

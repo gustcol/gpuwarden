@@ -158,3 +158,33 @@ func TestGenerateNameIdentifiesAnObject(t *testing.T) {
 		t.Errorf("messages do not name the object: %s / %s", r[0].Message.Text, r[1].Message.Text)
 	}
 }
+
+// Code scanning shows messages in places that make links of bare addresses and
+// tell people whose @name they hold.
+func TestNamesDoNotBecomeLinksOrMentions(t *testing.T) {
+	f := rules.Finding{RuleID: "GPW-002", Severity: "high", Kind: "Pod", Name: "https://a.example www.b.example WWW.c.example @team/x a@b",
+		Message: "image r.example/x@sha256:00, (@user) ftp://d"}
+	d, _ := build(t, sarif.Input{Version: "t", Rules: catalogue(t), Findings: []rules.Finding{f},
+		Locate: func(rules.Finding) (sarif.Location, bool) { return sarif.Location{Path: "a.yaml", Line: 1}, true }})
+	want := `Pod https:\\u002f\\u002fa.example www\\u002eb.example WWW\\u002ec.example \\u0040team/x a@b: ` +
+		`image r.example/x@sha256:00, (\\u0040user) ftp:\\u002f\\u002fd`
+	if got := d.Runs[0].Results[0].Message.Text; got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// Whatever the reason, a scan the caller calls incomplete is not reported as a
+// successful run.
+func TestIncompleteIsNeverSuccessful(t *testing.T) {
+	for name, in := range map[string]sarif.Input{
+		"no reason given": {Incomplete: true},
+		"setting":         {Skips: []rules.Skip{{RuleID: "GPW-010", Reason: rules.SkipSetting, Detail: "d"}}},
+	} {
+		in.Version, in.Rules = "t", catalogue(t)
+		d, _ := build(t, in)
+		inv := d.Runs[0].Invocations[0]
+		if inv.ExecutionSuccessful || len(inv.ToolExecutionNotifications) != 1 || inv.ToolExecutionNotifications[0].Level != "error" {
+			t.Errorf("%s: %+v", name, inv)
+		}
+	}
+}

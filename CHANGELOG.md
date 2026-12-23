@@ -125,6 +125,9 @@ production.
   output and in warnings, so a file name cannot start a line in a CI log. `##`,
   which starts a command in some CI systems, is escaped there too. The JSON
   report keeps it as it is.
+- `scan --dir --sarif` writes SARIF 2.1.0 for code scanning, with the file and
+  line of each object, and `action.yml` runs it in GitHub Actions. An incomplete
+  scan says so in the file. No upload from a real repository has been tried yet.
 
 ### What has been tested
 

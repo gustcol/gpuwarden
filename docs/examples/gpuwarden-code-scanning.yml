@@ -5,7 +5,7 @@
 # be moved; a branch or tag can.
 #
 # "directory" should hold manifests only. Any .yaml, .yml or .json file in it
-# that cannot be read (a tsconfig.json with comments, a JSON list, an
+# that cannot be read (a tsconfig.json with comments, a JSON patch, an
 # unrendered Helm template) makes the scan incomplete.
 #
 # If you check out with "path:", also give upload-sarif the same folder as
@@ -25,7 +25,7 @@ jobs:
     permissions:
       contents: read # check out the manifests
       security-events: write # upload the SARIF file
-      actions: read # needed by the upload in private repositories
+      # In a private repository the upload also needs "actions: read".
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

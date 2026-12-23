@@ -168,8 +168,8 @@ Scan options:
 `+exportUsage+`
   --sarif <file>     with --dir: also write SARIF 2.1.0 for code scanning (name ending in
                      .sarif or .sarif.json). Paths are relative to the root of the git
-                     repository that holds --dir. Skipped system namespaces mark the
-                     log incomplete
+                     repository that holds --dir. Look at executionSuccessful in it
+                     before you upload: false means the scan was incomplete
   --platform <name>  kubernetes, openshift or auto (default auto). Rules that name the
                      other platform are skipped (informational). auto on --live means
                      openshift when the cluster serves security.openshift.io, otherwise
@@ -499,7 +499,7 @@ func scan(args []string) (code int) {
 		if countObjects(resources) == 0 {
 			fmt.Fprintf(os.Stderr, "warning: no Kubernetes objects were found under %s (%d manifest files), so nothing was checked; exit 3 (incomplete)\n", *dir, dr.Files)
 			if *sarifPath != "" {
-				if err := sarifOut.write(*dir, dr, sarif.Input{Rules: rs, NoObjects: true, ExitCode: 3}); err != nil {
+				if err := sarifOut.write(dr, sarif.Input{Rules: rs, NoObjects: true, Incomplete: true, Notices: ignoredNotice(ignored), ExitCode: 3}); err != nil {
 					fmt.Fprintln(os.Stderr, "error: sarif:", err)
 					return 2
 				}
@@ -594,16 +594,19 @@ func scan(args []string) (code int) {
 		code = 3
 	}
 	if *sarifPath != "" {
-		var notChecked, notices []string
-		if *namespace != "" {
-			notices = append(notices, "only findings for namespace "+*namespace+" were reported (--namespace)")
+		in := sarif.Input{Rules: rs, Findings: findings, Skips: skips, Incomplete: incomplete,
+			Notices: ignoredNotice(ignored), ExitCode: code}
+		switch {
+		case emptyNamespace:
+			in.NotChecked = append(in.NotChecked, "no object in the files is in namespace "+*namespace+" (--namespace), so nothing in it was checked")
+		case *namespace != "":
+			in.Notices = append(in.Notices, "only findings for namespace "+*namespace+" were reported (--namespace)")
 		}
-		if n, ns := rules.SkippedSystem(inRequestedScope(resources, *namespace), opts); n > 0 {
-			notChecked = append(notChecked, fmt.Sprintf("%d resources in system namespaces were not checked (use --include-system): %s", n, strings.Join(ns, ", ")))
+		if skippedResources > 0 {
+			in.Notices = append(in.Notices, fmt.Sprintf("%d resources in namespaces left out with --system-namespaces were not checked: %s",
+				skippedResources, strings.Join(skippedNamespaces, ", ")))
 		}
-		in := sarif.Input{Rules: rs, Findings: findings, Skips: skips,
-			NotChecked: notChecked, Notices: notices, ExitCode: code}
-		if err := sarifOut.write(*dir, dirResult, in); err != nil {
+		if err := sarifOut.write(dirResult, in); err != nil {
 			fmt.Fprintln(os.Stderr, "error: sarif:", err)
 			return 2
 		}

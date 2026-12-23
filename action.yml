@@ -8,7 +8,7 @@ inputs:
   directory:
     description: >-
       Directory that holds only manifests, relative to the workspace. There is no
-      default: a whole repository has JSON with comments, JSON lists and Helm
+      default: a whole repository has JSON with comments, JSON patches and Helm
       templates that cannot be read, and each one makes the scan incomplete.
     required: true
   fail-on:

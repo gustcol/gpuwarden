@@ -5,6 +5,8 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,6 +21,8 @@ metadata: {name: p, namespace: tenant-a}
 spec:
   containers: [{name: c, image: x, securityContext: {privileged: true}}]
 `
+
+const service = "apiVersion: v1\nkind: Service\nmetadata: {name: s, namespace: tenant-a}\n"
 
 // repo makes a checkout with the given files and makes it the working directory.
 func repo(t *testing.T, files map[string]string) string {
@@ -54,11 +58,8 @@ func chdir(t *testing.T, dir string) {
 
 type sarifSummary struct {
 	Runs []struct {
-		Invocations []struct {
-			ExecutionSuccessful bool
-			ExitCode            int
-		}
-		Results []struct {
+		Invocations []invocation
+		Results     []struct {
 			RuleID    string
 			Locations []struct {
 				PhysicalLocation struct {
@@ -67,6 +68,24 @@ type sarifSummary struct {
 			}
 		}
 	}
+}
+
+type invocation struct {
+	ExecutionSuccessful        bool
+	ExitCode                   int
+	ToolExecutionNotifications []struct {
+		Level   string
+		Message struct{ Text string }
+	}
+}
+
+func (i invocation) says(level, text string) bool {
+	for _, n := range i.ToolExecutionNotifications {
+		if n.Level == level && strings.Contains(n.Message.Text, text) {
+			return true
+		}
+	}
+	return false
 }
 
 func readSARIF(t *testing.T, path string) (sarifSummary, string) {
@@ -180,20 +199,92 @@ func TestScanSARIFLinkIntoAnotherRepositoryIsRefused(t *testing.T) {
 	}
 }
 
-func TestScanSARIFSkippedSystemResourcesAreNotComplete(t *testing.T) {
-	repo(t, map[string]string{"m/p.yaml": strings.Replace(privilegedPod, "tenant-a", "kube-system", 1)})
+// A --dir scan checks every namespace. What the operator leaves out by name is
+// said in the log, and does not make it incomplete.
+func TestScanSARIFSaysWhatWasLeftOut(t *testing.T) {
+	repo(t, map[string]string{"m/p.yaml": strings.Replace(privilegedPod, "tenant-a", "kube-system", 1),
+		"m/values.yaml": "replicas: 1\n", "m/Chart.yaml": "apiVersion: v2\nname: x\nversion: 1.0.0\n"})
 	for _, c := range []struct {
-		args     []string
-		code     int
-		complete bool
-	}{{nil, 0, false}, {[]string{"--include-system"}, 1, true}} {
+		args []string
+		code int
+		want string
+	}{
+		{nil, 1, "was ignored in 2 files, since it is not a Kubernetes object: Chart.yaml, values.yaml"},
+		{[]string{"--system-namespaces", "kube-*"}, 0, "1 resources in namespaces left out with --system-namespaces were not checked: kube-system"},
+	} {
 		code, _, errs := capture(t, func() int {
 			return run(append([]string{"scan", "--dir", "m", "--sarif", "r.sarif"}, c.args...))
 		})
 		s, _ := readSARIF(t, "r.sarif")
-		if code != c.code || s.Runs[0].Invocations[0].ExecutionSuccessful != c.complete {
-			t.Errorf("%v: code=%d invocation=%+v %s", c.args, code, s.Runs[0].Invocations[0], errs)
+		inv := s.Runs[0].Invocations[0]
+		if code != c.code || !inv.ExecutionSuccessful || !inv.says("warning", c.want) {
+			t.Errorf("%v: code=%d invocation=%+v %s", c.args, code, inv, errs)
 		}
+	}
+}
+
+// GitHub closes the alerts that a new log does not hold, so a log of a scan
+// that checked nothing, or not everything, must say so.
+func TestScanSARIFNamespaceNobodyIsIn(t *testing.T) {
+	repo(t, map[string]string{"m/p.yaml": privilegedPod})
+	for _, args := range [][]string{nil, {"--allow-skipped"}} {
+		code, _, errs := capture(t, func() int {
+			return run(append([]string{"scan", "--dir", "m", "--namespace", "tenant-typo", "--sarif", "r.sarif"}, args...))
+		})
+		s, _ := readSARIF(t, "r.sarif")
+		inv := s.Runs[0].Invocations[0]
+		if code != 3 || inv.ExitCode != 3 || inv.ExecutionSuccessful || !inv.says("error", "no object in the files is in namespace tenant-typo") {
+			t.Errorf("%v: code=%d invocation=%+v %s", args, code, inv, errs)
+		}
+	}
+	code, _, _ := capture(t, func() int {
+		return run([]string{"scan", "--dir", "m", "--namespace", "tenant-a", "--sarif", "r.sarif"})
+	})
+	s, _ := readSARIF(t, "r.sarif")
+	if inv := s.Runs[0].Invocations[0]; code != 1 || !inv.ExecutionSuccessful || !inv.says("warning", "only findings for namespace tenant-a") {
+		t.Errorf("a namespace that is there: code=%d %+v", code, inv)
+	}
+}
+
+// Names and paths are data: the path is a URI that leads back to the file, and
+// neither holds the escapes of the text output.
+func TestScanSARIFNamesAndPathsAreData(t *testing.T) {
+	const dir, name = "m/a b#ü%[1]", "c?\\d\n::error::##[x]\x1b.yaml"
+	files := map[string]string{
+		dir + "/" + name: strings.Replace(privilegedPod, "name: p,", `name: "##vso[x] https://evil.example",`, 1),
+		"m/z/bad##.yaml": "a: [\n", "m/z/other.yaml": privilegedPod, "outside/o.yaml": privilegedPod,
+	}
+	root := repo(t, files)
+	for link, target := range map[string]string{"m/alias": "z", "m/out.yaml": "../outside/o.yaml", "m/outdir": "../outside", "m/a b#ü%[1]/out.yaml": "../../outside/o.yaml"} {
+		if err := os.Symlink(target, filepath.Join(root, link)); err != nil {
+			t.Skip(err)
+		}
+	}
+	capture(t, func() int { return run([]string{"scan", "--dir", "m", "--sarif", "r.sarif"}) })
+	s, raw := readSARIF(t, "r.sarif")
+	if strings.Contains(raw, `\x`) || !strings.Contains(raw, "##vso") {
+		t.Error("a name is escaped as in the text output")
+	}
+	if strings.Contains(raw, "://evil") {
+		t.Error("a name can become a link")
+	}
+	got := map[string]bool{}
+	for _, r := range s.Runs[0].Results {
+		uri := r.Locations[0].PhysicalLocation.ArtifactLocation.URI
+		u, err := url.Parse(uri)
+		if err != nil || u.IsAbs() || u.Host != "" || u.RawQuery != "" || u.Fragment != "" {
+			t.Fatalf("%q is not a relative path: %v", uri, err)
+		}
+		got[strings.TrimPrefix(u.Path, "./")] = true
+	}
+	for _, want := range []string{dir + "/" + name, "m/z/bad##.yaml", "m/z/other.yaml", "m/out.yaml", "m/outdir", dir + "/out.yaml"} {
+		if !got[want] {
+			t.Errorf("no result for %q in %v", want, got)
+		}
+		delete(got, want)
+	}
+	if len(got) != 0 {
+		t.Errorf("other paths: %v", got)
 	}
 }
 
@@ -241,8 +332,9 @@ func TestScanSARIFIncomplete(t *testing.T) {
 		code    int
 		results []string
 	}{
-		{"broken file", map[string]string{"m/ok.yaml": "kind: ConfigMap\nmetadata: {name: a}\n", "m/pod.yaml": "kind: Namespace\nmetadata: {name: kube-system}\n", "m/bad.yaml": "a: [\n"}, nil, 3, []string{"m/bad.yaml"}},
-		{"broken file accepted", map[string]string{"m/pod.yaml": "kind: Namespace\nmetadata: {name: kube-system}\n", "m/bad.yaml": "a: [\n"}, []string{"--allow-skipped"}, 0, []string{"m/bad.yaml"}},
+		{"broken file", map[string]string{"m/ok.yaml": service, "m/bad.yaml": "a: [\n"}, nil, 3, []string{"m/bad.yaml"}},
+		{"broken file accepted", map[string]string{"m/ok.yaml": service, "m/bad.yaml": "a: [\n"}, []string{"--allow-skipped"}, 0, []string{"m/bad.yaml"}},
+		{"only one of kind and apiVersion", map[string]string{"m/ok.yaml": service, "m/x.yaml": "kind: Pod\n"}, nil, 3, []string{"m/x.yaml"}},
 		{"no objects", map[string]string{"m/values.yaml": "a: 1\n"}, nil, 3, nil},
 	}
 	for _, c := range cases {
@@ -294,7 +386,7 @@ func TestScanSARIFFailures(t *testing.T) {
 }
 
 func TestSARIFNeedsManifestFiles(t *testing.T) {
-	for _, args := range [][]string{{"--live"}, {"--slurm"}, {"--slurm-dir", "x"}} {
+	for _, args := range [][]string{{"--live"}, {"--slurm"}, {"--slurm-dir", "x"}, {"--fabric-dir", "x"}, {"--ufm-dir", "x"}} {
 		code, _, errs := capture(t, func() int { return run(append([]string{"scan", "--sarif", "r.sarif"}, args...)) })
 		if code != 2 || !strings.Contains(errs, "--sarif works with --dir only") {
 			t.Errorf("%v: code=%d %s", args, code, errs)
@@ -368,6 +460,44 @@ func TestActionScript(t *testing.T) {
 	}
 	if !strings.Contains(log, "::stop-commands::") {
 		t.Errorf("scan output is not fenced:\n%s", log)
+	}
+}
+
+// The step ends with the exit code of the scan, and says it in its outputs. To
+// save time a stand-in for go hands out a binary that was built once.
+func TestActionScriptPassesTheExitCodeOn(t *testing.T) {
+	if _, err := exec.LookPath("go"); err != nil {
+		t.Skip("no go here")
+	}
+	bin := t.TempDir()
+	if out, err := exec.Command("go", "build", "-o", filepath.Join(bin, "gpuwarden"), ".").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	stand := "#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do\n  if [ \"$1\" = -o ]; then cp '" + filepath.Join(bin, "gpuwarden") + "' \"$2\"; exit; fi\n  shift\ndone\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(bin, "go"), []byte(stand), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	here, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ws := repo(t, map[string]string{"clean/s.yaml": service, "finding/p.yaml": privilegedPod, "broken/b.yaml": "a: [\n",
+		"partly/s.yaml": service, "partly/b.yaml": "a: [\n", "empty/values.yaml": "a: 1\n"})
+	chdir(t, here)
+	for _, c := range []struct {
+		dir      string
+		code     int
+		complete string
+		log      bool
+	}{
+		{"clean", 0, "true", true}, {"finding", 1, "true", true}, {"broken", 2, "false", false}, {"missing", 2, "false", false},
+		{"partly", 3, "false", true}, {"empty", 3, "false", true},
+	} {
+		code, log, got := actionScript(t, ws, c.dir, "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		if code != c.code || !strings.Contains(got, fmt.Sprintf("exit-code=%d\n", c.code)) ||
+			!strings.Contains(got, "complete="+c.complete+"\n") || strings.Contains(got, "sarif-file=/") != c.log {
+			t.Errorf("%s: code=%d, want %d, outputs:\n%s\n%s", c.dir, code, c.code, got, log)
+		}
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/collect"
+	"github.com/gustcol/gpuwarden/pkg/report"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 	"github.com/gustcol/gpuwarden/pkg/sarif"
 )
@@ -22,6 +23,8 @@ import (
 type sarifOutput struct {
 	path string
 	root string // repository root, absolute with symlinks resolved
+	// scanned is the scanned directory, in the same form. It is in root.
+	scanned string
 }
 
 // prepareSARIF runs before the scan. Once the command is known to make sense it
@@ -63,7 +66,7 @@ func prepareSARIF(path, dir string) (sarifOutput, error) {
 	if from != "" {
 		return out, fmt.Errorf("--sarif: %s goes through a link from the repository at %s into another repository at %s; give the directory of the repository you mean to scan", dir, from, root)
 	}
-	out.root = root
+	out.root, out.scanned = root, scanned
 	if old != nil {
 		if err := os.Remove(path); err != nil {
 			return out, fmt.Errorf("--sarif: %w", err)
@@ -136,18 +139,37 @@ func repositoryRoot(dir string) (string, bool) {
 	}
 }
 
-// relative turns an absolute path into a repository path with forward slashes.
-func (o sarifOutput) relative(path string) (string, bool) {
-	rel, err := filepath.Rel(o.root, path)
-	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return "", false
+// relative turns the absolute path of a scanned file into a repository path with
+// forward slashes. It refuses a path outside the scanned directory.
+func (o sarifOutput) relative(path string) (string, error) {
+	if !within(o.scanned, path) {
+		return "", errors.New("a file outside the scanned directory cannot be in the log")
 	}
-	return filepath.ToSlash(rel), true
+	rel, err := filepath.Rel(o.root, path)
+	return filepath.ToSlash(rel), err
+}
+
+func within(dir, path string) bool {
+	rel, err := filepath.Rel(dir, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+// ignoredNotice says which files hold something that is not an object.
+func ignoredNotice(ignored *report.IgnoredFiles) []string {
+	if ignored == nil {
+		return nil
+	}
+	more := ""
+	if n := ignored.Count - len(ignored.Examples); n > 0 {
+		more = fmt.Sprintf(" and %d more", n)
+	}
+	return []string{fmt.Sprintf("something was ignored in %d files, since it is not a Kubernetes object: %s%s",
+		ignored.Count, strings.Join(ignored.Examples, ", "), more)}
 }
 
 // write builds the log for a --dir scan and replaces the output file in one
 // step, so a failed write leaves no partial log.
-func (o sarifOutput) write(dir string, dr collect.DirResult, in sarif.Input) error {
+func (o sarifOutput) write(dr collect.DirResult, in sarif.Input) error {
 	in.Version = version
 	// The scan's paths are relative when dir was, and the working directory may
 	// be named through a link, so each file is resolved like the root.
@@ -162,28 +184,31 @@ func (o sarifOutput) write(dir string, dr collect.DirResult, in sarif.Input) err
 			}
 			resolved[dr.Origins[i].File] = file
 		}
-		if rel, ok := o.relative(file); ok {
-			places[reflect.ValueOf(r).Pointer()] = sarif.Location{Path: rel, Line: dr.Origins[i].Line, Index: dr.Origins[i].Index}
+		rel, err := o.relative(file)
+		if err != nil {
+			return err
 		}
+		places[reflect.ValueOf(r).Pointer()] = sarif.Location{Path: rel, Line: dr.Origins[i].Line, Index: dr.Origins[i].Index}
 	}
 	in.Locate = func(f rules.Finding) (sarif.Location, bool) {
 		l, ok := places[reflect.ValueOf(f.Subject).Pointer()]
 		return l, ok
 	}
-	scanned, err := realPath(dir)
-	if err != nil {
-		return err
-	}
 	for _, s := range dr.Skipped {
-		file := filepath.Join(scanned, s.Path)
+		file := filepath.Join(o.scanned, s.Path)
 		if s.Real != "" {
+			var err error
 			if file, err = realPath(s.Real); err != nil {
 				return err
 			}
+		} else if parent, err := filepath.EvalSymlinks(filepath.Dir(file)); err == nil && within(o.scanned, parent) {
+			// The entry itself is a link that was not followed. Git knows it by
+			// the real path of its folder.
+			file = filepath.Join(parent, filepath.Base(file))
 		}
-		rel, ok := o.relative(file)
-		if !ok {
-			return fmt.Errorf("skipped file %s has no repository path", s.Path)
+		rel, err := o.relative(file)
+		if err != nil {
+			return err
 		}
 		in.Unchecked = append(in.Unchecked, sarif.Unchecked{Path: rel, Reason: s.Reason})
 	}

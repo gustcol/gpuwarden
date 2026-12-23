@@ -55,7 +55,8 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
    FlowCollector on Kubernetes and on OpenShift.
 2. **Prometheus output.** Built, see below. Not yet run on a cluster.
 3. **Helm chart.** Trying the agent on a cluster should take one command.
-4. **Slurm sources and SARIF.** Both can be tested without a GPU.
+4. **Slurm sources and SARIF.** SARIF is built, see below. No upload from a real
+   repository has been tried.
 5. **OpenTelemetry, OpenReports, Hubble and Tetragon**, when a user asks for one.
 
 ## Rules every integration follows
@@ -740,8 +741,10 @@ exits 2. If the
 runner's Go is older than `go.mod` asks for, Go downloads that toolchain and
 checks it against the Go checksum database. The `directory` input has no
 default, and should hold manifests only: a `tsconfig.json` with comments, a JSON
-list or an unrendered Helm template cannot be read, and each one makes the scan
-incomplete. The action scans system namespaces too (`--include-system`).
+patch or an unrendered Helm template cannot be read, and each one makes the scan
+incomplete. Files that are not Kubernetes objects, such as Helm values, are
+ignored with a note. Scan rendered output, see the
+[guide](GUIDE.md#yaml-that-means-something-else-to-kubectl).
 
 The format follows GitHub's
 [SARIF support for code scanning](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)
@@ -771,8 +774,8 @@ alert may not be drawn on the diff: GitHub only does that when the alert's line
 is part of the change. The alert is still listed for the pull request, and the
 job fails.
 
-If a file uses line breaks that Git does not count (a lone carriage return,
-U+0085, U+2028 or U+2029), its alerts name the file without a line.
+Lines are counted the way Git counts them. YAML also ends a line at a lone
+carriage return, U+0085, U+2028 and U+2029, and those are not counted.
 
 Paths are relative to the root of the git repository that holds the `--dir`
 directory, so a checkout into a subfolder of a workspace works. If no `.git` is
@@ -783,17 +786,19 @@ inside a submodule, paths are relative to the submodule, which GitHub does not
 match against the outer repository: scan from the outer repository's own files.
 
 A file reached through a symlink inside `--dir` is reported under its real path,
-and once. No absolute path is written.
+and once. No absolute path is written, and no path outside `--dir`.
 
-Names from manifests are escaped in messages, so they cannot form links. An
+Names from manifests are escaped in messages, so they cannot form links or
+mention a user: brackets get a backslash, and `://`, `www.` and a leading `@` are
+written with `\u002f`, `\u002e` and `\u0040`. An
 object with only `generateName` is shown as that prefix followed by `*`.
 
 ### Alert identity
 
 The fingerprint is made from the rule, the file, the object (API group, kind,
-namespace, name or `generateName`), the affected namespace and the message. It does not use line
-numbers, so moving an object keeps its alert. The same object written twice in
-one file is told apart by order.
+namespace, name or `generateName`), the affected namespace and the message. It
+does not use line numbers, so moving an object keeps its alert. The same object
+written twice in one file is told apart by order.
 
 An alert closes and a new one opens when the file is renamed, the object is
 renamed, or the message changes. Some messages hold facts that change, such as
@@ -810,10 +815,12 @@ GitHub closes the alerts that are missing from a new upload, and it ignores the
 SARIF `invocations` object. So:
 
 - `invocations[0].executionSuccessful` is `false` when a file or object was not
-  checked, resources in system namespaces were skipped (add `--include-system`),
-  no Kubernetes object was found, or results were cut. This is also true with
-  `--allow-skipped`, which only changes the exit code. Skipped system resources
-  do not change the exit code either.
+  checked, a rule could not run, no Kubernetes object was found, no object is in
+  the `--namespace` you named, or results were cut. A notification says why.
+  This is also true with `--allow-skipped`, which only changes the exit code.
+- What you left out with `--system-namespaces` or `--namespace`, and files that
+  were ignored because they hold no Kubernetes object, are in notifications too.
+  They do not make the scan incomplete.
 - Each file or object that was not checked is also a result (GPW-000, medium),
   so it is visible in GitHub.
 - The example workflow uploads a branch scan only when it is complete. In a
@@ -823,14 +830,14 @@ SARIF `invocations` object. So:
   path is removed first, but do not count on that: check the exit code. A directory where every manifest fails to parse is
   such a case.
 
-`--namespace`, `--include-system` and `--fail-on` work as usual. A scan
-narrowed with `--namespace`, uploaded under the same category as a full scan,
-closes the other alerts.
+If you upload the file with your own workflow, check `executionSuccessful`
+first. A scan narrowed with `--namespace` or `--system-namespaces`, uploaded under
+the same category as a full scan, closes the other alerts.
 
 ### Limits
 
-- `--dir` only. `--live`, `--slurm` and `--slurm-dir` are refused, because their
-  findings have no file and line.
+- `--dir` only. `--live`, `--slurm`, `--slurm-dir`, `--fabric-dir` and
+  `--ufm-dir` are refused, because their findings have no file and line.
 - The output name must end in `.sarif` or `.sarif.json`.
 - One category per scanned directory. If you scan two directories for the same
   commit, give each upload its own `category`.

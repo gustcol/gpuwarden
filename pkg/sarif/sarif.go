@@ -59,19 +59,22 @@ type Unchecked struct {
 
 // Input is what Build needs.
 type Input struct {
-	Version  string
-	Rules    []rules.Rule
-	Findings []rules.Finding
+	// Incomplete is set when the scan did not check everything it should.
+	Incomplete bool
+	Version    string
+	Rules      []rules.Rule
+	Findings   []rules.Finding
 	// Locate says where the object of a finding is.
 	Locate    func(rules.Finding) (Location, bool)
 	Skips     []rules.Skip
 	Unchecked []Unchecked
 	// NoObjects is set when the input held no Kubernetes object.
 	NoObjects bool
-	// NotChecked says what was left out for a reason that is not one file. Any
-	// entry makes the run incomplete.
+	// NotChecked says what was not checked for a reason that is not one file.
+	// Any entry makes the run incomplete.
 	NotChecked []string
-	// Notices say how the scan was narrowed, without making it incomplete.
+	// Notices say what the operator left out and which files were ignored,
+	// without making the run incomplete.
 	Notices  []string
 	ExitCode int
 }
@@ -254,10 +257,16 @@ func clip(s string, n int) string {
 // as \uXXXX, and the characters SARIF reads as links or placeholders are
 // escaped. The backslash is SARIF's escape character, so it is escaped too:
 // left alone, one in a name would cancel the escape of the bracket after it.
+// Code scanning also shows messages in pull request comments, where a bare
+// address becomes a link and @name tells a user, so those are broken the same
+// way.
 func clean(s string) string {
 	var b strings.Builder
-	for _, r := range clip(s, maxMessagePart) {
+	runes := []rune(clip(s, maxMessagePart))
+	for i, r := range runes {
 		switch {
+		case startsLink(runes, i):
+			fmt.Fprintf(&b, `\\u%04x`, r)
 		case r == '\\' || r == '[' || r == ']':
 			b.WriteByte('\\')
 			b.WriteRune(r)
@@ -271,6 +280,24 @@ func clean(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// startsLink reports whether the character at i is a slash of "://", the dot of
+// a "www." or an @ that does not follow a word.
+func startsLink(s []rune, i int) bool {
+	is := func(at int, r rune) bool { return at >= 0 && at < len(s) && s[at] == r }
+	word := func(at int) bool {
+		return at >= 0 && (unicode.IsLetter(s[at]) || unicode.IsDigit(s[at]) || s[at] == '_')
+	}
+	switch s[i] {
+	case '/':
+		return is(i-1, ':') && is(i+1, '/') || is(i-1, '/') && is(i-2, ':')
+	case '.':
+		return i >= 3 && strings.EqualFold(string(s[i-3:i]), "www") && !word(i-4)
+	case '@':
+		return !word(i - 1)
+	}
+	return false
 }
 
 // hash identifies a result without its line, so it keeps its identity when
@@ -382,16 +409,16 @@ func Build(in Input) (Log, error) {
 	}
 	for _, s := range in.Skips {
 		n := Notification{Message: Message{s.RuleID + ": " + clean(s.Detail)}, AssociatedRule: &RuleReference{s.RuleID}}
-		switch s.Reason {
-		case rules.SkipNotCollected:
+		switch {
+		case rules.Incomplete([]rules.Skip{s}):
 			n.Level = "error"
 			notify(n)
-		case rules.SkipVersion, rules.SkipCilium:
-			n.Level = "warning"
-			notify(n)
-		default: // the rule is for another platform
+		case s.Reason == rules.SkipPlatform:
 			n.Level = "note"
 			inv.ToolConfigurationNotifications = append(inv.ToolConfigurationNotifications, n)
+		default: // the rule ran and did not judge everything
+			n.Level = "warning"
+			notify(n)
 		}
 	}
 	for _, text := range in.NotChecked {
@@ -437,6 +464,10 @@ func Build(in Input) (Log, error) {
 		notify(Notification{Level: "error", Message: Message{fmt.Sprintf(
 			"%d results, only the first %d are in this log", len(results), MaxResults)}})
 		results = results[:MaxResults]
+	}
+
+	if in.Incomplete && inv.ExecutionSuccessful {
+		notify(Notification{Level: "error", Message: Message{"the scan is incomplete, so a missing result proves nothing"}})
 	}
 
 	return Log{Schema: schemaURI, Version: "2.1.0", Runs: []Run{{

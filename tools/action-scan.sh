@@ -40,7 +40,7 @@ fi
 fence="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
 echo "::stop-commands::$fence"
 status=0
-"$out/gpuwarden" scan --dir "$directory" --include-system --fail-on "$fail_on" --sarif "$sarif" 2>&1 || status=$?
+"$out/gpuwarden" scan --dir "$directory" --fail-on "$fail_on" --sarif "$sarif" 2>&1 || status=$?
 echo
 echo "::$fence::"
 
