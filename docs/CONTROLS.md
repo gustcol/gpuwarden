@@ -40,6 +40,24 @@ A scan never runs every rule. A Kubernetes scan runs no Slurm or InfiniBand
 rule, so a control that has such rules stays partly or not judged. The command
 reads one scan file at a time.
 
+## Narrowed scans
+
+A rule that found nothing in part of a cluster has not found nothing. So a
+control never ends in `nothing found by the mapped rules and probes` when the
+scan was narrowed with:
+
+- `--namespace`
+- `--system-namespaces`
+- `tenantNamespaces` in a config file
+- platform namespaces, from `--platform-namespaces`, a config file or a
+  `--profile`. The scan reads them, but some rules do not count them as
+  tenants, and nothing can check that they hold no tenant.
+
+The same goes for a Kubernetes report that does not record `--namespace`, such
+as one written by release 0.1.0, and for a report whose rules do not say which
+check they ran. Findings still count against a control in all of these cases.
+The system namespaces that a live scan skips by default are only noted.
+
 ## Limits
 
 - The result is evidence for the objects and nodes that were looked at, on that
@@ -50,13 +68,12 @@ reads one scan file at a time.
 - A rule that ran and found nothing may have had nothing to look at. A cluster
   with no webhook gives no webhook finding.
 - The command trusts the files you give it. They are not signed.
-- A scan report does not record `--namespace`. Keep the command line with the
-  file.
 - Probes run their own pods in lab namespaces. They test how the platform
   isolates those pods, not your workloads. The command cannot tell whether the
-  verify run and the scan were on the same cluster.
+  verify run and the scan were on the same cluster. It flags a platform that
+  differs.
 - The map is written for the built-in rules. A scan made with `--rules` shows
-  a rule that carries another title under a built-in id as not judged.
+  a built-in id that ran another check as not judged.
 - `correlate`, `anomaly`, `node-check` and `attest` are not in the map.
 - A rule that the map does not name is listed as unmapped, with its findings.
 
@@ -90,10 +107,10 @@ control and what it leaves open. The data is
 | SP 800-53 AC-4(21), separation of flows | B4, B6, GPW-003, 014, 058, 059, 060, 067, 201 |
 | SP 800-53 AC-6, least privilege | GPW-004, 005, 012, 013, 021, 042, 051, 054, 055 |
 | SP 800-53 CM-6, configuration settings | GPW-015, 016, 022, 023, 024, 028, 030, 031, 032, 039, 101, 102, 109, 111 |
-| SP 800-53 RA-5, vulnerability scanning | GPW-056, 113 |
 | SP 800-53 SC-4, shared resources | B1, B2, B3, GPW-001, 006, 007, 035, 036, 048, 065, 103, 107, 110 |
 | SP 800-53 SC-7(21), isolation of components | B4, GPW-010, 043, 044, 061, 201, 202 |
 | SP 800-53 SC-39, process isolation | GPW-001, 002, 004, 005, 015, 018, 101 |
+| SP 800-53 SI-2, flaw remediation | GPW-056, 113 |
 | AI Conformance `secure_accelerator_access` | B5, B1, GPW-008, 009, 046 |
 
 ## Kubernetes AI Conformance

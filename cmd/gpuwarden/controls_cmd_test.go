@@ -4,6 +4,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,7 +12,7 @@ import (
 	"testing"
 )
 
-var overclaims = regexp.MustCompile(`(?i)compliant|meets|satisf|passes`)
+var overclaims = regexp.MustCompile(`(?i)compliant|compliance|complies|certified|meets|satisf|passes`)
 
 func TestControlsListsTheMap(t *testing.T) {
 	code, out, errOut := capture(t, func() int { return run([]string{"controls"}) })
@@ -69,4 +70,92 @@ func TestControlsRefusesBadInput(t *testing.T) {
 	if code, out, _ := capture(t, func() int { return run([]string{"controls", "-h"}) }); code != 0 || !strings.Contains(out, "--results") {
 		t.Errorf("-h: exit %d, %q", code, out)
 	}
+}
+
+const twoTenants = `apiVersion: v1
+kind: Pod
+metadata: {name: broken, namespace: tenant-a}
+spec:
+  containers: [{name: c, image: img, securityContext: {privileged: true}}]
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: fine, namespace: tenant-b}
+spec:
+  securityContext: {runAsNonRoot: true}
+  containers: [{name: c, image: img, securityContext: {allowPrivilegeEscalation: false}}]
+`
+
+// leastPrivilege scans the two tenants and returns the line of AC-6 and the
+// whole reading.
+func leastPrivilege(t *testing.T, manifests string, scanArgs ...string) (line, all string) {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "pods.yaml"), []byte(manifests), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := filepath.Join(t.TempDir(), "scan.json")
+	capture(t, func() int { return run(append([]string{"scan", "--dir", dir, "--json", report}, scanArgs...)) })
+	code, out, errOut := capture(t, func() int { return run([]string{"controls", "--results", report}) })
+	if code != 0 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	_, line, _ = strings.Cut(out, "evidence toward SP 800-53 AC-6 ")
+	line, _, _ = strings.Cut(line, "\n")
+	return line, out
+}
+
+const bestResult = "nothing found by the mapped rules and probes"
+
+func TestControlsFullScanOfTwoTenants(t *testing.T) {
+	if line, _ := leastPrivilege(t, twoTenants); !strings.Contains(line, "speak against it") {
+		t.Error(line)
+	}
+	_, fine, _ := strings.Cut(twoTenants, "---\n")
+	if line, out := leastPrivilege(t, fine); !strings.HasSuffix(line, bestResult) {
+		t.Errorf("%s\n%s", line, out)
+	}
+}
+
+func narrowed(t *testing.T, say string, scanArgs ...string) {
+	t.Helper()
+	line, out := leastPrivilege(t, twoTenants, scanArgs...)
+	if line == "" || strings.HasSuffix(line, bestResult) || !strings.Contains(out, say) {
+		t.Errorf("%s: want %q in\n%s", line, say, out)
+	}
+}
+
+func tempFile(t *testing.T, name, data string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(p, []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+func TestControlsNamespaceIsNotTheBestResult(t *testing.T) {
+	narrowed(t, "limited with --namespace", "--namespace", "tenant-b")
+}
+
+func TestControlsSystemNamespacesIsNotTheBestResult(t *testing.T) {
+	narrowed(t, "--system-namespaces", "--system-namespaces", "tenant-a")
+}
+
+func TestControlsTenantNamespacesIsNotTheBestResult(t *testing.T) {
+	narrowed(t, "tenantNamespaces", "--config", tempFile(t, "c.yaml", "tenantNamespaces: [tenant-b]\n"))
+}
+
+func TestControlsPlatformNamespacesIsNotTheBestResult(t *testing.T) {
+	narrowed(t, "platform namespaces", "--platform-namespaces", "tenant-a")
+}
+
+// A catalogue that keeps an id and a title and swaps the check.
+func TestControlsSwappedCheckIsNotTheBestResult(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("rules:\n")
+	for _, id := range []string{"GPW-004", "GPW-005", "GPW-012", "GPW-013", "GPW-021", "GPW-042", "GPW-051", "GPW-054", "GPW-055"} {
+		fmt.Fprintf(&b, "  - {id: %s, title: Privileged container, severity: high, check: host-ipc}\n", id)
+	}
+	narrowed(t, "another check", "--rules", tempFile(t, "rules.yaml", b.String()))
 }

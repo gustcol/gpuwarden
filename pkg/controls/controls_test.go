@@ -6,6 +6,7 @@ package controls
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"regexp"
 	"slices"
@@ -18,7 +19,25 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/verify"
 )
 
-var forbidden = regexp.MustCompile(`(?i)compliant|meets|satisf|passes`)
+var (
+	forbidden = regexp.MustCompile(`(?i)compliant|meets|satisf|passes`)
+	// These may only appear in a sentence that denies them.
+	deniable = regexp.MustCompile(`(?i)compliance|complies|certified`)
+	denial   = regexp.MustCompile(`(?i)\b(not|never|no|nothing)\b`)
+	sentence = regexp.MustCompile(`[.!?:]\s|\n\n`)
+)
+
+func overclaim(out string) string {
+	if w := forbidden.FindString(out); w != "" {
+		return w
+	}
+	for _, s := range sentence.Split(out, -1) {
+		if deniable.MatchString(s) && !denial.MatchString(s) {
+			return s
+		}
+	}
+	return ""
+}
 
 func load(t *testing.T) Map {
 	t.Helper()
@@ -43,7 +62,7 @@ func scanReport(t *testing.T, skips []rules.Skip, findings ...rules.Finding) rep
 	t.Helper()
 	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 	return report.Build(report.Input{Version: "test", Started: at, Finished: at, Rules: catalogue(t),
-		Resources: 5, Findings: findings, Skips: skips, Platform: "kubernetes"})
+		Resources: 5, Findings: findings, Skips: skips, Platform: "kubernetes", Namespace: new(string)})
 }
 
 func probe(id string, v verify.Verdict, broken, isolated verify.Outcome) verify.ProbeResult {
@@ -304,8 +323,19 @@ func TestForbiddenWordsAreNeverPrinted(t *testing.T) {
 		WriteResult(&b, Assess(m, full, v))
 		WriteResult(&b, Assess(m, scanReport(t, nil), v))
 	}
-	if w := forbidden.FindString(b.String()); w != "" {
+	if w := overclaim(b.String()); w != "" {
 		t.Errorf("output holds %q", w)
+	}
+}
+
+func TestOverclaimAllowsOnlyADenial(t *testing.T) {
+	for _, s := range []string{"It complies.", "Certified today.", "For compliance."} {
+		if overclaim(s) == "" {
+			t.Errorf("%q accepted", s)
+		}
+	}
+	if w := overclaim("This is not a certified result. It is no statement of compliance."); w != "" {
+		t.Errorf("refused %q", w)
 	}
 }
 
@@ -391,3 +421,106 @@ func TestParseVerify(t *testing.T) {
 		}
 	}
 }
+
+// rank of AC-6 for a report with no finding, changed by f.
+func ac6(t *testing.T, f func(*report.Report)) (Assessment, string) {
+	t.Helper()
+	r := scanReport(t, nil)
+	f(&r)
+	res := Assess(load(t), r, nil)
+	return find(t, res, "SP 800-53 AC-6"), text(t, res)
+}
+
+func TestGapsThatTheScanDoesNotSkip(t *testing.T) {
+	if a, _ := ac6(t, func(*report.Report) {}); a.Rank() != RankNothing {
+		t.Fatalf("complete scan ranks %d: %+v", a.Rank(), a.Gaps)
+	}
+	rule := func(r *report.Report, id string) *report.RuleInfo {
+		i := slices.IndexFunc(r.Catalogue.Rules, func(x report.RuleInfo) bool { return x.ID == id })
+		return &r.Catalogue.Rules[i]
+	}
+	for name, c := range map[string]struct {
+		change func(*report.Report)
+		say    string
+	}{
+		"another check under the id": {func(r *report.Report) { rule(r, "GPW-004").Check = "host-ipc" }, "another check"},
+		"no check recorded":          {func(r *report.Report) { rule(r, "GPW-004").Check = "" }, "does not say which check ran"},
+		"not applied":                {func(r *report.Report) { rule(r, "GPW-004").Applied = false }, "GPW-004 (not run)"},
+		"namespace":                  {func(r *report.Report) { r.Scope.Namespace = ptr("tenant-b") }, "limited with --namespace"},
+		"no namespace field": {func(r *report.Report) { r.Scope = nil },
+			"This file does not say whether the scan was limited with --namespace."},
+		"system namespaces":   {func(r *report.Report) { r.Scope.SystemNamespaces = []string{"a"} }, "--system-namespaces"},
+		"tenant namespaces":   {func(r *report.Report) { r.Scope.TenantNamespaces = []string{"b"} }, "tenantNamespaces"},
+		"platform namespaces": {func(r *report.Report) { r.Scope.PlatformNamespaces = []string{"a"} }, "1 namespaces were declared as platform namespaces"},
+	} {
+		a, out := ac6(t, c.change)
+		if a.Rank() == RankNothing || !strings.Contains(out, c.say) {
+			t.Errorf("%s: rank %d, want %q in\n%s", name, a.Rank(), c.say, out)
+		}
+	}
+	// A Slurm scan has no --namespace.
+	if _, out := ac6(t, func(r *report.Report) { r.Platform, r.Scope = "slurm", nil }); strings.Contains(out, "--namespace.") {
+		t.Error("a Slurm report is asked for --namespace")
+	}
+}
+
+func TestFindingOfAnUnlistedRuleIsAlsoAGap(t *testing.T) {
+	a, _ := ac6(t, func(r *report.Report) {
+		r.Catalogue.Rules = slices.DeleteFunc(r.Catalogue.Rules, func(x report.RuleInfo) bool { return x.ID == "GPW-004" })
+		r.Findings = []report.Finding{{RuleID: "GPW-004"}}
+	})
+	if a.Findings() != 1 || !slices.ContainsFunc(a.Gaps, func(g Gap) bool { return g.ID == "GPW-004" }) {
+		t.Errorf("%+v", a)
+	}
+}
+
+func TestNotes(t *testing.T) {
+	m := load(t)
+	r := scanReport(t, nil)
+	r.SkippedNamespaces = &report.SkippedNamespaces{Resources: 7}
+	v := allProbes(verify.Pass, verify.NotFound)
+	v.CLI, v.Platform = "docker", "host"
+	out := text(t, Assess(m, r, v))
+	for _, want := range []string{
+		"7 objects in system namespaces were left out.",
+		"same cluster as the scan",
+		"with docker on one host",
+		"The platforms differ: the scan was of kubernetes, the probes ran on host.",
+		"B1 (probe run 2026-12-21)",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("no %q in\n%s", want, out)
+		}
+	}
+	for name, c := range map[string]struct {
+		scan, probes string
+		flag         bool
+	}{
+		"same":          {"openshift", "openshift", false},
+		"other":         {"kubernetes", "openshift", true},
+		"files":         {"unknown", "kubernetes", false},
+		"Slurm on host": {"slurm", "host", false},
+	} {
+		r.Platform, v.Platform = c.scan, c.probes
+		if got := strings.Contains(text(t, Assess(m, r, v)), "The platforms differ"); got != c.flag {
+			t.Errorf("%s: flagged %v", name, got)
+		}
+	}
+	leak := text(t, Assess(m, scanReport(t, nil), allProbes(verify.Leak, verify.Found)))
+	if !strings.Contains(leak, "B1 (leak, probe run 2026-12-21)") {
+		t.Error(leak)
+	}
+}
+
+func TestLongSchemaVersionIsCut(t *testing.T) {
+	data := []byte(`{"schemaVersion":"` + strings.Repeat("9", 100000) + `"}`)
+	_, scanErr := ParseScan(data)
+	_, verifyErr := ParseVerify(data)
+	for _, err := range []error{scanErr, verifyErr} {
+		if err == nil || len(err.Error()) > 200 {
+			t.Errorf("error of %d bytes", len(fmt.Sprint(err)))
+		}
+	}
+}
+
+func ptr(s string) *string { return &s }

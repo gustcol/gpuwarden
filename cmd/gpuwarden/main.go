@@ -588,6 +588,7 @@ func scan(args []string) (code int) {
 			SkippedInputs:    reportInputs(skippedInputs), IgnoredFiles: ignored,
 			FailOn: recordedFailOn, Profile: eff.Profile,
 			ClusterServer: clusterInfo.Server, ClusterContext: clusterInfo.Context,
+			Namespace: namespace,
 			Cluster:   report.BuildCluster(resources, serverVersion),
 			Inventory: report.BuildInventory(resources, opts),
 		})

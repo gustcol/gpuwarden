@@ -155,17 +155,6 @@ controls:
         not: It does not run queries as an ordinary user.
 
   - source: nist-800-53
-    id: RA-5
-    title: Vulnerability Monitoring and Scanning
-    entries:
-      - ids: [GPW-056]
-        why: It checks versions of the GPU stack, schedulers and inference servers against known isolation flaws.
-        not: The list is a dated snapshot of some components, and a rebuilt image can keep an old tag.
-      - ids: [GPW-113]
-        why: It checks the Slurm version against known security flaws.
-        not: The list is a dated snapshot, and a distribution package may carry a fix without a new version number.
-
-  - source: nist-800-53
     id: SC-4
     title: Information in Shared System Resources
     entries:
@@ -183,16 +172,16 @@ controls:
         not: It does not read the path or know whether it holds tenant data.
       - ids: [GPW-035, GPW-036, GPW-048, GPW-065]
         why: These report tenants that use one GPU without the hardware partitioning that MIG gives.
-        not: They read configuration and placement and do not try to read another tenant's memory.
+        not: The SC-4 guidance is about resources after release, not use at the same time, and no memory is read.
       - ids: [GPW-103]
-        why: A GPU partition that lets different users share a node also shares that node's resources between them.
-        not: It does not show that two jobs use the same GPU.
+        why: Where it reports jobs of different users on one node, an uncontained /dev/shm lets one job reach what another left there.
+        not: The rule does not itself check whether /dev/shm is contained (GPW-107 does), and does not show that two jobs use the same GPU.
       - ids: [GPW-107]
         why: Jobs that share /tmp and /dev/shm may read files that other jobs left.
         not: It does not list those directories, and file permissions may still block a read.
       - ids: [GPW-110]
         why: The shard and mps GRES let several jobs use one GPU.
-        not: It reads the node definitions and does not try to read another job's memory.
+        not: The SC-4 guidance is about resources after release, not use at the same time, and no memory is read.
 
   - source: nist-800-53
     id: SC-7(21)
@@ -230,6 +219,17 @@ controls:
       - ids: [GPW-101]
         why: Without cgroup process tracking, processes of a job can escape it and outlive it.
         not: It reads slurm.conf, not the processes on the nodes.
+
+  - source: nist-800-53
+    id: SI-2
+    title: Flaw Remediation
+    entries:
+      - ids: [GPW-056]
+        why: It reports a GPU stack, scheduler or inference server still on a version with a known isolation flaw.
+        not: It does not know the time your organization allows for an update, the list is dated and partial, and a rebuilt image can keep an old tag.
+      - ids: [GPW-113]
+        why: It reports a Slurm release with a known security flaw that is still in use.
+        not: It does not know the time your organization allows for an update, and a distribution package may carry a fix without a new version number.
 
   - source: k8s-ai
     id: secure_accelerator_access

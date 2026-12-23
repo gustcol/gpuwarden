@@ -14,6 +14,9 @@ the text of the GitHub release. The version rules are in
   `--results scan.json` and `--verify verify.json` it says for each control
   what speaks against it, what ran and found nothing and what was not judged
   ([controls](docs/CONTROLS.md)).
+- The JSON report records `scope.namespace`, the value of `--namespace`, and
+  `check` for each rule in `catalogue.rules`. A Kubernetes or OpenShift report
+  now always has a `scope` object.
 
 ## 0.1.0 - 2026-12-23
 

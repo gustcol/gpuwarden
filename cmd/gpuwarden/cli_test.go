@@ -204,8 +204,10 @@ func TestScopeRecordsFailOnOnlyWhenSet(t *testing.T) {
 		_ = json.Unmarshal(data, &m)
 		return m
 	}
-	if m := read(); m["scope"] != nil {
-		t.Errorf("default run recorded scope %v", m["scope"])
+	// A Kubernetes scan always says whether --namespace limited it.
+	m0 := read()
+	if sc, _ := m0["scope"].(map[string]any); len(sc) != 1 || sc["namespace"] != "" {
+		t.Errorf("default run recorded scope %v", m0["scope"])
 	}
 	m := read("--fail-on", "medium")
 	if sc, _ := m["scope"].(map[string]any); sc["failOn"] != "medium" {

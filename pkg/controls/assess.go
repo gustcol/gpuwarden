@@ -76,9 +76,10 @@ type Unmapped struct {
 
 // Result is the reading of one scan, and of a verify run when there is one.
 type Result struct {
-	Date      string   // day the scan started, UTC
-	ProbeDate string   // day the probes started, empty without a verify file
-	Notes     []string // what limits the reading as a whole
+	Date      string          // day the scan started, UTC
+	ProbeDate string          // day the probes started, empty without a verify file
+	Notes     []string        // what limits the reading as a whole
+	Probed    map[string]bool // probes the verify file has a result of
 	Controls  []Assessment
 	Unmapped  []Unmapped
 }
@@ -97,6 +98,10 @@ func Assess(m Map, r report.Report, v *verify.Report) Result {
 	if v != nil {
 		res.ProbeDate = day(v.StartedAt)
 		probeStates = verifyStates(*v)
+		res.Probed = map[string]bool{}
+		for id := range probeStates {
+			res.Probed[id] = true
+		}
 	}
 	res.Notes = notes(r, v)
 
@@ -152,10 +157,10 @@ func Assess(m Map, r report.Report, v *verify.Report) Result {
 // scanStates says for each rule of the scan how many findings it has and
 // whether it judged all of its input.
 func scanStates(r report.Report) map[string]state {
-	titles := map[string][]string{}
+	checks := map[string][]string{}
 	all, _ := builtin() // embedded, checked by the tests
 	for _, rule := range all {
-		titles[rule.ID] = append(titles[rule.ID], rule.Title)
+		checks[rule.ID] = append(checks[rule.ID], rule.Check)
 	}
 	skipped := map[string]string{}
 	for _, s := range r.SkippedRules {
@@ -177,6 +182,7 @@ func scanStates(r report.Report) map[string]state {
 			skipped[n.RuleID] = "partial: " + safe(n.Reason)
 		}
 	}
+	narrow := narrowed(r)
 	states := map[string]state{}
 	for _, rule := range r.Catalogue.Rules {
 		s := state{gap: skipped[rule.ID]}
@@ -188,8 +194,14 @@ func scanStates(r report.Report) map[string]state {
 			s.gap = "not run: no objects were read"
 		case len(r.SkippedInputs) > 0:
 			s.gap = "partial: some inputs were not read"
-		case rule.Title != "" && len(titles[rule.ID]) > 0 && !slices.Contains(titles[rule.ID], rule.Title):
-			s.gap = "not judged: the scan used another rule under this id"
+		case len(checks[rule.ID]) == 0: // not a built-in rule, so not mapped
+		case rule.Check == "":
+			s.gap = "not judged: the file does not say which check ran"
+		case !slices.Contains(checks[rule.ID], rule.Check):
+			s.gap = "not judged: the scan ran another check under this id"
+		}
+		if s.gap == "" {
+			s.gap = narrow
 		}
 		states[rule.ID] = s
 	}
@@ -203,6 +215,46 @@ func scanStates(r report.Report) map[string]state {
 		states[f.RuleID] = s
 	}
 	return states
+}
+
+// noNamespaceNote is printed for a report from before scope.namespace.
+const noNamespaceNote = "This file does not say whether the scan was limited with --namespace."
+
+// hasNamespaces says whether a scan of this kind can be limited by namespace.
+func hasNamespaces(r report.Report) bool {
+	return r.Platform != rules.PlatformSlurm && r.Platform != rules.PlatformFabric
+}
+
+// narrowed says why the scan did not judge all it could have, when the
+// operator limited it or the file cannot say. A rule that found nothing in
+// part of a cluster is not a rule that found nothing.
+func narrowed(r report.Report) string {
+	var why []string
+	s := r.Scope
+	if s == nil {
+		s = &report.Scope{}
+	}
+	switch {
+	case s.Namespace == nil && hasNamespaces(r):
+		why = append(why, "the file does not say whether --namespace was used")
+	case s.Namespace != nil && *s.Namespace != "":
+		why = append(why, "--namespace")
+	}
+	if len(s.SystemNamespaces) > 0 {
+		why = append(why, "--system-namespaces")
+	}
+	if len(s.TenantNamespaces) > 0 {
+		why = append(why, "tenantNamespaces")
+	}
+	// The scan reads these, but some rules do not count them as tenants, and
+	// nothing checks that the operator was right about them.
+	if len(s.PlatformNamespaces) > 0 {
+		why = append(why, "platform namespaces")
+	}
+	if len(why) == 0 {
+		return ""
+	}
+	return "scan narrowed: " + strings.Join(why, ", ")
 }
 
 // verifyStates reads each probe from its two runs, not from the verdict alone.
@@ -234,8 +286,24 @@ func notes(r report.Report, v *verify.Report) []string {
 	if r.Source.Type == "dir" {
 		out = append(out, "The scan read files, not a running cluster.")
 	}
-	if r.Scope != nil && len(r.Scope.PlatformNamespaces) > 0 {
-		out = append(out, fmt.Sprintf("%d namespaces were declared as platform namespaces, which some rules do not judge as tenants.", len(r.Scope.PlatformNamespaces)))
+	s := r.Scope
+	if s == nil {
+		s = &report.Scope{}
+	}
+	switch {
+	case s.Namespace == nil && hasNamespaces(r):
+		out = append(out, noNamespaceNote)
+	case s.Namespace != nil && *s.Namespace != "":
+		out = append(out, fmt.Sprintf("The scan was limited with --namespace %s.", safe(*s.Namespace)))
+	}
+	if n := len(s.SystemNamespaces); n > 0 {
+		out = append(out, fmt.Sprintf("The operator left namespaces out with --system-namespaces (%d names or patterns).", n))
+	}
+	if n := len(s.TenantNamespaces); n > 0 {
+		out = append(out, fmt.Sprintf("Only the namespaces in tenantNamespaces (%d names or patterns) counted as tenants.", n))
+	}
+	if n := len(s.PlatformNamespaces); n > 0 {
+		out = append(out, fmt.Sprintf("%d namespaces were declared as platform namespaces, which some rules do not judge as tenants.", n))
 	}
 	if r.SkippedNamespaces != nil {
 		out = append(out, fmt.Sprintf("%d objects in system namespaces were left out.", r.SkippedNamespaces.Resources))
@@ -246,6 +314,11 @@ func notes(r report.Report, v *verify.Report) []string {
 	out = append(out, "Probes use their own pods. Check that the verify run was on the same cluster as the scan.")
 	if v.CLI == "docker" {
 		out = append(out, "The probes ran with docker on one host, not in a cluster.")
+	}
+	// A scan of files may not know its platform. A Slurm site probes a GPU
+	// node with docker.
+	if r.Platform != "unknown" && v.Platform != r.Platform && !(r.Platform == rules.PlatformSlurm && v.Platform == "host") {
+		out = append(out, fmt.Sprintf("The platforms differ: the scan was of %s, the probes ran on %s.", safe(r.Platform), safe(v.Platform)))
 	}
 	for _, p := range v.Probes {
 		if p.Isolated != nil && p.Isolated.GPU != nil {
@@ -316,15 +389,31 @@ func WriteResult(w io.Writer, res Result) {
 	for _, a := range res.Controls {
 		fmt.Fprintf(w, "\n%s: %s\n", a.Control.Name(), a.Control.Title)
 		fmt.Fprintf(w, "  evidence toward %s for the objects scanned on %s: %s\n", a.Control.Name(), res.Date, headline(a))
+		// A probe carries the date of its own run, which is not the scan's.
+		ran := "probe run " + res.ProbeDate
+		label := func(id string) string {
+			if res.Probed[id] {
+				return safe(id) + " (" + ran + ")"
+			}
+			return safe(id)
+		}
 		if len(a.Against) > 0 {
 			var l []string
 			for _, h := range a.Against {
-				l = append(l, fmt.Sprintf("%s (%s)", safe(h.ID), count(h.Count, "finding", "findings")))
+				what := count(h.Count, "finding", "findings")
+				if res.Probed[h.ID] {
+					what = "leak, " + ran
+				}
+				l = append(l, fmt.Sprintf("%s (%s)", safe(h.ID), what))
 			}
 			fmt.Fprintf(w, "  against:       %s\n", strings.Join(l, ", "))
 		}
 		if len(a.Clean) > 0 {
-			fmt.Fprintf(w, "  found nothing: %s\n", strings.Join(a.Clean, ", "))
+			var l []string
+			for _, id := range a.Clean {
+				l = append(l, label(id))
+			}
+			fmt.Fprintf(w, "  found nothing: %s\n", strings.Join(l, ", "))
 		}
 		// One line per reason, in the order the reasons first appear.
 		var reasons []string
@@ -333,7 +422,7 @@ func WriteResult(w io.Writer, res Result) {
 			if byReason[g.Why] == nil {
 				reasons = append(reasons, g.Why)
 			}
-			byReason[g.Why] = append(byReason[g.Why], g.ID)
+			byReason[g.Why] = append(byReason[g.Why], label(g.ID))
 		}
 		for _, why := range reasons {
 			fmt.Fprintf(w, "  not in full:   %s (%s)\n", strings.Join(byReason[why], ", "), why)
