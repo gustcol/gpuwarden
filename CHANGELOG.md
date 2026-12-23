@@ -8,10 +8,22 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- Five rules on shared storage between tenants
+  ([what they read](docs/GUIDE.md#shared-storage-gpw-068-to-gpw-072)):
+  GPW-068 for volumes of two tenants on one directory, GPW-069 for a shared
+  file system driver that allows inline volumes, GPW-070 for the WEKA plugin in
+  NFS mode, GPW-071 for a Storage Scale driver that does not verify
+  certificates and GPW-072 for a tenant host path or node volume that reaches
+  the kubelet's volume directories. They were tried on made-up objects only.
+  `gpuwarden controls` counts them toward SP 800-53 SC-4 and CM-6, NIS2 Annex
+  6.3 and BSI C5 OPS-26 and OPS-31. With
+  declared platform namespaces, GPW-068 and 072 are not fully judged.
+- A live scan now lists PersistentVolumes and CSIDrivers. Apply
+  `deploy/scanner-rbac.yaml` again, or the scan exits 3.
 - `scan --tenant-label <key>` and `--tenant-map <file>` (also `tenantLabel` and
   `tenantMap` in the config file, `TenantLabel` and `TenantMap` in `pkg/scan`)
   say which namespaces belong to one tenant, as with Capsule. GPW-035 to 038,
-  048, 058, 059 and 065 then count tenants, not namespaces. Grants and
+  048, 058, 059, 065 and 068 then count tenants, not namespaces. Grants and
   per-namespace rules do not change. Nothing is grouped on its own. A label is
   used only in a live scan, and only when tenants cannot write it. The report
   says what was grouped, what was kept apart and how many findings that took

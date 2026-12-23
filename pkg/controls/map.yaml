@@ -198,6 +198,9 @@ controls:
       - ids: [GPW-073]
         why: A client that keeps root or the root group on shared files can do far more than a tenant workload needs.
         not: It reads a saved export list, not the file permissions, and does not know which clients belong to which tenant.
+      - ids: [GPW-070]
+        why: NFS mode exports the root of a file system without root squash, so root on a node is root on the files.
+        not: It reads the pod spec of the plugin, not the export rules on the storage system.
 
   - source: nist-800-53
     id: CM-6
@@ -221,6 +224,24 @@ controls:
       - ids: [GPW-109]
         why: PrivateData decides whether Slurm users see each other's jobs, usage and accounts.
         not: It does not run queries as an ordinary user.
+      - ids: [GPW-069]
+        why: Inline volumes are a driver setting that lets whoever writes a pod choose volume attributes that the platform would otherwise set.
+        not: It reads the CSIDriver object, not admission policies that may refuse such a pod.
+      - ids: [GPW-070]
+        why: NFS mode is a driver setting under which the root of a file system is exported to the node addresses without root squash.
+        not: It reads the pod spec of the plugin, not the export rules on the storage system.
+      - ids: [GPW-071]
+        why: secureSslMode is the setting that makes the Storage Scale driver check the certificate of the management API, and it is off by default.
+        not: It reads that one setting, not the certificates or the network to the storage system.
+      - ids: [GPW-073]
+        why: An export that lets a client keep root or the root group is an insecure setting of shared storage.
+        not: It reads a saved export list, not the file permissions on the server.
+      - ids: [GPW-074, GPW-075, GPW-076]
+        why: Exports to very many machines, from any source port or with sec=sys are settings that decide how well shared storage is protected.
+        not: It reads a saved export list, not firewalls, Kerberos setup or file permissions.
+      - ids: [GPW-077]
+        why: An outer export that gives more than the export inside it undoes the stricter setting.
+        not: The export list does not show file systems, and no access is tried.
 
   - source: nist-800-53
     id: SC-4
@@ -250,6 +271,12 @@ controls:
       - ids: [GPW-110]
         why: The shard and mps GRES let several jobs use one GPU.
         not: The SC-4 guidance is about resources after release, not use at the same time, and no memory is read.
+      - ids: [GPW-068]
+        why: Two tenants whose volumes name one directory of shared storage share that resource, and what one writes there the other may read.
+        not: It reads volume objects, not the export rules or permissions on the storage system, and reads no data.
+      - ids: [GPW-072]
+        why: A host path to the kubelet's volume directories reaches the mounted volumes and tokens of other pods on the node.
+        not: It does not show that any data was read, and a kubelet with another root directory is not recognized.
 
   - source: nist-800-53
     id: SC-7(21)
@@ -398,6 +425,24 @@ controls:
       - ids: [GPW-101, GPW-102, GPW-109, GPW-111]
         why: These check Slurm settings that keep jobs and users apart.
         not: It reads the configuration files, not the running nodes, and no scan shows that configurations are documented or reviewed.
+      - ids: [GPW-069]
+        why: A shared file system driver that allows inline volumes lets whoever writes a pod choose attributes that the platform would otherwise set.
+        not: It reads the CSIDriver object, not admission policies that may refuse such a pod.
+      - ids: [GPW-070]
+        why: NFS mode makes the WEKA driver export the root of a file system to the node addresses without root squash.
+        not: It reads the pod spec of the plugin, not the export rules on the storage system.
+      - ids: [GPW-071]
+        why: With secureSslMode off, the Storage Scale driver does not check the certificate of the management API.
+        not: It reads that one setting, not the certificates or the network to the storage system.
+      - ids: [GPW-073]
+        why: An export that lets a client keep root or the root group is an insecure setting of shared storage.
+        not: It reads a saved export list, not the file permissions on the server.
+      - ids: [GPW-074, GPW-075, GPW-076]
+        why: Exports to very many machines, from any source port or with sec=sys are settings that decide how well shared storage is protected.
+        not: It reads a saved export list, not firewalls, Kerberos setup or file permissions.
+      - ids: [GPW-077]
+        why: An outer export that gives more than the export inside it undoes the stricter setting.
+        not: The export list does not show file systems, and no access is tried.
 
   - source: nis2
     id: "11.2"
@@ -446,6 +491,12 @@ controls:
       - ids: [GPW-103, GPW-107, GPW-110]
         why: These report Slurm settings that let jobs of different users share a node or a GPU.
         not: It does not list what jobs leave behind.
+      - ids: [GPW-068]
+        why: Volumes of two tenants that name one directory of shared storage do not keep their data apart.
+        not: It reads volume objects, not the export rules or permissions on the storage system, and reads no data.
+      - ids: [GPW-072]
+        why: A host path to the kubelet's volume directories reaches the mounted volumes of other tenants' pods on the node.
+        not: It does not show that any data was read.
 
   - source: bsi-c5
     id: COS-06
@@ -517,6 +568,24 @@ controls:
       - ids: [GPW-101, GPW-102, GPW-109, GPW-111]
         why: These check restrictive Slurm settings.
         not: It reads configuration files, and one scan is one point in time.
+      - ids: [GPW-069]
+        why: A shared file system driver that allows inline volumes lets whoever writes a pod choose attributes that the platform would otherwise set.
+        not: It reads the CSIDriver object, not admission policies that may refuse such a pod.
+      - ids: [GPW-070]
+        why: NFS mode makes the WEKA driver export the root of a file system to the node addresses without root squash.
+        not: It reads the pod spec of the plugin, not the export rules on the storage system.
+      - ids: [GPW-071]
+        why: With secureSslMode off, the Storage Scale driver does not check the certificate of the management API.
+        not: It reads that one setting, not the certificates or the network to the storage system.
+      - ids: [GPW-073]
+        why: An export that lets a client keep root or the root group is an insecure setting of shared storage.
+        not: It reads a saved export list, not the file permissions on the server.
+      - ids: [GPW-074, GPW-075, GPW-076]
+        why: Exports to very many machines, from any source port or with sec=sys are settings that decide how well shared storage is protected.
+        not: It reads a saved export list, not firewalls, Kerberos setup or file permissions.
+      - ids: [GPW-077]
+        why: An outer export that gives more than the export inside it undoes the stricter setting.
+        not: The export list does not show file systems, and no access is tried.
 
   - source: bsi-c5
     id: IAM-06

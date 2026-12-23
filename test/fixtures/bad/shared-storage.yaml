@@ -1,0 +1,47 @@
+# Two tenants on one directory tree, and shared storage drivers set up loosely.
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: team-a-everything}
+spec:
+  claimRef: {namespace: tenant-bad, name: everything}
+  nfs: {server: filer.example, path: /exports}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: team-b-data}
+spec:
+  claimRef: {namespace: tenant-other, name: data}
+  csi:
+    driver: nfs.csi.k8s.io
+    volumeHandle: team-b-data
+    volumeAttributes: {server: FILER.example, share: /exports/, subdir: team-b}
+---
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata: {name: csi.vastdata.com}
+spec:
+  volumeLifecycleModes: [Persistent, Ephemeral]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata: {name: csi-wekafs-node, namespace: csi-wekafs}
+spec:
+  template:
+    spec:
+      containers:
+        - name: wekafs
+          image: quay.io/weka.io/csi-wekafs:v2.9.7
+          args: ["--drivername=csi.weka.io", "--usenfs"]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: spectrum-scale-config, namespace: ibm-spectrum-scale-csi}
+data:
+  spectrum-scale-config.json: '{"clusters":[{"id":"1234","secrets":"gui","secureSslMode":false}]}'
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: kubelet-volumes, namespace: tenant-bad}
+spec:
+  containers: [{name: c, image: busybox}]
+  volumes: [{name: pods, hostPath: {path: /var/lib/kubelet/pods}}]

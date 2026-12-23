@@ -48,14 +48,18 @@ quotas, serviceaccounts, roles, rolebindings, clusterroles and
 clusterrolebindings in all namespaces. For the admission, GPU and node rules
 (GPW-030 to GPW-041, GPW-046, GPW-047 and GPW-052) the user also needs to list nodes, runtimeclasses, clusterqueues and localqueues (Kueue, optional), Volcano queues (optional), configmaps in all
 namespaces, and validatingwebhookconfigurations and
-mutatingwebhookconfigurations. On OpenShift the user also needs to list
+mutatingwebhookconfigurations. For the shared storage rules (GPW-068 and
+GPW-069) the user needs to list persistentvolumes and csidrivers; without
+them those rules are listed as not collected and the scan exits 3. On OpenShift the user also needs to list
 SecurityContextConstraints; on Kubernetes that kind is skipped silently. The
 NVIDIA ClusterPolicy kind is optional the same way: a cluster without the GPU
 operator is not an error. So are the DRA kinds (`deviceclasses`,
 `resourceslices`, `resourceclaims` and `resourceclaimtemplates` in
 `resource.k8s.io`). ConfigMaps are listed in every namespace, because the GPU
 operator namespace can have any name. The scanner keeps only the ones that
-look like a GPU config (sharing or MIG) and drops the rest in memory, but the
+look like a GPU config (sharing or MIG) or the settings of a driver a rule
+reads (Multus, dcgm-exporter, Cilium, Storage Scale CSI) and drops the rest in
+memory, but the
 login needs that read access, and that is wider than the scan strictly needs.
 If the login cannot list ConfigMaps everywhere, GPW-035 to GPW-037 are listed as not collected and the scan exits 3. The
 scanner only runs `get`, one resource kind at a time, and checks first that

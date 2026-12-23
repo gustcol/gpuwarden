@@ -291,3 +291,34 @@ func TestSlurmConfigMapsAreTrimmed(t *testing.T) {
 		t.Errorf("data: %v", data)
 	}
 }
+
+// The Storage Scale settings (GPW-071) and the ConfigMaps of a Slurm cluster
+// are kept side by side, also when a file names a ConfigMap of another file.
+func TestStorageAndSlurmConfigMapsAreBothKept(t *testing.T) {
+	dir := t.TempDir()
+	for name, text := range map[string]string{
+		"a.yaml": `{apiVersion: v1, kind: ConfigMap, metadata: {name: c-extra, namespace: s}, data: {extra.conf: c=d, run.sh: x}}
+---
+{apiVersion: v1, kind: ConfigMap, metadata: {name: spectrum-scale-config, namespace: ibm-spectrum-scale-csi}, data: {spectrum-scale-config.json: "{}"}}
+`,
+		"b.yaml": `{apiVersion: slinky.slurm.net/v1beta1, kind: Controller, metadata: {name: c, namespace: s}, spec: {configFileRefs: [{name: c-extra}]}}
+`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := ScanDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := map[string]map[string]any{}
+	for _, r := range got.Resources {
+		if r.Kind() == "ConfigMap" {
+			kept[r.Name()] = model.Map(r, "data")
+		}
+	}
+	if len(kept["spectrum-scale-config"]) != 1 || kept["c-extra"]["extra.conf"] != "c=d" || kept["c-extra"]["run.sh"] != nil {
+		t.Errorf("kept: %v", kept)
+	}
+}

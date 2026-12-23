@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 81,
+    "ruleCount": 86,
     "bySeverity": {
-      "critical": 9,
-      "high": 36,
+      "critical": 10,
+      "high": 38,
       "low": 7,
-      "medium": 29
+      "medium": 31
     },
     "rules": [
       {
@@ -754,6 +754,61 @@
         "check": "gpu-metrics-open"
       },
       {
+        "id": "GPW-068",
+        "title": "Volumes of two tenants reach the same directory of shared storage",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "shared-volume-dir"
+      },
+      {
+        "id": "GPW-069",
+        "title": "Shared file system driver allows inline volumes",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "inline-fs-driver"
+      },
+      {
+        "id": "GPW-070",
+        "title": "WEKA CSI plugin mounts over NFS",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "weka-nfs-mount"
+      },
+      {
+        "id": "GPW-071",
+        "title": "Storage Scale CSI driver does not verify the management API certificate",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "scale-gui-unverify"
+      },
+      {
+        "id": "GPW-072",
+        "title": "Tenant pod or volume reaches the host directories that hold other pods' volumes",
+        "severity": "critical",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "kubelet-volumes"
+      },
+      {
         "id": "GPW-300",
         "title": "Pod in a confidential namespace does not use a confidential runtime class",
         "severity": "high",
@@ -910,13 +965,13 @@
     ]
   },
   "summary": {
-    "resources": 109,
-    "findings": 308,
+    "resources": 115,
+    "findings": 320,
     "bySeverity": {
-      "critical": 21,
-      "high": 79,
-      "low": 39,
-      "medium": 169
+      "critical": 22,
+      "high": 81,
+      "low": 41,
+      "medium": 176
     }
   },
   "findings": [
@@ -1297,6 +1352,24 @@
         "tenant-isolation/network"
       ],
       "fingerprint": "v1:83f2840f4c3152901f1ce09a82f5682673e9a4ff3d63a8d7d23ae7038ad5287b"
+    },
+    {
+      "ruleId": "GPW-072",
+      "severity": "critical",
+      "title": "Tenant pod or volume reaches the host directories that hold other pods' volumes",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "kubelet-volumes",
+        "apiVersion": "v1"
+      },
+      "message": "mounts host path /var/lib/kubelet/pods, which reaches the volumes that other pods of the node have mounted",
+      "remediation": "Remove the host path and use a PersistentVolumeClaim, or remove the PersistentVolume that names it. These directories hold the mounted volumes and tokens of every pod on the node. A CSI node plugin in its own namespace needs --platform-namespaces. A kubelet with another root directory is not recognized.",
+      "controls": [
+        "tenant-isolation/storage"
+      ],
+      "fingerprint": "v1:44cab1c0a72d9c4f782e6b922cc8f54b26a3beb566cff291318738c95679f1e5"
     },
     {
       "ruleId": "GPW-002",
@@ -2685,6 +2758,42 @@
       "fingerprint": "v1:e8d92005ca04a2746e21a06ad18fe2762e01f6093181ba3f10e8b6a14aeb827b"
     },
     {
+      "ruleId": "GPW-068",
+      "severity": "high",
+      "title": "Volumes of two tenants reach the same directory of shared storage",
+      "namespace": "tenant-other",
+      "resource": {
+        "kind": "PersistentVolume",
+        "namespace": "",
+        "name": "team-b-data",
+        "apiVersion": "v1"
+      },
+      "message": "the volume of namespace tenant-other is on a directory of nfs storage that another tenant's volume names too, itself or a parent of it: team-a-everything of namespace tenant-bad",
+      "remediation": "Give each tenant a directory of its own that is not inside another tenant's, or a file system of its own, and remove or repoint the PersistentVolume that reaches too far. A dataset meant for several tenants should be read only in every PersistentVolume, which is reported at medium severity; record it as an exception. A provisioner that keeps one PersistentVolume on the parent directory of every volume, such as nfs-subdir-external-provisioner, belongs to the platform, so name its namespace with --platform-namespaces.",
+      "controls": [
+        "tenant-isolation/storage"
+      ],
+      "fingerprint": "v1:18efb60abe2f0b9a4cb1f2614872970ea8adaf23f30e116749698f0dc9c49747"
+    },
+    {
+      "ruleId": "GPW-070",
+      "severity": "high",
+      "title": "WEKA CSI plugin mounts over NFS",
+      "namespace": "csi-wekafs",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "csi-wekafs",
+        "name": "csi-wekafs-node",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container wekafs of the WEKA CSI plugin mounts over NFS (--usenfs); for this it exports the root of a file system to the node addresses, read and write, with no root squash, unless --manage-nfs-permissions is false and the permissions were made by hand",
+      "remediation": "Use the native WEKA client (pluginConfig.mountProtocol.useNfs and allowNfsFailback set to false). If NFS is needed, limit the client group and the export paths by hand and block NFS from tenant pods to the storage servers. Fallback alone is reported at medium severity.",
+      "controls": [
+        "tenant-isolation/storage"
+      ],
+      "fingerprint": "v1:1ba030d63ec2c67132dac96f244147e2f54ab9391d2e36c2b6f28faceacf4964"
+    },
+    {
       "ruleId": "GPW-302",
       "severity": "high",
       "title": "Confidential pod overrides the guest by annotation",
@@ -2865,6 +2974,24 @@
         "tenant-isolation/storage"
       ],
       "fingerprint": "v1:8efae9392d608588171e3d6b83947e6b848d8e4e67a3d8a24151941fc0da751b"
+    },
+    {
+      "ruleId": "GPW-006",
+      "severity": "medium",
+      "title": "Host path volume",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "kubelet-volumes",
+        "apiVersion": "v1"
+      },
+      "message": "mounts host path /var/lib/kubelet/pods",
+      "remediation": "Use a PersistentVolumeClaim or an emptyDir. Host paths outlive the pod and are shared by every tenant on the node.",
+      "controls": [
+        "tenant-isolation/storage"
+      ],
+      "fingerprint": "v1:5f5bebe9cdf7afd895434e79871f658c6c2c005ef3db6ea9bcae548a602f9632"
     },
     {
       "ruleId": "GPW-006",
@@ -3117,6 +3244,24 @@
         "tenant-isolation/resources"
       ],
       "fingerprint": "v1:5f6a84faf4a889a86e5a53402e2e03cd49057710cebbb3a88b0aa9265305c924"
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "csi-wekafs",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "csi-wekafs",
+        "name": "csi-wekafs-node",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container wekafs does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:69c5fff24207a9698d1efaa7c3a97d30da8fe741d04ea72d2706b849f7dac0dc"
     },
     {
       "ruleId": "GPW-012",
@@ -3405,6 +3550,24 @@
         "tenant-isolation/privilege"
       ],
       "fingerprint": "v1:9d3ef6963bcfda7f13dd00c32b7b6e86789123188ae4aaaaaba0225e3d10a6c0"
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "kubelet-volumes",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:b468169dbda2728dcf8ad1d12c7e7e52476fd9bc184ab3a81ff51332145fa6ae"
     },
     {
       "ruleId": "GPW-012",
@@ -3770,6 +3933,24 @@
       "ruleId": "GPW-013",
       "severity": "medium",
       "title": "Container allows privilege escalation",
+      "namespace": "csi-wekafs",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "csi-wekafs",
+        "name": "csi-wekafs-node",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container wekafs does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:c14872e422f46c71d3fdb4953f5520bb9f3e828b29bd57944b172014d18555c3"
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
       "namespace": "gpu-operator",
       "resource": {
         "kind": "DaemonSet",
@@ -4053,6 +4234,24 @@
         "tenant-isolation/privilege"
       ],
       "fingerprint": "v1:6be0c8eb81752a01a402c63613518d891977c264d637fdb4e8666c37191252ec"
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "kubelet-volumes",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:a6f0e7eafcb2261baf9dacf23a03301c56952b4ceec116741d37b25bb36db7eb"
     },
     {
       "ruleId": "GPW-013",
@@ -5585,6 +5784,42 @@
       "fingerprint": "v1:d035ed1633830316559d37900964a11d2b4e79610a0ab9d2994e79646db2129e"
     },
     {
+      "ruleId": "GPW-069",
+      "severity": "medium",
+      "title": "Shared file system driver allows inline volumes",
+      "namespace": "",
+      "resource": {
+        "kind": "CSIDriver",
+        "namespace": "",
+        "name": "csi.vastdata.com",
+        "apiVersion": "storage.k8s.io/v1"
+      },
+      "message": "CSIDriver csi.vastdata.com of a shared file system allows inline volumes, so whoever writes a pod can set the volume attributes, past the PersistentVolume where the platform decides who mounts what",
+      "remediation": "Remove Ephemeral from the volumeLifecycleModes of the CSIDriver object, or turn inline volumes off in the driver's chart, or reject CSI volumes of this driver in tenant pods with an admission policy.",
+      "controls": [
+        "tenant-isolation/storage"
+      ],
+      "fingerprint": "v1:fbc51a6a3ad698838df90283ce4a7c75e6a23b02900700f1bab0e9812ea9e093"
+    },
+    {
+      "ruleId": "GPW-071",
+      "severity": "medium",
+      "title": "Storage Scale CSI driver does not verify the management API certificate",
+      "namespace": "ibm-spectrum-scale-csi",
+      "resource": {
+        "kind": "ConfigMap",
+        "namespace": "ibm-spectrum-scale-csi",
+        "name": "spectrum-scale-config",
+        "apiVersion": "v1"
+      },
+      "message": "the Storage Scale CSI driver does not verify the certificate of the management API of cluster 1234 (secureSslMode is not true), where it sends its credentials",
+      "remediation": "Set secureSslMode to true for each cluster in the CSIScaleOperator object and give it the CA certificate with cacert.",
+      "controls": [
+        "tenant-isolation/storage"
+      ],
+      "fingerprint": "v1:3485658676bbbf03b120b1cee4cf3a4560574a0bce6e86c7847305f5e55dc7a2"
+    },
+    {
       "ruleId": "GPW-301",
       "severity": "medium",
       "title": "Pod uses a development or debug confidential runtime class",
@@ -5773,6 +6008,24 @@
       ],
       "evidence": "configured",
       "fingerprint": "v1:5ea288c52074a849214bc350bf159a202b71ab2ffd078e7c1abf2d33d9f7855a"
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "csi-wekafs",
+      "resource": {
+        "kind": "DaemonSet",
+        "namespace": "csi-wekafs",
+        "name": "csi-wekafs-node",
+        "apiVersion": "apps/v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ],
+      "fingerprint": "v1:8af501c7e2edf8634b7c04d751707d8ab8679ec07e12b7762f74433941de767d"
     },
     {
       "ruleId": "GPW-017",
@@ -6061,6 +6314,24 @@
         "tenant-isolation/identity"
       ],
       "fingerprint": "v1:a1f4414f3022a72f0596570a01095b010ad9c488c3ae8a517a2574f7ef919ff9"
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "kubelet-volumes",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ],
+      "fingerprint": "v1:80835e55d0c879d9fb77271f7327d5c0787c0a882465e71088362e74996e250b"
     },
     {
       "ruleId": "GPW-017",

@@ -109,7 +109,7 @@ func leastPrivilege(t *testing.T, manifests string, scanArgs ...string) (line, a
 
 const bestResult = "nothing found by the mapped rules and probes"
 
-const ac6Clean = "nothing found in the part that ran; 1 of 10 rules and probes not fully judged"
+const ac6Clean = "nothing found in the part that ran; 1 of 11 rules and probes not fully judged"
 
 func TestControlsFullScanOfTwoTenants(t *testing.T) {
 	if line, _ := leastPrivilege(t, twoTenants); !strings.Contains(line, "speak against it") {

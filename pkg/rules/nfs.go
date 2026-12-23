@@ -430,9 +430,9 @@ func nfsIdent(c model.NFSClient) string {
 
 // The kinds of entries that may hold a client they do not certainly cover.
 const (
-	nfsNames    = iota // one host by name
-	nfsOthers          // name patterns, netgroups, gss and the like
-	nfsNetworks        // addresses and networks
+	nfsKindName    = iota // one host by name
+	nfsKindOther          // name patterns, netgroups, gss and the like
+	nfsKindNetwork        // addresses and networks
 	nfsKinds
 )
 
@@ -515,7 +515,7 @@ func (n *nfsNesting) index(e nfsExport) *nfsIndex {
 		id := nfsIdent(*c)
 		r := nfsRef{c: c, id: id, key: fmt.Appendf(nil, "%q", id), pos: pos, prec: nfsPrecedence(*c), rights: n.rights[rights]}
 		x.sorted = append(x.sorted, r)
-		kind := nfsOthers
+		kind := nfsKindOther
 		switch c.Type {
 		case model.NFSWorld:
 			if len(x.world) == 0 {
@@ -525,9 +525,9 @@ func (n *nfsNesting) index(e nfsExport) *nfsIndex {
 			}
 			continue
 		case model.NFSHostname:
-			kind = nfsNames
+			kind = nfsKindName
 		case model.NFSAddress:
-			kind = nfsNetworks
+			kind = nfsKindNetwork
 			nets = append(nets, c.Net)
 			if old, ok := x.nets[c.Net]; !ok || r.before(old) {
 				x.nets[c.Net] = r
@@ -618,13 +618,13 @@ func nfsKindsFor(client *model.NFSClient, some bool) []int {
 	case client.Type != model.NFSAddress:
 		return nfsAllKinds
 	case some || client.Net.Bits() == client.Net.Addr().BitLen():
-		return nfsAllKinds[:nfsNetworks]
+		return nfsAllKinds[:nfsKindNetwork]
 	}
-	return nfsAllKinds[nfsOthers:nfsNetworks]
+	return nfsAllKinds[nfsKindOther:nfsKindNetwork]
 }
 
 var (
-	nfsAllKinds  = []int{nfsNames, nfsOthers, nfsNetworks}
+	nfsAllKinds  = []int{nfsKindName, nfsKindOther, nfsKindNetwork}
 	nfsNotListed = []string{"access, as that export does not list the client"}
 )
 
