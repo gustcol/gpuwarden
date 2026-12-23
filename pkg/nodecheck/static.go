@@ -12,12 +12,16 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type host struct {
-	opt   Options
-	procs func() ([]process, error)
-	node  func() (slurmNode, error)
+	opt Options
+	// stopBy is when a long check gives up and reports what it has, a little
+	// before the hard timeout.
+	stopBy time.Time
+	procs  func() ([]process, error)
+	node   func() (slurmNode, error)
 }
 
 var (

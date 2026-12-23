@@ -9,6 +9,7 @@ package nodecheck
 
 import (
 	"io/fs"
+	"os"
 	"slices"
 	"sync"
 	"syscall"
@@ -66,6 +67,8 @@ type Options struct {
 	// owner returns the user ID of a file. Tests replace it, because they
 	// cannot give files to other users.
 	owner func(path string, info fs.FileInfo) (uint32, bool)
+	// statFD follows the link of an open file. Tests replace it.
+	statFD func(path string) (fs.FileInfo, error)
 }
 
 func fileOwner(_ string, info fs.FileInfo) (uint32, bool) {
@@ -91,21 +94,8 @@ func IDs() []string { return slices.Clone(checkIDs) }
 
 // Run runs the checks and returns within about Options.Timeout.
 func Run(opt Options) Report {
-	if opt.Root == "" {
-		opt.Root = "/"
-	}
-	if opt.Timeout <= 0 {
-		opt.Timeout = DefaultTimeout
-	}
-	if opt.MinUID == 0 {
-		opt.MinUID = DefaultMinUID
-	}
-	if opt.owner == nil {
-		opt.owner = fileOwner
-	}
-	h := &host{opt: opt}
-	h.procs = sync.OnceValues(h.readProcs)
-	h.node = sync.OnceValues(h.readNode)
+	h := newHost(opt)
+	opt = h.opt
 	fns := map[string]func() Result{
 		"gpu-fencing":          h.gpuFencing,
 		"bmc-device":           h.bmcDevice,
@@ -123,6 +113,28 @@ func Run(opt Options) Report {
 		checks = append(checks, check{id, fns[id]})
 	}
 	return runChecks(checks, opt.Skip, opt.Timeout)
+}
+
+func newHost(opt Options) *host {
+	if opt.Root == "" {
+		opt.Root = "/"
+	}
+	if opt.Timeout <= 0 {
+		opt.Timeout = DefaultTimeout
+	}
+	if opt.MinUID == 0 {
+		opt.MinUID = DefaultMinUID
+	}
+	if opt.statFD == nil {
+		opt.statFD = os.Stat
+	}
+	if opt.owner == nil {
+		opt.owner = fileOwner
+	}
+	h := &host{opt: opt, stopBy: time.Now().Add(opt.Timeout - opt.Timeout/10)}
+	h.procs = sync.OnceValues(h.readProcs)
+	h.node = sync.OnceValues(h.readNode)
+	return h
 }
 
 // runChecks runs the checks side by side. One that panics or is still running

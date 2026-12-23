@@ -71,13 +71,18 @@ func (h *host) stat(rel string) (fs.FileInfo, error) {
 	return os.Lstat(full)
 }
 
-// read returns the content of a regular file of limited size. A FIFO in its
-// place cannot make the check hang.
+// read returns the content of a file below the root.
 func (h *host) read(rel string) ([]byte, fs.FileInfo, error) {
 	full, err := h.resolve(rel)
 	if err != nil {
 		return nil, nil, err
 	}
+	return readFile(full)
+}
+
+// readFile reads a regular file of limited size. A FIFO in its place cannot
+// make the check hang.
+func readFile(full string) ([]byte, fs.FileInfo, error) {
 	f, err := os.OpenFile(full, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, err

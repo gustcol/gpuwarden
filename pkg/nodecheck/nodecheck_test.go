@@ -339,6 +339,7 @@ func TestUnknownWhenJobsCannotBeTold(t *testing.T) {
 	n = newNode(t)
 	n.slurm("ConstrainDevices=yes\n", "task/cgroup")
 	n.mkdir("sys/fs/cgroup/system.slice/slurmstepd.scope/job_8")
+	n.proc(100, 0, "slurmstepd", "0::/system.slice/slurmstepd.scope/job_8/step_extern/slurm")
 	n.shm("whose", 2000)
 	want(t, Run(n.options()), "leftover-shm", Unknown)
 
@@ -464,4 +465,162 @@ func TestJSON(t *testing.T) {
 	if out.State != "ok" || len(out.Checks) != len(IDs()) {
 		t.Errorf("%s", data)
 	}
+}
+
+// deadJob adds what a job leaves behind when its slurmstepd is gone: the
+// cgroup and a process still in it.
+func (n *node) deadJob(id, uid, pid int) {
+	cg := "/system.slice/slurmstepd.scope/job_" + strconv.Itoa(id)
+	n.mkdir("sys/fs/cgroup" + cg)
+	n.proc(pid, uid, "train", "0::"+cg+"/step_0/user/task_0", "/dev/nvidia0")
+}
+
+func fenced(t *testing.T) *node {
+	t.Helper()
+	n := newNode(t)
+	n.slurm("ConstrainDevices=yes\n", "task/cgroup")
+	return n
+}
+
+func TestProcessLeftInItsJobCgroup(t *testing.T) {
+	n := fenced(t)
+	n.job(8, 4000, 200) // another user's live job
+	n.deadJob(7, 2000, 100)
+	n.shm("old", 2000)
+	rep := Run(n.options())
+	want(t, rep, "leftover-processes", Warning)
+	want(t, rep, "leftover-gpu", Critical)
+	want(t, rep, "leftover-shm", Warning)
+
+	// Only root can prove that a job lives. A process of the user that calls
+	// itself slurmstepd does not.
+	n.proc(101, 2000, "slurmstepd", "0::/system.slice/slurmstepd.scope/job_7/step_0/user/task_0")
+	want(t, Run(n.options()), "leftover-processes", Warning)
+}
+
+func TestProcessLeftInItsJobCgroupV1(t *testing.T) {
+	n := fenced(t)
+	n.mkdir("sys/fs/cgroup/freezer/slurm/uid_2000/job_9")
+	n.proc(100, 2000, "train", "7:freezer:/slurm/uid_2000/job_9/step_0")
+	want(t, Run(n.options()), "leftover-processes", Warning)
+
+	// With slurmstepd at the job level, where cgroup v1 puts it, the job lives.
+	n.proc(99, 0, "slurmstepd", "7:freezer:/slurm/uid_2000/job_9")
+	want(t, Run(n.options()), "leftover-processes", OK)
+}
+
+func TestJobStartingOrEnding(t *testing.T) {
+	// Starting: slurmstepd made the cgroup and has not moved into it yet.
+	n := fenced(t)
+	n.mkdir("sys/fs/cgroup/system.slice/slurmstepd.scope/job_7")
+	n.proc(100, 0, "slurmstepd", "0::/system.slice/slurmd.service")
+	n.shm("early", 2000)
+	want(t, Run(n.options()), "leftover-shm", Unknown)
+
+	// Starting: slurmstepd is in place, the user's process is not there yet.
+	n.proc(100, 0, "slurmstepd", "0::/system.slice/slurmstepd.scope/job_7/step_0/slurm")
+	want(t, Run(n.options()), "leftover-shm", Unknown)
+
+	// Ending: slurmstepd left the cgroup to remove it.
+	n = fenced(t)
+	n.deadJob(7, 2000, 101)
+	n.proc(100, 0, "slurmstepd", "0::/")
+	rep := Run(n.options())
+	want(t, rep, "leftover-processes", Unknown)
+	want(t, rep, "leftover-gpu", Unknown)
+
+	// An empty cgroup that no slurmstepd stands behind is not a job.
+	n = fenced(t)
+	n.mkdir("sys/fs/cgroup/system.slice/slurmstepd.scope/job_7")
+	n.shm("old", 2000)
+	want(t, Run(n.options()), "leftover-shm", Warning)
+}
+
+func TestEpilogAfterStepdIsGone(t *testing.T) {
+	n := fenced(t)
+	n.job(8, 4000, 200)
+	n.deadJob(7, 2000, 100)
+	opt := n.options()
+	opt.EndingJob = "7"
+	rep := Run(opt)
+	want(t, rep, "leftover-processes", Warning)
+	want(t, rep, "leftover-gpu", Critical)
+	if msg := result(t, rep, "leftover-processes").Message; !strings.HasPrefix(msg, "1 ") {
+		t.Errorf("the other job's user must not be counted: %q", msg)
+	}
+}
+
+func TestProcessThatExitsDuringTheScan(t *testing.T) {
+	n := fenced(t)
+	n.proc(100, 2000, "train", "0::/user.slice")
+	h := newHost(n.options())
+	if _, err := h.procs(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(n.path("proc/100")); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.leftoverProcesses(); r.State != OK {
+		t.Errorf("%s %s", r.State, r.Message)
+	}
+}
+
+func fdList(others int, last string) []string {
+	var fds []string
+	for range others {
+		fds = append(fds, "/tmp/f")
+	}
+	if last != "" {
+		fds = append(fds, last)
+	}
+	return fds
+}
+
+func TestTooManyOpenFiles(t *testing.T) {
+	n := fenced(t)
+	n.proc(100, 2000, "train", "0::/user.slice", fdList(maxFDs+5, "")...)
+	rep := Run(n.options())
+	want(t, rep, "leftover-gpu", Unknown)
+	if msg := result(t, rep, "leftover-gpu").Message; !strings.Contains(msg, "open files") {
+		t.Errorf("message %q", msg)
+	}
+
+	// Another stray that holds a GPU is still reported.
+	n.proc(101, 2000, "train", "0::/user.slice", "/dev/nvidia0")
+	want(t, Run(n.options()), "leftover-gpu", Critical)
+}
+
+func TestHolderIsKeptWhenTimeRunsOut(t *testing.T) {
+	n := fenced(t)
+	n.proc(100, 2000, "stuck", "0::/user.slice", "/mnt/hangs")
+	n.proc(101, 2000, "train", "0::/user.slice", "/dev/nvidia0")
+	block := make(chan struct{})
+	defer close(block)
+	opt := n.options()
+	opt.Timeout = 500 * time.Millisecond
+	opt.statFD = func(path string) (fs.FileInfo, error) {
+		if strings.Contains(path, "/100/fd/") {
+			<-block // a file system that never answers
+		}
+		return os.Stat(path)
+	}
+	want(t, Run(opt), "leftover-gpu", Critical)
+}
+
+// With cgroup v2 under systemd, slurmd keeps a "slurmstepd infinity" in the
+// system cgroup of the scope for as long as the node runs. New steps wait in
+// the same cgroup for a moment before they have a job cgroup.
+func TestPlaceholderSlurmstepd(t *testing.T) {
+	const parked = "0::/system.slice/slurmstepd.scope/system"
+	n := fenced(t)
+	n.proc(90, 0, "slurmstepd", parked)
+	n.file("proc/90/cmdline", "/usr/sbin/slurmstepd\x00infinity\x00", 0o444)
+	n.deadJob(7, 2000, 100)
+	rep := Run(n.options())
+	want(t, rep, "leftover-processes", Warning)
+	want(t, rep, "leftover-gpu", Critical)
+
+	n.proc(91, 0, "slurmstepd", parked)
+	n.file("proc/91/cmdline", "slurmstepd: [8.0]\x00", 0o444)
+	want(t, Run(n.options()), "leftover-processes", Unknown)
 }

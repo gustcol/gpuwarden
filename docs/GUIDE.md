@@ -1159,6 +1159,17 @@ root, because another user's open files can't be read otherwise.
 | `leftover-gpu` | Such a process holds an NVIDIA device | CRITICAL | The next tenant shares the GPU with it |
 | `leftover-shm` | POSIX or System V shared memory of users with no job | WARNING | Data a later process may read |
 
+A job counts as running only while a `slurmstepd` owned by root sits in its
+cgroup. A process left in the cgroup of a job that is gone is a leftover. While
+a `slurmstepd` is outside every job cgroup, as happens for a moment when a job
+starts or ends, leftovers are UNKNOWN. The `slurmstepd infinity` that only
+keeps the cgroup scope is not counted. It is told apart by its command line,
+which is read for root's `slurmstepd` and nothing else.
+
+`leftover-gpu` reads at most 4096 open files of each such process and reports
+UNKNOWN when there are more, or when the time runs out first. What it found by
+then is still reported.
+
 The three `leftover` checks and `gpu-fencing` only apply where `slurmd`,
 `slurmstepd` or a Slurm job cgroup is found. Users below ID 1000 (`--min-uid`),
 `nobody` and systemd dynamic users are treated as system accounts. Name
@@ -1211,11 +1222,18 @@ Other options: `--root` for a container that has the node's `/` somewhere else,
   cluster or inside NHC, NPD or GCM.
 - `gpu-fencing` reads the configuration. It does not prove the kernel filter is
   attached, and it does not read included files or `gres.conf`.
-- Finding jobs needs `proctrack/cgroup` or `task/cgroup`. Without job cgroups,
-  leftovers are reported as UNKNOWN. Slurm inside containers has other cgroup
+- Finding jobs needs `slurmstepd` in the job cgroups: cgroup v2 with
+  `proctrack/cgroup` or `task/cgroup`, or cgroup v1 with `proctrack/cgroup`.
+  Otherwise leftovers are reported as UNKNOWN. A `slurmd` set to run job steps
+  as another user than root is not handled. Slurm inside containers has other cgroup
   paths and is not handled.
 - A user with any job on the node may have processes and files from an older
   one, and they are not reported.
+- A user with very many processes or open files can turn `leftover-gpu` into
+  UNKNOWN. On fake trees on a server, 5,000 such processes with 50 files each
+  took 1.6s. With 20,000 of them, or 200 with 5,000 files each, the 2s default
+  ran out. The one process holding a GPU was still found in those runs, but
+  nothing guarantees it.
 - `/tmp`, scratch folders and GPU memory are not checked. Use
   [`verify`](VERIFY.md) in a lab to test what a new job can read.
 - A port check sees the address, not the program or whether a login was set up.
