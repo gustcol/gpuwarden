@@ -82,7 +82,9 @@ reports the cluster scoped objects and nothing else), `--include-system`
 also checks system namespaces such as kube-system (skipped by default), `--cli oc|kubectl` forces a CLI. If a
 kind cannot be read (for example NetworkPolicy), the scan warns, skips the
 rules that need it or marks them as run on partial input, and exits 3. An API
-the cluster does not have is not a gap. Every pod is checked on its own spec;
+the cluster does not have is not a gap. On OpenShift, a login that can't
+list namespaces reads the projects it can see; that is incomplete too, unless
+`--namespace` names the one you want. Every pod is checked on its own spec;
 a pod finding is merged into its owner's identical finding only when the
 owner chain is verified by uid.
 

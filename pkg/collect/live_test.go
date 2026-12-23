@@ -151,26 +151,43 @@ func TestForbiddenPodsIsAnErrorNamingTheKind(t *testing.T) {
 	}
 }
 
+// `get projects` lists only what this login can see, so it must not pass for
+// the list of namespaces.
 func TestNamespacesForbiddenFallsBackToProjects(t *testing.T) {
 	f := &fakeCluster{answers: map[string]string{
 		"namespaces": `ERR:Error from server (Forbidden): namespaces is forbidden`,
-		"projects":   `{"kind":"List","items":[{"kind":"Project","metadata":{"name":"mine"}}]}`,
+		"projects": `{"kind":"List","items":[{"apiVersion":"project.openshift.io/v1","kind":"Project",
+		  "metadata":{"name":"mine","labels":{"a":"b"}}}]}`,
 	}}
-	res, _, err := live(t, f, "")
+	res, warn, err := live(t, f, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.NotCollected["Namespace"] {
-		t.Fatal("projects should count as namespaces")
+	if res.NotCollected["Namespace"] || !res.PartlyRead["Namespace"] {
+		t.Fatalf("want Namespace read in part: %v %v", res.NotCollected, res.PartlyRead)
 	}
-	found := false
-	for _, r := range res.Resources {
-		if r.Kind() == "Project" && r.Name() == "mine" {
-			found = true
-		}
+	if !strings.Contains(warn, "list on namespaces") {
+		t.Errorf("the warning must name the missing permission: %q", warn)
 	}
-	if !found {
-		t.Fatal("project not collected")
+	// A finding must be the same whichever API the namespace came from.
+	if len(res.Resources) != 1 || res.Resources[0].Kind() != "Namespace" || res.Resources[0].APIVersion() != "v1" ||
+		res.Resources[0].Name() != "mine" {
+		t.Fatalf("want the project as a Namespace: %v", res.Resources)
+	}
+}
+
+// With --namespace the one namespace asked for is all there is to read.
+func TestOneProjectIsTheWholeNamespaceScope(t *testing.T) {
+	f := &fakeCluster{answers: map[string]string{
+		"namespaces/mine": `ERR:Error from server (Forbidden): namespaces is forbidden`,
+		"projects/mine":   `{"apiVersion":"project.openshift.io/v1","kind":"Project","metadata":{"name":"mine"}}`,
+	}}
+	res, warn, err := live(t, f, "mine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.PartlyRead) != 0 || len(res.NotCollected) != 0 || warn != "" || res.Resources[0].Kind() != "Namespace" {
+		t.Fatalf("partly=%v notCollected=%v warn=%q", res.PartlyRead, res.NotCollected, warn)
 	}
 }
 

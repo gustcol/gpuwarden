@@ -68,6 +68,9 @@ production.
 - A live scan is incomplete (exit 3) when any list a rule reads is refused,
   and when it can't tell whether the cluster is OpenShift. Neither passes for a
   clean result.
+- On OpenShift, a login that can't list namespaces reads only the projects it
+  can see. The scan now says so and is incomplete (exit 3), and findings on
+  those projects are reported on a Namespace.
 
 ### Known limits
 
