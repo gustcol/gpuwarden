@@ -1,17 +1,23 @@
 # OPT IN. Read docs/TELEMETRY.md ("hostPID variant") before applying.
 #
-# This runs the agent in the host PID namespace, as root, with CAP_SYS_PTRACE,
+# This runs the agent in the host PID namespace, as root, with
+# CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE and without an AppArmor profile,
 # so it can see which processes on the node hold /dev/nvidia* open and map them
 # to pods through their cgroup. That is the only way to catch a pod that uses a
 # GPU without a device plugin allocation (for example NVIDIA_VISIBLE_DEVICES=all
 # on a privileged container).
 #
-# The risk: a compromise of this pod is a compromise of the node's process
-# view. It can list the open files and cgroup path of
-# every process on the host, and with SYS_PTRACE it can attach to
-# them. The agent code never does that, it only calls readlink on /proc/<pid>/fd
-# and reads /proc/<pid>/cgroup, but the pod has the power. Only use it on
-# nodes you operate, with an image you built and pinned.
+# The risk: a compromise of this pod is close to a compromise of the node.
+#   - DAC_READ_SEARCH lets it read any file it can reach, whatever the file's
+#     permissions, and with hostPID the node's files are reachable through
+#     /proc/<pid>/root. The runtime's default seccomp profile also allows
+#     open_by_handle_at with this capability.
+#   - SYS_PTRACE lets it read the memory of, and attach to, any process.
+#   - With no AppArmor profile, AppArmor does not limit it either.
+# The agent code only lists /proc/<pid>/fd, reads its links and reads
+# /proc/<pid>/cgroup, comm and exe, but the pod has the power. Weigh that
+# against what the variant finds. Only use it on nodes you operate, with an
+# image you built and pinned.
 #
 # Apply order:
 #   kubectl delete -f deploy/agent/03-daemonset.yaml     # one agent per node
@@ -90,14 +96,22 @@ spec:
               containerPort: 9402
               protocol: TCP
           securityContext:
-            # Reading /proc/<pid>/fd of other users' processes needs root or
-            # CAP_SYS_PTRACE. Root with all other capabilities dropped.
+            # For another user's process, listing /proc/<pid>/fd needs
+            # DAC_READ_SEARCH and reading its links needs SYS_PTRACE. With
+            # one of the two, every process that is not root is missed.
+            # DAC_READ_SEARCH also reads any file the pod can reach.
             runAsUser: 0
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
-              add: ["SYS_PTRACE"]
+              add: ["DAC_READ_SEARCH", "SYS_PTRACE"]
+            # The runtime's default AppArmor profile only lets a process
+            # inspect processes under that same profile, so host processes
+            # and unconfined pods could not be read. Nodes without AppArmor
+            # ignore this. The field needs Kubernetes 1.30 or later.
+            appArmorProfile:
+              type: Unconfined
             # On SELinux nodes (OpenShift, RHEL) a container_t process cannot
             # inspect other containers' processes. spc_t lifts that. Untested
             # on a real GPU cluster, see docs/TELEMETRY.md.

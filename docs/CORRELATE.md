@@ -360,7 +360,9 @@ A layer is `absent` when no input was given for it, `unreadable` when nothing
 could be read for it, `empty` when the files hold no record for it, and
 `degraded` when something was read but not everything that was given. An
 empty host layer cannot be told from an agent that ran without `--host-pid`,
-so it counts as missing.
+so it counts as missing. When the agent recorded that it
+[could not read every process](TELEMETRY.md#when-processes-cannot-be-read),
+the host layer is `degraded`, or `unreadable` without a single GPU process.
 
 None of these states is a clean result. Exit codes:
 
@@ -539,9 +541,10 @@ Not checked, confirm on lab cluster:
   inside it. XLR-003 spreads it evenly, and counts a record that holds more
   than the limit in total as not judged.
 - XLR-005 trusts the host layer when it says a pod has no GPU process. If the
-  agent cannot read other processes' file descriptors
-  (`gpuwarden_agent_proc_unreadable_processes` is not near zero), that is
-  wrong and the contradiction check will fire on healthy pods.
+  agent cannot read other processes' file descriptors, that is wrong and the
+  contradiction check will fire on healthy pods. The finding and the report
+  then say so, but the finding stays. Recordings from 0.1.0 agents do not
+  record it.
 - Flow records are aggregates. A beacon is only visible if the records keep
   the timing of the single connections.
 - The thresholds are fixed starting values. A slow attack that stays under

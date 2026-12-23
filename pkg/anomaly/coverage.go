@@ -243,6 +243,13 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 		claims = covPartial
 	}
 
+	// Processes the agent could not read: the host view has holes, however
+	// many processes it did list.
+	if telemetry.ProcGaps(recs).Rounds > 0 {
+		procInv, holder = min(procInv, covPartial), min(holder, covPartial)
+		claims = min(claims, covPartial)
+	}
+
 	var c Coverage
 	for _, r := range []struct {
 		id    string

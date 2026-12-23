@@ -44,11 +44,14 @@ What `/proc` shows depends on the pod:
 - Without hostPID (the default), `/proc` only has the agent's own container.
   The `/proc` source is useless there, so it is off unless you pass
   `--host-pid`. The agent does not claim anything about other pods.
-- With hostPID, `/proc` lists every process on the node. Reading
-  `/proc/<pid>/fd` of other users' processes needs root or `CAP_SYS_PTRACE`.
-  Processes the agent cannot inspect are counted in
-  `gpuwarden_agent_proc_unreadable_processes`. If that number is not near zero,
-  the process view is incomplete.
+- With hostPID, `/proc` lists every process on the node. For a process of
+  another user the agent needs root and two capabilities:
+  `CAP_DAC_READ_SEARCH` to list `/proc/<pid>/fd` (the directory has mode 0500
+  and belongs to the process's user) and `CAP_SYS_PTRACE` to read the links in
+  it ([proc_pid_fd(5)](https://man7.org/linux/man-pages/man5/proc_pid_fd.5.html)).
+  Root with only one of them misses every process that does not run as root.
+  Processes the agent cannot inspect are recorded, see
+  [When processes cannot be read](#when-processes-cannot-be-read).
 - A file descriptor counts as an NVIDIA device by what it points at, not by
   its name. The agent calls `stat` on `/proc/<pid>/fd/<n>` (which follows the
   link), and requires a character device with major 195 (`nvidia*`,
@@ -68,6 +71,32 @@ What `/proc` shows depends on the pod:
   `--scontrol-jobs`, see [CORRELATE.md](CORRELATE.md#slurm-which-job-holds-which-gpu).
   The agent has done this on the nodes of a Slurm 25.11.9 in containers, with
   made-up GPU device files, not on a node with GPUs.
+
+## When processes cannot be read
+
+A round in which the agent could not list the open files of every process, or
+could not scan `/proc` at all, gets `source_state`
+[records](telemetry-schema.md#source_state-source-proc): one with the number
+for the node, and one for each pod whose processes were among them, found
+through `/proc/<pid>/cgroup`, which stays readable. A process that exited
+during the scan is not counted. The first time, the agent also logs one line
+that names the missing capability. The metric
+`gpuwarden_agent_proc_unreadable_processes` holds the same number.
+
+Such a host view is incomplete. It is never a clean result and never a finding
+by itself:
+
+- `gpuwarden anomaly` prints a note, and counts ANM-002, ANM-006 and ANM-007 as
+  run over part of the data at best (`--metrics` shows that). Its exit code
+  does not change.
+- `gpuwarden correlate` marks the host layer `degraded`, or `unreadable` when
+  no GPU process was recorded at all, so the run exits 3. Where a finding says
+  that no process of a pod held a GPU, the text adds that not every process
+  could be read. Findings and severities stay as they are, because a tenant
+  must not lower them by being unreadable.
+
+A reader from version 0.1.0 skips these records, so upgrade the reader too.
+A recording from a 0.1.0 agent has none, whatever it missed.
 
 ## DCGM metric names
 
@@ -122,7 +151,7 @@ treated:
   logged every round, with `gpuwarden_agent_dcgm_missing_metrics` at 2 and the
   other two DCGM gauges at 0.
 
-The recording itself has no field for missing coverage. `gpuwarden anomaly`
+The recording has no field for missing DCGM coverage. `gpuwarden anomaly`
 over a recording made while the exporter served nothing usable finds no GPU
 usage and cannot tell why, so watch the agent's log and `/metrics`.
 `gpuwarden anomaly` also counts a missing utilization or memory value as 0 in
@@ -147,11 +176,15 @@ its baselines.
 - Network, CPU and disk use. This is GPU only.
 - Anything inside a VM-based runtime (Kata): the host `/proc` does not show the
   guest's processes.
+- Open files that only a thread other than the main one holds (a thread that
+  unshared its file table, or a main thread that exited). The agent reads
+  `/proc/<pid>/fd` of the process. This was not tested.
 
 ## Privacy
 
 Records hold names and numbers: node, namespace, pod name, pod UID, container
-name, GPU index and UUID, PID, device file names, memory and utilization. The
+name, GPU index and UUID, PID, device file names, memory and utilization, and
+how many processes of a pod could not be read. The
 agent reads, for processes that hold a GPU device, the short process name
 (`/proc/<pid>/comm`) and the executable path (the `/proc/<pid>/exe` link), so
 that host processes can be allowlisted. It does not read command lines,
@@ -268,22 +301,47 @@ image's own user is 65532.
 ### hostPID variant (opt in)
 
 `deploy/agent/optional/hostpid.yaml` adds `gpuwarden-agent-hostpid`: hostPID,
-root, `CAP_SYS_PTRACE` only, SELinux type `spc_t`, and relabels the namespace
-`privileged`. Delete the default DaemonSet first so a node does not run two
-agents.
+root, `CAP_DAC_READ_SEARCH` and `CAP_SYS_PTRACE` only, no AppArmor profile,
+SELinux type `spc_t`, and relabels the namespace `privileged`. Delete the
+default DaemonSet first so a node does not run two agents.
 
-The risk: this pod can inspect every process on the node. A compromised agent
-is then a good foothold. The code only does `readlink` on `/proc/<pid>/fd` and
-reads `/proc/<pid>/cgroup`, but the pod's power is larger than the code's
-use of it. No hostPath mount is needed, hostPID already exposes `/proc`.
+The risk is large. Weigh it before you turn this on. A compromised agent is
+close to a compromised node:
+
+- `CAP_DAC_READ_SEARCH` lets the pod read any file it can reach, whatever the
+  file's permissions. With hostPID the node's files are reachable through
+  `/proc/<pid>/root`. The runtime's default seccomp profile also allows
+  `open_by_handle_at` with this capability
+  ([containerd](https://github.com/containerd/containerd/blob/v2.1.4/contrib/seccomp/seccomp_default.go)).
+- `CAP_SYS_PTRACE` lets it read the memory of, and attach to, any process.
+- Without an AppArmor profile, AppArmor does not limit it either.
+
+The code only lists `/proc/<pid>/fd`, reads its links and reads
+`/proc/<pid>/cgroup`, `comm` and `exe`, but the pod's power is larger than the
+code's use of it. No hostPath mount is needed.
+
+Why AppArmor is off: the default profile of
+[containerd](https://github.com/containerd/containerd/blob/v2.1.4/contrib/apparmor/template.go)
+and of Docker lets a process inspect only processes under the same profile. On
+such a node, root with both capabilities can list the files of a host process
+or of an unconfined pod but cannot read the links. That was checked with
+Docker's default profile, not with containerd's on a Kubernetes node. Nodes
+without AppArmor ignore the setting. The `appArmorProfile` field needs
+Kubernetes 1.30 or later. Seccomp `RuntimeDefault` stays on and did not get in
+the way.
+
+The variant was checked on a kind cluster with Kubernetes 1.35, without a GPU:
+with both capabilities the agent read every process, root and non-root pods
+alike. The match with a real GPU device was not repeated.
 
 OpenShift: apply `deploy/agent/optional/openshift-scc.yaml` as a cluster
 admin. It creates a narrow SCC `gpuwarden-agent-hostpid` (host PID, RunAsAny,
-`SYS_PTRACE`, no privileged, no host network, IPC or paths) bound to the
+`DAC_READ_SEARCH` and `SYS_PTRACE`, no privileged, no host network, IPC or paths) bound to the
 `gpuwarden-agent` service account. The SELinux part (`spc_t`) is a best guess
 from how container_t policy works and has not been tried on a cluster, so
 check `oc get events -n gpuwarden-system` and the AVC log if the agent reports
-many unreadable processes.
+many unreadable processes. The variant with `DAC_READ_SEARCH` and
+`appArmorProfile` has not been applied to an OpenShift cluster.
 
 ## RBAC scope
 

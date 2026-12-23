@@ -152,15 +152,27 @@ func runAnomaly(args []string) (code int) {
 	findings := anomaly.Analyze(recs, cfg)
 	metrics.set(anomalyRun(recs, cfg, findings))
 
+	// The findings cannot speak for processes that were not read.
+	var notes []string
+	if gap := telemetry.ProcGaps(recs).String(); gap != "" {
+		notes = append(notes, "the host view is incomplete: "+gap+". ANM-002 and ANM-006 did not judge them.")
+	}
 	if *format == "json" {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if findings == nil {
 			findings = []anomaly.Finding{}
 		}
-		_ = enc.Encode(map[string]any{"schemaVersion": "1", "records": len(recs), "findings": findings})
+		out := map[string]any{"schemaVersion": "1", "records": len(recs), "findings": findings}
+		if notes != nil {
+			out["notes"] = notes
+		}
+		_ = enc.Encode(out)
 	} else {
 		fmt.Printf("%d records, %d findings\n", len(recs), len(findings))
+		for _, n := range notes {
+			fmt.Printf("\nnote: %s\n", safeText(n))
+		}
 		for _, f := range findings {
 			where := f.Namespace
 			if f.Pod != "" {

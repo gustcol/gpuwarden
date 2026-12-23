@@ -494,6 +494,18 @@ func (ix *index) coverage(uses []Layer) []string {
 	return out
 }
 
+// unreadNote qualifies "no process of the pod" when the agent could not read
+// every process of the node in that time. It does not drop the evidence or
+// lower the finding: a tenant must not get that by being unreadable.
+func (ix *index) unreadNote(node string, from, to time.Time) string {
+	for _, r := range ix.ds.States {
+		if r.Node == node && r.State != telemetry.StateOK && !r.Time.Before(from) && !r.Time.After(to) {
+			return ", but it could not read every process there, so one of the pod's may be among those"
+		}
+	}
+	return ""
+}
+
 // some joins up to three names.
 func some(names []string) string {
 	if len(names) > 3 {

@@ -110,13 +110,19 @@ spec:
               protocol: TCP
           securityContext:
             {{- if .Values.agent.hostPID }}
-            # Reading /proc/<pid>/fd of other users needs root and SYS_PTRACE.
+            # For another user's process, listing /proc/<pid>/fd needs
+            # DAC_READ_SEARCH and reading its links needs SYS_PTRACE.
+            # DAC_READ_SEARCH also reads any file the pod can reach.
             runAsUser: 0
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
-              add: ["SYS_PTRACE"]
+              add: ["DAC_READ_SEARCH", "SYS_PTRACE"]
+            # The default AppArmor profile refuses the links of processes
+            # under another profile, host processes among them.
+            appArmorProfile:
+              type: Unconfined
             seLinuxOptions:
               type: spc_t
             seccompProfile:

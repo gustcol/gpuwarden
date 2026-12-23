@@ -23,6 +23,16 @@ const (
 	TypePod        = "pod"         // inventory: a pod scheduled on the node
 	TypeGPUUsage   = "gpu_usage"   // GPU memory and utilization attributed to a pod (DCGM)
 	TypeGPUProcess = "gpu_process" // a process that holds /dev/nvidia* open (/proc)
+	// TypeSourceState says that a source could not be read in full in a
+	// round. Without one, a recording says nothing either way.
+	TypeSourceState = "source_state"
+)
+
+// States of a source, the values of the agent heartbeat in pkg/events. The
+// agent only writes StateError.
+const (
+	StateOK    = "ok"
+	StateError = "error"
 )
 
 // Record sources.
@@ -75,6 +85,12 @@ type Record struct {
 	// CapMinors are the device numbers of the nvidia-caps devices held, from
 	// stat. Both lists are written only for a process outside pods.
 	CapMinors []int `json:"capMinors,omitempty"`
+
+	// source_state
+	State string `json:"state,omitempty"` // "error": the source could not be read in full
+	// UnreadableProcesses is the number of processes whose open files could
+	// not be read: of the node, or of the pod when the record names one.
+	UnreadableProcesses int `json:"unreadableProcesses,omitempty"`
 }
 
 // Writer writes records as JSON lines.

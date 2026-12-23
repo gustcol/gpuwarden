@@ -309,8 +309,14 @@ func TestRenderedPodsAreHardened(t *testing.T) {
 			}
 			added := strs(dig(sc, "capabilities", "add"))
 			if (!hostPID && (len(added) != 0 || dig(sc, "runAsUser") != nil)) ||
-				(hostPID && !slices.Equal(added, []string{"SYS_PTRACE"})) {
+				(hostPID && !slices.Equal(added, []string{"DAC_READ_SEARCH", "SYS_PTRACE"})) {
 				t.Errorf("%s: capabilities %v, runAsUser %v", id, added, dig(sc, "runAsUser"))
+			}
+			// Only the hostPID agent is taken out of AppArmor, whose default
+			// profile refuses the links of other profiles' processes.
+			apparmor := dig(sc, "appArmorProfile", "type")
+			if (hostPID && apparmor != "Unconfined") || (!hostPID && apparmor != nil) || dig(spec, "securityContext", "appArmorProfile") != nil {
+				t.Errorf("%s: appArmorProfile %v", id, apparmor)
 			}
 			if dig(spec, "securityContext", "seccompProfile", "type") != "RuntimeDefault" &&
 				dig(sc, "seccompProfile", "type") != "RuntimeDefault" {

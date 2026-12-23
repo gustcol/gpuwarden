@@ -8,8 +8,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -37,6 +43,8 @@ type Agent struct {
 	// dcgmLacked is what the last DCGM scrape lacked, "" for nothing or for a
 	// scrape that failed for another reason.
 	dcgmLacked string
+	scan       ScanOptions // replaced in tests
+	blindSaid  bool        // the unreadable processes were logged
 }
 
 // NewAgent returns an Agent.
@@ -121,11 +129,31 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 
 	if a.cfg.HostPID {
 		enabled++
-		scan, err := ScanProc(a.cfg.ProcRoot)
+		state := base
+		state.Type, state.Source, state.State = TypeSourceState, SourceProc, StateError
+		scan, err := ScanProcWith(a.cfg.ProcRoot, a.scan)
 		if err != nil {
 			failed++
 			a.fail(SourceProc, err)
+			recs = append(recs, state)
 		} else {
+			if scan.Unreadable > 0 {
+				if !a.blindSaid {
+					a.blindSaid = true
+					a.cfg.Logf("source %s: %d of %d processes could not be read, so the host view is incomplete: %s", SourceProc, scan.Unreadable, scan.Scanned, a.blindReason())
+				}
+				r := state
+				r.UnreadableProcesses = scan.Unreadable
+				recs = append(recs, r)
+				for _, uid := range slices.Sorted(maps.Keys(scan.UnreadablePods)) {
+					r := state
+					r.PodUID, r.UnreadableProcesses = uid, scan.UnreadablePods[uid]
+					if p, ok := byUID[uid]; ok {
+						r.Namespace, r.Pod = p.Namespace, p.Name
+					}
+					recs = append(recs, r)
+				}
+			}
 			a.Metrics.SetGauge("gpuwarden_agent_proc_unreadable_processes", float64(scan.Unreadable))
 			a.Metrics.SetGauge("gpuwarden_agent_proc_scanned_processes", float64(scan.Scanned))
 			for _, h := range scan.Hits {
@@ -186,6 +214,38 @@ func (a *Agent) dcgmCoverage(sc DCGMScrape, err error) {
 	case lacked != "" && changed:
 		a.cfg.Logf("source %s: the exporter served no usable %s metric, so it is left out of the records; this is not zero use", SourceDCGM, lacked)
 	}
+}
+
+// Capability numbers from linux/capability.h.
+const capDACOverride, capDACReadSearch, capSysPtrace = 1, 2, 19
+
+// blindReason says which capability is missing to read other users' processes.
+func (a *Agent) blindReason() string {
+	data, err := os.ReadFile(filepath.Join(a.cfg.ProcRoot, "self", "status"))
+	if err == nil {
+		for _, line := range strings.Split(string(data), "\n") {
+			v, ok := strings.CutPrefix(line, "CapEff:")
+			if !ok {
+				continue
+			}
+			eff, err := strconv.ParseUint(strings.TrimSpace(v), 16, 64)
+			if err != nil {
+				break
+			}
+			var missing []string
+			if eff&(1<<capDACReadSearch|1<<capDACOverride) == 0 {
+				missing = append(missing, "CAP_DAC_READ_SEARCH")
+			}
+			if eff&(1<<capSysPtrace) == 0 {
+				missing = append(missing, "CAP_SYS_PTRACE")
+			}
+			if len(missing) > 0 {
+				return "missing " + strings.Join(missing, " and ")
+			}
+			return "both capabilities are there, so a security module such as AppArmor or SELinux may be refusing"
+		}
+	}
+	return "reading other users' processes needs CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE"
 }
 
 func (a *Agent) countFailure(source string) {

@@ -1024,7 +1024,8 @@ func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, f
 			}
 			if !held {
 				f.Evidence = append(f.Evidence, ix.absence(Host,
-					fmt.Sprintf("no process of the pod held a GPU device during the transfer, although the pod holds %d GPU(s) and the agent reports GPU processes on %s", job.GPUs, k.Node), n.FirstProc))
+					fmt.Sprintf("no process of the pod held a GPU device during the transfer, although the pod holds %d GPU(s) and the agent reports GPU processes on %s", job.GPUs, k.Node)+
+						ix.unreadNote(k.Node, start.Add(-ix.cfg.Skew), end.Add(ix.cfg.Skew)), n.FirstProc))
 			}
 		}
 	}
@@ -1432,7 +1433,8 @@ func ruleTelemetry(ix *index) ruleOut {
 	emit(noProc, func(k wkey, a *acc) []Evidence {
 		return []Evidence{
 			ix.evidence(GPU, fmt.Sprintf("utilization of %d%% or more was attributed to the pod in %d rounds", activeUtil, len(a.times)), a.refs),
-			ix.absence(Host, fmt.Sprintf("in the same rounds the agent listed GPU processes on %s, but none in this pod", k.Node), ix.nodes[k.Node].FirstProc),
+			ix.absence(Host, fmt.Sprintf("in the same rounds the agent listed GPU processes on %s, but none in this pod", k.Node)+
+				ix.unreadNote(k.Node, a.times[0], a.times[len(a.times)-1]), ix.nodes[k.Node].FirstProc),
 		}
 	})
 	emit(noUsage, func(k wkey, a *acc) []Evidence {

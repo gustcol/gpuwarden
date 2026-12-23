@@ -6,6 +6,27 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Fixed
+
+- The hostPID agent of 0.1.0 (`deploy/agent/optional/hostpid.yaml` and the
+  chart's `agent.hostPID`) could not see any process that did not run as root,
+  so a pod that used a GPU without asking stayed out of the process view by
+  running as another user. Only the gauge
+  `gpuwarden_agent_proc_unreadable_processes` showed it. If you use this
+  variant, apply the new manifest or upgrade the chart, and do not read "no
+  finding" from its earlier recordings as clean. The default agent is not
+  affected. The variant now also adds `CAP_DAC_READ_SEARCH`, which lets the pod
+  read any file it can reach on the node, and runs without an AppArmor profile,
+  so weigh that first. It needs Kubernetes 1.30 or later. On OpenShift, apply
+  the SCC file again.
+- The agent counted nothing when it could list a process's files but was
+  refused the links. It now counts such a process as unreadable, and no longer
+  counts a process that exited during the scan.
+- Recordings say when processes could not be read, in `source_state` records,
+  with the pods they belong to. `anomaly` and `correlate` treat that host view
+  as incomplete. Upgrade them with the agent: 0.1.0 skips these records.
+- The agent logs once which capability is missing.
+
 ## 0.1.0 - 2026-12-23
 
 The first release. GPUWarden checks whether tenants on a shared GPU cluster are

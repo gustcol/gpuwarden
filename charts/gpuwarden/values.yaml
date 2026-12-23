@@ -60,8 +60,10 @@ scan:
 agent:
   enabled: false
   # A second opt-in, with host access. The agent then runs as root in the host
-  # PID namespace with CAP_SYS_PTRACE and the spc_t SELinux type. It can list
-  # the open files of every process on the node and attach to them. The
+  # PID namespace with CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE, without an
+  # AppArmor profile, with the spc_t SELinux type. It can read any file it can
+  # reach on the node, list the open files of every process and attach to them,
+  # so weigh it: a compromised agent is close to a compromised node. The
   # namespace must allow the privileged Pod Security level. On OpenShift it
   # also needs an SCC that this chart does not create. See docs/TELEMETRY.md.
   hostPID: false

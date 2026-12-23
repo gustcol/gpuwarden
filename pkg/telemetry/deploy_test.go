@@ -6,6 +6,7 @@ package telemetry
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -116,6 +117,20 @@ func TestDeployManifests(t *testing.T) {
 	for _, d := range loadDocs(t, "../../deploy/agent/optional/*.yaml") {
 		if d["kind"] == "DaemonSet" && dig(d, "spec", "template", "spec", "hostPID") == true {
 			hostPID = true
+			c := dig(d, "spec", "template", "spec", "containers").([]any)[0]
+			// Listing another user's fd directory needs DAC_READ_SEARCH,
+			// reading its links needs SYS_PTRACE. Nothing else is granted.
+			if got := fmt.Sprint(dig(c, "securityContext", "capabilities", "add")); got != "[DAC_READ_SEARCH SYS_PTRACE]" {
+				t.Errorf("hostPID capabilities = %s", got)
+			}
+			if dig(c, "securityContext", "appArmorProfile", "type") != "Unconfined" {
+				t.Error("hostPID agent must set appArmorProfile Unconfined")
+			}
+		}
+		if d["kind"] == "SecurityContextConstraints" {
+			if got := fmt.Sprint(d["allowedCapabilities"]); got != "[DAC_READ_SEARCH SYS_PTRACE]" {
+				t.Errorf("SCC allowedCapabilities = %s", got)
+			}
 		}
 	}
 	if !hostPID {

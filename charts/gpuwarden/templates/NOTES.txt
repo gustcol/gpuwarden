@@ -19,8 +19,9 @@ cluster, with their full specs, and three Dynamic Resource Allocation kinds.
 {{- if .Values.agent.hostPID }}
 
 WARNING: agent.hostPID is on. The agent runs as root in the host PID namespace
-with CAP_SYS_PTRACE and the spc_t SELinux type. It can inspect and attach to
-every process on the node.
+with CAP_DAC_READ_SEARCH and CAP_SYS_PTRACE, no AppArmor profile and the spc_t
+SELinux type. It can read any file it can reach on the node and attach to every
+process on it.
 
 Its pods are refused until the namespace allows the privileged level:
 

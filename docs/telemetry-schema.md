@@ -13,7 +13,7 @@ seconds) and `node`. The anomaly model uses that pair as the round.
 | Field | Type | Notes |
 |---|---|---|
 | `schemaVersion` | string | `"1"` |
-| `type` | string | `pod`, `gpu_usage` or `gpu_process` |
+| `type` | string | `pod`, `gpu_usage`, `gpu_process` or `source_state` |
 | `source` | string | `kube`, `dcgm` or `proc` |
 | `time` | string | RFC 3339, UTC |
 | `node` | string | node name (`--node`, `$NODE_NAME` or hostname) |
@@ -68,19 +68,38 @@ device number (character device, major 195 or an NVIDIA major from
 
 Command lines, environment and file contents are never read.
 
+## `source_state` (source `proc`)
+
+Written only for a round in which `/proc` could not be read in full. A round
+without it says nothing either way: recordings from version 0.1.0 never have
+it.
+
+| Field | Type | Notes |
+|---|---|---|
+| `state` | string | `error`. The values are those of the agent heartbeat in [events-schema.md](events-schema.md); the agent writes no `ok` record. A reader treats any other value than `ok` as not read |
+| `unreadableProcesses` | integer | processes whose open files could not be read: of the node, or of the pod when the record has a `podUid`. Absent when the whole scan failed |
+| `podUid`, `namespace`, `pod` | string | only on the per pod records, from the cgroup of the unreadable processes; `namespace` and `pod` when the inventory knows the UID |
+
+A round has one record without `podUid`, the total of the node, and one per pod
+that has unreadable processes. The pod counts are part of the total, so do not
+add them up with it. See
+[TELEMETRY.md](TELEMETRY.md#when-processes-cannot-be-read).
+
 ## Example
 
 ```json
 {"schemaVersion":"1","type":"pod","source":"kube","time":"2026-03-01T12:00:00Z","node":"gpu-1","namespace":"team-a","pod":"web-0","podUid":"6f1c...","gpuRequest":0}
 {"schemaVersion":"1","type":"gpu_usage","source":"dcgm","time":"2026-03-01T12:00:00Z","node":"gpu-1","namespace":"team-a","pod":"web-0","container":"main","gpu":"0","fbUsedMiB":4096,"gpuUtilPercent":30}
 {"schemaVersion":"1","type":"gpu_process","source":"proc","time":"2026-03-01T12:00:00Z","node":"gpu-1","namespace":"team-a","pod":"web-0","podUid":"6f1c...","pid":4242,"devices":["/dev/nvidia0","/dev/nvidiactl"]}
+{"schemaVersion":"1","type":"source_state","source":"proc","time":"2026-03-01T12:00:00Z","node":"gpu-1","state":"error","unreadableProcesses":14}
 ```
 
 ## Changes
 
 Adding an optional field keeps version 1. Renaming, removing or changing the
 meaning of a field bumps `schemaVersion`. A reader ignores fields it does not
-know. The JSON schema file does not allow them, so validate a recording with
+know. A new record type, such as `source_state`, keeps the version too: the
+tools skip a type they do not know. The JSON schema file does not allow them, so validate a recording with
 the schema of the release that wrote it, or a newer one. `slurmJob`,
 `gpuMinors` and `capMinors` appear only on processes outside pods, so
 recordings of pods alone still pass an older schema.

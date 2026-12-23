@@ -5,6 +5,7 @@ package telemetry
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // How a process was matched to an NVIDIA device.
@@ -43,8 +45,11 @@ type ProcHit struct {
 // ProcScan is the result of one pass over /proc.
 type ProcScan struct {
 	Hits       []ProcHit
-	Unreadable int // processes whose fd directory could not be read
-	Scanned    int
+	Unreadable int // processes whose fd directory or links could not be read
+	// UnreadablePods counts those of them in a pod, by pod UID from the
+	// cgroup, which stays readable.
+	UnreadablePods map[string]int
+	Scanned        int
 }
 
 // DevNode is what stat says about a file: whether it is a character device
@@ -61,6 +66,9 @@ type ScanOptions struct {
 	Stat func(path string) (DevNode, error)
 	// ReadFile reads a file such as /proc/devices.
 	ReadFile func(path string) ([]byte, error)
+	// ReadDir and Readlink list a process's fd directory and its links.
+	ReadDir  func(path string) ([]os.DirEntry, error)
+	Readlink func(path string) (string, error)
 }
 
 var errNoStat = errors.New("device stat not available")
@@ -222,14 +230,24 @@ func ScanProc(root string) (ProcScan, error) {
 // target is not trusted: a tenant can create a device node under any name.
 // Only when stat fails does the path prefix /dev/nvidia decide, and the hit
 // says so in Match. Without hostPID the agent only sees its own container's
-// processes. As a non-root user, processes of other UIDs cannot be inspected
-// and are counted in Unreadable.
+// processes.
+//
+// For a process of another user, listing /proc/<pid>/fd needs
+// CAP_DAC_READ_SEARCH and reading its links needs CAP_SYS_PTRACE, and a
+// security module can refuse the links anyway. Either refusal counts the
+// process in Unreadable. A process that has exited is not counted.
 func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 	if opt.Stat == nil {
 		opt.Stat = statDevice
 	}
 	if opt.ReadFile == nil {
 		opt.ReadFile = os.ReadFile
+	}
+	if opt.ReadDir == nil {
+		opt.ReadDir = os.ReadDir
+	}
+	if opt.Readlink == nil {
+		opt.Readlink = os.Readlink
 	}
 	var res ProcScan
 	entries, err := os.ReadDir(root)
@@ -248,18 +266,35 @@ func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 		}
 		res.Scanned++
 		fdDir := filepath.Join(root, e.Name(), "fd")
-		fds, err := os.ReadDir(fdDir)
-		if err != nil {
+		blind := func() {
 			res.Unreadable++
+			cg, err := opt.ReadFile(filepath.Join(root, e.Name(), "cgroup"))
+			if err != nil {
+				return
+			}
+			if uid, _ := ParseCgroup(string(cg)); uid != "" {
+				if res.UnreadablePods == nil {
+					res.UnreadablePods = map[string]int{}
+				}
+				res.UnreadablePods[uid]++
+			}
+		}
+		fds, err := opt.ReadDir(fdDir)
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ESRCH) {
+				blind()
+			}
 			continue
 		}
+		refused := false
 		seen := map[string]bool{}
 		minors, capMinors := map[int]bool{}, map[int]bool{}
 		method := MatchDevice
 		for _, fd := range fds {
 			link := filepath.Join(fdDir, fd.Name())
-			target, err := os.Readlink(link)
+			target, err := opt.Readlink(link)
 			if err != nil {
+				refused = refused || errors.Is(err, fs.ErrPermission)
 				continue
 			}
 			node, err := opt.Stat(link)
@@ -278,6 +313,9 @@ func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 				seen[target] = true
 				method = MatchPath
 			}
+		}
+		if refused {
+			blind()
 		}
 		if len(seen) == 0 {
 			continue

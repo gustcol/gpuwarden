@@ -6,7 +6,7 @@
   "required": ["schemaVersion", "type", "source", "time", "node"],
   "properties": {
     "schemaVersion": { "const": "1" },
-    "type": { "enum": ["pod", "gpu_usage", "gpu_process"] },
+    "type": { "enum": ["pod", "gpu_usage", "gpu_process", "source_state"] },
     "source": { "enum": ["kube", "dcgm", "proc"] },
     "time": { "type": "string", "format": "date-time", "description": "Start of the collection round, UTC. All records of one round share it." },
     "node": { "type": "string" },
@@ -30,7 +30,9 @@
     "containerId": { "type": "string", "description": "gpu_process: container ID from the cgroup path." },
     "slurmJob": { "type": "string", "description": "gpu_process: the Slurm job cgroup of the process, a job id or a SLUID." },
     "gpuMinors": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "gpu_process: device numbers of the GPUs held, from stat. Only outside pods." },
-    "capMinors": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "gpu_process: device numbers of the nvidia-caps devices held, from stat. Only outside pods." }
+    "capMinors": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "gpu_process: device numbers of the nvidia-caps devices held, from stat. Only outside pods." },
+    "state": { "enum": ["ok", "error"], "description": "source_state: error = the source could not be read in full in this round. The agent writes no ok record." },
+    "unreadableProcesses": { "type": "integer", "minimum": 1, "description": "source_state: processes whose open files could not be read, of the node, or of the pod when the record names one. Omitted when the whole scan failed." }
   },
   "allOf": [
     {
@@ -44,6 +46,10 @@
     {
       "if": { "properties": { "type": { "const": "gpu_process" } } },
       "then": { "required": ["pid", "devices"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "source_state" } } },
+      "then": { "required": ["state"] }
     }
   ],
   "additionalProperties": false
