@@ -195,9 +195,8 @@ func (a *attribution) flowEndOwner(node string, atStart []*Job, from, to time.Ti
 	for _, j := range atStart {
 		outside = outside || to.After(a.seen.until(j).Add(a.ix.cfg.Skew))
 	}
-	// Jobs of several tenants at the start are already reported as not unique.
-	if outside && len(tenantsOf(atStart)) == 1 {
-		return fmt.Sprintf("the %s of %s do not all fall inside the job that held it when they start", records, node)
+	if outside {
+		return fmt.Sprintf("the %s of %s do not all fall inside what held it when they start", records, node)
 	}
 	return ""
 }

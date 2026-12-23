@@ -153,3 +153,14 @@ func TestDocumentedSacctCommandsAskForDuplicates(t *testing.T) {
 		}
 	}
 }
+
+// Without the period the outflow of s3-slow is rated lower. The run must still
+// not end clean.
+func TestCorrelateWithheldEvidenceIsIncomplete(t *testing.T) {
+	telem, sacct, flows := writeScenarioFiles(t, "s3-slow")
+	code, out, errOut := correlateCode(t, "--telemetry", telem, "--sacct", sacct, "--flows", flows,
+		"--platform-tenants", "monitoring", "--slurm-nodes", "slurm-node-[0-1]", "--fail-on", "medium")
+	if code != 3 || !strings.Contains(out, "--sacct-span") {
+		t.Errorf("exit %d\n%s%s", code, out, errOut)
+	}
+}

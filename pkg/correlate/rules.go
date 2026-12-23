@@ -329,6 +329,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 	if noCount > 0 {
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d record(s) of host processes on nodes held by a Slurm job whose GPU count sacct did not give were not judged", noCount))
 	}
+	out.withheld()
 	return out
 }
 
@@ -890,6 +891,7 @@ func ruleOutflow(ix *index) ruleOut {
 	if burst > 0 {
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d flow record(s) cover more than %s and hold %s or more each; spread evenly they stay under the limit, but a burst inside them cannot be ruled out", burst, dur(win), gib(ix.cfg.OutflowBytes)))
 	}
+	out.withheld()
 	return out
 }
 
@@ -1154,7 +1156,10 @@ func ruleCrossTenant(ix *index) ruleOut {
 				return fmt.Sprintf("%s %sto tenant %s", jobIDs(jobs), verb, *tenant)
 			}
 			*job, *tenant = "", ""
-			f.Notes = append(f.Notes, why+", so no job or tenant is named for that end")
+			// Both ends often lack the same thing; it is said once.
+			if note := why + ", so no job or tenant is named for that end"; !slices.Contains(f.Notes, note) {
+				f.Notes = append(f.Notes, note)
+			}
 			return fmt.Sprintf("the job behind the flows of %s cannot be told", k.Node)
 		}
 		who := end(a.src, a.srcJobs, "belongs ", &f.Entities.Job, &f.Entities.Tenant)
@@ -1407,4 +1412,19 @@ func ruleTelemetry(ix *index) ruleOut {
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d node(s) have no pod inventory to act as a heartbeat and were not checked for silence (declare Slurm nodes with --slurm-nodes)", noHeartbeat))
 	}
 	return out
+}
+
+// withheld leaves a rule degraded when a finding lacks evidence only because
+// no stated period covers its time. A lower severity is right then, but the
+// run must not end as if all had been judged.
+func (o *ruleOut) withheld() {
+	n := 0
+	for _, f := range o.findings {
+		if slices.ContainsFunc(f.Notes, func(note string) bool { return strings.HasSuffix(note, unlisted) }) {
+			n++
+		}
+	}
+	if n > 0 {
+		o.unjudged = append(o.unjudged, fmt.Sprintf("in %d finding(s) a missing Slurm job was not counted as evidence, because no stated --sacct-span covers that time; give the values of sacct -S and -E", n))
+	}
 }

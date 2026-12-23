@@ -96,7 +96,54 @@ func TestGPUOutsideTheJobsNeedsAStatedPeriod(t *testing.T) {
 			t.Fatalf("unstated %v: %+v", unstated, fs)
 		}
 		checkAbsence(t, "usage on a GPU no job holds", fs[0], !unstated)
+		if _, st := c.run(t); strings.Contains(st.Reason, "--sacct-span") != unstated {
+			t.Errorf("unstated %v: %+v", unstated, st)
+		}
 	}
+}
+
+// Evidence held back for lack of a stated period leaves the rule degraded, so
+// that the run does not end clean.
+func TestWithheldEvidenceDegradesTheRule(t *testing.T) {
+	for name, c := range map[string]struct {
+		id    string
+		build func(*world)
+	}{
+		"process, no job": {IDOutsideJob, func(w *world) {
+			w.proc(10, 40, "s1", "", "", "python3")
+			w.job("1", "a", "s2", 0, 60)
+		}},
+		"outflow, no job": {IDOutflow, func(w *world) {
+			w.flow(20, "s1", "", "", 8<<30, nil)
+			w.job("1", "a", "s2", 0, 60)
+		}},
+	} {
+		for _, stated := range []bool{true, false} {
+			w := &world{}
+			c.build(w)
+			if stated {
+				w.span(0, 60)
+			}
+			rep := run(t, w.ds(t))
+			st, _ := ruleStatus(rep, c.id)
+			if got := strings.Contains(st.Reason, "--sacct-span"); got == stated || !stated && (st.Status != StatusDegraded || !rep.Incomplete()) {
+				t.Errorf("%s, stated %v: %+v", name, stated, st)
+			}
+		}
+	}
+}
+
+// A process in no job cgroup is outside every job, whatever the sacct file
+// leaves out.
+func TestProcessOutsideEveryJobIsEvidenceWithoutAPeriod(t *testing.T) {
+	c := twoJobs()
+	c.sacct, c.records, c.unstated = c.sacct[:1], c.records[:1], true
+	c.recs = append(gpuProc("n1", "100", 1, 0, mid), gpuProc("n1", "", 9, 1, mid)...)
+	fs, _ := c.run(t)
+	if len(fs) != 1 {
+		t.Fatalf("%+v", fs)
+	}
+	checkAbsence(t, "outside every job cgroup", fs[0], true)
 }
 
 // scheduler is the scheduler evidence of a finding, or nil.
