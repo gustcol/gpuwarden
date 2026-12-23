@@ -80,6 +80,7 @@ func TestFlowsUsageErrors(t *testing.T) {
 		append(ok, "--node-traffic", "keep"),
 		append(ok, "--skew", "-1s"),
 		append(ok, "--max-records", "0"),
+		append(ok, "--service-limit-gib", "-1"),
 		append(ok, "extra"),
 		append(ok, "--unknown"),
 	} {
@@ -92,5 +93,29 @@ func TestFlowsUsageErrors(t *testing.T) {
 	}
 	if code, stdout, _ := flowsCode(t, "-h"); code != 0 || !strings.Contains(stdout, "--cluster-cidr") {
 		t.Fatalf("help: %d", code)
+	}
+}
+
+func TestFlowsOutputKinds(t *testing.T) {
+	dir := t.TempDir()
+	target, link := filepath.Join(dir, "target"), filepath.Join(dir, "link")
+	if err := os.WriteFile(target, []byte("keep"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, out := range []string{link, dir, os.DevNull} {
+		if code, _, stderr := flowsCode(t, "--from", "netobserv", "--in", netobservFixture, "--out", out); code != 2 {
+			t.Errorf("%s: code %d, %s", out, code, stderr)
+		}
+	}
+	if b, err := os.ReadFile(target); err != nil || string(b) != "keep" {
+		t.Fatalf("%q %v", b, err)
+	}
+	// An output file is private, also when it replaces one that was not.
+	flowsCode(t, "--from", "netobserv", "--in", netobservFixture, "--out", target)
+	if st, err := os.Stat(target); err != nil || st.Mode().Perm() != 0o600 {
+		t.Fatalf("%v %v", st.Mode(), err)
 	}
 }

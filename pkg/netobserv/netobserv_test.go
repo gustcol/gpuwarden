@@ -92,6 +92,7 @@ func defaults() Options {
 		ClusterCIDRs:  []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")},
 		ExternalCIDRs: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")},
 		Slack:         30 * time.Second,
+		ServiceLimit:  DefaultServiceLimit,
 	}
 }
 
@@ -295,12 +296,12 @@ func TestNodeTraffic(t *testing.T) {
 	inbound := flow(0, ext, nodeA, 500, node("Dst", "gpu-node-0"), reply)
 	o := defaults()
 	out, st := convert(t, o, natted, inbound)
-	if len(out) != 0 || st.NotJudged[reasonNode] != 2 {
+	if len(out) != 0 || st.NotJudged[ReasonNode] != 2 {
 		t.Fatalf("%+v %+v", out, st)
 	}
 	o.NodeTraffic = NodeIgnore
 	_, st = convert(t, o, natted, inbound)
-	if len(st.NotJudged) != 0 || st.Ignored[reasonNode] != 2 {
+	if len(st.NotJudged) != 0 || st.Ignored[ReasonNode] != 2 {
 		t.Fatalf("%+v", st)
 	}
 	o.NodeTraffic = NodeInclude
@@ -470,12 +471,14 @@ func TestLimits(t *testing.T) {
 func TestOverlappingRecordsStayCheap(t *testing.T) {
 	var rs []any
 	for i := 0; i < 50_000; i++ {
-		rs = append(rs, flow(0, podA, ext, 1, srcA, m{"Packets": i}))
+		rs = append(rs, flow(0, podA, ext, 1, srcA, m{"Packets": i}),
+			flow(0, podA, ext, 1, srcA, m{"Packets": i, "AgentIP": nodeB}),
+			flow(0, podA, ext, 1, srcA, m{"Packets": i, "AgentIP": nil}))
 	}
 	start := time.Now()
 	out, _ := convert(t, defaults(), rs...)
-	// No two can come from one stream, so only one is kept.
-	if len(out) != 1 || time.Since(start) > time.Minute {
+	// The records of one agent add up; the other observers saw the same.
+	if len(out) != 50_000 || time.Since(start) > time.Minute {
 		t.Fatalf("%d records in %s", len(out), time.Since(start))
 	}
 }
@@ -484,6 +487,9 @@ func FuzzRead(f *testing.F) {
 	f.Add([]byte(lines(flow(0, podA, ext, 1000, srcA), flow(0, ext, podA, 10, dstA, reply))))
 	f.Add([]byte(`{"line":"{\"Bytes\":1}","labels":{"SrcK8S_Type":"Pod"}}`))
 	f.Add([]byte("{\"SrcAddr\":1,\"Bytes\":{},\"IfDirections\":\"x\"}\n\x00\xff"))
+	f.Add([]byte(lines(flow(0, podA, svc, 5<<30, srcA, service("Dst", "tenant-a", "leak"), m{"XlatDstAddr": ext, "XlatDstPort": 8443}),
+		flow(0, podA, ext, 5<<30, srcA, m{"DstPort": 8443, "AgentIP": nodeB}),
+		flow(40, podA, ext, 9, srcA, m{"Proto": 1, "IcmpType": 8, "AgentIP": nil}), flow(41, ext, podA, 9, dstA, reply))))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		c := New(defaults())
 		if err := c.Read(bytes.NewReader(data)); err != nil {

@@ -1,0 +1,274 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package netobserv
+
+// Regressions from review. All records are synthetic.
+
+import (
+	"encoding/json"
+	"math/rand/v2"
+	"testing"
+
+	"github.com/gustcol/gpuwarden/pkg/correlate"
+)
+
+func total(out []correlate.Flow) (n int64) {
+	for _, f := range out {
+		n += f.BytesOut + f.BytesIn
+	}
+	return n
+}
+
+// The agent's clock conversion moves the edges of its periods by a
+// millisecond or so. One agent's records are all different packets.
+func TestOneAgentOverlapIsAdded(t *testing.T) {
+	var rs []any
+	at, sent := base, int64(0)
+	for k := range 240 {
+		start := at
+		if k == 120 {
+			start--
+		}
+		rs = append(rs, flow(0, podA, ext, 100<<20, srcA, m{"TimeFlowStartMs": start, "TimeFlowEndMs": at + 5000}))
+		at, sent = at+5000, sent+100<<20
+	}
+	out, st := convert(t, defaults(), rs...)
+	if total(out) != sent || len(out) != 240 || st.Incomplete() {
+		t.Fatalf("sent %d, wrote %d: %+v", sent, total(out), st)
+	}
+}
+
+func TestObserverHandover(t *testing.T) {
+	var rs []any
+	var sent int64
+	for k := range 240 {
+		e, b := m{}, int64(1000)
+		if k >= 120 {
+			e, b = m{"AgentIP": nodeB, "FlowDirection": 0}, 999
+		}
+		rs = append(rs, flow(k*5, podA, podB, b, srcA, dstB, e))
+		sent += b
+	}
+	out, st := convert(t, defaults(), rs...)
+	got := total(out)
+	// What can be told apart from a copy is added; the rest is flagged.
+	if got > sent || got < sent*9/10 || (got < sent && (!st.Incomplete() || !out[0].Partial)) {
+		t.Fatalf("sent %d, wrote %d: %+v", sent, got, st)
+	}
+}
+
+func TestICMPTypesAreSeparate(t *testing.T) {
+	icmp := func(src, dst string, b int64, typ int, e m) m {
+		return flow(0, src, dst, b, e, m{"Proto": 1, "SrcPort": nil, "DstPort": nil, "IcmpType": typ, "IcmpCode": 0})
+	}
+	out, st := convert(t, defaults(), icmp(podA, ext, 5<<30, 8, srcA), icmp(podA, ext, 4<<30, 0, srcA))
+	if total(out) != 9<<30 || st.Incomplete() {
+		t.Fatalf("%d %+v", total(out), st)
+	}
+	// A request and its reply are still one record.
+	out, _ = convert(t, defaults(), icmp(podA, ext, 100, 8, srcA), icmp(ext, podA, 90, 0, m{"DstK8S_Type": "Pod",
+		"DstK8S_Namespace": "tenant-a", "DstK8S_Name": "train-0", "DstK8S_HostName": "gpu-node-0"}))
+	if f := one(t, out); f.BytesOut != 100 || f.BytesIn != 90 {
+		t.Fatalf("%+v", f)
+	}
+}
+
+func TestServiceBackend(t *testing.T) {
+	leak := service("Dst", "tenant-a", "leak")
+	nat := func(addr string, e m) m {
+		r := m{"XlatDstAddr": addr, "XlatDstPort": 8443, "XlatSrcAddr": podA, "XlatSrcPort": 40000}
+		for k, v := range e {
+			r[k] = v
+		}
+		return r
+	}
+	// Unknown backend, much data: the output says it is not the whole story.
+	o := defaults()
+	o.NodeTraffic = NodeIgnore
+	copyOnNode := flow(0, nodeA, ext, 50<<30, node("Src", "gpu-node-0"), m{"SrcPort": 5555})
+	out, st := convert(t, o, flow(0, podA, svc, 50<<30, srcA, leak), copyOnNode)
+	if f := one(t, out); !f.Partial || !st.Incomplete() || st.ServiceBytes != 50<<30 {
+		t.Fatalf("%+v %+v", f, st)
+	}
+	// Ordinary service traffic does not make a run incomplete.
+	out, st = convert(t, defaults(), flow(0, podA, svc, 20<<20, srcA, leak))
+	if f := one(t, out); f.Partial || st.Incomplete() || st.ServiceRecords != 1 {
+		t.Fatalf("%+v %+v", f, st)
+	}
+	// Packet translation names an outside backend: that is where it went.
+	out, st = convert(t, defaults(), flow(0, podA, svc, 50<<30, srcA, leak, nat(ext, nil)))
+	if f := one(t, out); f.PeerScope != "external" || f.Peer != ext || f.PeerPort != 8443 || f.BytesOut != 50<<30 || st.Incomplete() {
+		t.Fatalf("%+v %+v", f, st)
+	}
+	// The same packets seen again after translation are not added twice.
+	out, _ = convert(t, defaults(), flow(0, podA, svc, 5<<30, srcA, leak, nat(ext, nil)),
+		flow(0, podA, ext, 5<<30, srcA, m{"DstPort": 8443}))
+	if total(out) != 5<<30 {
+		t.Fatalf("%+v", out)
+	}
+	// A backend inside the cluster is nothing to worry about.
+	_, st = convert(t, defaults(), flow(0, podA, svc, 50<<30, srcA, leak, nat(podB, m{"XlatDstK8S_Type": "Pod"})))
+	if st.Incomplete() || st.ServiceRecords != 0 {
+		t.Fatalf("%+v", st)
+	}
+	// The translation may arrive on a record without a byte count.
+	out, st = convert(t, defaults(), flow(0, podA, svc, 50<<30, srcA, leak),
+		flow(1, podA, svc, 0, srcA, leak, nat(ext, m{"Bytes": nil, "Packets": nil})))
+	if f := one(t, out); f.PeerScope != "external" || st.Incomplete() {
+		t.Fatalf("%+v %+v", f, st)
+	}
+}
+
+func TestConversationWithoutType(t *testing.T) {
+	for _, extra := range []m{{"_HashId": "a1b2"}, {"numFlowLogs": 3}} {
+		out, st := convert(t, defaults(), flow(0, podA, ext, 1000, srcA, extra))
+		if len(out) != 0 || st.NotJudged[reasonNoRecordType] != 1 {
+			t.Fatalf("%+v %+v", out, st)
+		}
+	}
+	out, _ := convert(t, defaults(), flow(0, podA, ext, 1000, srcA, m{"_HashId": "a1b2", "_RecordType": "flowLog"}))
+	one(t, out)
+	// A default export has neither, in an envelope too.
+	j, _ := json.Marshal(flow(0, podA, ext, 1000, srcA))
+	out, st := convert(t, defaults(), m{"line": string(j), "labels": m{"app": "netobserv-flowcollector"}})
+	if len(out) != 1 || st.Incomplete() {
+		t.Fatalf("%+v", st)
+	}
+}
+
+func TestNothingCounted(t *testing.T) {
+	out, st := convert(t, defaults(), flow(0, podA, ext, 10, srcA),
+		flow(0, podA, ext, 0, srcA, m{"Bytes": nil, "Packets": nil, "PktDropBytes": 100, "SrcPort": 1}))
+	if len(out) != 1 || st.Ignored[reasonNoCount] != 1 || st.Incomplete() {
+		t.Fatalf("%+v", st)
+	}
+	_, st = convert(t, defaults(), flow(0, podA, ext, 0, srcA, m{"Bytes": nil}))
+	if st.NotJudged[reasonBytes] != 1 {
+		t.Fatalf("%+v", st)
+	}
+}
+
+// Properties over random traffic. One connection sends chunks; nodes observe
+// them, cut them into records at their own times, with clocks apart.
+type chunk struct{ at, bytes int64 }
+
+func traffic(r *rand.Rand) (cs []chunk, sent int64) {
+	at := int64(0)
+	for range 50 + r.IntN(400) {
+		at += 1 + r.Int64N(3000)
+		c := chunk{at, 1 + r.Int64N(100_000)}
+		cs, sent = append(cs, c), sent+c.bytes
+	}
+	return cs, sent
+}
+
+// observe writes the records one agent makes of the chunks keep accepts.
+func observe(r *rand.Rand, cs []chunk, agent string, direction int, offset int64, keep func(chunk) bool) []any {
+	var out []any
+	period := 1000 + r.Int64N(20_000)
+	var from, to, n, edge int64
+	flush := func() {
+		if n > 0 {
+			out = append(out, flow(0, podA, podB, n, srcA, dstB, m{"AgentIP": agent, "FlowDirection": direction,
+				"TimeFlowStartMs": base + from + offset, "TimeFlowEndMs": base + to + offset}))
+		}
+		n = 0
+	}
+	for _, c := range cs {
+		if !keep(c) {
+			continue
+		}
+		if c.at >= edge {
+			flush()
+			from, edge = c.at, c.at+period/2+r.Int64N(period)
+		}
+		to, n = c.at, n+c.bytes
+	}
+	flush()
+	return out
+}
+
+func TestSplitProperties(t *testing.T) {
+	all := func(chunk) bool { return true }
+	seeds := 400
+	if testing.Short() {
+		seeds = 50
+	}
+	for seed := range seeds {
+		r := rand.New(rand.NewPCG(uint64(seed), 7))
+		cs, sent := traffic(r)
+		slack := defaults().Slack.Milliseconds()
+		check := func(name string, rs []any, exact, clean bool) {
+			t.Helper()
+			// Some messages are delivered twice, in any order.
+			for range r.IntN(4) {
+				rs = append(rs, rs[r.IntN(len(rs))])
+			}
+			r.Shuffle(len(rs), func(i, j int) { rs[i], rs[j] = rs[j], rs[i] })
+			out, st := convert(t, defaults(), rs...)
+			got := total(out)
+			switch {
+			case got > sent:
+				t.Fatalf("seed %d %s: counted twice: sent %d, wrote %d", seed, name, sent, got)
+			case got < sent && !st.Incomplete():
+				t.Fatalf("seed %d %s: silently low: sent %d, wrote %d", seed, name, sent, got)
+			case exact && got != sent:
+				t.Fatalf("seed %d %s: sent %d, wrote %d", seed, name, sent, got)
+			case clean && st.Incomplete():
+				t.Fatalf("seed %d %s: marked incomplete: %+v", seed, name, st)
+			}
+		}
+		near := func() int64 { return r.Int64N(pairSlack) - pairSlack/2 }
+		far := func() int64 { return r.Int64N(slack) - slack/2 }
+		check("one node", observe(r, cs, nodeA, 1, far(), all), true, true)
+		check("two nodes, clocks close", append(observe(r, cs, nodeA, 1, near(), all), observe(r, cs, nodeB, 0, near(), all)...), true, true)
+		check("two nodes, clocks apart", append(observe(r, cs, nodeA, 1, far(), all), observe(r, cs, nodeB, 0, far(), all)...), true, false)
+		lossy := func(chunk) bool { return r.IntN(10) > 0 }
+		check("one node lossy", append(observe(r, cs, nodeA, 1, far(), all), observe(r, cs, nodeB, 0, far(), lossy)...), true, false)
+
+		// Each node has a stretch of its own, longer than the skew: an agent
+		// that stopped, or a pod that moved. They may overlap in the middle.
+		var long []chunk
+		var longSent, at int64
+		for range 600 {
+			at += 200 + r.Int64N(800)
+			c := chunk{at, 1 + r.Int64N(100_000)}
+			long, longSent = append(long, c), longSent+c.bytes
+		}
+		sent = longSent
+		stop := at/3 + r.Int64N(at/3)
+		resume := stop - r.Int64N(at/6)
+		check("handover", append(observe(r, long, nodeA, 1, near(), func(c chunk) bool { return c.at <= stop }),
+			observe(r, long, nodeB, 0, near(), func(c chunk) bool { return c.at >= resume })...), false, false)
+	}
+}
+
+// Both directions of a conversation, in an order that makes the joined list
+// run ahead of what was read.
+func TestReplyBeforeRequest(t *testing.T) {
+	var rs []any
+	var sent int64
+	for k := range 20 {
+		out, in := int64(1000+k), int64(5000+k)
+		rs = append(rs, flow(100+k*20, podA, ext, out, srcA),
+			flow(k*20, ext, podA, in, dstA, m{"FlowDirection": 0, "SrcPort": 443, "DstPort": 40000}))
+		sent += out + in
+	}
+	got, _ := convert(t, defaults(), rs...)
+	if total(got) != sent || len(got) != 25 {
+		t.Fatalf("sent %d, wrote %d in %d", sent, total(got), len(got))
+	}
+}
+
+// A source port used again may be translated elsewhere; which bytes went
+// where is then not known.
+func TestTwoBackendsForOneConnection(t *testing.T) {
+	leak := service("Dst", "tenant-a", "leak")
+	out, st := convert(t, defaults(),
+		flow(0, podA, svc, 5<<30, srcA, leak, m{"XlatDstAddr": ext, "XlatDstPort": 8443}),
+		flow(600, podA, svc, 1, srcA, leak, m{"XlatDstAddr": podB, "XlatDstPort": 8443, "XlatDstK8S_Type": "Pod"}))
+	if !st.Incomplete() || st.ServiceRecords != 2 || !out[0].Partial {
+		t.Fatalf("%+v %+v", out, st)
+	}
+}

@@ -12,13 +12,15 @@ package netobserv
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/netip"
-	"sort"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/correlate"
@@ -39,9 +41,11 @@ const (
 	reasonNoNode   = "pod without a node name"
 	reasonConflict = "records of one address pair and time name different pods or nodes"
 	reasonNoSource = "no pod or node at either end"
-	reasonNode     = "between a node address and something that is not a pod (see --node-traffic)"
+	ReasonNode     = "between a node address and something that is not a pod (see --node-traffic)"
 	reasonSpecial  = "peer is a multicast, link local, loopback or unspecified address"
 	reasonNoRange  = "cannot tell whether the peer is in the cluster (--cluster-cidr, --external-cidr)"
+	// Reported by a record that has conversation tracking fields but no type.
+	reasonNoRecordType = "conversation tracking fields without _RecordType (logcli without --include-common-labels?)"
 )
 
 // Reasons a record is left out because nothing in it is lost.
@@ -49,6 +53,7 @@ const (
 	reasonConversation = "conversation record (the flow logs carry the bytes)"
 	reasonMarked       = "marked as a duplicate by NetObserv"
 	reasonNotIP        = "not IP traffic"
+	reasonNoCount      = "no bytes and no packets counted"
 )
 
 // What to do with traffic of node addresses. NetObserv shows host network
@@ -69,6 +74,14 @@ const (
 	// pairSlack is how far apart the two directions of a conversation may
 	// start and end and still be one record.
 	pairSlack = 1000 // milliseconds
+	// sameTime is how far apart two nodes may record the same packets before
+	// it is no longer taken for granted that they are the same.
+	sameTime = 1000 // milliseconds
+	// DefaultServiceLimit is how much one pod may send to Services with an
+	// unknown backend before the output counts as partial.
+	DefaultServiceLimit = 1 << 30
+	maxObservers        = 16   // observers reconciled for one stretch of time
+	maxLookBack         = 1000 // records searched for the copy of one record
 )
 
 // Options tune a conversion.
@@ -81,6 +94,8 @@ type Options struct {
 	NodeTraffic string        // NodeReport, NodeIgnore or NodeInclude
 	Slack       time.Duration // clock difference allowed between two observers
 	MaxRecords  int
+	// ServiceLimit is in bytes; 0 makes any byte to an unknown backend count.
+	ServiceLimit int64
 }
 
 // Stats says what happened to the records that were read. Read is always
@@ -90,12 +105,25 @@ type Stats struct {
 	NotJudged, Ignored    map[string]int
 	// Written records that are sampled, or that do not say.
 	Sampled, UnknownSampling int
+	// Stretches of time where the records of two nodes could not be
+	// reconciled, so some traffic may be missing.
+	Unreconciled int
+	// Written records of pods sending to a Service whose backend is not
+	// known, their bytes, and the pods above the limit.
+	ServiceRecords   int
+	ServiceBytes     int64
+	ServicePodsAbove int
 }
 
 // Incomplete reports whether the output is less than the whole of the
 // traffic the input stands for.
 func (s Stats) Incomplete() bool {
-	return s.Written == 0 || len(s.NotJudged) > 0 || s.Sampled > 0 || s.UnknownSampling > 0
+	return s.Written == 0 || s.Partial() || s.Sampled > 0 || s.UnknownSampling > 0
+}
+
+// Partial reports whether traffic may be missing from the output.
+func (s Stats) Partial() bool {
+	return len(s.NotJudged) > 0 || s.Unreconciled > 0 || s.ServicePodsAbove > 0
 }
 
 // Converter collects records and turns them into flow records.
@@ -104,6 +132,10 @@ type Converter struct {
 	recs    []record
 	cluster string
 	stats   Stats
+	names   map[string]string
+	ends    map[end]*end
+	// backends is by connection: any record of it may carry the translation.
+	backends map[tuple]backend
 }
 
 // New returns an empty converter.
@@ -114,7 +146,8 @@ func New(o Options) *Converter {
 	if o.NodeTraffic == "" {
 		o.NodeTraffic = NodeReport
 	}
-	return &Converter{opts: o, stats: Stats{NotJudged: map[string]int{}, Ignored: map[string]int{}}}
+	return &Converter{opts: o, stats: Stats{NotJudged: map[string]int{}, Ignored: map[string]int{}},
+		names: map[string]string{}, ends: map[end]*end{}, backends: map[tuple]backend{}}
 }
 
 // Read reads one input of JSON lines. An error means the input cannot be
@@ -162,63 +195,125 @@ func (c *Converter) add(line []byte, long bool) error {
 		c.stats.NotJudged[reasonLongLine]++
 		return nil
 	}
-	r, cluster, ignored, bad := parse(line, c.opts.Sampling)
-	if cluster != "" {
-		if c.cluster != "" && c.cluster != cluster {
+	p := parse(line, c.opts.Sampling)
+	if p.cluster != "" {
+		if c.cluster != "" && c.cluster != p.cluster {
 			// Two clusters may use the same node and pod names.
 			return errors.New("the input holds records of more than one cluster; convert them one at a time")
 		}
-		c.cluster = cluster
+		c.cluster = strings.Clone(p.cluster)
+	}
+	if p.bad == "" && p.backend != nil && len(c.backends) < c.opts.MaxRecords {
+		b := *p.backend
+		b.kind = c.name(b.kind)
+		if old, ok := c.backends[p.tuple()]; ok && (old.addr != b.addr || old.port != b.port) {
+			b.addr = netip.Addr{} // two answers: not known
+		}
+		c.backends[p.tuple()] = b
 	}
 	switch {
-	case bad != "":
-		c.stats.NotJudged[bad]++
-	case ignored != "":
-		c.stats.Ignored[ignored]++
+	case p.bad != "":
+		c.stats.NotJudged[p.bad]++
+	case p.ignored != "":
+		c.stats.Ignored[p.ignored]++
 	default:
 		if len(c.recs) >= c.opts.MaxRecords {
 			return fmt.Errorf("more than %d flow records; split the input by time or raise --max-records", c.opts.MaxRecords)
 		}
+		r := p.record
+		r.observer = c.name(r.observer)
+		r.src, r.dst = c.end(p.srcEnd), c.end(p.dstEnd)
 		c.recs = append(c.recs, r)
 	}
 	return nil
 }
 
+// name and end keep one copy of each value.
+func (c *Converter) name(s string) string {
+	if v, ok := c.names[s]; ok {
+		return v
+	}
+	s = strings.Clone(s)
+	c.names[s] = s
+	return s
+}
+
+func (c *Converter) end(e end) *end {
+	if v, ok := c.ends[e]; ok {
+		return v
+	}
+	v := &end{c.name(e.kind), c.name(e.ns), c.name(e.name), c.name(e.node)}
+	c.ends[*v] = v
+	return v
+}
+
+// tuple is what the agent's flow key holds.
 type tuple struct {
 	src, dst         netip.Addr
 	srcPort, dstPort uint16
 	proto            uint8
+	icmpType         uint8
+	icmpCode         uint8
+}
+
+func (r *record) tuple() tuple {
+	return tuple{r.srcAddr, r.dstAddr, r.srcPort, r.dstPort, r.proto, r.icmpType, r.icmpCode}
 }
 
 // Finish removes duplicates, gives every record a direction and a peer scope
 // and returns the flow records in time order.
 func (c *Converter) Finish() ([]correlate.Flow, Stats) {
-	groups := map[tuple][]record{}
-	for _, r := range c.recs {
-		k := tuple{r.srcAddr, r.dstAddr, r.srcPort, r.dstPort, r.proto}
-		groups[k] = append(groups[k], r)
-	}
-	c.recs = nil
-	keys := make([]tuple, 0, len(groups))
-	for k := range groups {
-		keys = append(keys, k)
-	}
-	sort.Slice(keys, func(i, j int) bool { return tupleLess(keys[i], keys[j]) })
+	unknown := c.translate()
+	slices.SortFunc(c.recs, order)
 
-	var all []directed
-	for _, k := range keys {
-		for _, r := range c.dedupe(groups[k]) {
-			if d, ok := c.orient(r); ok {
-				all = append(all, d)
+	all := make([]directed, 0, len(c.recs))
+	service := map[[3]string]int64{} // bytes by source pod
+	for from := 0; from < len(c.recs); {
+		to := from + 1
+		for to < len(c.recs) && c.recs[to].tuple() == c.recs[from].tuple() {
+			to++
+		}
+		k := c.recs[from].tuple()
+		for _, r := range c.dedupe(c.recs[from:to]) {
+			d, ok := c.orient(r)
+			if !ok {
+				continue
 			}
+			if unknown[k] && d.source.kind == kindPod && d.out > 0 {
+				c.stats.ServiceRecords++
+				c.stats.ServiceBytes = addBytes(c.stats.ServiceBytes, d.out)
+				who := [3]string{d.source.node, d.source.ns, d.source.name}
+				service[who] = addBytes(service[who], d.out)
+			}
+			all = append(all, d)
+		}
+		from = to
+	}
+	c.recs, c.names, c.ends, c.backends = nil, nil, nil, nil
+	for _, n := range service {
+		if n >= max(c.opts.ServiceLimit, 1) {
+			c.stats.ServicePodsAbove++
 		}
 	}
 	all = c.pair(all)
 
-	partial := len(c.stats.NotJudged) > 0
+	partial := c.stats.Partial()
 	out := make([]correlate.Flow, 0, len(all))
-	for _, d := range all {
-		f := d.flow()
+	peers := map[netip.Addr]string{}
+	intervals := map[int32]*int64{}
+	for i := range all {
+		d := &all[i]
+		peer, ok := peers[d.peer]
+		if !ok {
+			peer = d.peer.String()
+			peers[d.peer] = peer
+		}
+		sampling := intervals[d.sampling]
+		if sampling == nil {
+			v := int64(d.sampling)
+			sampling, intervals[d.sampling] = &v, &v
+		}
+		f := d.flow(peer, sampling)
 		f.Partial = partial
 		switch {
 		case d.sampling == 0:
@@ -228,68 +323,97 @@ func (c *Converter) Finish() ([]correlate.Flow, Stats) {
 		}
 		out = append(out, f)
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Time.Before(out[j].Time) })
+	slices.SortStableFunc(out, func(a, b correlate.Flow) int { return a.Time.Compare(b.Time) })
 	c.stats.Written = len(out)
 	return out, c.stats
 }
 
-func tupleLess(a, b tuple) bool {
-	if x := a.src.Compare(b.src); x != 0 {
-		return x < 0
+// translate deals with connections to a Service, where the record holds the
+// Service address and not where the packets went. When packet translation
+// names a backend outside the cluster, the record is rewritten to it. It
+// returns the connections, as they are then, whose backend is not known.
+func (c *Converter) translate() map[tuple]bool {
+	unknown := map[tuple]bool{}
+	for i := range c.recs {
+		r := &c.recs[i]
+		if r.dst.kind != kindService {
+			continue
+		}
+		b, ok := c.backends[r.tuple()]
+		if !ok || !b.addr.IsValid() || b.addr == r.dstAddr {
+			unknown[r.tuple()] = true
+			continue
+		}
+		if b.kind == kindPod || b.kind == kindNode {
+			continue
+		}
+		switch scope, _ := c.scope(&end{}, b.addr); scope {
+		case correlate.ScopeCluster:
+		case correlate.ScopeExternal:
+			r.dstAddr, r.dstPort, r.dst = b.addr, b.port, c.end(end{})
+			// The same packets may also be recorded after translation: a
+			// second point of observation, reconciled like a second node.
+			r.observer = c.name(r.observer + "|translated")
+		default:
+			unknown[r.tuple()] = true
+		}
 	}
-	if x := a.dst.Compare(b.dst); x != 0 {
-		return x < 0
-	}
-	if a.srcPort != b.srcPort {
-		return a.srcPort < b.srcPort
-	}
-	if a.dstPort != b.dstPort {
-		return a.dstPort < b.dstPort
-	}
-	return a.proto < b.proto
+	return unknown
 }
 
-// dedupe takes the records of one direction of one address and port pair.
-// The same packets are counted by every agent that saw them, so within a
-// stretch of overlapping time only the records of one observer are kept: the
-// one with the most bytes. That can never add up to more than was sent.
+// order puts the records of one connection together, in time order.
+func order(a, b record) int {
+	return cmp.Or(
+		a.srcAddr.Compare(b.srcAddr), a.dstAddr.Compare(b.dstAddr),
+		cmp.Compare(a.srcPort, b.srcPort), cmp.Compare(a.dstPort, b.dstPort),
+		cmp.Compare(a.proto, b.proto), cmp.Compare(a.icmpType, b.icmpType), cmp.Compare(a.icmpCode, b.icmpCode),
+		cmp.Compare(a.startMs, b.startMs), cmp.Compare(a.endMs, b.endMs),
+		cmp.Compare(a.observer, b.observer), slices.Compare(a.hash[:], b.hash[:]))
+}
+
+func addBytes(a, b int64) int64 { return min(a+b, maxBytes) }
+
+// dedupe takes the records of one direction of one connection, in time
+// order. It works in place and returns what to keep.
 func (c *Converter) dedupe(rs []record) []record {
-	sort.Slice(rs, func(i, j int) bool {
-		a, b := rs[i], rs[j]
-		switch {
-		case a.startMs != b.startMs:
-			return a.startMs < b.startMs
-		case a.endMs != b.endMs:
-			return a.endMs < b.endMs
-		case a.observer != b.observer:
-			return a.observer < b.observer
-		}
-		return a.bytes > b.bytes
-	})
+	// A message delivered twice is the same line.
+	n := len(rs)
+	rs = slices.CompactFunc(rs, func(a, b record) bool { return a.hash == b.hash && a.observer == b.observer })
+	c.stats.Merged += n - len(rs)
+
 	slack := c.opts.Slack.Milliseconds()
-	var out []record
+	kept := rs[:0]
 	for from := 0; from < len(rs); {
 		to, last := from+1, rs[from].endMs
 		for to < len(rs) && rs[to].startMs <= last+slack {
 			last = max(last, rs[to].endMs)
 			to++
 		}
-		out = append(out, c.oneObserver(rs[from:to])...)
+		kept = append(kept, c.reconcile(rs[from:to], slack)...)
 		from = to
 	}
-	return out
+	return kept
 }
 
-func (c *Converter) oneObserver(rs []record) []record {
+// reconcile takes a stretch of records that are close in time.
+//
+// One agent holds one entry per connection in its flow map and empties it
+// when it reports, so its records are different packets and add up. Two
+// agents count the same packets. The observer with the most bytes is kept.
+// Of another one, a record further than the clock difference from everything
+// kept holds packets nobody else saw, and is added. The bytes of the rest
+// have to be found among the kept records of about the same time; when they
+// are not, or anything had to be added, some traffic may be missing.
+func (c *Converter) reconcile(rs []record, slack int64) []record {
 	if len(rs) == 1 {
 		return rs
 	}
 	// What the copies know about the two ends, taken together.
 	var src, dst end
-	sampling := int64(1)
+	sampling := int32(1)
 	unknown := false
 	for _, r := range rs {
-		if !src.add(r.src) || !dst.add(r.dst) {
+		if !src.add(*r.src) || !dst.add(*r.dst) {
 			c.stats.NotJudged[reasonConflict] += len(rs)
 			return nil
 		}
@@ -299,58 +423,145 @@ func (c *Converter) oneObserver(rs []record) []record {
 	if unknown && sampling == 1 {
 		sampling = 0
 	}
+	s, d := c.end(src), c.end(dst)
 
-	// A lane holds records that one observer can have written one after the
-	// other: the same observer, no overlap. A record delivered twice, or two
-	// observers that look alike, end up in different lanes.
-	type lane struct {
-		observer string
-		bytes    int64
-		last     record
-		recs     []int
+	observers, sure := split(rs)
+	slices.SortStableFunc(observers, func(a, b observer) int { return cmp.Compare(b.bytes, a.bytes) })
+	if len(observers) > maxObservers {
+		observers, sure = observers[:maxObservers], false
 	}
-	var lanes []*lane
-	open := map[string][]*lane{}
-	seen := map[record]bool{}
-	for i, r := range rs {
-		key := record{startMs: r.startMs, endMs: r.endMs, bytes: r.bytes, packets: r.packets, observer: r.observer}
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		var l *lane
-		// Only the newest lanes are tried, so that a file of overlapping
-		// records costs no more than any other.
-		mine := open[r.observer]
-		for n := len(mine) - 1; n >= 0 && n >= len(mine)-8; n-- {
-			if mine[n].last.endMs <= r.startMs {
-				l = mine[n]
-				break
+	chosen := observers[0].recs
+	for _, o := range observers[1:] {
+		covered := union(chosen)
+		var near, far []record
+		for _, r := range o.recs {
+			if covered.within(r, slack) {
+				near = append(near, r)
+			} else {
+				far = append(far, r)
 			}
 		}
-		if l == nil {
-			l = &lane{observer: r.observer}
-			lanes = append(lanes, l)
-			open[r.observer] = append(mine, l)
+		if !found(chosen, near) {
+			sure = false
 		}
-		l.last = r
-		l.bytes = min(l.bytes+r.bytes, maxBytes)
-		l.recs = append(l.recs, i)
-	}
-	best := lanes[0]
-	for _, l := range lanes[1:] {
-		if l.bytes > best.bytes {
-			best = l
+		if len(far) > 0 {
+			chosen = append(slices.Clip(chosen), far...)
+			slices.SortStableFunc(chosen, func(a, b record) int { return cmp.Compare(a.endMs, b.endMs) })
+			sure = false
 		}
 	}
-	out := make([]record, 0, len(best.recs))
-	for _, i := range best.recs {
-		r := rs[i]
-		r.src, r.dst, r.sampling = src, dst, sampling
-		out = append(out, r)
+	if !sure {
+		c.stats.Unreconciled++
 	}
-	c.stats.Merged += len(rs) - len(out)
+	for i := range chosen {
+		chosen[i].src, chosen[i].dst, chosen[i].sampling = s, d, sampling
+	}
+	c.stats.Merged += len(rs) - len(chosen)
+	return chosen
+}
+
+// observer is the records of one point of observation, ordered by end.
+type observer struct {
+	recs  []record
+	bytes int64
+}
+
+// split groups records by observer, in copies. Without an agent address, two
+// nodes can look alike: records that overlap then count as two observers,
+// and the result is not sure.
+func split(rs []record) (out []observer, sure bool) {
+	sure = true
+	at := map[string][]int{}
+	for _, r := range rs {
+		i, mine := -1, at[r.observer]
+		switch {
+		case r.agent && len(mine) > 0:
+			i = mine[0]
+		case !r.agent:
+			// Only the newest lanes are tried, so that a file of overlapping
+			// records costs no more than any other.
+			for n := len(mine) - 1; n >= 0 && n >= len(mine)-8; n-- {
+				if l := out[mine[n]].recs; l[len(l)-1].endMs <= r.startMs {
+					i = mine[n]
+					break
+				}
+			}
+			if i < 0 && len(mine) > 0 {
+				sure = false
+			}
+		}
+		if i < 0 {
+			i = len(out)
+			out = append(out, observer{})
+			at[r.observer] = append(mine, i)
+		}
+		out[i].recs = append(out[i].recs, r)
+		out[i].bytes = addBytes(out[i].bytes, r.bytes)
+	}
+	for i := range out {
+		slices.SortStableFunc(out[i].recs, func(a, b record) int { return cmp.Compare(a.endMs, b.endMs) })
+	}
+	return out, sure
+}
+
+// spans are disjoint stretches of time, in order.
+type spans [][2]int64
+
+func union(rs []record) spans {
+	s := make(spans, len(rs))
+	for i, r := range rs {
+		s[i] = [2]int64{r.startMs, r.endMs}
+	}
+	slices.SortFunc(s, func(a, b [2]int64) int { return cmp.Compare(a[0], b[0]) })
+	out := s[:0]
+	for _, x := range s {
+		if n := len(out); n > 0 && x[0] <= out[n-1][1] {
+			out[n-1][1] = max(out[n-1][1], x[1])
+		} else {
+			out = append(out, x)
+		}
+	}
 	return out
+}
+
+// within reports whether r comes within slack of one of the spans.
+func (s spans) within(r record, slack int64) bool {
+	i, _ := slices.BinarySearchFunc(s, r.startMs-slack, func(x [2]int64, t int64) int { return cmp.Compare(x[1], t) })
+	return i < len(s) && s[i][0] <= r.endMs+slack
+}
+
+// found reports whether the bytes of every record of want are among those of
+// have at about the same time, each byte of have used once. Both are ordered
+// by end, and the earliest bytes that fit are used first.
+func found(have, want []record) bool {
+	left := make([]int64, len(have))
+	longest := int64(0)
+	for i, r := range have {
+		left[i] = r.bytes
+		longest = max(longest, r.endMs-r.startMs)
+	}
+	used := 0 // have[:used] has nothing left
+	for _, w := range want {
+		need := w.bytes
+		i, _ := slices.BinarySearchFunc(have, w.startMs-sameTime, func(r record, t int64) int { return cmp.Compare(r.endMs, t) })
+		i = max(i, used)
+		for n := 0; need > 0 && i < len(have) && n < maxLookBack; i, n = i+1, n+1 {
+			if have[i].endMs-longest > w.endMs+sameTime {
+				break
+			}
+			if have[i].startMs <= w.endMs+sameTime {
+				take := min(need, left[i])
+				need, left[i] = need-take, left[i]-take
+			}
+		}
+		if need > 0 {
+			return false
+		}
+		for used < len(have) && left[used] == 0 {
+			used++
+		}
+	}
+	return true
 }
 
 // add merges what another copy knows into e. It is false when they disagree.
@@ -368,15 +579,14 @@ func (e *end) add(o end) bool {
 
 // directed is a record seen from its source: a pod, or a node.
 type directed struct {
-	node, ns, pod     string
-	local, peer       netip.Addr
-	localPort         uint16
-	peerPort          uint16
-	proto             uint8
-	scope             string
-	peerEnd           end
-	startMs, endMs    int64
-	out, in, sampling int64
+	source, peerEnd     *end
+	local, peer         netip.Addr
+	scope               string
+	startMs, endMs      int64
+	out, in             int64
+	sampling            int32
+	localPort, peerPort uint16
+	proto               uint8
 }
 
 func (c *Converter) orient(r record) (directed, bool) {
@@ -389,33 +599,31 @@ func (c *Converter) orient(r record) (directed, bool) {
 	case r.src.kind == kindNode || r.dst.kind == kindNode:
 		switch c.opts.NodeTraffic {
 		case NodeIgnore:
-			c.stats.Ignored[reasonNode]++
+			c.stats.Ignored[ReasonNode]++
 			return directed{}, false
 		case NodeInclude:
 			outbound = r.src.kind == kindNode
 		default:
-			c.stats.NotJudged[reasonNode]++
+			c.stats.NotJudged[ReasonNode]++
 			return directed{}, false
 		}
 	default:
 		c.stats.NotJudged[reasonNoSource]++
 		return directed{}, false
 	}
-	local, peer := r.src, r.dst
-	d := directed{local: r.srcAddr, peer: r.dstAddr, localPort: r.srcPort, peerPort: r.dstPort, proto: r.proto,
-		startMs: r.startMs, endMs: r.endMs, out: r.bytes, sampling: r.sampling}
+	d := directed{source: r.src, peerEnd: r.dst, local: r.srcAddr, peer: r.dstAddr, localPort: r.srcPort, peerPort: r.dstPort,
+		proto: r.proto, startMs: r.startMs, endMs: r.endMs, out: r.bytes, sampling: r.sampling}
 	if !outbound {
-		local, peer = r.dst, r.src
+		d.source, d.peerEnd = r.dst, r.src
 		d.local, d.peer, d.localPort, d.peerPort = r.dstAddr, r.srcAddr, r.dstPort, r.srcPort
 		d.out, d.in = 0, r.bytes
 	}
-	if local.node == "" {
+	if d.source.node == "" {
 		c.stats.NotJudged[reasonNoNode]++
 		return directed{}, false
 	}
-	d.node, d.ns, d.pod, d.peerEnd = local.node, local.ns, local.name, peer
 	var why string
-	if d.scope, why = c.scope(peer, d.peer); why != "" {
+	if d.scope, why = c.scope(d.peerEnd, d.peer); why != "" {
 		c.stats.NotJudged[why]++
 		return directed{}, false
 	}
@@ -424,7 +632,7 @@ func (c *Converter) orient(r record) (directed, bool) {
 
 // scope says whether the peer is in the cluster: by its Kubernetes object
 // first, then by the ranges the operator gave. It does not guess.
-func (c *Converter) scope(peer end, a netip.Addr) (scope, why string) {
+func (c *Converter) scope(peer *end, a netip.Addr) (scope, why string) {
 	switch peer.kind {
 	case kindPod, kindNode, kindService:
 		return correlate.ScopeCluster, ""
@@ -452,45 +660,43 @@ func (c *Converter) scope(peer end, a netip.Addr) (scope, why string) {
 
 // pair joins the two directions of a conversation between a source and a peer
 // that is not a pod. Between two pods each direction keeps its sender as the
-// source.
+// source. It reorders and shortens the slice it is given.
 func (c *Converter) pair(all []directed) []directed {
-	type conv struct {
-		node, ns, pod       string
-		local, peer         netip.Addr
-		localPort, peerPort uint16
-		proto               uint8
-	}
-	out := all[:0:0]
-	sides := map[conv]*[2][]directed{}
-	var order []conv
-	for _, d := range all {
-		if d.peerEnd.kind == kindPod && d.pod != "" {
-			out = append(out, d)
-			continue
-		}
-		k := conv{d.node, d.ns, d.pod, d.local, d.peer, d.localPort, d.peerPort, d.proto}
-		s := sides[k]
-		if s == nil {
-			s = &[2][]directed{}
-			sides[k] = s
-			order = append(order, k)
-		}
-		way := 0
+	alone := func(d *directed) bool { return d.peerEnd.kind == kindPod && d.source.kind == kindPod }
+	way := func(d *directed) int {
 		if d.in > 0 {
-			way = 1
+			return 1
 		}
-		s[way] = append(s[way], d)
+		return 0
 	}
-	for _, k := range order {
-		s := sides[k]
-		for way := range s {
-			sort.SliceStable(s[way], func(i, j int) bool { return s[way][i].startMs < s[way][j].startMs })
+	conv := func(a, b *directed) int {
+		return cmp.Or(
+			cmp.Compare(a.source.node, b.source.node), cmp.Compare(a.source.ns, b.source.ns), cmp.Compare(a.source.name, b.source.name),
+			a.local.Compare(b.local), a.peer.Compare(b.peer),
+			cmp.Compare(a.localPort, b.localPort), cmp.Compare(a.peerPort, b.peerPort), cmp.Compare(a.proto, b.proto))
+	}
+	slices.SortStableFunc(all, func(a, b directed) int {
+		return cmp.Or(conv(&a, &b), cmp.Compare(way(&a), way(&b)), cmp.Compare(a.startMs, b.startMs))
+	})
+	out := all[:0] // never ahead of what has been read
+	var group []directed
+	for from := 0; from < len(all); {
+		to := from + 1
+		for to < len(all) && conv(&all[from], &all[to]) == 0 {
+			to++
 		}
+		mid := from
+		for mid < to && way(&all[mid]) == 0 {
+			mid++
+		}
+		// The group is copied: the output may run into records not yet read.
+		group = append(group[:0], all[from:to]...)
+		sent, in := group[:mid-from], group[mid-from:]
 		i, j := 0, 0
-		for i < len(s[0]) && j < len(s[1]) {
-			a, b := s[0][i], s[1][j]
+		for i < len(sent) && j < len(in) {
+			a, b := sent[i], in[j]
 			switch {
-			case a.startMs <= b.endMs+pairSlack && b.startMs <= a.endMs+pairSlack &&
+			case !alone(&a) && !alone(&b) && a.startMs <= b.endMs+pairSlack && b.startMs <= a.endMs+pairSlack &&
 				max(a.endMs, b.endMs)-min(a.startMs, b.startMs) <= maxDuration:
 				a.startMs, a.endMs = min(a.startMs, b.startMs), max(a.endMs, b.endMs)
 				a.in = b.in
@@ -504,7 +710,7 @@ func (c *Converter) pair(all []directed) []directed {
 				out = append(out, a)
 				c.stats.Merged++
 				i, j = i+1, j+1
-			case a.startMs < b.startMs:
+			case a.startMs <= b.startMs:
 				out = append(out, a)
 				i++
 			default:
@@ -512,19 +718,22 @@ func (c *Converter) pair(all []directed) []directed {
 				j++
 			}
 		}
-		out = append(append(out, s[0][i:]...), s[1][j:]...)
+		out = append(out, sent[i:]...)
+		out = append(out, in[j:]...)
+		from = to
 	}
 	return out
 }
 
-func (d directed) flow() correlate.Flow {
-	sampling := d.sampling
+// flow writes d as a flow record. peer is its address as text, and sampling
+// a value the records share.
+func (d *directed) flow(peer string, sampling *int64) correlate.Flow {
 	f := correlate.Flow{
 		SchemaVersion: correlate.FlowSchemaVersion, Type: "flow",
 		Time: time.UnixMilli(d.startMs).UTC(), DurationSeconds: float64(d.endMs-d.startMs) / 1000,
-		Node: d.node, Namespace: d.ns, Pod: d.pod,
-		Peer: d.peer.String(), PeerPort: int(d.peerPort), PeerScope: d.scope,
-		Protocol: protocol(d.proto), BytesOut: d.out, BytesIn: d.in, Sampling: &sampling,
+		Node: d.source.node, Namespace: d.source.ns, Pod: d.source.name,
+		Peer: peer, PeerPort: int(d.peerPort), PeerScope: d.scope,
+		Protocol: protocol(d.proto), BytesOut: d.out, BytesIn: d.in, Sampling: sampling,
 	}
 	if d.scope == correlate.ScopeCluster && (d.peerEnd.kind == kindPod || d.peerEnd.kind == kindNode) {
 		f.PeerNode = d.peerEnd.node

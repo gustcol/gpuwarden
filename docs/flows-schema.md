@@ -88,11 +88,16 @@ JSON lines with the field names of the
 
 - messages of the Kafka exporter, one JSON object each
   ([encode_kafka.go](https://github.com/netobserv/flowlogs-pipeline/blob/main/pkg/pipeline/encode/encode_kafka.go));
-- lines of `logcli query --output=jsonl`
+- lines of `logcli query --output=jsonl --include-common-labels`
   ([jsonl.go](https://github.com/grafana/loki/blob/main/pkg/logcli/output/jsonl.go)).
-  Keep the labels: the operator moves `SrcK8S_Namespace`, `SrcK8S_Type` and
+  Without that flag logcli drops every label that all streams of the result
+  share
+  ([print.go](https://github.com/grafana/loki/blob/main/pkg/logcli/print/print.go)),
+  and the operator moves `SrcK8S_Namespace`, `SrcK8S_Type` and
   others out of the line into Loki labels
   ([write_loki.go](https://github.com/netobserv/flowlogs-pipeline/blob/main/pkg/pipeline/write/write_loki.go)).
+  A record with `_HashId` or `numFlowLogs` but no `_RecordType` is not judged.
+  A default export has none of the three.
   logcli returns 30 entries by default
   ([documentation](https://github.com/grafana/loki/blob/main/docs/sources/query/logcli/getting-started.md)),
   so set `--limit` high enough for the whole period. The converter cannot tell
@@ -112,20 +117,54 @@ against the IPFIX agent.
 | Source | The pod end of the record. `Bytes` are `bytesOut` when the pod sent them and `bytesIn` when it received them. Between two pods each direction has its sender as the source. Otherwise the two directions of one port pair become one record when their times meet |
 | Time | `TimeFlowStartMs` and `TimeFlowEndMs` are milliseconds since 1970 ([agent decoder](https://github.com/netobserv/netobserv-ebpf-agent/blob/main/pkg/decode/flows/decode_protobuf.go)) |
 | `peerScope` | `cluster` when the peer is a pod, node or service. Otherwise the narrower of `--cluster-cidr` and `--external-cidr` that holds the address. No match, or the same width in both: not judged |
-| Services | A service address is a cluster peer without a pod, so XLR-004 reports it as not resolved |
+| Services | A service address is a cluster peer without a pod, so XLR-004 reports it as not resolved. See below for what is behind it |
 | Copies | See below |
 | Conversation records | `_RecordType` other than `flowLog` is ignored: those records add up the bytes of the flow logs. An export with only conversation records gives nothing |
+| ICMP | `IcmpType` and `IcmpCode` are part of what identifies a flow when copies are looked for, not when a request and its reply are joined |
+| Nothing counted | A record with neither `Bytes` nor `Packets`, such as one that only holds packet drops, is ignored |
 | Names | DNS names, MAC addresses, labels and everything else the format has no field for are dropped |
 
-**The same packets appear more than once.** One agent counts a connection once
-per node, on the first interface that saw it
-([flows.c](https://github.com/netobserv/netobserv-ebpf-agent/blob/main/bpf/flows/flows.c)),
-but the sending and the receiving node both report it. The converter takes the
-records of one address and port pair and direction, and within a stretch of
-overlapping time (with `--skew` of slack, 30s) it keeps the records of one
-`AgentIP`, the one with the most bytes. This can count less than was sent. It
-does not add two copies together, unless two nodes' clocks differ by more than
-`--skew`. Without `AgentIP`, `FlowDirection` and the interfaces stand in for it.
+**The same packets appear more than once.** A message delivered twice is
+dropped. One agent keeps one entry per connection (addresses, ports, protocol,
+ICMP type and code,
+[types.h](https://github.com/netobserv/netobserv-ebpf-agent/blob/main/bpf/common/types.h))
+and empties it each time it reports
+([tracer_map.go](https://github.com/netobserv/netobserv-ebpf-agent/blob/main/pkg/flow/tracer_map.go)),
+so all records with the same `AgentIP` are different packets and are added up,
+also when their times overlap by a little. The sending and the receiving node
+both report a connection, though. Within a stretch of overlapping or close
+records (`--skew`, 30s) the converter keeps the records of the node with the
+most bytes. Records of another node that are further than `--skew` from all of
+them are added, because nobody else can have seen those packets. The rest have
+to be found among the kept records within a second of them. When they are not,
+or when something had to be added, the whole output is marked `partial`: the
+nodes lost packets, took over from each other or have clocks apart, and the
+records cannot say which. Copies are only counted twice if two nodes' clocks
+differ by more than `--skew`. Without `AgentIP`, `FlowDirection` and the
+interfaces stand in for it, and overlapping records that look alike are treated
+as copies and marked `partial`.
+
+**Services.** A record of traffic to a Service holds the Service address, not
+where the packets went, and a Service can lead outside the cluster. With the
+agent feature `PacketTranslation` (not on by default) the record also has
+`XlatDstAddr`, `XlatDstPort` and `XlatDstK8S_Type`, the other end of the
+node's address translation
+([pkt_translation.h](https://github.com/netobserv/netobserv-ebpf-agent/blob/main/bpf/flows/pkt_translation.h)).
+When that backend is outside the cluster, it is written as the peer. Without
+the fields the backend is unknown, which is true of almost every Service record
+in a default export. Marking all of them would make every run incomplete, so
+the converter adds up what each pod sent to unknown backends over the whole
+input and marks the output `partial` when one pod reaches `--service-limit-gib`
+(1 GiB). Downloads through a Service do not count.
+
+So a normal export of a default installation shows a note with the Service
+bytes and stays complete while pods send little to Services. Jobs that upload
+checkpoints or datasets through a Service will reach the limit: turn on
+`PacketTranslation`, or raise the limit if you accept the gap. **The gap:**
+below the limit, an upload through a Service that leads outside is written as
+cluster traffic and nothing says so beyond that note. Services without a
+translation on the node, or translated by something the agent does not see,
+stay unknown.
 
 **Node addresses.** NetObserv names host network pods after their node
 ([informers.go](https://github.com/netobserv/flowlogs-pipeline/blob/main/pkg/pipeline/transform/kubernetes/informers/informers.go)).
@@ -133,7 +172,9 @@ The outside interface of a node can also show pod traffic a second time, under
 the node address after source NAT. The two cannot be told apart, and counting
 the copy would add the pods' uploads to the node. So traffic between a node and
 anything that is not a pod is left out by default and counted as not judged.
-`--node-traffic ignore` declares it out of scope. `--node-traffic include`
+`--node-traffic ignore` declares it out of scope. That also removes records
+`correlate` uses to see that a node whose agent went silent was still on the
+network, so XLR-005 can miss such a silence. `--node-traffic include`
 writes it as node traffic.
 
 ### Sampling
@@ -143,7 +184,9 @@ looks at one packet in 50 and does not scale the byte counts
 ([flows.c](https://github.com/netobserv/netobserv-ebpf-agent/blob/main/bpf/flows/flows.c),
 [FlowCollector reference](https://github.com/netobserv/network-observability-operator/blob/main/docs/FlowCollector.md)).
 The converter copies the counters as they are and writes `sampling` on every
-record, so `correlate` reports its network rules as degraded. A record without
+record, so `correlate` reports its network rules as degraded. For sampled
+records XLR-002 divides its size limit for a small flow by the interval. A
+record without
 a `Sampling` field is written as `0` (not known), unless you give `--sampling`.
 For complete data set `spec.agent.ebpf.sampling: 1`, which costs more on
 every node.
@@ -158,10 +201,12 @@ fewer namespaces than you think.
 ### Summary and exit codes
 
 The summary on stderr gives the records read, written and merged, and the
-skipped ones by reason. Exit 0: everything was converted or held nothing to
+skipped ones by reason. `--out` must be `-`, a new file or a regular file,
+which is replaced. The file is readable by its owner only (0600). Links, pipes
+and devices are refused. Exit 0: everything was converted or held nothing to
 judge, and nothing is sampled. Exit 2: usage error, or a file could not be read
 or written, or the input mixes clusters. Exit 3: some records could not be
-judged, or are sampled or unknown (`--allow-skipped` accepts that), or nothing
+judged or reconciled, a pod reached the Service limit, records are sampled or unknown (`--allow-skipped` accepts that), or nothing
 was written. Run `correlate` even after exit 3 if you like: the records carry
 `sampling` and `partial`, so its report stays degraded.
 
@@ -172,11 +217,14 @@ was written. Run `correlate` even after exit 3 if you like: the records carry
   IP can be attributed to the wrong pod.
 - A load balancer or ingress address has no Kubernetes object in the record. If
   it is not in `--cluster-cidr`, traffic to it from inside counts as external.
-- Packet translation fields (`Xlat...`) are not read.
+- A connection to a Service is only resolved through `XlatDstAddr`,
+  `XlatDstPort` and `XlatDstK8S_Type`. Other `Xlat` fields are not read.
 - A long connection is cut into one record per agent timeout. Small, regular
   pieces can look like the beacon XLR-002 searches for. Use `--known-peers`.
 - At most 1 GiB per input file and 2,000,000 records per run
-  (`--max-records`). Over the limit the run stops; it never truncates.
+  (`--max-records`). Over the limit the run stops; it never truncates. Two
+  million records need about 2 GiB of memory (1.7 GiB measured on synthetic
+  records).
 - One cluster per run.
 
 ## Changes

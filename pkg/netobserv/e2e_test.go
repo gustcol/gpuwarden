@@ -73,7 +73,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 
 	rep, st = analyze(t, "attack", o)
-	if st.Incomplete() || st.Ignored[reasonNode] != 8 {
+	if st.Incomplete() || st.Ignored[ReasonNode] != 8 {
 		t.Fatalf("%+v", st)
 	}
 	var outflow, cross int
@@ -102,7 +102,7 @@ func TestEndToEnd(t *testing.T) {
 
 	// The default does not claim that node traffic was judged.
 	_, st = analyze(t, "attack", defaults())
-	if !st.Incomplete() || st.NotJudged[reasonNode] != 8 {
+	if !st.Incomplete() || st.NotJudged[ReasonNode] != 8 {
 		t.Fatalf("%+v", st)
 	}
 }

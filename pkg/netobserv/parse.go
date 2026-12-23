@@ -5,6 +5,7 @@ package netobserv
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"net/netip"
 	"strconv"
@@ -27,16 +28,29 @@ type end struct {
 	kind, ns, name, node string
 }
 
-// record is one flow log: packets from src to dst, seen by one agent.
+// record is one flow log: packets from src to dst, seen by one agent. Up to
+// MaxRecords of them are held, so names are kept once and shared.
 type record struct {
 	srcAddr, dstAddr netip.Addr
+	src, dst         *end
+	startMs, endMs   int64
+	bytes            int64
+	observer         string
+	hash             [16]byte // of the line, to find one delivered twice
+	sampling         int32    // 1 every packet, N one in N, 0 not known
 	srcPort, dstPort uint16
 	proto            uint8
-	src, dst         end
-	startMs, endMs   int64
-	bytes, packets   int64
-	sampling         int64 // 1 every packet, N one in N, 0 not known
-	observer         string
+	icmpType         uint8
+	icmpCode         uint8
+	agent            bool // observer is the address of an agent
+}
+
+// backend is where the node's packet translation sent the packets of a
+// connection (XlatDstAddr, XlatDstPort, XlatDstK8S_Type).
+type backend struct {
+	addr netip.Addr
+	port uint16
+	kind string
 }
 
 // Times outside this range are not milliseconds of a flow: a value in
@@ -191,92 +205,39 @@ func address(f fields, key string) (netip.Addr, bool) {
 
 // parse reads one line. It returns the record, or why it was left out:
 // ignored when there is nothing in it to judge, bad when there may be.
-func parse(line []byte, declared int64) (r record, cluster, ignored, bad string) {
+// parsed is one line: the record and its two ends, or why it was left out.
+type parsed struct {
+	record
+	srcEnd, dstEnd end
+	cluster        string
+	backend        *backend
+	// ignored: there is nothing in the line to judge. bad: there may be.
+	ignored, bad string
+}
+
+func parse(line []byte, declared int64) (r parsed) {
 	f, ok := object(line)
 	if ok {
 		f, ok = unwrap(f)
 	}
 	if !ok {
-		return r, "", "", reasonJSON
+		r.bad = reasonJSON
+		return r
 	}
 	if openTelemetry(f) {
-		return r, "", "", reasonOTel
+		r.bad = reasonOTel
+		return r
 	}
-	cluster, _ = f.text("K8S_ClusterName")
-	switch kind, ok := f.text("_RecordType"); {
-	case !ok:
-		return r, cluster, "", reasonJSON
-	case kind != "" && kind != "flowLog":
-		// Conversation records repeat the bytes of the flow logs.
-		return r, cluster, reasonConversation, ""
+	r.cluster, _ = f.text("K8S_ClusterName")
+	r.bad, r.ignored = f.read(&r, declared)
+	if r.bad != "" || (r.ignored != "" && r.ignored != reasonNoCount) {
+		return r
 	}
-	if string(f["Duplicate"]) == "true" {
-		return r, cluster, reasonMarked, ""
-	}
-	_, hasSrc := f["SrcAddr"]
-	_, hasDst := f["DstAddr"]
-	if etype, present, ok := f.number("Etype"); !hasSrc && !hasDst && present && ok && etype != 0x0800 && etype != 0x86dd {
-		return r, cluster, reasonNotIP, ""
-	}
-	var ok1, ok2 bool
-	r.srcAddr, ok1 = address(f, "SrcAddr")
-	r.dstAddr, ok2 = address(f, "DstAddr")
-	if !ok1 || !ok2 {
-		return r, cluster, "", reasonAddr
-	}
-
-	proto, present, ok := f.number("Proto")
-	if !present || !ok || proto < 0 || proto > 255 {
-		return r, cluster, "", reasonProto
-	}
-	r.proto = uint8(proto)
-	for key, dst := range map[string]*uint16{"SrcPort": &r.srcPort, "DstPort": &r.dstPort} {
-		v, _, ok := f.number(key)
-		if !ok || v < 0 || v > 65535 {
-			return r, cluster, "", reasonProto
-		}
-		*dst = uint16(v)
-	}
-
-	var present2 bool
-	r.bytes, present, ok = f.number("Bytes")
-	if !present || !ok || r.bytes < 0 || r.bytes > maxBytes {
-		return r, cluster, "", reasonBytes
-	}
-	r.packets, _, ok = f.number("Packets")
-	if !ok {
-		return r, cluster, "", reasonBytes
-	}
-
-	r.startMs, present, ok = f.number("TimeFlowStartMs")
-	var ok3 bool
-	r.endMs, present2, ok3 = f.number("TimeFlowEndMs")
-	if !present || !present2 || !ok || !ok3 || r.startMs < minTimeMs || r.endMs > maxTimeMs ||
-		r.endMs < r.startMs || r.endMs-r.startMs > maxDuration {
-		return r, cluster, "", reasonTime
-	}
-
-	switch v, present, ok := f.number("Sampling"); {
-	case !ok || v < 0 || v > maxInterval:
-		return r, cluster, "", reasonSampling
-	case !present:
-		r.sampling = declared
-	default:
-		r.sampling = max(v, 1) // 0 and 1 both mean every packet
-	}
-
-	var why string
-	if r.src, why = f.end("Src"); why != "" {
-		return r, cluster, "", why
-	}
-	if r.dst, why = f.end("Dst"); why != "" {
-		return r, cluster, "", why
-	}
-
 	// Who saw the packets. Records of different observers may count the same
 	// packets; without the agent address, direction and interfaces stand in.
 	agent, _ := f.text("AgentIP")
-	if agent == "" {
+	r.agent = agent != ""
+	if !r.agent {
 		var b strings.Builder
 		for _, k := range []string{"FlowDirection", "IfDirections", "Interfaces"} {
 			b.Write(bytes.Trim(f[k], `"`))
@@ -287,6 +248,119 @@ func parse(line []byte, declared int64) (r record, cluster, ignored, bad string)
 	if len(agent) > maxObserver {
 		agent = agent[:maxObserver]
 	}
-	r.observer = strings.Clone(agent)
-	return r, cluster, "", ""
+	r.observer = agent
+	sum := sha256.Sum256(line)
+	copy(r.hash[:], sum[:])
+	return r
+}
+
+// backend reads where packet translation sent the packets, when it says so.
+func (f fields) backend() *backend {
+	a, ok := address(f, "XlatDstAddr")
+	port, _, ok2 := f.number("XlatDstPort")
+	kind, ok3 := f.text("XlatDstK8S_Type")
+	if !ok || !ok2 || !ok3 || a.IsUnspecified() || port < 0 || port > 65535 {
+		return nil
+	}
+	return &backend{a, uint16(port), kind}
+}
+
+// read fills r and says why the record cannot be judged, or holds nothing.
+func (f fields) read(r *parsed, declared int64) (bad, ignored string) {
+	switch kind, ok := f.text("_RecordType"); {
+	case !ok:
+		return reasonJSON, ""
+	case kind != "" && kind != "flowLog":
+		// Conversation records repeat the bytes of the flow logs.
+		return "", reasonConversation
+	case kind == "":
+		// Conversation tracking adds both fields. Without the type, a total
+		// of both directions cannot be told from a flow log. A default export
+		// has no conversation tracking and none of the three.
+		_, hash := f["_HashId"]
+		_, count := f["numFlowLogs"]
+		if hash || count {
+			return reasonNoRecordType, ""
+		}
+	}
+	if string(f["Duplicate"]) == "true" {
+		return "", reasonMarked
+	}
+	_, hasSrc := f["SrcAddr"]
+	_, hasDst := f["DstAddr"]
+	if etype, present, ok := f.number("Etype"); !hasSrc && !hasDst && present && ok && etype != 0x0800 && etype != 0x86dd {
+		return "", reasonNotIP
+	}
+	var ok1, ok2 bool
+	r.srcAddr, ok1 = address(f, "SrcAddr")
+	r.dstAddr, ok2 = address(f, "DstAddr")
+	if !ok1 || !ok2 {
+		return reasonAddr, ""
+	}
+
+	proto, present, ok := f.number("Proto")
+	if !present || !ok || proto < 0 || proto > 255 {
+		return reasonProto, ""
+	}
+	r.proto = uint8(proto)
+	var ports [2]uint16
+	for i, key := range []string{"SrcPort", "DstPort"} {
+		v, _, ok := f.number(key)
+		if !ok || v < 0 || v > 65535 {
+			return reasonProto, ""
+		}
+		ports[i] = uint16(v)
+	}
+	r.srcPort, r.dstPort = ports[0], ports[1]
+	// The agent's flow key holds the ICMP type and code next to the ports.
+	var icmp [2]uint8
+	for i, key := range []string{"IcmpType", "IcmpCode"} {
+		v, _, ok := f.number(key)
+		if !ok || v < 0 || v > 255 {
+			return reasonProto, ""
+		}
+		icmp[i] = uint8(v)
+	}
+	r.icmpType, r.icmpCode = icmp[0], icmp[1]
+	r.backend = f.backend()
+
+	bytesSent, hasBytes, ok := f.number("Bytes")
+	_, hasPackets, ok3 := f.number("Packets")
+	switch {
+	case !ok || !ok3 || bytesSent < 0 || bytesSent > maxBytes:
+		return reasonBytes, ""
+	case !hasBytes && !hasPackets:
+		// An entry of one of the agent's side tables, such as packet drops:
+		// no packet of the flow was counted.
+		ignored = reasonNoCount
+	case !hasBytes:
+		return reasonBytes, ""
+	}
+	r.bytes = bytesSent
+
+	start, present, ok := f.number("TimeFlowStartMs")
+	stop, present2, ok3 := f.number("TimeFlowEndMs")
+	if ignored == "" && (!present || !present2 || !ok || !ok3 || start < minTimeMs || stop > maxTimeMs ||
+		stop < start || stop-start > maxDuration) {
+		return reasonTime, ""
+	}
+	r.startMs, r.endMs = start, stop
+
+	switch v, present, ok := f.number("Sampling"); {
+	case !ok || v < 0 || v > maxInterval:
+		return reasonSampling, ""
+	case !present:
+		r.sampling = int32(declared)
+	default:
+		r.sampling = int32(max(v, 1)) // 0 and 1 both mean every packet
+	}
+
+	var why string
+	if r.srcEnd, why = f.end("Src"); why != "" {
+		return why, ""
+	}
+	if r.dstEnd, why = f.end("Dst"); why != "" {
+		return why, ""
+	}
+	return "", ignored
 }
