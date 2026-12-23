@@ -24,7 +24,7 @@ import (
 )
 
 var (
-	forbidden = regexp.MustCompile(`(?i)compliant|meets|satisf|passes`)
+	forbidden = regexp.MustCompile(`(?i)compliant|meets|\bmet\b|satisf|passes|fulfil`)
 	// These may only appear in a sentence that denies them.
 	deniable = regexp.MustCompile(`(?i)compliance|complies|certified`)
 	denial   = regexp.MustCompile(`(?i)\b(not|never|no|nothing)\b`)
@@ -157,7 +157,7 @@ func TestDocsTableMatchesTheMap(t *testing.T) {
 }
 
 func TestLoadRefusesABadMap(t *testing.T) {
-	ok := "sources: [{key: s, name: S, url: u}]\ncontrols: [{source: s, id: X-1, title: T, entries: [{ids: [B1], why: w, not: n}]}]\n"
+	ok := "sources: [{key: s, framework: f, name: S, url: u}]\ncontrols: [{source: s, id: X-1, title: T, entries: [{ids: [B1], why: w, not: n}]}]\n"
 	if _, err := Load([]byte(ok)); err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +333,7 @@ func TestForbiddenWordsAreNeverPrinted(t *testing.T) {
 }
 
 func TestOverclaimAllowsOnlyADenial(t *testing.T) {
-	for _, s := range []string{"It complies.", "Certified today.", "For compliance."} {
+	for _, s := range []string{"It complies.", "Certified today.", "For compliance.", "The criterion is met.", "It is fulfilled."} {
 		if overclaim(s) == "" {
 			t.Errorf("%q accepted", s)
 		}
