@@ -35,7 +35,7 @@ jobs:
           set -euo pipefail
           # HEAD is the merge commit, HEAD^1 is the base branch.
           changed=$(git diff --name-only --no-renames HEAD^1 HEAD)
-          shipped=$(grep -E '^(cmd|pkg|deploy)/|^Dockerfile$' <<<"$changed" || true)
+          shipped=$(grep -E '^(cmd|pkg|deploy|charts)/|^Dockerfile$' <<<"$changed" || true)
           if [ -z "$(sed -E '/_test\.go$|\/testdata\//d' <<<"$shipped")" ]; then
             echo "nothing that users run has changed"; exit 0
           fi
