@@ -34,6 +34,8 @@ type ProcHit struct {
 	ContainerID string
 	Cgroup      string // CgroupKubepods or CgroupHost
 	Comm, Exe   string // /proc/<pid>/comm and the target of /proc/<pid>/exe
+	SlurmJob    string // Slurm job cgroup, see ParseSlurmCgroup
+	GPUMinors   []int  // device numbers of the GPUs held, from stat
 }
 
 // ProcScan is the result of one pass over /proc.
@@ -48,6 +50,7 @@ type ProcScan struct {
 type DevNode struct {
 	CharDev bool
 	Major   uint32
+	Minor   uint32
 }
 
 // ScanOptions makes the system calls of a scan replaceable in tests.
@@ -62,6 +65,10 @@ var errNoStat = errors.New("device stat not available")
 
 // nvidiaMajor is the fixed major of nvidia<N> and nvidiactl.
 const nvidiaMajor = 195
+
+// Minors of the nvidia major that are not a GPU: nvidia-modeset and
+// nvidiactl.
+const minorModeset, minorControl = 254, 255
 
 // dynamicNvidiaNames are the names in /proc/devices whose (dynamic) major
 // numbers also count as NVIDIA devices.
@@ -96,6 +103,54 @@ func ParseCgroup(content string) (podUID, containerID string) {
 		}
 	}
 	return "", ""
+}
+
+var (
+	slurmScopeRe = regexp.MustCompile(`^(?:.+_)?slurmstepd\.scope$`)
+	slurmV1Re    = regexp.MustCompile(`^/slurm(?:_[^/]+)?/uid_[0-9]+/job_([0-9]+)(?:/|$)`)
+	slurmJobRe   = regexp.MustCompile(`^(?:job_([0-9]+)|(s[0-9A-HJKMNP-TV-Z]{13}))$`)
+)
+
+// ParseSlurmCgroup returns the job of the Slurm job cgroup in the contents of
+// /proc/<pid>/cgroup: the number of a job_<id> directory, or the SLUID that
+// names the directory from Slurm 26.05 on with cgroup v2. It is empty for a
+// process outside a job, and when two hierarchies name different jobs.
+//
+// Only the places where Slurm itself creates job cgroups count, because a
+// user with a delegated cgroup can make a directory called job_1 elsewhere:
+//
+//	cgroup v2  /<slice>.slice/[<node>_]slurmstepd.scope/<job>/step_<id>/...
+//	cgroup v1  /slurm[_<node>]/uid_<uid>/job_<id>/...
+//
+// A changed CgroupPrepend, or slurmd inside a container, is not recognized.
+func ParseSlurmCgroup(content string) string {
+	job := ""
+	for _, line := range strings.Split(content, "\n") {
+		f := strings.SplitN(line, ":", 3)
+		if len(f) != 3 {
+			continue
+		}
+		found := ""
+		if f[0] == "0" && f[1] == "" {
+			seg := strings.Split(f[2], "/")
+			if len(seg) >= 5 && seg[0] == "" && strings.HasSuffix(seg[1], ".slice") && seg[1] != "user.slice" &&
+				slurmScopeRe.MatchString(seg[2]) && strings.HasPrefix(seg[4], "step_") {
+				if m := slurmJobRe.FindStringSubmatch(seg[3]); m != nil {
+					found = m[1] + m[2]
+				}
+			}
+		} else if m := slurmV1Re.FindStringSubmatch(f[2]); m != nil {
+			found = m[1]
+		}
+		if found == "" {
+			continue
+		}
+		if job != "" && job != found {
+			return ""
+		}
+		job = found
+	}
+	return job
 }
 
 // nvidiaMajors reads the character device section of /proc/devices and
@@ -166,6 +221,7 @@ func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 			continue
 		}
 		seen := map[string]bool{}
+		minors := map[int]bool{}
 		method := MatchDevice
 		for _, fd := range fds {
 			link := filepath.Join(fdDir, fd.Name())
@@ -178,6 +234,9 @@ func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 			case err == nil:
 				if node.CharDev && majors[node.Major] {
 					seen[target] = true
+					if node.Major == nvidiaMajor && node.Minor < minorModeset {
+						minors[int(node.Minor)] = true
+					}
 				}
 			case strings.HasPrefix(target, "/dev/nvidia"):
 				seen[target] = true
@@ -192,10 +251,16 @@ func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 			hit.Devices = append(hit.Devices, d)
 		}
 		sort.Strings(hit.Devices)
+		for m := range minors {
+			hit.GPUMinors = append(hit.GPUMinors, m)
+		}
+		sort.Ints(hit.GPUMinors)
 		if cg, err := opt.ReadFile(filepath.Join(root, e.Name(), "cgroup")); err == nil {
 			hit.PodUID, hit.ContainerID = ParseCgroup(string(cg))
 			if strings.Contains(string(cg), "kubepods") {
 				hit.Cgroup = CgroupKubepods
+			} else {
+				hit.SlurmJob = ParseSlurmCgroup(string(cg))
 			}
 		}
 		if b, err := opt.ReadFile(filepath.Join(root, e.Name(), "comm")); err == nil {

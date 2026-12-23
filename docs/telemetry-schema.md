@@ -60,6 +60,8 @@ device number (character device, major 195 or an NVIDIA major from
 | `deviceMatch` | string | `device` (stat identified the device) or `path` (stat failed, `/dev/nvidia` prefix used) |
 | `cgroup` | string | `kubepods` or `host`, from the cgroup path |
 | `comm`, `exe` | string | `/proc/<pid>/comm` and the `/proc/<pid>/exe` link target, optional |
+| `slurmJob` | string | the Slurm job cgroup of the process: the job id of a `job_<id>` directory, or the SLUID (`s` and 13 characters) that names it from Slurm 26.05 on. Optional, only for processes outside pods |
+| `gpuMinors` | integer[] | device numbers of the GPUs held, from `stat`, without `nvidiactl` (255) and `nvidia-modeset` (254). Optional, absent when `stat` failed and in older recordings |
 | `podUid`, `containerId` | string | parsed from `/proc/<pid>/cgroup`; empty for host processes and when the cgroup has no pod UID |
 | `namespace`, `pod` | string | set when `podUid` matches a pod in the inventory |
 

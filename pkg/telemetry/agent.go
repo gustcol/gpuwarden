@@ -135,6 +135,7 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 				r.Devices = h.Devices
 				r.PodUID, r.ContainerID = h.PodUID, h.ContainerID
 				r.Match, r.Cgroup, r.Comm, r.Exe = h.Match, h.Cgroup, h.Comm, h.Exe
+				r.SlurmJob, r.GPUMinors = h.SlurmJob, h.GPUMinors
 				if p, ok := byUID[h.PodUID]; ok && h.PodUID != "" {
 					r.Namespace, r.Pod = p.Namespace, p.Name
 				}
