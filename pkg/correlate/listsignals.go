@@ -44,6 +44,7 @@ func (ix *index) addListSignals(out *ruleOut) {
 		found[k] = append(found[k], i)
 		before[i] = f.Window
 	}
+	seen := ix.sacctSeen()
 	for _, k := range keys {
 		ss := sigs[k]
 		sort.SliceStable(ss, func(i, j int) bool {
@@ -79,12 +80,37 @@ func (ix *index) addListSignals(out *ruleOut) {
 		}
 		for _, f := range ix.groupSignals(k, rest) {
 			if k.Pod == "" {
-				if js := ix.slurmAt(k.Node, f.Window.Start, f.Window.End); len(js) == 1 && !js[0].Conflict {
-					f.Entities.Job, f.Entities.Tenant = js[0].ID, js[0].Tenant
-				}
+				ix.nameJob(&f, k.Node, seen)
 			}
 			out.findings = append(out.findings, f)
 		}
+	}
+}
+
+// nameJob puts a finding about node-level records on a Slurm job, but only when
+// every one of them lies inside that job and no other job held the node then.
+// A wrong name blames a tenant for another's work, so in every other case the
+// finding names none and says why. The window of a finding made here spans its
+// records.
+func (ix *index) nameJob(f *Finding, node string, seen sacctSeen) {
+	none := func(why string) {
+		f.Notes = append(f.Notes, why+", so no job or tenant is named")
+	}
+	if !ix.hasSacct {
+		none("there is no sacct output to say which job held " + node)
+		return
+	}
+	from, to := f.Window.Start, f.Window.End
+	js := ix.slurmAt(node, from, to)
+	switch {
+	case ix.ds.sacctSkipped > 0:
+		none("rows of the sacct output could not be read, so another job may have held " + node)
+	case len(js) == 0:
+		none("no Slurm job in the sacct file holds " + node + " during the matching records")
+	case len(js) > 1 || js[0].Conflict || from.Before(js[0].Start.Add(-ix.cfg.Skew)) || to.After(seen.until(js[0]).Add(ix.cfg.Skew)):
+		none(fmt.Sprintf("the matching records do not all fall inside one job on %s (%s)", node, jobIDs(js)))
+	default:
+		f.Entities.Job, f.Entities.Tenant = js[0].ID, js[0].Tenant
 	}
 }
 

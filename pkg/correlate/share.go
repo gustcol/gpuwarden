@@ -5,6 +5,7 @@ package correlate
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -76,9 +77,9 @@ func (ix *index) podRounds(n *nodeIdx) (rs []*round, steps []time.Duration, gap 
 			rs = append(rs, rd)
 		}
 	}
-	gap = max(time.Duration(ix.cfg.GapFactor*float64(n.Interval)), ix.cfg.GapMin)
+	gap = min(max(time.Duration(ix.cfg.GapFactor*float64(n.Interval)), ix.cfg.GapMin), maxBridge)
 	for i, rd := range rs {
-		step := n.Interval
+		step := min(n.Interval, maxBridge)
 		if i+1 < len(rs) {
 			if d := rs[i+1].T.Sub(rd.T); d <= gap {
 				step = d
@@ -95,86 +96,88 @@ func within(from, to, t0, t1 time.Time) (time.Time, time.Time) {
 	return maxTime(from, t0), minTime(to, t1)
 }
 
-func ruleOverShare(ix *index) ruleOut {
-	var out ruleOut
-	window := ix.cfg.Lists.Window
+// allocation is what every tenant was allocated in the window that ends at t1,
+// and what of that window the records do not show.
+type allocation struct {
+	t0, t1 time.Time
+	use    map[string]*tenantUse
+	gaps   []string // what does not cover the window, for every tenant
+}
 
-	// The last moment the scheduler records show. A running job is known to
-	// run only up to the last time in the sacct output itself.
-	var t1, horizon, earliest time.Time
-	var jobs []*Job
-	if ix.hasSacct {
-		jobs = ix.ds.merged()
-		for _, j := range jobs {
-			if earliest.IsZero() || j.Start.Before(earliest) {
-				earliest = j.Start
-			}
-			horizon = maxTime(maxTime(horizon, j.Start), j.End)
-		}
-		t1 = horizon
+func (a *allocation) get(t string) *tenantUse {
+	if a.use[t] == nil {
+		a.use[t] = &tenantUse{}
 	}
-	for _, name := range ix.names {
-		if rs, steps, _ := ix.podRounds(ix.nodes[name]); len(rs) > 0 {
-			t1 = maxTime(t1, rs[len(rs)-1].T.Add(steps[len(steps)-1]))
-		}
-	}
-	if t1.IsZero() {
-		out.unjudged = append(out.unjudged, "no pod inventory and no sacct job was read, so no share is judged")
-		return out
-	}
-	t0 := t1.Add(-window)
-	slack := window / 100
+	return a.use[t]
+}
 
-	use := map[string]*tenantUse{}
-	get := func(t string) *tenantUse {
-		if use[t] == nil {
-			use[t] = &tenantUse{}
-		}
-		return use[t]
-	}
+type roundPod struct {
+	node string
+	unix int64
+	wkey
+}
 
-	// What does not cover the window, for every tenant.
-	var gaps []string
-
-	// Pods. One name counts once per node and round, however often the input
-	// repeats it; where records disagree the smaller request is taken.
-	type at struct {
-		node string
-		unix int64
-		wkey
-	}
-	reqs := map[at]podReq{}
+// podRequests reads the request of every pod in every round. One name counts
+// once per node and round, however often the input repeats it; where records
+// disagree the smaller request is taken.
+func (ix *index) podRequests() (reqs map[roundPod]podReq, claims []string) {
+	reqs = map[roundPod]podReq{}
 	for i := range ix.ds.Telemetry {
 		r := &ix.ds.Telemetry[i]
 		if r.Type != telemetry.TypePod || r.Namespace == "" || r.Pod == "" {
 			continue
 		}
-		k := at{r.Node, r.Time.Unix(), wkey{r.Node, r.Namespace, r.Pod}}
+		k := roundPod{r.Node, r.Time.Unix(), wkey{r.Node, r.Namespace, r.Pod}}
 		q := podReq{-1, r.PodUID, r.Ref}
 		if r.GPURequest != nil {
 			q.gpus = max(*r.GPURequest, 0)
 		}
-		if r.UnresolvedClaims > 0 {
-			get(r.Namespace).doubt("it has pods with DRA claims that could not be resolved (see ANM-007)")
+		if r.UnresolvedClaims > 0 && !contains(claims, r.Namespace) {
+			claims = append(claims, r.Namespace)
 		}
 		if old, ok := reqs[k]; !ok || q.gpus < old.gpus {
 			reqs[k] = q
 		}
 	}
-	var short []string
+	return reqs, claims
+}
+
+func (ix *index) allocated(t1 time.Time, seen sacctSeen, reqs map[roundPod]podReq, claims []string) *allocation {
+	window := ix.cfg.Lists.Window
+	a := &allocation{t0: t1.Add(-window), t1: t1, use: map[string]*tenantUse{}}
+	for _, t := range claims {
+		a.get(t).doubt("it has pods with DRA claims that could not be resolved (see ANM-007)")
+	}
+	ix.addPods(a, reqs)
+	if ix.hasSacct {
+		ix.addJobs(a, seen)
+	}
+	return a
+}
+
+func (ix *index) addPods(a *allocation, reqs map[roundPod]podReq) {
+	window := ix.cfg.Lists.Window
+	var short, undeclared []string
 	for _, name := range ix.names {
 		n := ix.nodes[name]
 		rs, steps, gap := ix.podRounds(n)
 		if len(rs) == 0 {
-			// Without an inventory the node is covered only as a Slurm node.
-			if len(n.Rounds) > 0 && !(ix.hasSacct && (len(n.slurm) > 0 || contains(ix.cfg.SlurmNodes, name))) {
-				short = append(short, name+" has no pod inventory")
+			// Without an inventory a node is covered only when the operator
+			// declares it a Slurm node. That a job ran there does not show
+			// that no pod did.
+			seenInTelemetry := len(n.Rounds) > 0 || (len(ix.ds.Telemetry) > 0 && len(n.slurm) > 0)
+			switch {
+			case !seenInTelemetry:
+			case !contains(ix.cfg.SlurmNodes, name):
+				undeclared = append(undeclared, name)
+			case !ix.hasSacct:
+				short = append(short, name+" is a Slurm node and there is no sacct output")
 			}
 			continue
 		}
 		var covered time.Duration
 		for i, rd := range rs {
-			if from, to := within(rd.T, rd.T.Add(steps[i]), t0, t1); to.After(from) {
+			if from, to := within(rd.T, rd.T.Add(steps[i]), a.t0, a.t1); to.After(from) {
 				covered += to.Sub(from)
 			}
 			keys := make([]wkey, 0, len(rd.Pods))
@@ -183,8 +186,8 @@ func ruleOverShare(ix *index) ruleOut {
 			}
 			sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
 			for _, k := range keys {
-				q := reqs[at{name, rd.T.Unix(), k}]
-				u := get(k.Namespace)
+				q := reqs[roundPod{name, rd.T.Unix(), k}]
+				u := a.get(k.Namespace)
 				if q.gpus < 0 {
 					u.doubt("a pod record has no GPU request")
 					continue
@@ -192,91 +195,139 @@ func ruleOverShare(ix *index) ruleOut {
 				// A pod that the next round no longer lists may have ended
 				// just after this one.
 				step := steps[i]
-				if i+1 >= len(rs) || reqs[at{name, rs[i+1].T.Unix(), k}].uid != q.uid || rs[i+1].Pods[k] == (Ref{}) {
+				if i+1 >= len(rs) || rs[i+1].Pods[k] == (Ref{}) || reqs[roundPod{name, rs[i+1].T.Unix(), k}].uid != q.uid {
 					step = min(step, n.Interval)
 				}
 				if q.gpus > 0 {
 					u.pods = true
 				}
-				from, to := within(rd.T, rd.T.Add(step), t0, t1)
+				from, to := within(rd.T, rd.T.Add(step), a.t0, a.t1)
 				u.add(q.gpus, from, to, q.ref)
 			}
 		}
-		if covered < window-max(slack, gap) {
+		// The tolerance never grows past a small part of the window.
+		tolerance := min(max(window/100, gap), window/20)
+		if covered == 0 || covered < window-tolerance {
 			short = append(short, fmt.Sprintf("%s has a pod inventory for %s of it", name, dur(covered)))
 		}
 	}
 	if len(short) > 0 {
-		gaps = append(gaps, fmt.Sprintf("%d node(s) do not cover the window (%s)", len(short), some(short)))
+		a.gaps = append(a.gaps, fmt.Sprintf("%d node(s) do not cover the window (%s)", len(short), some(short)))
 	}
+	if len(undeclared) > 0 {
+		a.gaps = append(a.gaps, fmt.Sprintf("%d node(s) have no pod inventory and are not declared as Slurm nodes (%s); if no pod with a GPU can run there, declare them with --slurm-nodes", len(undeclared), some(undeclared)))
+	}
+}
 
-	// Slurm jobs.
-	if ix.hasSacct {
-		for _, j := range jobs {
-			if j.Tenant == "" {
-				continue
-			}
-			end := j.End
-			if end.IsZero() {
-				end = horizon
-			}
-			from, to := within(j.Start, end, t0, t1)
-			if end.Before(t0) {
-				continue
-			}
-			u := get(j.Tenant)
-			switch {
-			case j.Conflict:
-				u.doubt("sacct rows of its jobs contradict each other")
-			case j.GPUs < 0 || !ix.sacctHasGPU:
-				u.doubt("sacct did not give the GPU count of its jobs")
-			case j.GPUs > 0:
-				u.jobs = true
-				u.add(j.GPUs, from, to, j.Ref)
-			}
+func (ix *index) addJobs(a *allocation, seen sacctSeen) {
+	slack := ix.cfg.Lists.Window / 100
+	noTenant := 0
+	for _, j := range ix.ds.merged() {
+		end := seen.until(j)
+		if end.Before(a.t0) && !j.End.IsZero() {
+			continue
 		}
-		if earliest.IsZero() || earliest.After(t0.Add(slack)) || horizon.Before(t1.Add(-slack)) {
-			span := "no job"
-			if !earliest.IsZero() {
-				span = stamp(earliest) + " to " + stamp(horizon)
+		from, to := within(j.Start, end, a.t0, a.t1)
+		if j.Tenant == "" {
+			if j.GPUs != 0 && to.After(from) {
+				noTenant++
 			}
-			gaps = append(gaps, fmt.Sprintf("the sacct output shows %s, which does not span the window from %s to %s", span, stamp(t0), stamp(t1)))
+			continue
+		}
+		u := a.get(j.Tenant)
+		if j.End.IsZero() && end.Before(a.t1.Add(-slack)) {
+			u.doubt("a job shown as running is known to run only up to " + stamp(end))
+		}
+		switch {
+		case j.Conflict:
+			u.doubt("sacct rows of its jobs contradict each other")
+		case j.GPUs < 0 || !ix.sacctHasGPU:
+			u.doubt("sacct did not give the GPU count of its jobs")
+		case j.GPUs > 0:
+			u.jobs = true
+			u.add(j.GPUs, from, to, j.Ref)
+		}
+	}
+	if noTenant > 0 {
+		a.gaps = append(a.gaps, fmt.Sprintf("%d job(s) with GPUs have no account and no user, so their tenant is unknown", noTenant))
+	}
+	if !seen.covers(a.t0, a.t1, slack) {
+		span := "no job"
+		if len(seen.spans) > 0 {
+			var parts []string
+			for _, w := range seen.spans {
+				parts = append(parts, stamp(w.Start)+" to "+stamp(w.End))
+			}
+			span = some(parts)
+		}
+		a.gaps = append(a.gaps, fmt.Sprintf("the sacct output shows %s, which does not span the window from %s to %s", span, stamp(a.t0), stamp(a.t1)))
+	}
+}
+
+func ruleOverShare(ix *index) ruleOut {
+	var out ruleOut
+	window := ix.cfg.Lists.Window
+	end := ix.recordEnd()
+	if end.at.IsZero() {
+		out.unjudged = append(out.unjudged, "no pod inventory and no sacct job was read, so no share is judged")
+		return out
+	}
+	seen := ix.sacctSeen()
+	reqs, claims := ix.podRequests()
+	ends := []*allocation{ix.allocated(end.at, seen, reqs, claims)}
+	a := ends[0]
+	stray := ""
+	if end.ignored > 0 {
+		stray = fmt.Sprintf("%d record time(s) far from the rest were not used to place the window", end.ignored)
+		a.gaps = append(a.gaps, stray)
+		// What was left out may be real. A tenant over its share in the
+		// window that includes it is reported too.
+		if end.raw.After(end.at) {
+			ends = append(ends, ix.allocated(end.raw, seen, reqs, claims))
 		}
 	}
 
 	agreed := map[string]bool{}
-	var unjudged, absent []string
-	var doubts []string
+	var unjudged, absent, doubts []string
 	for _, s := range ix.cfg.Lists.Shares() {
 		agreed[s.Tenant] = true
-		u := use[s.Tenant]
-		if u == nil {
-			absent = append(absent, s.Tenant)
-			u = &tenantUse{}
-		}
-		why := append(append([]string{}, gaps...), u.unknown...)
-		avg := u.gpuSeconds / window.Seconds()
-		if u.gpuSeconds <= s.GPUs*window.Seconds()*(1+1e-9) {
-			if len(why) > 0 {
+		limit := s.GPUs * window.Seconds() * (1 + 1e-9)
+		over := slices.IndexFunc(ends, func(a *allocation) bool {
+			u := a.use[s.Tenant]
+			return u != nil && u.gpuSeconds > limit
+		})
+		if over < 0 {
+			u := a.use[s.Tenant]
+			if u == nil {
+				absent = append(absent, s.Tenant)
+				u = &tenantUse{}
+			}
+			if len(a.gaps)+len(u.unknown) > 0 {
 				unjudged = append(unjudged, s.Tenant)
 				for _, w := range u.unknown {
-					if d := s.Tenant + ": " + w; len(doubts) < 3 {
-						doubts = append(doubts, d)
+					if len(doubts) < 3 {
+						doubts = append(doubts, s.Tenant+": "+w)
 					}
 				}
 			}
 			continue
 		}
+		in := ends[over]
+		u := in.use[s.Tenant]
 		f := Finding{
 			Entities:     Entities{Tenant: s.Tenant},
 			Window:       Window{u.first, u.last},
 			DetectableAt: u.last,
 			Evidence: []Evidence{ix.evidence(Scheduler, fmt.Sprintf("tenant %s was allocated %.1f GPU-hours between %s and %s, an average of %.2f GPUs over %s; the agreed share is %g",
-				s.Tenant, u.gpuSeconds/3600, stamp(t0), stamp(t1), avg, dur(window), s.GPUs), u.refs)},
+				s.Tenant, u.gpuSeconds/3600, stamp(in.t0), stamp(in.t1), u.gpuSeconds/window.Seconds(), dur(window), s.GPUs), u.refs)},
 			Notes: []string{"this is use above what was agreed, which is not a sign of an attack"},
 		}
 		if u.pods && !u.jobs {
 			f.Entities.Namespace = s.Tenant
+		}
+		why := append(append([]string{}, in.gaps...), u.unknown...)
+		if over > 0 {
+			why = append(why, "the window ends at a time far from the other records")
 		}
 		if len(why) > 0 {
 			f.Notes = append(f.Notes, "the average is a lower bound: "+strings.Join(why, "; "))
@@ -284,15 +335,17 @@ func ruleOverShare(ix *index) ruleOut {
 		out.findings = append(out.findings, f)
 	}
 	if len(unjudged) > 0 {
-		why := append(append([]string{}, gaps...), doubts...)
+		why := append(append([]string{}, a.gaps...), doubts...)
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d tenant(s) within their share in what was read are not judged (%s), because the records do not show all of the %s window: %s",
 			len(unjudged), some(unjudged), dur(window), strings.Join(why, "; ")))
+	} else if stray != "" {
+		out.notes = append(out.notes, stray)
 	}
 	if len(absent) > 0 {
 		out.notes = append(out.notes, fmt.Sprintf("no job or pod of %d tenant(s) with an agreed share (%s) is in the window; check the spelling", len(absent), some(absent)))
 	}
 	var none []string
-	for t, u := range use {
+	for t, u := range a.use {
 		if !agreed[t] && u.gpuSeconds > 0 {
 			none = append(none, t)
 		}
