@@ -12,6 +12,7 @@ import (
 	_ "embed"
 	"fmt"
 	"io"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -26,15 +27,31 @@ var defaultMap []byte
 
 // Map is the reviewed link between rules, probes and controls.
 type Map struct {
-	Sources  []Source  `yaml:"sources"`
-	Controls []Control `yaml:"controls"`
+	Sources   []Source   `yaml:"sources"`
+	Controls  []Control  `yaml:"controls"`
+	Crosswalk *Crosswalk `yaml:"crosswalk"`
 }
 
 // Source is one publication.
 type Source struct {
-	Key  string `yaml:"key"`
-	Name string `yaml:"name"`
-	URL  string `yaml:"url"`
+	Key       string `yaml:"key"`
+	Framework string `yaml:"framework"` // the name Select knows it by
+	Name      string `yaml:"name"`
+	URL       string `yaml:"url"`
+	Note      string `yaml:"note"` // said wherever a control of the source is shown
+}
+
+// Crosswalk is a published list that relates the controls of one source to
+// identifiers of another standard. It is repeated, not judged: it adds no
+// control and no result.
+type Crosswalk struct {
+	Of        string              `yaml:"of"` // source key
+	Framework string              `yaml:"framework"`
+	Name      string              `yaml:"name"`
+	Version   string              `yaml:"version"`
+	URL       string              `yaml:"url"`
+	Note      string              `yaml:"note"`
+	IDs       map[string][]string `yaml:"ids"` // empty: the list names none
 }
 
 // Control is one control of a source, with the rules and probes that bear on it.
@@ -44,6 +61,7 @@ type Control struct {
 	Title     string  `yaml:"title"`
 	Entries   []Entry `yaml:"entries"`
 	Source    Source  `yaml:"-"`
+	Crosswalk string  `yaml:"-"` // set by Select when the crosswalk is chosen
 }
 
 // Entry says why some rules or probes are evidence, and what they leave open.
@@ -78,8 +96,8 @@ func Load(data []byte) (Map, error) {
 	}
 	sources := map[string]Source{}
 	for _, s := range m.Sources {
-		if s.Key == "" || s.Name == "" || s.URL == "" {
-			return Map{}, fmt.Errorf("control map: a source needs a key, a name and a url")
+		if s.Key == "" || s.Framework == "" || s.Name == "" || s.URL == "" {
+			return Map{}, fmt.Errorf("control map: a source needs a key, a framework, a name and a url")
 		}
 		sources[s.Key] = s
 	}
@@ -111,7 +129,127 @@ func Load(data []byte) (Map, error) {
 			}
 		}
 	}
+	if x := m.Crosswalk; x != nil {
+		if err := x.check(sources, m.Controls); err != nil {
+			return Map{}, err
+		}
+	}
 	return m, nil
+}
+
+var isoID = regexp.MustCompile(`^A\.[0-9]+\.[0-9]+$`)
+
+// check wants a line for every control of the source, so that "none" is a
+// statement somebody made and not an entry somebody forgot.
+func (x Crosswalk) check(sources map[string]Source, controls []Control) error {
+	if _, ok := sources[x.Of]; !ok || x.Framework == "" || x.Name == "" || x.Version == "" || x.URL == "" || x.Note == "" {
+		return fmt.Errorf("control map: the crosswalk needs a known source, a framework, a name, a version, a url and a note")
+	}
+	of := map[string]bool{}
+	for _, c := range controls {
+		if c.SourceKey != x.Of {
+			continue
+		}
+		of[c.ID] = true
+		if _, ok := x.IDs[c.ID]; !ok {
+			return fmt.Errorf("control map: the crosswalk says nothing on %s", c.ID)
+		}
+	}
+	for id, list := range x.IDs {
+		if !of[id] {
+			return fmt.Errorf("control map: the crosswalk names %q, which is no control of %s", id, x.Of)
+		}
+		for _, to := range list {
+			if !isoID.MatchString(to) {
+				return fmt.Errorf("control map: the crosswalk lists %q, which is no identifier", to)
+			}
+		}
+	}
+	return nil
+}
+
+// defaultFrameworks are shown when none is chosen.
+var defaultFrameworks = []string{"nist", "ai-conformance"}
+
+// Frameworks lists the names Select takes, apart from "all".
+func (m Map) Frameworks() []string {
+	var out []string
+	for _, s := range m.Sources {
+		if !slices.Contains(out, s.Framework) {
+			out = append(out, s.Framework)
+		}
+	}
+	if m.Crosswalk != nil {
+		out = append(out, m.Crosswalk.Framework)
+	}
+	return out
+}
+
+// Select returns the map with the controls of the chosen frameworks, in the
+// order of the map. No choice means NIST and AI Conformance.
+func (m Map) Select(names []string) (Map, error) {
+	if len(names) == 0 {
+		names = defaultFrameworks
+	}
+	known := m.Frameworks()
+	chosen := map[string]bool{}
+	for _, n := range names {
+		switch {
+		case n == "all":
+			for _, k := range known {
+				chosen[k] = true
+			}
+		case slices.Contains(known, n):
+			chosen[n] = true
+		default:
+			return Map{}, fmt.Errorf("unknown framework %q; choose from %s or all", n, strings.Join(known, ", "))
+		}
+	}
+	x := m.Crosswalk
+	if x != nil && !chosen[x.Framework] {
+		x = nil
+	}
+	out := Map{Crosswalk: x}
+	used := map[string]bool{}
+	for _, c := range m.Controls {
+		// The crosswalk alone shows the controls it speaks of.
+		if !chosen[c.Source.Framework] && (x == nil || c.SourceKey != x.Of) {
+			continue
+		}
+		if x != nil && c.SourceKey == x.Of {
+			c.Crosswalk = x.line(c.ID)
+		}
+		used[c.SourceKey] = true
+		out.Controls = append(out.Controls, c)
+	}
+	for _, s := range m.Sources {
+		if used[s.Key] {
+			out.Sources = append(out.Sources, s)
+		}
+	}
+	return out, nil
+}
+
+func (x Crosswalk) line(id string) string {
+	start := fmt.Sprintf("NIST's crosswalk %s, version %s, ", x.Name, x.Version)
+	if len(x.IDs[id]) == 0 {
+		return start + "lists no ISO/IEC 27001:2022 identifier for this SP 800-53 control."
+	}
+	return start + "relates this SP 800-53 control to ISO/IEC 27001:2022 " + strings.Join(x.IDs[id], ", ") + "."
+}
+
+// notes are the sentences that go with what is shown.
+func (m Map) notes() []string {
+	var out []string
+	for _, s := range m.Sources {
+		if s.Note != "" {
+			out = append(out, s.Note)
+		}
+	}
+	if x := m.Crosswalk; x != nil {
+		out = append(out, x.Note+" "+x.URL)
+	}
+	return out
 }
 
 // builtin is every rule of every catalogue in the binary.
@@ -158,8 +296,14 @@ func (m Map) mapped() map[string]bool {
 func WriteMap(w io.Writer, m Map, known []string) {
 	fmt.Fprintln(w, "Which rules and probes are evidence toward which control. A result is evidence")
 	fmt.Fprintln(w, "for the objects scanned on one date, never a statement about the whole control.")
+	for _, n := range m.notes() {
+		fmt.Fprintln(w, n)
+	}
 	for _, c := range m.Controls {
 		fmt.Fprintf(w, "\n%s: %s\n  %s\n", c.Name(), c.Title, c.Source.URL)
+		if c.Crosswalk != "" {
+			fmt.Fprintf(w, "  %s\n", c.Crosswalk)
+		}
 		for _, e := range c.Entries {
 			fmt.Fprintf(w, "  %s\n    why:         %s\n    leaves open: %s\n", strings.Join(e.IDs, ", "), e.Why, e.Not)
 		}

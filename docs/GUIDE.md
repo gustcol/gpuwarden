@@ -329,7 +329,12 @@ bin/gpuwarden controls --results report.json --verify verify.json
 For each published control in the map, this lists the findings that speak
 against it, the rules and probes that ran and found nothing, and those that
 were skipped, partial or not run. It is evidence for the objects scanned on one
-day, not a statement about the control. See [CONTROLS.md](CONTROLS.md).
+day, not a statement about the control.
+
+`--framework nis2,c5` shows points of the NIS2 Implementing Regulation and
+criteria of BSI C5:2026 in place of NIST. `--framework iso27001` adds the
+ISO/IEC 27001:2022 identifiers that NIST's crosswalk lists, and `all` shows
+everything. See [CONTROLS.md](CONTROLS.md).
 
 ### Prometheus metrics and alerts
 

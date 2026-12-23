@@ -76,12 +76,13 @@ type Unmapped struct {
 
 // Result is the reading of one scan, and of a verify run when there is one.
 type Result struct {
-	Date      string          // day the scan started, UTC
-	ProbeDate string          // day the probes started, empty without a verify file
-	Notes     []string        // what limits the reading as a whole
-	Probed    map[string]bool // probes the verify file has a result of
-	Controls  []Assessment
-	Unmapped  []Unmapped
+	Date       string          // day the scan started, UTC
+	ProbeDate  string          // day the probes started, empty without a verify file
+	Notes      []string        // what limits the reading as a whole
+	Probed     map[string]bool // probes the verify file has a result of
+	Controls   []Assessment
+	Unmapped   []Unmapped
+	Frameworks []string // whose the shown controls are, and whom they cover
 }
 
 type state struct {
@@ -112,6 +113,7 @@ func Assess(m Map, r report.Report, v *verify.Report) Result {
 		}
 	}
 	res.Notes = notes(r, v)
+	res.Frameworks = m.notes()
 
 	probes := map[string]bool{}
 	for _, p := range verify.All() {
@@ -444,6 +446,9 @@ func WriteResult(w io.Writer, res Result) {
 	}
 	fmt.Fprintln(w, "This is evidence for what was scanned, not a statement about a whole control.")
 	fmt.Fprintln(w, "gpuwarden controls, without --results, says what each rule leaves open.")
+	for _, n := range res.Frameworks {
+		fmt.Fprintln(w, n)
+	}
 	for _, a := range res.Controls {
 		fmt.Fprintf(w, "\n%s: %s\n", a.Control.Name(), a.Control.Title)
 		fmt.Fprintf(w, "  evidence toward %s for the objects scanned on %s: %s\n", a.Control.Name(), res.Date, headline(a))
@@ -454,6 +459,9 @@ func WriteResult(w io.Writer, res Result) {
 				return safe(id) + " (" + ran + ")"
 			}
 			return safe(id)
+		}
+		if a.Control.Crosswalk != "" {
+			fmt.Fprintf(w, "  %s\n", a.Control.Crosswalk)
 		}
 		if len(a.Against) > 0 {
 			var l []string
