@@ -256,7 +256,7 @@ func checkSlurmOversubscribe(res model.Resource, all []model.Resource, sc *scope
 	if res.Kind() != model.KindSlurmPartition {
 		return nil
 	}
-	if exclusive, known := slurmExclusivity(res); exclusive || !known {
+	if exclusive, known := slurmExclusivity(res, all); exclusive || !known {
 		return nil
 	}
 	ps, undetermined := gpuPartitions(all)
@@ -269,6 +269,9 @@ func checkSlurmOversubscribe(res model.Resource, all []model.Resource, sc *scope
 			msg := fmt.Sprintf(
 				"%s, OverSubscribe is %s and %s is %s, so jobs of different users can run on the same node at the same time and share the host: memory bandwidth, /dev/shm if not contained, PCIe and NVLink peers",
 				gpuPartitionNote(p, undetermined), shown(res.Setting("oversubscribe")), key, shown(value))
+			if slurmBool(res.Setting("exclusivetopo")) {
+				msg += ". ExclusiveTopo=YES does not change that: up to 25.11 only the block topology plugin acts on it"
+			}
 			if slurmDevicesFenced(all) {
 				msg += ". ConstrainDevices=yes and task/cgroup are in place, so each job only sees its own GPUs; this is medium instead of high"
 				msg = sc.severity(msg, "medium")
@@ -304,7 +307,7 @@ func checkSlurmPartitionAccess(res model.Resource, all []model.Resource, _ *scop
 	if res.Kind() != model.KindSlurmPartition {
 		return nil
 	}
-	if exclusive, known := slurmExclusivity(res); exclusive || !known {
+	if exclusive, known := slurmExclusivity(res, all); exclusive || !known {
 		return nil
 	}
 	if restricts(res.Setting("allowaccounts")) || restricts(res.Setting("allowgroups")) {
@@ -365,36 +368,39 @@ func checkSlurmAccounting(cfg model.Resource, all []model.Resource) []string {
 		shown(v))}
 }
 
-// jobContainerNoIsolation lists plugins that do not isolate /tmp. Confirm on
-// the lab Slurm version.
-var jobContainerNoIsolation = []string{"none", "cncu"}
+// jobContainerNoIsolation lists plugins that do not isolate /tmp, and
+// jobContainerIsolation those that give a job a private /tmp and /dev/shm.
+// Confirm on the lab Slurm version.
+var (
+	jobContainerNoIsolation = []string{"", "(null)", "none", "cncu"}
+	jobContainerIsolation   = []string{"tmpfs", "linux"}
+)
 
 // jobContainerIsolates reports whether a NamespaceType or JobContainerType
-// value names a plugin that gives a job a private /tmp and /dev/shm. Slurm
-// prints the value as written, so namespace/tmpfs, job_container/tmpfs and
-// tmpfs are the same plugin, and 25.11 added namespace/linux. Any other plugin
-// with one of the two prefixes counts too. Confirm on the lab Slurm version.
-func jobContainerIsolates(value string) bool {
+// value names a plugin that isolates, and whether the plugin is one the rules
+// know. Slurm prints the value as written, so namespace/tmpfs,
+// job_container/tmpfs and tmpfs are the same plugin, and 25.11 added
+// namespace/linux.
+func jobContainerIsolates(value string) (isolates, known bool) {
+	known = true
 	for _, v := range strings.Split(strings.ToLower(value), ",") {
 		v = strings.TrimSpace(v)
 		name, long := strings.CutPrefix(v, "namespace/")
 		if !long {
-			name, long = strings.CutPrefix(v, "job_container/")
+			name = strings.TrimPrefix(v, "job_container/")
 		}
-		if name == "" || slices.Contains(jobContainerNoIsolation, name) {
-			continue
+		if slices.Contains(jobContainerIsolation, name) {
+			return true, true
 		}
-		if long || name == "linux" || strings.Contains(name, "tmpfs") {
-			return true
-		}
+		known = known && slices.Contains(jobContainerNoIsolation, name)
 	}
-	return false
+	return false, known
 }
 
 func checkSlurmJobContainer(cfg model.Resource, _ []model.Resource) []string {
 	// 25.11 renamed JobContainerType to NamespaceType.
 	s := slurmLookup(cfg, "NamespaceType", "JobContainerType")
-	if s.present && !jobContainerIsolates(s.value()) {
+	if isolates, known := jobContainerIsolates(s.value()); s.present && known && !isolates {
 		return []string{fmt.Sprintf("%s is %s, so jobs share the node's /tmp and /dev/shm and can read each other's files", s.name, shown(s.value()))}
 	}
 	return nil

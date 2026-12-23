@@ -453,8 +453,8 @@ bin/gpuwarden scan --slurm                                  # live, run on a hos
 bin/gpuwarden scan --slurm-dir test/fixtures/slurm/bad      # saved output, offline
 ```
 
-`--slurm` runs `scontrol show config`, `scontrol show partition -o` and
-`scontrol show node -o` (each with a 30 second timeout), then reads
+`--slurm` runs `scontrol show config`, `scontrol show partition -a -o` and
+`scontrol show node -a -o` (each with a 30 second timeout), then reads
 `cgroup.conf` and `gres.conf` from the directory of the `SLURM_CONF` path the
 config reports (`/etc/slurm` if it prints none), only if they are readable. It
 never writes and never submits a job. If the files cannot be read, the cgroup
@@ -465,10 +465,15 @@ section of `scontrol show config` stands in for `cgroup.conf`.
 | File | Content |
 | --- | --- |
 | `scontrol-show-config.txt` | `scontrol show config` |
-| `scontrol-show-partition.txt` | `scontrol show partition -o` |
-| `scontrol-show-node.txt` | `scontrol show node -o` |
+| `scontrol-show-partition.txt` | `scontrol show partition -a -o` |
+| `scontrol-show-node.txt` | `scontrol show node -a -o` |
 | `cgroup.conf` | the file (optional if the config shows the cgroup section) |
 | `gres.conf` | the file (optional, an extra hint about which nodes have GPUs) |
+
+Save with `-a`. Without it, `scontrol` leaves out hidden partitions, and those
+closed to your groups, unless you are a Slurm operator or administrator, and a
+partition that is not in the file cannot be checked. Files saved without `-o`,
+with a record over several lines, are read too.
 
 A source that is missing or fails skips only the rules that need it. The scan
 then exits 3 unless you pass `--allow-skipped`, as on Kubernetes. Exit codes,
@@ -513,6 +518,7 @@ matter:
 | job isolation plugin | up to 25.05 | `JobContainerType` |
 | | 25.11 and newer | `NamespaceType`, plugins `namespace/tmpfs` and `namespace/linux`; the old names still load and are printed as written |
 | partition exclusivity | up to 25.11 | `ExclusiveUser=YES` or `NO`, `OverSubscribe=EXCLUSIVE` |
+| | 24.05 to 25.11 | `ExclusiveTopo=YES` counts as exclusive with `TopologyPlugin=topology/block` only; no other topology plugin acts on it |
 | | 26.05 and newer | `Exclusive=NO`, `NODE`, `USER` or `TOPO`; `OverSubscribe` no longer says `EXCLUSIVE` |
 | `SelectTypeParameters` | all checked | no line when unset |
 | cgroup settings in `scontrol show config` | all checked | `yes` or `no`, always printed; `ConstrainDeviceMemory` is new in 26.11 and no rule reads it |
@@ -523,9 +529,21 @@ node `Gres` and the partition `Nodes`, `AllowAccounts` and `AllowGroups`) have
 the same names and format across those tags.
 
 A setting that cannot be judged is neither a finding nor a clean result. That
-happens when a line a release always prints is missing, when a partition says
-nothing known about exclusivity, or when the meaning of a missing line depends
-on a release that is unreadable or newer than 26.11. These cases are printed
+happens when:
+
+- a line a release always prints is missing from the config, or a node record
+  has no `Gres` or a partition record no `Nodes` (both are `(null)` when empty);
+- a partition says nothing known about exclusivity, `Exclusive` and an older
+  key disagree, or `ExclusiveTopo=YES` comes with a topology that is not known
+  (no or an unknown `TopologyPlugin`, or a partition with its own `Topology`);
+- the isolation plugin is not one the rules know (`tmpfs`, `linux`, `none`,
+  `cncu`);
+- the meaning of a line left out when unset depends on the release, and the
+  release is unreadable, newer than 26.11 or, for `Epilog`, older than 24.05;
+- a setting left out of `cgroup.conf` is on a release newer than 26.11. On an
+  unreadable release the default, `no` on every checked release, still applies.
+
+These cases are printed
 under "Settings not judged" and appear in `notes` with reason
 `setting-unknown`. They make the scan incomplete: it exits 3 unless you pass
 `--allow-skipped` (a finding at or above `--fail-on` still exits 1).

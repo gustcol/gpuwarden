@@ -62,7 +62,7 @@ requests. The scanner image and the manifests have not been built or applied.
 | `gpuwarden_findings` | `command`, `rule`, `severity` | Findings of the last run. 0 for a rule that ran over all its input and found nothing |
 | `gpuwarden_namespace_findings` | the same and `tenant_namespace` | Only with `--metrics-namespaces`, only counts above 0 |
 | `gpuwarden_rule_not_evaluated` | `command`, `rule` | The rule did not run for lack of input |
-| `gpuwarden_rule_partial` | `command`, `rule` | The rule ran but did not judge everything |
+| `gpuwarden_rule_partial` | `command`, `rule` | The rule ran but did not judge everything, or, on a Slurm release that was not checked, its result is not confirmed (this case leaves `gpuwarden_run_complete` as it is) |
 | `gpuwarden_rule_not_applicable` | `command`, `rule` | The rule is for another platform |
 | `gpuwarden_input_newest_timestamp_seconds` | `command`, and `layer` for `correlate` (`scheduler` for pod records, `sacct`, `gpu`, `host`, `network`) | Time of the newest record read. `anomaly` and `correlate` only |
 | `gpuwarden_run_complete` | `command` | 1 when all input was read, every applicable rule ran and no Slurm setting was left unjudged |

@@ -31,6 +31,9 @@ production.
   a node, then look for GPU use that nobody requested. The agent reads the
   dcgm-exporter metric names used up to 4.8.4 and the ones introduced in 4.9.0,
   and reports GPU use as unknown when it finds neither.
+- The Slurm rules read the output of releases 24.05 to 26.11, as checked in the
+  Slurm source and not yet on a live cluster. A setting that cannot be judged is
+  listed and makes the scan incomplete.
 - GPW-114: Slurm metrics that can be read without a login, on Slurm 25.11 and
   newer.
 - `gpuwarden correlate`: joins scheduler, GPU, network and host records.

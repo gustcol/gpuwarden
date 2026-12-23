@@ -201,20 +201,56 @@ func slurmCgroupGap(names ...string) slurmGap {
 
 // slurmExclusivity reports whether a partition keeps jobs of different users
 // off the same node, and whether the record says so either way. Up to 25.11 it
-// prints ExclusiveUser and OverSubscribe=EXCLUSIVE, from 26.05 a single
-// Exclusive=NO, NODE, USER or TOPO.
-func slurmExclusivity(p model.Resource) (exclusive, known bool) {
+// prints ExclusiveUser, ExclusiveTopo and OverSubscribe=EXCLUSIVE, from 26.05 a
+// single Exclusive=NO, NODE, USER or TOPO. When Exclusive is there it decides,
+// unless an older key says the opposite: then neither is trusted.
+func slurmExclusivity(p model.Resource, all []model.Resource) (exclusive, known bool) {
 	mode, _, _ := strings.Cut(strings.ToUpper(p.Setting("oversubscribe")), ":")
-	if mode == "EXCLUSIVE" || slurmBool(p.Setting("exclusiveuser")) {
+	node := mode == "EXCLUSIVE"
+	user := slurmBool(p.Setting("exclusiveuser"))
+	topo := slurmBool(p.Setting("exclusivetopo"))
+	if s := slurmLookup(p, "exclusive"); s.present {
+		switch strings.ToUpper(s.value()) {
+		case "NODE", "TOPO":
+			return true, true
+		case "USER":
+			agrees := user || !slurmLookup(p, "exclusiveuser").present
+			return agrees, agrees
+		case "NO":
+			return false, !node && !user && !topo
+		}
+		return false, false
+	}
+	if node || user {
 		return true, true
 	}
-	switch v := strings.ToUpper(p.Setting("exclusive")); v {
-	case "NODE", "USER", "TOPO":
-		return true, true
-	case "NO":
-		return false, true
-	case "":
-		return false, slurmLookup(p, "exclusiveuser").present
+	if topo {
+		acts, known := slurmTopoActs(p, all)
+		if acts || !known {
+			return acts, known
+		}
+	}
+	return false, slurmLookup(p, "exclusiveuser").present
+}
+
+// slurmTopoActs reports whether ExclusiveTopo=YES has an effect. Up to 25.11
+// only the block topology plugin acts on it: it then keeps other jobs off the
+// blocks, and so off the nodes, of a job in the partition. A partition that
+// names a topology of its own (topology.yaml) cannot be judged.
+func slurmTopoActs(p model.Resource, all []model.Resource) (acts, known bool) {
+	if p.Setting("topology") != "" {
+		return false, false
+	}
+	for _, r := range all {
+		if r.Kind() != model.KindSlurmConfig {
+			continue
+		}
+		switch strings.TrimPrefix(strings.ToLower(r.Setting("topologyplugin")), "topology/") {
+		case "block":
+			return true, true
+		case "tree", "flat", "default", "3d_torus", "none":
+			return false, true
+		}
 	}
 	return false, false
 }
@@ -223,37 +259,92 @@ func slurmPartitionGap(all []model.Resource) string {
 	ps, _ := gpuPartitions(all)
 	var names []string
 	for _, p := range ps {
-		if _, known := slurmExclusivity(p); !known {
+		if _, known := slurmExclusivity(p, all); !known {
 			names = append(names, p.Name())
 		}
 	}
 	if len(names) == 0 {
 		return ""
 	}
-	return "scontrol show partition does not say in a known form whether these partitions are exclusive: " + strings.Join(names, ", ")
+	return "scontrol show partition does not say in a known form whether these partitions are exclusive (unknown value, keys that disagree, or ExclusiveTopo with an unknown topology): " + slurmFew(names)
+}
+
+// slurmFew lists a few names, for details that could otherwise be very long.
+func slurmFew(names []string) string {
+	const most = 5
+	if len(names) <= most {
+		return strings.Join(names, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:most], ", "), len(names)-most)
+}
+
+// withGPUFacts adds to a gap the records that lack Gres or, for rules about
+// partitions, Nodes. Slurm prints both even when empty, as (null), so a record
+// without one is damaged and does not say there is nothing there.
+func withGPUFacts(partitions bool, gap slurmGap) slurmGap {
+	return func(all []model.Resource) string {
+		var nodes, parts []string
+		for _, r := range all {
+			switch {
+			case r.Kind() == model.KindSlurmNode && !slurmLookup(r, "gres").present:
+				nodes = append(nodes, r.Name())
+			case partitions && r.Kind() == model.KindSlurmPartition && !slurmLookup(r, "nodes").present:
+				parts = append(parts, r.Name())
+			}
+		}
+		var why []string
+		if len(nodes) > 0 {
+			why = append(why, "scontrol show node has no Gres for "+slurmFew(nodes))
+		}
+		if len(parts) > 0 {
+			why = append(why, "scontrol show partition has no Nodes for "+slurmFew(parts))
+		}
+		if g := gap(all); g != "" {
+			why = append(why, g)
+		}
+		return strings.Join(why, "; ")
+	}
+}
+
+// slurmNamespaceGap: a plugin the rules do not know may or may not isolate.
+func slurmNamespaceGap(all []model.Resource) string {
+	names := []string{"NamespaceType", "JobContainerType"}
+	if g := slurmAlwaysPrinted(names...)(all); g != "" {
+		return g
+	}
+	for _, r := range all {
+		if r.Kind() != model.KindSlurmConfig {
+			continue
+		}
+		s := slurmLookup(r, names...)
+		if _, known := jobContainerIsolates(s.value()); !known {
+			return fmt.Sprintf("%s is %s, a plugin the rules do not know", s.name, s.value())
+		}
+	}
+	return ""
 }
 
 // slurmGaps lists every check that reads settings. The version check is not
 // here: it has its own notes.
 var slurmGaps = map[string]slurmGap{
-	"slurm-constrain-devices": func(all []model.Resource) string {
+	"slurm-constrain-devices": withGPUFacts(false, func(all []model.Resource) string {
 		if gpu, unnamed := slurmGPUNodes(all); len(gpu) == 0 && !unnamed {
 			return ""
 		}
 		return slurmCgroupGap("ConstrainDevices")(all)
-	},
+	}),
 	"slurm-proctrack":        slurmAlwaysPrinted("ProctrackType"),
 	"slurm-task-cgroup":      slurmAlwaysPrinted("TaskPlugin"),
-	"slurm-oversubscribe":    slurmPartitionGap,
-	"slurm-select-memory":    onGPUPartitions(slurmOmittedWhenUnset("SelectTypeParameters", [2]int{})),
-	"slurm-no-epilog":        onGPUPartitions(slurmOmittedWhenUnset("Epilog", [2]int{24, 5})),
+	"slurm-oversubscribe":    withGPUFacts(true, slurmPartitionGap),
+	"slurm-select-memory":    withGPUFacts(true, onGPUPartitions(slurmOmittedWhenUnset("SelectTypeParameters", [2]int{}))),
+	"slurm-no-epilog":        withGPUFacts(true, onGPUPartitions(slurmOmittedWhenUnset("Epilog", [2]int{24, 5}))),
 	"slurm-accounting":       slurmAlwaysPrinted("AccountingStorageEnforce"),
-	"slurm-job-container":    slurmAlwaysPrinted("NamespaceType", "JobContainerType"),
+	"slurm-job-container":    slurmNamespaceGap,
 	"slurm-prolog-contain":   slurmAlwaysPrinted("PrologFlags"),
 	"slurm-private-data":     slurmAlwaysPrinted("PrivateData"),
-	"slurm-shared-gpu":       func([]model.Resource) string { return "" },
+	"slurm-shared-gpu":       withGPUFacts(false, func([]model.Resource) string { return "" }),
 	"slurm-constrain-cores":  slurmCgroupGap("ConstrainCores", "ConstrainRAMSpace"),
-	"slurm-partition-access": slurmPartitionGap,
+	"slurm-partition-access": withGPUFacts(true, slurmPartitionGap),
 	// GPW-114 reports its own gaps (VersionNotes).
 	"slurm-open-metrics": func([]model.Resource) string { return "" },
 }

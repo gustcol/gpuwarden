@@ -41,7 +41,7 @@ gpuwarden_findings{command="scan",rule="GPW-002",severity="high"} 0
 # HELP gpuwarden_rule_not_applicable Rules that do not apply to the scanned platform.
 # TYPE gpuwarden_rule_not_applicable gauge
 gpuwarden_rule_not_applicable{command="scan",rule="GPW-025"} 1
-# HELP gpuwarden_run_complete 1 when the last run read all its input and evaluated every rule that applies, else 0.
+# HELP gpuwarden_run_complete 1 when the last run read all its input, evaluated every rule that applies and judged every setting, else 0.
 # TYPE gpuwarden_run_complete gauge
 gpuwarden_run_complete{command="scan"} 1
 # HELP gpuwarden_last_run_timestamp_seconds Unix time the last run wrote this file, whether or not it succeeded.

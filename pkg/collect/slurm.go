@@ -23,8 +23,8 @@ import (
 // could not be read.
 const (
 	SlurmFileConfig    = "scontrol-show-config.txt"    // scontrol show config
-	SlurmFilePartition = "scontrol-show-partition.txt" // scontrol show partition -o
-	SlurmFileNode      = "scontrol-show-node.txt"      // scontrol show node -o
+	SlurmFilePartition = "scontrol-show-partition.txt" // scontrol show partition -a -o
+	SlurmFileNode      = "scontrol-show-node.txt"      // scontrol show node -a -o
 	SlurmFileCgroup    = "cgroup.conf"
 	SlurmFileGres      = "gres.conf"
 )
@@ -124,8 +124,10 @@ func Slurm(o SlurmOptions) (*Result, error) {
 		args []string
 	}{
 		{"config", []string{"show", "config"}},
-		{"partition", []string{"show", "partition", "-o"}},
-		{"node", []string{"show", "node", "-o"}},
+		// -a: without it, hidden partitions and those closed to the caller's
+		// groups are left out for anyone who is not a Slurm operator.
+		{"partition", []string{"show", "partition", "-a", "-o"}},
+		{"node", []string{"show", "node", "-a", "-o"}},
 	}
 	failed := 0
 	for _, c := range cmds {
@@ -326,14 +328,15 @@ var pairKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 // spaces (OS=Linux 5.14.0 #1 SMP). Keys are lowercased.
 //
 // Free text must not be able to rewrite real fields. The first occurrence of a
-// key wins, and Reason= (the last field of a node record) swallows the rest of
-// the line, so text in it such as "Gres=(null)" is never read as a key. If a
+// key wins, and Reason=, Comment=, Extra= and KV= (all printed after the fields
+// the rules read) swallow the rest of the line, so text in them such as
+// "Gres=(null)" is never read as a key. If a
 // key still repeats, a Gres value that lists a GPU is kept: the more severe
 // reading.
 func ParseSlurmPairs(line string) map[string]string {
 	out := map[string]string{}
 	last := ""
-	free := false // inside Reason=, everything is text
+	free := false // inside a free text field, everything is text
 	for _, tok := range strings.Fields(line) {
 		if k, v, ok := strings.Cut(tok, "="); ok && pairKey.MatchString(k) && !free {
 			k = strings.ToLower(k)
@@ -346,7 +349,7 @@ func ParseSlurmPairs(line string) map[string]string {
 			}
 			last = k
 			out[k] = v
-			free = k == "reason"
+			free = k == "reason" || k == "comment" || k == "extra" || k == "kv"
 			continue
 		}
 		if last != "" {
@@ -356,15 +359,36 @@ func ParseSlurmPairs(line string) map[string]string {
 	return out
 }
 
-// ParseSlurmRecords reads `scontrol show partition|node -o` output: one
-// record per non-empty line.
+// ParseSlurmRecords reads `scontrol show partition|node` output, saved with or
+// without -o. A record starts with a line that begins with PartitionName= or
+// NodeName=, and every other line belongs to the record above it, after all its
+// real fields. A header indented more than the first one is such a line too:
+// it can only be text a user wrote, in a reason for instance.
 func ParseSlurmRecords(text string) []map[string]string {
 	var out []map[string]string
-	for _, line := range strings.Split(text, "\n") {
-		if rec := ParseSlurmPairs(line); len(rec) > 0 {
+	var record []string
+	indent := -1 // of the first header
+	flush := func() {
+		if rec := ParseSlurmPairs(strings.Join(record, " ")); len(rec) > 0 {
 			out = append(out, rec)
 		}
+		record = record[:0]
 	}
+	for _, line := range strings.Split(text, "\n") {
+		body := strings.TrimLeft(line, " \t")
+		depth := len(line) - len(body)
+		key, _, _ := strings.Cut(body, "=")
+		header := strings.EqualFold(key, "PartitionName") || strings.EqualFold(key, "NodeName")
+		if header && (indent < 0 || depth <= indent) {
+			flush()
+			indent = depth
+		}
+		record = append(record, line)
+		if indent < 0 {
+			flush() // nothing to belong to yet
+		}
+	}
+	flush()
 	return out
 }
 

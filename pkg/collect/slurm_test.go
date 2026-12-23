@@ -166,9 +166,9 @@ func liveFixture(t *testing.T) *fakeScontrol {
 		return string(b)
 	}
 	return &fakeScontrol{out: map[string]string{
-		"show config":       read(SlurmFileConfig),
-		"show partition -o": read(SlurmFilePartition),
-		"show node -o":      read(SlurmFileNode),
+		"show config":          read(SlurmFileConfig),
+		"show partition -a -o": read(SlurmFilePartition),
+		"show node -a -o":      read(SlurmFileNode),
 	}, fail: map[string]bool{}}
 }
 
@@ -182,7 +182,7 @@ func TestSlurmLiveRunsOnlyReadCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"scontrol show config", "scontrol show partition -o", "scontrol show node -o"}
+	want := []string{"scontrol show config", "scontrol show partition -a -o", "scontrol show node -a -o"}
 	if strings.Join(f.calls, "|") != strings.Join(want, "|") {
 		t.Errorf("calls: %v", f.calls)
 	}
@@ -197,7 +197,7 @@ func TestSlurmLiveRunsOnlyReadCommands(t *testing.T) {
 
 func TestSlurmLiveOneFailingSourceSkipsOnlyThatSource(t *testing.T) {
 	f := liveFixture(t)
-	f.fail["show node -o"] = true
+	f.fail["show node -a -o"] = true
 	res, err := Slurm(SlurmOptions{Run: f.run, Warn: io.Discard,
 		ReadFile: func(string) ([]byte, error) { return nil, os.ErrPermission }})
 	if err != nil {
@@ -220,7 +220,7 @@ func TestSlurmLiveErrors(t *testing.T) {
 		t.Errorf("want a not found error, got %v", err)
 	}
 	f := &fakeScontrol{out: map[string]string{}, fail: map[string]bool{
-		"show config": true, "show partition -o": true, "show node -o": true}}
+		"show config": true, "show partition -a -o": true, "show node -a -o": true}}
 	if _, err := Slurm(SlurmOptions{Run: f.run, Warn: io.Discard}); err == nil {
 		t.Errorf("all commands failing should stop the scan")
 	}

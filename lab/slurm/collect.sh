@@ -6,7 +6,7 @@
 #   <output-dir>  where to write the files (created if missing, never under /etc)
 #   --force       overwrite files that are already there
 #
-# Read only: it runs `scontrol show config`, `scontrol show partition -o` and `scontrol show node -o`,
+# Read only: it runs `scontrol show config`, `scontrol show partition -a -o` and `scontrol show node -a -o`,
 # and copies cgroup.conf and gres.conf if it can read them. It submits no job and writes nothing outside
 # <output-dir>. The files hold host names: keep them out of git and out of tickets unless you cleaned them.
 #
@@ -87,8 +87,8 @@ put() {
 }
 
 put scontrol-show-config.txt scontrol show config
-put scontrol-show-partition.txt scontrol show partition -o
-put scontrol-show-node.txt scontrol show node -o
+put scontrol-show-partition.txt scontrol show partition -a -o
+put scontrol-show-node.txt scontrol show node -a -o
 
 # cgroup.conf and gres.conf live next to slurm.conf; the config says where that is
 CONF=""
