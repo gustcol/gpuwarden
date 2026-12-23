@@ -9,7 +9,8 @@
 //	go run ./tools/synth -out demo/telemetry.jsonl
 //
 // A cross-layer scenario for `gpuwarden correlate`: telemetry.jsonl,
-// flows.jsonl, sacct.txt and, apart from them, labels.json:
+// flows.jsonl, sacct.txt and, apart from them, labels.json. A scenario for the
+// operator lists also writes lists.yaml, for correlate --lists:
 //
 //	go run ./tools/synth -scenario s2-obvious -seed 1 -dir out/s2
 //	go run ./tools/synth -list
@@ -21,6 +22,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 
 	"github.com/gustcol/gpuwarden/pkg/correlate/scenario"
 	"github.com/gustcol/gpuwarden/pkg/telemetry"
@@ -36,7 +38,7 @@ func main() {
 	flag.Parse()
 
 	if *list {
-		for _, s := range scenario.All {
+		for _, s := range append(slices.Clip(scenario.All), scenario.ListScenarios...) {
 			fmt.Printf("%-20s %-7s %s\n", s.Name, s.Kind, s.Description)
 		}
 		return
@@ -110,6 +112,11 @@ func writeScenario(name string, seed int64, dir string) error {
 	}
 	if err := os.WriteFile(filepath.Join(dir, "sacct.txt"), []byte(o.Sacct), 0o644); err != nil {
 		return err
+	}
+	if o.Lists != "" {
+		if err := os.WriteFile(filepath.Join(dir, "lists.yaml"), []byte(o.Lists), 0o644); err != nil {
+			return err
+		}
 	}
 	labels, err := json.MarshalIndent(o.Labels, "", "  ")
 	if err != nil {

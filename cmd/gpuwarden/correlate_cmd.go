@@ -5,15 +5,18 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/anomaly"
 	"github.com/gustcol/gpuwarden/pkg/correlate"
+	"github.com/gustcol/gpuwarden/pkg/lists"
 )
 
 // multiFlag collects a flag that may be given more than once.
@@ -25,18 +28,26 @@ func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]... [--sacct <sacct.txt>]... [--flows <flows.jsonl>]...
                            [--scontrol-jobs <jobs.txt>]... [--scontrol-pids node=<pids.txt>]... [--gpu-index-nodes list]
                            [--gpu-constrained-nodes list]
-                           [--skew 30s] [--sacct-tz UTC] [--platform-tenants a,b] [--slurm-nodes list] [--host-allow /path,name]
+                           [--skew 30s] [--sacct-tz UTC] [--sacct-span S/E] [--platform-tenants a,b] [--slurm-nodes list] [--host-allow /path,name]
                            [--known-peers addr,addr:port] [--min-rounds 3] [--outflow-gib 5]
+                           [--lists <lists.yaml>]...
                            [--format text|json] [--json <file>] [--fail-on low|medium|high] [--allow-skipped]
                            [--metrics <file> [--metrics-namespaces]]
 
 Joins saved records from four layers and runs the cross-layer rules XLR-001 to
-XLR-005 (docs/CORRELATE.md). It reads the files it is given and contacts
-nothing. At least one input is required. Every input flag may be repeated.
+XLR-005 (docs/CORRELATE.md), and XLR-006 when --lists holds GPU shares. It
+reads the files it is given and contacts nothing. At least one input is
+required. Every input flag may be repeated.
 
   --telemetry  agent telemetry (JSON lines of gpuwarden agent): pod inventory (scheduler
                layer), gpu_usage (gpu layer), gpu_process (host layer)
-  --sacct      saved output of: sacct -a -X -P -o ` + correlate.SacctFormat + `
+  --sacct      saved output of: sacct -a -D -X -P -o ` + correlate.SacctFormat + `
+  --sacct-span <start>/<end>, the values given to sacct -S and -E, once for each --sacct file
+               and in the same order. It states that the file is complete from start to end,
+               was exported with -D and was saved at or after end. A file whose modification
+               time is before end is refused. A sacct file cannot show which jobs it leaves
+               out, so without this no job is named from sacct alone and no tenant is judged
+               to be within its GPU share from sacct.
   --flows      flow records, JSON lines (docs/flows-schema.md). gpuwarden flows converts NetObserv exports.
   --scontrol-jobs saved output of: scontrol -d show job --json (Slurm 24.11 or later; the
                text form is refused). With --sacct, XLR-001 then judges GPU use per job on Slurm.
@@ -55,6 +66,8 @@ nothing. At least one input is required. Every input flag may be repeated.
                that was not evaluated is listed as such and reports no count, and the run is
                marked incomplete, also with --allow-skipped. --metrics-namespaces adds counts
                by tenant namespace, which anyone who can read the metrics then sees.
+  --lists      your own lists of mining pool endpoints, process names and agreed GPU shares
+               (YAML, docs/GUIDE.md). A match only adds to the findings. Nothing is downloaded.
   --known-peers peers you expect, as address or address:port. XLR-002 leaves them out, and
                XLR-004 does not count one without a pod or node as an end it could not resolve.
   --host-allow host processes that may hold a GPU outside a job. An absolute path matches the
@@ -78,7 +91,11 @@ func runCorrelate(args []string) (code int) {
 	var sacct, flows multiFlag
 	fs.Var(&sacct, "sacct", "")
 	fs.Var(&flows, "flows", "")
+	var sacctSpans multiFlag
+	fs.Var(&sacctSpans, "sacct-span", "")
 	known := fs.String("known-peers", "", "")
+	var listFiles multiFlag
+	fs.Var(&listFiles, "lists", "")
 	var slurmNodes multiFlag
 	fs.Var(&slurmNodes, "slurm-nodes", "")
 	var scontrolJobs, scontrolPids, indexNodes, confinedNodes multiFlag
@@ -123,6 +140,11 @@ func runCorrelate(args []string) (code int) {
 	loc, err := time.LoadLocation(*tz)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error: --sacct-tz must be an IANA zone name such as UTC or Europe/Amsterdam")
+		return 2
+	}
+	spans, err := parseSacctSpans(sacctSpans, len(sacct), loc, time.Now())
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error: --sacct-span:", err)
 		return 2
 	}
 	cfg := d
@@ -172,6 +194,18 @@ func runCorrelate(args []string) (code int) {
 		return 2
 	}
 
+	// A list file is configuration, not a record: a wrong path or a mistake
+	// in it stops the run.
+	if len(listFiles) > 0 {
+		if cfg.Lists, err = lists.Load(listFiles...); err != nil {
+			fmt.Fprintln(os.Stderr, "error: --lists:", correlate.SafeText(err.Error()))
+			return 2
+		}
+		for _, w := range cfg.Lists.Warnings {
+			fmt.Fprintln(os.Stderr, "warning: --lists:", correlate.SafeText(w))
+		}
+	}
+
 	// A file that cannot be read does not stop the run: its layer is marked
 	// unreadable and the rules that need it are reported as not evaluated.
 	ds := correlate.NewDataset()
@@ -183,8 +217,25 @@ func runCorrelate(args []string) (code int) {
 	for _, p := range telem {
 		warn(ds.LoadTelemetry(p))
 	}
-	for _, p := range sacct {
-		warn(ds.LoadSacct(p, loc))
+	for i, p := range sacct {
+		err := ds.LoadSacct(p, loc)
+		warn(err)
+		if err == nil && len(spans) > 0 {
+			if fi, err := os.Stat(p); err == nil && fi.ModTime().Before(spans[i].End) {
+				fmt.Fprintf(os.Stderr, "error: --sacct-span: %s was saved at %s, before the stated end %s, so it cannot be complete up to it (a copy that does not keep the modification time changes this)\n",
+					correlate.SafeText(filepath.Base(p)), fi.ModTime().UTC().Format(time.RFC3339), spans[i].End.Format(time.RFC3339))
+				return 2
+			}
+			if err := ds.StateSacctSpan(spans[i]); err != nil {
+				fmt.Fprintln(os.Stderr, "error: --sacct-span:", err)
+				return 2
+			}
+			for _, note := range []string{ds.LateStart(spans[i]), ds.HiddenRuns()} {
+				if note != "" {
+					fmt.Fprintln(os.Stderr, "warning: --sacct-span:", correlate.SafeText(note))
+				}
+			}
+		}
 	}
 	for _, p := range flows {
 		warn(ds.LoadFlows(p))
@@ -326,4 +377,40 @@ func entityText(e correlate.Entities) string {
 	add("peerTenant", e.PeerTenant)
 	add("peerJob", e.PeerJob)
 	return strings.Join(parts, " ")
+}
+
+// parseSacctSpans reads the --sacct-span values, one for each sacct file in
+// the same order: the values given to sacct -S and -E, read in the zone of the
+// file. Relative forms such as now-1days cannot be read back later.
+func parseSacctSpans(values []string, files int, loc *time.Location, now time.Time) ([]correlate.Window, error) {
+	if len(values) == 0 {
+		return nil, nil
+	}
+	if len(values) != files {
+		return nil, fmt.Errorf("give one --sacct-span for each --sacct file, in the same order (%d and %d given)", len(values), files)
+	}
+	read := func(s string) (time.Time, bool) {
+		for _, form := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02"} {
+			if t, err := time.ParseInLocation(form, s, loc); err == nil {
+				return t.UTC(), true
+			}
+		}
+		return time.Time{}, false
+	}
+	var out []correlate.Window
+	for _, v := range values {
+		from, to, _ := strings.Cut(v, "/")
+		start, ok1 := read(from)
+		end, ok2 := read(to)
+		switch {
+		case !ok1 || !ok2:
+			return nil, errors.New("want <start>/<end>, each as 2006-01-02T15:04:05 or 2006-01-02 (midnight)")
+		case !end.After(start):
+			return nil, errors.New("the end is not after the start")
+		case end.After(now):
+			return nil, errors.New("the end is in the future, and no file lists what has not happened; give the time sacct ran")
+		}
+		out = append(out, correlate.Window{Start: start, End: end})
+	}
+	return out, nil
 }

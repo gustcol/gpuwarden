@@ -1,0 +1,27 @@
+# Example lists for `gpuwarden correlate --lists`. See docs/GUIDE.md.
+#
+# Every address here is from a documentation range (RFC 5737, RFC 3849) and
+# every name is under example.com. Replace them with your own. GPUWarden ships
+# no list and downloads none.
+
+# Mining pool endpoints. An entry with a port matches only that port.
+pools:
+  - 203.0.113.50:3333        # one address and port
+  - 198.51.100.128/25        # a block, any port
+  - "[2001:db8::10]:4444"    # IPv6 with a port
+  - pool.example.com         # a name: matches only where a flow record carries it
+
+# Process names (or absolute paths) of mining programs. A tenant can rename a
+# program, so a missing match proves nothing.
+processes:
+  - xmrig
+  - t-rex
+  - /opt/example/bin/worker
+
+# GPUs agreed with each tenant: the average number allocated over the window.
+# A tenant is a Kubernetes namespace or a Slurm account.
+gpuShares:
+  window: 24h
+  tenants:
+    tenant-a: 8
+    acct-b: 2.5

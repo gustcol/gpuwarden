@@ -8,9 +8,27 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- `gpuwarden correlate --lists <file>` reads your own lists of mining pool
+  endpoints, process names and agreed GPU shares. Matches add to XLR-002, and
+  the new rule XLR-006 reports tenants that were allocated more GPUs than
+  agreed. Nothing is shipped or downloaded. Tried on synthetic recordings
+  only.
+- `gpuwarden correlate --sacct-span <start>/<end>` states what `sacct -S` and
+  `-E` were given, that the export used `-D` and that it was saved at or after
+  the end. A file cannot show which jobs it leaves out, so without it no job is
+  named from `sacct` alone and no tenant is judged to be within its GPU share
+  from `sacct`. The same applies when a requeued job has one row and nothing
+  in the file shows `-D`. What rests on a job shown as running says so.
+
 ### Changed
 
+- The documented `sacct` command for `correlate` now has `-D`, so that the
+  earlier runs of a requeued job are listed.
+
 ### Fixed
+
+- `correlate` took more than 64 runs of one job ID as contradicting rows, so a
+  job requeued that often lost its XLR-004 finding.
 
 ### Security
 

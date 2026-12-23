@@ -23,11 +23,13 @@ package correlate
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/anomaly"
+	"github.com/gustcol/gpuwarden/pkg/lists"
 )
 
 // SchemaVersion is the value of schemaVersion in the JSON report.
@@ -54,6 +56,7 @@ const (
 	IDOutflow     = "XLR-003" // S4: large outbound volume to outside the cluster
 	IDCrossTenant = "XLR-004" // S5: traffic between jobs of unrelated tenants
 	IDTelemetry   = "XLR-005" // S7: telemetry stopped or contradicting other layers
+	IDOverShare   = "XLR-006" // waste: more GPUs allocated than agreed; only with Config.Lists
 )
 
 // Rule states.
@@ -65,10 +68,11 @@ const (
 
 // Evidence is what one layer contributes to a finding.
 type Evidence struct {
-	Layer   Layer    `json:"layer"`
-	Reason  string   `json:"reason"`
-	Records int      `json:"records"` // how many source records support the reason
-	Refs    []string `json:"refs"`    // a few of them, as "file:line"
+	Layer     Layer    `json:"layer"`
+	Reason    string   `json:"reason"`
+	Records   int      `json:"records"` // how many source records support the reason
+	Refs      []string `json:"refs"`    // a few of them, as "file:line"
+	uncounted bool     // does not count toward the severity
 }
 
 // Entities names what a finding is about. Empty fields are left out.
@@ -109,6 +113,9 @@ type Finding struct {
 
 	thin      bool // the evidence is thin, so the severity is capped at low
 	ambiguous bool // the join to a job was not unique
+	// What the operator lists matched, to put a finding about a node on a job.
+	procs []*TRec
+	flows bool
 }
 
 // RuleStatus says whether a rule ran.
@@ -248,6 +255,11 @@ type Config struct {
 	GapMin         time.Duration // a gap is at least this long
 	GapFactor      float64       // and at least this many collection intervals
 	MismatchRounds int           // rounds two layers must disagree before it is reported
+
+	// Lists are the operator's own lists. Nil means none. Their pool and
+	// process entries only ever add evidence or findings to XLR-002. With GPU
+	// shares in them, XLR-006 runs.
+	Lists *lists.Lists
 }
 
 // DefaultConfig returns the defaults documented in docs/CORRELATE.md. They are
@@ -409,7 +421,7 @@ type RuleInfo struct{ ID, Scenario, Title string }
 // Rules lists the rules in id order.
 func Rules() []RuleInfo {
 	var out []RuleInfo
-	for _, d := range ruleDefs {
+	for _, d := range append(slices.Clip(ruleDefs), shareRule) {
 		out = append(out, RuleInfo{d.id, d.scenario, d.title})
 	}
 	return out
@@ -426,7 +438,11 @@ func Analyze(ds *Dataset, cfg Config) Report {
 	}
 	has := func(l Layer) bool { return state[l].Status == LayerPresent || state[l].Status == LayerDegraded }
 	ix := newIndex(ds, cfg, has)
-	for _, d := range ruleDefs {
+	defs := ruleDefs
+	if cfg.Lists != nil && len(cfg.Lists.Shares()) > 0 {
+		defs = append(slices.Clip(defs), shareRule)
+	}
+	for _, d := range defs {
 		st := RuleStatus{ID: d.id, Scenario: d.scenario, Title: d.title}
 		st.Status, st.Reason = d.avail(has)
 		if st.Status == StatusNotEvaluated {
@@ -493,8 +509,16 @@ func entityKey(e Entities) string {
 // confidence.
 func rate(f *Finding) {
 	seen := map[Layer]bool{}
+	uncounted := false
 	for _, e := range f.Evidence {
+		if e.uncounted {
+			uncounted = true
+			continue
+		}
 		seen[e.Layer] = true
+	}
+	if uncounted {
+		f.Notes = append(f.Notes, "the listed name is an interpreter, which ordinary training also runs, so it does not count toward the severity")
 	}
 	switch n := len(seen); {
 	case n >= 3:

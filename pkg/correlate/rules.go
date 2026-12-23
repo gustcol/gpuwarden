@@ -336,6 +336,9 @@ type signal struct {
 	start, end, detect time.Time
 	ev                 Evidence
 	peer, proc, gpu    string
+	procs              []*TRec // host records a list matched
+	flows              bool    // flow records a list matched
+	uncounted          bool    // says too little to count toward the severity
 }
 
 func ruleHiddenMiner(ix *index) ruleOut {
@@ -420,45 +423,64 @@ func ruleHiddenMiner(ix *index) ruleOut {
 			}
 			return ss[i].gpu < ss[j].gpu
 		})
-		// Signals whose windows overlap corroborate each other.
-		var group []signal
-		var groupEnd time.Time
-		flush := func() {
-			if len(group) == 0 {
-				return
-			}
-			f := Finding{Entities: Entities{Node: k.Node, Namespace: k.Namespace, Pod: k.Pod, Tenant: k.Namespace}}
-			f.Window.Start = group[0].start
-			for _, s := range group {
-				f.Evidence = append(f.Evidence, s.ev)
-				f.Window.End = maxTime(f.Window.End, s.end)
-				f.DetectableAt = maxTime(f.DetectableAt, s.detect)
-				if s.peer != "" && f.Entities.Peer == "" {
-					f.Entities.Peer = s.peer
-				}
-				if s.proc != "" {
-					f.Entities.Process = s.proc
-				}
-				if s.gpu != "" {
-					f.Entities.GPU = s.gpu
-				}
-			}
-			out.findings = append(out.findings, f)
-			group = nil
-		}
-		for _, s := range ss {
-			if len(group) > 0 && s.start.After(groupEnd.Add(ix.cfg.Skew)) {
-				flush()
-			}
-			if len(group) == 0 {
-				groupEnd = s.end
-			}
-			group = append(group, s)
-			groupEnd = maxTime(groupEnd, s.end)
-		}
-		flush()
+		out.findings = append(out.findings, ix.groupSignals(k, ss)...)
+	}
+	if l := ix.cfg.Lists; l != nil {
+		ix.addListSignals(&out)
 	}
 	return out
+}
+
+// groupSignals makes one finding of the signals of a workload whose windows
+// overlap: they corroborate each other. ss must be sorted by start.
+func (ix *index) groupSignals(k wkey, ss []signal) []Finding {
+	var out []Finding
+	var group []signal
+	var groupEnd time.Time
+	flush := func() {
+		if len(group) == 0 {
+			return
+		}
+		f := Finding{Entities: Entities{Node: k.Node, Namespace: k.Namespace, Pod: k.Pod, Tenant: k.Namespace}}
+		f.Window.Start = group[0].start
+		for _, s := range group {
+			f.add(s)
+		}
+		out = append(out, f)
+		group = nil
+	}
+	for _, s := range ss {
+		if len(group) > 0 && s.start.After(groupEnd.Add(ix.cfg.Skew)) {
+			flush()
+		}
+		if len(group) == 0 {
+			groupEnd = s.end
+		}
+		group = append(group, s)
+		groupEnd = maxTime(groupEnd, s.end)
+	}
+	flush()
+	return out
+}
+
+// add puts the evidence of a signal into a finding.
+func (f *Finding) add(s signal) {
+	s.ev.uncounted = s.uncounted
+	f.Evidence = append(f.Evidence, s.ev)
+	f.procs = append(f.procs, s.procs...)
+	f.flows = f.flows || s.flows
+	f.Window.Start = minTime(f.Window.Start, s.start)
+	f.Window.End = maxTime(f.Window.End, s.end)
+	f.DetectableAt = maxTime(f.DetectableAt, s.detect)
+	if s.peer != "" && f.Entities.Peer == "" {
+		f.Entities.Peer = s.peer
+	}
+	if s.proc != "" {
+		f.Entities.Process = s.proc
+	}
+	if s.gpu != "" {
+		f.Entities.GPU = s.gpu
+	}
 }
 
 // steady finds every stretch where utilization stays high and flat for a

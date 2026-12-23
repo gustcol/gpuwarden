@@ -36,13 +36,18 @@ bounds, so XLR-003 can miss a transfer, and XLR-005 can take a silence without
 sampled traffic for an outage.
 
 ```
-sacct -a -X -P -S 2026-03-02T06:00:00 -E 2026-03-02T18:00:00 \
+sacct -a -D -X -P -S 2026-03-02T06:00:00 -E 2026-03-02T18:00:00 \
   -o JobID,User,Account,Partition,State,Start,End,NodeList,AllocTRES > sacct.txt
 
 gpuwarden correlate --telemetry agent.jsonl --sacct sacct.txt --flows flows.jsonl
 gpuwarden correlate --telemetry node-a.jsonl --telemetry node-b.jsonl --format json
 gpuwarden correlate --telemetry agent.jsonl --flows flows.jsonl --json report.json --fail-on high
 ```
+
+`-D` lists every record of a requeued job. Without it `sacct` shows only the
+latest one, and the runs before it are gone. Run
+`sacctmgr show runawayjobs` first, so that jobs that are gone do not show as
+running.
 
 Run `sacct` yourself and save the output; GPUWarden does not call it. Every
 input flag may be repeated, and each file is added to the others.
@@ -447,8 +452,9 @@ Not checked, confirm on lab cluster:
   to tell a CPU-only job from a GPU job;
 - whether a job name can contain a line break and how `sacct` prints it
   (the reason the documented command leaves `JobName` out);
-- how a requeued job appears with and without `-D`. The reader takes runs of
-  one `JobID` that do not overlap in time as a requeue;
+- how the records of a requeued job look in the output of `-D` (the manual
+  says `-D` lists all of them and that only the latest shows without it). The
+  reader takes runs of one `JobID` that do not overlap in time as a requeue;
 - `Start` printed as `Unknown` or `None` and `NodeList` as `None assigned`
   for a job that has not started;
 - a state with a suffix, such as `CANCELLED by 1000`;
@@ -496,6 +502,16 @@ Not checked, confirm on lab cluster:
   them is missed, see below.
 - The command reads everything into memory and works on a finished
   recording. It is not a streaming detector.
+
+## Operator lists and XLR-006
+
+With `--lists`, XLR-002 also reports matches on your pool and process lists,
+and XLR-006 compares the GPUs allocated to each tenant with the agreed share.
+Both are described in the guide, [Operator lists](GUIDE.md#operator-lists).
+They rely on `--sacct-span`, the period `sacct` was asked for
+([why](GUIDE.md#the-period-of-the-sacct-output)).
+Without `--lists` the output is what it was before. The evaluation below runs
+without lists.
 
 ## Synthetic scenarios
 
