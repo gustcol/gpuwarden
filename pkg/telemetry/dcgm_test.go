@@ -6,15 +6,19 @@ package telemetry
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
 
-// The bodies in this file are written by hand after the names and units in
+// The bodies written in this file follow the names and units in
 // dcgm-exporter's etc/default-counters.csv (4.8.4 for the old names, 4.9.0 for
-// the new ones). They are not scrapes of a live exporter.
+// the new ones). The files in testdata were recorded from exporters 4.8.4 and
+// 4.10.0 on an idle RTX A6000 in Docker, with identifiers replaced and the
+// metric list cut down. They carry no pod labels.
 
 const podLabels = `gpu="0",UUID="GPU-aaa",namespace="team-a",pod="train-0",container="main"`
 
@@ -169,5 +173,55 @@ DCGM_FI_DEV_GPU_UTIL_RATIO{gpu="0"} 0
 		if !strings.Contains(run.metrics, want) {
 			t.Errorf("metrics miss %q:\n%s", want, run.metrics)
 		}
+	}
+}
+
+func recorded(t *testing.T, version string) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/dcgm-exporter-" + version + ".prom")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// As recorded, no sample has a pod: there is nothing to attribute, and that is
+// still full coverage.
+func TestDCGMRecordedWithoutPods(t *testing.T) {
+	for _, v := range []string{"4.8.4", "4.10.0"} {
+		run := collectDCGM(t, recorded(t, v), 1)
+		if run.err != nil || len(run.usage) != 0 || len(run.logs) != 0 {
+			t.Errorf("%s: records=%+v err=%v logs=%q", v, run.usage, run.err, run.logs)
+		}
+		for _, want := range []string{
+			"gpuwarden_agent_dcgm_unattributed_samples 2\n",
+			"gpuwarden_agent_dcgm_invalid_samples 0\n",
+			"gpuwarden_agent_dcgm_missing_metrics 0\n",
+		} {
+			if !strings.Contains(run.metrics, want) {
+				t.Errorf("%s: metrics miss %q:\n%s", v, want, run.metrics)
+			}
+		}
+	}
+}
+
+// Both recordings are of the same idle GPU. Pod labels are added here to get
+// records out of them. The old name reports whole MiB, so memory may differ
+// by less than 1.
+func TestDCGMRecordedOldAndNewAgree(t *testing.T) {
+	get := func(v string) Record {
+		body := strings.ReplaceAll(recorded(t, v), `{gpu="0",`, `{namespace="ns",pod="p",container="c",gpu="0",`)
+		run := collectDCGM(t, body, 1)
+		if run.err != nil || len(run.usage) != 1 || run.usage[0].FBUsedMiB == nil || run.usage[0].GPUUtilPercent == nil {
+			t.Fatalf("%s: records=%+v err=%v", v, run.usage, run.err)
+		}
+		return run.usage[0]
+	}
+	old, cur := get("4.8.4"), get("4.10.0")
+	if *old.FBUsedMiB != 9612 || math.Abs(*cur.FBUsedMiB-*old.FBUsedMiB) >= 1 {
+		t.Errorf("memory: old %v MiB, new %v MiB", *old.FBUsedMiB, *cur.FBUsedMiB)
+	}
+	if *old.GPUUtilPercent != 0 || *cur.GPUUtilPercent != 0 {
+		t.Errorf("utilization: old %v, new %v", *old.GPUUtilPercent, *cur.GPUUtilPercent)
 	}
 }
