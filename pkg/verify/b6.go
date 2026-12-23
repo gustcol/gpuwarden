@@ -255,16 +255,18 @@ type b6Pod struct {
 	}
 }
 
+type b6Env struct {
+	Name, Value string
+	ValueFrom   *struct{}
+}
+
 type b6Container struct {
 	Image, RestartPolicy string
 	Command, Args        []string
-	Env                  []struct {
-		Name, Value string
-		ValueFrom   *struct{}
-	}
-	EnvFrom      []struct{}
-	VolumeMounts []struct{ MountPath string }
-	Ports        []struct {
+	Env                  []b6Env
+	EnvFrom              []struct{}
+	VolumeMounts         []struct{ MountPath string }
+	Ports                []struct {
 		Name, Protocol          string
 		ContainerPort, HostPort int
 	}
@@ -333,6 +335,14 @@ func (c b6Container) listen() (int, bool) {
 	return n, true
 }
 
+// settledByVariable says whether setting the listen address on the container
+// would make its port certain. It does not under a wrapper or a systemd socket.
+func (c b6Container) settledByVariable() bool {
+	c.Env = append(slices.Clone(c.Env), b6Env{Name: "DCGM_EXPORTER_LISTEN", Value: ":9400"})
+	_, sure := c.listen()
+	return sure
+}
+
 // serving lists the containers that run as long as the pod does: the plain
 // ones and the native sidecars.
 func (p b6Pod) serving() []b6Container {
@@ -379,7 +389,11 @@ func (p b6Pod) targets() (out []Target, unsure []string) {
 		}
 		listen, sure := c.listen()
 		if !sure {
-			unsure = append(unsure, "it is not sure which port the exporter listens on")
+			why := "it is not sure which port the exporter listens on"
+			if c.settledByVariable() {
+				why += "; setting DCGM_EXPORTER_LISTEN on its container settles it"
+			}
+			unsure = append(unsure, why)
 		}
 		add(named["metrics"])
 		add(listen)
@@ -459,8 +473,8 @@ type Exporters struct {
 	// Targets are the ports to try, and Total counts them.
 	Targets []Target
 	Total   int
-	// Tested are the ready pods, and Skipped those that are neither ready
-	// nor finished, as namespace/name.
+	// Tested are the ready pods, and Skipped those that are being deleted, or
+	// are neither ready nor finished, as namespace/name.
 	Tested, Skipped []string
 	// Unsure says, for tested pods, why their ports may not be all.
 	Unsure []string
@@ -497,7 +511,7 @@ func (c *Cluster) ExporterTargets(ctx context.Context) (Exporters, error) {
 			return c.Type == "Ready" && c.Status == "True"
 		})
 		fmt.Fprintf(&state, "%s %s %v %t %s\n", id, p.Metadata.UID, p.ips(), ready, p.Metadata.DeletionTimestamp)
-		if p.Status.Phase != "Running" || !ready || len(p.ips()) == 0 {
+		if p.Status.Phase != "Running" || !ready || p.Metadata.DeletionTimestamp != "" || len(p.ips()) == 0 {
 			found.Skipped = append(found.Skipped, id)
 			continue
 		}
@@ -540,7 +554,7 @@ func whyNotBlocked(found Exporters, tried int, after Exporters, err error) strin
 	case found.Total == 0 || len(found.Tested) == 0:
 		return "nothing shows that a target typed by hand is the cluster's exporter, or that it is the only one"
 	case len(found.Skipped) > 0:
-		return "these exporter pods were not tested, because they are not ready: " + podNames(found.Skipped)
+		return "these exporter pods were not tested, because they are not ready or are being deleted: " + podNames(found.Skipped)
 	case len(found.Unsure) > 0:
 		return "it is not known that every port was tried: " + podNames(found.Unsure)
 	case found.Total > tried:
@@ -564,7 +578,7 @@ func (c *Cluster) judge(ctx context.Context, o Outcome, detail string, found Exp
 		if why := whyNotBlocked(found, tried, after, err); why != "" {
 			o, detail = Errored, why
 		} else {
-			detail += "; this is the pod network only, node ports and load balancers were not tried"
+			detail += "; this is the pod network only, node ports and load balancers were not tried, and a port that a pod does not declare is not seen"
 		}
 	}
 	if len(found.Tested) > 0 {
@@ -606,7 +620,7 @@ func b6Run(broken bool) func(context.Context, *Env) ModeResult {
 				if found.Total == 0 {
 					why := "no ready dcgm-exporter pod has the usual labels"
 					if len(found.Skipped) > 0 {
-						why += ", and these were not tested because they are not ready: " + podNames(found.Skipped)
+						why += ", and these were not tested because they are not ready or are being deleted: " + podNames(found.Skipped)
 					}
 					return errResult(fmt.Errorf("%s; name an exporter with --metrics-target host:port", why), ns...)
 				}

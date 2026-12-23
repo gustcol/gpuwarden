@@ -71,6 +71,7 @@ func TestB6PassNeeds(t *testing.T) {
 		"native sidecar":        {`{"containers":[` + plain + `],"initContainers":[{"image":"nginx","restartPolicy":"Always"}]}`, "declares no TCP port"},
 		"listen from reference": {`{"containers":[` + exporterWith(`,"env":[{"name":"DCGM_EXPORTER_LISTEN","valueFrom":{}}]`) + `]}`, "which port"},
 		"listen from envFrom":   {`{"containers":[` + exporterWith(`,"envFrom":[{}]`) + `]}`, "which port"},
+		"config file variable":  {`{"containers":[` + exporterWith(`,"env":[{"name":"DCGM_EXPORTER_CONFIG_FILE","value":"/etc/dcgm-exporter/config.yaml"}]`) + `]}`, "DCGM_EXPORTER_LISTEN on its container settles it"},
 		"config file":           {`{"containers":[` + exporterWith(`,"args":["--config-file=/c.yaml"]`) + `]}`, "which port"},
 		"mounted image config":  {`{"containers":[` + exporterWith(`,"volumeMounts":[{"name":"c","mountPath":"/etc/dcgm-exporter"}]`) + `]}`, "which port"},
 		"wrapped in a shell":    {`{"containers":[` + exporterWith(`,"command":["sh","-c","exec dcgm-exporter -a :1234"]`) + `]}`, "which port"},
@@ -141,5 +142,30 @@ func TestB6TypedTargetChecked(t *testing.T) {
 	r := runB6(t, f, func(o *Options) { o.MetricsTarget = "h';id;':80" })
 	if r.Verdict != Inconclusive || !strings.Contains(r.Reason, "invalid metrics target") || clientScripts(f) != "" {
 		t.Errorf("%s %s", r.Verdict, r.Reason)
+	}
+}
+
+// More ports than were tried can never pass, whatever the client said.
+func TestB6UntriedNeverBlocked(t *testing.T) {
+	found := Exporters{Total: 3, Tested: []string{"mon/e"}}
+	if why := whyNotBlocked(found, 2, found, nil); !strings.Contains(why, "only 2 of 3") {
+		t.Errorf("untried: %q", why)
+	}
+	if why := whyNotBlocked(found, 3, found, nil); why != "" {
+		t.Errorf("all tried: %q", why)
+	}
+}
+
+// The hint is given only when setting the variable would settle the port, and a
+// pass says which ports it cannot speak for.
+func TestB6ListenHint(t *testing.T) {
+	const dropped = "RESULT NOT_FOUND the connect timed out\n"
+	pod := listed(`{"containers":[` + exporterWith(`,"command":["sh","-c","exec dcgm-exporter"]`) + `]}`)
+	if r := runList(t, pod, pod, dropped); strings.Contains(r.Reason, "settles it") {
+		t.Errorf("wrapper: %s", r.Reason)
+	}
+	pod = listed(`{"containers":[` + exporterWith("") + `]}`)
+	if r := runList(t, pod, pod, dropped); r.Verdict != Pass || !strings.Contains(r.Isolated.Detail, "does not declare is not seen") {
+		t.Errorf("pass: %s %s", r.Verdict, r.Isolated.Detail)
 	}
 }

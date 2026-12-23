@@ -81,6 +81,7 @@ func TestB6SkippedPods(t *testing.T) {
 	tested := labeled("e1", "u1", "Running", "True", dcgmContainer)
 	for name, pods := range map[string]string{
 		"one not ready":      tested + "," + labeled("e2", "u2", "Running", "False", dcgmContainer),
+		"being deleted":      tested + "," + strings.Replace(labeled("e2", "u2", "Running", "True", dcgmContainer), `"uid":"u2"`, `"uid":"u2","deletionTimestamp":"2026-01-01T00:00:00Z"`, 1),
 		"pending":            tested + "," + labeled("e2", "u2", "Pending", "False", dcgmContainer),
 		"the only ready one": labeled("e1", "u1", "Running", "False", dcgmContainer) + `,` + labeled("t", "u3", "Running", "True", dcgmContainer),
 	} {

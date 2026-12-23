@@ -320,7 +320,8 @@ in a pod with no such image no port counts as shown.
 PASS needs all of this. What is not known to hold counts as not holding.
 
 - The pods were found by their labels. A target you typed can never pass.
-- Every labeled pod that is not finished was ready and tested.
+- Every labeled pod that is not finished was ready, not being deleted, and
+  tested.
 - In each, a container has the exporter's image name, and the port it listens
   on is certain. It is not when the command is a wrapper such as a shell, or
   the address comes from a reference, `envFrom`, a config file or a systemd
@@ -336,7 +337,9 @@ PASS needs all of this. What is not known to hold counts as not holding.
   list was read again.
 
 The detail names the pods that were tested. A PASS is about the pod network
-only: node ports and load balancers are not looked up.
+only: node ports and load balancers are not looked up. It also says nothing
+about a second port that a pod listens on without declaring it. Only the
+declared ports and the port the exporter is set to serve on are tried.
 
 **How long it takes.** In the probe image at its 100m CPU limit, a blocked
 address cost about half a second and an open one that answers at once about a
@@ -348,12 +351,25 @@ it is done, or at the first address that shows other namespaces. With
 was tried, the result is "could not tell", with the number tried and left and
 the `--timeout` that covers all. A leak found by then stands.
 
-**What B6 cannot call blocked.** The hardened setup of the dcgm-exporter 4.10
-chart has its readiness probe on a health port, 9401, so nothing shows that
-9400 is live, and a pod that drops 9400 ends in "could not tell". The same
-goes for any pod that declares more ports than the one the kubelet probes. A
-network plugin that rejects a connection instead of dropping it gives a
-refused connection, which looks the same as nothing listening.
+**What B6 cannot call blocked.** These installs normally end in "could not
+tell" when the exporter is blocked:
+
+- **dcgm-exporter chart 4.9.0.** It sets `DCGM_EXPORTER_CONFIG_FILE`, so the
+  listen port is not certain. Set `DCGM_EXPORTER_LISTEN=:9400` on the exporter
+  container to settle it. The chart refuses that variable in `extraEnv` while
+  it writes the config file, so patch the DaemonSet, for example with
+  `kubectl set env`.
+- **dcgm-exporter chart 4.10.0, default setup included.** It sets the config
+  file too, and its readiness probe is on a health port, 9401. Setting the
+  variable settles the port, but still nothing shows that 9400 is live. It can
+  then pass only if the exporter asks for a password on 9400 and the network
+  drops 9401, which answers 404 to `/metrics` when it is reachable.
+- **The upstream plain YAML** has no readiness probe, so nothing shows that
+  9400 is live.
+
+The same goes for any pod that declares more ports than the one the kubelet
+probes. A network plugin that rejects a connection instead of dropping it gives
+a refused connection, which looks the same as nothing listening.
 
 The client reads the answer as a stream and keeps none of it. Only the address,
 a three digit status and the yes or no about other namespaces reach the logs,
@@ -383,7 +399,8 @@ Limits: B6 tests one tenant namespace and the pod network only, not node
 ports or load balancers unless you name one with `--metrics-target`. A pod
 that listens on a port it does not declare, beside one it does, is not seen.
 The script is tested with GNU and BusyBox tools against stub servers. The
-probe has not run on a cluster.
+probe ran on OKD 4.20 with OVN-Kubernetes against a stub exporter, not against
+a GPU exporter.
 
 ## GPU flags (B1 and B5)
 
