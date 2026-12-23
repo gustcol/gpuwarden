@@ -16,17 +16,20 @@ this page.
 
 The k3s and OKD labs had no GPU, so a lot is still unproven:
 
-- B1 (GPU memory) has only run as docker containers on a workstation card (RTX
-  A6000), never as pods in a cluster, never on a datacenter GPU.
-- The scanner has never seen a GPU node, a device plugin or a GPU Operator
-  ClusterPolicy for real. GPW-035 to GPW-038 have run live only on
-  clusters without a GPU node, so they have fired only on fixtures.
-- The telemetry agent has run on one host, not as a DaemonSet next to a device
-  plugin, and its DCGM and `/proc` parsing is untested on a cluster.
+- B1 (GPU memory) has run as docker containers on a workstation card (RTX
+  A6000) and as pods on a one node k3s with an A100
+  ([GPU-LAB.md](GPU-LAB.md)), never on a managed cluster.
+- The scanner has seen a GPU node, the device plugin and a GPU Operator
+  ClusterPolicy only on that one node k3s. GPW-035, GPW-037 and GPW-038 fired
+  live there. The other GPU rules have mostly fired on fixtures.
+- The telemetry agent has run as a DaemonSet on that node and read
+  dcgm-exporter. Its `/proc` parsing, which needs the privileged variant, is
+  untested on a cluster.
 - A managed control plane is new. On k3s and OKD we owned the webhooks and
   add-ons. Here the provider installs things, and we find out which namespaces
   and webhooks are theirs (the `--platform-namespaces` question).
-- MIG and Slurm (planned below, T8 and T9) have never been run at all.
+- MIG and Slurm (planned below, T8 and T9) have only run on a single VM
+  ([GPU-LAB.md](GPU-LAB.md)), not with these scripts.
 
 What it will not prove: that a production cluster is safe. One node means B1's
 writer and reader share the one GPU, which is what we want, but it says nothing
@@ -217,8 +220,8 @@ For each one, record in the diary what the cluster actually showed.
 > values and no `nvidia-smi mig` commands, because I have not checked them for
 > the operator version you will install.
 
-Why: GPW-035 to GPW-038 reason about GPU sharing, and the roadmap lists B1 with
-MIG as open. Hardware needs to support MIG (A100 and H100 do), and the 1 GPU
+Why: GPW-035 to GPW-038 reason about GPU sharing, and B1 with MIG has only run
+on one A100, through the [GPU lab](GPU-LAB.md). Hardware needs to support MIG (A100 and H100 do), and the 1 GPU
 preset must be one that allows it.
 
 Steps:

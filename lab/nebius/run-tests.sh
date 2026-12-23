@@ -78,7 +78,8 @@ fi
 need jq
 need make
 need kubectl
-SEN="$REPO_ROOT/bin/gpuwarden"
+# NEB_GPUWARDEN: use this binary (T0 still builds into bin/ and would not test it).
+SEN="${NEB_GPUWARDEN:-$REPO_ROOT/bin/gpuwarden}"
 NEEDS_CLUSTER=0
 for s in $ALL_STEPS; do
   if [ "$s" != T0 ] && selected "$s"; then NEEDS_CLUSTER=1; fi
@@ -399,7 +400,9 @@ t_T6() {
       continue
     fi
     sed -E "s|image: ghcr.io/gustcol/gpuwarden:[^[:space:]]*|image: $AGENT_IMAGE|" "$f" |
-      if [ "$DCGM" = 1 ]; then cat; else sed '/--dcgm-url=/d'; fi >"$mdir/$(basename "$f")"
+      if [ "$DCGM" != 1 ]; then sed '/--dcgm-url=/d'
+      elif [ -n "${DCGM_URL:-}" ]; then sed "s|--dcgm-url=.*|--dcgm-url=$DCGM_URL|"
+      else cat; fi >"$mdir/$(basename "$f")"
   done
   grep -q "image: $AGENT_IMAGE" "$mdir/03-daemonset.yaml" || { note "could not set the agent image in the manifest (placeholder changed?)"; return "$V_FAIL"; }
   kcl apply -f "$mdir" || { note "applying the agent manifests failed"; return "$V_FAIL"; }

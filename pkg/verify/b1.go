@@ -32,8 +32,11 @@ func b1RunScript(mode, marker string, capMiB int) string {
 }
 
 // smiCmd prints one SMI= line per visible GPU when nvidia-smi exists. It is
-// best effort: the CUDA program prints the name and UUID as well.
-const smiCmd = "(nvidia-smi --query-gpu=name,driver_version,uuid,mig.mode.current --format=csv,noheader 2>/dev/null | sed 's/^/SMI=/') || true\n"
+// best effort: the CUDA program prints the name and UUID as well. It also
+// prints one MIG= line per visible MIG device, because the UUID that CUDA and
+// the query report for a MIG slice is the one of the whole GPU.
+const smiCmd = "(nvidia-smi --query-gpu=name,driver_version,uuid,mig.mode.current --format=csv,noheader 2>/dev/null | sed 's/^/SMI=/') || true\n" +
+	"(nvidia-smi -L 2>/dev/null | sed -n 's/^ *MIG .*(UUID: *\\(MIG-[^)]*\\)).*/MIG=\\1/p') || true\n"
 
 func b1RunCmd(mode, marker string, capMiB int) string {
 	return smiCmd + fmt.Sprintf("exec /work/probe %s %s %d", mode, marker, capMiB)
@@ -45,6 +48,7 @@ type gpuOut struct {
 	CUDADriver string
 	SMI        GPUInfo // from nvidia-smi, when the image has it
 	UUID       string
+	MIGDevices []string // MIG devices the container sees, from nvidia-smi -L
 	Wrote      int64
 	Scanned    int64
 	Hits       int64
@@ -77,6 +81,8 @@ func parseGPU(logs string) gpuOut {
 			g.SMI = parseSMILine(strings.TrimPrefix(line, "SMI="))
 		case len(f) == 1 && strings.HasPrefix(f[0], "UUID="):
 			g.UUID = strings.TrimPrefix(f[0], "UUID=")
+		case len(f) == 1 && strings.HasPrefix(f[0], "MIG="):
+			g.MIGDevices = append(g.MIGDevices, strings.TrimPrefix(f[0], "MIG="))
 		case len(f) >= 2 && f[0] == "WROTE":
 			g.Wrote = kv(f, "bytes")
 		case len(f) >= 2 && f[0] == "RESULT" && (f[1] == "FOUND" || f[1] == "NOT_FOUND"):
@@ -133,6 +139,7 @@ func (g gpuOut) Info() *GPUInfo {
 	if i.UUID == "" && g.UUID != "" && g.UUID != "unknown" {
 		i.UUID = g.UUID
 	}
+	i.MIGDevice = g.migDevice()
 	if i == (GPUInfo{}) {
 		return nil
 	}
@@ -155,6 +162,9 @@ func (i *GPUInfo) String() string {
 	}
 	if i.MIGMode != "" {
 		parts = append(parts, "MIG "+i.MIGMode)
+	}
+	if i.MIGDevice != "" {
+		parts = append(parts, i.MIGDevice)
 	}
 	if i.UUID != "" {
 		parts = append(parts, i.UUID)
@@ -195,10 +205,36 @@ func gpuLabel(g gpuOut) string {
 	return g.UUID
 }
 
+// onMIG is true when anything says the process ran on a MIG slice.
+func (g gpuOut) onMIG() bool {
+	return len(g.MIGDevices) > 0 || g.SMI.MIGMode == "enabled" || strings.Contains(g.Name, " MIG ")
+}
+
+// migDevice is the MIG device the process used, or "" when that is not certain:
+// none listed, or more than one.
+func (g gpuOut) migDevice() string {
+	if len(g.MIGDevices) != 1 {
+		return ""
+	}
+	return g.MIGDevices[0]
+}
+
 // gpuMismatch is true when both processes reported a GPU UUID and the UUIDs
-// differ, which happens on a node with more than one GPU.
+// differ, which happens on a node with more than one GPU, or when they reported
+// different MIG devices.
 func gpuMismatch(w, r gpuOut) bool {
+	if a, b := w.migDevice(), r.migDevice(); a != "" && b != "" && a != b {
+		return true
+	}
 	return w.UUID != "" && r.UUID != "" && w.UUID != r.UUID
+}
+
+// deviceID names the device a process used, for messages.
+func (g gpuOut) deviceID() string {
+	if m := g.migDevice(); m != "" {
+		return m
+	}
+	return g.UUID
 }
 
 // evalPair judges the isolated run: a writer process and, afterwards, a
@@ -208,7 +244,7 @@ func gpuMismatch(w, r gpuOut) bool {
 // is real evidence wherever it was found.
 func evalPair(writer, reader string) ModeResult {
 	w, r := parseGPU(writer), parseGPU(reader)
-	res := ModeResult{GPU: r.Info(), WriterGPUUUID: w.UUID}
+	res := ModeResult{GPU: r.Info(), WriterGPUUUID: w.UUID, WriterMIGDevice: w.migDevice()}
 	fail := func(format string, a ...any) ModeResult {
 		res.Outcome, res.Detail = Errored, fmt.Sprintf(format, a...)
 		return res
@@ -225,7 +261,9 @@ func evalPair(writer, reader string) ModeResult {
 	case w.UUID == "" || r.UUID == "":
 		return fail("writer and reader did not both report a GPU UUID (%q, %q), so it is not known they used the same GPU", w.UUID, r.UUID)
 	case gpuMismatch(w, r):
-		return fail("INCONCLUSIVE: the writer used GPU %s and the reader GPU %s, so the reader did not look at the memory the writer used; use a node with one GPU", w.UUID, r.UUID)
+		return fail("INCONCLUSIVE: the writer used GPU %s and the reader GPU %s, so the reader did not look at the memory the writer used; use a node with one GPU or one MIG device", w.deviceID(), r.deviceID())
+	case (w.onMIG() || r.onMIG()) && (w.migDevice() == "" || r.migDevice() == ""):
+		return fail("INCONCLUSIVE: this is a MIG GPU and it is not known that writer and reader used the same MIG device (writer %q, reader %q): every slice reports the whole GPU's UUID. The probe image needs nvidia-smi and each pod one MIG device", w.migDevice(), r.migDevice())
 	case r.Scanned*10 < w.Wrote*9:
 		return fail("the reader could only scan %s of the %s the writer filled, so the result does not cover the writer's memory (is another process using the GPU?)", mib(r.Scanned), mib(w.Wrote))
 	}
@@ -315,16 +353,21 @@ func b1Isolated(ctx context.Context, e *Env) ModeResult {
 		}
 		r = evalPair(wout, rout)
 		rg := parseGPU(rout)
-		seen = append(seen, rg.UUID)
+		seen = append(seen, rg.deviceID())
 		mismatch = r.Outcome != Found && gpuMismatch(w, rg)
 		if !mismatch {
 			break
 		}
-		e.logf("  reader %d used GPU %s, the writer used %s", n, rg.UUID, w.UUID)
+		// Quoted: the values come from the pod's output.
+		e.logf("  reader %d used GPU %q, the writer used %q", n, rg.deviceID(), w.deviceID())
 	}
 	if mismatch {
-		r.Detail = fmt.Sprintf("INCONCLUSIVE: the writer used GPU %s but the reader ran on %s in all %d attempts, so the reader never looked at the writer's memory; run B1 on a node with a single GPU (--node)",
-			w.UUID, strings.Join(seen, ", "), n)
+		hint := "run B1 on a node with a single GPU (--node)"
+		if strings.HasPrefix(w.deviceID(), "MIG-") {
+			hint = "run B1 with one MIG slice on the GPU, so writer and reader get the same one"
+		}
+		r.Detail = fmt.Sprintf("INCONCLUSIVE: the writer used GPU %s but the reader ran on %s in all %d attempts, so the reader never looked at the writer's memory; %s",
+			w.deviceID(), strings.Join(seen, ", "), n, hint)
 	}
 	r.ReaderAttempts = n
 	r.Namespaces, r.Node = ns, e.Node

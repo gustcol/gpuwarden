@@ -5,6 +5,9 @@ package verify
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -342,5 +345,112 @@ func TestEvalB5(t *testing.T) {
 		if got := evalB5(c.out).Outcome; got != c.want {
 			t.Errorf("%s: got %s want %s", c.name, got, c.want)
 		}
+	}
+}
+
+// Every MIG slice reports the parent GPU's UUID to CUDA, so equal UUIDs do not
+// show that writer and reader used the same slice.
+func migLogs(role, mig string) string {
+	out := "UUID=aa\nNAME=NVIDIA A100-SXM4-80GB MIG 1g.10gb\n"
+	if mig != "" {
+		out = "MIG=" + mig + "\n" + out
+	}
+	if role == "write" {
+		return out + "WROTE bytes=1073741824\n"
+	}
+	return out + "RESULT NOT_FOUND scanned=1073741824\n"
+}
+
+func TestB1MIGNeedsTheSameDevice(t *testing.T) {
+	cases := []struct {
+		name, writer, reader string
+		want                 Outcome
+	}{
+		{"same slice", migLogs("write", "MIG-a"), migLogs("read", "MIG-a"), NotFound},
+		{"other slice", migLogs("write", "MIG-a"), migLogs("read", "MIG-b"), Errored},
+		{"reader slice unknown", migLogs("write", "MIG-a"), migLogs("read", ""), Errored},
+		{"writer slice unknown", migLogs("write", ""), migLogs("read", "MIG-a"), Errored},
+		{"both unknown", migLogs("write", ""), migLogs("read", ""), Errored},
+		{"two slices visible", migLogs("write", "MIG-a"), "MIG=MIG-b\n" + migLogs("read", "MIG-a"), Errored},
+		{"MIG seen only by nvidia-smi", "SMI=A100, 580, GPU-1, Enabled\nUUID=aa\nWROTE bytes=1073741824\n", "SMI=A100, 580, GPU-1, Enabled\nUUID=aa\nRESULT NOT_FOUND scanned=1073741824\n", Errored},
+		{"marker found on another slice", migLogs("write", "MIG-a"), "MIG=MIG-b\nUUID=aa\nRESULT FOUND hits=2 scanned=1073741824\n", Found},
+	}
+	for _, c := range cases {
+		if r := evalPair(c.writer, c.reader); r.Outcome != c.want {
+			t.Errorf("%s: got %s (%s), want %s", c.name, r.Outcome, r.Detail, c.want)
+		}
+	}
+}
+
+func TestB1RetriesReaderOnOtherMIGDevice(t *testing.T) {
+	f := newFake()
+	f.nodesJSON = oneGPUNode
+	slices, n := []string{"MIG-b", "MIG-a"}, 0
+	f.logs = func(ns, pod string) string {
+		switch {
+		case strings.Contains(pod, "selftest"):
+			return "UUID=aa\nWROTE bytes=1073741824\nRESULT FOUND hits=3 scanned=1073741824\n"
+		case strings.Contains(pod, "writer"):
+			return migLogs("write", "MIG-a")
+		}
+		n++
+		return migLogs("read", slices[min(n-1, len(slices)-1)])
+	}
+	e := f.env(t, nil)
+	r := e.RunProbe(context.Background(), mustProbe("b1"))
+	if r.Verdict != Pass {
+		t.Fatalf("got %s %s", r.Verdict, r.Reason)
+	}
+	if r.Isolated.ReaderAttempts != 2 || r.Isolated.WriterMIGDevice != "MIG-a" || r.Isolated.GPU.MIGDevice != "MIG-a" {
+		t.Errorf("attempts %d writer %q gpu %+v", r.Isolated.ReaderAttempts, r.Isolated.WriterMIGDevice, r.Isolated.GPU)
+	}
+}
+
+func TestB1MIGReaderNeverMatchesSuggestsOneSlice(t *testing.T) {
+	f := newFake()
+	f.nodesJSON = oneGPUNode
+	f.logs = func(_, pod string) string {
+		switch {
+		case strings.Contains(pod, "selftest"):
+			return "UUID=aa\nWROTE bytes=1073741824\nRESULT FOUND hits=3 scanned=1073741824\n"
+		case strings.Contains(pod, "writer"):
+			return migLogs("write", "MIG-a")
+		}
+		return migLogs("read", "MIG-b")
+	}
+	e := f.env(t, func(o *Options) { o.ReaderTries = 2 })
+	r := e.RunProbe(context.Background(), mustProbe("b1"))
+	if r.Verdict != Inconclusive || !strings.Contains(r.Isolated.Detail, "one MIG slice") {
+		t.Fatalf("got %s %q", r.Verdict, r.Isolated.Detail)
+	}
+}
+
+func TestB1RunScriptReportsTheMIGDevice(t *testing.T) {
+	bin := t.TempDir()
+	smi := "#!/bin/sh\n[ \"$1\" = -L ] || exit 0\nprintf 'GPU 0: A100 (UUID: GPU-1)\\n  MIG 1g.10gb     Device  0: (UUID: MIG-abc-1)\\n'\n"
+	if err := os.WriteFile(filepath.Join(bin, "nvidia-smi"), []byte(smi), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("/bin/sh", "-c", smiCmd)
+	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := parseGPU(string(out)).MIGDevices; len(got) != 1 || got[0] != "MIG-abc-1" {
+		t.Errorf("got %v from %q", got, out)
+	}
+}
+
+// The device id comes from the pod's output and must not reach a terminal raw.
+func TestB1ProgressLineEscapesThePodsValues(t *testing.T) {
+	f := newFake()
+	f.nodesJSON = oneGPUNode
+	f.logs = readerLogs([]string{"\x1b[2Jbb", "aa"})
+	var log strings.Builder
+	e := f.env(t, func(o *Options) { o.Log = &log })
+	e.RunProbe(context.Background(), mustProbe("b1"))
+	if out := log.String(); strings.Contains(out, "\x1b") || !strings.Contains(out, `\x1b[2Jbb`) {
+		t.Errorf("progress line not escaped: %q", out)
 	}
 }

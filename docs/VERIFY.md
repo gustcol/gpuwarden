@@ -29,7 +29,13 @@ all probes then exits 4.
 LAB ONLY. The broken modes run privileged pods with host paths. Use this only
 on a cluster you operate or may test. B2, B3 and B4 passed on k3s and on OKD
 4.20 in the lab, and B1 passed on an RTX A6000 in docker host mode (not
-inside a cluster). B5 ran on k3s and was inconclusive (no GPU node). A cluster you have not tried may still show differences,
+inside a cluster). B5 was inconclusive on k3s without a GPU. On a one node
+k3s with an A100 80 GB, B1 passed, B5 found a LEAK with the default NVIDIA
+runtime setting (only the pod with `runtimeClassName: nvidia` got the GPU, with
+CDI on) and passed with the setting turned off, and B6 found the metrics
+readable in one run and was inconclusive in another. With MIG on, B1 passed with
+one slice, and a reader in one slice found nothing of what a writer held in
+another ([GPU-LAB.md](GPU-LAB.md)). A cluster you have not tried may still show differences,
 so treat the first run there as a test of the probes.
 
 ## Running it
@@ -203,8 +209,8 @@ slice at a time), nor L2 cache or registers. The scanner checks the
 configuration around those.
 
 Status: manifests and parsing are unit tested. The CUDA program has been
-compiled and run on an NVIDIA RTX A6000 in docker host mode (see below), but
-not yet inside a cluster, because the lab clusters have no GPU.
+compiled and run on an NVIDIA RTX A6000 in docker host mode (see below) and in
+a cluster on an A100 80 GB, with and without MIG ([GPU-LAB.md](GPU-LAB.md)).
 
 ### B1 on a host with docker (no cluster)
 
@@ -420,6 +426,13 @@ the pod also runs `nvidia-smi --query-gpu=name,driver_version,uuid,mig.mode.curr
 when the image has it. These end up in the text output and in the JSON
 (`gpu`, see verify-schema.md). The `RESULT` line did not change.
 
+**MIG.** CUDA and `nvidia-smi --query-gpu=uuid` report the UUID of the whole
+GPU for every slice, so equal UUIDs say nothing there. The pod also reads the
+MIG device from `nvidia-smi -L`. Writer and reader must each see exactly one
+MIG device and it must be the same, or the reader is rerun like on a multi GPU
+node, and without a match B1 is INCONCLUSIVE, never PASS. This needs
+`nvidia-smi` in the probe image.
+
 **Multi-GPU nodes.** The writer and the reader are separate pods, and the
 device plugin may give them different GPUs. Both UUIDs are recorded. If they
 differ, the reader is rerun, up to `--reader-tries` times in total. If it
@@ -427,7 +440,9 @@ never lands on the writer's GPU the result is ERROR and the probe is
 INCONCLUSIVE with that reason: the reader did not look at the writer's memory,
 so a clean scan would prove nothing. A reader that finds the random marker is
 a LEAK on whatever GPU it ran. A node with a single GPU (or a single MIG
-slice) is recommended and avoids all of this.
+slice) is recommended and avoids all of this. A PASS on one slice says nothing
+about reading across two slices. The `mig-cross` step of the
+[GPU lab](GPU-LAB.md) tests that.
 
 ## Scheduling: nodeName or scheduler
 
