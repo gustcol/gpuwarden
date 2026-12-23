@@ -291,6 +291,9 @@ csv_has() { case ",$1," in *",$2,"*) return 0 ;; esac; return 1; }
 run_session() {
   local only="" skip="" from="" dry=0 list=0 i name started=1 n_fail=0 n_cant=0 v
   if [ "${1:-}" = --run-step ]; then
+    # Installers need the usual umask: a keyring or a config only root can read
+    # breaks apt and daemons. The results folder stays private by itself.
+    umask 022
     cd "$REPO_ROOT"
     "step_$(printf '%s' "$2" | tr - _)"
     exit 0
@@ -328,6 +331,7 @@ run_session() {
   umask 077
   mkdir -p "$RESULTS/steps" "$LAB_HOME"
   RESULTS="$(cd "$RESULTS" && pwd)"
+  chmod 700 "$RESULTS"
   export RESULTS LAB_HOME
   [ -f "$RESULTS/first-start" ] || date +%s >"$RESULTS/first-start"
   # Keep the deadline for a later run of a single step.

@@ -64,7 +64,8 @@ step_nvattest() {
     run "$NVATTEST" version && pass "nvattest is there"
   fi
   run dpkg -i "$DL/$(nvattest_deb)"
-  cp "/var/nvat-local-repo-ubuntu$(ubuntu_tag)-$NVATTEST_VERSION"/nvat-*-keyring.gpg /usr/share/keyrings/
+  # apt reads the key as an unprivileged user.
+  install -m 0644 "/var/nvat-local-repo-ubuntu$(ubuntu_tag)-$NVATTEST_VERSION"/nvat-*-keyring.gpg /usr/share/keyrings/
   apt_install nvattest
   run nvattest version
   pass "nvattest $NVATTEST_VERSION installed"
