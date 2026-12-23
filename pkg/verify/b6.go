@@ -23,9 +23,15 @@ const (
 	b6MaxTargets = 2000
 	// b6Parallel is how many connects run at once.
 	b6Parallel = 16
+	// b6Settle is how long after its start the client looks the second time.
+	// A network plugin may program a new pod's rules after the pod has
+	// started. On k3s that took up to about 2 seconds, and Kubernetes gives no
+	// bound, so this is many times that and still fits the default --timeout.
+	b6Settle = 30 * time.Second
 	// b6Overhead is the part of the wait that is not for the targets: the
-	// start of the client pod and the three tries of the stub.
-	b6Overhead = 105 * time.Second
+	// start of the client pod, the wait for its second look and the three
+	// tries of the stub.
+	b6Overhead = 105*time.Second + b6Settle
 	// b6Cap is the longest the probe waits unless --timeout says otherwise.
 	b6Cap = 30 * time.Minute
 )
@@ -117,7 +123,22 @@ const (
 // on authentication is for. A dropped connect also needs the same pod to reach
 // the stub: a client that cannot send anything says nothing about the
 // exporter.
-func b6ClientScript(targets []Target, control string, seconds int, budget time.Duration) string {
+//
+// With settle the client looks twice, since a policy can apply late on a new
+// pod. The first look is one connect and fetch of up to b6Parallel targets
+// right away. The table above is the second look, settle after the start. A
+// target that the first look read, or that took its connect and gave no
+// answer, counts as serving in the second one. When the second look is not a
+// leak by itself, the first one adds:
+//
+//	first look      second look          result
+//	got metrics     blocked or unclear   FOUND early <target> own|other blocked|unclear
+//	got no answer   blocked              FOUND reached <target>
+//	got no answer   not blocked          as the second look
+//
+// Blocked here is every target timed out or asked for a password, whether or
+// not the stub answered: a tenant's own egress policy closes both.
+func b6ClientScript(targets []Target, control string, seconds int, budget, settle time.Duration) string {
 	connects, read := 2*(min(seconds, b6Connect)+1), seconds+b6Grace
 	allowed := int(budget / time.Second)
 	words := make([]string, len(targets))
@@ -153,7 +174,7 @@ connect() {
 # gathered the metrics. BusyBox nc only ends once this side is closed.
 fetch() {
   p=${1##*:} h=${1%%:*}; h=${h#[}; h=${h%%]}
-  f=/tmp/b6.$$
+  f=/tmp/b6.$$.$2
   rm -f "$f"
   { printf 'GET /metrics HTTP/1.0\r\nHost: %%s\r\nConnection: close\r\n\r\n' "$1"
     i=0
@@ -162,10 +183,10 @@ fetch() {
     { dd bs=1 count=12 2>/dev/null; : >"$f"; cat; } |
     head -c %d | tr -d '\r' | tr ',{' '\n\n' | fold -b -w 4096 | timeout %d awk -v own=%s '%s'
 }
-start=$(date +%%s)
-spent() { echo $(($(date +%%s) - start)); }
 set -f
-own= password= dropped= why= tried=0 out=
+own= password= dropped= why= tried=0 out= total=0 seen2= early= reached= served=
+%sstart=$(date +%%s)
+spent() { echo $(($(date +%%s) - start)); }
 set -- %s
 total=$#
 while [ "$#" -gt 0 ] && [ -z "$out" ]; do
@@ -175,6 +196,7 @@ while [ "$#" -gt 0 ] && [ -z "$out" ]; do
   seen=$(for w in $batch; do ( r=$(connect "${w#*/}"); echo "$w $r" ) & done; wait)
   for w in $batch; do
   proof=${w%%%%/*} t=${w#*/}
+  case " $served " in *" $t "*) proof=live ;; esac
   case "$seen" in
   *"$w OPEN"*)
     if [ "$tried" -gt 0 ] && [ $(($(spent) + %d)) -gt %d ]; then out=1; break; fi
@@ -182,8 +204,8 @@ while [ "$#" -gt 0 ] && [ -z "$out" ]; do
     case "$r" in
     *"CODE 200"*)
       case "$r" in
-      *"BODY OTHER"*) echo "RESULT FOUND http://$t/metrics, pod labels of other namespaces are visible"; exit 0 ;;
-      *"BODY OWN"*) own="$t"; echo "RESULT FOUND http://$t/metrics, no pod labels of other namespaces are in it right now" ;;
+      *"BODY OTHER"*) seen2=1; echo "RESULT FOUND http://$t/metrics, pod labels of other namespaces are visible"; exit 0 ;;
+      *"BODY OWN"*) own="$t" seen2=1; echo "RESULT FOUND http://$t/metrics, no pod labels of other namespaces are in it right now" ;;
       *"BODY METRICS"*) why="$t is reachable and answered with other metrics than those of a GPU" ;;
       *) why="$t is reachable and answered with something that is not metrics, or did not finish in time" ;;
       esac ;;
@@ -216,8 +238,80 @@ while [ "$i" -lt 3 ]; do
   i=$((i+1)); sleep 1
 done
 echo "RESULT ERROR no connection to the exporter or to the stub in %s: the client's own egress may be closed, so nothing is learned about the exporter"`,
-		min(seconds, b6Connect), (seconds+1)*5, seconds, b6MaxBytes, seconds+b6Grace, TenantB, b6Read, strings.Join(words, " "), connects, allowed, b6Parallel, read, allowed,
+		min(seconds, b6Connect), (seconds+1)*5, seconds, b6MaxBytes, seconds+b6Grace, TenantB, b6Read,
+		b6FirstLook(words, settle), strings.Join(words, " "), connects, allowed, b6Parallel, read, allowed,
 		b6Need(len(targets)), control, control, LabNS, LabNS)
+}
+
+// b6FirstLook is the part of the script that looks right after the start, waits
+// until settle has passed and, when the script ends, sets what it saw next to
+// the second look.
+func b6FirstLook(words []string, settle time.Duration) string {
+	if settle <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(`born=$(date +%%s)
+n=0
+first=$(for w in %s; do n=$((n+1)); (
+  proof=${w%%%%/*} t=${w#*/}
+  [ "$(dial "$t")" = OPEN ] || exit 0
+  r=$(fetch "$t" $n)
+  case "$r" in
+  *"CODE 200"*)
+    case "$r" in
+    *"BODY OTHER"*) echo "READ $t other" ;;
+    *"BODY OWN"*) echo "READ $t own" ;;
+    esac ;;
+  *"CODE none"*|"") [ "$proof" = unknown ] || echo "REACHED $t" ;;
+  esac ) & done; wait)
+while read -r kind t labels; do
+  case "$kind" in
+  READ) served="$served $t"; [ -n "$early" ] && [ "$labels" != other ] || early="$t $labels" ;;
+  REACHED) served="$served $t"; reached="$t" ;;
+  esac
+done <<EOF
+$first
+EOF
+# Should the client be stopped later, what it read is on record.
+[ -z "$early" ] || echo "RESULT FOUND early $early unclear"
+finish() {
+  [ -z "$seen2" ] || return 0
+  blocked=
+  [ -n "$why" ] || [ -z "$dropped$password" ] || [ "$tried" -lt "$total" ] || blocked=1
+  if [ -n "$early" ]; then
+    later=unclear
+    [ -z "$blocked" ] || later=blocked
+    echo "RESULT FOUND early $early $later"
+  elif [ -n "$reached" ] && [ -n "$blocked" ] && [ -n "$dropped" ]; then echo "RESULT FOUND reached $reached"
+  fi
+}
+trap finish EXIT
+left=$((born + %d - $(date +%%s)))
+[ "$left" -le 0 ] || sleep "$left"
+`, strings.Join(words[:min(len(words), b6Parallel)], " "), int(settle/time.Second))
+}
+
+// b6Detail says what a leak was: what the second look got, or what only the
+// first one did and what to do about it.
+func b6Detail(found string) string {
+	const fix = "; the fix is an ingress NetworkPolicy on the exporter's pods, or a password on the exporter"
+	words := strings.Fields(found)
+	switch {
+	case len(words) == 4 && words[0] == "early":
+		labels := "no pod labels of other namespaces were in it then"
+		if words[2] == "other" {
+			labels = "pod labels of other namespaces were visible"
+		}
+		later := fmt.Sprintf("was blocked %s later. The tenant's policy starts late on new pods, so a new pod can read for a moment", b6Settle)
+		if words[3] != "blocked" {
+			later = fmt.Sprintf("what it got %s later is not clear", b6Settle)
+		}
+		return fmt.Sprintf("fetched the GPU metrics exporter right after it started and %s (http://%s/metrics, %s)", later, words[1], labels) + fix
+	case len(words) == 2 && words[0] == "reached":
+		return fmt.Sprintf("reached the GPU metrics exporter on %s right after it started and got no data, and was blocked %s later. "+
+			"The tenant's policy starts late on new pods, so a pod that is answered sooner can read in that moment", words[1], b6Settle) + fix
+	}
+	return "fetched the GPU metrics exporter: " + found
 }
 
 // b6Need is the wait that covers every target in the worst case: all connects
@@ -650,7 +744,12 @@ func b6Run(broken bool) func(context.Context, *Env) ModeResult {
 		if !broken {
 			e.logf("B6: %d exporter ports to try; this may take up to %s", len(targets), wait)
 		}
-		client.Main = Container{Image: e.Images.Net, Command: []string{"/bin/sh", "-c", b6ClientScript(targets, stub, b6Deadline, b6Budget(wait))}}
+		// The control has no policy to wait for.
+		settle := b6Settle
+		if broken {
+			settle = 0
+		}
+		client.Main = Container{Image: e.Images.Net, Command: []string{"/bin/sh", "-c", b6ClientScript(targets, stub, b6Deadline, b6Budget(wait), settle)}}
 		out, err := e.Complete(ctx, client, false, wait)
 		if err != nil {
 			// What the client saw before it failed still counts.
@@ -665,6 +764,9 @@ func b6Run(broken bool) func(context.Context, *Env) ModeResult {
 			detail = "the client did not finish: it printed no result line, as when it is killed"
 		}
 		if !broken {
+			if o == Found {
+				detail = b6Detail(detail)
+			}
 			o, detail = e.C.judge(ctx, o, detail, found, len(targets))
 		}
 		return ModeResult{Outcome: o, Detail: detail, Namespaces: ns, Node: e.NodeOf(ctx, srv)}
@@ -676,5 +778,5 @@ func b6Run(broken bool) func(context.Context, *Env) ModeResult {
 // exporter from a pod in tenant-b.
 func b6() Probe {
 	return Probe{ID: "B6", Name: "gpu-metrics", Broken: b6Run(true), Isolated: b6Run(false),
-		LeakReason: "a tenant pod fetched the GPU metrics exporter: "}
+		LeakReason: "a tenant pod "}
 }

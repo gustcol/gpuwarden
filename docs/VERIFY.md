@@ -311,9 +311,19 @@ or `tcpSocket`) for that: the kubelet reaches the port and the pod is Ready.
 The exporter's container is the one whose image name ends in `dcgm-exporter`;
 in a pod with no such image no port counts as shown.
 
+The client looks twice. A network plugin can apply a policy late on a new pod,
+so it first tries up to 16 addresses right after it starts, and then does all of
+the above 30 seconds after its start. On k3s the delay we measured was up to
+about 2 seconds; Kubernetes gives no upper bound, so the probe waits many times
+that. See
+[Pod lifecycle](https://kubernetes.io/docs/concepts/services-networking/network-policies/#pod-lifecycle).
+The control does not wait.
+
 | Isolated result | Meaning |
 | --- | --- |
-| FOUND (LEAK) | the pod got GPU metrics (`DCGM_FI_`, `gpu_` or `xpum_` names). The detail says whether pod labels of other namespaces were in them at that moment |
+| FOUND (LEAK) | the pod got GPU metrics (`DCGM_FI_`, `gpu_` or `xpum_` names) on the second look. The detail says whether pod labels of other namespaces were in them at that moment |
+| FOUND (LEAK), right after it started | only the first look got metrics. The tenant's policy starts late on new pods, so a new pod can read for a moment. Fix it with an ingress policy on the exporter's pods, or a password |
+| FOUND (LEAK), got no data | the first look opened the connection and got no answer, and the second was blocked. Nothing was read, but the port was open to a new pod, and one that is answered sooner reads in that moment. Same fix |
 | NOT_FOUND (PASS) | every condition below holds |
 | ERROR (INCONCLUSIVE) | anything else |
 
@@ -378,9 +388,10 @@ the output and the JSON. No name of another tenant does.
 Without an exporter pod with those labels B6 has nothing to test. It is
 inconclusive, and `gpuwarden verify` then exits 4.
 
-**Egress in the lab.** `lab/e2-tenants.yaml` denies `tenant-b` all egress, so
-there B6 says it could not tell: the pod cannot send anything, which shows
-nothing about the exporter. To test the exporter's own protection, allow
+**Egress in the lab.** `lab/e2-tenants.yaml` denies `tenant-b` all egress. If
+that policy starts late on the client pod, B6 says LEAK, as above. If the pod is
+blocked from its start, B6 says it could not tell: the pod cannot send anything,
+which shows nothing about the exporter. To test the exporter's own protection, allow
 egress from `tenant-b` for the run, and remove the policy afterwards:
 
 ```
@@ -394,6 +405,10 @@ YAML
 
 A tenant that may write NetworkPolicies, or has none, can send from its own
 namespace, so egress rules in a tenant namespace do not protect the exporter.
+They can also start late on new pods. On k3s with its built-in network policy
+controller, new pods under a default-deny egress policy read the metrics for up
+to about 2 seconds, and were blocked from the first try when the exporter had an
+ingress policy. Other network plugins were not tested.
 
 Limits: B6 tests one tenant namespace and the pod network only, not node
 ports or load balancers unless you name one with `--metrics-target`. A pod
