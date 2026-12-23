@@ -166,7 +166,7 @@ func verifyCmd(args []string) int {
 		fs.Visit(func(f *flag.Flag) { fixed = fixed || f.Name == "timeout" })
 		env, err := verify.NewEnv(ctx, cluster, verify.Options{
 			FixedTimeout: fixed,
-			Node: *node, Keep: *keep, Timeout: *timeout, Images: img, Log: os.Stderr,
+			Node:         *node, Keep: *keep, Timeout: *timeout, Images: img, Log: os.Stderr,
 			GPUResource: *gpuRes, CapMiB: *capMiB, ReaderTries: *readerTries,
 			Schedule: *schedule, Tolerations: tols.list, RuntimeClass: *runtimeClass,
 			MetricsTarget: *metricsTarget,

@@ -54,9 +54,9 @@ type Options struct {
 	// FixedTimeout says the user chose Timeout. Without it B6 may wait longer
 	// when it has many targets.
 	FixedTimeout bool
-	Images  Images
-	Log     io.Writer
-	RunID   string
+	Images       Images
+	Log          io.Writer
+	RunID        string
 	// GPUResource is the extended resource that requests a GPU (default
 	// nvidia.com/gpu). MIG and renamed resources work the same way.
 	GPUResource string
@@ -91,8 +91,8 @@ type Env struct {
 	Timeout   time.Duration
 	// FixedTimeout mirrors Options.FixedTimeout.
 	FixedTimeout bool
-	Log       io.Writer
-	Token     func() string
+	Log          io.Writer
+	Token        func() string
 
 	GPUResource  string
 	CapMiB       int
