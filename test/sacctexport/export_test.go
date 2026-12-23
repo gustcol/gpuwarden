@@ -29,6 +29,10 @@ if [ "$1" = --helpformat ]; then
 	echo "JobID               JobName             NodeList            User"
 	exit 0
 fi
+# Another run that finishes the same day while this one is still asking.
+if [ -n "${STUB_OTHER_RUN-}" ]; then
+	case "$*" in *"-S 2026-03-01T"*) echo other >"$STUB_OTHER_RUN" ;; esac
+fi
 echo "$TZ|${SLURM_TIME_FORMAT-unset}|${SLURM_CLUSTERS-unset}|$*" >>"$STUB_LOG"
 while [ $# -gt 1 ]; do
 	case $1 in
@@ -97,7 +101,10 @@ case "$*" in
 	[ -z "${STUB_PRIVATE-none}" ] || echo "PrivateData            = ${STUB_PRIVATE-none}"
 	echo "SlurmUser              = slurm(990)"
 	;;
-*"show user"*) echo "${STUB_LEVEL-None}" ;;
+*"show user"*)
+	# A slurmdbd that goes away between the two questions: exit 0 again.
+	[ -z "${STUB_USER_DOWN-}" ] || { echo "sacctmgr: error: Connection refused" >&2; exit 0; }
+	echo "${STUB_LEVEL-None}" ;;
 *) exit 1 ;;
 esac
 `,
@@ -352,6 +359,28 @@ func TestDirectoryOfAnotherUserMessage(t *testing.T) {
 		if r.code != 4 || !strings.HasSuffix(r.msg, want) {
 			t.Errorf("%s: exit %d\n%q", user, r.code, r.msg)
 		}
+	}
+}
+
+func TestSlurmdbdThatFailsOnShowUser(t *testing.T) {
+	dir := outDir(t)
+	r := export(t, dir, noon, "", "STUB_PRIVATE=jobs", "STUB_USER_DOWN=1")
+	if r.code != 3 || len(files(t, dir)) != 0 || !strings.Contains(r.msg, "Connection refused") {
+		t.Errorf("exit %d, files %v\n%s", r.code, files(t, dir), r.msg)
+	}
+}
+
+// Two runs at once must not write over each other's file.
+func TestAFileOfAnotherRunIsNotWrittenOver(t *testing.T) {
+	dir := outDir(t)
+	day := filepath.Join(dir, "sacct-2026-03-01.txt")
+	r := export(t, dir, noon, "", "STUB_OTHER_RUN="+day)
+	b, err := os.ReadFile(day)
+	if r.code != 0 || err != nil || string(b) != "other\n" {
+		t.Errorf("exit %d, %v, %q\n%s", r.code, err, b, r.msg)
+	}
+	if got := files(t, dir); len(got) != 2 {
+		t.Errorf("files %v", got)
 	}
 }
 

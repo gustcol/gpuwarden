@@ -48,7 +48,7 @@ shift $((OPTIND - 1))
 [ $# -eq 0 ] && [ -n "$outdir" ] || usage
 [[ $days =~ ^[1-9][0-9]{0,2}$ ]] || usage
 
-for tool in sacct sacctmgr sha256sum awk date find stat realpath; do
+for tool in sacct sacctmgr sha256sum awk date find stat realpath ln; do
 	command -v "$tool" >/dev/null || fail 2 "$tool not found in PATH=$PATH"
 done
 [ -d "$outdir" ] || fail 4 "$outdir is not a directory"
@@ -106,6 +106,10 @@ may_see_all_jobs() {
 	[ "$uid" != "$slurm_uid" ] || return 0
 	level=$(sacctmgr -n -P show user "$(id -un)" format=AdminLevel 2>"$work/err") ||
 		fail 3 "sacctmgr show user failed: $(head -c 300 "$work/err")"
+	# Also with exit 0, when slurmdbd does not answer.
+	if grep -q 'error:' "$work/err"; then
+		fail 3 "sacctmgr show user reported an error: $(head -c 300 "$work/err")"
+	fi
 	case $level in
 	Operator | Admin | Administrator) return 0 ;;
 	esac
@@ -194,7 +198,13 @@ export_day() {
 	printf '#gpuwarden-sacct-end rows=%d sha256=%s\n' "$rows" "${sum%% *}" >>"$work/file" ||
 		fail 4 "$day: cannot write the export"
 	sync "$work/file" || fail 4 "$day: cannot write the export to disk"
-	mv "$work/file" "$file" || fail 4 "$day: cannot rename the export"
+	# A link, not a rename: it fails when the name is taken, so of two runs at
+	# once the first one keeps its file.
+	if ! ln -T -- "$work/file" "$file" 2>"$work/err"; then
+		[ -f "$file" ] && [ ! -L "$file" ] && [ -O "$file" ] ||
+			fail 4 "$day: cannot link the export to its name: $(head -c 300 "$work/err")"
+	fi
+	rm -f -- "$work/file"
 }
 
 config=$(sacctmgr show configuration 2>"$work/err") ||
