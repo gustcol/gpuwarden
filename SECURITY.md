@@ -47,6 +47,8 @@ test. The `broken` modes are for an isolated lab.
   are not reported, not even cluster-admin. On OpenShift, or with `--platform
   openshift`, the same goes for `openshift` and `openshift-*`. Review changes that
   add such a grant.
+- A document with neither `kind` nor `apiVersion` is ignored, with a note. A
+  Kustomize patch or a Helm values file can be one, so scan rendered output.
 - Files without a manifest extension, and pod templates in kinds the scanner does
   not know, are not checked. [docs/GUIDE.md](docs/GUIDE.md) lists them.
 - Flags, `--config` and `--rules` are trusted. If a pull request can change the

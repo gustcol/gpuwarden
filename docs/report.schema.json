@@ -95,7 +95,7 @@
     },
     "skippedInputs": {
       "type": "array",
-      "description": "Optional, left out when empty. Manifest files of a --dir scan that were not read: a dangling symlink, a symlink that leaves the scanned directory, an unreadable file, or one that is not valid YAML or JSON. A list item that is not an object, an object with a field of the wrong type or without a kind or apiVersion, and a --namespace that no object is in are listed too. Any entry means the scan is incomplete (exit 3). The reason names no file content beyond the parser's line and column.",
+      "description": "Optional, left out when empty. Manifest files of a --dir scan that were not read: a dangling symlink, a symlink that leaves the scanned directory, an unreadable file, or one that is not valid YAML or JSON. A list item that is not an object, an object with a field of the wrong type or with only one of kind and apiVersion, and a --namespace that no object is in are listed too. Any entry means the scan is incomplete (exit 3). The reason names no file content beyond the parser's line and column.",
       "items": {
         "type": "object",
         "required": ["path", "reason"],
@@ -103,6 +103,15 @@
           "path": { "type": "string", "description": "Path relative to the scanned directory, or the --namespace option." },
           "reason": { "type": "string" }
         }
+      }
+    },
+    "ignoredFiles": {
+      "type": "object",
+      "description": "Optional, left out when there are none. Files of a --dir scan with a document that has neither a kind nor an apiVersion, such as a Helm values file, or with a Helm Chart.yaml. Information only: the scan is not incomplete because of them.",
+      "required": ["count", "examples"],
+      "properties": {
+        "count": { "type": "integer", "minimum": 1 },
+        "examples": { "type": "array", "maxItems": 5, "items": { "type": "string" }, "description": "The first few paths, relative to the scanned directory." }
       }
     },
     "skippedNamespaces": {

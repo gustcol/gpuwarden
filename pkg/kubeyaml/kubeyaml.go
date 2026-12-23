@@ -76,6 +76,9 @@ type resolver struct {
 // walk visits every node once. Aliases are not followed: what they point at is
 // in the same document and is visited there.
 func (r *resolver) walk(n *yaml.Node) error {
+	if n.Style&yaml.TaggedStyle != 0 && !plainTags[n.ShortTag()] {
+		return &Refusal{n.Line, tagRefusal}
+	}
 	switch n.Kind {
 	case yaml.ScalarNode:
 		return scalar(n)
@@ -242,6 +245,9 @@ func keyName(n *yaml.Node) (string, error) {
 	line := n.Line
 	if n.Kind == yaml.AliasNode {
 		n = n.Alias
+	}
+	if n.Style&yaml.TaggedStyle != 0 && !plainTags[n.ShortTag()] {
+		return "", &Refusal{line, tagRefusal}
 	}
 	if n.Kind != yaml.ScalarNode {
 		return "", &Refusal{line, "a map key that is not a single value (is this a template that was not rendered?)"}

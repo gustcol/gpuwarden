@@ -32,13 +32,17 @@ type DirResult struct {
 	// incomplete.
 	Files   int
 	Skipped []SkippedInput
+	// Ignored lists the files with a document that is not a Kubernetes object
+	// (see kubeyaml.NotAnObject). They do not make a scan incomplete.
+	Ignored []string
 }
 
 // ScanDir reads every .yaml, .yml and .json file under dir. It does not stop
 // at a file it cannot use: a dangling symlink, a symlink that leaves dir, a
 // file that is unreadable, not a regular file or not valid YAML is listed in
 // Skipped and the scan goes on. An object that cannot be read as a Kubernetes
-// resource (see model.Malformed) is listed there too, once per object. The
+// resource (see model.Malformed) is listed there too, once per object. A
+// document that is no object, such as Helm values, is only noted in Ignored. The
 // reason never quotes file content beyond the parser's line and column. It
 // returns an error when dir itself cannot be read, or when manifest files
 // were found and every one of them was skipped.
@@ -141,12 +145,20 @@ func ScanDir(dir string) (DirResult, error) {
 				skip(shown, "is not valid YAML or JSON ("+parseLocation(err)+")", true)
 				continue
 			}
+			ignored := false
 			for i, r := range res {
+				if kubeyaml.NotAnObject(shown, r) {
+					ignored = true
+					continue
+				}
 				if why := model.Malformed(r); why != "" {
 					skip(shown, fmt.Sprintf("object %d is not a readable Kubernetes resource (%s) and was not checked", i+1, why), false)
 					continue
 				}
 				out.Resources = append(out.Resources, r)
+			}
+			if ignored {
+				out.Ignored = append(out.Ignored, shown)
 			}
 		}
 		return nil

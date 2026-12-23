@@ -43,7 +43,11 @@ type fileScan struct {
 			Namespaces []string
 		}
 		SkippedInputs []struct{ Path, Reason string }
-		Scope         struct{ SystemNamespaces []string }
+		IgnoredFiles  *struct {
+			Count    int
+			Examples []string
+		}
+		Scope struct{ SystemNamespaces []string }
 	}
 }
 
@@ -197,8 +201,6 @@ func TestYAMLThatHidesASetting(t *testing.T) {
 		"y":             "  hostPID: y\n  containers: [{name: c, securityContext: {privileged: Y}}]\n",
 		"int key":       "  hostPID: true\n  containers: [{name: c, securityContext: {privileged: true, 1: x}}]\n",
 		"bool key":      "  hostPID: true\n  true: x\n  containers: [{name: c, no: x, securityContext: {privileged: true}}]\n",
-		"tagged key":    "  hostPID: true\n  containers: [{name: c, securityContext: {!x privileged: true}}]\n",
-		"binary key":    "  hostPID: true\n  containers: [{name: c, securityContext: {!!binary cHJpdmlsZWdlZA==: true}}]\n",
 		"date key":      "  hostPID: true\n  containers: [{name: c, securityContext: {privileged: true, 2024-01-01: x}}]\n",
 		"merge":         "  hostPID: true\n  containers: [{name: c, securityContext: {<<: {privileged: true, 1: x}}}]\n",
 		"anchored bool": "  hostPID: &b yes\n  containers: [{name: c, securityContext: {privileged: *b}}]\n",
@@ -211,6 +213,12 @@ func TestYAMLThatHidesASetting(t *testing.T) {
 	for name, spec := range map[string]string{
 		"repeated key":         "  containers: [{name: c, securityContext: {privileged: true, privileged: false}}]\n",
 		"repeated after 1":     "  containers: [{name: c, securityContext: {1: a, \"1\": b, privileged: true}}]\n",
+		"own tag on a key":     "  containers: [{name: c, securityContext: {!x privileged: true}}]\n",
+		"lone tag on a merge":  "  containers: [{name: c, securityContext: {! <<: {privileged: true}}}]\n",
+		"anchored lone tag":    "  containers: [{name: c, securityContext: {&k ! <<: {privileged: true}}}]\n",
+		"verbatim tag":         "  hostPID: !<!> true\n  containers: [{name: c}]\n",
+		"escaped verbatim tag": "  hostPID: !<%21> true\n  containers: [{name: c}]\n",
+		"tag, line separator":  "  hostPID: !\u2028  true\n  containers: [{name: c}]\n",
 		"null key":             "  containers: [{name: c, securityContext: {~: a, privileged: true}}]\n",
 		"map as key":           "  containers: [{name: c, securityContext: {{a: b}: a, privileged: true}}]\n",
 		"late merge":           "  containers: [{name: c, securityContext: {privileged: false, <<: {privileged: true}}}]\n",
@@ -349,5 +357,65 @@ func TestMessagesOfAFileScan(t *testing.T) {
 	})
 	if code != 2 || !strings.Contains(errOut, note) {
 		t.Errorf("with --slurm-dir: exit %d, %q", code, errOut)
+	}
+}
+
+// A repository holds values files, CI config and patches next to manifests.
+// They are counted and do not make the scan incomplete.
+func TestFilesThatAreNotObjectsAreIgnored(t *testing.T) {
+	docs := []string{okPod}
+	for range 7 {
+		docs = append(docs, "replicas: 3\nimage: {repository: x}\n")
+	}
+	s := scanFiles(t, docs)
+	if s.code != 0 || len(s.report.SkippedInputs) != 0 {
+		t.Errorf("exit %d, skipped %+v", s.code, s.report.SkippedInputs)
+	}
+	if n := s.report.IgnoredFiles; n == nil || n.Count != 7 || len(n.Examples) != 5 || n.Examples[0] != "b.yaml" {
+		t.Errorf("ignoredFiles = %+v", n)
+	}
+	if !strings.Contains(s.errOut, "in 7 files") || !strings.Contains(s.errOut, "f.yaml and 2 more") {
+		t.Errorf("stderr: %q", s.errOut)
+	}
+	// The rest of such a file is still read.
+	s = scanFiles(t, []string{okPod, "replicas: 3\n---\n" + hostPod("tenant-a")})
+	if s.code != 1 || !s.has("GPW-002", "evil") || s.report.IgnoredFiles == nil {
+		t.Errorf("values and a pod: exit %d, %+v", s.code, s.report)
+	}
+	if s = scanFiles(t, []string{okPod}); s.report.IgnoredFiles != nil {
+		t.Errorf("nothing to ignore: %+v", s.report.IgnoredFiles)
+	}
+	// Nothing but such files is not a clean scan.
+	if s = scanFiles(t, docs[1:]); s.code != 3 {
+		t.Errorf("no object at all: exit %d", s.code)
+	}
+	bare := "metadata: {name: evil, namespace: tenant-a}\nspec: {hostPID: true}\n"
+	for _, head := range []string{"kind: Pod\n", "apiVersion: v1\n", "Kind: Pod\nAPIVersion: v1\n", "\"ki\\u200bnd\": Pod\n", "kind: \"\"\n", "kind: 1\napiVersion: 2\n"} {
+		if s = scanFiles(t, []string{okPod, head + bare}); s.code != 3 || s.report.IgnoredFiles != nil {
+			t.Errorf("%q: exit %d, ignored %+v", head, s.code, s.report.IgnoredFiles)
+		}
+	}
+}
+
+// A chart next to manifests is ignored by its file name and its shape.
+func TestHelmChartFileIsIgnored(t *testing.T) {
+	const chart = "apiVersion: v2\nname: web\nversion: 1.0.0\n"
+	for _, c := range []struct {
+		file, text string
+		code       int
+	}{
+		{"Chart.yaml", chart, 0},
+		{"Chart.yaml", hostPod("tenant-a") + "name: web\nversion: 1.0.0\n", 1},
+		{"Chart.yaml", chart + "Kind: Pod\n", 3},
+		{"Chart.yaml", chart + "spec: {hostPID: true}\n", 3},
+		{"pod.yaml", chart, 3},
+	} {
+		dir := t.TempDir()
+		writeFile(t, dir, "ok.yaml", okPod)
+		writeFile(t, dir, c.file, c.text)
+		code, _, _ := capture(t, func() int { return scan([]string{"--dir", dir}) })
+		if code != c.code {
+			t.Errorf("%s %q: exit %d, want %d", c.file, c.text, code, c.code)
+		}
 	}
 }

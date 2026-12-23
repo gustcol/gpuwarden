@@ -119,7 +119,9 @@ type notRead string
 
 // NotRead stands for a part of the input that holds no object. Malformed
 // returns the reason, so the reader reports it like any unreadable object.
-func NotRead(reason string) Resource { return Resource{"": notRead(reason)} }
+func NotRead(reason string) Resource {
+	return Resource{"": notRead(reason), "kind": "", "apiVersion": ""}
+}
 
 // field is a dotted path in an object and the type its value must have. A
 // missing or null value is fine, and so is a missing parent.

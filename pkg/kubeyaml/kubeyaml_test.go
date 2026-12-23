@@ -23,7 +23,9 @@ func decode(text string) (map[string]any, error) {
 	if node.IsZero() { // an empty text has no document
 		return nil, nil
 	}
-	loneTags([]byte(text), &node)
+	if err := checkTags([]byte(text), &node); err != nil {
+		return nil, err
+	}
 	return Decode(&node)
 }
 

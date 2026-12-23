@@ -62,8 +62,9 @@ production.
   the report lists them as not checked.
 - Manifest files are read the way kubectl reads them, so `privileged: yes` and
   objects behind unusual separators are seen. A file with more than one meaning,
-  an object without a `kind`, or a `--namespace` that no object is in makes the
-  scan incomplete (exit 3).
+  an object with only one of `kind` and `apiVersion`, or a `--namespace` that no
+  object is in makes the scan incomplete (exit 3). Files that hold no Kubernetes
+  object, such as Helm values or a `Chart.yaml`, are ignored with a note.
 
 ### What has been tested
 

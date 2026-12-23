@@ -315,6 +315,7 @@ func scan(args []string) (code int) {
 	opts.SystemNamespaces = systemNS.list()
 	var clusterInfo collect.ClusterInfo
 	var skippedInputs []collect.SkippedInput
+	var ignored *report.IgnoredFiles
 	if len(opts.PlatformNamespaces) > 0 {
 		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not counted as tenants by GPW-034 to GPW-039: %s\n",
 			strings.Join(opts.PlatformNamespaces, ", "))
@@ -349,6 +350,14 @@ func scan(args []string) (code int) {
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			return 2
+		}
+		if ignored = report.BuildIgnored(dr.Ignored); ignored != nil {
+			more := ""
+			if n := ignored.Count - len(ignored.Examples); n > 0 {
+				more = fmt.Sprintf(" and %d more", n)
+			}
+			fmt.Fprintf(os.Stderr, "note: ignored what is not a Kubernetes object, such as Helm values, in %d files: %s%s\n",
+				ignored.Count, strings.Join(ignored.Examples, ", "), more)
 		}
 		resources, skippedInputs = dr.Resources, dr.Skipped
 		if countObjects(resources) == 0 {
@@ -431,8 +440,8 @@ func scan(args []string) (code int) {
 			PlatformNamespaces: opts.PlatformNamespaces, SystemNamespaces: opts.SystemNamespaces,
 			SkippedResources: skippedResources, SkippedNamespaces: skippedNamespaces,
 			TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
-			SkippedInputs: reportInputs(skippedInputs),
-			FailOn:        recordedFailOn, Profile: eff.Profile,
+			SkippedInputs: reportInputs(skippedInputs), IgnoredFiles: ignored,
+			FailOn: recordedFailOn, Profile: eff.Profile,
 			ClusterServer: clusterInfo.Server, ClusterContext: clusterInfo.Context,
 			Cluster:   report.BuildCluster(resources, serverVersion),
 			Inventory: report.BuildInventory(resources, opts),

@@ -198,10 +198,17 @@ func yamlChunk(text []byte, line int, fn func(map[string]any) error) error {
 		}
 		return moveLine(err, line-1)
 	}
-	loneTags(text, &node)
-	doc, err := Decode(&node)
-	if err != nil {
-		return moveLine(err, line-1)
+	// kubectl refuses a document that is not an object. It stands for an empty
+	// one here, whatever tags or keys it uses.
+	doc := map[string]any{}
+	if mayBeObject(&node) {
+		err := checkTags(text, &node)
+		if err == nil {
+			doc, err = Decode(&node)
+		}
+		if err != nil {
+			return moveLine(err, line-1)
+		}
 	}
 	// "..." or a lone carriage return can end a document too. kubectl does not
 	// read what follows.
@@ -213,41 +220,6 @@ func yamlChunk(text []byte, line int, fn func(map[string]any) error) error {
 		return nil
 	}
 	return fn(doc)
-}
-
-// loneTag matches the source of a value with the tag "!", which makes it a
-// string. yaml.v3 drops that tag, and "! true" would be read as a boolean.
-var loneTag = regexp.MustCompile(`^(?:&[^\s,\[\]{}]+(?:\s|#[^\r\n]*)+)?!(?:\s|$)`)
-
-var lineBreak = regexp.MustCompile("\r\n|[\r\n\u0085\u2028\u2029]")
-
-// loneTags marks those values in a parsed text as strings.
-func loneTags(text []byte, doc *yaml.Node) {
-	if !bytes.ContainsRune(text, '!') {
-		return
-	}
-	text = bytes.TrimPrefix(text, []byte("\ufeff"))
-	starts := []int{0} // of each line
-	for _, at := range lineBreak.FindAllIndex(text, -1) {
-		starts = append(starts, at[1])
-	}
-	var walk func(n *yaml.Node)
-	walk = func(n *yaml.Node) {
-		if n.Kind == yaml.ScalarNode && n.Line >= 1 && n.Line <= len(starts) {
-			from := text[starts[n.Line-1]:]
-			for i := 1; i < n.Column && len(from) > 0; i++ {
-				_, size := utf8.DecodeRune(from)
-				from = from[size:]
-			}
-			if loneTag.Match(from) {
-				n.Tag, n.Style = strTag, n.Style|yaml.TaggedStyle
-			}
-		}
-		for _, c := range n.Content {
-			walk(c)
-		}
-	}
-	walk(doc)
 }
 
 var lineNumber = regexp.MustCompile(`line (\d+)`)

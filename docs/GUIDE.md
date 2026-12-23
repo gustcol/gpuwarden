@@ -146,14 +146,28 @@ The scanner reads manifests the way kubectl does (`sigs.k8s.io/yaml`), so
 is the string `"1"`. It also cuts a file into documents where kubectl does: at
 every line that starts with `---`, before any YAML is read, or into JSON values
 when the file starts with `{`. Values and files were compared with
-`sigs.k8s.io/yaml` 1.6.0 and `k8s.io/cli-runtime` 0.38.0. A file is not read, and the scan exits 3, when it has no single meaning: a
+`sigs.k8s.io/yaml` 1.6.0 and `k8s.io/cli-runtime` 0.38.0.
+
+A file is not read, and the scan exits 3, when it has no single meaning: a
 repeated key, a merge key (`<<`) after a field it also sets, a map or null as a
-key, text after `...`, or text on a separator line. The same goes for a security field with the wrong type, such as
-`privileged: "true"`, for a list item that is not an object, and for any
-object without a `kind` or `apiVersion`. So a folder that also holds other YAML,
-such as a Helm `values.yaml` or a `kustomization.yaml` without a kind, exits 3.
-`kubectl apply -f` reports an error for it too. Scan the rendered manifests in a
-folder of their own. The reason is under `skippedInputs`.
+key, text after `...`, or text on a separator line. An object may use only the
+plain YAML tags: `!!str`, `!!int`, `!!bool`, `!!float`, `!!null`, `!!map`, `!!seq`
+and `!!binary`. The same goes for a security field with the wrong type, such as
+`privileged: "true"`, for a list item that is not an object, and for an
+object with only one of `kind` and `apiVersion`. The reason is under
+`skippedInputs`.
+
+A document with neither `kind` nor `apiVersion`, such as a Helm `values.yaml` or a
+CI config, is ignored, because kubectl refuses to apply it. So is the `Chart.yaml`
+of a Helm chart, which has an `apiVersion` and no `kind`. The scan stays
+complete, and it says on stderr and under `ignoredFiles` how many files that were
+and names a few. When a key only looks like one of the two (`Kind`, or `kind` with
+an invisible character in it), the scan exits 3.
+
+Scan rendered output, not sources: `helm template` or `kustomize build` into a
+folder, then `scan --dir` on that folder. A Kustomize patch without a kind is
+ignored here and still changes what is applied, and so do Helm values. A chart
+template is usually not valid YAML before it is rendered, which gives exit 3.
 
 ### Demos without a GPU
 

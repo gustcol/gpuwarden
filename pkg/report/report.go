@@ -45,6 +45,10 @@ type Report struct {
 	// --namespace that no object in the files is in. Any entry makes the scan
 	// incomplete. Optional, left out when empty.
 	SkippedInputs []SkippedInput `json:"skippedInputs,omitempty"`
+	// IgnoredFiles says how many files of a --dir scan hold something that is
+	// not a Kubernetes object. It is information: the scan stays complete.
+	// Optional, left out when there are none.
+	IgnoredFiles *IgnoredFiles `json:"ignoredFiles,omitempty"`
 	// SkippedNamespaces says what was left out because it is in a system
 	// namespace. Optional, left out when nothing was.
 	SkippedNamespaces *SkippedNamespaces `json:"skippedNamespaces,omitempty"`
@@ -96,6 +100,21 @@ type SkippedRule struct {
 type SkippedInput struct {
 	Path   string `json:"path"`
 	Reason string `json:"reason"`
+}
+
+// IgnoredFiles counts files with a document that is not a Kubernetes object
+// (see kubeyaml.NotAnObject), and names a few of them.
+type IgnoredFiles struct {
+	Count    int      `json:"count"`
+	Examples []string `json:"examples"`
+}
+
+// BuildIgnored returns nil when there are no paths.
+func BuildIgnored(paths []string) *IgnoredFiles {
+	if len(paths) == 0 {
+		return nil
+	}
+	return &IgnoredFiles{Count: len(paths), Examples: paths[:min(len(paths), 5)]}
 }
 
 // SkippedNamespaces are system namespaces that no rule looked at.
@@ -182,6 +201,7 @@ type Input struct {
 	PlatformSource string
 	Skips          []rules.Skip // rules that did not run, and why
 	SkippedInputs  []SkippedInput
+	IgnoredFiles   *IgnoredFiles
 	Started        time.Time
 	Finished       time.Time
 	Rules          []rules.Rule
@@ -285,6 +305,7 @@ func Build(in Input) Report {
 		SkippedRules:      skipped,
 		Notes:             notes,
 		SkippedInputs:     in.SkippedInputs,
+		IgnoredFiles:      in.IgnoredFiles,
 		SchemaVersion:     SchemaVersion,
 		Tool:              Tool{Name: "gpuwarden", Version: in.Version},
 		Source:            Source{Type: in.SourceType, Location: in.SourceLoc},
