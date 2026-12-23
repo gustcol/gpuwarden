@@ -48,7 +48,7 @@ func closedAddress(t *testing.T) string {
 
 // The real script, run with sh, wget and awk against a stub exporter.
 func TestB6ClientScript(t *testing.T) {
-	for _, tool := range []string{"sh", "wget", "awk", "timeout", "head"} {
+	for _, tool := range []string{"sh", "wget", "awk", "timeout", "head", "nc"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Skip(tool + " is not installed")
 		}
@@ -79,22 +79,19 @@ func TestB6ClientScript(t *testing.T) {
 		want    Outcome
 		say     string
 	}{
-		"open":                 {one(proofLive, open), control, Found, "other namespaces are visible"},
-		"only its own labels":  {one(proofLive, ownOnly), control, Found, "no pod labels of other namespaces"},
-		"upper case labels":    {one(proofLive, upper), control, Found, "other namespaces are visible"},
-		"one of two is open":   {[]Target{{closed, proofLive}, {open, proofLive}}, control, Found, "other namespaces are visible"},
-		"password":             {one(proofNone, password), control, NotFound, "asks for a password"},
-		"forbidden":            {one(proofNone, forbidden), control, NotFound, "asks for a password"},
-		"silent and live":      {one(proofLive, silent), control, NotFound, "no answer"},
-		"another port closed":  {[]Target{{closed, proofOther}, {silent, proofLive}}, control, NotFound, "no answer"},
-		"silent, no proof":     {one(proofNone, silent), control, Errored, "nothing shows"},
-		"wrong port":           {one(proofNone, closed), control, Errored, "nothing shows"},
+		"open":                {one(proofLive, open), control, Found, "other namespaces are visible"},
+		"only its own labels": {one(proofLive, ownOnly), control, Found, "no pod labels of other namespaces"},
+		"upper case labels":   {one(proofLive, upper), control, Found, "other namespaces are visible"},
+		"one of two is open":  {[]Target{{closed, proofLive}, {open, proofLive}}, control, Found, "other namespaces are visible"},
+		"password":            {one(proofNone, password), control, NotFound, "asks for a password"},
+		"forbidden":           {one(proofNone, forbidden), control, Errored, "status 403"},
+		// Every one of these opens a connection or has it refused, so none is blocked.
+		"silent and live":      {one(proofLive, silent), control, Errored, "gave no answer"},
+		"wrong port":           {one(proofNone, closed), control, Errored, "refused"},
 		"live but refused":     {one(proofLive, closed), control, Errored, "refused"},
-		"only other ports":     {one(proofOther, closed), control, Errored, "no answer"},
 		"tls":                  {one(proofLive, tls), control, Errored, "status 400"},
 		"not metrics":          {one(proofLive, page), control, Errored, "not metrics"},
-		"one odd":              {[]Target{{silent, proofLive}, {tls, proofLive}}, control, Errored, "status 400"},
-		"egress closed":        {one(proofLive, silent), silent, Errored, "own egress may be closed"},
+		"one odd":              {[]Target{{closed, proofLive}, {tls, proofLive}}, control, Errored, "status 400"},
 		"open without control": {one(proofLive, open), closed, Found, "other namespaces are visible"},
 		"unknown name":         {one(proofNone, "nosuch.invalid:9400"), control, Errored, "does not resolve"},
 		// Nothing in an answer reads as another status or reaches the output.
@@ -310,7 +307,7 @@ func TestB6Proof(t *testing.T) {
 		want []Target
 	}{
 		"named metrics first, probe by name": {pod(two, `,"readinessProbe":{"httpGet":{"port":"metrics"}}`),
-			[]Target{{"10.0.0.1:9500", proofLive}, {"10.0.0.1:8081", proofOther}}},
+			[]Target{{"10.0.0.1:9500", proofLive}, {"10.0.0.1:8081", proofNone}}},
 		"probe port that is not declared": {pod(`[]`, `,"readinessProbe":{"tcpSocket":{"port":9999}}`), []Target{{"10.0.0.1:9999", proofLive}}},
 		"no probe":                        {pod(two, ""), []Target{{"10.0.0.1:9500", proofNone}, {"10.0.0.1:8081", proofNone}}},
 		"probe of another host":           {pod(`[]`, `,"readinessProbe":{"httpGet":{"port":9400,"host":"x"}}`), []Target{{"10.0.0.1:9400", proofNone}}},

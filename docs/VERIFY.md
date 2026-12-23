@@ -297,16 +297,24 @@ the same thing from the configuration as GPW-067.
   most 8 MiB. For another exporter, or a Service or node address, pass
   `--metrics-target host:port`.
 
-No answer only means blocked when something shows that the exporter serves on
-that port. The probe takes the pod's `readinessProbe` (`httpGet` or
-`tcpSocket`) for that: the kubelet reaches the port and the pod is Ready. The
-GPU Operator and the dcgm-exporter chart both set one.
+The client first tests the TCP connect with `nc`, then fetches. A connection
+that opens proves the port is reachable, whatever comes back. A dropped connect
+only means blocked when something shows that the exporter serves on that port.
+The probe takes the pod's `readinessProbe` (`httpGet` or `tcpSocket`) for
+that: the kubelet reaches the port and the pod is Ready. The GPU Operator and
+the dcgm-exporter chart both set one. The exporter's container is the one whose
+image is named `dcgm-exporter`; in a pod with no such image, such as a renamed
+mirror, no port counts as shown.
 
 | Isolated result | Meaning |
 | --- | --- |
 | FOUND (LEAK) | the pod got metrics. The detail says whether pod labels of other namespaces were in them at that moment |
-| NOT_FOUND (PASS) | the exporter asked for a password (401 or 403), or gave no answer on a port the kubelet probes while a stub in `gpuwarden-e4` did answer the same pod |
-| ERROR (INCONCLUSIVE) | could not tell: no ready exporter pod found or the pods could not be listed; no answer or a refused connection on a port nothing shows to be live; a refused connection on a live port; an answer that was not metrics (for example TLS) or did not finish in time; a name that did not resolve; only some of the ports were tried; or the pod could not reach the stub either |
+| NOT_FOUND (PASS) | for every address tried, the connect timed out on a port the kubelet probes, or the identified exporter asked for a password (401). After a timeout, the same pod must also reach a stub in `gpuwarden-e4` |
+| ERROR (INCONCLUSIVE) | everything else: no ready exporter pod or the pods could not be listed; the connection opened and gave no metrics (nothing, another status, other content, TLS, or cut off); the connection was refused; a timeout on a port nothing shows to be live; a name that did not resolve; only some of the ports were tried; or the pod could not reach the stub either |
+
+A network plugin that rejects a connection instead of dropping it gives a
+refused connection, which looks the same as nothing listening, so B6 says it
+could not tell there.
 
 The client reads the answer as a stream and keeps none of it. Only the address,
 a three digit status and the yes or no about other namespaces reach the logs,
@@ -332,10 +340,10 @@ namespace, so egress rules in a tenant namespace do not protect the exporter.
 Limits: B6 tests one tenant namespace and the pod network only, not node
 ports or load balancers unless you name one with `--metrics-target`. Nothing
 shows that a target you type is live, so it can report a leak or a password,
-but never "blocked" for silence. A port that accepts the connection and then
-says nothing looks the same as a dropped one, and on a live port counts as no
-answer. The script is tested with GNU and BusyBox wget against a stub server.
-The probe has not run on a cluster.
+but never "blocked" for a timeout. A pod that declares more ports than the one
+the kubelet probes does not pass on timeouts either. The script is tested with
+GNU and BusyBox tools against a stub server. The probe has not run on a
+cluster.
 
 ## GPU flags (B1 and B5)
 

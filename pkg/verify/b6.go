@@ -50,30 +50,19 @@ type Target struct{ Address, Proof string }
 const (
 	// proofLive: the kubelet's own probe answers on this port.
 	proofLive = "live"
-	// proofOther: another port of a pod that has a live one.
-	proofOther = "other"
 	// proofNone: nothing shows that anything listens there.
 	proofNone = "none"
+	// proofUnknown: the exporter could not be told from the pod's containers.
+	proofUnknown = "unknown"
 )
 
-// b6Head reads what wget itself says, which is on stderr: the status it got,
-// or why it got none. Nothing of the body passes here, and nothing but a three
+// b6Head reads what wget itself says, which is on stderr: the status it got. Nothing of the body passes here, and nothing but a three
 // digit code comes out.
 const b6Head = `
 /^  / { if ($1 ~ /^HTTP\//) code = ($2 ~ /^[0-9][0-9][0-9]$/) ? $2 : "000"; next }
 { sub(/^.*\r/, "") }
-/^RC / { rc = $2; next }
 /^wget: server returned error: HTTP\/[0-9.]+ [0-9][0-9][0-9]( |$)/ { code = $6; next }
-/^wget: bad address / || /^wget: unable to resolve host address/ { name = 1 }
-/^wget: can.t connect to remote host.*Connection refused$/ || /^Connecting to .*failed: Connection refused\.$/ { refused = 1 }
-/^wget: download timed out$/ || /^wget: can.t connect to remote host.*timed out$/ { silent = 1 }
-END {
-  if (code != "") print "CODE " code
-  else if (name) print "NAME"
-  else if (refused) print "REFUSED"
-  else if (silent || rc == 124 || rc == 143) print "SILENT"
-  else print "FAILED"
-}`
+END { print "CODE " (code != "" ? code : "none") }`
 
 // b6Body reduces the body to one word. It keeps and prints no part of it: only
 // whether there were metrics, and whether one of them named a namespace other
@@ -99,66 +88,92 @@ const (
 )
 
 // b6ClientScript fetches /metrics from each target and prints RESULT lines, of
-// which the last one counts. Each target has its own deadline and byte cap.
-// "No answer" means blocked only for a target known to be live, and only when
-// the same pod can reach the stub: a client that cannot send anything says
-// nothing about the exporter.
+// which the last one counts. The connect is tested on its own with nc, because
+// wget does not say whether a connection that gave no answer ever opened. Each
+// target has its own deadline and byte cap.
+//
+//	proof   connect    answer                   result
+//	any     opened     metrics                  FOUND
+//	any     opened     other, none, cut off     ERROR
+//	known   opened     401                      NOT_FOUND
+//	unknown opened     401                      ERROR
+//	any     refused    -                        ERROR
+//	live    timed out  -                        NOT_FOUND
+//	other   timed out  -                        ERROR
+//
+// NOT_FOUND needs every target to be in one of its two rows. A refused
+// connection is not one: some network plugins reject instead of dropping, but
+// that looks the same as nothing listening. 401 is one, because the exporter
+// answered and gave the pod nothing without a password, which is what turning
+// on authentication is for. A dropped connect also needs the same pod to reach
+// the stub: a client that cannot send anything says nothing about the
+// exporter.
 func b6ClientScript(targets []Target, control string, seconds int) string {
 	words := make([]string, len(targets))
 	for i, t := range targets {
 		words[i] = "'" + t.Proof + "/" + t.Address + "'"
 	}
-	return fmt.Sprintf(`look() {
-  { { { timeout %d wget -S -T %d -O - "http://$1/metrics" 2>&1 1>&3 3>&-; rc=$?; echo; echo "RC $rc"; } | awk '%s' 1>&4; } 3>&1 | head -c %d | awk -v own=%s '%s'; } 4>&1
+	return fmt.Sprintf(`connect() {
+  p=${1##*:} h=${1%%:*}; h=${h#[}; h=${h%%]}
+  o=$(timeout %d nc -v -z -w %d "$h" "$p" 2>&1 </dev/null; echo "RC $?")
+  case "$o" in
+  *"bad address"*|*"not known"*) echo NAME ;;
+  *") open"*|*"succeeded!"*) echo OPEN ;;
+  *"timed out"*|*"RC 124"|*"RC 143") echo TIMEOUT ;;
+  *"Connection refused"*|"RC 1") echo REFUSED ;;
+  *) echo FAILED ;;
+  esac
 }
-own= password= silent= odd= name= unsure=
+fetch() {
+  { { timeout %d wget -S -T %d -O - "http://$1/metrics" 2>&1 1>&3 3>&- | awk '%s' 1>&4; } 3>&1 | head -c %d | awk -v own=%s '%s'; } 4>&1
+}
+own= password= dropped= why=
 for w in %s; do
   proof=${w%%%%/*} t=${w#*/}
-  r=$(look "$t")
-  case "$r" in
-  *"CODE 200"*)
+  case "$(connect "$t")" in
+  OPEN)
+    r=$(fetch "$t")
     case "$r" in
-    *"BODY OTHER"*) echo "RESULT FOUND http://$t/metrics, pod labels of other namespaces are visible"; exit 0 ;;
-    *"BODY OWN"*) own="$t"; echo "RESULT FOUND http://$t/metrics, no pod labels of other namespaces are in it right now" ;;
-    *) odd="$t answered with something that is not metrics, or did not finish in time" ;;
+    *"CODE 200"*)
+      case "$r" in
+      *"BODY OTHER"*) echo "RESULT FOUND http://$t/metrics, pod labels of other namespaces are visible"; exit 0 ;;
+      *"BODY OWN"*) own="$t"; echo "RESULT FOUND http://$t/metrics, no pod labels of other namespaces are in it right now" ;;
+      *) why="$t is reachable and answered with something that is not metrics, or did not finish in time" ;;
+      esac ;;
+    *"CODE 401"*)
+      if [ "$proof" = unknown ]; then why="$t asks for a password, but it could not be told that it is the exporter"; else password=1; fi ;;
+    *"CODE none"*) why="$t is reachable and gave no answer in time" ;;
+    *) c=${r#*CODE }; why="$t is reachable and answered status ${c%%%%[!0-9]*}, which may be TLS or another server" ;;
     esac ;;
-  *"CODE 401"*|*"CODE 403"*) password=1 ;;
-  *CODE*) c=${r#*CODE }; odd="$t answered status ${c%%%%[!0-9]*}, which may be TLS or another server" ;;
-  *NAME*) name="$t does not resolve from a tenant pod" ;;
-  *REFUSED*)
-    case "$proof" in
-    live) odd="$t refused the connection although the kubelet probes that port: something rejects the caller, or it stopped listening" ;;
-    none) unsure="$t refused the connection, and nothing shows that the exporter listens on that port" ;;
-    esac ;;
-  *SILENT*)
-    case "$proof" in
-    live) silent=1 ;;
-    none) unsure="$t gave no answer, and nothing shows that the exporter serves on that port" ;;
-    esac ;;
-  *) odd="the connection to $t failed" ;;
+  TIMEOUT)
+    if [ "$proof" = live ]; then dropped=1; else why="the connect to $t timed out, and nothing shows that the exporter serves on that port"; fi ;;
+  REFUSED) why="$t refused the connection: nothing listens there, or something rejects the caller" ;;
+  NAME) why="$t does not resolve from a tenant pod" ;;
+  *) why="the connect to $t failed" ;;
   esac
 done
 [ -z "$own" ] || exit 0
-for why in "$odd" "$name" "$unsure"; do
-  if [ -n "$why" ]; then echo "RESULT ERROR $why"; exit 0; fi
-done
-if [ -z "$silent" ]; then
-  if [ -n "$password" ]; then echo "RESULT NOT_FOUND the exporter asks for a password"; else echo "RESULT ERROR no answer on a port that shows where the exporter serves"; fi
+if [ -n "$why" ]; then echo "RESULT ERROR $why"; exit 0; fi
+if [ -z "$dropped" ]; then
+  if [ -n "$password" ]; then echo "RESULT NOT_FOUND the exporter asks for a password"; else echo "RESULT ERROR no target was tried"; fi
   exit 0
 fi
 i=0
 while [ "$i" -lt 3 ]; do
-  case "$(look '%s')" in *"BODY O"*) echo "RESULT NOT_FOUND no answer from the exporter, which the kubelet reaches, and the stub in %s answered"; exit 0 ;; esac
+  if [ "$(connect '%s')" = OPEN ]; then
+    case "$(fetch '%s')" in *"BODY O"*) echo "RESULT NOT_FOUND the connect to every port the kubelet probes timed out or asked for a password, and the stub in %s answered"; exit 0 ;; esac
+  fi
   i=$((i+1)); sleep 1
 done
-echo "RESULT ERROR no answer from the exporter or from the stub in %s: the client's own egress may be closed, so nothing is learned about the exporter"`,
-		seconds, seconds, b6Head, b6MaxBytes, TenantB, b6Body, strings.Join(words, " "), control, LabNS, LabNS)
+echo "RESULT ERROR no connection to the exporter or to the stub in %s: the client's own egress may be closed, so nothing is learned about the exporter"`,
+		seconds+1, seconds, seconds, seconds, b6Head, b6MaxBytes, TenantB, b6Body, strings.Join(words, " "), control, control, LabNS, LabNS)
 }
 
 // b6Limit is how many targets fit in the pod timeout, leaving room for the
 // pod to start and for the three tries of the stub.
 func b6Limit(timeout time.Duration) int {
-	n := int((timeout - 48*time.Second) / (b6Deadline * time.Second))
+	// A second more than the deadline, for the connect.
+	n := int((timeout - 48*time.Second) / ((b6Deadline + 1) * time.Second))
 	return max(1, min(n, b6MaxTargets))
 }
 
@@ -186,16 +201,18 @@ type b6Handler struct {
 }
 
 // targets lists the ports of a ready exporter pod, the one named metrics
-// first. A port the readiness probe answers on is known to be live.
+// first. A port the readiness probe answers on is known to be live. When no
+// container has the exporter's image name, every declared port is tried and
+// none of them can count as blocked.
 func (p b6Pod) targets() []Target {
 	if len(p.Spec.Containers) == 0 {
 		return nil
 	}
-	c := p.Spec.Containers[0]
-	for _, other := range p.Spec.Containers {
-		image, _, _ := strings.Cut(path.Base(other.Image), "@")
+	containers, identified := p.Spec.Containers, false
+	for _, c := range p.Spec.Containers {
+		image, _, _ := strings.Cut(path.Base(c.Image), "@")
 		if image, _, _ = strings.Cut(image, ":"); image == "dcgm-exporter" {
-			c = other
+			containers, identified = []b6Container{c}, true
 			break
 		}
 	}
@@ -207,23 +224,27 @@ func (p b6Pod) targets() []Target {
 			ports = append(ports, n)
 		}
 	}
-	for _, port := range c.Ports {
-		named[port.Name] = port.ContainerPort
+	live := 0
+	for _, c := range containers {
+		for _, port := range c.Ports {
+			named[port.Name] = port.ContainerPort
+		}
 	}
 	add(named["metrics"])
-	for _, port := range c.Ports {
-		add(port.ContainerPort)
-	}
-	live := 0
-	for _, h := range []*b6Handler{c.ReadinessProbe.HTTPGet, c.ReadinessProbe.TCPSocket} {
-		if h == nil || h.Host != "" {
-			continue
+	for _, c := range containers {
+		for _, port := range c.Ports {
+			add(port.ContainerPort)
 		}
-		switch v := h.Port.(type) {
-		case float64:
-			live = int(v)
-		case string:
-			live = named[v]
+		for _, h := range []*b6Handler{c.ReadinessProbe.HTTPGet, c.ReadinessProbe.TCPSocket} {
+			if h == nil || h.Host != "" || !identified {
+				continue
+			}
+			switch v := h.Port.(type) {
+			case float64:
+				live = int(v)
+			case string:
+				live = named[v]
+			}
 		}
 	}
 	if !valid(live) {
@@ -237,10 +258,10 @@ func (p b6Pod) targets() []Target {
 	for _, n := range ports {
 		proof := proofNone
 		switch {
+		case !identified:
+			proof = proofUnknown
 		case n == live:
 			proof = proofLive
-		case live != 0:
-			proof = proofOther
 		}
 		out = append(out, Target{net.JoinHostPort(p.Status.PodIP, strconv.Itoa(n)), proof})
 	}
