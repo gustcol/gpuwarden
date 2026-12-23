@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestNodeCheckExitCodes(t *testing.T) {
@@ -98,5 +99,49 @@ func TestNodeCheckExampleHooks(t *testing.T) {
 				t.Errorf("nhc with %q: %q lacks %q", body, out, w)
 			}
 		}
+	}
+}
+
+// A process stuck in the kernel cannot be killed. The hooks must not wait for
+// it, nor for a logger that hangs.
+func TestNodeCheckHooksDoNotWaitForAStuckProcess(t *testing.T) {
+	dir, err := filepath.Abs("../../deploy/node-check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	script := func(name, body string) string {
+		p := filepath.Join(bin, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	// The child keeps the output open after the parent is gone, as a process
+	// that SIGKILL cannot end would.
+	stuck := script("stuck", "sleep 40 & exec sleep 40")
+	quick := script("quick", "echo CRITICAL")
+	hang := script("logger", "exec sleep 40")
+	nhc := `die() { :; }; log() { :; }; . ` + filepath.Join(dir, "gpuwarden.nhc") + `; check_gpuwarden_node`
+	for _, tc := range []struct{ name, command, bin, logger string }{
+		{"prolog", filepath.Join(dir, "slurm-prolog.sh"), stuck, "true"},
+		{"epilog", filepath.Join(dir, "slurm-epilog.sh"), stuck, "true"},
+		{"healthcheck", filepath.Join(dir, "slurm-healthcheck.sh"), stuck, "true"},
+		{"nhc", nhc, stuck, "true"},
+		{"logger", filepath.Join(dir, "slurm-epilog.sh"), quick, hang},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cmd := exec.Command("bash", "-c", tc.command)
+			cmd.Env = []string{"PATH=/usr/bin:/bin", "GPUWARDEN_BIN=" + tc.bin, "GPUWARDEN_LOGGER=" + tc.logger, "GPUWARDEN_WAIT=1"}
+			start := time.Now()
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Errorf("%v: %s", err, out)
+			}
+			if took := time.Since(start); took > 9*time.Second {
+				t.Errorf("waited %v", took)
+			}
+		})
 	}
 }

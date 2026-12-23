@@ -8,11 +8,8 @@
 package nodecheck
 
 import (
-	"io/fs"
-	"os"
 	"slices"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -64,19 +61,10 @@ type Options struct {
 	Skip         []string      // check IDs not to run
 	Details      bool
 
-	// owner returns the user ID of a file. Tests replace it, because they
-	// cannot give files to other users.
-	owner func(path string, info fs.FileInfo) (uint32, bool)
-	// statFD follows the link of an open file. Tests replace it.
-	statFD func(path string) (fs.FileInfo, error)
-}
-
-func fileOwner(_ string, info fs.FileInfo) (uint32, bool) {
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok {
-		return 0, false
-	}
-	return st.Uid, true
+	// statFD follows the link of an open file and statEntry does not follow
+	// one. Tests replace them, to stall or to give files to other users.
+	statFD    func(path string) (fileStat, error)
+	statEntry func(path string) (fileStat, error)
 }
 
 type check struct {
@@ -126,10 +114,10 @@ func newHost(opt Options) *host {
 		opt.MinUID = DefaultMinUID
 	}
 	if opt.statFD == nil {
-		opt.statFD = os.Stat
+		opt.statFD = func(path string) (fileStat, error) { return statNoSync(path, true) }
 	}
-	if opt.owner == nil {
-		opt.owner = fileOwner
+	if opt.statEntry == nil {
+		opt.statEntry = func(path string) (fileStat, error) { return statNoSync(path, false) }
 	}
 	h := &host{opt: opt, stopBy: time.Now().Add(opt.Timeout - opt.Timeout/10)}
 	h.procs = sync.OnceValues(h.readProcs)

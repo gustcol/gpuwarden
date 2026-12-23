@@ -17,8 +17,11 @@ import (
 )
 
 const (
-	maxDetails = 20
-	maxFDs     = 4096 // open files read per process
+	maxDetails  = 20
+	maxFDs      = 4096    // open files read per table of files
+	maxProcFDs  = 1 << 16 // open files read per process, over all its threads
+	maxTasks    = 512     // threads whose files are read, per process
+	maxMapLines = 1 << 17 // lines of maps read per process
 )
 
 type process struct {
@@ -29,12 +32,26 @@ type process struct {
 	// placeholder marks the "slurmstepd infinity" that only keeps the cgroup
 	// scope alive and runs no job.
 	placeholder bool
+	origin      origin // only set for root's slurmd and slurmstepd
+	start       string // start time, to tell a process from a later one with its ID
+	zombie      bool   // ended, with no thread left, waiting to be collected
 }
+
+// Whether a root process named slurmd or slurmstepd is this node's own.
+type origin int
+
+const (
+	foreign    origin = iota // another program, or a container's
+	genuine                  // the program, in the namespaces of process 1
+	unverified               // its program or namespaces cannot be read
+)
 
 // slurmNode is what the node itself says about Slurm and its running jobs.
 type slurmNode struct {
 	isSlurm bool
 	users   map[uint32]bool // users that have a job here
+	live    map[string]bool // jobs that still run
+	loose   bool            // a slurmstepd that may belong to any job
 	unclear bool            // there may be a job whose user cannot be told
 }
 
@@ -43,6 +60,11 @@ var (
 	// group a user named themselves under their own session does not count.
 	jobCgroupV2 = regexp.MustCompile(`^/[^/]+\.slice/[^/]*slurmstepd\.scope/job_([0-9]+)(?:/|$)`)
 	jobCgroupV1 = regexp.MustCompile(`^/slurm[^/]*/uid_([0-9]+)/job_([0-9]+)(?:/|$)`)
+	// Where Slurm puts its slurmstepd, to which no process of a tenant can
+	// move: a leaf of its own with cgroup v2, and the job's freezer group,
+	// above the steps, with cgroup v1.
+	stepdCgroupV2 = regexp.MustCompile(`^/[^/]+\.slice/[^/]*slurmstepd\.scope/job_([0-9]+)/step_[^/]+/slurm$`)
+	stepdCgroupV1 = regexp.MustCompile(`^/slurm[^/]*/uid_[0-9]+/job_([0-9]+)$`)
 )
 
 // readProcs lists the processes. It fails when process 1 cannot be seen, as
@@ -74,38 +96,105 @@ func (h *host) readProcs() ([]process, error) {
 			return nil, err
 		}
 		p := process{pid: pid}
-		found := false
+		found, threads := false, 0
 		for _, line := range strings.Split(string(status), "\n") {
-			switch key, value, _ := strings.Cut(line, ":"); key {
-			case "Name":
+			key, value, _ := strings.Cut(line, ":")
+			f := strings.Fields(value)
+			switch {
+			case key == "Name":
 				p.name = strings.TrimSpace(value)
-			case "Uid":
-				if f := strings.Fields(value); len(f) > 0 {
-					uid, err := strconv.ParseUint(f[0], 10, 32)
-					p.uid, found = uint32(uid), err == nil
-				}
+			case len(f) == 0:
+			case key == "State":
+				p.zombie = f[0] == "Z"
+			case key == "Threads":
+				threads, _ = strconv.Atoi(f[0])
+			case key == "Uid":
+				uid, err := strconv.ParseUint(f[0], 10, 32)
+				p.uid, found = uint32(uid), err == nil
 			}
 		}
 		if !found {
 			return nil, errors.New("process status without a user")
+		}
+		p.zombie = p.zombie && threads <= 1
+		if p.uid >= h.opt.MinUID {
+			p.start = startTime(base)
 		}
 		cgroup, _, err := readFile(filepath.Join(base, "cgroup"))
 		if err != nil && !gone(err) {
 			return nil, err
 		}
 		p.cgroup = string(cgroup)
-		// The one command line that is read, of root's slurmstepd only.
-		if p.uid == 0 && p.name == "slurmstepd" {
+		if p.uid == 0 && (p.name == "slurmd" || p.name == "slurmstepd") {
+			p.origin = originOf(dir, base, p.name)
+			// The one command line that is read, of root's slurmstepd only.
 			args, _, err := readFile(filepath.Join(base, "cmdline"))
-			if err != nil && !gone(err) {
-				args = nil
+			if err == nil {
+				f := strings.Split(strings.TrimRight(string(args), "\x00"), "\x00")
+				p.placeholder = p.name == "slurmstepd" && len(f) == 2 && f[1] == "infinity"
 			}
-			f := strings.Split(strings.TrimRight(string(args), "\x00"), "\x00")
-			p.placeholder = len(f) == 2 && f[1] == "infinity"
 		}
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// startTime is field 22 of /proc/<pid>/stat, or "" when it cannot be read.
+func startTime(base string) string {
+	data, _, err := readFile(filepath.Join(base, "stat"))
+	if err != nil {
+		return ""
+	}
+	// The name in field 2 may hold spaces and brackets.
+	_, rest, _ := strings.Cut(string(data), "(")
+	if i := strings.LastIndex(rest, ")"); i >= 0 {
+		if f := strings.Fields(rest[i+1:]); len(f) > 19 {
+			return f[19]
+		}
+	}
+	return ""
+}
+
+// originOf tells the node's own slurmd or slurmstepd from a process that only
+// has its name, in a pod or given by a tenant to another program.
+func originOf(proc, base, name string) origin {
+	exe, err := os.Readlink(filepath.Join(base, "exe"))
+	if err != nil {
+		return unverified
+	}
+	if filepath.Base(strings.TrimSuffix(exe, " (deleted)")) != name {
+		return foreign
+	}
+	for _, ns := range []string{"ns/pid", "ns/mnt"} {
+		own, err := os.Readlink(filepath.Join(base, ns))
+		first, err1 := os.Readlink(filepath.Join(proc, "1", ns))
+		if err != nil || err1 != nil {
+			return unverified
+		}
+		if own != first {
+			return foreign
+		}
+	}
+	return genuine
+}
+
+// stepdJob returns the job whose slurmstepd a process in this cgroup is, or "".
+func stepdJob(content string) string {
+	for _, line := range strings.Split(content, "\n") {
+		id, rest, _ := strings.Cut(line, ":")
+		controllers, cg, _ := strings.Cut(rest, ":")
+		var m []string
+		switch {
+		case id == "0" && controllers == "":
+			m = stepdCgroupV2.FindStringSubmatch(cg)
+		case slices.Contains(strings.Split(controllers, ","), "freezer"):
+			m = stepdCgroupV1.FindStringSubmatch(cg)
+		}
+		if m != nil {
+			return m[1]
+		}
+	}
+	return ""
 }
 
 // folders expands a path below the root in which a part may be a pattern.
@@ -162,9 +251,9 @@ func jobCgroup(content string) (job string, uid uint32, hasUID bool) {
 // readNode finds the jobs on the node from the cgroups slurmd made and the
 // processes in them. A cgroup or a process in it does not show that a job
 // still runs, because both can be left behind. The proof is a slurmstepd run
-// by root inside the job's cgroup, where Slurm keeps it with cgroup v1 and v2.
+// by root in the place Slurm gives it inside the job's cgroup.
 func (h *host) readNode() (slurmNode, error) {
-	node := slurmNode{users: map[uint32]bool{}}
+	node := slurmNode{users: map[uint32]bool{}, live: map[string]bool{}}
 	procs, err := h.procs()
 	if err != nil {
 		return node, err
@@ -192,41 +281,54 @@ func (h *host) readNode() (slurmNode, error) {
 			add(job, uint32(uid), err == nil)
 		}
 	}
+	// A slurmstepd of this node that is not in such a place is starting or
+	// ending a job, or this Slurm does not put it there. Then no job can be
+	// ruled out. The same holds when a process cannot be checked.
 	alive := map[string]bool{}
-	// A slurmstepd outside every job cgroup is starting or ending a job, or
-	// this Slurm does not put it there. Then no job can be ruled out.
-	loose := false
 	for _, p := range procs {
 		job, uid, hasUID := jobCgroup(p.cgroup)
-		if p.uid == 0 && (p.name == "slurmd" || p.name == "slurmstepd") {
-			node.isSlurm = true
-			if p.name == "slurmstepd" {
-				switch {
-				case job != "":
-					alive[job] = true
-				case !p.placeholder:
-					loose = true
-				}
-			}
-		}
 		if job != "" {
 			if !hasUID {
 				uid, hasUID = p.uid, p.uid != 0
 			}
 			add(job, uid, hasUID)
 		}
-	}
-	node.isSlurm = node.isSlurm || len(jobs) > 0
-	node.unclear = loose
-	for job, users := range jobs {
-		switch {
-		case job == h.opt.EndingJob:
-		case alive[job]:
-			for _, uid := range users {
-				node.users[uid] = true
-			}
-			node.unclear = node.unclear || len(users) == 0
+		if p.uid != 0 || (p.name != "slurmd" && p.name != "slurmstepd") {
+			continue
 		}
+		if in := stepdJob(p.cgroup); in != "" && p.name == "slurmstepd" {
+			alive[in] = true
+			continue
+		}
+		if p.origin == foreign {
+			continue
+		}
+		node.isSlurm = true
+		if p.origin == unverified || (p.name == "slurmstepd" && !p.placeholder) {
+			node.loose = true
+		}
+	}
+	node.isSlurm = node.isSlurm || len(jobs) > 0 || len(alive) > 0
+	if !node.isSlurm {
+		// With cgroup v2 the scope of the slurmstepd processes stays on an idle
+		// node, also when slurmd runs in a sandbox and was not recognized.
+		scopes, err := h.folders("sys/fs/cgroup/*.slice/*slurmstepd.scope")
+		if err != nil {
+			return node, err
+		}
+		node.isSlurm = len(scopes) > 0
+	}
+	node.unclear = node.loose
+	for job := range alive {
+		if job != h.opt.EndingJob {
+			node.live[job] = true
+		}
+	}
+	for job := range node.live {
+		for _, uid := range jobs[job] {
+			node.users[uid] = true
+		}
+		node.unclear = node.unclear || len(jobs[job]) == 0
 	}
 	return node, nil
 }
@@ -240,20 +342,50 @@ func (h *host) tenant(node slurmNode, uid uint32) bool {
 	return !node.users[uid] && !slices.Contains(h.opt.AllowUIDs, uid)
 }
 
-// leftover turns what was found into a result. When nothing is there, it does
-// not matter which users have jobs.
-func (h *host) leftover(node slurmNode, state State, what string, found []string) Result {
-	if len(found) == 0 {
+// certain says whether a process is a leftover even though the user of some job
+// cannot be told: it sits in the cgroup of a job that no longer runs.
+func (h *host) certain(node slurmNode, p process) bool {
+	job, _, _ := jobCgroup(p.cgroup)
+	return job != "" && !node.live[job] && (!node.loose || job == h.opt.EndingJob)
+}
+
+// leftover turns what was found into a result. sure holds what is a leftover
+// whatever the jobs are, unsure what could belong to a job whose user cannot
+// be told. When nothing is there, the jobs do not matter.
+func (h *host) leftover(node slurmNode, state State, what string, sure, unsure []string) Result {
+	if !node.unclear {
+		sure, unsure = append(sure, unsure...), nil
+	}
+	var r Result
+	switch {
+	case len(sure) > 0:
+		r = Result{State: state, Message: fmt.Sprintf("%d %s of users with no job on this node", len(sure), what)}
+		if len(unsure) > 0 {
+			r.Message += fmt.Sprintf(", and %d more that may belong to a job", len(unsure))
+		}
+	case len(unsure) > 0:
+		r = unknown(fmt.Sprintf("%d %s found, but the users of the jobs on this node cannot be told", len(unsure), what))
+	default:
 		return Result{State: OK}
 	}
-	r := Result{State: state, Message: fmt.Sprintf("%d %s of users with no job on this node", len(found), what)}
-	if node.unclear {
-		r = unknown(fmt.Sprintf("%d %s found, but the users of the jobs on this node cannot be told", len(found), what))
-	}
 	if h.opt.Details {
-		r.Details = found[:min(len(found), maxDetails)]
+		all := append(sure, unsure...)
+		r.Details = all[:min(len(all), maxDetails)]
 	}
 	return r
+}
+
+// split sorts processes into those leftover reports for sure and the others.
+func (h *host) split(node slurmNode, procs []process) (sure, unsure []string) {
+	for _, p := range procs {
+		line := fmt.Sprintf("pid %d uid %d", p.pid, p.uid)
+		if h.certain(node, p) {
+			sure = append(sure, line)
+		} else {
+			unsure = append(unsure, line)
+		}
+	}
+	return sure, unsure
 }
 
 // slurmState is the start of every leftover check: they only mean something on
@@ -270,20 +402,35 @@ func (h *host) slurmState() (slurmNode, *Result) {
 	return node, nil
 }
 
-// strays lists the processes of users with no job that are still there. One
-// that ended during the scan, as happens when a job ends, is dropped.
+// same says whether the process is still the one that was listed: a job that
+// ends takes its processes with it, and their IDs can be given out again.
+func (h *host) same(p process) bool {
+	dir, err := h.resolve("proc")
+	if err != nil {
+		return true
+	}
+	base := filepath.Join(dir, strconv.Itoa(p.pid))
+	status, _, err := readFile(filepath.Join(base, "status"))
+	if err != nil {
+		return !gone(err)
+	}
+	for _, line := range strings.Split(string(status), "\n") {
+		if f := strings.Fields(line); len(f) > 1 && f[0] == "Uid:" && f[1] != strconv.FormatUint(uint64(p.uid), 10) {
+			return false
+		}
+	}
+	return startTime(base) == p.start
+}
+
+// strays lists the processes of users with no job. A process inside the cgroup
+// of a running job is never one, whatever user it runs as: rootless containers
+// use subordinate users.
 func (h *host) strays(node slurmNode) []process {
 	procs, _ := h.procs() // the error was handled by slurmState
-	dir, err := h.resolve("proc")
 	var out []process
 	for _, p := range procs {
-		if !h.tenant(node, p.uid) {
+		if job, _, _ := jobCgroup(p.cgroup); node.live[job] || p.zombie || !h.tenant(node, p.uid) {
 			continue
-		}
-		if err == nil {
-			if _, statErr := os.Lstat(filepath.Join(dir, strconv.Itoa(p.pid), "status")); gone(statErr) {
-				continue
-			}
 		}
 		out = append(out, p)
 	}
@@ -295,11 +442,9 @@ func (h *host) leftoverProcesses() Result {
 	if early != nil {
 		return *early
 	}
-	var found []string
-	for _, p := range h.strays(node) {
-		found = append(found, fmt.Sprintf("pid %d uid %d", p.pid, p.uid))
-	}
-	return h.leftover(node, Warning, "processes", found)
+	left := slices.DeleteFunc(h.strays(node), func(p process) bool { return !h.same(p) })
+	sure, unsure := h.split(node, left)
+	return h.leftover(node, Warning, "processes", sure, unsure)
 }
 
 // leftoverShm looks at the owners of POSIX shared memory files and System V
@@ -320,26 +465,23 @@ func (h *host) leftoverShm() Result {
 		return unknown("/dev/shm could not be read")
 	}
 	var found []string
+	unread := ""
 	for _, name := range names {
-		p := filepath.Join(dir, name)
-		info, err := os.Lstat(p)
+		st, err := h.opt.statEntry(filepath.Join(dir, name))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
-			return unknown("/dev/shm could not be read")
+			unread = "a file in /dev/shm could not be read"
+			continue
 		}
-		uid, ok := h.opt.owner(p, info)
-		if !ok {
-			return unknown("the owner of a file in /dev/shm could not be read")
-		}
-		if h.tenant(node, uid) {
-			found = append(found, fmt.Sprintf("uid %d /dev/shm/%s", uid, strconv.QuoteToASCII(name)))
+		if h.tenant(node, st.uid) {
+			found = append(found, fmt.Sprintf("uid %d /dev/shm/%s", st.uid, strconv.QuoteToASCII(name)))
 		}
 	}
 	segments, _, err := h.read("proc/sysvipc/shm")
-	if err != nil && !missing(err) {
-		return unknown("/proc/sysvipc/shm could not be read")
+	if err != nil && !missing(err) { // missing: the kernel has no System V IPC
+		unread = "/proc/sysvipc/shm could not be read"
 	}
 	column := -1
 	for i, line := range strings.Split(string(segments), "\n") {
@@ -355,8 +497,11 @@ func (h *host) leftoverShm() Result {
 			found = append(found, fmt.Sprintf("uid %d System V segment", uid))
 		}
 	}
-	if full && len(found) == 0 {
-		return unknown("/dev/shm holds too many files to check")
+	if full {
+		unread = "/dev/shm holds too many files to check"
 	}
-	return h.leftover(node, Warning, "shared memory objects", found)
+	if len(found) == 0 && unread != "" {
+		return unknown(unread)
+	}
+	return h.leftover(node, Warning, "shared memory objects", nil, found)
 }

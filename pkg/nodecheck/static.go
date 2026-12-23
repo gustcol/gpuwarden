@@ -4,6 +4,8 @@
 package nodecheck
 
 import (
+	"bufio"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
@@ -202,32 +204,21 @@ var monitoringPortNames = map[uint64]string{
 
 // monitoringPorts looks for those ports listening on every address. It reads
 // the network namespace of process 1, which is the node's also when /proc is
-// mounted into a container.
+// mounted into a container. The tables grow with the connections of tenants, so
+// they are read line by line and what was found is kept.
 func (h *host) monitoringPorts() Result {
 	found := map[uint64]bool{}
+	failed := ""
 	for _, f := range []string{"proc/1/net/tcp", "proc/1/net/tcp6"} {
-		data, _, err := h.read(f)
-		if err != nil {
-			if f == "proc/1/net/tcp6" && missing(err) {
-				continue // IPv6 is off
-			}
-			return unknown("/" + f + " could not be read")
-		}
-		for _, line := range strings.Split(string(data), "\n") {
-			fields := strings.Fields(line)
-			if len(fields) < 4 || fields[3] != "0A" { // 0A is LISTEN
-				continue
-			}
-			addr, port, ok := strings.Cut(fields[1], ":")
-			if !ok || !anyAddress(addr) {
-				continue
-			}
-			if n, err := strconv.ParseUint(port, 16, 16); err == nil && monitoringPortNames[n] != "" {
-				found[n] = true
-			}
+		err := h.listening(f, found)
+		if err != nil && !(f == "proc/1/net/tcp6" && missing(err)) { // IPv6 is off
+			failed = f
 		}
 	}
 	if len(found) == 0 {
+		if failed != "" {
+			return unknown("/" + failed + " could not be read to the end")
+		}
 		return Result{State: OK}
 	}
 	var list []string
@@ -237,6 +228,38 @@ func (h *host) monitoringPorts() Result {
 	slices.Sort(list)
 	return Result{State: Warning, Message: "port " + strings.Join(list, ", ") +
 		" listens on every address; by default it asks for no login"}
+}
+
+// listening adds the monitoring ports of one table to found. The kernel lists
+// listening sockets first.
+func (h *host) listening(rel string, found map[uint64]bool) error {
+	full, err := h.resolve(rel)
+	if err != nil {
+		return err
+	}
+	f, _, err := openRegular(full)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	lines := bufio.NewScanner(f)
+	for n := 0; lines.Scan(); n++ {
+		if n%1024 == 1023 && time.Now().After(h.stopBy) {
+			return errors.New("time ran out")
+		}
+		fields := strings.Fields(lines.Text())
+		if len(fields) < 4 || fields[3] != "0A" { // 0A is LISTEN
+			continue
+		}
+		addr, port, ok := strings.Cut(fields[1], ":")
+		if !ok || !anyAddress(addr) {
+			continue
+		}
+		if p, err := strconv.ParseUint(port, 16, 16); err == nil && monitoringPortNames[p] != "" {
+			found[p] = true
+		}
+	}
+	return lines.Err()
 }
 
 // anyAddress says whether a hex address from /proc/net/tcp is 0.0.0.0, :: or
@@ -262,17 +285,72 @@ func (h *host) config(rel string) (values map[string]string, includes bool, err 
 		return nil, false, fs.ErrPermission
 	}
 	values = map[string]string{}
-	for _, line := range strings.Split(string(data), "\n") {
-		line, _, _ = strings.Cut(line, "#")
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(strings.ToLower(line), "include ") {
+	for _, line := range slurmLines(string(data)) {
+		if f := strings.Fields(line); len(f) > 1 && strings.EqualFold(f[0], "include") {
 			includes = true
+			continue
 		}
-		if k, v, ok := strings.Cut(line, "="); ok {
-			values[strings.ToLower(strings.TrimSpace(k))] = strings.TrimSpace(v)
+		for {
+			m := slurmPairRe.FindStringSubmatch(line)
+			if m == nil {
+				break
+			}
+			values[strings.ToLower(m[1])] = m[2] + m[3]
+			line = line[len(m[0]):]
 		}
 	}
 	return values, includes, nil
+}
+
+// slurmPairRe is one key and value of a line. A line may hold several.
+var slurmPairRe = regexp.MustCompile(`^\s*([[:alnum:]_.]+)\s*[-*+/]?=\s*(?:"([^"]*)"|(\S+))(?:\s|$)`)
+
+// slurmLines splits a configuration file into logical lines the way Slurm
+// does: a comment ends at the end of its line, a line ending in an odd number
+// of backslashes goes on in the next one, and a backslash escapes what
+// follows.
+func slurmLines(data string) []string {
+	var out []string
+	var pending strings.Builder
+	for _, line := range strings.Split(data, "\n") {
+		backslashes := 0
+		for i, c := range line {
+			if c == '#' && backslashes%2 == 0 {
+				line = line[:i]
+				break
+			}
+			if c == '\\' {
+				backslashes++
+			} else {
+				backslashes = 0
+			}
+		}
+		trimmed := strings.TrimRight(line, " \t\r\v\f")
+		if (len(trimmed)-len(strings.TrimRight(trimmed, `\`)))%2 == 1 {
+			pending.WriteString(trimmed[:len(trimmed)-1])
+			continue
+		}
+		pending.WriteString(line)
+		out = append(out, unescape(pending.String()))
+		pending.Reset()
+	}
+	if pending.Len() > 0 {
+		out = append(out, unescape(pending.String()))
+	}
+	return out
+}
+
+func unescape(s string) string {
+	var out strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' {
+			if i++; i == len(s) {
+				break
+			}
+		}
+		out.WriteByte(s[i])
+	}
+	return out.String()
 }
 
 // gpuFencing checks that Slurm is set to limit each job to the devices it was

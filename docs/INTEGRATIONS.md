@@ -470,7 +470,8 @@ NHC, Node Problem Detector or GCM yet.
 
 Copy the scripts to `/etc/slurm/gpuwarden/`, owned by root, and add the lines
 from `slurm.conf.example`. The scripts write to syslog with the tag
-`gpuwarden-node-check` and always exit 0.
+`gpuwarden-node-check` and always exit 0. They wait at most 10 seconds for the
+check, so a check stuck in the kernel doesn't hold up a job.
 
 ### NHC
 
@@ -489,8 +490,10 @@ every node offline.
 
 Pass `npd-gpuwarden.json` to `--config.custom-plugin-monitor`. The binary must
 be in the NPD container, or on the host for an NPD service. In a container, run
-it with `hostPID` and root, mount the node's `/` read only at `/host`, and keep
-`--root /host`. For an NPD service on the host, remove the two `--root`
+it with `hostPID`, `hostIPC` and `privileged`, mount the node's `/` read only at
+`/host`, and keep `--root /host`. Without `hostIPC` the System V segments it
+sees are the container's own. Without enough privilege the programs, namespaces
+and open files of other processes can't be read, and the result is UNKNOWN. For an NPD service on the host, remove the two `--root`
 arguments. The condition is `GPUIsolationProblem`, and by default only
 CRITICAL sets it.
 

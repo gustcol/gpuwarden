@@ -21,6 +21,9 @@ production.
 
 ### Added
 
+- `gpuwarden node-check`: isolation checks on one GPU node, for the health
+  check slots of Slurm, Node Health Check and Node Problem Detector.
+  Experimental, not run on a live Slurm node.
 - `gpuwarden flows --from netobserv`: converts NetObserv flow logs for
   `correlate --flows`. It has not been tried on a live NetObserv.
 - `gpuwarden aicr`: the live scan as an external validator for NVIDIA AI Cluster

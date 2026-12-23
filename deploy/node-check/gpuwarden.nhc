@@ -9,15 +9,32 @@
 # first line for a while before you use the second.
 
 function check_gpuwarden_node() {
-    local line rc bin=${GPUWARDEN_BIN:-/usr/local/bin/gpuwarden}
+    local line='' out pid i rc=124 bin=${GPUWARDEN_BIN:-/usr/local/bin/gpuwarden}
+    local wait_s=${GPUWARDEN_WAIT:-10}
 
-    line=$(timeout -k 1 10 "$bin" node-check --format nhc --fail-on never "$@" </dev/null 2>/dev/null)
-    rc=$?
+    # Not a command substitution: it would wait for a process stuck in the
+    # kernel, which not even SIGKILL ends.
+    if out=$(mktemp); then
+        "$bin" node-check --format nhc --fail-on never "$@" </dev/null >"$out" 2>/dev/null &
+        pid=$!
+        for ((i = 0; i < wait_s * 10; i++)); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 0.1
+        done
+        if kill -KILL "$pid" 2>/dev/null; then
+            rc=124
+        else
+            wait "$pid"
+            rc=$?
+        fi
+        line=$(head -c 4096 "$out")
+        rm -f "$out"
+    fi
     if [[ $rc -eq 1 ]]; then
         die 1 "check_gpuwarden_node:  $line"
         return 1
     fi
-    # A missing or crashed binary is logged, not treated as a sick node.
+    # A missing, crashed or stuck binary is logged, not treated as a sick node.
     if [[ $rc -ne 0 || "$line" != "gpuwarden node-check OK"* ]]; then
         log "check_gpuwarden_node:  ${line:-gpuwarden node-check did not run, status $rc}"
     fi

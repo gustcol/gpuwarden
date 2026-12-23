@@ -1151,29 +1151,47 @@ root, because another user's open files can't be read otherwise.
 | `gpu-fencing` | On a Slurm node with GPUs, `ConstrainDevices` is not `yes` or `TaskPlugin` has no `task/cgroup` | CRITICAL | A job can open GPUs it was not given |
 | `bmc-device` | An IPMI device file every user can read or write | CRITICAL | A tenant can talk to the BMC |
 | `dpu-device` | An RShim device file every user can read or write | CRITICAL | A tenant can reflash or take over the BlueField DPU |
-| `ib-management-device` | `/dev/infiniband/umad*` or `issm*` open to every user | CRITICAL | A tenant can send fabric management datagrams |
+| `ib-management-device` | `/dev/infiniband/umad*` or `issm*` open to every user | CRITICAL | With `umad` a tenant can send fabric management datagrams; opening `issm` marks the port as running a subnet manager |
 | `imex-channel` | An IMEX channel open to every user | WARNING | Jobs that share a channel can share GPU memory across nodes |
 | `driver-params` | NVIDIA driver with profiling open to all users, or with system memory clearing turned off | WARNING | Performance counters leak what others run; memory may keep old data |
-| `monitoring-ports` | Port 9400 (DCGM exporter), 5555 (DCGM host engine) or 1778 (dynolog) listening on every address | WARNING | By default these answer without a login |
+| `monitoring-ports` | Port 9400 (DCGM exporter), 5555 (DCGM host engine) or 1778 (dynolog) listening on every address | WARNING | These are not known to ask for a login unless one is set up |
 | `leftover-processes` | Processes of users with no job on the node | WARNING | Left over from a job, or started outside the scheduler |
 | `leftover-gpu` | Such a process holds an NVIDIA device | CRITICAL | The next tenant shares the GPU with it |
 | `leftover-shm` | POSIX or System V shared memory of users with no job | WARNING | Data a later process may read |
 
-A job counts as running only while a `slurmstepd` owned by root sits in its
-cgroup. A process left in the cgroup of a job that is gone is a leftover. While
-a `slurmstepd` is outside every job cgroup, as happens for a moment when a job
-starts or ends, leftovers are UNKNOWN. The `slurmstepd infinity` that only
-keeps the cgroup scope is not counted. It is told apart by its command line,
-which is read for root's `slurmstepd` and nothing else.
+A job counts as running only while a `slurmstepd` owned by root is in the
+place Slurm gives it: the `job_N/step_X/slurm` cgroup with cgroup v2, or the
+job's own freezer cgroup with v1. A root process that a tenant managed to name
+`slurmstepd` does not count. A process left in the cgroup of a job that is gone
+is a leftover, and a process inside the cgroup of a running job never is,
+whatever user it runs as.
 
-`leftover-gpu` reads at most 4096 open files of each such process and reports
-UNKNOWN when there are more, or when the time runs out first. What it found by
-then is still reported.
+Other `slurmd` and `slurmstepd` processes are only believed when their program
+has that name and they are in the pid and mount namespaces of process 1, so one
+in a pod is ignored. While a `slurmstepd` of the node is outside its place, as
+happens for a moment when a job starts or ends, processes that could belong to
+a job are UNKNOWN. The `slurmstepd infinity` that only keeps the cgroup scope is
+not counted. It is told apart by its command line, which is read for root's
+`slurmstepd` and nothing else.
+
+`leftover-gpu` looks at the open files of each such process and of its threads,
+and at its memory mappings, because a mapped device stays in use after the file
+is closed. It reads at most 4096 files per table, 65536 files and 512 threads
+per process, and 131072 lines of mappings. Past that, or when the time runs out
+first, it reports UNKNOWN. What it found by then is still reported.
 
 The three `leftover` checks and `gpu-fencing` only apply where `slurmd`,
-`slurmstepd` or a Slurm job cgroup is found. Users below ID 1000 (`--min-uid`),
+`slurmstepd`, a Slurm job cgroup or the `slurmstepd.scope` cgroup is found. Users below ID 1000 (`--min-uid`),
 `nobody` and systemd dynamic users are treated as system accounts. Name
 administrators and site services with `--allow-uid`.
+
+The severity of the device checks rests on what the device does, not on how it
+is shipped. The Linux kernel asks for no capability to use an IPMI or `umad`
+device, so the file mode is what keeps a tenant out, and RShim's documentation
+shows that writing to its files loads DPU firmware and resets the DPU. We have
+not confirmed the mode the RShim driver gives its devices, or that the DCGM
+host engine asks for no login. The host engine listens only on 127.0.0.1 unless
+told otherwise; dynolog listens on every address.
 
 Some things are left out on purpose because a healthy node has them: GPU and
 `uverbs` device files with mode 0666 (NVIDIA's and RDMA's defaults, fencing is
@@ -1190,7 +1208,9 @@ done with device cgroups) and ports bound to loopback.
 
 A check that does not apply to the node is `not_applicable`. The overall state
 is the worst one, with UNKNOWN above OK and below WARNING. A usage error is
-also 3. An unreadable input is never OK.
+also 3. An input that is there but can't be read is never OK. A missing one can
+mean that the thing is not there: a kernel without System V IPC has no
+`/proc/sysvipc/shm`, and a node without IPv6 has no `/proc/net/tcp6`.
 
 `--format npd` and `--format nhc` use what those tools understand, which has no
 warning level. `--fail-on` picks what counts as a problem there: `critical`
@@ -1224,16 +1244,26 @@ Other options: `--root` for a container that has the node's `/` somewhere else,
   attached, and it does not read included files or `gres.conf`.
 - Finding jobs needs `slurmstepd` in the job cgroups: cgroup v2 with
   `proctrack/cgroup` or `task/cgroup`, or cgroup v1 with `proctrack/cgroup`.
-  Otherwise leftovers are reported as UNKNOWN. A `slurmd` set to run job steps
+  Otherwise leftovers are reported as UNKNOWN. On an idle cgroup v1 node, a
+  `slurmd` that systemd runs in its own mount namespace (`PrivateTmp` and the
+  like) is not recognized, and the Slurm checks don't apply. A `slurmd` set to
+  run job steps
   as another user than root is not handled. Slurm inside containers has other cgroup
   paths and is not handled.
 - A user with any job on the node may have processes and files from an older
   one, and they are not reported.
 - A user with very many processes or open files can turn `leftover-gpu` into
-  UNKNOWN. On fake trees on a server, 5,000 such processes with 50 files each
-  took 1.6s. With 20,000 of them, or 200 with 5,000 files each, the 2s default
-  ran out. The one process holding a GPU was still found in those runs, but
-  nothing guarantees it.
+  UNKNOWN. On fake trees on a busy server, 1,000 such processes with 50 files
+  each took 0.8s. With 5,000 of them the 2s default ran out, after the one
+  holding a GPU had been found. With 20,000, or with 200 that had 5,000 files
+  each, it ran out before anything was found. The result is then UNKNOWN, never
+  OK.
+- A file on a file system that stops answering, such as a tenant's FUSE mount,
+  could hang a check in the kernel, where not even SIGKILL ends it. Files are
+  examined with `statx` and `AT_STATX_DONT_SYNC` to avoid that, on amd64 and
+  arm64. Reading the mappings of a process can still wait on its memory lock.
+  So the example scripts stop waiting after 10 seconds (`GPUWARDEN_WAIT`) and
+  leave a stuck check behind.
 - `/tmp`, scratch folders and GPU memory are not checked. Use
   [`verify`](VERIFY.md) in a lab to test what a new job can read.
 - A port check sees the address, not the program or whether a login was set up.

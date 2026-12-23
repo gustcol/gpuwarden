@@ -80,21 +80,31 @@ func (h *host) read(rel string) ([]byte, fs.FileInfo, error) {
 	return readFile(full)
 }
 
-// readFile reads a regular file of limited size. A FIFO in its place cannot
-// make the check hang.
-func readFile(full string) ([]byte, fs.FileInfo, error) {
+// openRegular opens a regular file. A FIFO in its place cannot make the check
+// hang.
+func openRegular(full string) (*os.File, fs.FileInfo, error) {
 	f, err := os.OpenFile(full, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer f.Close()
 	info, err := f.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = errors.New("not a regular file")
+	}
+	if err != nil {
+		f.Close()
+		return nil, nil, err
+	}
+	return f, info, nil
+}
+
+// readFile reads a regular file of limited size.
+func readFile(full string) ([]byte, fs.FileInfo, error) {
+	f, info, err := openRegular(full)
 	if err != nil {
 		return nil, nil, err
 	}
-	if !info.Mode().IsRegular() {
-		return nil, nil, errors.New("not a regular file")
-	}
+	defer f.Close()
 	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
 	if err == nil && len(data) > maxFileSize {
 		err = errors.New("file too large")

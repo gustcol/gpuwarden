@@ -71,14 +71,32 @@ func (n *node) link(p, target string) {
 func (n *node) proc(pid, uid int, comm, cgroup string, fds ...string) {
 	n.t.Helper()
 	dir := "proc/" + strconv.Itoa(pid)
-	u := strconv.Itoa(uid)
-	n.file(dir+"/status", "Name:\t"+comm+"\nUid:\t"+u+"\t"+u+"\t"+u+"\t"+u+"\n", 0o444)
+	n.status(pid, uid, comm, "S (sleeping)", 1)
+	n.file(dir+"/stat", strconv.Itoa(pid)+" ("+comm+") S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 500 0 0\n", 0o444)
 	n.file(dir+"/comm", comm+"\n", 0o444)
 	n.file(dir+"/cgroup", cgroup+"\n", 0o444)
+	n.relink(dir+"/exe", "/usr/sbin/"+comm)
+	n.relink(dir+"/ns/pid", "pid:[1]")
+	n.relink(dir+"/ns/mnt", "mnt:[1]")
 	n.mkdir(dir + "/fd")
 	for i, target := range fds {
 		n.link(dir+"/fd/"+strconv.Itoa(i), target)
 	}
+}
+
+func (n *node) status(pid, uid int, comm, state string, threads int) {
+	n.t.Helper()
+	u := strconv.Itoa(uid)
+	n.file("proc/"+strconv.Itoa(pid)+"/status", "Name:\t"+comm+"\nState:\t"+state+"\nUid:\t"+u+"\t"+u+"\t"+u+"\t"+u+
+		"\nThreads:\t"+strconv.Itoa(threads)+"\n", 0o444)
+}
+
+func (n *node) relink(p, target string) {
+	n.t.Helper()
+	if err := os.Remove(n.path(p)); err != nil && !os.IsNotExist(err) {
+		n.t.Fatal(err)
+	}
+	n.link(p, target)
 }
 
 // slurm makes the tree a Slurm compute node with slurmd running.
@@ -103,7 +121,11 @@ func (n *node) shm(name string, uid uint32) {
 
 func (n *node) options() Options {
 	return Options{Root: n.root, Timeout: 10 * time.Second, MinUID: 1000,
-		owner: func(path string, _ fs.FileInfo) (uint32, bool) { return n.owners[path], true }}
+		statEntry: func(path string) (fileStat, error) {
+			st, err := statPortable(path, false)
+			st.uid = n.owners[path]
+			return st, err
+		}}
 }
 
 func result(t *testing.T, rep Report, id string) Result {
@@ -239,7 +261,7 @@ func TestFencing(t *testing.T) {
 		"off":     {"ConstrainDevices=no\n", "task/cgroup", Critical},
 		"default": {"#ConstrainDevices=yes\n", "task/cgroup", Critical},
 		"no task": {"ConstrainDevices=yes\n", "task/affinity", Critical},
-		"short":   {"ConstrainDevices=yes\n", "affinity, cgroup", OK},
+		"short":   {"ConstrainDevices=yes\n", "affinity,cgroup", OK},
 		"include": {"Include other.conf\n", "task/cgroup", Unknown},
 	} {
 		n := newNode(t)
@@ -322,7 +344,7 @@ func TestCgroupV1Jobs(t *testing.T) {
 	n := newNode(t)
 	n.slurm("ConstrainDevices=yes\n", "task/cgroup")
 	n.mkdir("sys/fs/cgroup/freezer/slurm/uid_2000/job_9")
-	n.proc(100, 0, "slurmstepd", "7:freezer:/slurm/uid_2000/job_9/step_0")
+	n.proc(100, 0, "slurmstepd", "7:freezer:/slurm/uid_2000/job_9")
 	n.shm("mine", 2000)
 	want(t, Run(n.options()), "leftover-shm", OK)
 }
@@ -598,11 +620,11 @@ func TestHolderIsKeptWhenTimeRunsOut(t *testing.T) {
 	defer close(block)
 	opt := n.options()
 	opt.Timeout = 500 * time.Millisecond
-	opt.statFD = func(path string) (fs.FileInfo, error) {
+	opt.statFD = func(path string) (fileStat, error) {
 		if strings.Contains(path, "/100/fd/") {
 			<-block // a file system that never answers
 		}
-		return os.Stat(path)
+		return statPortable(path, true)
 	}
 	want(t, Run(opt), "leftover-gpu", Critical)
 }
@@ -623,4 +645,232 @@ func TestPlaceholderSlurmstepd(t *testing.T) {
 	n.proc(91, 0, "slurmstepd", parked)
 	n.file("proc/91/cmdline", "slurmstepd: [8.0]\x00", 0o444)
 	want(t, Run(n.options()), "leftover-processes", Unknown)
+}
+
+// A tenant can give a setuid program that becomes root, such as passwd, the
+// name slurmstepd through a link. Its place in the job is not Slurm's.
+func TestRootProcessNamedSlurmstepdByATenant(t *testing.T) {
+	for name, cgroup := range map[string]string{
+		"v2 task":  "0::/system.slice/slurmstepd.scope/job_7/step_0/user/task_0",
+		"v2 job":   "0::/system.slice/slurmstepd.scope/job_7",
+		"v1 step":  "7:freezer:/slurm/uid_2000/job_7/step_0",
+		"v1 other": "8:memory:/slurm/uid_2000/job_7",
+		"session":  "0::/user.slice/user-2000.slice",
+	} {
+		n := fenced(t)
+		n.deadJob(7, 2000, 100)
+		n.proc(101, 0, "slurmstepd", cgroup)
+		n.relink("proc/101/exe", "/usr/bin/passwd")
+		if r := result(t, Run(n.options()), "leftover-processes"); r.State != Warning {
+			t.Errorf("%s: %s %s", name, r.State, r.Message)
+		}
+	}
+}
+
+func TestSlurmdInAPodIsNotThisNodes(t *testing.T) {
+	for name, change := range map[string]func(n *node){
+		"pid namespace":   func(n *node) { n.relink("proc/50/ns/pid", "pid:[2]") },
+		"mount namespace": func(n *node) { n.relink("proc/50/ns/mnt", "mnt:[2]") },
+		"another program": func(n *node) { n.relink("proc/50/exe", "/usr/bin/passwd") },
+	} {
+		for _, comm := range []string{"slurmd", "slurmstepd"} {
+			n := newNode(t)
+			n.proc(50, 0, comm, "0::/kubepods.slice/pod")
+			change(n)
+			n.proc(200, 2000, "train", "0::/user.slice", "/dev/nvidia0")
+			if r := result(t, Run(n.options()), "leftover-gpu"); r.State != NotApplicable {
+				t.Errorf("%s, %s: %s %s", comm, name, r.State, r.Message)
+			}
+		}
+	}
+
+	// When the namespaces cannot be read, nothing is claimed either way.
+	n := newNode(t)
+	n.proc(50, 0, "slurmd", "0::/system.slice/slurmd.service")
+	if err := os.RemoveAll(n.path("proc/50/ns")); err != nil {
+		t.Fatal(err)
+	}
+	n.proc(200, 2000, "train", "0::/user.slice")
+	want(t, Run(n.options()), "leftover-processes", Unknown)
+}
+
+func TestThreadFilesAndMappings(t *testing.T) {
+	n := fenced(t)
+	n.proc(100, 2000, "train", "0::/user.slice")
+	n.link("proc/100/task/100/fd/0", "/tmp/f")
+	want(t, Run(n.options()), "leftover-gpu", OK)
+	n.link("proc/100/task/101/fd/5", "/dev/nvidia0") // a thread with its own files
+	want(t, Run(n.options()), "leftover-gpu", Critical)
+
+	n = fenced(t)
+	n.proc(100, 2000, "train", "0::/user.slice")
+	n.file("proc/100/maps", "7f0000000000-7f0000001000 r-xp 00000000 08:01 9 /usr/lib/libc.so\n", 0o444)
+	want(t, Run(n.options()), "leftover-gpu", OK)
+	n.file("proc/100/maps", "7f0000000000-7f0000001000 rw-s 00000000 00:05 123                /dev/nvidiactl\n", 0o444)
+	want(t, Run(n.options()), "leftover-gpu", Critical) // mapped, then closed
+
+	n.file("proc/100/maps", strings.Repeat("7f0000000000-7f0000001000 rw-p 00000000 00:00 0\n", maxMapLines+1), 0o444)
+	want(t, Run(n.options()), "leftover-gpu", Unknown)
+
+	n = fenced(t)
+	n.proc(100, 2000, "train", "0::/user.slice")
+	for i := range maxTasks + 1 {
+		n.mkdir("proc/100/task/" + strconv.Itoa(100+i) + "/fd")
+	}
+	want(t, Run(n.options()), "leftover-gpu", Unknown)
+}
+
+func TestIdleJobDoesNotHideADeadJob(t *testing.T) {
+	n := fenced(t)
+	n.mkdir("sys/fs/cgroup/system.slice/slurmstepd.scope/job_8")
+	n.proc(200, 0, "slurmstepd", "0::/system.slice/slurmstepd.scope/job_8/step_extern/slurm")
+	n.deadJob(7, 2000, 100)
+	rep := Run(n.options())
+	want(t, rep, "leftover-processes", Warning)
+	want(t, rep, "leftover-gpu", Critical)
+
+	// A process outside every job may be the idle job's user.
+	n.proc(300, 3000, "bash", "0::/user.slice")
+	rep = Run(n.options())
+	want(t, rep, "leftover-processes", Warning)
+	if msg := result(t, rep, "leftover-processes").Message; !strings.HasPrefix(msg, "1 ") {
+		t.Errorf("only the dead job's process is certain: %q", msg)
+	}
+}
+
+func TestProcessInsideALiveJobIsNeverFlagged(t *testing.T) {
+	n := fenced(t)
+	n.proc(100, 0, "slurmstepd", "7:freezer:/slurm/uid_2000/job_9")
+	// A rootless container runs as a subordinate user.
+	n.proc(101, 100000, "train", "7:freezer:/slurm/uid_2000/job_9/step_0", "/dev/nvidia0")
+	rep := Run(n.options())
+	want(t, rep, "leftover-processes", OK)
+	want(t, rep, "leftover-gpu", OK)
+}
+
+func TestSlurmConfSyntax(t *testing.T) {
+	for name, tc := range map[string]struct {
+		slurm, cgroup string
+		state         State
+	}{
+		"several keys":  {"ClusterName=lab TaskPlugin=task/cgroup\n", "CgroupPlugin=autodetect ConstrainDevices=yes\n", OK},
+		"quoted":        {"TaskPlugin=\"task/affinity,task/cgroup\"\n", "ConstrainDevices=\"yes\"\n", OK},
+		"continued":     {"TaskPlugin=task/affinity,\\\ntask/cgroup\n", "ConstrainDevices=\\\nyes\n", OK},
+		"spaces":        {"TaskPlugin = task/cgroup\n", "ConstrainDevices = yes\n", OK},
+		"last one wins": {"TaskPlugin=task/cgroup\nTaskPlugin=task/affinity\n", "ConstrainDevices=yes\n", Critical},
+		"comment":       {"TaskPlugin=task/affinity # task/cgroup \\\n#TaskPlugin=task/cgroup\n", "ConstrainDevices=yes\n", Critical},
+	} {
+		n := fenced(t)
+		n.file("etc/slurm/slurm.conf", tc.slurm, 0o644)
+		n.file("etc/slurm/cgroup.conf", tc.cgroup, 0o644)
+		n.file("dev/nvidia0", "", 0o666)
+		if r := result(t, Run(n.options()), "gpu-fencing"); r.State != tc.state {
+			t.Errorf("%s: %s %s, want %s", name, r.State, r.Message, tc.state)
+		}
+	}
+}
+
+func TestLargePortTable(t *testing.T) {
+	listen := "   0: 00000000:24B8 00000000:0000 0A\n"
+	other := "   1: 0100007F:C000 0100007F:24B8 01 00000000:00000000 00:00000000 00000000  1000        0 1 1 0000000000000000 20 4 30 10 -1\n"
+	n := newNode(t)
+	n.file("proc/1/net/tcp", tcpHeader+listen+strings.Repeat(other, 12000), 0o444)
+	want(t, Run(n.options()), "monitoring-ports", Warning)
+	n.file("proc/1/net/tcp", tcpHeader+strings.Repeat(other, 12000), 0o444)
+	want(t, Run(n.options()), "monitoring-ports", OK)
+
+	// What one table shows is kept when the other cannot be read.
+	n.file("proc/1/net/tcp6", tcpHeader+"   0: "+strings.Repeat("0", 32)+":06F2 x 0A\n", 0o444)
+	if err := os.Remove(n.path("proc/1/net/tcp")); err != nil {
+		t.Fatal(err)
+	}
+	want(t, Run(n.options()), "monitoring-ports", Warning)
+}
+
+func TestOneUnreadableEntryHidesNothing(t *testing.T) {
+	n := fenced(t)
+	n.shm("a", 2000)
+	n.shm("z", 2000)
+	opt := n.options()
+	stat := opt.statEntry
+	opt.statEntry = func(path string) (fileStat, error) {
+		if strings.HasSuffix(path, "/a") {
+			return fileStat{}, fs.ErrPermission
+		}
+		return stat(path)
+	}
+	want(t, Run(opt), "leftover-shm", Warning)
+	if err := os.Remove(n.path("dev/shm/z")); err != nil {
+		t.Fatal(err)
+	}
+	want(t, Run(opt), "leftover-shm", Unknown)
+
+	n.shm("z", 2000)
+	if err := os.Remove(n.path("proc/sysvipc/shm")); err != nil {
+		t.Fatal(err)
+	}
+	n.mkdir("proc/sysvipc/shm") // cannot be read as a file
+	want(t, Run(n.options()), "leftover-shm", Warning)
+}
+
+func TestReusedPIDAndZombies(t *testing.T) {
+	for name, change := range map[string]func(n *node){
+		"new start time": func(n *node) {
+			n.file("proc/100/stat", "100 (x) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 900 0 0\n", 0o444)
+		},
+		"new user": func(n *node) { n.status(100, 3000, "train", "S (sleeping)", 1) },
+	} {
+		n := fenced(t)
+		n.proc(100, 2000, "train", "0::/user.slice")
+		h := newHost(n.options())
+		if _, err := h.procs(); err != nil {
+			t.Fatal(err)
+		}
+		change(n)
+		if r := h.leftoverProcesses(); r.State != OK {
+			t.Errorf("%s: %s %s", name, r.State, r.Message)
+		}
+	}
+
+	n := fenced(t)
+	n.proc(100, 2000, "train", "0::/user.slice")
+	n.status(100, 2000, "train", "Z (zombie)", 1)
+	want(t, Run(n.options()), "leftover-processes", OK)
+	n.status(100, 2000, "train", "Z (zombie)", 3) // the leader left, threads run on
+	want(t, Run(n.options()), "leftover-processes", Warning)
+}
+
+func TestStatWithoutAskingTheFileSystem(t *testing.T) {
+	dir := t.TempDir()
+	file, link := filepath.Join(dir, "f"), filepath.Join(dir, "l")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(file, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path   string
+		follow bool
+	}{{file, true}, {link, true}, {link, false}, {"/dev/null", true}} {
+		got, err := statNoSync(tc.path, tc.follow)
+		wanted, werr := statPortable(tc.path, tc.follow)
+		if err != nil || werr != nil || got != wanted {
+			t.Errorf("%s follow=%v: %+v %v, want %+v %v", tc.path, tc.follow, got, err, wanted, werr)
+		}
+	}
+	if _, err := statNoSync(filepath.Join(dir, "none"), true); !missing(err) {
+		t.Errorf("missing file: %v", err)
+	}
+}
+
+// A unit option such as PrivateTmp gives slurmd a mount namespace of its own.
+// With cgroup v2 the scope of the slurmstepd processes still marks the node.
+func TestSandboxedSlurmdOnAnIdleNode(t *testing.T) {
+	n := newNode(t)
+	n.mkdir("sys/fs/cgroup/system.slice/slurmstepd.scope/system")
+	n.proc(50, 0, "slurmd", "0::/system.slice/slurmd.service")
+	n.relink("proc/50/ns/mnt", "mnt:[2]")
+	n.proc(200, 2000, "train", "0::/user.slice", "/dev/nvidia0")
+	want(t, Run(n.options()), "leftover-gpu", Critical)
 }

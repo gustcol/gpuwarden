@@ -4,10 +4,11 @@
 package nodecheck
 
 import (
+	"bufio"
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +16,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -30,7 +30,7 @@ type gpuScan struct {
 	stop atomic.Bool
 
 	mu         sync.Mutex
-	found      []string
+	found      []process
 	unreadable int
 	overCap    int
 	unchecked  int // processes not finished yet
@@ -64,86 +64,166 @@ func openFiles(dir string, limit int) ([]string, bool, error) {
 	return names, false, nil
 }
 
-func isNvidiaDevice(info fs.FileInfo) bool {
-	st, ok := info.Sys().(*syscall.Stat_t)
-	if !ok || info.Mode()&fs.ModeCharDevice == 0 {
-		return false
+func isNvidiaDevice(st fileStat) bool { return st.isCharDevice() && st.major == nvidiaMajor }
+
+func nvidiaPath(target string) bool { return strings.HasPrefix(target, "/dev/nvidia") }
+
+// openTables calls visit for each open file of a process, those of its threads
+// too, since a thread can have its own table; i is the file's place in its
+// table. It reports whether there was more than it reads, and stops early when
+// visit returns true.
+func (s *gpuScan) openTables(base string, visit func(link string, i int, thread bool) bool) (holds, more bool, err error) {
+	seen := 0
+	table := func(dir string, thread bool) (bool, error) {
+		names, over, err := openFiles(dir, maxFDs)
+		if err != nil {
+			return false, err
+		}
+		more = more || over
+		for i, name := range names {
+			if s.stop.Load() || seen >= maxProcFDs {
+				more = true
+				return false, nil
+			}
+			seen++
+			if visit(filepath.Join(dir, name), i, thread) {
+				return true, nil
+			}
+		}
+		return false, nil
 	}
-	dev := uint64(st.Rdev)
-	return (dev>>8)&0xfff|(dev>>32)&^uint64(0xfff) == nvidiaMajor
+	if holds, err = table(filepath.Join(base, "fd"), false); holds || err != nil {
+		return holds, more, err
+	}
+	tasks, over, err := openFiles(filepath.Join(base, "task"), maxTasks)
+	if err != nil {
+		if missing(err) {
+			err = nil
+		}
+		return false, more, err
+	}
+	more = more || over
+	for _, tid := range tasks {
+		if s.stop.Load() || tid == filepath.Base(base) {
+			continue
+		}
+		holds, err = table(filepath.Join(base, "task", tid, "fd"), true)
+		if holds || (err != nil && !gone(err)) {
+			return holds, more, err
+		}
+	}
+	return false, more, nil
 }
 
-// run reads the open files of the processes. It first only reads where each
-// link points, which no file system can stall, and finds the usual case: a few
-// files of every process, then the rest, so that processes with very many
-// files do not hold up the others. Last it follows the other links, to catch a
-// device node under another name.
-func (s *gpuScan) run(proc string, strays []process, stat func(string) (fs.FileInfo, error)) {
-	finish := func(p process, holds bool) {
+// mapped looks for a device that is mapped into memory, which stays when the
+// file is closed.
+func (s *gpuScan) mapped(base string) (holds, more bool, err error) {
+	f, _, err := openRegular(filepath.Join(base, "maps"))
+	if err != nil {
+		if missing(err) {
+			err = nil
+		}
+		return false, false, err
+	}
+	defer f.Close()
+	lines := bufio.NewScanner(f)
+	lines.Buffer(make([]byte, 0, 4<<10), maxFileSize)
+	for n := 0; lines.Scan(); n++ {
+		if n >= maxMapLines || s.stop.Load() {
+			return false, true, nil
+		}
+		line := lines.Bytes()
+		if !bytes.Contains(line, []byte("/dev/nvidia")) {
+			continue
+		}
+		if f := strings.Fields(string(line)); len(f) > 5 && nvidiaPath(f[5]) {
+			return true, false, nil
+		}
+	}
+	return false, false, lines.Err()
+}
+
+// run looks at the processes in three passes. The first reads where a few open
+// files of each one point, which no file system can stall, and finds the usual
+// case. The second reads everything: all files of all threads, and the
+// mappings. The last asks what the other files are, to catch a device node
+// under another name.
+func (s *gpuScan) run(proc string, strays []process, stat func(string) (fileStat, error)) {
+	finish := func(p process, holds bool, err error) {
 		s.update(func() {
 			s.unchecked--
-			if holds {
-				s.found = append(s.found, fmt.Sprintf("pid %d uid %d", p.pid, p.uid))
+			switch {
+			case holds:
+				s.found = append(s.found, p)
+			case err != nil && !gone(err):
+				s.unreadable++
 			}
 		})
 	}
-	// look reads the link targets of up to limit files of each process. It
-	// finishes the holders, sorts the others by whether they have more files
-	// and returns false when told to stop.
-	look := func(procs []process, limit int, all, more *[]process) bool {
-		for _, p := range procs {
-			if s.stop.Load() {
-				return false
-			}
-			dir := filepath.Join(proc, strconv.Itoa(p.pid), "fd")
-			names, over, err := openFiles(dir, limit)
-			if err != nil {
-				s.update(func() {
-					s.unchecked--
-					if !gone(err) {
-						s.unreadable++
-					}
-				})
-				continue
-			}
-			holds := slices.ContainsFunc(names, func(name string) bool {
-				target, err := os.Readlink(filepath.Join(dir, name))
-				return err == nil && strings.HasPrefix(target, "/dev/nvidia")
-			})
-			switch {
-			case holds:
-				finish(p, true)
-			case over:
-				*more = append(*more, p)
-			default:
-				*all = append(*all, p)
-			}
+	base := func(p process) string { return filepath.Join(proc, strconv.Itoa(p.pid)) }
+	var rest, last []process
+	for _, p := range strays {
+		if s.stop.Load() {
+			return
 		}
-		return true
+		dir := filepath.Join(base(p), "fd")
+		names, _, err := openFiles(dir, quickFDs)
+		if err != nil {
+			finish(p, false, err)
+			continue
+		}
+		if slices.ContainsFunc(names, func(name string) bool {
+			target, err := os.Readlink(filepath.Join(dir, name))
+			return err == nil && nvidiaPath(target)
+		}) {
+			finish(p, true, nil)
+			continue
+		}
+		rest = append(rest, p)
 	}
-	var rest, big, over []process
-	if !look(strays, quickFDs, &rest, &big) || !look(big, maxFDs, &rest, &over) {
-		return
-	}
-	s.update(func() { s.overCap = len(over) })
-	rest = append(rest, over...)
 	for _, p := range rest {
-		dir := filepath.Join(proc, strconv.Itoa(p.pid), "fd")
-		names, _, err := openFiles(dir, maxFDs)
-		holds := false
-		for _, name := range names {
-			if s.stop.Load() {
-				return
-			}
-			if info, err := stat(filepath.Join(dir, name)); err == nil && isNvidiaDevice(info) {
-				holds = true
-				break
-			}
+		if s.stop.Load() {
+			return
 		}
-		if err != nil && !gone(err) {
-			s.update(func() { s.unreadable++ })
+		holds, more, err := s.openTables(base(p), func(link string, i int, thread bool) bool {
+			if !thread && i < quickFDs {
+				return false // read in the first pass
+			}
+			target, err := os.Readlink(link)
+			return err == nil && nvidiaPath(target)
+		})
+		moreMaps := false
+		if !holds && err == nil {
+			holds, moreMaps, err = s.mapped(base(p))
 		}
-		finish(p, holds)
+		switch {
+		case holds || err != nil:
+			finish(p, holds, err)
+		default:
+			if more || moreMaps {
+				s.update(func() { s.overCap++ })
+			}
+			last = append(last, p)
+		}
+	}
+	for _, p := range last {
+		asked := map[string]bool{} // threads mostly share one table
+		holds, _, err := s.openTables(base(p), func(link string, _ int, thread bool) bool {
+			if thread {
+				target, err := os.Readlink(link)
+				key := filepath.Base(link) + " " + target
+				if err != nil || asked[key] {
+					return false
+				}
+				asked[key] = true
+			}
+			st, err := stat(link)
+			return err == nil && isNvidiaDevice(st)
+		})
+		if s.stop.Load() && !holds {
+			return
+		}
+		finish(p, holds, err)
 	}
 }
 
@@ -174,9 +254,11 @@ func (h *host) leftoverGPU() Result {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	holders := slices.DeleteFunc(slices.Clone(s.found), func(p process) bool { return !h.same(p) })
 	switch {
-	case len(s.found) > 0:
-		r := h.leftover(node, Critical, "processes holding a GPU", s.found)
+	case len(holders) > 0:
+		sure, unsure := h.split(node, holders)
+		r := h.leftover(node, Critical, "processes holding a GPU", sure, unsure)
 		if s.unchecked > 0 {
 			r.Message += " (not every process was checked)"
 		}
@@ -184,7 +266,7 @@ func (h *host) leftoverGPU() Result {
 	case s.unchecked > 0:
 		return unknown(fmt.Sprintf("the open files of %d processes were not checked in time", s.unchecked))
 	case s.overCap > 0:
-		return unknown(fmt.Sprintf("%d processes of users with no job have more than %d open files, which were not all read", s.overCap, maxFDs))
+		return unknown(fmt.Sprintf("%d processes of users with no job have more open files, threads or mappings than are read", s.overCap))
 	case s.unreadable > 0:
 		return unknown(fmt.Sprintf("the open files of %d processes could not be read (run as root)", s.unreadable))
 	}
