@@ -4,6 +4,7 @@
 package rules
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"slices"
@@ -14,15 +15,44 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/model"
 )
 
-// podView is what NetworkPolicy sees of a pod.
+// The budget of one pod. A tenant that writes more than this only leaves its
+// own pod not judged: the work of a scan stays in line with its size.
+const (
+	maxPodSteps        = 200_000
+	maxPodCommandBytes = 256 << 10
+)
+
+const overBudget = "it has more launches, command text or NetworkPolicy work than is judged for one pod"
+
+// podView is what NetworkPolicy sees of a pod, with what is worked out about it
+// once.
 type podView struct {
 	labels      map[string]string
 	hostNetwork bool
 	template    bool
-	ports       []map[string]any
+	// named are the numbers of the named TCP ports.
+	named map[string][]int
+
+	launches, steps int
+	over            bool
+
+	// prepared is set once the policies of the pod are known.
+	prepared      bool
+	selected      []*policyGroup
+	controller    string
+	cilium, admin unevaluated
+	reaches       map[int]reach
 }
 
-func viewPod(res model.Resource, spec map[string]any) podView {
+// spend counts work, and reports that there is budget left.
+func (p *podView) spend(sc *scope, n int) bool {
+	p.steps += n
+	sc.openCache().read += n
+	p.over = p.over || p.steps > maxPodSteps
+	return !p.over
+}
+
+func viewPod(res model.Resource, spec map[string]any) *podView {
 	var meta map[string]any
 	switch res.Kind() {
 	case "Pod":
@@ -32,12 +62,20 @@ func viewPod(res model.Resource, spec map[string]any) podView {
 	default:
 		meta = model.Map(res, "spec", "template", "metadata")
 	}
-	p := podView{labels: map[string]string{}, template: res.Kind() != "Pod", hostNetwork: model.Bool(spec, "hostNetwork")}
+	p := &podView{labels: map[string]string{}, template: res.Kind() != "Pod", hostNetwork: model.Bool(spec, "hostNetwork"),
+		named: map[string][]int{}, reaches: map[int]reach{}}
 	for k, v := range model.Map(meta, "labels") {
 		p.labels[k] = fmt.Sprint(v)
 	}
 	for _, c := range model.Containers(spec) {
-		p.ports = append(p.ports, model.Slice(c, "ports")...)
+		for _, port := range model.Slice(c, "ports") {
+			name, proto := model.Str(port, "name"), model.Str(port, "protocol")
+			if n, ok := model.Num(port, "containerPort"); ok && name != "" && (proto == "" || proto == "TCP") && n >= 1 && n <= 65535 {
+				if number := int(n); !slices.Contains(p.named[name], number) && len(p.named[name]) < maxLaunches {
+					p.named[name] = append(p.named[name], number)
+				}
+			}
+		}
 	}
 	return p
 }
@@ -216,7 +254,7 @@ func ingressRules(p model.Resource) (out []map[string]any) {
 
 // portAllowed reports whether a rule covers a TCP port of the pod. unknown
 // means the port of the server is not known and the rule names ports.
-func portAllowed(rule map[string]any, port int, pod podView) (yes, unknown bool) {
+func portAllowed(rule map[string]any, port int, pod *podView) (yes, unknown bool) {
 	ports := model.Slice(rule, "ports")
 	if len(ports) == 0 {
 		return true, false
@@ -232,12 +270,8 @@ func portAllowed(rule map[string]any, port int, pod podView) (yes, unknown bool)
 			return false, true
 		}
 		if name, ok := p["port"].(string); ok {
-			for _, cp := range pod.ports {
-				proto := model.Str(cp, "protocol")
-				n, has := model.Num(cp, "containerPort")
-				if model.Str(cp, "name") == name && (proto == "" || proto == "TCP") && has && n == float64(port) {
-					return true, false
-				}
+			if slices.Contains(pod.named[name], port) {
+				return true, false
 			}
 			continue
 		}
@@ -267,63 +301,109 @@ type reach struct {
 	notJudged, wrongType string
 }
 
-// checkedPolicy is one NetworkPolicy of a namespace, read once.
-type checkedPolicy struct {
+// policyRule is a rule with the name of its policy.
+type policyRule struct {
+	policy string
+	rule   map[string]any
+}
+
+// policyGroup are the NetworkPolicies of a namespace that select the same pods.
+// Of their rules, one stands for all that name the same ports.
+type policyGroup struct {
 	name     string
-	problem  policyProblem
 	selector map[string]any
+	// controller: the selector names a label that a controller adds.
+	controller bool
+	cost       int
 	// open are the rules that let other namespaces in, blocks those with a
 	// wide private address block.
-	open, blocks []map[string]any
+	open, blocks []policyRule
+	seen         map[string]bool
+}
+
+// namespacePolicies are the policies of a namespace, read once.
+type namespacePolicies struct {
+	count              int
+	wrongType, unknown string
+	groups             []*policyGroup
 }
 
 // openCache keeps what GPW-066 reads again for every pod. The counters tell a
 // test how much work was done.
 type openCache struct {
-	policies     map[string][]checkedPolicy
+	policies     map[string]*namespacePolicies
 	admin        map[string][]model.Resource
 	shaped, read int
 }
 
 func (sc *scope) openCache() *openCache {
 	if sc.open == nil {
-		sc.open = &openCache{policies: map[string][]checkedPolicy{}, admin: map[string][]model.Resource{}}
+		sc.open = &openCache{policies: map[string]*namespacePolicies{}, admin: map[string][]model.Resource{}}
 	}
 	return sc.open
 }
 
-// ingressPolicies are the NetworkPolicies of the namespace that bear on
-// ingress, and every one that could not be read.
-func (sc *scope) ingressPolicies(all []model.Resource, ns string) []checkedPolicy {
+func selectorCost(sel map[string]any) int {
+	n := 1 + len(model.Map(sel, "matchLabels"))
+	for _, e := range model.Slice(sel, "matchExpressions") {
+		values, _ := e["values"].([]any)
+		n += 1 + len(values)
+	}
+	return n
+}
+
+// ingressPolicies groups the NetworkPolicies of the namespace that bear on
+// ingress, and remembers one that could not be read.
+func (sc *scope) ingressPolicies(all []model.Resource, ns string) *namespacePolicies {
 	cache := sc.openCache()
 	if out, ok := cache.policies[ns]; ok {
 		return out
 	}
-	out := []checkedPolicy{}
+	out := &namespacePolicies{}
+	bySelector := map[string]*policyGroup{}
 	for _, p := range netPolicies(ns, sc.index(all)) {
 		if !kubernetesPolicy(p) {
 			continue
 		}
+		out.count++
 		cache.shaped++
-		c := checkedPolicy{name: p.Name(), problem: shape(p), selector: model.Map(p, "spec", "podSelector")}
-		if c.problem == (policyProblem{}) {
-			if ingress, _ := policyTypes(p); !ingress {
-				out = append(out, checkedPolicy{name: p.Name(), selector: nil, problem: policyProblem{}})
+		switch problem := shape(p); {
+		case problem.wrongType != "":
+			out.wrongType = "NetworkPolicy " + ns + "/" + p.Name() + " " + problem.wrongType
+			continue
+		case problem.unknown != "":
+			out.unknown = "NetworkPolicy " + p.Name() + " has an unknown " + problem.unknown
+			continue
+		}
+		if ingress, _ := policyTypes(p); !ingress {
+			continue
+		}
+		selector := model.Map(p, "spec", "podSelector")
+		key, _ := json.Marshal(selector)
+		group := bySelector[string(key)]
+		if group == nil {
+			group = &policyGroup{name: p.Name(), selector: selector, controller: namesControllerLabel(selector),
+				cost: selectorCost(selector), seen: map[string]bool{}}
+			bySelector[string(key)] = group
+			out.groups = append(out.groups, group)
+		}
+		for _, rule := range ingressRules(p) {
+			open := admitsOtherNamespaces(rule)
+			if !open && !widePrivateBlock(rule) {
 				continue
 			}
-			c.selector = map[string]any{}
-			if sel := model.Map(p, "spec", "podSelector"); sel != nil {
-				c.selector = sel
+			ports, _ := json.Marshal(rule["ports"])
+			signature := strconv.FormatBool(open) + string(ports)
+			if group.seen[signature] {
+				continue
 			}
-			for _, rule := range ingressRules(p) {
-				if admitsOtherNamespaces(rule) {
-					c.open = append(c.open, rule)
-				} else if widePrivateBlock(rule) {
-					c.blocks = append(c.blocks, rule)
-				}
+			group.seen[signature] = true
+			if open {
+				group.open = append(group.open, policyRule{p.Name(), rule})
+			} else {
+				group.blocks = append(group.blocks, policyRule{p.Name(), rule})
 			}
 		}
-		out = append(out, c)
 	}
 	cache.policies[ns] = out
 	return out
@@ -352,7 +432,7 @@ func namespaceExcluded(sel map[string]any, ns string) bool {
 }
 
 // ciliumExcludes reports an endpointSelector that clearly selects other pods.
-func ciliumExcludes(sel map[string]any, ns string, pod podView) bool {
+func ciliumExcludes(sel map[string]any, ns string, pod *podView) bool {
 	for k, v := range model.Map(sel, "matchLabels") {
 		key := ciliumLabelKey(k)
 		switch {
@@ -371,7 +451,7 @@ func ciliumExcludes(sel map[string]any, ns string, pod podView) bool {
 // unevaluated says what policies that are not evaluated might do to a pod.
 type unevaluated struct{ opens, blocks bool }
 
-func ciliumIngress(ns string, pod podView, ix *resIndex) (out unevaluated) {
+func ciliumIngress(ns string, pod *podView, ix *resIndex, sc *scope) (out unevaluated) {
 	for _, list := range [][]model.Resource{ix.byKindNS[kindCiliumPolicy][ns], ix.byKind[kindCiliumClusterPol]} {
 		for _, r := range list {
 			clusterWide := r.Kind() == kindCiliumClusterPol
@@ -380,6 +460,10 @@ func ciliumIngress(ns string, pod podView, ix *resIndex) (out unevaluated) {
 				entries = append(entries, spec)
 			}
 			for _, e := range entries {
+				rules, _ := e["ingress"].([]any)
+				if !pod.spend(sc, 1+len(rules)) {
+					return out
+				}
 				sel, ok := e["endpointSelector"].(map[string]any)
 				allow, deny := model.Slice(e, "ingress"), model.Slice(e, "ingressDeny")
 				if !ok || len(allow)+len(deny) == 0 || ciliumExcludes(sel, ns, pod) {
@@ -398,7 +482,7 @@ func ciliumIngress(ns string, pod podView, ix *resIndex) (out unevaluated) {
 
 // adminIngress says what cluster wide policies, and namespaced ones of other
 // makers, might do. A baseline policy counts only where no NetworkPolicy does.
-func adminIngress(all []model.Resource, ns string, pod podView, isolated bool, sc *scope) (out unevaluated) {
+func adminIngress(all []model.Resource, ns string, pod *podView, isolated bool, sc *scope) (out unevaluated) {
 	cache := sc.openCache()
 	list, ok := cache.admin[ns]
 	if !ok {
@@ -415,6 +499,9 @@ func adminIngress(all []model.Resource, ns string, pod podView, isolated bool, s
 	}
 	for _, p := range list {
 		rules := model.Slice(p, "spec", "ingress")
+		if !pod.spend(sc, 1+len(rules)) {
+			return out
+		}
 		if len(rules) == 0 || isolated && p.Kind() == "BaselineAdminNetworkPolicy" {
 			continue
 		}
@@ -446,53 +533,85 @@ func kubernetesPolicy(p model.Resource) bool {
 	return strings.HasPrefix(v, "networking.k8s.io/") || strings.HasPrefix(v, "extensions/")
 }
 
+// prepare works out once which policies bear on the pod.
+func prepare(all []model.Resource, ns string, pod *podView, sc *scope) {
+	if pod.prepared {
+		return
+	}
+	pod.prepared = true
+	for _, g := range sc.ingressPolicies(all, ns).groups {
+		if !pod.spend(sc, g.cost) {
+			return
+		}
+		switch {
+		case pod.template && g.controller:
+			pod.controller = "NetworkPolicy " + g.name + " selects by a label that a controller adds to the pod"
+		case selectorMatches(g.selector, pod.labels):
+			pod.selected = append(pod.selected, g)
+		}
+	}
+	pod.cilium = ciliumIngress(ns, pod, sc.index(all), sc)
+	pod.admin = adminIngress(all, ns, pod, len(pod.selected) > 0, sc)
+}
+
+// matching returns the policy of the first rule that covers the port. unsure
+// means a rule names ports and the port is not known.
+func matching(rules []policyRule, port int, pod *podView, sc *scope) (name string, unsure bool) {
+	for _, r := range rules {
+		ports, _ := r.rule["ports"].([]any)
+		if !pod.spend(sc, 1+len(ports)) {
+			return "", unsure
+		}
+		yes, unknown := portAllowed(r.rule, port, pod)
+		unsure = unsure || unknown
+		if yes {
+			return r.policy, unsure
+		}
+	}
+	return "", unsure
+}
+
 // reachable evaluates the NetworkPolicies of the namespace for one port, as
 // Kubernetes does: a pod no policy selects for ingress takes everything, and
 // otherwise the rules of all policies that select it add up.
-func reachable(all []model.Resource, ns string, pod podView, port int, sc *scope) reach {
+func reachable(all []model.Resource, ns string, pod *podView, port int, sc *scope) reach {
 	if pod.hostNetwork {
 		return reach{open: true, why: "hostNetwork is set, so NetworkPolicy does not limit who can reach it"}
 	}
+	out, ok := pod.reaches[port]
+	if !ok && !pod.over {
+		out = evaluateReach(all, ns, pod, port, sc)
+		pod.reaches[port] = out
+	}
+	if pod.over {
+		return reach{notJudged: overBudget}
+	}
+	return out
+}
+
+func evaluateReach(all []model.Resource, ns string, pod *podView, port int, sc *scope) reach {
+	prepare(all, ns, pod, sc)
 	ix := sc.index(all)
 	policies := sc.ingressPolicies(all, ns)
-	isolated, byPolicy, byBlock := false, "", ""
-	var out reach
+	isolated, byPolicy, byBlock := len(pod.selected) > 0, "", ""
 	portUnknown := false
-	for _, p := range policies {
-		sc.openCache().read++
-		switch {
-		case p.problem.wrongType != "":
-			out.wrongType = "NetworkPolicy " + ns + "/" + p.name + " " + p.problem.wrongType
-			continue
-		case p.problem.unknown != "":
-			out.notJudged = "NetworkPolicy " + p.name + " has an unknown " + p.problem.unknown
-			continue
-		case p.selector == nil:
-			continue
-		case pod.template && namesControllerLabel(p.selector):
-			out.notJudged = "NetworkPolicy " + p.name + " selects by a label that a controller adds to the pod"
-			continue
-		case !selectorMatches(p.selector, pod.labels):
-			continue
+	for _, g := range pod.selected {
+		name, unsure := matching(g.open, port, pod, sc)
+		portUnknown = portUnknown || unsure
+		if name != "" {
+			byPolicy = name
+			break
 		}
-		isolated = true
-		for _, rule := range p.open {
-			yes, unknown := portAllowed(rule, port, pod)
-			portUnknown = portUnknown || unknown
-			if yes && byPolicy == "" {
-				byPolicy = p.name
-			}
-		}
-		for _, rule := range p.blocks {
-			if yes, unknown := portAllowed(rule, port, pod); (yes || unknown) && byBlock == "" {
-				byBlock = p.name
+		if byBlock == "" {
+			name, unsure = matching(g.blocks, port, pod, sc)
+			if byBlock = name; byBlock == "" && unsure {
+				byBlock = g.name
 			}
 		}
 	}
-	cilium := ciliumIngress(ns, pod, ix)
-	admin := adminIngress(all, ns, pod, isolated, sc)
+	out := reach{wrongType: policies.wrongType, notJudged: first(policies.unknown, pod.controller)}
 	const unread = "Cilium or other policies that are not evaluated may change who can reach it"
-	blocks := cilium.blocks || admin.blocks
+	blocks := pod.cilium.blocks || pod.admin.blocks
 	switch {
 	case byPolicy != "":
 		return reach{open: true, unconfirmed: blocks, why: "NetworkPolicy " + byPolicy + " lets callers from other namespaces reach it", wrongType: out.wrongType}
@@ -503,15 +622,15 @@ func reachable(all []model.Resource, ns string, pod podView, port int, sc *scope
 	case isolated && byBlock != "":
 		return reach{notJudged: "NetworkPolicy " + byBlock + " allows an address block that may hold pods of other namespaces"}
 	case isolated:
-		if cilium.opens || admin.opens {
+		if pod.cilium.opens || pod.admin.opens {
 			return reach{notJudged: unread}
 		}
 		return reach{}
-	case !sc.fromCluster && ix.nsObject[ns] == nil && len(policies) == 0:
+	case !sc.fromCluster && ix.nsObject[ns] == nil && policies.count == 0:
 		return reach{notJudged: "the input holds neither the Namespace nor a NetworkPolicy of it, so it may leave the policies out"}
 	}
 	why := "the namespace has no NetworkPolicy"
-	if len(policies) > 0 {
+	if policies.count > 0 {
 		why = "no NetworkPolicy selects the pod for ingress"
 	}
 	return reach{open: true, absent: true, unconfirmed: blocks, why: why}
@@ -555,7 +674,7 @@ type outcome struct {
 
 // judgeContainer answers for every container that has a known server image or
 // a command that starts a server, and returns nothing for any other.
-func judgeContainer(all []model.Resource, ns string, pod podView, spec, c map[string]any, ends bool, sc *scope) []outcome {
+func judgeContainer(all []model.Resource, ns string, pod *podView, spec, c map[string]any, ends bool, sc *scope) []outcome {
 	image, _ := serverImage(model.Str(c, "image"))
 	cc := readContainer(c)
 	found, unknown, more := cc.launches(image)
@@ -563,10 +682,13 @@ func judgeContainer(all []model.Resource, ns string, pod podView, spec, c map[st
 	if len(found) > 0 {
 		server = found[0].server
 	}
-	if server == "" {
+	server = first(server, cc.hidden)
+	hook := hookServer(c)
+	if server == "" && hook == "" {
 		return nil
 	}
 	name := cname(c)
+	server = first(server, hook)
 	if ends {
 		return []outcome{{kind: outcomeNotServer, container: name, server: server, reason: "an init container ends before the pod serves"}}
 	}
@@ -593,6 +715,10 @@ func judgeContainer(all []model.Resource, ns string, pod podView, spec, c map[st
 		}
 		out = append(out, o)
 	}
+	if left := maxLaunches - pod.launches; len(found) > left || more && len(found) == maxLaunches {
+		found, pod.over = found[:min(left, len(found))], true
+	}
+	pod.launches += len(found)
 	for _, l := range found {
 		for _, o := range judgeNetwork(all, ns, pod, spec, name, l.server, cc.judgeLaunch(l), sc) {
 			add(o)
@@ -600,10 +726,19 @@ func judgeContainer(all []model.Resource, ns string, pod podView, spec, c map[st
 	}
 	// A command that is not understood may start a server of its own.
 	covered := slices.ContainsFunc(out, func(o outcome) bool { return o.kind == outcomeFinding || o.kind == outcomeNote })
+	if hook != "" {
+		for _, o := range judgeNetwork(all, ns, pod, spec, name, hook, verdict{listeners: []listener{{}}, unread: "a postStart hook starts a server"}, sc) {
+			add(o)
+		}
+	}
+	// A container that is only known by its hook runs something else.
+	if image == "" && len(found) == 0 && cc.hidden == "" {
+		return out
+	}
 	var unread string
 	switch {
-	case more && len(found) == maxLaunches:
-		unread = "it starts more servers than are judged"
+	case pod.over:
+		return out
 	case covered:
 	case len(found) > 0 && (unknown || more || cc.unread):
 		unread = "part of the command is not understood and may start another server"
@@ -611,11 +746,11 @@ func judgeContainer(all []model.Resource, ns string, pod podView, spec, c map[st
 		unread = notInCommand(server)
 	case len(found) > 0:
 	case len(cc.segments) > 0 && len(model.Strings(c, "command")) > 0:
-		return []outcome{{kind: outcomeNotServer, container: name, server: server, reason: "its command starts no server"}}
+		return append(out, outcome{kind: outcomeNotServer, container: name, server: server, reason: "its command starts no server"})
 	case len(cc.segments) > 0 && !slices.ContainsFunc(cc.segments, func(s shellSegment) bool { return !harmless(cc.words[s.from:s.to]) }):
-		return []outcome{{kind: outcomeNotServer, container: name, server: server, reason: "its arguments start no server"}}
+		return append(out, outcome{kind: outcomeNotServer, container: name, server: server, reason: "its arguments start no server"})
 	case cc.impliedHarmless(image):
-		return []outcome{{kind: outcomeNotServer, container: name, server: server, reason: "its arguments start no server"}}
+		return append(out, outcome{kind: outcomeNotServer, container: name, server: server, reason: "its arguments start no server"})
 	default:
 		unread = notInCommand(server)
 	}
@@ -632,8 +767,23 @@ func notInCommand(server string) string {
 	return "what the " + strings.TrimPrefix(server, "the ") + " image runs here is not in the command, or is a script or program that is not read"
 }
 
+// hookServer says which server a postStart hook starts.
+func hookServer(c map[string]any) string {
+	hook := model.Strings(c, "lifecycle", "postStart", "exec", "command")
+	if len(hook) == 0 {
+		return ""
+	}
+	words, _, _ := commandSegments(map[string]any{"command": model.Map(c, "lifecycle", "postStart", "exec")["command"]})
+	for i := range words {
+		if s := serverLaunch(words, i); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
 // judgeNetwork puts what the command shows next to who can reach the pod.
-func judgeNetwork(all []model.Resource, ns string, pod podView, spec map[string]any, name, server string, v verdict, sc *scope) []outcome {
+func judgeNetwork(all []model.Resource, ns string, pod *podView, spec map[string]any, name, server string, v verdict, sc *scope) []outcome {
 	one := func(kind outcomeKind, reason string) []outcome {
 		return []outcome{{kind: kind, server: server, reason: reason}}
 	}
@@ -739,13 +889,36 @@ func endingContainers(spec map[string]any) map[string]bool {
 	return out
 }
 
+// commandBytes is how much command text a pod has.
+func commandBytes(spec map[string]any) (n int) {
+	for _, c := range model.Containers(spec) {
+		for _, list := range [][]string{model.Strings(c, "command"), model.Strings(c, "args"),
+			model.Strings(c, "lifecycle", "postStart", "exec", "command")} {
+			for _, s := range list {
+				n += len(s) + 1
+			}
+		}
+	}
+	return n
+}
+
+// openServers answers for the containers of a pod. When the pod is over its
+// budget, one note says so and nothing is called limited.
 func openServers(res model.Resource, spec map[string]any, all []model.Resource, sc *scope) []outcome {
 	ns := res.Namespace()
+	over := outcome{kind: outcomeNote, reason: overBudget}
+	if commandBytes(spec) > maxPodCommandBytes {
+		return []outcome{over}
+	}
 	pod := viewPod(res, spec)
 	ends := endingContainers(spec)
 	var out []outcome
 	for _, c := range model.Containers(spec) {
 		out = append(out, judgeContainer(all, ns, pod, spec, c, ends[cname(c)], sc)...)
+		if pod.over {
+			out = slices.DeleteFunc(out, func(o outcome) bool { return o.kind != outcomeFinding })
+			return append(out, over)
+		}
 	}
 	return out
 }
@@ -799,7 +972,10 @@ func OpenServerNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 			if s.kind != outcomeNote {
 				continue
 			}
-			where := place + " container " + s.container
+			where := place
+			if s.container != "" {
+				where += " container " + s.container
+			}
 			if s.reason != "" {
 				notJudged[s.reason] = append(notJudged[s.reason], where)
 			}

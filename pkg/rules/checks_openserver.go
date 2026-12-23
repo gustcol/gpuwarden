@@ -75,9 +75,9 @@ func serverImage(image string) (server, repo string) {
 		return serverSGLang, repo
 	case component == advisory.Triton:
 		return serverTriton, repo
-	case component == advisory.Dynamo && is(dynamoImage):
+	case component == advisory.Dynamo && (is(dynamoImage) || is(dynamoImage+"-enterprise")):
 		return serverDynamo, repo
-	case is(tgiImage) || googleTGI(repo):
+	case is(tgiImage) || is("huggingface/tgi-gaudi") || googleTGI(repo):
 		return serverTGI, repo
 	case is(ollamaImage):
 		return serverOllama, repo
@@ -127,19 +127,118 @@ func serverLaunch(words []string, i int) string {
 	return ""
 }
 
-// substituted stands for the output of a command.
-const substituted = "$(a command)"
+// outputVar stands for the output of one command, pipedVar for the output of
+// anything more, where the words may not be what they seem.
+const (
+	outputVar = "__output"
+	pipedVar  = "__piped"
+)
+
+var variableName = regexp.MustCompile(`^[A-Za-z_]\w*$`)
+
+// maskSubstitutions puts a variable where a script has $(...) or backquotes,
+// so that splitting it does not break an option from its value. $(NAME) is how
+// Kubernetes writes a variable. ok is false when the end of one is not found.
+func maskSubstitutions(s string) (string, bool) {
+	var out strings.Builder
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		switch {
+		case quote == '\'':
+			if ch == quote {
+				quote = 0
+			}
+		case ch == '\\' && i+1 < len(s):
+			out.WriteString(s[i : i+2])
+			i++
+			continue
+		case ch == '`' || ch == '$' && i+1 < len(s) && s[i+1] == '(':
+			from := i + 1
+			if ch == '$' {
+				from++
+			}
+			end := substitutionEnd(s, from, ch == '`')
+			if end < 0 {
+				out.WriteString(s[i:])
+				return out.String(), false
+			}
+			inner := s[from:end]
+			switch {
+			case ch == '$' && variableName.MatchString(inner):
+				out.WriteString("${" + inner + "}")
+			case strings.ContainsAny(inner, "|;&\n`("):
+				out.WriteString("${" + pipedVar + "}")
+			default:
+				out.WriteString("${" + outputVar + "}")
+			}
+			i = end
+			continue
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+			}
+		case ch == '\'' || ch == '"':
+			quote = ch
+		case ch == '#' && (i == 0 || strings.IndexByte(" \t\n;&|()", s[i-1]) >= 0):
+			for i+1 < len(s) && s[i+1] != '\n' {
+				out.WriteByte(s[i])
+				i++
+			}
+			ch = s[i]
+		}
+		out.WriteByte(ch)
+	}
+	return out.String(), true
+}
+
+// substitutionEnd finds what closes a substitution that starts at from, or -1.
+func substitutionEnd(s string, from int, backquote bool) int {
+	depth := 1
+	var quote byte
+	for i := from; i < len(s); i++ {
+		switch ch := s[i]; {
+		case ch == '\\' && quote != '\'':
+			i++
+		case backquote:
+			if ch == '`' {
+				return i
+			}
+		case quote != 0:
+			if ch == quote {
+				quote = 0
+			}
+		case ch == '\'' || ch == '"':
+			quote = ch
+		case ch == '(':
+			depth++
+		case ch == ')':
+			if depth--; depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
 
 // shellSegment is one command of a container: words[from:to].
 type shellSegment struct{ from, to int }
 
 // commandSegments tells where each command of a container ends, which the flat
 // words of commandReader do not. It splits with the same shellCommands, and
-// only the strings a shell reads as a script.
-func commandSegments(c map[string]any) (words []string, segments []shellSegment) {
+// only the strings a shell reads as a script. ok is false when a substitution
+// does not end.
+func commandSegments(c map[string]any) (words []string, segments []shellSegment, ok bool) {
 	argv := append(model.Strings(c, "command"), model.Strings(c, "args")...)
 	if len(argv) > maxCommandWords {
 		argv = argv[:maxCommandWords]
+	}
+	ok = true
+	split := func(s string) [][]string {
+		masked, ends := maskSubstitutions(s)
+		ok = ok && ends
+		commands, _ := shellCommands(masked)
+		return commands
 	}
 	start := 0
 	end := func() {
@@ -167,69 +266,50 @@ func commandSegments(c map[string]any) (words []string, segments []shellSegment)
 		}
 	}
 	script = func(s string, depth int) {
-		commands, _ := shellCommands(s)
-		// A substitution or a redirection splits a command in two: go on
-		// with it.
-		substitution, joined := false, false
-		for k, command := range commands {
+		for k, command := range split(s) {
 			last := ""
 			if len(words) > start {
 				last = words[len(words)-1]
 			}
-			switch {
-			case strings.HasSuffix(last, "$"):
-				if len(command) > 1 {
-					words[len(words)-1], command = words[len(words)-1]+substituted[1:], nil
-				} else {
-					words[len(words)-1], command = words[len(words)-1]+command[0], nil
-				}
-				substitution, joined = true, true
-			case strings.HasSuffix(last, ">") || strings.HasSuffix(last, "<"):
-				joined = true
-			case substitution && strings.HasPrefix(command[0], "-"):
-				joined = true
-			// The first command goes on from the shell that reads it.
-			case k > 0 && (joined || last != ""):
+			// A redirection splits a command in two: go on with it. The first
+			// command goes on from the shell that reads it.
+			redirected := strings.HasSuffix(last, ">") || strings.HasSuffix(last, "<") || strings.HasPrefix(command[0], ">")
+			if k > 0 && !redirected {
 				end()
-				substitution, joined = false, false
 			}
 			put(command, depth)
 		}
 	}
-	switch {
-	case len(argv) == 1 && strings.ContainsAny(argv[0], " \t\n;&|()`"):
+	if len(argv) == 1 && strings.ContainsAny(argv[0], " \t\n;&|()`") {
 		script(argv[0], 0)
-	default:
-		var one []string
-		for _, w := range argv {
-			// An argument with blanks may be handed to a shell by the image.
-			if strings.ContainsAny(w, " \t\n") && !isScriptArgument(one) {
-				commands, _ := shellCommands(w)
-				for _, command := range commands {
-					one = append(one, command...)
-				}
-				continue
+		end()
+		return words, segments, ok
+	}
+	// shell and flags follow the words so far: a shell, then its options.
+	var one []string
+	shell, command := false, false
+	for _, w := range argv {
+		isScript := shell && command && !strings.HasPrefix(w, "-") && w != "pipefail"
+		switch {
+		case slices.Contains(shellNames, path.Base(w)):
+			shell, command = true, false
+		case shell && strings.HasPrefix(w, "-"):
+			command = command || shellFlags.MatchString(w) && strings.Contains(w, "c")
+		case w != "pipefail":
+			shell = false
+		}
+		// An argument with blanks may be handed to a shell by the image.
+		if !isScript && strings.ContainsAny(w, " \t\n") {
+			for _, parts := range split(w) {
+				one = append(one, parts...)
 			}
-			one = append(one, w)
+			continue
 		}
-		put(one, 0)
+		one = append(one, w)
 	}
+	put(one, 0)
 	end()
-	return words, segments
-}
-
-// isScriptArgument reports that the next argument is the script of a shell.
-func isScriptArgument(before []string) bool {
-	for i := len(before) - 1; i >= 0; i-- {
-		if slices.Contains(shellNames, path.Base(before[i])) {
-			at, _, _ := shellScript(append(slices.Clone(before[i+1:]), "x y"))
-			return at == len(before)-i-1
-		}
-		if !strings.HasPrefix(before[i], "-") && before[i] != "pipefail" {
-			break
-		}
-	}
-	return false
+	return words, segments, ok
 }
 
 // containerCommand is what one container runs.
@@ -240,6 +320,8 @@ type containerCommand struct {
 	segments []shellSegment
 	// unread says the command was not read to the end.
 	unread bool
+	// hidden is a server that only the flat words show.
+	hidden string
 }
 
 func readContainer(c map[string]any) *containerCommand {
@@ -248,12 +330,18 @@ func readContainer(c map[string]any) *containerCommand {
 		cc.env[model.Str(e, "name")] = e
 	}
 	var flat []string
+	var ends bool
 	flat, cc.unread = commandWords(c)
-	cc.words, cc.segments = commandSegments(c)
+	cc.words, cc.segments, ends = commandSegments(c)
 	// A launch that the reader sees and the segments do not is not judged.
+	cc.hidden = ""
 	if launchCount(flat) > launchCount(cc.words) {
 		cc.unread = true
+		for i := range flat {
+			cc.hidden = first(cc.hidden, serverLaunch(flat, i))
+		}
 	}
+	cc.unread = cc.unread || !ends
 	return cc
 }
 
@@ -353,12 +441,12 @@ func (cc *containerCommand) entrypoint(image string) bool {
 // harmlessCommands serve nothing.
 var harmlessCommands = []string{"sleep", "true", "false", "echo", "printf", "cat", "ls", "mkdir", "cd", "export", "set",
 	"unset", "wait", "trap", "ulimit", "sysctl", "nvidia-smi", "tail", "pgrep", "pkill", "which", "test", "[", "umask",
-	"ln", "cp", "mv", "rm", "chmod", "chown", "date", "pip", "pip3", "apt-get", "git", "wget", "curl",
-	"huggingface-cli", "hf", "source", ".", "done", "fi", "text-generation-benchmark"}
+	"ln", "cp", "mv", "rm", "chmod", "chown", "date", "tee", "exit", "[[", "grep", "touch", "tr", "done", "fi",
+	"text-generation-benchmark"}
 
 // harmless reports a command that is known to start no server.
 func harmless(words []string) bool {
-	shell := false
+	shell, set := false, false
 	for len(words) > 0 {
 		w := words[0]
 		switch base := path.Base(w); {
@@ -367,12 +455,19 @@ func harmless(words []string) bool {
 		case shell && strings.HasPrefix(w, "-"):
 		case slices.Contains([]string{"exec", "nohup", "env", "time", "command", "if", "then", "else", "elif", "while", "until", "do", "{", "}", "!"}, w):
 		case strings.Contains(w, "=") && !strings.HasPrefix(w, "-"):
+			set = true
+		case strings.HasPrefix(w, ">"):
+			words = words[min(2, len(words)):]
+			continue
 		default:
 			next := ""
 			if len(words) > 1 {
 				next = words[1]
 			}
 			switch base {
+			case "source", ".":
+				// Only activating a Python environment is known to do nothing.
+				return path.Base(next) == "activate"
 			case "vllm":
 				return slices.Contains([]string{"bench", "run-batch", "chat", "complete", "collect-env", "--version", "--help"}, next) ||
 					(next == "serve" && slices.Contains(words, "--help"))
@@ -385,7 +480,8 @@ func harmless(words []string) bool {
 		}
 		words = words[1:]
 	}
-	return !shell
+	// A shell that is given nothing takes its commands from elsewhere.
+	return !shell || set
 }
 
 // unreadScript reports a script that may change the command of the launch: one
@@ -491,7 +587,11 @@ func (cc *containerCommand) resolve(s setting) setting {
 		return s
 	}
 	// The output of a command counts as given, as a reference does.
-	if strings.HasPrefix(s.value, "$(") && strings.Contains(s.value, " ") {
+	if strings.Contains(s.value, pipedVar) {
+		s.unknown = s.from + " holds the output of a pipe or of several commands"
+		return s
+	}
+	if strings.Contains(s.value, outputVar) {
 		s.given, s.unknown = true, s.from+" is the output of a command"
 		return s
 	}
@@ -515,13 +615,75 @@ func (cc *containerCommand) resolve(s setting) setting {
 	return out
 }
 
-// env reads a variable as the container gets it, or as the command assigns it
-// before the launch.
-func (cc *containerCommand) envSetting(words []string, name string) setting {
-	for i := len(words) - 1; i >= 0; i-- {
-		if v, ok := strings.CutPrefix(words[i], name+"="); ok {
-			return cc.resolve(setting{value: v, from: name})
+// keywords stand before a command in a script.
+var keywords = []string{"if", "then", "else", "elif", "while", "until", "do", "{", "!"}
+
+// assigned reads what the script does to a variable before a launch. A value
+// before a command holds for that command only, and one set on its own reaches
+// the server when the script exports it.
+func (cc *containerCommand) assigned(l launched, name string) (s setting, found bool) {
+	value := func(w string) (string, bool) { return strings.CutPrefix(w, name+"=") }
+	for i := len(l.prefix) - 1; i >= 0; i-- {
+		if v, ok := value(l.prefix[i]); ok {
+			return cc.resolve(setting{value: v, from: name}), true
 		}
+		if l.prefix[i] == name && i > 0 && l.prefix[i-1] == "-u" {
+			return setting{from: name, unknown: "the script unsets " + name}, true
+		}
+	}
+	// Of the earlier commands, the last one that names the variable decides.
+	var bare string
+	exported, isBare := false, false
+	for _, at := range l.starts[:max(0, len(l.starts)-1)] {
+		words := cc.words[at.from:at.to]
+		for len(words) > 0 && (slices.Contains(keywords, words[0]) || slices.Contains(shellNames, path.Base(words[0])) ||
+			shellFlags.MatchString(words[0])) {
+			words = words[1:]
+		}
+		if len(words) == 0 {
+			continue
+		}
+		switch words[0] {
+		case "unset":
+			if slices.Contains(words, name) {
+				s, found, isBare = setting{from: name, unknown: "the script unsets " + name}, true, false
+			}
+		case "export":
+			exported = exported || slices.Contains(words, name)
+			for _, w := range words[1:] {
+				if v, ok := value(w); ok {
+					s, found, isBare, exported = cc.resolve(setting{value: v, from: name}), true, false, true
+				}
+			}
+			if isBare && exported {
+				s, found, isBare = cc.resolve(setting{value: bare, from: name}), true, false
+			}
+		default:
+			if slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(w, "=") }) {
+				continue
+			}
+			for _, w := range words {
+				v, ok := value(w)
+				switch {
+				case !ok:
+				case exported:
+					s, found = cc.resolve(setting{value: v, from: name}), true
+				default:
+					bare, isBare = v, true
+				}
+			}
+		}
+	}
+	if isBare {
+		return setting{from: name, unknown: "the script sets " + name + " without export"}, true
+	}
+	return s, found
+}
+
+// envSetting reads a variable as the server of a launch gets it.
+func (cc *containerCommand) envSetting(l launched, name string) setting {
+	if s, ok := cc.assigned(l, name); ok {
+		return s
 	}
 	e := cc.env[name]
 	if e == nil {
@@ -545,7 +707,7 @@ func (cc *containerCommand) option(l launched, flag, shortest, env string) setti
 	if env == "" {
 		return setting{}
 	}
-	return cc.envSetting(l.words, env)
+	return cc.envSetting(l, env)
 }
 
 // listener is one port a server answers on. port 0 is one the scan cannot
@@ -643,7 +805,7 @@ func judged(key setting, host setting, unread string, listeners ...listener) ver
 
 func (cc *containerCommand) judgeVLLM(l launched) verdict {
 	has := func(flag string) bool { return len(flagValue(l.args, flag, "")) > 0 }
-	if count := cc.option(l, "--api-server-count", "", ""); has("--headless") || count.value == "0" {
+	if count := cc.option(l, "--api-server-count", "", ""); !has("--grpc") && (has("--headless") || count.value == "0") {
 		return verdict{notServer: "a headless vLLM starts no API server"}
 	}
 	if cc.option(l, "--uds", "", "").set && !has("--grpc") {
@@ -668,8 +830,8 @@ func (cc *containerCommand) judgeVLLM(l launched) verdict {
 	}
 	key := cc.option(l, "--api-key", "--api-k", "VLLM_API_KEY")
 	if v := flagValue(l.args, "--api-key", "--api-k"); len(v) > 0 && v[len(v)-1] == "" {
-		if env := cc.envSetting(l.words, "VLLM_API_KEY"); env.set || env.unknown != "" {
-			unread = first(unread, "--api-key is empty, and only vLLM before 0.11 then reads VLLM_API_KEY")
+		if env := cc.envSetting(l, "VLLM_API_KEY"); env.set || env.unknown != "" {
+			unread = first(unread, "--api-key is empty, and it is not certain that vLLM then reads VLLM_API_KEY")
 		}
 	}
 	out := judged(key, host, unread, listener{"", port, "no --api-key or VLLM_API_KEY"})
@@ -721,7 +883,7 @@ func (cc *containerCommand) judgeTGI(l launched) verdict {
 }
 
 func (cc *containerCommand) judgeOllama(l launched) verdict {
-	host := cc.envSetting(l.words, "OLLAMA_HOST")
+	host := cc.envSetting(l, "OLLAMA_HOST")
 	auth, port, unread := "no API key to set", 11434, cc.commandUnread(l)
 	switch {
 	case host.unknown != "":

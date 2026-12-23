@@ -97,7 +97,7 @@ func TestOpenServerCommands(t *testing.T) {
 		{"optional Secret by flag", server(vllm, withArgs("--api-key, $(KEY)")+openEnvs("{name: KEY, valueFrom: {secretKeyRef: {name: k, key: k, optional: true}}}"), ""), "noted", "optional", ""},
 		{"optional Secret by env", server(vllm, openEnvs("{name: VLLM_API_KEY, valueFrom: {secretKeyRef: {name: k, key: k, optional: true}}}"), ""), "noted", "optional", ""},
 		{"text and a variable", server(vllm, withArgs("--api-key, sk-$(KEY)")+openEnvs(secretEnv), ""), "quiet", "", ""},
-		{"empty flag with the variable", server(vllm, withArgs("--api-key, ''")+openEnvs("{name: VLLM_API_KEY, value: k}"), ""), "noted", "before 0.11", ""},
+		{"empty flag with the variable", server(vllm, withArgs("--api-key, ''")+openEnvs("{name: VLLM_API_KEY, value: k}"), ""), "noted", "not certain", ""},
 
 		{"headless", server(vllm, withArgs("--headless"), ""), "quiet", "", ""},
 		{"no API server", server(vllm, withArgs("--api-server-count, '0'"), ""), "quiet", "", ""},
@@ -252,7 +252,7 @@ func TestOpenServerEdges(t *testing.T) {
 		{"admin policy by name expression", server(vllm, "", "") + others, "fires", "no NetworkPolicy", "Unconfirmed"},
 		{"one Cilium rule of two is open", server(vllm, "", "") + deny + cilium, "noted", "not evaluated", ""},
 		{"two ways in", server(vllm, shell("vllm serve a & vllm serve b --grpc --port 9000"), ""), "fires", "VLLM_API_KEY and no authentication (the gRPC server", ""},
-		{"more servers than are judged", server(vllm, shell(strings.Join(many, " & ")), ""), "noted", "more servers", ""},
+		{"more servers than are judged", server(vllm, shell(strings.Join(many, " & ")), ""), "noted", "more launches", ""},
 		{"script and a policy of the wrong type", script + openPolicy("p", "{podSelector: all}"), "noted", "spec.podSelector", ""},
 		{"arguments that may move the port", server(vllm, shell("vllm serve m $EXTRA_ARGS"), "") + only9090, "noted", "variable", ""},
 		{"a subcommand of the module", server(other, command("python3, -m, vllm.entrypoints.cli.main, bench"), ""), "quiet", "", ""},
