@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 from enum import Enum
+from functools import partial
 from typing import cast, Collection, List, NoReturn, Optional, Tuple
 
 TITLE = "gpuwarden node check"
@@ -227,6 +228,8 @@ def main() -> None:
     except Exception as e:
         unknown(f"GCM cannot be imported: {type(e).__name__}")
     health_checks.add_command(check_gpuwarden)
+    # GCM's --detach returns 0 before the check has run. Stay in the foreground.
+    setattr(health_checks, "invoke", partial(click.Group.invoke, health_checks))
     if len(sys.argv) < 2:
         unknown("no command given, use check-gpuwarden")
     try:

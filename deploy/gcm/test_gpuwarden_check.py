@@ -243,6 +243,27 @@ def test_gcm_config_file_sets_options(tmp_path):
     assert "--skip=imex-channel" in (tmp_path / "args").read_text()
 
 
+@pytest.mark.parametrize("how", ["flag", "config"])
+def test_detach_does_not_hide_the_result(tmp_path, how):
+    """GCM's --detach exits 0 before the check has run."""
+    config = tmp_path / "config.toml"
+    config.write_text("[health_checks]\ndetach = true\n")
+    group = ["--detach"] if how == "flag" else [f"--config={config}"]
+    args = [
+        sys.executable,
+        str(CHECK),
+        *group,
+        "check-gpuwarden",
+        "lab",
+        "app",
+        f"--log-folder={tmp_path}/logs",
+        f"--gpuwarden={fake(tmp_path, CRITICAL, 2)}",
+    ]
+    got = subprocess.run(args, capture_output=True, text=True, timeout=60)
+    assert got.returncode == 2, got.stdout + got.stderr
+    assert got.stdout.startswith("CRITICAL - ")
+
+
 def test_gcm_checks_are_still_there(tmp_path):
     got = subprocess.run(
         [sys.executable, str(CHECK), "--help"], capture_output=True, text=True, timeout=60
