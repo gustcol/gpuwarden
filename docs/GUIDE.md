@@ -195,6 +195,11 @@ touches your default kubeconfig.
 CronJob. Create the `gpuwarden-system` namespace first
 (`deploy/agent/00-namespace.yaml`).
 
+Upgrading: apply `deploy/scanner-rbac.yaml` again. New rules can read new
+kinds (GPW-059 to GPW-061 read NetworkAttachmentDefinitions and
+MultiNetworkPolicies), and with the old role a scan of a cluster that has them
+skips those rules and exits 3.
+
 ### HTML report
 
 ```
@@ -397,9 +402,9 @@ to the pod network. NetworkPolicy does not reach them.
 | Rule | Severity | What it reports |
 | --- | --- | --- |
 | GPW-058 | high, low when the Multus ConfigMap turns `namespaceIsolation` on | tenant pod or workload template that names a NetworkAttachmentDefinition of another tenant namespace, in `k8s.v1.cni.cncf.io/networks` (both forms) or `v1.multus-cni.io/default-network` |
-| GPW-059 | medium, high when the same VLAN or partition key is declared, low when not judged | networks that put two or more tenant namespaces on one segment: macvlan or ipvlan on the same master, the same SR-IOV resource and VLAN (or no VLAN), the same InfiniBand P_Key (or none, or 0x7fff), IPoIB on the same interface. Also what cannot be judged |
-| GPW-060 | high for `trust: on`, medium for `spoofchk: off` | SR-IOV network that tenants can use |
-| GPW-061 | medium | tenant pod on a macvlan, ipvlan or SR-IOV network that no MultiNetworkPolicy in its namespace names |
+| GPW-059 | medium, high when the same VLAN or partition key is declared, low when not judged | networks that put two or more tenant namespaces on one segment: macvlan or ipvlan on the same master, vlan with the same master and VLAN id, the same SR-IOV resource and VLAN (or no VLAN), the same InfiniBand P_Key (or none, or 0x7fff), IPoIB on the same interface. Also what cannot be judged |
+| GPW-060 | high for `trust: on`, medium for spoof checking off (any set value but `on`) | SR-IOV network that tenants can use |
+| GPW-061 | medium | macvlan, ipvlan or SR-IOV network (SR-IOV only with IPAM) that pods of a tenant namespace attach with no MultiNetworkPolicy limiting their ingress. Once per network and namespace, with the number of pods |
 
 Notes on these four:
 
@@ -412,29 +417,34 @@ Notes on these four:
   by GPW-058, and it counts for GPW-059 only through the pods that use it.
   Attaching a network in a platform namespace is not reported by GPW-058 either.
 - The Multus setting is read from the `multus-daemon-config` ConfigMap in a
-  platform namespace (`kube-system`, or `openshift-multus` on OpenShift). An
+  platform namespace (`kube-system`, `openshift-multus` on OpenShift, or one
+  declared with `--platform-namespaces`). An unqualified `default-network` is
+  looked up in its `multusNamespace`, `kube-system` when unset. An
   install configured by flags or by a file on the node cannot be seen, and
   GPW-058 says so.
 - GPW-059 reports what the Kubernetes objects say. Switch port VLANs, VXLAN on
   a DPU and P_Keys that the subnet manager assigns by GUID can separate tenants
   and are not visible. A declared P_Key is applied by ib-kubernetes, not by the
-  CNI, and is not verified here. The same master name on two nodes is assumed
+  CNI, and is not verified here. For a partition ib-kubernetes manages, the key
+  is read from the `mellanox.infiniband.pkey` annotation. The same master name on two nodes is assumed
   to be the same network.
 - "Not judged" (low) covers: `spec.config` that is missing (the file is on the
   node) or cannot be read, an SR-IOV network without the `resourceName`
   annotation, an annotation Multus would refuse, and a referenced network that
   is not in the scanned objects. Low findings do not change the exit code by
   default.
-- Only the CNI types macvlan, ipvlan, sriov, ib-sriov and ipoib are judged.
-  host-device, bridge, vlan, bond, OVN-Kubernetes and others are not, and get
-  no finding. Operator objects (SriovNetwork, SriovIBNetwork, MacvlanNetwork,
+- The CNI types macvlan, ipvlan, vlan, sriov, ib-sriov and ipoib are judged.
+  host-device, bridge and bond are reported as not judged. OVN-Kubernetes and
+  other types get no finding. Operator objects (SriovNetwork, SriovIBNetwork, MacvlanNetwork,
   IPoIBNetwork) are not read either: the scan reads the
   NetworkAttachmentDefinition they create, so a directory that holds only the
   operator objects shows nothing for them.
 - GPW-060 does not report an unset `spoofChk` or `trust`, because the default
   depends on the NIC driver.
-- GPW-061 does not check what a policy allows, whether anything enforces it, or
-  InfiniBand networks.
+- A policy counts for GPW-061 when it selects the pod and covers ingress, and no
+  selected policy allows every source. Egress, what a narrower rule allows,
+  whether anything enforces the policy, InfiniBand, vlan networks and SR-IOV
+  networks without IPAM are not checked.
 
 GPW-056 checks the versions of the GPU stack (see
 [Known-vulnerable versions](#known-vulnerable-versions)):

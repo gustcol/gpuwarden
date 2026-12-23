@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -22,10 +23,19 @@ import (
 //     the namespaces in globalNamespaces, which is "default" when unset and
 //     replaces it when set (multus-cni pkg/types/conf.go). The check is not
 //     applied to the annotation v1.multus-cni.io/default-network;
+//   - a config is a list only when it has no top level type (multus-cni
+//     pkg/types LoadDelegateNetConf);
+//   - an unqualified default-network is looked up in multusNamespace, which
+//     is kube-system by default;
+//   - sriov-cni turns spoof checking off for any non-empty value but "on";
+//   - ib-kubernetes keeps the P_Key of a partition it manages in the NAD
+//     annotation mellanox.infiniband.pkey;
 //   - an empty spec means the CNI configuration is a file on the node
 //     (network-attachment-definition-client);
 //   - macvlan and ipvlan use the default route interface without a master
-//     (containernetworking/plugins); the keys of sriov (vlan, trust,
+//     (containernetworking/plugins), and only ipvlan takes the previous
+//     plugin's interface in a chain; vlan requires a master; the keys of
+//     sriov (vlan, trust,
 //     spoofchk) and ib-sriov (pkey) are from those projects' types;
 //   - a MultiNetworkPolicy applies to pods of its own namespace and names
 //     networks in the policy-for annotation (multi-networkpolicy-iptables).
@@ -37,6 +47,7 @@ const (
 	annDefaultNetwork   = "v1.multus-cni.io/default-network"
 	annResourceName     = "k8s.v1.cni.cncf.io/resourceName"
 	annPolicyFor        = "k8s.v1.cni.cncf.io/policy-for"
+	annIBPartitionKey   = "mellanox.infiniband.pkey"
 	multusConfigMapName = "multus-daemon-config"
 )
 
@@ -59,6 +70,11 @@ type netDef struct {
 	vfs      []virtualFunction
 	ip       bool // carries IP traffic that a MultiNetworkPolicy could filter
 }
+
+// unmodeled are CNI types that can put pods on a host network segment but
+// whose segment is not worked out. Chain plugins and the types of the cluster
+// network plugins are left alone.
+var unmodeled = map[string]bool{"host-device": true, "bridge": true, "bond": true}
 
 type virtualFunction struct{ trust, spoofChk string }
 
@@ -126,15 +142,24 @@ type podNetRefs struct {
 	unreadable []string // annotations Multus would refuse
 }
 
-// all returns every referenced network once.
-func (p podNetRefs) all() []netRef {
+// attached returns every network Multus would attach to a pod of podNS, once.
+// Isolation applies to the networks annotation and not to the default network.
+func (p podNetRefs) attached(ix *secnetIndex, podNS string) []netRef {
 	seen := map[netRef]bool{}
 	var out []netRef
-	for _, r := range append(append([]netRef(nil), p.extra...), p.primary...) {
-		if !seen[r] && r.ns != "" {
+	add := func(r netRef) {
+		if !seen[r] {
 			seen[r] = true
 			out = append(out, r)
 		}
+	}
+	for _, r := range p.extra {
+		if !ix.refused(podNS, r) {
+			add(r)
+		}
+	}
+	for _, r := range p.primary {
+		add(r)
 	}
 	return out
 }
@@ -149,15 +174,31 @@ func templateAnnotations(res model.Resource) map[string]any {
 	return model.Map(res, "spec", "template", "metadata", "annotations")
 }
 
+// finished reports whether a pod or Job has run to its end.
+func finished(res model.Resource) bool {
+	if p := model.Str(res, "status", "phase"); p == "Succeeded" || p == "Failed" {
+		return true
+	}
+	if res.Kind() != "Job" {
+		return false
+	}
+	for _, c := range model.Slice(res, "status", "conditions") {
+		if t := model.Str(c, "type"); (t == "Complete" || t == "Failed") && model.Str(c, "status") == "True" {
+			return true
+		}
+	}
+	return false
+}
+
 // networksOf reads the network annotations of a tenant workload that Multus
-// would act on. Finished pods and host network pods have no attachments.
-func (sc *scope) networksOf(res model.Resource) (podNetRefs, bool) {
+// would act on. Finished workloads and host network pods have no attachments.
+func (sc *scope) networksOf(res model.Resource, multusNS string) (podNetRefs, bool) {
 	var out podNetRefs
 	spec, ok := model.PodSpec(res)
 	if !ok || !sc.workload(res.Namespace()) || model.Bool(spec, "hostNetwork") {
 		return out, false
 	}
-	if p := model.Str(res, "status", "phase"); p == "Succeeded" || p == "Failed" {
+	if finished(res) {
 		return out, false
 	}
 	ann := templateAnnotations(res)
@@ -167,11 +208,10 @@ func (sc *scope) networksOf(res model.Resource) (podNetRefs, bool) {
 			continue
 		}
 		text, isText := raw.(string)
-		// An unqualified default network lives in the Multus namespace,
-		// which belongs to the platform, so it stays without a namespace.
+		// An unqualified default network lives in the Multus namespace.
 		def := res.Namespace()
 		if key == annDefaultNetwork {
-			def = ""
+			def = multusNS
 		}
 		refs, parsed := parseNetworks(text, def)
 		if !isText || !parsed {
@@ -188,9 +228,13 @@ func (sc *scope) networksOf(res model.Resource) (podNetRefs, bool) {
 }
 
 type cniPlugin struct {
-	Type        string `json:"type"`
-	Master      string `json:"master"`
-	Vlan        *int   `json:"vlan"`
+	Type   string `json:"type"`
+	Master string `json:"master"`
+	Vlan   *int   `json:"vlan"`
+	VlanID int    `json:"vlanId"`
+	IPAM   struct {
+		Type string `json:"type"`
+	} `json:"ipam"`
 	PKey        string `json:"pkey"`
 	Trust       string `json:"trust"`
 	SpoofChk    string `json:"spoofchk"`
@@ -198,7 +242,7 @@ type cniPlugin struct {
 }
 
 // parseNetDef reads the CNI configuration of a NetworkAttachmentDefinition.
-// Only macvlan, ipvlan, sriov, ib-sriov and ipoib are modeled.
+// macvlan, ipvlan, vlan, sriov, ib-sriov and ipoib are modeled.
 func parseNetDef(res model.Resource) *netDef {
 	d := &netDef{}
 	raw, set := model.Map(res, "spec")["config"]
@@ -216,10 +260,20 @@ func parseNetDef(res model.Resource) *netDef {
 		d.problem = "spec.config is not valid JSON"
 		return d
 	}
-	plugins := []json.RawMessage{json.RawMessage(text)}
-	if list, ok := top["plugins"]; ok {
-		plugins = nil
-		if json.Unmarshal(list, &plugins) != nil {
+	var head struct {
+		Type    string          `json:"type"`
+		Plugins json.RawMessage `json:"plugins"`
+	}
+	if json.Unmarshal([]byte(text), &head) != nil {
+		d.problem = "the type field of spec.config is not a string"
+		return d
+	}
+	var plugins []json.RawMessage
+	switch {
+	case head.Type != "": // one plugin, whatever else the object holds
+		plugins = []json.RawMessage{json.RawMessage(text)}
+	case head.Plugins != nil:
+		if json.Unmarshal(head.Plugins, &plugins) != nil {
 			d.problem = "the plugins field of spec.config is not a list"
 			return d
 		}
@@ -228,7 +282,9 @@ func parseNetDef(res model.Resource) *netDef {
 		d.problem = "spec.config names no plugin type"
 		return d
 	}
-	resource, _ := model.Map(res, "metadata", "annotations")[annResourceName].(string)
+	ann := model.Map(res, "metadata", "annotations")
+	resource, _ := ann[annResourceName].(string)
+	partition, _ := ann[annIBPartitionKey].(string)
 	for i, body := range plugins {
 		var head struct {
 			Type string `json:"type"`
@@ -238,16 +294,25 @@ func parseNetDef(res model.Resource) *netDef {
 			continue
 		}
 		switch head.Type {
-		case "macvlan", "ipvlan", "sriov", "ib-sriov", "ipoib":
+		case "macvlan", "ipvlan", "vlan", "sriov", "ib-sriov", "ipoib":
 		default:
+			if unmodeled[head.Type] {
+				d.problem = "the CNI type " + head.Type + " is not modeled"
+			}
 			continue
 		}
-		var p cniPlugin
+		var p struct {
+			cniPlugin
+			IBKubernetes bool `json:"ibKubernetesEnabled"`
+		}
 		if json.Unmarshal(body, &p) != nil {
 			d.problem = "the " + head.Type + " configuration cannot be read (a field has the wrong type)"
 			continue
 		}
-		d.add(p, resource, i == 0)
+		if p.Type == "ib-sriov" && partition != "" && (p.IBKubernetes || p.PKey == "") {
+			p.PKey = partition
+		}
+		d.add(p.cniPlugin, resource, i == 0)
 	}
 	return d
 }
@@ -259,15 +324,26 @@ func (d *netDef) add(p cniPlugin, resource string, first bool) {
 		switch {
 		case p.InContainer:
 			d.problem = "the master interface is inside the container"
-		case p.Master == "" && !first:
+		case p.Master == "" && p.Type == "ipvlan" && !first:
 			d.problem = "the master interface comes from the previous plugin"
 		case p.Master == "":
 			d.segments = append(d.segments, segment{key: "host|", label: "macvlan or ipvlan on the host's default route interface"})
 		default:
 			d.segments = append(d.segments, segment{key: "host|" + p.Master, label: "macvlan or ipvlan on host interface " + p.Master})
 		}
+	case "vlan":
+		switch {
+		case p.InContainer:
+			d.problem = "the master interface is inside the container"
+		case p.Master == "":
+			d.problem = "the vlan network names no master interface"
+		default:
+			d.segments = append(d.segments, segment{key: fmt.Sprintf("vlan|%s|%d", p.Master, p.VlanID),
+				label: fmt.Sprintf("VLAN %d on host interface %s", p.VlanID, p.Master), tagged: p.VlanID != 0})
+		}
 	case "sriov":
-		d.ip = true
+		// Without IPAM (RDMA only, DPDK) there is no address to filter on.
+		d.ip = d.ip || p.IPAM.Type != ""
 		d.vfs = append(d.vfs, virtualFunction{trust: p.Trust, spoofChk: p.SpoofChk})
 		switch {
 		case resource == "":
@@ -334,7 +410,57 @@ type secnetIndex struct {
 	attachers map[string]map[string]bool // network -> tenant namespaces
 	members   map[string]map[string]bool // segment -> tenant namespaces
 	summary   map[string]string          // segment -> "3 tenant namespaces (a, b, c)"
-	policed   map[string]bool            // "pod namespace|network"
+	// attachedSegments holds, per segment, the tenants that attach it with a
+	// pod or template, not only define a network for it.
+	attachedSegments map[string]map[string]bool
+	multusNS         string
+	policies         map[string][]model.Resource     // "pod namespace|network"
+	uncovered        map[string]map[string]*podCount // network -> pod namespace
+}
+
+type podCount struct{ pods, templates int }
+
+func (c podCount) String() string {
+	n, what := c.pods, "pod"
+	if n == 0 {
+		n, what = c.templates, "workload template"
+	}
+	if n == 1 {
+		return "1 " + what
+	}
+	return fmt.Sprintf("%d %ss", n, what)
+}
+
+// covers reports whether the policies of a namespace that name the network
+// filter what reaches the pod. Policies add up, so one selected policy that
+// allows every source leaves it open.
+func covers(policies []model.Resource, labels map[string]string) bool {
+	filtered := false
+	for _, p := range policies {
+		if in, _ := policyTypes(p); !in || !selectorMatches(model.Map(p, "spec", "podSelector"), labels) {
+			continue
+		}
+		if ingressAllowAll(p) {
+			return false
+		}
+		filtered = true
+	}
+	return filtered
+}
+
+func templateLabelSet(res model.Resource) map[string]string {
+	meta := model.Map(res, "spec", "template", "metadata", "labels")
+	switch res.Kind() {
+	case "Pod":
+		meta = model.Map(res, "metadata", "labels")
+	case "CronJob":
+		meta = model.Map(res, "spec", "jobTemplate", "spec", "template", "metadata", "labels")
+	}
+	out := make(map[string]string, len(meta))
+	for k, v := range meta {
+		out[k] = fmt.Sprint(v)
+	}
+	return out
 }
 
 // refused reports whether Multus keeps a pod of podNS from the network.
@@ -343,23 +469,28 @@ func (ix *secnetIndex) refused(podNS string, r netRef) bool {
 }
 
 // readMultusConfig takes the isolation setting from the thick plugin's
-// ConfigMap. Only platform namespaces count: a tenant can create a ConfigMap
-// of that name in its own.
+// ConfigMap. Only platform namespaces, found or declared, count: a tenant can
+// create a ConfigMap of that name in its own.
 func (ix *secnetIndex) readMultusConfig(all []model.Resource, sc *scope) {
 	ix.shared = map[string]bool{"default": true}
+	ix.multusNS = "kube-system"
 	for _, cm := range sc.ofKind(all, "ConfigMap") {
-		if cm.Name() != multusConfigMapName || !sc.system(cm.Namespace()) {
+		if cm.Name() != multusConfigMapName || !(sc.system(cm.Namespace()) || sc.declared[cm.Namespace()]) {
 			continue
 		}
 		text, _ := model.Map(cm, "data")["daemon-config.json"].(string)
 		var cfg struct {
 			NamespaceIsolation bool   `json:"namespaceIsolation"`
 			GlobalNamespaces   string `json:"globalNamespaces"`
+			MultusNamespace    string `json:"multusNamespace"`
 		}
 		if json.Unmarshal([]byte(text), &cfg) != nil {
 			continue
 		}
 		ix.configFrom = "ConfigMap " + cm.Namespace() + "/" + cm.Name()
+		if cfg.MultusNamespace != "" {
+			ix.multusNS = cfg.MultusNamespace
+		}
 		if !cfg.NamespaceIsolation {
 			ix.isolation = isolationOff
 			ix.shared = map[string]bool{"default": true}
@@ -380,7 +511,8 @@ func (sc *scope) secnetIndex(all []model.Resource) *secnetIndex {
 		return sc.secnet
 	}
 	ix := &secnetIndex{defs: map[string]*netDef{}, attachers: map[string]map[string]bool{},
-		members: map[string]map[string]bool{}, summary: map[string]string{}, policed: map[string]bool{}}
+		members: map[string]map[string]bool{}, attachedSegments: map[string]map[string]bool{}, summary: map[string]string{},
+		policies: map[string][]model.Resource{}, uncovered: map[string]map[string]*podCount{}}
 	sc.secnet = ix
 	ix.readMultusConfig(all, sc)
 	add := func(m map[string]map[string]bool, key, ns string) {
@@ -389,43 +521,9 @@ func (sc *scope) secnetIndex(all []model.Resource) *secnetIndex {
 		}
 		m[key][ns] = true
 	}
-	for _, r := range all {
-		refs, ok := sc.networksOf(r)
-		if !ok {
-			continue
-		}
-		for _, ref := range refs.extra {
-			if !ix.refused(r.Namespace(), ref) {
-				add(ix.attachers, ref.key(), r.Namespace())
-			}
-		}
-		for _, ref := range refs.primary {
-			if ref.ns != "" {
-				add(ix.attachers, ref.key(), r.Namespace())
-			}
-		}
-	}
 	for _, r := range sc.ofKind(all, kindNetDef) {
-		if !strings.HasPrefix(r.APIVersion(), cniAPIGroup) {
-			continue
-		}
-		key := r.Namespace() + "/" + r.Name()
-		d := parseNetDef(r)
-		ix.defs[key] = d
-		for _, s := range d.segments {
-			// A tenant can attach what is defined in its own namespace. A
-			// network in a shared namespace counts only through its pods.
-			if ns := r.Namespace(); sc.workload(ns) && !ix.shared[ns] {
-				add(ix.members, s.key, ns)
-			}
-			for ns := range ix.attachers[key] {
-				add(ix.members, s.key, ns)
-			}
-		}
-	}
-	for key, set := range ix.members {
-		if len(set) > 1 {
-			ix.summary[key] = fmt.Sprintf("%d tenant namespaces (%s)", len(set), shortList(sortedKeys(set)))
+		if strings.HasPrefix(r.APIVersion(), cniAPIGroup) {
+			ix.defs[r.Namespace()+"/"+r.Name()] = parseNetDef(r)
 		}
 	}
 	for _, p := range sc.ofKind(all, kindMultiNetPolicy) {
@@ -437,8 +535,69 @@ func (sc *scope) secnetIndex(all []model.Resource) *secnetIndex {
 			if !strings.Contains(n, "/") {
 				n = p.Namespace() + "/" + n
 			}
-			ix.policed[p.Namespace()+"|"+n] = true
+			key := p.Namespace() + "|" + n
+			ix.policies[key] = append(ix.policies[key], p)
 		}
+	}
+	for _, r := range all {
+		refs, ok := sc.networksOf(r, ix.multusNS)
+		if !ok {
+			continue
+		}
+		ns := r.Namespace()
+		var labels map[string]string
+		for _, ref := range refs.attached(ix, ns) {
+			key := ref.key()
+			add(ix.attachers, key, ns)
+			d := ix.defs[key]
+			if d == nil || !d.ip {
+				continue
+			}
+			if labels == nil {
+				labels = templateLabelSet(r)
+			}
+			if covers(ix.policies[ns+"|"+key], labels) {
+				continue
+			}
+			if ix.uncovered[key] == nil {
+				ix.uncovered[key] = map[string]*podCount{}
+			}
+			if ix.uncovered[key][ns] == nil {
+				ix.uncovered[key][ns] = &podCount{}
+			}
+			if r.Kind() == "Pod" {
+				ix.uncovered[key][ns].pods++
+			} else {
+				ix.uncovered[key][ns].templates++
+			}
+		}
+	}
+	for key, d := range ix.defs {
+		defNS, _, _ := strings.Cut(key, "/")
+		for _, s := range d.segments {
+			// A tenant can attach what is defined in its own namespace. A
+			// network in a shared namespace counts only through its pods.
+			if sc.workload(defNS) && !ix.shared[defNS] {
+				add(ix.members, s.key, defNS)
+			}
+			for ns := range ix.attachers[key] {
+				add(ix.members, s.key, ns)
+				add(ix.attachedSegments, s.key, ns)
+			}
+		}
+	}
+	for key, set := range ix.members {
+		if len(set) < 2 {
+			continue
+		}
+		verb := "define or attach networks for"
+		switch attached := len(ix.attachedSegments[key]); {
+		case attached == 0:
+			verb = "define networks for"
+		case attached > 1:
+			verb = "put"
+		}
+		ix.summary[key] = fmt.Sprintf("%s %d tenant namespaces (%s)", verb, len(set), shortList(sortedKeys(set)))
 	}
 	return ix
 }
@@ -473,11 +632,11 @@ func (sc *scope) tenantNetDef(res model.Resource, all []model.Resource) (*netDef
 // checkCrossNamespaceNetwork (GPW-058) flags a tenant pod that attaches a
 // network defined in another tenant's namespace.
 func checkCrossNamespaceNetwork(res model.Resource, all []model.Resource, sc *scope) []string {
-	refs, ok := sc.networksOf(res)
+	ix := sc.secnetIndex(all)
+	refs, ok := sc.networksOf(res, ix.multusNS)
 	if !ok {
 		return nil
 	}
-	ix := sc.secnetIndex(all)
 	foreign := func(r netRef) bool {
 		return r.ns != res.Namespace() && sc.workload(r.ns) && !ix.shared[r.ns]
 	}
@@ -534,7 +693,7 @@ func checkSharedSegment(res model.Resource, all []model.Resource, sc *scope) []s
 			continue
 		}
 		seen[s.key] = true
-		msg := fmt.Sprintf("%s: the Kubernetes objects put %s on this segment. They do not show switch port VLANs, an overlay on a DPU or subnet manager partitions, so confirm on the fabric whether these tenants can reach each other",
+		msg := fmt.Sprintf("%s: the Kubernetes objects %s on this segment. They do not show switch port VLANs, an overlay on a DPU or subnet manager partitions, so confirm on the fabric whether these tenants can reach each other",
 			s.label, who)
 		if s.tagged {
 			msg = sc.severity(msg, "high")
@@ -547,17 +706,17 @@ func checkSharedSegment(res model.Resource, all []model.Resource, sc *scope) []s
 // unjudgedAttachments reports the attachments of a tenant pod that no rule
 // can look into, so they do not pass for clean.
 func (sc *scope) unjudgedAttachments(res model.Resource, all []model.Resource) []string {
-	refs, ok := sc.networksOf(res)
+	ix := sc.secnetIndex(all)
+	refs, ok := sc.networksOf(res, ix.multusNS)
 	if !ok {
 		return nil
 	}
-	ix := sc.secnetIndex(all)
 	var out []string
 	for _, key := range refs.unreadable {
 		out = append(out, sc.severity(fmt.Sprintf("annotation %s cannot be read, so the networks it names are not judged", key), "low"))
 	}
-	for _, r := range refs.all() {
-		if ix.defs[r.key()] == nil && !ix.refused(res.Namespace(), r) {
+	for _, r := range refs.attached(ix, res.Namespace()) {
+		if ix.defs[r.key()] == nil {
 			out = append(out, sc.severity(fmt.Sprintf("network %s is not in the scanned objects, so tenant isolation on it is not judged", r.key()), "low"))
 		}
 	}
@@ -576,28 +735,33 @@ func checkVirtualFunction(res model.Resource, all []model.Resource, sc *scope) [
 		if vf.trust == "on" {
 			out = append(out, sc.affects("SR-IOV network sets trust on: a tenant's virtual function may enter promiscuous mode and change its MAC address", affected...))
 		}
-		if vf.spoofChk == "off" {
-			out = append(out, sc.affects(sc.severity("SR-IOV network sets spoofchk off: a tenant can send frames with any source MAC address", "medium"), affected...))
+		if vf.spoofChk != "" && vf.spoofChk != "on" {
+			msg := fmt.Sprintf("SR-IOV network sets spoofchk to %.20q, which sriov-cni treats as off: a tenant can send frames with any source MAC address", vf.spoofChk)
+			out = append(out, sc.affects(sc.severity(msg, "medium"), affected...))
 		}
 	}
 	return out
 }
 
-// checkNoMultiNetworkPolicy (GPW-061) flags tenant pods on an IP secondary
-// network that no MultiNetworkPolicy of their namespace names.
+// checkNoMultiNetworkPolicy (GPW-061) flags an IP secondary network that the
+// pods of a tenant namespace attach without a MultiNetworkPolicy filtering
+// them. It reports once per network and namespace, on the network.
 func checkNoMultiNetworkPolicy(res model.Resource, all []model.Resource, sc *scope) []string {
-	refs, ok := sc.networksOf(res)
-	if !ok {
+	if res.Kind() != kindNetDef {
 		return nil
 	}
-	ix := sc.secnetIndex(all)
+	key := res.Namespace() + "/" + res.Name()
+	byNS := sc.secnetIndex(all).uncovered[key]
+	namespaces := make([]string, 0, len(byNS))
+	for ns := range byNS {
+		namespaces = append(namespaces, ns)
+	}
+	sort.Strings(namespaces)
 	var out []string
-	for _, r := range refs.all() {
-		d := ix.defs[r.key()]
-		if d == nil || !d.ip || ix.refused(res.Namespace(), r) || ix.policed[res.Namespace()+"|"+r.key()] {
-			continue
-		}
-		out = append(out, fmt.Sprintf("no MultiNetworkPolicy in namespace %s names network %s, and NetworkPolicy does not filter secondary interfaces", res.Namespace(), r.key()))
+	for _, ns := range namespaces {
+		msg := fmt.Sprintf("network %s has no MultiNetworkPolicy that limits ingress for %s attaching it in namespace %s; NetworkPolicy does not filter secondary interfaces",
+			key, *byNS[ns], ns)
+		out = append(out, sc.affects(msg, ns))
 	}
 	return out
 }

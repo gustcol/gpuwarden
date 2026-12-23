@@ -45,7 +45,8 @@ type Options struct {
 	CLI       string // "oc" or "kubectl"
 	Namespace string // when set, only this namespace or project is read
 	// ClusterView makes a --namespace scan read pods and DaemonSets from every
-	// namespace too: the GPU sharing and node rules judge them across tenants.
+	// namespace too: the GPU sharing, node and secondary network rules judge
+	// them across tenants.
 	// Findings are cut back to the requested namespace afterwards. Without
 	// Namespace it changes nothing, everything is read anyway.
 	ClusterView bool
@@ -300,7 +301,7 @@ func Live(o Options) (*Result, error) {
 			// plain --namespace scan does, and say the rules that compare
 			// tenants lack their input: they must not pass for "nothing found".
 			out.NotCollected[k.kind] = true
-			fmt.Fprintf(o.Warn, "warning: could not read %s in every namespace (%s); the GPU sharing and node rules are skipped\n",
+			fmt.Fprintf(o.Warn, "warning: could not read %s in every namespace (%s); the rules that compare tenants are skipped\n",
 				k.arg, firstLine(msg))
 			res, msg, err = o.get(ctx, k.arg, "", k.clusterScoped)
 		}

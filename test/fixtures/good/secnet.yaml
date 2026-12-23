@@ -28,7 +28,7 @@ metadata:
   annotations:
     k8s.v1.cni.cncf.io/resourceName: openshift.io/mlxnics
 spec:
-  config: '{"cniVersion":"1.0.0","type":"sriov","vlan":101,"trust":"off","spoofchk":"on"}'
+  config: '{"cniVersion":"1.0.0","type":"sriov","vlan":101,"trust":"off","spoofchk":"on","ipam":{"type":"host-local"}}'
 ---
 apiVersion: k8s.cni.cncf.io/v1
 kind: NetworkAttachmentDefinition
@@ -103,7 +103,7 @@ metadata:
   annotations:
     k8s.v1.cni.cncf.io/resourceName: openshift.io/mlxnics
 spec:
-  config: '{"cniVersion":"1.0.0","type":"sriov","vlan":102,"trust":"off","spoofchk":"on"}'
+  config: '{"cniVersion":"1.0.0","type":"sriov","vlan":102,"trust":"off","spoofchk":"on","ipam":{"type":"host-local"}}'
 ---
 apiVersion: k8s.cni.cncf.io/v1beta1
 kind: MultiNetworkPolicy

@@ -139,12 +139,13 @@ Objects in other namespaces are not counted, even though the scan may have read
 them.
 
 With `--namespace` a live scan reads two more things in every namespace, for
-the GPU sharing and node rules (GPW-035 to GPW-038), which compare tenants:
-pods and DaemonSets (nodes, ConfigMaps and ClusterPolicy are read cluster wide
+the rules that compare tenants (GPU sharing and node rules such as GPW-035 to
+GPW-038, and the secondary network rules GPW-059 to GPW-061): pods,
+NetworkAttachmentDefinitions and DaemonSets (nodes, ConfigMaps and ClusterPolicy are read cluster wide
 anyway). The rules run on all of it, then only the findings that name the
 requested namespace are kept. Those extra objects are not in
 `summary.resources`. If the cluster-wide read is refused, `skippedRules` lists
-GPW-035 to GPW-038 with reason `not-collected` and the scan exits 3; the
+the rules that lost their input with reason `not-collected` and the scan exits 3; the
 namespace's own pods are still scanned by the other rules.
 
 ## Order

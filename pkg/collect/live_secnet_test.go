@@ -4,6 +4,7 @@
 package collect
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
@@ -50,5 +51,20 @@ func TestMultusConfigMapIsKept(t *testing.T) {
 	})
 	if len(got) != 1 || got[0].Name() != "multus-daemon-config" {
 		t.Fatalf("kept %v", got)
+	}
+}
+
+// A refused cluster wide read in a --namespace scan must not name only some of
+// the rules that lose their input.
+func TestRefusedClusterViewWarning(t *testing.T) {
+	const nads = "network-attachment-definitions.k8s.cni.cncf.io"
+	f := &fakeCluster{answers: map[string]string{nads: `ERR:Error from server (Forbidden): forbidden`}}
+	var warn strings.Builder
+	res, err := Live(Options{CLI: "kubectl", Namespace: "tenant", ClusterView: true, Run: f.run, Warn: &warn})
+	if err != nil || !res.NotCollected["NetworkAttachmentDefinition"] {
+		t.Fatalf("err=%v %v", err, res.NotCollected)
+	}
+	if !strings.Contains(warn.String(), "rules that compare tenants") || strings.Contains(warn.String(), "GPU sharing and node rules") {
+		t.Errorf("warning: %s", warn.String())
 	}
 }
