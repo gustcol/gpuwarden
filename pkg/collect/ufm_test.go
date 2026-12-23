@@ -69,6 +69,11 @@ func ufmFake(t *testing.T, variant string, override map[string]http.HandlerFunc)
 			w.Write(ufmFixture(t, variant+"-pkeys"))
 		case "/ufmRest/app/smconf":
 			w.Write(ufmFixture(t, variant+"-smconf"))
+		case "/ufmRest/resources/systems":
+			if r.URL.Query().Get("type") != "switch" {
+				t.Errorf("systems asked for %s", r.URL.RawQuery)
+			}
+			w.Write(ufmFixture(t, "switches"))
 		case "/ufmRest/resources/ports":
 			servePorts(t, w, r, 2)
 		default:
@@ -143,7 +148,7 @@ func TestCollectUFM(t *testing.T) {
 			if !got.Complete() {
 				t.Fatalf("incomplete: %+v", got.Inputs)
 			}
-			for _, name := range []string{UFMFileVersion, UFMFilePkeys, UFMFilePorts, UFMFileSMConf} {
+			for _, name := range []string{UFMFileVersion, UFMFilePkeys, UFMFilePorts, UFMFileSwitches, UFMFileSMConf} {
 				want, err := os.ReadFile(filepath.Join("../../test/fixtures/ufm", variant, name))
 				if err != nil {
 					t.Fatal(err)
@@ -187,6 +192,9 @@ func TestCollectUFMStripsSecrets(t *testing.T) {
 		},
 		"ufm_version": func(w http.ResponseWriter, _ *http.Request) {
 			fmt.Fprint(w, `{"ufm_release_version":"hunter2hunter2","access_token":"hunter2hunter2"}`)
+		},
+		"systems": func(w http.ResponseWriter, _ *http.Request) {
+			fmt.Fprint(w, `[{"type":"switch","guid":"hunter2hunter2","ip":"192.0.2.9"},{"type":"hunter2hunter2","guid":"0002c903000a0001"}]`)
 		},
 		"ports": func(w http.ResponseWriter, _ *http.Request) {
 			fmt.Fprint(w, `{"total_resources":1,"filtered_resources":1,"num_of_pages":1,"data":[
@@ -332,6 +340,9 @@ func TestCollectUFMIncomplete(t *testing.T) {
 		"login page":       {"pkeys", "pkeys", body("<html>log in</html>")},
 		"trailing data":    {"pkeys", "pkeys", body(`{} {}`)},
 		"pkey list only":   {"pkeys", "pkeys", body(`["0x1"]`)},
+		"switches refused": {"switches", "systems", status(http.StatusForbidden)},
+		"not a list":       {"switches", "systems", body(`{}`)},
+		"repeated key":     {"pkeys", "pkeys", body(`{"0x7fff":{"guids":[]},"0x7fff":{"guids":[]}}`)},
 		"page refused":     {"ports", "ports", secondPage(status(http.StatusForbidden))},
 		"page repeated":    {"ports", "ports", secondPage(body(`{"total_resources":5,"filtered_resources":5,"num_of_pages":3,"data":[{"guid":"0002c903000a0001","name":"0002c903000a0001_1","description":"Computer IB Port"}]}`))},
 		"pages changed":    {"ports", "ports", secondPage(body(`{"total_resources":5,"filtered_resources":5,"num_of_pages":2,"data":[]}`))},
@@ -590,25 +601,31 @@ func TestUFMFromDirGaps(t *testing.T) {
 		kind   string
 		detail string
 	}{
-		"no tenants file":       {remove(FabricFileTenants), model.KindFabricPartitionData, "tenants.yaml is missing"},
-		"no manifest":           {remove(UFMFileManifest), model.KindFabricPartitionData, "ufm-collection.json"},
-		"no pkeys":              {remove(UFMFilePkeys), model.KindFabricPartitionData, "ufm-pkeys.json is missing"},
-		"no ports":              {remove(UFMFilePorts), model.KindFabricPartitionGaps, "ufm-ports.json is missing"},
-		"no smconf":             {remove(UFMFileSMConf), model.KindFabricSM, "ufm-smconf.json is missing"},
-		"unknown version":       {edit(UFMFileVersion, "6.18.0-5", "7.0.0-1"), model.KindFabricPartitionGaps, "7.0.0-1"},
-		"unknown version 2":     {edit(UFMFileVersion, "6.18.0-5", "6.14.0-1"), model.KindFabricSMGaps, "6.14.0-1"},
-		"no version":            {remove(UFMFileVersion), model.KindFabricSMGaps, "ufm-version.json is missing"},
-		"null membership":       {edit(UFMFilePkeys, `"limited"`, `null`), model.KindFabricPartitionGaps, "membership"},
-		"unlisted member":       {edit(FabricFileTenants, "infrastructure:\n  - guid: \"0x0002c90300000001\"\n", ""), model.KindFabricPartitionGaps, "does not list"},
-		"unlisted port":         {edit(UFMFilePorts, "Switch IB Port", "Computer IB Port"), model.KindFabricPartitionGaps, "900a840300ac8c40"},
-		"second port of a node": {edit(UFMFilePorts, "[", `[{"guid": "0002c903000a0001", "name": "0002c903000a0009_2", "description": "Computer IB Port"},`), model.KindFabricPartitionGaps, "0x0002c903000a0009"},
-		"no default":            {edit(UFMFilePkeys, `"0x7fff"`, `"0x9"`), model.KindFabricPartitionGaps, "0x7fff"},
-		"tenant not in default": {edit(UFMFilePkeys, `"0002c903000a0001"`, `"0002c90300000001"`), model.KindFabricPartitionGaps, "0x0002c903000a0001"},
-		"no protection level":   {edit(UFMFileSMConf, `"m_key_protection_level": 2,`, ""), model.KindFabricSMGaps, "m_key_protection_level"},
-		"no enforcement":        {edit(UFMFileSMConf, `"part_enforce": "both"`, `"x": 1`), model.KindFabricSMGaps, "part_enforce"},
-		"status not ok":         {edit(UFMFileManifest, `"pkeys": "ok"`, `"pkeys": "HTTP 403"`), model.KindFabricPartitionGaps, "HTTP 403"},
-		"status missing":        {edit(UFMFileManifest, `"ports": "ok",`, ""), model.KindFabricPartitionGaps, "ports"},
-		"newer format":          {edit(UFMFileManifest, `"format": 1`, `"format": 2`), model.KindFabricPartitionData, "format"},
+		"no tenants file":        {remove(FabricFileTenants), model.KindFabricPartitionData, "tenants.yaml is missing"},
+		"no manifest":            {remove(UFMFileManifest), model.KindFabricPartitionData, "ufm-collection.json"},
+		"no pkeys":               {remove(UFMFilePkeys), model.KindFabricPartitionData, "ufm-pkeys.json is missing"},
+		"no ports":               {remove(UFMFilePorts), model.KindFabricPartitionGaps, "ufm-ports.json is missing"},
+		"no smconf":              {remove(UFMFileSMConf), model.KindFabricSM, "ufm-smconf.json is missing"},
+		"unknown version":        {edit(UFMFileVersion, "6.18.0-5", "7.0.0-1"), model.KindFabricPartitionGaps, "7.0.0-1"},
+		"unknown version 2":      {edit(UFMFileVersion, "6.18.0-5", "6.14.0-1"), model.KindFabricSMGaps, "6.14.0-1"},
+		"no version":             {remove(UFMFileVersion), model.KindFabricSMGaps, "ufm-version.json is missing"},
+		"null membership":        {edit(UFMFilePkeys, `"limited"`, `null`), model.KindFabricPartitionGaps, "membership"},
+		"unlisted member":        {edit(FabricFileTenants, "infrastructure:\n  - guid: \"0x0002c90300000001\"\n", ""), model.KindFabricPartitionGaps, "does not list"},
+		"unlisted port":          {edit(UFMFilePorts, "Switch IB Port", "Computer IB Port"), model.KindFabricPartitionGaps, "900a840300ac8c40"},
+		"second port of a node":  {edit(UFMFilePorts, "[", `[{"guid": "0002c903000a0001", "name": "0002c903000a0009_2", "description": "Computer IB Port"},`), model.KindFabricPartitionGaps, "0002c903000a0009_2"},
+		"shared name prefix":     {edit(UFMFilePorts, "[", `[{"guid": "0002c903000c0001", "name": "0002c903000a0001_2", "description": "Computer IB Port"},`), model.KindFabricPartitionGaps, "0002c903000a0001_2, guid 0x0002c903000c0001"},
+		"no switch list":         {remove(UFMFileSwitches), model.KindFabricPartitionGaps, "ufm-switches.json is missing"},
+		"switch not in systems":  {edit(UFMFileSwitches, "900a840300ac8c40", "900a840300ac8c41"), model.KindFabricPartitionGaps, "900a840300ac8c40_1"},
+		"listed GUID, two ports": {edit(UFMFilePorts, "[", `[{"guid": "0002c903000a0001", "name": "0002c903000a0001_2", "description": "Computer IB Port"},`), model.KindFabricPartitionGaps, "0002c903000a0001_2"},
+		"host that says switch":  {edit(UFMFilePorts, "[", `[{"guid": "0002c903000c0002", "name": "0002c903000c0002_1", "description": "Switch IB Port"},`), model.KindFabricPartitionGaps, "0002c903000c0002_1"},
+		"repeated key":           {edit(UFMFilePkeys, "{", `{"0x1": {"guids": [{"guid": "0002c903000b0001", "membership": "full"}]},`), model.KindFabricPartitionData, "ufm-pkeys.json"},
+		"no default":             {edit(UFMFilePkeys, `"0x7fff"`, `"0x9"`), model.KindFabricPartitionGaps, "0x7fff"},
+		"tenant not in default":  {edit(UFMFilePkeys, `"0002c903000a0001"`, `"0002c90300000001"`), model.KindFabricPartitionGaps, "0x0002c903000a0001"},
+		"no protection level":    {edit(UFMFileSMConf, `"m_key_protection_level": 2,`, ""), model.KindFabricSMGaps, "m_key_protection_level"},
+		"no enforcement":         {edit(UFMFileSMConf, `"part_enforce": "both"`, `"x": 1`), model.KindFabricSMGaps, "part_enforce"},
+		"status not ok":          {edit(UFMFileManifest, `"pkeys": "ok"`, `"pkeys": "HTTP 403"`), model.KindFabricPartitionGaps, "HTTP 403"},
+		"status missing":         {edit(UFMFileManifest, `"ports": "ok",`, ""), model.KindFabricPartitionGaps, "ports"},
+		"newer format":           {edit(UFMFileManifest, `"format": 1`, `"format": 2`), model.KindFabricPartitionData, "format"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := copyUFM(t, "good")
@@ -625,7 +642,7 @@ func TestUFMFromDirGaps(t *testing.T) {
 }
 
 func FuzzUFMAnswers(f *testing.F) {
-	for _, n := range []string{"bad-pkeys", "good-pkeys", "ports", "version", "bad-smconf", "good-smconf"} {
+	for _, n := range []string{"bad-pkeys", "good-pkeys", "ports", "version", "switches", "bad-smconf", "good-smconf"} {
 		f.Add(ufmFixture(f, n))
 	}
 	f.Add([]byte(`{"0x7fff":null}`))
@@ -634,6 +651,7 @@ func FuzzUFMAnswers(f *testing.F) {
 		ufmSanitizeVersion(data)
 		ufmSanitizePkeys(data)
 		ufmSanitizePage(data)
+		ufmSanitizeSystems(data)
 		if sm, _, err := ufmSanitizeSMConf(data); err == nil {
 			for _, s := range []string{sm.MKey, sm.SMKey, sm.SAKey} {
 				if s != "" && s != "zero" && s != "set" && s != "default" {
@@ -645,7 +663,7 @@ func FuzzUFMAnswers(f *testing.F) {
 }
 
 func FuzzUFMFromDir(f *testing.F) {
-	names := []string{UFMFileManifest, UFMFileVersion, UFMFilePkeys, UFMFilePorts, UFMFileSMConf, FabricFileTenants}
+	names := []string{UFMFileManifest, UFMFileVersion, UFMFilePkeys, UFMFilePorts, UFMFileSwitches, UFMFileSMConf, FabricFileTenants}
 	for i, n := range names {
 		data, err := os.ReadFile(filepath.Join("../../test/fixtures/ufm/bad", n))
 		if err != nil {

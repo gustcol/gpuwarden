@@ -24,7 +24,7 @@ which GPU, and whether the records of different layers agree.
 
 ## NVIDIA UFM Enterprise
 
-`gpuwarden collect-ufm` reads partitions, ports, subnet manager settings and the
+`gpuwarden collect-ufm` reads partitions, ports, switches, subnet manager settings and the
 version from UFM's REST API, with GET requests only, and `scan --ufm-dir` judges
 the saved files. It has not run against a real UFM.
 

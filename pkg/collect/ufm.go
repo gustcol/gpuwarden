@@ -21,6 +21,7 @@ const (
 	UFMFileVersion  = "ufm-version.json"
 	UFMFilePkeys    = "ufm-pkeys.json"
 	UFMFilePorts    = "ufm-ports.json"
+	UFMFileSwitches = "ufm-switches.json"
 	UFMFileSMConf   = "ufm-smconf.json"
 )
 
@@ -29,6 +30,7 @@ const (
 	ufmInputVersion = "version"
 	ufmInputPkeys   = "pkeys"
 	ufmInputPorts   = "ports"
+	ufmInputSwitch  = "switches"
 	ufmInputSMConf  = "smconf"
 )
 
@@ -39,7 +41,7 @@ const (
 	ufmMaxPages = 1000
 )
 
-var ufmInputs = []string{ufmInputVersion, ufmInputPkeys, ufmInputPorts, ufmInputSMConf}
+var ufmInputs = []string{ufmInputVersion, ufmInputPkeys, ufmInputPorts, ufmInputSwitch, ufmInputSMConf}
 
 type ufmManifest struct {
 	Format      int               `json:"format"`
@@ -61,7 +63,7 @@ func (c UFMCollection) Complete() bool {
 	return true
 }
 
-// CollectUFM reads partitions, ports, subnet manager settings and the version
+// CollectUFM reads partitions, ports, switches, subnet manager settings and the version
 // from UFM with GET requests and saves what the rules need in o.Out. The
 // manifest is written last, so an interrupted run never reads as complete.
 func CollectUFM(ctx context.Context, o UFMOptions) (UFMCollection, error) {
@@ -77,7 +79,7 @@ func CollectUFM(ctx context.Context, o UFMOptions) (UFMCollection, error) {
 		return out, fmt.Errorf("output folder: %w", err)
 	}
 	// Files of an earlier run must not pass for this one.
-	for _, name := range []string{UFMFileManifest, UFMFileVersion, UFMFilePkeys, UFMFilePorts, UFMFileSMConf} {
+	for _, name := range []string{UFMFileManifest, UFMFileVersion, UFMFilePkeys, UFMFilePorts, UFMFileSwitches, UFMFileSMConf} {
 		if err := os.Remove(filepath.Join(o.Out, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return out, fmt.Errorf("output folder: %w", err)
 		}
@@ -91,6 +93,7 @@ func CollectUFM(ctx context.Context, o UFMOptions) (UFMCollection, error) {
 		{ufmInputVersion, UFMFileVersion, readUFMVersion},
 		{ufmInputPkeys, UFMFilePkeys, readUFMPkeys},
 		{ufmInputPorts, UFMFilePorts, readUFMPorts},
+		{ufmInputSwitch, UFMFileSwitches, readUFMSwitches},
 		{ufmInputSMConf, UFMFileSMConf, readUFMSMConf},
 	} {
 		if rejected {
@@ -155,6 +158,18 @@ func readUFMPkeys(ctx context.Context, c *ufmClient) (any, []string, error) {
 		return nil, nil, err
 	}
 	return parts, bad, nil
+}
+
+func readUFMSwitches(ctx context.Context, c *ufmClient) (any, []string, error) {
+	data, err := c.get(ctx, "/resources/systems", "type=switch")
+	if err != nil {
+		return nil, nil, err
+	}
+	switches, bad, err := ufmSanitizeSystems(data)
+	if err != nil {
+		return nil, nil, err
+	}
+	return switches, bad, nil
 }
 
 func readUFMSMConf(ctx context.Context, c *ufmClient) (any, []string, error) {

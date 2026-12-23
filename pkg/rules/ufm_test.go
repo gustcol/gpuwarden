@@ -144,3 +144,54 @@ func TestUFMRulesStayOnTheFabric(t *testing.T) {
 		}
 	}
 }
+
+// Two tenants whose names print the same are still two tenants, and the message
+// tells them apart.
+func TestUFMTenantNamesThatPrintAlike(t *testing.T) {
+	long := strings.Repeat("n", 90)
+	for name, pair := range map[string][2]string{
+		"cut at 80 bytes": {long + "-blue", long + "-green"},
+		"quoted form":     {`"a\u0001"`, `'"a\x01"'`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			src := "../../test/fixtures/ufm/bad"
+			entries, err := os.ReadDir(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries {
+				data, err := os.ReadFile(filepath.Join(src, e.Name()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if e.Name() == "tenants.yaml" {
+					data = []byte(strings.NewReplacer("team-a:", pair[0]+":", "team-b:", pair[1]+":").Replace(string(data)))
+				}
+				if err := os.WriteFile(filepath.Join(dir, e.Name()), data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			res, err := collect.UFMFromDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rs, _ := rules.DefaultUFM()
+			fs := rules.EvaluateWith(rs, res.Resources, rules.Options{Platform: rules.PlatformFabric})
+			var shared string
+			for _, f := range fs {
+				if f.RuleID == "GPW-201" && strings.Contains(f.Message, "in partition 0x0001") {
+					shared = f.Message
+				}
+			}
+			if shared == "" {
+				t.Fatalf("sharing between the two tenants was not reported: %+v", fs)
+			}
+			list := shared[strings.Index(shared, "tenants ")+len("tenants ") : strings.Index(shared, " in partition")]
+			a, b, ok := strings.Cut(list, ", ")
+			if !ok || a == b {
+				t.Errorf("the message does not tell them apart: %s", shared)
+			}
+		})
+	}
+}

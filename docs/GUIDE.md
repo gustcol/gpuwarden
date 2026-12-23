@@ -858,13 +858,14 @@ bin/gpuwarden scan --ufm-dir ufm-saved
 Enterprise REST API Guide v6.27.1 and tested only against a local test server
 with synthetic answers. Expect to find differences, and please report them.
 
-`collect-ufm` sends four GET requests and nothing else:
+`collect-ufm` sends five GET requests and nothing else:
 
 | Request | Used for |
 | --- | --- |
 | `GET /ufmRest/app/ufm_version` | whether the version is one this was written for (6.15 to 6.27) |
 | `GET /ufmRest/resources/pkeys?guids_data=true` | partitions, their members and full or limited membership |
 | `GET /ufmRest/resources/ports?page_number=N&rpp=1000` | host ports, to find any that no tenant or partition accounts for |
+| `GET /ufmRest/resources/systems?type=switch` | which GUIDs are switches |
 | `GET /ufmRest/app/smconf?param_name` | subnet manager keys, protection level, partition enforcement |
 
 With an access token the prefix is `/ufmRestV3`.
@@ -895,7 +896,7 @@ proxy is used.
 Use an account with as few rights as UFM allows. The user manual (v6.27.10)
 names four roles, and `Monitoring_Only` is the lowest ("view the fabric
 configuration"). Neither the manual nor the API guide says which role may call
-these four requests, so we have not confirmed that it is enough. If an input
+these five requests, so we have not confirmed that it is enough. If an input
 says `HTTP 403`, that role can't read it. Avoid tokens where you can: the
 manual says only System Admin users can create them.
 
@@ -913,7 +914,10 @@ infrastructure:          # subnet manager, storage, gateways
   - guid: "0x0002c90300000001"
 ```
 
-List every port that UFM shows, under a tenant or under `infrastructure`.
+List every host port that UFM shows, under a tenant or under `infrastructure`.
+A switch port needs no entry when UFM's system list also calls its GUID a
+switch; calling itself a switch port is not enough. A switch GUID that is a
+member of a partition does need one.
 Without this file GPW-201 can't be judged and the scan says so.
 
 ### What is flagged
@@ -935,7 +939,7 @@ can't report it.
 
 A scan is incomplete (exit 3 without findings at or above `--fail-on`) when a
 request was refused or failed, an answer was not understood, paging stopped or
-did not add up, the version is unknown, a member has no membership, the default
+did not add up, an answer repeated a key, the version is unknown, a member has no membership, the default
 partition or a tenant port in it is missing from the answer, UFM shows a port
 that `tenants.yaml` doesn't list, or a setting that matters is absent from the
 subnet manager answer. `collect-ufm` itself exits 3 when an input is not

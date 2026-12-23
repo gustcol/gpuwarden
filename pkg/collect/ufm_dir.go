@@ -133,12 +133,37 @@ func UFMFromDir(dir string) (*Result, error) {
 		res.Resources = append(res.Resources, ufmResources(parts, tenants, known, unlisted, &partGaps)...)
 	}
 
+	// The switch list is what lets a switch port go unlisted.
+	status(ufmInputSwitch, &partGaps)
+	switches := map[string]bool{}
+	data, err = readFabricFile(dir, UFMFileSwitches, ufmMaxSaved)
+	if err == nil {
+		var list []ufmSystem
+		var bad []string
+		list, bad, err = ufmSanitizeSystems(data)
+		for _, b := range bad {
+			partGaps.add("%s: %s", UFMFileSwitches, b)
+		}
+		for _, sw := range list {
+			switches[sw.GUID] = true
+		}
+		if err != nil {
+			err = fmt.Errorf("%s: %w", UFMFileSwitches, err)
+		}
+	}
+	if err != nil {
+		partGaps.add("%v", err)
+	}
+
 	// The port list shows host ports that are in no partition listing.
 	status(ufmInputPorts, &partGaps)
 	var ports []ufmPort
+	var stray []string
 	data, err = readFabricFile(dir, UFMFilePorts, ufmMaxSaved)
 	if err == nil {
-		err = decodeOne(data, &ports)
+		if err = decodeOne(data, &ports); err != nil {
+			err = fmt.Errorf("%s: %w", UFMFilePorts, err)
+		}
 	}
 	if err != nil {
 		partGaps.add("%v", err)
@@ -151,32 +176,13 @@ func UFMFromDir(dir string) (*Result, error) {
 		if len(ports) == 0 {
 			partGaps.add("%s lists no ports", UFMFilePorts)
 		}
-		// A port name starts with a GUID, and there is a "guid" field. The guide
-		// does not say which is the port's. "guid" counts only when no other
-		// port has it, so a node GUID can't stand for two ports.
-		held := map[string]int{}
-		for _, p := range ports {
-			held[p.GUID]++
-		}
-		for _, p := range ports {
-			prefix, _, _ := strings.Cut(p.Name, "_")
-			byName, ok := ufmGUID(prefix)
-			if p.Description == ufmSwitchPort || (ok && known["0x"+byName]) || (held[p.GUID] == 1 && known["0x"+p.GUID]) {
-				continue
-			}
-			unlisted["0x"+byName] = true
-		}
+		stray = unmatchedPorts(ports, known, switches)
 	}
 	if haveTenants && len(unlisted) > 0 {
-		names := make([]string, 0, len(unlisted))
-		for g := range unlisted {
-			names = append(names, g)
-		}
-		sort.Strings(names)
-		if len(names) > ufmMaxNamedGUIDs {
-			names = append(names[:ufmMaxNamedGUIDs], "...")
-		}
-		partGaps.add("UFM shows %d port GUIDs that %s does not list (%s)", len(unlisted), FabricFileTenants, strings.Join(names, ", "))
+		partGaps.add("UFM partitions hold %d port GUIDs that %s does not list (%s)", len(unlisted), FabricFileTenants, some(sortedKeys(unlisted)))
+	}
+	if haveTenants && len(stray) > 0 {
+		partGaps.add("UFM shows %d ports that %s does not account for (%s)", len(stray), FabricFileTenants, some(stray))
 	}
 	if usable {
 		missing(model.KindFabricPartitionGaps, partGaps)
@@ -200,6 +206,54 @@ func UFMFromDir(dir string) (*Result, error) {
 	res.Resources = append(res.Resources, ufmSMResource(sm, &smGaps))
 	missing(model.KindFabricSMGaps, smGaps)
 	return res, nil
+}
+
+// unmatchedPorts lists the host ports that tenants.yaml does not account for.
+// A port name starts with a GUID and there is a "guid" field; the guide does
+// not say which is the port's. Either one matches only when no other port has
+// it, so a node GUID can't stand for two ports. A port that calls itself a
+// switch port is left out only if UFM also lists both values as a switch.
+func unmatchedPorts(ports []ufmPort, known, switches map[string]bool) []string {
+	start := func(p ufmPort) string {
+		prefix, _, _ := strings.Cut(p.Name, "_")
+		guid, _ := ufmGUID(prefix) // "" for a zero GUID, which is never listed
+		return guid
+	}
+	byStart, byGUID := map[string]int{}, map[string]int{}
+	for _, p := range ports {
+		byStart[start(p)]++
+		byGUID[p.GUID]++
+	}
+	var out []string
+	for _, p := range ports {
+		s := start(p)
+		switch {
+		case p.Description == ufmSwitchPort && switches[s] && switches[p.GUID]:
+		case byStart[s] == 1 && known["0x"+s]:
+		case byGUID[p.GUID] == 1 && known["0x"+p.GUID]:
+		default:
+			out = append(out, fmt.Sprintf("port %s, guid 0x%s", p.Name, p.GUID))
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// some names the first few of a list.
+func some(list []string) string {
+	if len(list) > ufmMaxNamedGUIDs {
+		list = append(append([]string{}, list[:ufmMaxNamedGUIDs]...), "...")
+	}
+	return strings.Join(list, "; ")
 }
 
 // ufmResources turns partitions and tenant ports into what the rules read.
@@ -267,11 +321,8 @@ func ufmResources(parts map[string]ufmPartition, tenants *Tenants, known, unlist
 	// in the answer was not seen: a wrong GUID, or a list that is not whole.
 	if n := len(absent); n > 0 {
 		sort.Strings(absent)
-		if n > ufmMaxNamedGUIDs {
-			absent = append(absent[:ufmMaxNamedGUIDs], "...")
-		}
 		g.add("%d tenant ports are not shown with a membership in partition 0x%04x (%s); check that these are port GUIDs",
-			n, ufmDefaultPkey, strings.Join(absent, ", "))
+			n, ufmDefaultPkey, some(absent))
 	}
 	return out
 }

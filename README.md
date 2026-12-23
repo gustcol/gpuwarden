@@ -47,7 +47,7 @@ bin/gpuwarden scan --live --context my-cluster
 |---|---|
 | `scan` | Checks Kubernetes, OpenShift, Slurm and InfiniBand settings against 74 rules. Read only. Writes text, JSON or a single HTML page. |
 | `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network or a GPU it never asked for. Lab only. |
-| `collect-ufm` | Saves InfiniBand partitions, ports and subnet manager settings from NVIDIA UFM with GET requests, for `scan`. |
+| `collect-ufm` | Saves InfiniBand partitions, ports, switches and subnet manager settings from NVIDIA UFM with GET requests, for `scan`. |
 | `agent` | Records which pod uses each GPU on a node. Read only. |
 | `anomaly` | Looks through those records for GPU use that nobody requested. |
 | `correlate` | Joins scheduler, GPU, network and host records to look for hidden mining, data theft and silenced monitoring. Experimental. |

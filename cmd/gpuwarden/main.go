@@ -98,7 +98,7 @@ Usage:
   gpuwarden scan --fabric-dir <saved>       scan saved InfiniBand partition and OpenSM files (no hardware
                                            access, see docs/GUIDE.md; not tried on a real fabric)
   gpuwarden collect-ufm --url https://<ufm> --out <dir>
-                                           save InfiniBand partitions, ports and SM settings from NVIDIA UFM
+                                           save InfiniBand partitions, ports, switches and SM settings from UFM
                                            (GET only, see gpuwarden collect-ufm -h; not tried on a real UFM)
   gpuwarden scan --ufm-dir <dir>            scan what collect-ufm saved, with your tenants.yaml
   gpuwarden report --from <json> [--verify <json>] --html <file>  render a saved JSON report as HTML

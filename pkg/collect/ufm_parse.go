@@ -40,6 +40,14 @@ type ufmPort struct {
 	Description string `json:"description"`
 }
 
+// ufmSystem is a switch, from GET resources/systems.
+type ufmSystem struct {
+	GUID string `json:"guid"`
+	Type string `json:"type"`
+}
+
+const ufmSwitch = "switch"
+
 // ufmPage is one page of GET resources/ports.
 type ufmPage struct {
 	Total, Filtered, Pages int
@@ -70,7 +78,53 @@ var (
 
 var errUFMShape = errors.New("the answer is not in the documented format")
 
-// decodeOne reads exactly one JSON value.
+var errUFMRepeated = errors.New("the answer repeats a key, so part of it would be lost")
+
+// repeatedKey reports an object that holds a key twice. encoding/json keeps the
+// last one without a word, and it matches struct fields whatever their case.
+func repeatedKey(data []byte) bool {
+	type level struct {
+		keys  map[string]bool // nil in an array
+		isKey bool            // the next string names a member
+	}
+	var stack []*level
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	for {
+		tok, err := dec.Token()
+		if err != nil {
+			return false // the decoder has already accepted the input
+		}
+		var top *level
+		if len(stack) > 0 {
+			top = stack[len(stack)-1]
+		}
+		if key, ok := tok.(string); ok && top != nil && top.keys != nil && top.isKey {
+			key = strings.ToLower(strings.ToUpper(key))
+			if top.keys[key] {
+				return true
+			}
+			top.keys[key], top.isKey = true, false
+			continue
+		}
+		switch tok {
+		case json.Delim('{'):
+			stack = append(stack, &level{keys: map[string]bool{}, isKey: true})
+			continue
+		case json.Delim('['):
+			stack = append(stack, &level{})
+			continue
+		case json.Delim('}'), json.Delim(']'):
+			stack = stack[:len(stack)-1]
+		}
+		// A value has ended: in an object a key comes next.
+		if len(stack) > 0 && stack[len(stack)-1].keys != nil {
+			stack[len(stack)-1].isKey = true
+		}
+	}
+}
+
+// decodeOne reads exactly one JSON value, without repeated keys.
 func decodeOne(data []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
@@ -79,6 +133,9 @@ func decodeOne(data []byte, v any) error {
 	}
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return errUFMShape
+	}
+	if repeatedKey(data) {
+		return errUFMRepeated
 	}
 	return nil
 }
@@ -124,7 +181,10 @@ func ufmSanitizePkeys(data []byte) (map[string]ufmPartition, []string, error) {
 			Membership any    `json:"membership"`
 		} `json:"guids"`
 	}
-	if err := decodeOne(data, &raw); err != nil || raw == nil {
+	if err := decodeOne(data, &raw); err != nil {
+		return nil, nil, err
+	}
+	if raw == nil {
 		return nil, nil, errUFMShape
 	}
 	keys := make([]string, 0, len(raw))
@@ -215,6 +275,32 @@ func ufmSanitizePage(data []byte) (ufmPage, []string, error) {
 	}
 	var bad problems
 	return ufmPage{Total: *raw.Total, Filtered: *raw.Filtered, Pages: *raw.Pages, Ports: cleanPorts(*raw.Data, &bad)}, bad, nil
+}
+
+// ufmSanitizeSystems reads GET resources/systems?type=switch and keeps the
+// systems UFM calls a switch, whatever else the answer holds.
+func ufmSanitizeSystems(data []byte) ([]ufmSystem, []string, error) {
+	var raw []ufmSystem
+	if err := decodeOne(data, &raw); err != nil {
+		return nil, nil, err
+	}
+	if raw == nil {
+		return nil, nil, errUFMShape
+	}
+	out := []ufmSystem{}
+	var bad problems
+	for _, s := range raw {
+		if !strings.EqualFold(s.Type, ufmSwitch) {
+			continue
+		}
+		guid, ok := ufmGUID(s.GUID)
+		if !ok {
+			bad.add("a switch has no readable GUID")
+			continue
+		}
+		out = append(out, ufmSystem{GUID: guid, Type: ufmSwitch})
+	}
+	return out, bad, nil
 }
 
 // ufmSanitizeSMConf reads GET app/smconf?param_name. The answer holds the
