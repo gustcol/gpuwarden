@@ -203,9 +203,10 @@ func nfsTogether(e nfsExport) []hit {
 			nets = append(nets, cl.Net)
 			write[cl.Net] = write[cl.Net] || slices.ContainsFunc(cl.Sec, func(s model.NFSSec) bool { return s.RW })
 		}
-		limit, family := math.Ldexp(1, 16), "IPv4 /16"
+		// As many as the smallest single network that the rule flags.
+		limit, family := math.Ldexp(1, 17), "IPv4 /15"
 		if !v4 {
-			limit, family = math.Ldexp(1, 80), "IPv6 /48"
+			limit, family = math.Ldexp(1, 81), "IPv6 /47"
 		}
 		total, access := 0.0, "read"
 		var names []string
@@ -218,11 +219,11 @@ func nfsTogether(e nfsExport) []hit {
 				access = "read and write"
 			}
 		}
-		if total <= limit {
+		if total < limit {
 			continue
 		}
 		out = append(out, hit{res: e.res, severity: "medium", key: e.key("together " + nfsSet(names)), message: fmt.Sprintf(
-			"%s is exported to %d networks that together hold more addresses than one %s, with %s access", e.label(), len(names), family, access)})
+			"%s is exported to %d networks that together hold at least as many addresses as one %s, with %s access", e.label(), len(names), family, access)})
 	}
 	return out
 }
@@ -294,9 +295,10 @@ func checkNFSInsecure(c *scanInput) []hit {
 const nfsShown = 10
 
 // checkNFSSecSys (GPW-076). It is one finding for the server: it says how NFS
-// works without Kerberos, and one per export would only repeat that.
+// works without Kerberos, and one per export would only repeat that. Its key
+// is the set of exports, so that it is accepted for those.
 func checkNFSSecSys(c *scanInput) []hit {
-	var listed, pairs []string
+	var listed, paths []string
 	exports, kerberosToo := 0, false
 	for _, e := range nfsExports(c) {
 		var who []string
@@ -311,12 +313,12 @@ func checkNFSSecSys(c *scanInput) []hit {
 				continue
 			}
 			who = append(who, cl.Label)
-			pairs = append(pairs, fmt.Sprintf("%q %q", e.path, strings.ToLower(cl.Host)))
 			kerberosToo = kerberosToo || slices.ContainsFunc(cl.Sec, func(s model.NFSSec) bool { return gssFlavor(s.Flavor) })
 		}
 		if len(who) == 0 {
 			continue
 		}
+		paths = append(paths, e.path)
 		if exports++; exports <= nfsShown {
 			listed = append(listed, fmt.Sprintf("%s (from %s)", e.label(), nfsList(who)))
 		}
@@ -334,7 +336,7 @@ func checkNFSSecSys(c *scanInput) []hit {
 		msg += "; some clients are offered Kerberos too, but the client chooses"
 	}
 	server := model.Resource{"kind": "NFSServer", "metadata": map[string]any{"name": "nfs-server"}}
-	return []hit{{res: server, key: "sec=sys " + nfsSet(pairs), message: msg}}
+	return []hit{{res: server, key: "sec=sys " + nfsSet(paths), message: msg}}
 }
 
 var nfsStrength = map[string]int{"none": 1, "sys": 1, "krb5": 2, "krb5i": 3, "krb5p": 4}
@@ -463,6 +465,41 @@ type nfsNesting struct {
 	// gives beyond another.
 	rights map[string]int
 	more   map[[2]int][]string
+	// open is what was left open below each outer export, in the order met.
+	open   map[string]*nfsOpen
+	opened []*nfsOpen
+}
+
+// nfsOpen gathers the notes of one outer export, so that each is one note.
+type nfsOpen struct {
+	outer                 string
+	unsure, unsureInner   map[string]bool
+	admins, exemptedInner map[string]bool
+}
+
+func (n *nfsNesting) under(outer nfsExport) *nfsOpen {
+	o := n.open[outer.path]
+	if o == nil {
+		o = &nfsOpen{outer: outer.label(), unsure: map[string]bool{}, unsureInner: map[string]bool{},
+			admins: map[string]bool{}, exemptedInner: map[string]bool{}}
+		n.open[outer.path] = o
+		n.opened = append(n.opened, o)
+	}
+	return o
+}
+
+func (n *nfsNesting) note() {
+	keys := func(m map[string]bool) []string { return slices.Sorted(maps.Keys(m)) }
+	for _, o := range n.opened {
+		if len(o.unsure) > 0 {
+			n.sc.unknown("%s: it is not known which entry holds for %s on %s inside it, and so whether %s gives more",
+				o.outer, nfsList(keys(o.unsure)), nfsList(keys(o.unsureInner)), o.outer)
+		}
+		if len(o.admins) > 0 {
+			n.sc.uncovered("what %s gives the administration hosts %s beyond the exports inside it (%s) is not reported",
+				o.outer, strings.Join(keys(o.admins), ", "), strings.Join(keys(o.exemptedInner), ", "))
+		}
+	}
 }
 
 func (n *nfsNesting) index(e nfsExport) *nfsIndex {
@@ -643,7 +680,8 @@ type nfsNode struct {
 // compare judges one pair of nested exports for every client either one names.
 func (n *nfsNesting) compare(outer, inner nfsNode) []hit {
 	ox, ix := outer.x, inner.x
-	var who, unsureWho, admins nfsSome
+	var who nfsSome
+	var unsureWho, admins []string
 	reasons := map[string]bool{}
 	ids := sha256.New()
 	var counted *string
@@ -670,7 +708,7 @@ func (n *nfsNesting) compare(outer, inner nfsNode) []hit {
 			// The outer export may still let it in.
 			if innerHolds && n.would(ox, nfsKindsFor(client.c, true), nil, true,
 				func(m nfsRef) bool { return len(n.gives(m, i)) > 0 }) {
-				unsureWho.add(client.c.Label)
+				unsureWho = append(unsureWho, client.c.Label)
 			}
 			continue
 		}
@@ -698,10 +736,10 @@ func (n *nfsNesting) compare(outer, inner nfsNode) []hit {
 		}
 		switch {
 		case unsure:
-			unsureWho.add(client.c.Label)
+			unsureWho = append(unsureWho, client.c.Label)
 		case none:
 		case client.c.Admin:
-			admins.add(client.c.Label)
+			admins = append(admins, client.c.Label)
 		default:
 			who.add(client.c.Label)
 			ids.Write(client.key)
@@ -716,11 +754,19 @@ func (n *nfsNesting) compare(outer, inner nfsNode) []hit {
 		}
 	}
 	from, to := outer.e.label(), inner.e.label()
-	if unsureWho.n > 0 {
-		n.sc.unknown("%s inside %s: it is not known which entry holds for %s, and so whether %s gives more", to, from, unsureWho, from)
+	if len(unsureWho) > 0 {
+		o := n.under(outer.e)
+		o.unsureInner[to] = true
+		for _, c := range unsureWho {
+			o.unsure[c] = true
+		}
 	}
-	if admins.n > 0 {
-		n.sc.uncovered("what %s gives beyond %s to the administration hosts %s is not reported", from, to, admins)
+	if len(admins) > 0 {
+		o := n.under(outer.e)
+		o.exemptedInner[to] = true
+		for _, c := range admins {
+			o.admins[c] = true
+		}
 	}
 	if who.n == 0 {
 		return nil
@@ -737,7 +783,7 @@ func (n *nfsNesting) compare(outer, inner nfsNode) []hit {
 // nfsBudget bounds the client comparisons of nested exports, so that no list
 // takes minutes. It is more than any list the collector keeps needs, unless
 // exports are nested very deeply.
-const nfsBudget = 40_000_000
+var nfsBudget = 40_000_000
 
 // checkNFSNested (GPW-077). exports(5), Subdirectory Exports, and a test on a
 // Linux 6.12 server with nfs-utils 2.8.3: on one file system, a client of the
@@ -752,7 +798,8 @@ func checkNFSNested(c *scanInput) []hit {
 	above := func(a, b string) bool {
 		return a != b && (a == "/" || (len(b) > len(a) && b[len(a)] == '/' && b[:len(a)] == a))
 	}
-	n := &nfsNesting{sc: c.sc, left: nfsBudget, rights: map[string]int{}, more: map[[2]int][]string{}}
+	n := &nfsNesting{sc: c.sc, left: nfsBudget, rights: map[string]int{}, more: map[[2]int][]string{}, open: map[string]*nfsOpen{}}
+	defer n.note()
 	var out []hit
 	var stack []nfsNode
 	for _, e := range exports {

@@ -109,20 +109,25 @@ func leastPrivilege(t *testing.T, manifests string, scanArgs ...string) (line, a
 
 const bestResult = "nothing found by the mapped rules and probes"
 
+const ac6Clean = "nothing found in the part that ran; 1 of 10 rules and probes not fully judged"
+
 func TestControlsFullScanOfTwoTenants(t *testing.T) {
 	if line, _ := leastPrivilege(t, twoTenants); !strings.Contains(line, "speak against it") {
 		t.Error(line)
 	}
 	_, fine, _ := strings.Cut(twoTenants, "---\n")
-	if line, out := leastPrivilege(t, fine); !strings.HasSuffix(line, bestResult) {
+	// AC-6 maps a rule on NFS export lists, which a Kubernetes scan does not
+	// run, so the best result is out of its reach and the reading says why.
+	if line, out := leastPrivilege(t, fine); !strings.HasSuffix(line, ac6Clean) || !strings.Contains(out, "GPW-073") {
 		t.Errorf("%s\n%s", line, out)
 	}
 }
 
 func narrowed(t *testing.T, say string, scanArgs ...string) {
 	t.Helper()
+	full, _ := leastPrivilege(t, twoTenants)
 	line, out := leastPrivilege(t, twoTenants, scanArgs...)
-	if line == "" || strings.HasSuffix(line, bestResult) || !strings.Contains(out, say) {
+	if line == "" || line == full || strings.HasSuffix(line, bestResult) || !strings.Contains(out, say) {
 		t.Errorf("%s: want %q in\n%s", line, say, out)
 	}
 }

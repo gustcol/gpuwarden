@@ -120,28 +120,23 @@ func TestEveryMappedIDExists(t *testing.T) {
 	}
 }
 
-// Every NFS rule has a decision: mapped, or named in the doc as left out.
+// A rule is mapped to the control its argument is about, even where that keeps
+// a scan of another platform from the best result.
 func TestNFSRulesAreDecided(t *testing.T) {
 	known, err := KnownIDs()
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := os.ReadFile("../../docs/CONTROLS.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mapped := load(t).mapped()
-	for _, id := range []string{"GPW-073", "GPW-074", "GPW-077"} {
-		if !slices.Contains(known, id) || !mapped[id] {
-			t.Errorf("%s: known and mapped expected", id)
+	for id, control := range map[string]string{"GPW-073": "SP 800-53 AC-6", "GPW-074": "SP 800-53 AC-3",
+		"GPW-075": "SP 800-53 AC-3", "GPW-076": "SP 800-53 AC-3", "GPW-077": "SP 800-53 AC-3"} {
+		var in []string
+		for _, c := range load(t).Controls {
+			if slices.Contains(c.IDs(), id) {
+				in = append(in, c.Name())
+			}
 		}
-	}
-	for _, id := range []string{"GPW-075", "GPW-076"} {
-		if !slices.Contains(known, id) || mapped[id] {
-			t.Errorf("%s: known and not mapped expected", id)
-		}
-		if !strings.Contains(string(doc), id) {
-			t.Errorf("%s: docs/CONTROLS.md does not say why it is not mapped", id)
+		if !slices.Contains(known, id) || !slices.Equal(in, []string{control}) {
+			t.Errorf("%s: mapped to %q, want %s", id, in, control)
 		}
 	}
 }

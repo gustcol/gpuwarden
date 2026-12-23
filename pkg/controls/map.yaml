@@ -2,7 +2,6 @@
 # Every entry is reviewed by hand. "why" says why the result bears on the
 # control and "not" says what it leaves open. A rule or probe that is not
 # listed here is shown as unmapped, never dropped. See docs/CONTROLS.md.
-# GPW-075 and GPW-076 are left out on purpose: see the Limits there.
 #
 # Control text was read in:
 # - NIST SP 800-234, final, May 2026 (the PDF at the address below).
@@ -129,12 +128,15 @@ controls:
       - ids: [GPW-114]
         why: Slurm metrics without a login give cluster data to anyone who can reach the controller.
         not: It reads the configuration and does not fetch the metrics.
-      - ids: [GPW-073]
-        why: A client that keeps root or the root group on shared files can do far more than a tenant workload needs.
-        not: It reads a saved export list, not the file permissions, and does not know which clients belong to which tenant.
       - ids: [GPW-074]
-        why: An export to everyone or to a very wide network lets far more machines reach the files than need them.
+        why: The export list is how the server limits who reaches the files, and this entry limits nobody or very few.
         not: It reads a saved export list, not firewalls or file permissions, and does not show that any machine connected.
+      - ids: [GPW-075]
+        why: A process without any privilege on the client can send its own NFS requests, past the file permissions the client enforces.
+        not: It reads the export list, not what runs on the client or what the network allows.
+      - ids: [GPW-076]
+        why: With sec=sys the server checks file permissions against user IDs that the client chooses, so they do not hold against a client machine.
+        not: This is how NFS works without Kerberos. It reads the list and does not show that any ID was forged.
       - ids: [GPW-077]
         why: An outer export can give a client access to files that the export inside it was written to refuse.
         not: The export list does not show file systems, and no access is tried.
@@ -193,6 +195,9 @@ controls:
       - ids: [GPW-055]
         why: Letting every user create batch workloads across the cluster grants more than each one needs.
         not: It does not judge what a single named user may do.
+      - ids: [GPW-073]
+        why: A client that keeps root or the root group on shared files can do far more than a tenant workload needs.
+        not: It reads a saved export list, not the file permissions, and does not know which clients belong to which tenant.
 
   - source: nist-800-53
     id: CM-6

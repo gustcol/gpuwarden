@@ -13,6 +13,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -190,6 +191,9 @@ func parseExportfs(data []byte, admins adminHosts, g *gaps) map[string][]model.N
 			bad(n, "is not an export")
 			continue
 		}
+		if nfsHidesClient(at) {
+			bad(n, "holds text like a client in its path")
+		}
 		slices.Reverse(more)
 		full := false
 		for _, s := range append(more, rest) {
@@ -222,24 +226,71 @@ func cutNFSClient(s string) (head, client string) {
 	if sep < 0 || sep == open-1 {
 		return s, ""
 	}
-	for _, o := range strings.Split(s[open+1:len(s)-1], ",") {
-		if nfsKnownOption[o] || strings.HasPrefix(o, "sec=") {
-			return strings.TrimRight(s[:sep], " \t"), s[sep+1:]
-		}
+	if !nfsOptionList(s[open+1 : len(s)-1]) {
+		return s, ""
 	}
-	return s, ""
+	return strings.TrimRight(s[:sep], " \t"), s[sep+1:]
 }
 
-// nfsKnownOption are the options that tell an option list from brackets in a
-// path.
-var nfsKnownOption = map[string]bool{"rw": true, "ro": true, "sync": true, "async": true,
-	"secure": true, "insecure": true, "root_squash": true, "no_root_squash": true,
-	"all_squash": true, "no_all_squash": true, "no_subtree_check": true, "wdelay": true, "no_wdelay": true}
+// nfsOptions are the options the parser knows, and whether each takes a value.
+// It is the one list for reading a client and for finding one.
+var nfsOptions = map[string]bool{
+	"rw": false, "ro": false, "secure": false, "insecure": false, "root_squash": false, "no_root_squash": false,
+	"all_squash": false, "no_all_squash": false, "crossmnt": false,
+	// exportfs -v prints these too, and no rule reads them.
+	"sync": false, "async": false, "wdelay": false, "no_wdelay": false, "hide": false, "nohide": false,
+	"no_subtree_check": false, "subtree_check": false, "insecure_locks": false, "nordirplus": false,
+	"security_label": false, "no_acl": false, "pnfs": false,
+	"fsid": true, "reexport": true, "mountpoint": true, "refer": true, "replicas": true,
+	"anonuid": true, "anongid": true, "sec": true, "xprtsec": true}
 
-// nfsIgnored are the options exportfs -v prints that no rule reads.
-var nfsIgnored = map[string]bool{"sync": true, "async": true, "wdelay": true, "no_wdelay": true,
-	"hide": true, "nohide": true, "no_subtree_check": true, "subtree_check": true,
-	"insecure_locks": true, "nordirplus": true, "security_label": true, "no_acl": true, "pnfs": true}
+func nfsKnown(option string) bool {
+	key, _, valued := strings.Cut(option, "=")
+	takes, ok := nfsOptions[key]
+	// mountpoint is also written without a value.
+	return ok && (valued == takes || key == "mountpoint")
+}
+
+// nfsOptionShape is how an option is written, known or not.
+var nfsOptionShape = regexp.MustCompile(`^[a-z][a-z0-9_]*(=[^ \t()]*)?$`)
+
+// nfsOptionList reports whether the text between brackets reads as an option
+// list: it holds an option the parser knows, or it is several words or a
+// setting written the way options are.
+func nfsOptionList(s string) bool {
+	options := strings.Split(s, ",")
+	if slices.ContainsFunc(options, nfsKnown) {
+		return true
+	}
+	if len(options) == 1 && !strings.Contains(s, "=") {
+		return false
+	}
+	return !slices.ContainsFunc(options, func(o string) bool { return !nfsOptionShape.MatchString(o) })
+}
+
+// nfsHidesClient reports whether a path holds, after white space, something
+// written like a client and its options.
+func nfsHidesClient(path string) bool {
+	fields := strings.Fields(path)
+	for i := 1; i < len(fields); i++ {
+		rest := fields[i]
+		for first := true; ; first = false {
+			open := strings.IndexByte(rest, '(')
+			if open < 0 || (first && open == 0) {
+				break
+			}
+			end := strings.IndexByte(rest[open:], ')')
+			if end < 0 {
+				break
+			}
+			if nfsOptionList(rest[open+1 : open+end]) {
+				return true
+			}
+			rest = rest[open+end+1:]
+		}
+	}
+	return false
+}
 
 var nfsFlavors = map[string]string{"sys": "sys", "unix": "sys", "none": "none", "null": "none",
 	"krb5": "krb5", "krb5i": "krb5i", "krb5p": "krb5p"}
@@ -295,9 +346,13 @@ func parseNFSClient(s string) (*model.NFSClient, string) {
 		}
 		ids[name], *at = id, id
 	}
+	// The transport modes of every xprtsec= list.
+	var modes []string
 	for _, o := range strings.Split(opts, ",") {
 		key, value, _ := strings.Cut(o, "=")
 		switch {
+		case !nfsKnown(o):
+			why = "has an option that is not known"
 		case o == "rw" || o == "ro":
 			set("rw", o == "rw")
 		case o == "insecure" || o == "secure":
@@ -308,7 +363,6 @@ func parseNFSClient(s string) (*model.NFSClient, string) {
 			set("all_squash", o == "all_squash")
 		case o == "crossmnt":
 			c.CrossMnt = true
-		case nfsIgnored[o], key == "fsid", key == "reexport", key == "mountpoint", key == "refer", key == "replicas":
 		case key == "anonuid":
 			setID("anonuid", &c.AnonUID, value)
 		case key == "anongid":
@@ -324,17 +378,15 @@ func parseNFSClient(s string) (*model.NFSClient, string) {
 			}
 			groups = append(groups, gr)
 		case key == "xprtsec":
-			modes := strings.Split(value, ":")
-			for _, m := range modes {
+			for _, m := range strings.Split(value, ":") {
 				if m != "none" && m != "tls" && m != "mtls" {
 					why = "has an xprtsec mode that is not known"
 				}
+				modes = append(modes, m)
 			}
-			c.TLSOnly = !slices.Contains(modes, "none")
-		default:
-			why = "has an option that is not known"
 		}
 	}
+	c.TLSOnly = len(modes) > 0 && !slices.Contains(modes, "none")
 	for _, gr := range groups {
 		have := func(name string) (bool, bool) {
 			if v, ok := gr.set[name]; ok {

@@ -4,6 +4,7 @@
 package collect
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -170,5 +171,77 @@ func TestNFSOptionsBeforeSec(t *testing.T) {
 	got := nfsSecs(res, "/a")["192.0.2.1"]
 	if len(res.PartlyRead) != 0 || len(got) != 1 || got[0].RootSquash || !got[0].RW || got[0].Insecure {
 		t.Errorf("got %v %v", got, res.Details)
+	}
+}
+
+// Every option the parser knows marks a bracket as an option list, and so
+// does a list of words it does not know.
+func TestNFSRootClientBeforeOthers(t *testing.T) {
+	full := nfsOpts
+	for name, c := range map[string]struct{ line, host string }{
+		"crossmnt and anonuid": {"/a 192.0.2.1(crossmnt,anonuid=0) 192.0.2.3" + full, "192.0.2.3"},
+		"three":                {"/a 192.0.2.1(no_root_squash,fsid=1) 192.0.2.2(crossmnt,fsid=0) 192.0.2.3" + full, "192.0.2.1"},
+		"only valued":          {"/a 192.0.2.1(anonuid=0) 192.0.2.3" + full, "192.0.2.3"},
+		"only anongid":         {"/a 192.0.2.1(anongid=0) 192.0.2.3" + full, "192.0.2.3"},
+		"only nohide":          {"/a 192.0.2.1(nohide) 192.0.2.3" + full, "192.0.2.3"},
+		"unknown words":        {"/a 192.0.2.1(frob,nicate) 192.0.2.3" + full, "192.0.2.3"},
+		"unknown value":        {"/a 192.0.2.1(frob=1) 192.0.2.3" + full, "192.0.2.3"},
+		"no space after":       {"/a 192.0.2.1(no_root_squash,rw)x 192.0.2.3" + full, "192.0.2.3"},
+		"then a path line":     {"/a 192.0.2.1(frob,nicate)\n\t\t192.0.2.3" + full, ""},
+	} {
+		res := nfsDir(t, "/ok\t192.0.2.9"+full+"\n"+c.line+"\n", "-")
+		if !res.PartlyRead[model.KindNFSExportGaps] {
+			t.Errorf("%s: no gap: %v", name, nfsClients(res))
+		}
+		if c.host != "" && c.host != "192.0.2.1" && !strings.Contains(fmt.Sprint(nfsClients(res)), c.host) {
+			t.Errorf("%s: %s is gone: %v", name, c.host, nfsClients(res))
+		}
+	}
+	// Brackets of a directory name are not an option list.
+	for _, path := range []string{"/srv/data (old)", "/srv/my report(v2)", "/srv/a(rw)"} {
+		res := nfsDir(t, path+"\t192.0.2.1"+full+"\n", "-")
+		if len(res.PartlyRead) != 0 || len(nfsSecs(res, path)) != 1 {
+			t.Errorf("%s: %v %v", path, res.Details, nfsClients(res))
+		}
+	}
+}
+
+// exportfs prints one xprtsec list for each set of flavor flags.
+func TestNFSXprtsecLists(t *testing.T) {
+	for opts, only := range map[string]bool{
+		",xprtsec=tls,xprtsec=mtls":  true,
+		",xprtsec=none,xprtsec=mtls": false,
+		",xprtsec=tls,xprtsec=none":  false,
+	} {
+		res := nfsDir(t, "/a\t192.0.2.1(sec=sys,rw,secure,root_squash,no_all_squash"+opts+")\n", "-")
+		c := model.Map(res.Resources[0], "spec")["clients"].([]model.NFSClient)[0]
+		if c.TLSOnly != only || len(res.PartlyRead) != 0 {
+			t.Errorf("%s: TLSOnly %v %v", opts, c.TLSOnly, res.Details)
+		}
+	}
+}
+
+// A small administration network must not excuse a larger one around it.
+func TestNFSAdminPrefixLength(t *testing.T) {
+	list := "/a\t192.0.2.0/24" + nfsRootOpts + "\n/b\t192.0.2.0/29" + nfsRootOpts + "\n"
+	if n := nfsAdmins(nfsDir(t, list, "adminHosts: [192.0.2.0/28]\n")); n != 1 {
+		t.Errorf("only the /29 lies inside, got %d", n)
+	}
+	if res := nfsDir(t, list, "adminHosts: ['2001:db8::/47']\n"); len(res.PartlyRead) == 0 {
+		t.Error("/47 must be refused")
+	}
+}
+
+func TestNFSTrailingSlashAndUnprintableClient(t *testing.T) {
+	res := nfsDir(t, "/a/\t192.0.2.1"+nfsOpts+"\n/a//\t192.0.2.2"+nfsOpts+"\n/\t192.0.2.3"+nfsOpts+"\n", "-")
+	want := map[string][]string{"/a": {"192.0.2.1", "192.0.2.2"}, "/": {"192.0.2.3"}}
+	if got := nfsClients(res); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v", got)
+	}
+	for _, host := range []string{"bad\x1b[31mhost", "bad\u202ehost", "bad\x00host", "\xff"} {
+		res := nfsDir(t, "/ok\t192.0.2.1"+nfsOpts+"\n/a\t"+host+nfsOpts+"\n", "-")
+		if !res.PartlyRead[model.KindNFSExportGaps] || len(res.Resources) != 1 || strings.ContainsAny(res.Details[model.KindNFSExportGaps], "\x1b\x00") {
+			t.Errorf("%q: %v %v", host, res.Details, nfsClients(res))
+		}
 	}
 }

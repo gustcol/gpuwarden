@@ -2473,7 +2473,7 @@ its export, under "What a passing setting does not cover" and in the report's
 | ID | Severity | What is flagged |
 |---|---|---|
 | GPW-073 | high, medium when read only or group only | A client that is not an administration host can act as user 0 (`no_root_squash`, or `anonuid=0`), or gets the root group (`anongid=0`) |
-| GPW-074 | high for read and write by everyone, else medium | An export to everyone (`<world>` or `*`, or a `/0` network), or to a very wide network: IPv4 shorter than `/16`, IPv6 shorter than `/48`, one network or several added up. The two limits are GPUWarden's choice |
+| GPW-074 | high for read and write by everyone, else medium | An export to everyone (`<world>` or `*`, or a `/0` network), or to a very wide network: IPv4 shorter than `/16`, IPv6 shorter than `/48`, or several networks that add up to a `/15` or a `/47`. The limits are GPUWarden's choice |
 | GPW-075 | low | `insecure`: requests without Kerberos may come from any source port |
 | GPW-076 | low | One finding for the server, listing the exports where `sec=sys` is accepted, also next to Kerberos. The server takes the user and group IDs the client sends. This is how NFS works without Kerberos and is not a leak by itself |
 | GPW-077 | medium | An exported directory holds another export, and gives some client more than that export does: write access, root, its own user IDs, a weaker security flavor, any source port or no TLS, or access that the inner export does not give at all. Declared administration hosts are left out |

@@ -49,3 +49,10 @@ func GPUMetricsWork(resources []model.Resource) (services, configs int) {
 	}
 	return sc.metrics.servicesRead, sc.metrics.configsRead
 }
+
+// SetNFSBudget changes the work limit of GPW-077 for one test.
+func SetNFSBudget(t interface{ Cleanup(func()) }, n int) {
+	old := nfsBudget
+	nfsBudget = n
+	t.Cleanup(func() { nfsBudget = old })
+}
