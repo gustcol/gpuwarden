@@ -1374,3 +1374,14 @@ func TestStickyIsForFoldersOnly(t *testing.T) {
 	want(t, rep, "cc-kata-config", Unknown)
 	want(t, rep, "cc-gpu-state", Unknown)
 }
+
+// A link below runtimes/ that leads to a shipped file is a setup in use.
+func TestKataRuntimeLinkToShippedFileIsJudged(t *testing.T) {
+	for _, dir := range []string{"runtimes/qemu-snp/", "custom-runtimes/c/"} {
+		n := newNode(t)
+		n.snp()
+		n.kata(kataDefaults+"configuration-qemu-snp.toml", strings.Replace(kataGood, "enable_debug = false", "enable_debug = true", 1))
+		n.link(kataDefaults+dir+"configuration-qemu-snp.toml", "../../configuration-qemu-snp.toml")
+		says(t, n.run(false), "cc-kata-config", Critical, "enable_debug")
+	}
+}

@@ -595,10 +595,16 @@ func (h *host) shipped(listed, full string) bool {
 	if !strings.HasPrefix(filepath.Base(full), "configuration-") {
 		return false
 	}
+	// The name must be in the shipped folder too: a link below runtimes/ that
+	// leads to a shipped file sets it up.
+	in, err := h.resolve(path.Dir(listed))
+	if err != nil || in != filepath.Dir(full) {
+		return false
+	}
 	for _, root := range kataRoots[1:] {
 		for _, dir := range []string{root, root + "/runtime-rs"} {
 			// A folder that can't be resolved holds no file that was.
-			if at, err := h.resolve(dir); err == nil && at == filepath.Dir(full) {
+			if at, err := h.resolve(dir); err == nil && at == in {
 				return true
 			}
 		}
