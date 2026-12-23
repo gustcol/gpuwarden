@@ -77,7 +77,8 @@ m7{a=b} 1
 
 func TestUsageFromSamples(t *testing.T) {
 	s, _, _ := ParseExposition(strings.NewReader(dcgmBody))
-	u, unattr := UsageFromSamples(s)
+	sc := UsageFromSamples(s)
+	u, unattr := sc.Usage, sc.Unattributed
 	if unattr != 2 {
 		t.Errorf("unattributed = %d, want 2", unattr)
 	}

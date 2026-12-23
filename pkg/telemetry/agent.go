@@ -5,6 +5,7 @@ package telemetry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -33,6 +34,9 @@ type Agent struct {
 	Metrics *Metrics
 	mu      sync.Mutex // serializes writes to Out
 	w       *Writer
+	// dcgmLacked is what the last DCGM scrape lacked, "" for nothing or for a
+	// scrape that failed for another reason.
+	dcgmLacked string
 }
 
 // NewAgent returns an Agent.
@@ -96,13 +100,12 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 
 	if a.cfg.DCGMURL != "" {
 		enabled++
-		usage, unattr, err := FetchDCGM(ctx, a.cfg.Client, a.cfg.DCGMURL)
+		sc, err := FetchDCGM(ctx, a.cfg.Client, a.cfg.DCGMURL)
+		a.dcgmCoverage(sc, err)
 		if err != nil {
 			failed++
-			a.fail(SourceDCGM, err)
 		} else {
-			a.Metrics.SetGauge("gpuwarden_agent_dcgm_unattributed_samples", float64(unattr))
-			for _, u := range usage {
+			for _, u := range sc.Usage {
 				r := base
 				r.Type, r.Source = TypeGPUUsage, SourceDCGM
 				r.Namespace, r.Pod, r.Container = u.Namespace, u.Pod, u.Container
@@ -151,8 +154,45 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 	return recs, nil
 }
 
-func (a *Agent) fail(source string, err error) {
+// dcgmCoverage reports how much of what the agent reads the last scrape held,
+// and the error if it failed. A failed scrape held nothing. What is missing is
+// logged when it changes, not on every round. Other errors are logged as they
+// come.
+func (a *Agent) dcgmCoverage(sc DCGMScrape, err error) {
+	count, lacked := 0, ""
+	if !sc.HasFB {
+		count, lacked = count+1, "GPU memory"
+	}
+	if !sc.HasUtil {
+		count, lacked = count+1, "GPU utilization"
+	}
+	a.Metrics.SetGauge("gpuwarden_agent_dcgm_unattributed_samples", float64(sc.Unattributed))
+	a.Metrics.SetGauge("gpuwarden_agent_dcgm_invalid_samples", float64(sc.Invalid))
+	a.Metrics.SetGauge("gpuwarden_agent_dcgm_missing_metrics", float64(count))
+	switch {
+	case errors.Is(err, ErrNoGPUMetrics):
+		lacked = "both"
+	case err != nil:
+		lacked = ""
+	}
+	changed := lacked != a.dcgmLacked
+	a.dcgmLacked = lacked
+	switch {
+	case lacked == "both" && !changed:
+		a.countFailure(SourceDCGM)
+	case err != nil:
+		a.fail(SourceDCGM, err)
+	case lacked != "" && changed:
+		a.cfg.Logf("source %s: the exporter served no usable %s metric, so it is left out of the records; this is not zero use", SourceDCGM, lacked)
+	}
+}
+
+func (a *Agent) countFailure(source string) {
 	a.Metrics.Inc("gpuwarden_agent_source_errors_total", map[string]string{"source": source})
+}
+
+func (a *Agent) fail(source string, err error) {
+	a.countFailure(source)
 	a.cfg.Logf("source %s: %v", source, err)
 }
 

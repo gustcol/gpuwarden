@@ -6,6 +6,8 @@ package correlate
 import (
 	"fmt"
 	"math/rand"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -136,11 +138,56 @@ func TestLongCommAndExeAreTruncated(t *testing.T) {
 	}
 }
 
-func TestUtilizationOutOfRangeIsRejected(t *testing.T) {
-	for _, v := range []string{`"gpuUtilPercent":1e200`, `"gpuUtilPercent":-1`, `"gpuUtilPercent":100.5`, `"fbUsedMiB":-3`, `"fbUsedMiB":1e300`} {
-		line := strings.Replace(podLine, `"type":"pod"`, `"type":"gpu_usage","gpu":"0",`+v, 1)
-		if _, err := ReadTelemetry(strings.NewReader(podLine+"\n"+line+"\n"), 0); err == nil || !strings.Contains(err.Error(), "line 2") {
+// One bad GPU value must not throw away the recording. The value is dropped,
+// the record and the rest of the file stay, and the report is incomplete.
+func TestGPUValueOutOfRangeIsLeftOut(t *testing.T) {
+	usage := func(values string) string {
+		return strings.Replace(podLine, `"type":"pod"`, `"type":"gpu_usage","gpu":"0",`+values, 1)
+	}
+	for _, v := range []string{`"gpuUtilPercent":-1`, `"fbUsedMiB":-3`, `"fbUsedMiB":1e300`} {
+		path := filepath.Join(t.TempDir(), "t.jsonl")
+		text := podLine + "\n" + usage(v) + "\n" + usage(`"gpuUtilPercent":100,"fbUsedMiB":5`) + "\n"
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		d := NewDataset()
+		if err := d.LoadTelemetry(path); err != nil {
 			t.Errorf("%s: %v", v, err)
+			continue
+		}
+		if len(d.Telemetry) != 3 || d.Telemetry[1].GPUUtilPercent != nil || d.Telemetry[1].FBUsedMiB != nil {
+			t.Errorf("%s: records = %+v", v, d.Telemetry)
+		}
+		st := d.Status(GPU)
+		if st.Status != LayerDegraded || !strings.Contains(st.Reason, "1 GPU value(s)") ||
+			!strings.Contains(st.Reason, "t.jsonl:2") || len(st.Notes) != 1 {
+			t.Errorf("%s: gpu layer = %+v", v, st)
+		}
+		if !Analyze(d, DefaultConfig()).Incomplete() {
+			t.Errorf("%s: the report reads as complete", v)
+		}
+		if st := d.Without(GPU).Status(GPU); st.Status != LayerAbsent || len(st.Notes) != 0 {
+			t.Errorf("%s: without the gpu layer = %+v", v, st)
+		}
+	}
+}
+
+// A utilization above 100 is a pod with several busy processes. It is read as
+// 100, so the signal stays, and the report says so.
+func TestUtilizationAbove100IsCapped(t *testing.T) {
+	for _, v := range []string{"100.5", "250", "1e200"} {
+		line := strings.Replace(podLine, `"type":"pod"`, `"type":"gpu_usage","gpu":"0","gpuUtilPercent":`+v, 1)
+		recs, err := ReadTelemetry(strings.NewReader(line+"\n"), 0)
+		if err != nil || len(recs) != 1 || recs[0].GPUUtilPercent == nil || *recs[0].GPUUtilPercent != 100 {
+			t.Errorf("%s: records=%+v err=%v", v, recs, err)
+			continue
+		}
+		d := NewDataset()
+		d.Sources, d.Telemetry = []string{"t"}, recs
+		d.given["telemetry"] = true
+		st := d.Status(GPU)
+		if st.Status != LayerPresent || len(st.Notes) != 1 || !strings.Contains(st.Notes[0], "1 utilization value(s) above 100") {
+			t.Errorf("%s: gpu layer = %+v", v, st)
 		}
 	}
 }

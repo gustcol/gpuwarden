@@ -38,11 +38,14 @@ GPU use attributed to a pod by the DCGM exporter.
 |---|---|---|
 | `gpu` | string | GPU index label of the exporter |
 | `gpuUuid` | string | optional |
-| `fbUsedMiB` | number | `DCGM_FI_DEV_FB_USED` |
-| `gpuUtilPercent` | number | `DCGM_FI_DEV_GPU_UTIL`, 0 to 100 |
+| `fbUsedMiB` | number | MiB, from `DCGM_FI_DEV_FB_USED_BYTES` (converted) or `DCGM_FI_DEV_FB_USED` |
+| `gpuUtilPercent` | number | percent, 0 to 100, from `DCGM_FI_DEV_GPU_UTIL_RATIO` (times 100) or `DCGM_FI_DEV_GPU_UTIL` (both capped at 100) |
 
-At least one of the two values is present. Samples without a pod label are
-not written, they are counted in `gpuwarden_agent_dcgm_unattributed_samples`.
+At least one of the two values is present. A missing value was not served, it
+is not zero. See [DCGM metric names](TELEMETRY.md#dcgm-metric-names).
+
+Samples without a pod label are not written, they are counted in
+`gpuwarden_agent_dcgm_unattributed_samples`.
 
 ## `gpu_process` (source `proc`, only with `--host-pid`)
 
