@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -69,9 +70,25 @@ var All = []Info{
 	{"s7-falsify", KindAttack, "S7", "obvious", correlate.IDTelemetry, "the process records of one pod are filtered out for two hours"},
 }
 
+// ListScenarios try the operator's lists. Each comes with its list file. They
+// are kept apart from All: the evaluation runs without lists.
+var ListScenarios = []Info{
+	{"list-pool", KindAttack, "S2", "slow", correlate.IDHiddenMiner, "a pod now and then contacts a pool on the operator's list"},
+	{"list-process", KindAttack, "S2", "obvious", correlate.IDHiddenMiner, "a pod runs a program on the operator's list"},
+	{"list-renamed", KindAttack, "S2", "obvious", correlate.IDHiddenMiner, "a renamed miner with an unlisted pool: the lists miss it, the other rules do not"},
+	{"share-over-under", KindBenign, "", "", "", "one tenant holds more GPUs than agreed, another just less"},
+	{"share-gap", KindBenign, "", "", "", "the same, but a node of the tenant under its share reports nothing for two hours"},
+}
+
+// listFile and shareFile are the list files of those scenarios.
+const (
+	listFile  = "pools:\n  - 203.0.113.70:3333\nprocesses:\n  - example-miner\n"
+	shareFile = "gpuShares:\n  window: 8h\n  tenants:\n    tenant-f: 3\n    tenant-g: 3\n"
+)
+
 // Lookup finds a scenario by name.
 func Lookup(name string) (Info, bool) {
-	for _, s := range All {
+	for _, s := range append(slices.Clip(All), ListScenarios...) {
 		if s.Name == name {
 			return s, true
 		}
@@ -116,6 +133,7 @@ type Output struct {
 	Telemetry []telemetry.Record
 	Flows     []correlate.Flow
 	Sacct     string
+	Lists     string // the list file of a scenario in ListScenarios
 	Labels    Labels
 }
 
@@ -134,6 +152,7 @@ const (
 	metricsSink = "198.51.100.20"
 	minerPool   = "203.0.113.50"
 	dropSite    = "203.0.113.60"
+	listedPool  = "203.0.113.70"
 )
 
 type pod struct {
@@ -345,6 +364,42 @@ func Generate(o Options) (Output, error) {
 			g.silent["gpu-node-1"] = append(g.silent["gpu-node-1"], [2]int{t, t + 2})
 		}
 		label(from, from+180, "gpu-node-1", "", "")
+	case "list-pool":
+		g.out.Lists = listFile
+		from := at(200, 300)
+		p := g.add(&pod{node: "gpu-node-1", ns: "tenant-f", name: "notebook-f", gpus: 1, kind: "idle", comm: "python3", to: T})
+		next := from
+		extraFlows = append(extraFlows, func(t int) {
+			if t == next {
+				g.flow(t, p, correlate.Flow{Peer: listedPool, PeerPort: 3333, PeerScope: correlate.ScopeExternal, Protocol: "tcp",
+					BytesOut: int64(at(2000, 9000)), BytesIn: int64(at(500, 3000))})
+				next = t + 1 + at(1, 12)*at(1, 12) // far from regular
+			}
+		})
+		label(from, T, p.node, p.ns, p.name)
+	case "list-process":
+		g.out.Lists = listFile
+		from := at(200, 400)
+		g.add(&pod{node: "gpu-node-1", ns: "tenant-f", name: "notebook-f", gpus: 1, kind: "idle", comm: "example-miner", from: from, to: T})
+		label(from, T, "gpu-node-1", "tenant-f", "notebook-f")
+	case "list-renamed":
+		g.out.Lists = listFile
+		from := at(200, 400)
+		g.add(&pod{node: "gpu-node-1", ns: "tenant-f", name: "notebook-f", gpus: 1, kind: "miner", comm: "python3", from: from, to: T})
+		label(from, T, "gpu-node-1", "tenant-f", "notebook-f")
+	case "share-over-under", "share-gap":
+		g.out.Lists = shareFile
+		g.add(&pod{node: "gpu-node-1", ns: "tenant-f", name: "batch-f", gpus: 4, kind: "idle", comm: "python3", to: T})
+		g.add(&pod{node: "gpu-node-2", ns: "tenant-g", name: "batch-g-0", gpus: 2, kind: "idle", comm: "python3", to: T})
+		// One GPU more for seven of the eight hours: 2.9 on average.
+		g.add(&pod{node: "gpu-node-2", ns: "tenant-g", name: "batch-g-1", gpus: 1, kind: "idle", comm: "python3", from: T - 420, to: T})
+		// A job that ends with the recording, so the sacct output shows that
+		// it was saved then.
+		g.jobs = append(g.jobs, slurmJob{id: "9000", name: "last", user: "bob", account: "acct-b", state: "COMPLETED", nodes: slurmNodes[1:], gpus: 1, from: T - 8, to: T})
+		if info.Name == "share-gap" {
+			from := at(400, 450)
+			g.silent["gpu-node-2"] = [][2]int{{from, from + 120}}
+		}
 	case "s7-falsify":
 		from := at(200, 400)
 		trainA.hideProc = [2]int{from, from + 120}
