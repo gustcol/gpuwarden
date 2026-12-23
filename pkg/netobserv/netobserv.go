@@ -393,7 +393,7 @@ func (c *Converter) Finish() ([]correlate.Flow, Stats) {
 	partial := c.stats.Partial()
 	out := make([]correlate.Flow, 0, len(all))
 	peers := map[netip.Addr]string{}
-	intervals := map[int32]*int64{}
+	intervals := map[int64]*int64{}
 	for i := range all {
 		d := &all[i]
 		peer, ok := peers[d.peer]
@@ -403,7 +403,7 @@ func (c *Converter) Finish() ([]correlate.Flow, Stats) {
 		}
 		sampling := intervals[d.sampling]
 		if sampling == nil {
-			v := int64(d.sampling)
+			v := d.sampling
 			sampling, intervals[d.sampling] = &v, &v
 		}
 		f := d.flow(peer, sampling)
@@ -545,7 +545,7 @@ func (c *Converter) reconcile(rs []record, slack int64) []record {
 	}
 	// What the copies know about the two ends, taken together.
 	var src, dst end
-	sampling := int32(1)
+	sampling := int64(1)
 	unknown := false
 	for _, r := range rs {
 		if !src.add(*r.src) || !dst.add(*r.dst) {
@@ -720,7 +720,7 @@ type directed struct {
 	scope               string
 	startMs, endMs      int64
 	out, in             int64
-	sampling            int32
+	sampling            int64
 	localPort, peerPort uint16
 	proto               uint8
 }

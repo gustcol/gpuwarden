@@ -37,7 +37,7 @@ type record struct {
 	bytes            int64
 	observer         string
 	hash             [16]byte // of the line, to find one delivered twice
-	sampling         int32    // 1 every packet, N one in N, 0 not known
+	sampling         int64    // 1 every packet, N one in N, 0 not known
 	srcPort, dstPort uint16
 	proto            uint8
 	icmpType         uint8
@@ -384,9 +384,9 @@ func (f fields) read(r *parsed, declared int64) (bad, ignored string) {
 	case !ok || v < 0 || v > maxInterval:
 		return reasonSampling, ""
 	case !present:
-		r.sampling = int32(declared)
+		r.sampling = declared
 	default:
-		r.sampling = int32(max(v, 1)) // 0 and 1 both mean every packet
+		r.sampling = max(v, 1) // 0 and 1 both mean every packet
 	}
 
 	var why string
