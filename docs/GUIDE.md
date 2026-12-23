@@ -1260,7 +1260,8 @@ Other options: `--root` for a container that has the node's `/` somewhere else,
 ### Limits
 
 - Tested on made up `/proc`, `/sys` and `/dev` trees, and run once on a Linux
-  host without Slurm or a GPU. It has not run on a GPU node, on a live Slurm
+  host without Slurm or a GPU, and as a normal user on one with an NVIDIA GPU.
+  The leftover checks had nothing to do there. It has not run on a live Slurm
   cluster or inside NHC, NPD or GCM.
 - `gpu-fencing` reads the configuration. It does not prove the kernel filter is
   attached, and it does not read included files or `gres.conf`.
