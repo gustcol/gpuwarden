@@ -44,3 +44,46 @@ spec:
         allowPrivilegeEscalation: false
         capabilities:
           drop: [ALL]
+---
+# GPW-066: callers are limited. The pods above are behind the namespace's
+# NetworkPolicy; these also ask for a key or listen on loopback only.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vllm-keyed
+  namespace: tenant-good
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: vllm
+      image: vllm/vllm-openai:v0.35.0
+      args: ["--model", "m"]
+      env:
+        - name: VLLM_API_KEY
+          valueFrom: {secretKeyRef: {name: vllm, key: api-key}}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ollama-local
+  namespace: tenant-good
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: ollama
+      image: ollama/ollama:0.14.0
+      env: [{name: OLLAMA_HOST, value: "127.0.0.1:11434"}]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]

@@ -130,6 +130,7 @@ var checkNeeds = map[string][]string{
 	"secnet-vf":              {kindNetDef, "Pod"},
 	"secnet-no-policy":       {kindNetDef, kindMultiNetPolicy, "Pod"},
 	"gpu-share-tenants":      {"Pod"},
+	"inference-open-server":  {"NetworkPolicy", kindCiliumPolicy, kindCiliumClusterPol},
 }
 
 // gpuSharingKinds are what the sharing rules read: the ClusterPolicy or
@@ -173,6 +174,9 @@ var checkPartial = map[string][]string{
 	// Without nodes it cannot tell that HAMi serves a request that names no
 	// memory or core share.
 	"vgpu-limits-off": {"Node"},
+	// The Namespace object says that a file holds the namespace's policies,
+	// and admin policies turn a finding into a note.
+	"inference-open-server": {"Namespace", "AdminNetworkPolicy", "BaselineAdminNetworkPolicy", "ClusterNetworkPolicy"},
 }
 
 var sccGrantKinds = []string{"SecurityContextConstraints", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"}
@@ -351,6 +355,8 @@ type scope struct {
 	// of templateRunsNonRoot by namespace and ServiceAccount.
 	sccGrants []sccGrant
 	nonRoot   map[[2]string]bool
+	// open is what GPW-066 reads once for all pods.
+	open *openCache
 }
 
 // newScope builds the part of a scope that every user of it needs.

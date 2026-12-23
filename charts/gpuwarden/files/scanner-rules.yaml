@@ -60,6 +60,10 @@
 - apiGroups: ["cilium.io"]
   resources: ["ciliumnetworkpolicies", "ciliumclusterwidenetworkpolicies"]
   verbs: ["get", "list"]
+# Admin network policies (optional)
+- apiGroups: ["policy.networking.k8s.io"]
+  resources: ["adminnetworkpolicies", "baselineadminnetworkpolicies", "clusternetworkpolicies"]
+  verbs: ["get", "list"]
 # Calico (optional)
 - apiGroups: ["crd.projectcalico.org"]
   resources: ["felixconfigurations"]

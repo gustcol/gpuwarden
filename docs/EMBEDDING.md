@@ -265,6 +265,7 @@ fingerprint:
 | GPW-063 | the volume, its type, and for NFS the server and path |
 | GPW-064 | the container and the switch, not the address or the protocols |
 | GPW-065 | the product that shares the GPU |
+| GPW-066 | the container and the server, not the port or the policy |
 | GPW-300 | the runtime class, or that there is none |
 | GPW-301 | the runtime class and its handler |
 | GPW-302 | the names of all the Kata annotations it reports, not their values |

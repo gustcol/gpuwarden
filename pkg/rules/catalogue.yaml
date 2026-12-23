@@ -436,6 +436,13 @@ rules:
     controls: ["tenant-isolation/gpu-sharing"]
     remediation: A software memory limit protects against overuse, not against a hostile tenant. Keep GPU shares to one tenant per node pool, or give tenants MIG instances or whole GPUs.
 
+  - id: GPW-066
+    title: Inference server that other tenants can call without authentication
+    severity: medium
+    check: inference-open-server
+    controls: ["tenant-isolation/network"]
+    remediation: Allow ingress to the server only from the callers that need it, with a NetworkPolicy, or bind it to loopback behind an authenticating proxy. A key helps too (--api-key, VLLM_API_KEY, API_KEY), but vLLM's covers only the /v1, /v2, /inference and /cohere paths, so keep the NetworkPolicy. Ollama has no key at all.
+
   - id: GPW-058
     title: Tenant pod attaches a network from another tenant's namespace
     severity: high

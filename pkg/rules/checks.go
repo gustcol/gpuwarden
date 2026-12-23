@@ -85,6 +85,7 @@ var checks = map[string]checkFunc{
 	"vgpu-limits-off":        checkVGPULimitsOff,
 	"inline-network-volume":  checkInlineNetworkVolume,
 	"inference-admin-switch": checkInferenceSwitch,
+	"inference-open-server":  checkOpenServer,
 	"gpu-share-tenants":      checkSharedFractions,
 }
 

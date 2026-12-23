@@ -212,7 +212,9 @@ CronJob. Create the `gpuwarden-system` namespace first
 Upgrading: apply `deploy/scanner-rbac.yaml` again. New rules can read new
 kinds (GPW-059 to GPW-061 read NetworkAttachmentDefinitions and
 MultiNetworkPolicies), and with the old role a scan of a cluster that has them
-skips those rules and exits 3.
+skips those rules and exits 3. GPW-066 reads the admin network policies of
+`policy.networking.k8s.io`. Without that permission, on a cluster that serves
+them, it runs, says it is incomplete and the scan exits 3.
 
 ### SARIF for code scanning
 
@@ -512,7 +514,7 @@ GPW-056 checks the versions of the GPU stack (see
 | --- | --- | --- |
 | GPW-056 | high, critical when a matched flaw is rated critical | Container Toolkit, GPU Operator, GPU driver, KAI Scheduler, YuniKorn, Volcano, Argo Workflows, vLLM, SGLang, Triton or Dynamo at a version with a published isolation flaw. One finding per component and version; inference servers, and schedulers outside system and `--platform-namespaces` namespaces, get one per namespace and never more than high in a tenant namespace |
 
-Rules GPW-062 to GPW-065 cover GPU sharing layers, network volumes and inference
+Rules GPW-062 to GPW-066 cover GPU sharing layers, network volumes and inference
 servers. They judge tenant namespaces only, not platform ones:
 
 | Rule | Severity | What it reports |
@@ -521,8 +523,9 @@ servers. They judge tenant namespaces only, not platform ones:
 | GPW-063 | high for NFS, medium for the other types | pod volume of type `nfs`, `cephfs`, `rbd`, `iscsi`, `glusterfs`, `fc`, `quobyte`, `scaleIO`, `storageos`, `azureFile`, `azureDisk`, `awsElasticBlockStore`, `gcePersistentDisk`, `cinder`, `vsphereVolume` or `portworxVolume`; an inline `csi` volume of `nfs.csi.k8s.io`, `smb.csi.k8s.io`, `file.csi.azure.com`, `blob.csi.azure.com` or `gcsfuse.csi.storage.gke.io`; a `flexVolume` of `fstab/cifs` or `microsoft.com/smb`. All with no claim in between |
 | GPW-064 | medium | inference server that sets `VLLM_SERVER_DEV_MODE` to a number other than 0; `VLLM_ALLOW_RUNTIME_LORA_UPDATING` with `--enable-lora`; `DYN_ENABLE_FRONTEND_ADMIN_API` with a `DYN_FRONTEND_ADMIN_HOST` that is not loopback or comes from `status.podIP` or `status.hostIP`; or Triton `--model-control-mode=explicit` without restricting `model-repository` on each protocol that is on |
 | GPW-065 | medium | two or more tenant namespaces ask the same product (HAMi, Volcano vGPU or KAI Scheduler) for part of a GPU |
+| GPW-066 | medium, high for Ollama | vLLM, SGLang, Triton, Text Generation Inference, Ollama or the Dynamo frontend that asks callers for no key or certificate, on a port that no NetworkPolicy keeps other namespaces from |
 
-Notes on these four:
+Notes on these rules:
 
 - Values from a ConfigMap, a Secret, a field reference or `envFrom` are not
   judged. The one exception is Volcano and `CUDA_DISABLE_CONTROL`, where the
@@ -545,7 +548,8 @@ Notes on these four:
   remove `Ephemeral` from the CSIDriver's `volumeLifecycleModes`.
   `csi.cert-manager.io` and `secrets-store.csi.k8s.io` are known to stay on the
   node and are not listed.
-- GPW-064 says what a switch opens. It does not check who can reach the port.
+- GPW-064 says what a switch opens. It does not check who can reach the port
+  (GPW-066 does, for servers without authentication).
   It reads the pod spec, not image defaults or config files. It looks for an
   interface left on by mistake. Someone who writes their own command can hide
   it, so no finding is no proof that it is off.
@@ -561,7 +565,8 @@ Notes on these four:
   read, and not listed: other interpreters (`python -c`, `fish -c`),
   `source <(...)`, `trap`, `flock -c`, `$(...)` inside double quotes and
   variables. An admin address from another reference is listed too
-  (`not-judged`).
+  (`not-judged`), as are `VLLM_ALLOW_RUNTIME_LORA_UPDATING` and the Dynamo
+  admin settings when they may come from `envFrom` or a reference.
 - GPW-062 does not read variables that come from `envFrom` or a reference. It
   lists such vGPU containers as not judged (`not-judged`), and never reads a
   Secret. `VLLM_SERVER_DEV_MODE` is read as vLLM reads it, with Python's
@@ -570,6 +575,71 @@ Notes on these four:
   rules; in a live cluster their pods are.
 - GPW-065 does not check that the pods land on the same card. KAI's sharing mode
   is not read.
+
+### Open inference servers (GPW-066)
+
+A server is recognized by its command (`vllm serve`, `sglang serve`,
+`tritonserver`, `text-generation-launcher`, `ollama serve` or `start`,
+`python -m vllm.entrypoints.cli.main serve`, `python -m sglang.launch_server`,
+`python -m dynamo.frontend`), or by the vLLM, TGI (also Google's TGI container)
+or Ollama image when the pod names no command. A copy of an image under another
+name, with arguments only and no command, is not recognized. Neither is a
+server that such an image starts through a variable (`eval $CMD`), `su -c` or
+`vllm-rs`. Each command of a script is judged on its own. For a known server image the answer is always a
+finding, a not judged note, quiet because callers are limited, or quiet
+because nothing serves (`sleep`, `vllm bench`, `ollama pull`, `--headless`,
+a second SGLang node, an init container). What counts as limiting callers, as
+each project documents it:
+
+| Server | Listens on by default | Quiet when |
+| --- | --- | --- |
+| vLLM | every address, port 8000 | `--api-key`, `VLLM_API_KEY`, `--ssl-cert-reqs 2` with `--ssl-ca-certs`, `--uds`, loopback `--host` |
+| SGLang | 127.0.0.1, port 30000 | `--api-key` or a loopback address. `--admin-api-key` alone is not enough |
+| TGI | every address, port 3000 (80 in its image) | `--api-key`, `API_KEY`, loopback `--hostname` or `HOSTNAME` |
+| Ollama | 127.0.0.1, port 11434 (every address in its image) | loopback `OLLAMA_HOST`. It has no key |
+| Dynamo frontend | every address, port 8000 | `--tls-client-ca-cert-path`, `DYN_TLS_CLIENT_CA_CERT_PATH`, loopback host |
+| Triton | every address, HTTP 8000 and gRPC 8001 | for each protocol: turned off, loopback, `inference` in the restricted APIs, or client certificates (gRPC only) |
+
+- A quiet result does not mean the whole port is protected. vLLM's key covers
+  only the `/v1`, `/v2`, `/inference` and `/cohere` paths, and TGI's leaves
+  `/info` and `/metrics` open. The rule does not report that.
+- vLLM's gRPC servers check no key: `--grpc` replaces HTTP with one, and
+  `--grpc-port` adds one next to it.
+- A key taken from a Secret or a ConfigMap, or printed by a command in the
+  script, counts as set. The Secret is never read. An empty key is not set. A
+  reference that is optional, or a variable the spec does not set, is not
+  judged.
+- NetworkPolicies are evaluated for the server's port: pod selectors, policy
+  types, rules that add up, port ranges and named ports. A `from` that admits
+  every namespace counts, also with a `podSelector` next to it, since any
+  tenant can set that label. So does a `namespaceSelector` made only of
+  `NotIn` and `DoesNotExist`. A selector that requires a namespace label counts
+  as limiting, whatever the namespaces are. An address block counts as the
+  other rules read it, and a wide private block that does not count that way
+  is not judged.
+- A pod with `hostNetwork` is reported whatever the policies say.
+- Cilium, admin (`AdminNetworkPolicy` and similar) and Calico policies are not
+  evaluated. One that clearly selects other namespaces or pods is ignored. One
+  that might block the callers leaves the finding, marked unconfirmed in its
+  message. One that might let callers past a NetworkPolicy is listed as not
+  judged.
+- Also listed as not judged: a key or address that may come from `envFrom` or a
+  reference, `--config`, `--middleware`, a script or program that is not read,
+  a variable that may add options, and a server on loopback next to a
+  container other tenants can reach. A NetworkPolicy field of the wrong type
+  leaves the scan incomplete (exit 3). When no other namespace can reach the
+  pod on any port, none of these is listed.
+- The work is limited per container (32 launches, 64 KiB of command text), per
+  pod and per namespace. What goes over a limit is listed as not judged, and
+  other namespaces are still judged. The time for reading commands still grows
+  with the number of pods and the length of their scripts.
+- In saved files the rule needs the `Namespace` object or a NetworkPolicy of
+  the namespace. Without either, the input may just leave the policies out,
+  and the server is listed as not judged.
+- It does not see a service mesh that requires mutual TLS, a firewall in a CNI
+  it does not read, Calico's cluster wide policies in a live scan, or custom
+  resources that create these servers. It does not send a request to the
+  server.
 
 Things worth knowing about these rules:
 
