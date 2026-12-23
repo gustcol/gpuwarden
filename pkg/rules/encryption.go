@@ -165,22 +165,33 @@ const claimClassAnnotation = "volume.beta.kubernetes.io/storage-class"
 // https://github.com/kubernetes/component-helpers/blob/v0.34.0/storage/volume/helpers.go
 // An annotation can be added to a claim that is already bound, so it never
 // hides the field: when both name a class, both are judged, and an empty
-// annotation is ignored. named is false when the claim gets the default class.
-// none says that it asks for no class, so nothing shows what is behind it.
-func claimClasses(claim map[string]any) (names []string, named, none bool) {
-	annotation, annotated := model.Map(claim, "metadata", "annotations")[claimClassAnnotation]
-	field, set := model.Map(claim, "spec")["storageClassName"]
-	fromAnnotation, _ := annotation.(string)
-	fromField, _ := field.(string)
+// annotation is ignored. A null is the same as no field, since the API server
+// drops it. named is false when the claim gets the default class. why says what
+// cannot be judged: no class at all, or a value of another type.
+func claimClasses(claim map[string]any) (names []string, named bool, why string) {
+	if v := claim["spec"]; v != nil && !isMap(v) {
+		return nil, false, "the spec of a volume claim is not a map, so its StorageClass was not judged"
+	}
+	annotation := model.Map(claim, "metadata", "annotations")[claimClassAnnotation]
+	field := model.Map(claim, "spec")["storageClassName"]
+	fromAnnotation, annotationText := annotation.(string)
+	fromField, fieldText := field.(string)
 	if fromAnnotation != "" {
 		names = append(names, fromAnnotation)
 	}
 	if fromField != "" && fromField != fromAnnotation {
 		names = append(names, fromField)
 	}
-	none = set && fromField == "" || !set && annotated && fromAnnotation == ""
-	return names, set || fromAnnotation != "", none
+	switch {
+	case annotation != nil && !annotationText || field != nil && !fieldText:
+		why = "a volume claim names a StorageClass with a value that is not a string, which was not judged"
+	case field != nil && fromField == "" || field == nil && annotation != nil && fromAnnotation == "":
+		why = "a volume claim asks for no StorageClass; the volume behind it was not judged"
+	}
+	return names, field != nil || fromAnnotation != "", why
 }
+
+func isMap(v any) bool { _, ok := v.(map[string]any); return ok }
 
 type volumeClaim struct {
 	namespace string
@@ -211,8 +222,15 @@ func (c *scanInput) volumeClaims() []volumeClaim {
 		}
 		if spec, ok := model.PodSpec(r); ok {
 			for _, v := range model.Slice(spec, "volumes") {
-				if t := model.Map(v, "ephemeral", "volumeClaimTemplate"); t != nil {
-					add(t)
+				source := v["ephemeral"]
+				if source == nil {
+					continue
+				}
+				switch t := model.Map(v, "ephemeral")["volumeClaimTemplate"]; {
+				case isMap(t):
+					add(model.Map(v, "ephemeral", "volumeClaimTemplate"))
+				case t != nil || !isMap(source):
+					c.sc.unknown("an ephemeral volume is not a map, so its StorageClass was not judged")
 				}
 			}
 		}
@@ -258,6 +276,11 @@ func checkVolumeClasses(c *scanInput) []hit {
 	ix := c.sc.index(c.all)
 	var defaults []string
 	for _, sc := range c.sc.ofKind(c.all, "StorageClass") {
+		for _, a := range defaultClassAnnotations {
+			if v := model.Map(sc, "metadata", "annotations")[a]; v != nil && model.Str(sc, "metadata", "annotations", a) != v {
+				c.sc.unknown("the default class annotation of StorageClass %q is not a string", sc.Name())
+			}
+		}
 		if slices.ContainsFunc(defaultClassAnnotations, func(a string) bool {
 			return model.Str(sc, "metadata", "annotations", a) == "true"
 		}) {
@@ -267,13 +290,13 @@ func checkVolumeClasses(c *scanInput) []hit {
 	users := map[string]map[string]bool{} // class name -> tenant namespaces
 	for _, claim := range c.volumeClaims() {
 		ns := claim.namespace
-		names, named, none := claimClasses(claim.claim)
-		if none {
-			c.sc.unknown("a volume claim asks for no StorageClass; the volume behind it was not judged")
+		names, named, why := claimClasses(claim.claim)
+		if why != "" {
+			c.sc.unknown("%s", why)
 		}
 		if !named {
 			names = defaults
-			if len(names) == 0 && !none {
+			if len(names) == 0 && why == "" {
 				c.sc.unknown("a volume claim names no StorageClass and no default one was read")
 			}
 		}
@@ -386,6 +409,13 @@ func checkPodNetwork(c *scanInput) []hit {
 	for _, n := range c.sc.ofKind(c.all, "Network") {
 		if !strings.HasPrefix(n.APIVersion(), "operator.openshift.io/") || n.Name() != "cluster" ||
 			model.Str(n, "spec", "defaultNetwork", "type") != "OVNKubernetes" {
+			spec, network := n["spec"], model.Map(n, "spec")["defaultNetwork"]
+			typ := model.Map(n, "spec", "defaultNetwork")["type"]
+			if _, text := typ.(string); spec != nil && !isMap(spec) || network != nil && !isMap(network) || typ != nil && !text {
+				if strings.HasPrefix(n.APIVersion(), "operator.openshift.io/") && n.Name() == "cluster" {
+					c.sc.unknown("the network type in the Network object is not a string, so its encryption setting was not judged")
+				}
+			}
 			continue
 		}
 		recognized = true

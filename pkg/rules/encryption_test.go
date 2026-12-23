@@ -260,7 +260,6 @@ func TestVolumeClaimWithoutClass(t *testing.T) {
 		"empty field":            pvc("team", "a", "''"),
 		"bound by volume name":   "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: c, namespace: team}\nspec: {storageClassName: '', volumeName: pv}",
 		"empty annotation alone": "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: c, namespace: team, annotations: {volume.beta.kubernetes.io/storage-class: ''}}\nspec: {}",
-		"not a name":             pvc("team", "a", "5"),
 		"ephemeral volume":       pod("team", "a", "", "", "volumes: [{name: v, ephemeral: {volumeClaimTemplate: {spec: {storageClassName: ''}}}}]"),
 		"statefulset template":   "apiVersion: apps/v1\nkind: StatefulSet\nmetadata: {name: s, namespace: team}\nspec: {volumeClaimTemplates: [{spec: {storageClassName: ''}}]}",
 	} {
@@ -287,6 +286,76 @@ func TestEmptyEncryptionFlag(t *testing.T) {
 	} {
 		if got := judge(t, kubeAPIServer("a", "kube-system", c.flags), rules.Options{}).of("GPW-320"); len(got) != c.want {
 			t.Errorf("%s: %d findings, want %d", name, len(got), c.want)
+		}
+	}
+}
+
+// The API server drops a null, so it is the same as no field: the claim gets
+// the default class. An empty name asks for no class.
+func TestVolumeClassNull(t *testing.T) {
+	def := "apiVersion: storage.k8s.io/v1\nkind: StorageClass\nmetadata: {name: d, annotations: {storageclass.kubernetes.io/is-default-class: 'true'}}\nprovisioner: rancher.io/local-path"
+	claim := func(spec string) string {
+		return "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: c, namespace: team}\nspec:\n  " + spec
+	}
+	set := func(spec string) string {
+		return "apiVersion: apps/v1\nkind: StatefulSet\nmetadata: {name: s, namespace: team}\nspec:\n  volumeClaimTemplates:\n  - metadata: {name: d}\n    spec:\n      " + spec
+	}
+	eph := func(spec string) string {
+		return pod("team", "a", "", "", "volumes: [{name: v, ephemeral: {volumeClaimTemplate: {spec: {"+spec+"}}}}]")
+	}
+	for shape, make := range map[string]func(string) string{"claim": claim, "template": set, "ephemeral": eph} {
+		for _, field := range []string{"storageClassName: null", "storageClassName: "} {
+			got := judge(t, docs(def, make(field)), rules.Options{})
+			if len(got.of("GPW-321")) != 1 {
+				t.Errorf("%s %q: %+v %+v", shape, field, got.findings, got.said("GPW-321", rules.SkipNotJudged))
+			}
+		}
+		got := judge(t, docs(def, make("storageClassName: ''")), rules.Options{})
+		if len(got.of("GPW-321")) != 0 || !strings.Contains(got.said("GPW-321", rules.SkipNotJudged), "asks for no StorageClass") {
+			t.Errorf("%s empty: %+v", shape, got.findings)
+		}
+	}
+	null := "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: c, namespace: team, annotations: {volume.beta.kubernetes.io/storage-class: null}}\nspec: {}"
+	if got := judge(t, docs(def, null), rules.Options{}); len(got.of("GPW-321")) != 1 ||
+		strings.Contains(got.said("GPW-321", rules.SkipNotJudged), "asks for no") {
+		t.Errorf("null annotation: %+v", got.findings)
+	}
+}
+
+// A value of the wrong type ends in a finding or a note.
+func TestWrongTypesAreSaid(t *testing.T) {
+	sealed := "apiVersion: storage.k8s.io/v1\nkind: StorageClass\nmetadata: {name: d, annotations: {storageclass.kubernetes.io/is-default-class: 'true'}}\nprovisioner: driver.longhorn.io\nparameters: {encrypted: 'true'}"
+	claim := func(meta, spec string) string {
+		return "apiVersion: v1\nkind: PersistentVolumeClaim\nmetadata: {name: c, namespace: team" + meta + "}\nspec: " + spec
+	}
+	ovnOdd := "apiVersion: operator.openshift.io/v1\nkind: Network\nmetadata: {name: cluster}\nspec: "
+	on := cilium("kube-system", "enable-wireguard: 'true'")
+	for name, c := range map[string]struct{ id, manifest, want string }{
+		"class name is a number":     {"GPW-321", docs(sealed, claim("", "{storageClassName: 5}")), "not a string"},
+		"class name is a list":       {"GPW-321", docs(sealed, claim("", "{storageClassName: [a]}")), "not a string"},
+		"annotation is a number":     {"GPW-321", docs(sealed, claim(", annotations: {volume.beta.kubernetes.io/storage-class: 5}", "{}")), "not a string"},
+		"claim spec is a list":       {"GPW-321", docs(sealed, claim("", "[a]")), "not a map"},
+		"ephemeral template":         {"GPW-321", pod("team", "a", "", "", "volumes: [{name: v, ephemeral: {volumeClaimTemplate: 5}}]"), "not a map"},
+		"ephemeral":                  {"GPW-321", pod("team", "a", "", "", "volumes: [{name: v, ephemeral: [a]}]"), "not a map"},
+		"default annotation is bool": {"GPW-321", docs(strings.Replace(sealed, "'true'}}", "true}}", 1), claim("", "{}")), "not a string"},
+		"network type is a number":   {"GPW-322", docs(on, ovnOdd+"{defaultNetwork: {type: 5}}"), "not a string"},
+		"default network is a list":  {"GPW-322", docs(on, ovnOdd+"{defaultNetwork: [a]}"), "not a string"},
+	} {
+		got := judge(t, c.manifest, rules.Options{})
+		if s := got.said(c.id, rules.SkipNotJudged); !strings.Contains(s, c.want) {
+			t.Errorf("%s: %q %+v", name, s, got.findings)
+		}
+	}
+	for name, c := range map[string]struct{ id, manifest string }{
+		"parameters are a list":       {"GPW-321", docs("apiVersion: storage.k8s.io/v1\nkind: StorageClass\nmetadata: {name: c}\nprovisioner: driver.longhorn.io\nparameters: [a]", pvc("team", "a", "c"))},
+		"encrypted is a number":       {"GPW-321", docs(sc("c", "driver.longhorn.io", "encrypted: 1"), pvc("team", "a", "c"))},
+		"cilium value is a list":      {"GPW-322", cilium("kube-system", "enable-wireguard: [a]")},
+		"flag command is a number":    {"GPW-320", strings.Replace(kubeAPIServer("a", "kube-system", ""), "[kube-apiserver, '--v=2']", "5", 1)},
+		"rdma quantity is a list":     {"GPW-323", docs(snp, strings.Replace(pod("team", "a", "kata-qemu-snp", "", ""), "image: i", "image: i, resources: {limits: {rdma/x: [1]}}", 1))},
+		"networks annotation is list": {"GPW-323", docs(snp, pod("team", "a", "kata-qemu-snp", "k8s.v1.cni.cncf.io/networks: [a]", ""))},
+	} {
+		if got := judge(t, c.manifest, rules.Options{}); len(got.of(c.id)) != 1 {
+			t.Errorf("%s: %+v %+v", name, got.findings, got.skips)
 		}
 	}
 }

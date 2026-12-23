@@ -692,7 +692,9 @@ func requestsDevice(spec map[string]any, prefix string) bool {
 	for _, ctr := range model.Containers(spec) {
 		for _, field := range []string{"limits", "requests"} {
 			for name, v := range model.Map(ctr, "resources", field) {
-				if strings.HasPrefix(name, prefix) && model.QuantityPositive(v) {
+				// A value that is no quantity counts: it does not say zero.
+				_, quantity := model.ParseQuantity(v)
+				if strings.HasPrefix(name, prefix) && v != nil && (model.QuantityPositive(v) || !quantity) {
 					return true
 				}
 			}
@@ -959,7 +961,7 @@ func checkUnprotectedNetworks(c *scanInput) []hit {
 		if requestsDevice(w.spec, "rdma/") {
 			uses = append(uses, "an RDMA device")
 		}
-		if model.Str(w.annotations, "k8s.v1.cni.cncf.io/networks") != "" {
+		if v := w.annotations["k8s.v1.cni.cncf.io/networks"]; v != nil && v != "" {
 			uses = append(uses, "a secondary network")
 		}
 		if len(uses) > 0 {

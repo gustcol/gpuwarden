@@ -66,6 +66,18 @@ func Malformed(r Resource) string {
 			return why
 		}
 	}
+	for _, f := range metadataFields {
+		if why := wrongField(r, f, ""); why != "" {
+			return why
+		}
+	}
+	if r.Kind() == "Node" {
+		for key, v := range Map(r, "metadata", "labels") {
+			if _, text := v.(string); v != nil && !text && strings.HasPrefix(key, "nvidia.com/cc.") {
+				return "a confidential computing label of the node is not a string"
+			}
+		}
+	}
 	path, ok := podSpecPath[r.Kind()]
 	if !ok {
 		return ""
@@ -83,6 +95,14 @@ func Malformed(r Resource) string {
 			return strings.Join(walked, ".") + " is not a map"
 		}
 		cur = next
+	}
+	if len(path) > 1 {
+		parent := path[:len(path)-1]
+		for _, f := range metadataFields {
+			if why := wrongField(Map(r, parent...), f, strings.Join(parent, ".")+"."); why != "" {
+				return why
+			}
+		}
 	}
 	where := strings.Join(path, ".") + "."
 	for _, f := range podFields {
@@ -132,25 +152,29 @@ const (
 	aNumber = "a number"
 	aMap    = "a map"
 	aList   = "a list"
+	aString = "a string"
 )
 
 // The fields rules read to decide that an object is safe.
 var (
 	podFields = []field{
 		{"hostPID", aBool}, {"hostIPC", aBool}, {"hostNetwork", aBool}, {"automountServiceAccountToken", aBool},
-		{"volumes", aList}, {"securityContext", aMap}, {"securityContext.runAsNonRoot", aBool},
+		{"runtimeClassName", aString}, {"volumes", aList}, {"securityContext", aMap}, {"securityContext.runAsNonRoot", aBool},
 		{"securityContext.runAsUser", aNumber}, {"securityContext.seccompProfile", aMap},
 	}
+	metadataFields  = []field{{"metadata.annotations", aMap}, {"metadata.labels", aMap}}
 	containerFields = []field{
 		{"securityContext", aMap}, {"securityContext.privileged", aBool}, {"securityContext.allowPrivilegeEscalation", aBool},
 		{"securityContext.runAsNonRoot", aBool}, {"securityContext.runAsUser", aNumber},
 		{"securityContext.capabilities", aMap}, {"securityContext.capabilities.add", aList},
-		{"securityContext.seccompProfile", aMap}, {"ports", aList}, {"env", aList}, {"volumeMounts", aList},
+		{"securityContext.seccompProfile", aMap}, {"resources", aMap}, {"resources.limits", aMap},
+		{"resources.requests", aMap}, {"ports", aList}, {"env", aList}, {"volumeMounts", aList},
 	}
 	ciliumFields = []field{
 		{"spec.enableDefaultDeny", aMap}, {"spec.enableDefaultDeny.ingress", aBool}, {"spec.enableDefaultDeny.egress", aBool},
 	}
 	objectFields = map[string][]field{
+		"StatefulSet":    {{"spec.volumeClaimTemplates", aList}},
 		"ServiceAccount": {{"automountServiceAccountToken", aBool}},
 		"SecurityContextConstraints": {
 			{"allowPrivilegedContainer", aBool}, {"allowPrivilegeEscalation", aBool}, {"allowHostIPC", aBool},
@@ -161,8 +185,8 @@ var (
 		"ClusterPolicy": {
 			{"spec", aMap}, {"spec.toolkit", aMap}, {"spec.toolkit.enabled", aBool}, {"spec.driver", aMap},
 			{"spec.driver.enabled", aBool}, {"spec.cdi", aMap}, {"spec.cdi.enabled", aBool},
-			{"spec.sandboxWorkloads", aMap}, {"spec.sandboxWorkloads.enabled", aBool},
-			{"spec.ccManager", aMap}, {"spec.ccManager.enabled", aBool},
+			{"spec.sandboxWorkloads", aMap}, {"spec.sandboxWorkloads.enabled", aBool}, {"spec.sandboxWorkloads.mode", aString},
+			{"spec.ccManager", aMap}, {"spec.ccManager.enabled", aBool}, {"spec.ccManager.defaultMode", aString},
 		},
 		"CiliumNetworkPolicy":            ciliumFields,
 		"CiliumClusterwideNetworkPolicy": ciliumFields,
@@ -177,6 +201,8 @@ func wrongField(m map[string]any, f field, where string) string {
 	switch v.(type) {
 	case nil:
 		return ""
+	case string:
+		got = aString
 	case bool:
 		got = aBool
 	case int, int64, uint64, float64:
