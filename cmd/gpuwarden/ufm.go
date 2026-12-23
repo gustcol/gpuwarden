@@ -87,8 +87,8 @@ func scanUFM(s ufmScan) int {
 		fmt.Fprintln(os.Stderr, "error: --ufm-dir can't be combined with another source")
 		return 2
 	}
-	if s.exports.openReports != "" {
-		fmt.Fprintln(os.Stderr, "error: --openreports writes Kubernetes objects and does not take an InfiniBand scan")
+	if flag := s.exports.reportObjects(); flag != "" {
+		fmt.Fprintf(os.Stderr, "error: %s writes Kubernetes objects and does not take an InfiniBand scan\n", flag)
 		return 2
 	}
 	threshold := rules.SeverityRank(s.failOn)

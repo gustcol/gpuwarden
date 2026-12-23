@@ -8,6 +8,12 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- `gpuwarden scan --policyreport <file>` writes the findings as
+  `wgpolicyk8s.io/v1alpha2` `PolicyReport` and `ClusterPolicyReport` objects,
+  for viewers that do not read OpenReports. It says the same as
+  `--openreports`. Tried in Policy Reporter 2.20.1 and 3.11.2
+  ([what was seen](docs/INTEGRATIONS.md#what-was-tried-in-a-viewer)). Apply one
+  of the two formats, not both.
 - A Kubernetes scan judges Slurm clusters that the Slinky slurm-operator or
   Soperator run: it reads `slurm.conf`, `cgroup.conf` and `gres.conf` from
   their ConfigMaps and applies the Slurm rules. Secrets are never read. What a
@@ -22,6 +28,22 @@ the text of the GitHub release. The version rules are in
 - GPW-032 and GPW-041 no longer report two webhooks that split pods by
   scheduler name and are otherwise the same. GPW-041 now also names tenant
   namespaces that neither of such mutating webhooks selects.
+
+### Changed
+
+- With `--namespace`, `--openreports` writes only the `Report` of that
+  namespace and no `ClusterReport`. It says how many of the findings it reported
+  are left out and holds the rules that were skipped or could not run.
+
+### Fixed
+
+- Applying the OpenReports file of a `--namespace` scan could drop findings from
+  other namespaces and from the `ClusterReport`, because those objects held only
+  part of them.
+- The report files now say when system namespaces were left out, as a `skip`
+  result named `system-namespaces`.
+- With two report files, one that cannot be written no longer leaves the other
+  already replaced.
 
 ## 0.1.0 - 2026-12-23
 
