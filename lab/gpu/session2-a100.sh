@@ -28,7 +28,7 @@ step t0            120 build              -      "T0 offline scans"
 step toolkit       300 fetch              -      "NVIDIA container toolkit"
 step k3s           600 fetch,prereqs      -      "k3s, one node"
 step images        900 k3s                -      "pull the CUDA and busybox images"
-step gpu-operator  900 k3s,driver,toolkit -      "GPU Operator and dcgm-exporter"
+step gpu-operator 1500 k3s,driver,toolkit -      "GPU Operator and dcgm-exporter"
 step t1            300 build,k3s          -      "T1 baseline scan"
 step t2            300 build,k3s          -      "T2 two tenants, no tenant findings"
 step t3            600 build,k3s          -      "T3 broken pods, positive control"
@@ -59,7 +59,7 @@ step_preflight() {
   if [ ! -f "$LAB_HOME/k3s-installed" ]; then
     if have k3s || have kubelet; then pf_bad "Kubernetes is already on this machine; the kit wants a fresh VM"; fi
     for port in 6443 10250; do
-      if ss -ltnH "sport = :$port" 2>/dev/null | grep -q .; then pf_bad "port $port is taken"; fi
+      if ss -ltnH "sport = :$port" 2>/dev/null | grep . >/dev/null; then pf_bad "port $port is taken"; fi
     done
   fi
   if [ ! -f "$LAB_HOME/slurm-installed" ] && { have slurmd || have slurmctld; }; then

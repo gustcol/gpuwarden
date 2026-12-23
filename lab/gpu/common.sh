@@ -65,7 +65,7 @@ pf_sev_guest() {
 
 # --- build ---
 install_go() {
-  [ -x "$LAB_HOME/go/bin/go" ] && "$LAB_HOME/go/bin/go" version | grep -q "go$GO_VERSION " && return 0
+  [ -x "$LAB_HOME/go/bin/go" ] && "$LAB_HOME/go/bin/go" version | grep "go$GO_VERSION " >/dev/null && return 0
   fetch "$GO_URL" "$GO_SHA" "$DL/go$GO_VERSION.tar.gz"
   rm -rf "$LAB_HOME/go"
   tar -C "$LAB_HOME" -xzf "$DL/go$GO_VERSION.tar.gz"

@@ -72,7 +72,7 @@ step_nvattest() {
 }
 
 step_persistence() {
-  if pgrep -a nvidia-persiste 2>/dev/null | grep -q -- '--uvm-persistence-mode'; then pass "nvidia-persistenced already runs with --uvm-persistence-mode"; fi
+  if pgrep -a nvidia-persiste 2>/dev/null | grep -- '--uvm-persistence-mode' >/dev/null; then pass "nvidia-persistenced already runs with --uvm-persistence-mode"; fi
   if [ -f /usr/lib/systemd/system/nvidia-persistenced.service ] || [ -f /lib/systemd/system/nvidia-persistenced.service ]; then
     mkdir -p /etc/systemd/system/nvidia-persistenced.service.d
     printf '[Service]\nExecStart=\nExecStart=/usr/bin/nvidia-persistenced --user nvidia-persistenced --uvm-persistence-mode --verbose\n' \
@@ -83,7 +83,7 @@ step_persistence() {
     run nvidia-persistenced --uvm-persistence-mode
   fi
   sleep 3
-  pgrep -a nvidia-persiste | grep -q -- '--uvm-persistence-mode' || fail "nvidia-persistenced is not running in UVM persistence mode"
+  pgrep -a nvidia-persiste | grep -- '--uvm-persistence-mode' >/dev/null || fail "nvidia-persistenced is not running in UVM persistence mode"
   pass "persistence mode on"
 }
 

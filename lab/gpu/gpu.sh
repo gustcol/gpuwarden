@@ -10,7 +10,7 @@ gpu_on_pci() {
   return 1
 }
 
-driver_works() { "$NVIDIA_SMI" -L 2>/dev/null | grep -q '^GPU '; }
+driver_works() { "$NVIDIA_SMI" -L 2>/dev/null | grep '^GPU ' >/dev/null; }
 gpu_query() { "$NVIDIA_SMI" --query-gpu="$1" --format=csv,noheader,nounits | head -n 1; }
 gpu_count() { "$NVIDIA_SMI" -L | grep -c '^GPU '; }
 
@@ -19,7 +19,7 @@ pf_gpu() {
     note "GPU: $(gpu_query name), $(gpu_query memory.total) MiB, driver $(gpu_query driver_version) already installed"
   elif gpu_on_pci; then
     note "GPU on the PCI bus, no working driver: the driver step will install one"
-    if have mokutil && mokutil --sb-state 2>/dev/null | grep -q 'SecureBoot enabled'; then
+    if have mokutil && mokutil --sb-state 2>/dev/null | grep 'SecureBoot enabled' >/dev/null; then
       pf_bad "Secure Boot is on and there is no driver: an unsigned module will not load"
     fi
     apt-cache show "linux-headers-$(uname -r)" >/dev/null 2>&1 || [ -d "/lib/modules/$(uname -r)/build" ] \

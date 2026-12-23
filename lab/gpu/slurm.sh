@@ -7,7 +7,7 @@ SLURM_OUT=/var/log/gpuwarden-lab
 
 slurm_path() { export PATH="$SLURM_PREFIX/bin:$SLURM_PREFIX/sbin:$PATH"; }
 node_short() { hostname -s; }
-node_idle() { sinfo -h -N -o '%T' | grep -qx 'idle'; }
+node_idle() { sinfo -h -N -o '%T' | grep -x 'idle' >/dev/null; }
 
 slurm_cgroup_conf() { # yes|no
   cat >"$SLURM_ETC/cgroup.conf" <<CONF
@@ -33,7 +33,7 @@ step_slurm_install() {
   fi
   [ -e "$dev" ] || cant "no $dev: the driver step must work first"
   apt_install build-essential pkg-config bzip2 munge libmunge-dev libdbus-1-dev libhwloc-dev libbpf-dev libjson-c-dev
-  if [ ! -x "$SLURM_PREFIX/sbin/slurmd" ] || ! "$SLURM_PREFIX/sbin/slurmd" -V | grep -q "$SLURM_VERSION"; then
+  if [ ! -x "$SLURM_PREFIX/sbin/slurmd" ] || ! "$SLURM_PREFIX/sbin/slurmd" -V | grep "$SLURM_VERSION" >/dev/null; then
     rm -rf "$LAB_HOME/slurm-src"; mkdir -p "$LAB_HOME/slurm-src"
     run tar -C "$LAB_HOME/slurm-src" --strip-components=1 -xjf "$DL/slurm-$SLURM_VERSION.tar.bz2"
     (
@@ -100,7 +100,7 @@ job_can_open() { # srun options...
   out="$(srun -t 2 "$@" sh -c "nvidia-smi -L 2>&1 | head -n 3; dd if=${SLURM_GPU_DEV:-/dev/nvidia0} of=/dev/null count=0 2>&1 || true")" \
     || fail "srun $* did not run"
   printf '%s\n' "$out"
-  ! printf '%s' "$out" | grep -q 'Operation not permitted'
+  ! printf '%s' "$out" | grep 'Operation not permitted' >/dev/null
 }
 gpu_fencing_state() { # JSON
   python3 -I -c 'import json,sys

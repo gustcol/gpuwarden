@@ -33,7 +33,8 @@ sys.exit(0 if any(f["ruleId"] == sys.argv[2] for f in json.load(open(sys.argv[1]
 }
 
 # The verify of this build may or may not have a probe; ask it.
-has_probe() { "$GPUWARDEN" verify -h 2>&1 | grep -qiw "$1"; }
+# (-h exits 2, which pipefail would take for "not there".)
+has_probe() { { "$GPUWARDEN" verify -h 2>&1 || true; } | grep -iw "$1" >/dev/null; }
 
 VRC=0
 gw_verify() { # OUT PROBE... ; VRC: 0 pass, 1 leak, 4 inconclusive
@@ -90,7 +91,7 @@ operator_install() { # CDI(true|false)
     --set driver.enabled=false --set toolkit.enabled=false --set "cdi.enabled=$1" \
     --set migManager.enabled=true --wait --timeout 8m
 }
-has_gpu() { kubectl --kubeconfig "$KUBE" get nodes -o json | grep -q '"nvidia.com/gpu": "[1-9]'; }
+has_gpu() { kubectl --kubeconfig "$KUBE" get nodes -o json | grep '"nvidia.com/gpu": "[1-9]' >/dev/null; }
 
 # A pod that asks for a GPU the ordinary way must get one, or B1 and T6 mean nothing.
 gpu_smoke() {
@@ -296,7 +297,7 @@ step_gpu_metrics() {
   if fetch_metrics gpw-lab-open before; then open=yes; fi
   note "a pod in a namespace without NetworkPolicy reads DCGM metrics: $open"
   gw_scan "$STEP_DIR/scan.json"
-  if "$GPUWARDEN" rules 2>/dev/null | grep -q 'GPW-067'; then
+  if "$GPUWARDEN" rules 2>/dev/null | grep 'GPW-067' >/dev/null; then
     if has_rule "$STEP_DIR/scan.json" GPW-067; then scan067=yes; fi
     note "GPW-067 in the scan: $scan067"
   else
