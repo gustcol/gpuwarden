@@ -963,8 +963,6 @@ func (h *host) ccGPUBinding() Result {
 
 const addDevTools = "add the output of nvidia-smi conf-compute -d"
 
-// judgeConfCompute reads saved output of nvidia-smi conf-compute -q, with that
-// of -d after it. A value that is there twice counts when any copy is bad.
 var errOtherUser = errors.New("belongs to another user")
 
 // readGiven reads a file named by the operator. The file and every folder and
@@ -1050,6 +1048,8 @@ func (h *host) nvidiaPCI() (bool, error) {
 	return false, failed
 }
 
+// judgeConfCompute reads saved output of nvidia-smi conf-compute -q, with that
+// of -d after it. A value that is there twice counts when any copy is bad.
 func judgeConfCompute(data []byte, expect bool) Result {
 	values := map[string][]string{}
 	header := false
