@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/collect"
+	"github.com/gustcol/gpuwarden/pkg/model"
 	"github.com/gustcol/gpuwarden/pkg/report"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 	"github.com/gustcol/gpuwarden/pkg/verify"
@@ -897,5 +898,40 @@ func TestContradictionIsAGap(t *testing.T) {
 	}
 	if !found {
 		t.Error("GPW-047 is no gap")
+	}
+}
+
+// In a Kubernetes scan the Slurm rules run under a check name of their own.
+// That is the right check, so a clean cluster is not called unjudged, and one
+// with findings is not told that another check ran.
+func TestSlurmRulesCountInAKubernetesScan(t *testing.T) {
+	const why = "another check"
+	withSlurm := func(change func(*report.RuleInfo)) Result {
+		rs, err := rules.WithSlurmClusters(catalogue(t), rules.Options{SlurmClusters: make([]model.SlurmCluster, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+		r := report.Build(report.Input{Version: "test", Started: at, Finished: at, Rules: rs,
+			Resources: 5, Platform: "kubernetes", Namespace: new(string)})
+		seen := false
+		for i := range r.Catalogue.Rules {
+			if r.Catalogue.Rules[i].ID == "GPW-107" {
+				seen = true
+				change(&r.Catalogue.Rules[i])
+			}
+		}
+		if !seen {
+			t.Fatal("GPW-107 is not in the scan")
+		}
+		return Assess(load(t), r, nil)
+	}
+	if out := text(t, withSlurm(func(*report.RuleInfo) {})); strings.Contains(out, why) {
+		t.Errorf("a Slurm rule is called another check:\n%s", out)
+	}
+	for _, check := range []string{"cluster/host-ipc", "host-ipc", "cluster/"} {
+		if out := text(t, withSlurm(func(x *report.RuleInfo) { x.Check = check })); !strings.Contains(out, why) {
+			t.Errorf("GPW-107 with check %q is taken for the built-in rule", check)
+		}
 	}
 }

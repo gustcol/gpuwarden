@@ -387,8 +387,9 @@ exporter, and the node agent if you ask for it. It was installed, upgraded and
 removed on OKD 4.20, where every pod ran under `restricted-v2`, and on plain
 Kubernetes ([what was tested](#what-was-tested)).
 
-No image is published, so build and push your own first. The scan needs a
-second image with `kubectl` in it:
+The release image, `ghcr.io/gustcol/gpuwarden`, has no `kubectl` in it, and the
+scan needs one. So build and push a second image for the scan. This builds both
+from source:
 
 ```bash
 docker build -t REGISTRY/gpuwarden:dev .

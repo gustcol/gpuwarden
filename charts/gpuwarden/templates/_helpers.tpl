@@ -47,7 +47,7 @@ monitoring
 {{/* Takes dict "image" (the values) and "key" (their path, for the error). */}}
 {{- define "gpuwarden.image" -}}
 {{- if not .image.repository -}}
-{{- fail (printf "%s.repository is required. No GPUWarden image is published yet: build one, push it to your registry and set it (see docs/INTEGRATIONS.md)." .key) -}}
+{{- fail (printf "%s.repository is required. Use ghcr.io/gustcol/gpuwarden with a release tag, or build an image, push it to your registry and set it (see docs/INTEGRATIONS.md)." .key) -}}
 {{- end -}}
 {{- if .image.digest -}}
 {{- printf "%s@%s" .image.repository .image.digest -}}

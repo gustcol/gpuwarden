@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gustcol/gpuwarden/pkg/model"
 	"github.com/gustcol/gpuwarden/pkg/report"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 	"github.com/gustcol/gpuwarden/pkg/verify"
@@ -216,6 +217,9 @@ func comparesTenants(id string) bool {
 func scanStates(r report.Report) map[string]state {
 	checks := map[string][]string{}
 	all, _ := builtin() // embedded, checked by the tests
+	// The Slurm rules have a second check for a cluster that runs in Kubernetes.
+	inKubernetes, _ := rules.WithSlurmClusters(nil, rules.Options{SlurmClusters: make([]model.SlurmCluster, 1)})
+	all = append(all, inKubernetes...)
 	for _, rule := range all {
 		checks[rule.ID] = append(checks[rule.ID], rule.Check)
 	}

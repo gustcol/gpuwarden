@@ -87,11 +87,12 @@ the rule and can also change it.
    `## 0.1.0 - YYYY-MM-DD`, above the older versions, and leave "Unreleased"
    empty on top. Check that its list of what is tested still
    matches the README. In the same pull request, point the image in
-   `deploy/agent/03-daemonset.yaml` and `deploy/agent/optional/hostpid.yaml` at
-   the new tag, set the version in `charts/gpuwarden/Chart.yaml`, the README and
+   `deploy/agent/03-daemonset.yaml` and `deploy/agent/optional/hostpid.yaml`,
+   and its mention in `docs/TELEMETRY.md`, at the new tag, set the version in `charts/gpuwarden/Chart.yaml`, the README and
    the website, and move the development version in `Makefile`,
    `cmd/gpuwarden/main.go` and `Dockerfile` to the next one. Merge it, and tag
-   soon after, because until then the manifests name an image that isn't there.
+   soon after, because until then the manifests name an image that isn't there. Update
+   the website after the release is out.
 2. Update your copy and try the build. This signs and publishes nothing:
 
    ```bash

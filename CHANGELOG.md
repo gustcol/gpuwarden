@@ -17,10 +17,12 @@ If you use 0.1.0, upgrade and scan again.
 
 ### Before you upgrade
 
-- Apply `deploy/scanner-rbac.yaml` again. A live scan now lists
-  PersistentVolumes, CSIDrivers and the objects of Slurm operators, and without
-  the new rights it exits 3.
-- New rules can turn a passing scan into a failing one.
+- Apply `deploy/scanner-rbac.yaml` again, or upgrade the chart, which updates its
+  own role. A live scan now lists PersistentVolumes, CSIDrivers and, where a
+  Slurm operator is installed, its objects. Without any one of these rights the
+  scan is incomplete and exits 3, or 1 if it has failing findings.
+- New rules, and stricter GPW-009 and GPW-047, can turn a passing scan into a
+  failing one.
 - If you run the hostPID agent, read its entry under Security first. It needs a
   new capability.
 
@@ -76,9 +78,10 @@ If you use 0.1.0, upgrade and scan again.
   ConfigMap doesn't show is listed as not judged
   ([how](docs/GUIDE.md#slurm-on-kubernetes)). Tried with Slinky 1.3.1 on kind.
   Soperator was read from its source only.
-- `--slurm-namespaces` declares namespaces that hold a Slurm cluster and no
-  Kubernetes tenant, and quiets rules that don't fit there. The report lists what
-  it quieted. The declaration isn't checked against RBAC.
+- `--slurm-namespaces` (config key `slurmNamespaces`) declares namespaces that
+  hold a Slurm cluster and no Kubernetes tenant. There GPW-011, 034, 039 and 045
+  don't report, and GPW-012 and 013 skip privileged containers, which GPW-004
+  still reports. The report lists what was quieted. The declaration isn't checked against RBAC.
 
 **Storage**
 
@@ -88,12 +91,14 @@ If you use 0.1.0, upgrade and scan again.
   inline volumes (GPW-069), the WEKA plugin in NFS mode (GPW-070), a Storage
   Scale driver that doesn't verify certificates (GPW-071), and a tenant's path or
   volume that reaches the kubelet's volume directories (GPW-072). They were tried
-  on made-up objects only.
+  on made-up objects only. With declared platform namespaces, GPW-068 and GPW-072
+  are not fully judged.
 - `gpuwarden scan --nfs-dir` reads the saved output of `exportfs -v` from a Linux
   NFS server: root access for clients that aren't declared administration hosts
   (GPW-073), exports to everyone or to very wide networks (GPW-074), `insecure`
   (GPW-075), `sec=sys` (GPW-076), and a directory that gives more than a stricter
-  export inside it (GPW-077).
+  export inside it (GPW-077). Tried on the list of one Linux NFS server in a test
+  VM.
 
 **Tenants with several namespaces**
 
@@ -101,7 +106,8 @@ If you use 0.1.0, upgrade and scan again.
   belong to one tenant, as with Capsule. The rules that compare tenants then stop
   reporting traffic and access inside a tenant. A label is used only in a live
   scan, and only when tenants can't write it. The report says what was grouped
-  and how many findings that took out.
+  and how many findings that took out. Not tried on a live cluster or with a real
+  Capsule. In the config file the keys are `tenantLabel` and `tenantMap`.
 
 **Controls**
 
@@ -137,8 +143,8 @@ If you use 0.1.0, upgrade and scan again.
 - The JSON report records `scope.namespace`, the value of `--namespace`, and
   `check` for each rule in `catalogue.rules`. A Kubernetes or OpenShift report
   now always has a `scope` object.
-- Agent recordings say whether every process was read, in `source_state` records
-  with the pods concerned. `anomaly` and `correlate` treat a host view with a gap
+- Recordings of the hostPID agent say whether every process was read, in
+  `source_state` records with the pods concerned. `anomaly` and `correlate` treat a host view with a gap
   as incomplete, and `anomaly` exits 3 on a recording that holds nothing but
   state records.
 - The chart value `agent.appArmorUnconfined`, off by default. On nodes with
