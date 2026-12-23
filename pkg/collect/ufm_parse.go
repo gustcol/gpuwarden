@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,6 +39,7 @@ type ufmPort struct {
 	GUID        string `json:"guid"`
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	SystemID    string `json:"systemID,omitempty"`
 }
 
 // ufmSystem is a switch, from GET resources/systems.
@@ -47,6 +49,33 @@ type ufmSystem struct {
 }
 
 const ufmSwitch = "switch"
+
+// ufmSiteName is what a fault says when an answer holds site_name. UFM Prime
+// merges several fabrics and adds it, which is not supported.
+const ufmSiteName = "site_name in the answer (UFM Prime or multi-site), not supported"
+
+// holdsSiteName reports a site_name field anywhere in an answer.
+func holdsSiteName(data []byte) bool {
+	var v any
+	if json.Unmarshal(data, &v) != nil {
+		return false // the decoder reports that
+	}
+	var walk func(any) bool
+	walk = func(v any) bool {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, inner := range x {
+				if strings.EqualFold(k, "site_name") || walk(inner) {
+					return true
+				}
+			}
+		case []any:
+			return slices.ContainsFunc(x, walk)
+		}
+		return false
+	}
+	return walk(v)
+}
 
 // ufmPage is one page of GET resources/ports.
 type ufmPage struct {
@@ -69,6 +98,7 @@ type ufmSM struct {
 const (
 	ufmHostPort   = "Computer IB Port"
 	ufmSwitchPort = "Switch IB Port"
+	ufmAggregated = "Aggregated Port Object"
 )
 
 var (
@@ -194,6 +224,9 @@ func ufmSanitizePkeys(data []byte) (map[string]ufmPartition, []string, error) {
 	sort.Strings(keys)
 	out := map[string]ufmPartition{}
 	var bad problems
+	if holdsSiteName(data) {
+		bad.add(ufmSiteName)
+	}
 	for _, k := range keys {
 		hex, ok := strings.CutPrefix(strings.ToLower(k), "0x")
 		pkey, err := strconv.ParseUint(hex, 16, 16)
@@ -240,14 +273,15 @@ func ufmSanitizePkeys(data []byte) (map[string]ufmPartition, []string, error) {
 // An unknown description becomes "other", which is treated like a host port.
 func cleanPort(p ufmPort) (ufmPort, bool) {
 	guid, ok := ufmGUID(p.GUID)
-	name := strings.ToLower(p.Name)
+	name := strings.TrimPrefix(strings.ToLower(p.Name), "0x")
 	if !ok || !ufmPortNamePattern.MatchString(name) {
 		return ufmPort{}, false
 	}
-	if p.Description != ufmHostPort && p.Description != ufmSwitchPort {
+	if p.Description != ufmHostPort && p.Description != ufmSwitchPort && p.Description != ufmAggregated {
 		p.Description = "other"
 	}
-	return ufmPort{GUID: guid, Name: name, Description: p.Description}, true
+	system, _ := ufmGUID(p.SystemID)
+	return ufmPort{GUID: guid, Name: name, Description: p.Description, SystemID: system}, true
 }
 
 func cleanPorts(in []ufmPort, bad *problems) []ufmPort {
@@ -274,6 +308,9 @@ func ufmSanitizePage(data []byte) (ufmPage, []string, error) {
 		return ufmPage{}, nil, errors.New("the answer is not a page of the documented format")
 	}
 	var bad problems
+	if holdsSiteName(data) {
+		bad.add(ufmSiteName)
+	}
 	return ufmPage{Total: *raw.Total, Filtered: *raw.Filtered, Pages: *raw.Pages, Ports: cleanPorts(*raw.Data, &bad)}, bad, nil
 }
 
@@ -289,6 +326,9 @@ func ufmSanitizeSystems(data []byte) ([]ufmSystem, []string, error) {
 	}
 	out := []ufmSystem{}
 	var bad problems
+	if holdsSiteName(data) {
+		bad.add(ufmSiteName)
+	}
 	for _, s := range raw {
 		if !strings.EqualFold(s.Type, ufmSwitch) {
 			continue
@@ -301,6 +341,37 @@ func ufmSanitizeSystems(data []byte) ([]ufmSystem, []string, error) {
 		out = append(out, ufmSystem{GUID: guid, Type: ufmSwitch})
 	}
 	return out, bad, nil
+}
+
+// ufmAskSetting reads the answer to GET app/smconf?param_name=name into sm.
+// The guide says the answer is "the value of the key" and shows no example, so
+// the bare value and an object holding the name are both read. Nothing but that
+// one setting is taken from it.
+func ufmAskSetting(sm *ufmSM, name string, data []byte) []string {
+	var v any
+	if err := decodeOne(data, &v); err != nil {
+		return []string{name + ": " + err.Error()}
+	}
+	if object, ok := v.(map[string]any); ok {
+		if v, ok = object[name]; !ok {
+			return nil
+		}
+	}
+	one, err := json.Marshal(map[string]any{name: v})
+	if err != nil {
+		return []string{name + " could not be read"}
+	}
+	got, bad, err := ufmSanitizeSMConf(one)
+	if err != nil {
+		return []string{name + " could not be read"}
+	}
+	switch name {
+	case "m_key_protection_level":
+		sm.Protection = got.Protection
+	case "part_enforce":
+		sm.PartEnforce = got.PartEnforce
+	}
+	return bad
 }
 
 // ufmSanitizeSMConf reads GET app/smconf?param_name. The answer holds the

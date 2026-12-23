@@ -30,7 +30,7 @@ type fabricScan struct {
 // codes are those of the other scans.
 func scanFabric(s fabricScan) int {
 	if s.otherSource {
-		fmt.Fprintln(os.Stderr, "error: give exactly one of --dir, --live, --slurm, --slurm-dir or --fabric-dir")
+		fmt.Fprintln(os.Stderr, "error: give exactly one of --dir, --live, --slurm, --slurm-dir, --fabric-dir or --ufm-dir")
 		return 2
 	}
 	threshold := rules.SeverityRank(s.failOn)

@@ -86,3 +86,66 @@ func TestScanUFMMetrics(t *testing.T) {
 		}
 	}
 }
+
+// A catalogue without a rule for the source checks nothing, which must not
+// read as a clean result.
+func TestCatalogueThatChecksNothing(t *testing.T) {
+	const kube, fabric, slurm = "../../pkg/rules/catalogue.yaml", "../../pkg/rules/fabric.yaml", "../../pkg/rules/slurm.yaml"
+	empty := filepath.Join(t.TempDir(), "empty.yaml")
+	if err := os.WriteFile(empty, []byte("rules: []\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args    []string
+		nothing string // a catalogue with no rule for this source
+	}{
+		{[]string{"--ufm-dir", "../../test/fixtures/ufm/good"}, kube},
+		{[]string{"--fabric-dir", "../../test/fixtures/fabric/good"}, kube},
+		{[]string{"--slurm-dir", "../../test/fixtures/slurm/good"}, kube},
+		{[]string{"--dir", "../../test/fixtures/good"}, fabric},
+		{[]string{"--dir", "../../test/fixtures/good", "--openshift"}, slurm},
+	} {
+		for _, catalogue := range []string{c.nothing, empty} {
+			args := append([]string{"scan", "--rules", catalogue}, c.args...)
+			code, out, errOut := capture(t, func() int { return run(args) })
+			if code != 2 || strings.Contains(out, "No findings") || !strings.Contains(errOut, "no rule") {
+				t.Errorf("%v: exit %d, %q %q", args, code, out, errOut)
+			}
+		}
+	}
+	// A catalogue with rules for the source is used.
+	if code := run([]string{"scan", "--rules", fabric, "--ufm-dir", "../../test/fixtures/ufm/good"}); code != 0 {
+		t.Errorf("fabric catalogue on --ufm-dir: exit %d", code)
+	}
+}
+
+// A rule for one platform only must not pass for a scan of the other.
+func TestCatalogueForTheOtherPlatform(t *testing.T) {
+	only := filepath.Join(t.TempDir(), "openshift.yaml")
+	body := "rules:\n  - id: X-1\n    title: t\n    severity: high\n    check: host-ipc\n    platforms: [openshift]\n"
+	if err := os.WriteFile(only, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := capture(t, func() int {
+		return run([]string{"scan", "--rules", only, "--dir", "../../test/fixtures/good", "--platform", "kubernetes"})
+	})
+	if code != 2 || strings.Contains(out, "No findings") {
+		t.Errorf("exit %d, %q %q", code, out, errOut)
+	}
+}
+
+func TestScanUFMShowsTheCollectionDate(t *testing.T) {
+	_, out, _ := capture(t, func() int { return run([]string{"scan", "--ufm-dir", "../../test/fixtures/ufm/good"}) })
+	if !strings.Contains(out, "collected=2026-12-23T00:00:00Z") {
+		t.Errorf("no date in %q", out)
+	}
+}
+
+func TestFabricConflictNamesUFMDir(t *testing.T) {
+	_, _, errOut := capture(t, func() int {
+		return run([]string{"scan", "--fabric-dir", "x", "--ufm-dir", "x"})
+	})
+	if !strings.Contains(errOut, "--ufm-dir") {
+		t.Errorf("message %q", errOut)
+	}
+}

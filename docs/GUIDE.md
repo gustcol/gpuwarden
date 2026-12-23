@@ -64,7 +64,8 @@ expect; the help text goes to stdout and exits 0. With no command at all the
 usage goes to stderr and the exit code is 2.
 
 Scan exit codes: 0 clean, 1 a finding is `high` or worse (change with `--fail-on`),
-2 the scan could not run (or, with `--dir`, every manifest file failed), 3 the
+2 the scan could not run (or, with `--dir`, every manifest file failed, or a
+`--rules` catalogue holds no rule for what is scanned), 3 the
 scan is incomplete: some rules did not run because their input could not be
 read, a Slurm rule could not judge a setting it needs, or `--dir` skipped files it could not read (a dangling symlink, a symlink
 that leaves the scanned directory, a malformed file, an object that is not a readable Kubernetes resource such as a `kind` that is not a string or a container list that is not a list, each reported on stderr and
@@ -858,7 +859,7 @@ bin/gpuwarden scan --ufm-dir ufm-saved
 Enterprise REST API Guide v6.27.1 and tried on a simulated UFM only, a local
 test server with synthetic answers. Expect to find differences, and please report them.
 
-`collect-ufm` sends five GET requests and nothing else:
+`collect-ufm` sends GET requests and nothing else:
 
 | Request | Used for |
 | --- | --- |
@@ -867,6 +868,11 @@ test server with synthetic answers. Expect to find differences, and please repor
 | `GET /ufmRest/resources/ports?page_number=N&rpp=1000` | host ports, to find any that no tenant or partition accounts for |
 | `GET /ufmRest/resources/systems?type=switch` | which GUIDs are switches |
 | `GET /ufmRest/app/smconf?param_name` | subnet manager keys, protection level, partition enforcement |
+| `GET /ufmRest/app/smconf?param_name=<setting>` | `m_key_protection_level` or `part_enforce`, only when the request above left it out |
+
+The last one is only ever asked for those two settings, never for a key. The
+guide says the answer is "the value of the key" and shows no example, so a bare
+JSON value and an object that holds the name are both read.
 
 With an access token the prefix is `/ufmRestV3`.
 
@@ -896,7 +902,7 @@ proxy is used.
 Use an account with as few rights as UFM allows. The user manual (v6.27.10)
 names four roles, and `Monitoring_Only` is the lowest ("view the fabric
 configuration"). Neither the manual nor the API guide says which role may call
-these five requests, so we have not confirmed that it is enough. If an input
+these requests, so we have not confirmed that it is enough. If an input
 says `HTTP 403`, that role can't read it. Avoid tokens where you can: the
 manual says only System Admin users can create them.
 
@@ -917,9 +923,10 @@ infrastructure:          # subnet manager, storage, gateways
 List every host port that UFM shows, under a tenant or under `infrastructure`.
 One listed GUID accounts for one port. If two ports depend on the same GUID,
 both are reported as unaccounted for.
-A switch port needs no entry when UFM's system list also calls its GUID a
-switch; calling itself a switch port is not enough. A switch GUID that is a
-member of a partition does need one.
+A switch port needs no entry when UFM's system list also has its switch;
+calling itself a switch port is not enough. That covers the aggregated and plane
+ports of XDR switches, which UFM ties to their switch through `systemID`. A
+switch GUID that is a member of a partition does need an entry.
 Without this file GPW-201 can't be judged and the scan says so. A `pkeys` entry,
 which names a saved P_Key table for the OpenSM scan, is allowed and not read
 here: what UFM lists is what gets judged.
@@ -941,6 +948,13 @@ ports full membership while every listed tenant port is limited. UFM has no
 documented read request that says what membership a new port gets, so this scan
 can't report it.
 
+### Saved files
+
+The manifest records when the collection was made, which the scan prints, and a
+SHA-256 of each saved file. A file that doesn't match makes the scan incomplete.
+This catches mistakes, such as files of two runs in one folder. It does not
+catch tampering: whoever can change a file can change the manifest too.
+
 When UFM gives only part of an answer, the rules run on what there is and the
 report says that only part was read. `--metrics` works as with the other scans.
 
@@ -949,8 +963,10 @@ request was refused or failed, an answer was not understood, paging stopped or
 did not add up, an answer repeated a key, the version is unknown, a member has no membership, the default
 partition or a tenant port in it is missing from the answer, UFM shows a port
 that `tenants.yaml` doesn't list, or a setting that matters is absent from the
-subnet manager answer. `collect-ufm` itself exits 3 when an input is not
-complete. It stops at once when the login is rejected.
+subnet manager answer, a saved file doesn't match the manifest, or an answer
+holds `site_name`, which UFM Prime and multi-site setups add. `collect-ufm`
+itself exits 3 when an input is not complete, a member without a membership and a
+missing default partition included. It stops at once when the login is rejected.
 
 The guide's example of the subnet manager answer has no
 `m_key_protection_level` and no `part_enforce`. If your UFM leaves them out too,
@@ -967,6 +983,8 @@ Not covered:
 - Logical environments and logical servers. `tenants.yaml` is the only source
   of who owns a port.
 - Virtual ports, SHARP, the VS, CC and N2N keys, RoCE and Ethernet.
+- `partitions.conf.user_ext`, a file of extra partitions that UFM merges into
+  `partitions.conf`. The API may not show what is in it, so check it by hand.
 - UFM Prime setups with several sites.
 
 ## Known-vulnerable versions

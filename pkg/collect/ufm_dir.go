@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
 )
@@ -79,9 +80,27 @@ func UFMFromDir(dir string) (*Result, error) {
 		}
 	}
 
+	if t, err := time.Parse(time.RFC3339, manifest.CollectedAt); err == nil {
+		res.CollectedAt = t.UTC().Format(time.RFC3339)
+	} else {
+		partGaps.add("%s gives no date of the collection", UFMFileManifest)
+		smGaps.add("%s gives no date of the collection", UFMFileManifest)
+	}
+	// saved reads a file of the collection and notes one that is not the file
+	// the manifest records.
+	saved := func(name string, limit int64, notes ...*gaps) ([]byte, error) {
+		data, err := readFabricFile(dir, name, limit)
+		if err == nil && fileSum(data) != manifest.Files[name] {
+			for _, g := range notes {
+				g.add("%s is not the file the manifest records, so files of two runs may be mixed", name)
+			}
+		}
+		return data, err
+	}
+
 	// The version comes first: it qualifies everything else.
 	var version ufmVersion
-	data, err = readFabricFile(dir, UFMFileVersion, fabricMaxFile)
+	data, err = saved(UFMFileVersion, fabricMaxFile, &partGaps, &smGaps)
 	if err == nil {
 		version, err = ufmSanitizeVersion(data)
 	}
@@ -112,7 +131,7 @@ func UFMFromDir(dir string) (*Result, error) {
 	}
 	status(ufmInputPkeys, &partly)
 	var parts map[string]ufmPartition
-	data, err = readFabricFile(dir, UFMFilePkeys, ufmMaxSaved)
+	data, err = saved(UFMFilePkeys, ufmMaxSaved, &partGaps)
 	if err == nil {
 		var bad []string
 		if parts, bad, err = ufmSanitizePkeys(data); err != nil {
@@ -139,7 +158,7 @@ func UFMFromDir(dir string) (*Result, error) {
 	// The switch list is what lets a switch port go unlisted.
 	status(ufmInputSwitch, &partly)
 	switches := map[string]bool{}
-	data, err = readFabricFile(dir, UFMFileSwitches, ufmMaxSaved)
+	data, err = saved(UFMFileSwitches, ufmMaxSaved, &partGaps)
 	if err == nil {
 		var list []ufmSystem
 		var bad []string
@@ -162,7 +181,7 @@ func UFMFromDir(dir string) (*Result, error) {
 	status(ufmInputPorts, &partly)
 	var ports []ufmPort
 	var stray []string
-	data, err = readFabricFile(dir, UFMFilePorts, ufmMaxSaved)
+	data, err = saved(UFMFilePorts, ufmMaxSaved, &partGaps)
 	if err == nil {
 		if err = decodeOne(data, &ports); err != nil {
 			err = fmt.Errorf("%s: %w", UFMFilePorts, err)
@@ -196,7 +215,7 @@ func UFMFromDir(dir string) (*Result, error) {
 
 	status(ufmInputSMConf, &smPartly)
 	var sm ufmSM
-	data, err = readFabricFile(dir, UFMFileSMConf, fabricMaxFile)
+	data, err = saved(UFMFileSMConf, fabricMaxFile, &smGaps)
 	if err == nil {
 		if decodeOne(data, &sm) != nil {
 			err = fmt.Errorf("%s: %w", UFMFileSMConf, errUFMShape)
@@ -228,7 +247,8 @@ func unmatchedPorts(ports []ufmPort, known, switches map[string]bool) []string {
 	for _, p := range ports {
 		prefix, _, _ := strings.Cut(p.Name, "_")
 		start, ok := ufmGUID(prefix)
-		if p.Description == ufmSwitchPort && switches[start] && switches[p.GUID] {
+		if (p.Description == ufmSwitchPort || p.Description == ufmAggregated) &&
+			(switches[p.SystemID] || switches[start] && switches[p.GUID]) {
 			continue
 		}
 		own := []string{p.GUID}
@@ -381,8 +401,12 @@ func ufmSMResource(sm ufmSM, g *gaps) model.Resource {
 	}
 	mkey, smkey, sakey := state("m_key", sm.MKey), state("sm_key", sm.SMKey), state("sa_key", sm.SAKey)
 	protection := -1
-	if sm.Protection != nil {
-		protection = *sm.Protection
+	if p := sm.Protection; p != nil {
+		if *p >= 0 && *p <= 3 {
+			protection = *p
+		} else {
+			g.add("%s: m_key_protection_level is not one of 0 to 3", UFMFileSMConf)
+		}
 	}
 	// With m_key_per_port the subnet manager sets a key if there is none and
 	// raises level 0 to 2 (UFM user manual, Security Features).

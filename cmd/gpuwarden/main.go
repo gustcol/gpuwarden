@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -167,6 +168,20 @@ Exit codes:
      If every manifest file fails the scan stops with 2.`))
 }
 
+// nothingApplies reports, and says on stderr, that no rule of the catalogue is
+// for any of these platforms: every rule would be skipped, and "No findings"
+// would read as a clean result.
+func nothingApplies(rs []rules.Rule, platforms ...string) bool {
+	for _, r := range rs {
+		if slices.ContainsFunc(platforms, r.AppliesTo) {
+			return false
+		}
+	}
+	fmt.Fprintf(os.Stderr, "error: the catalogue has no rule for a %s scan, so nothing would be checked\n",
+		strings.Join(platforms, " or "))
+	return true
+}
+
 func loadRules(path string) ([]rules.Rule, error) {
 	if path == "" {
 		return rules.Default()
@@ -269,6 +284,30 @@ func scan(args []string) (code int) {
 	if (*kubeconfig != "" || *kctx != "") && !*live {
 		fmt.Fprintln(os.Stderr, "error: --kubeconfig and --context only work with --live")
 		return 2
+	}
+
+	// A catalogue of the user's own may hold nothing for this source. Which of
+	// kubernetes and openshift applies is checked again once it is known.
+	if *rulesPath != "" {
+		custom, err := loadRules(*rulesPath)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+		platforms := []string{rules.PlatformKubernetes, rules.PlatformOpenShift}
+		switch {
+		case *fabricDir != "" || *ufmDir != "":
+			platforms = []string{rules.PlatformFabric}
+		case *slurmLive || *slurmDir != "":
+			platforms = []string{rules.PlatformSlurm}
+		case *openshift || *platformFlag == rules.PlatformOpenShift:
+			platforms = platforms[1:]
+		case *platformFlag == rules.PlatformKubernetes:
+			platforms = platforms[:1]
+		}
+		if nothingApplies(custom, platforms...) {
+			return 2
+		}
 	}
 
 	if *fabricDir != "" {
@@ -388,6 +427,9 @@ func scan(args []string) (code int) {
 		platform, platformSource = "", "undetermined" // every rule applies
 	}
 	opts.Platform = platform
+	if nothingApplies(rs, platform) {
+		return 2
+	}
 	if !*live && platform == "" && rules.DetectPlatform(resources) == rules.PlatformOpenShift {
 		fmt.Fprintln(os.Stderr, "note: the files hold SecurityContextConstraints, but files do not choose the platform, so every rule runs; pass --platform openshift if they are for OpenShift")
 	}

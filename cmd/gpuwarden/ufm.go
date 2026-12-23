@@ -109,8 +109,12 @@ func scanUFM(s ufmScan) int {
 	opts := rules.Options{Platform: rules.PlatformFabric, NotCollected: res.NotCollected, PartlyRead: res.PartlyRead, Details: res.Details}
 	findings := rules.EvaluateWith(rs, res.Resources, opts)
 	skips := rules.Skips(rs, opts)
+	source := "ufm-dir:" + s.dir
+	if res.CollectedAt != "" {
+		source += "  collected=" + res.CollectedAt
+	}
 	rep := textReport{
-		Version: version, Source: "ufm-dir:" + s.dir, Resources: len(res.Resources), Rules: len(rs),
+		Version: version, Source: source, Resources: len(res.Resources), Rules: len(rs),
 		Counts: map[string]int{}, Findings: findings, Platform: rules.PlatformFabric, Skips: skips,
 	}
 	worst := 0

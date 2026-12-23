@@ -630,6 +630,7 @@ func TestUFMFromDirGaps(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := copyUFM(t, "good")
 			c.change(dir)
+			rehash(t, dir)
 			res, err := UFMFromDir(dir)
 			if err != nil {
 				t.Fatal(err)

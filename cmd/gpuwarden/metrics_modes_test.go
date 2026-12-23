@@ -55,6 +55,8 @@ func TestEveryScanModeWritesMetrics(t *testing.T) {
 			copyWithout(t, "../../test/fixtures/slurm/good", "scontrol-show-node.txt")},
 		{"--fabric-dir", "../../test/fixtures/fabric/bad", "../../test/fixtures/fabric/good",
 			copyWithout(t, "../../test/fixtures/fabric/good", "opensm.conf")},
+		{"--ufm-dir", "../../test/fixtures/ufm/bad", "../../test/fixtures/ufm/good",
+			copyWithout(t, "../../test/fixtures/ufm/good", "ufm-smconf.json")},
 	} {
 		t.Run(strings.TrimPrefix(m.flag, "--"), func(t *testing.T) {
 			noFolder := filepath.Join(t.TempDir(), "missing", "out")

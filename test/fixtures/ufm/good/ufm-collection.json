@@ -9,5 +9,12 @@
     "ports": "ok",
     "switches": "ok",
     "smconf": "ok"
+  },
+  "files": {
+    "ufm-version.json": "8b21da4f112c608806921f2a4d4794f2135deae839b03f7dd4d6caa3cd213216",
+    "ufm-pkeys.json": "b9f733b347c663eac6f6b9e9e7387d0f6a0547488aa7e65116a5146c8bdb9134",
+    "ufm-ports.json": "1aa5950c872d19c4e666719099e2ca2409ad11a00d7e4f79c0a9a312ea44b049",
+    "ufm-switches.json": "fb03a547929803f6e23f5bc4e697878750e67e37106093d84ec0d4c24727c750",
+    "ufm-smconf.json": "d995b5bdeea279c75e2a409bc91acf8b048ea8ff4a2de1a09fdf386bde3078bc"
   }
 }

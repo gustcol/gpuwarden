@@ -5,12 +5,14 @@ package collect
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -48,6 +50,9 @@ type ufmManifest struct {
 	Collector   string            `json:"collector"`
 	CollectedAt string            `json:"collectedAt"`
 	Inputs      map[string]string `json:"inputs"`
+	// Files holds the SHA-256 of each saved file, so that files of two runs
+	// can't be mixed unseen. It catches mistakes, not tampering.
+	Files map[string]string `json:"files"`
 }
 
 // UFMCollection says how each input went: "ok", or why it is not complete.
@@ -86,6 +91,7 @@ func CollectUFM(ctx context.Context, o UFMOptions) (UFMCollection, error) {
 	}
 
 	rejected := false
+	files := map[string]string{}
 	for i, step := range []struct {
 		input, file string
 		read        func(context.Context, *ufmClient) (any, []string, error)
@@ -114,18 +120,20 @@ func CollectUFM(ctx context.Context, o UFMOptions) (UFMCollection, error) {
 			bad = append(bad, err.Error())
 		}
 		if value != nil {
-			if err := writeUFMFile(o.Out, step.file, value); err != nil {
+			sum, err := writeUFMFile(o.Out, step.file, value)
+			if err != nil {
 				return out, fmt.Errorf("output folder: %w", err)
 			}
+			files[step.file] = sum
 		}
 		out.Inputs[step.input] = ufmOK
 		if len(bad) > 0 {
 			out.Inputs[step.input] = strings.Join(bad, "; ")
 		}
 	}
-	err = writeUFMFile(o.Out, UFMFileManifest, ufmManifest{
+	_, err = writeUFMFile(o.Out, UFMFileManifest, ufmManifest{
 		Format: ufmFormat, Collector: o.Version,
-		CollectedAt: time.Now().UTC().Format(time.RFC3339), Inputs: out.Inputs,
+		CollectedAt: time.Now().UTC().Format(time.RFC3339), Inputs: out.Inputs, Files: files,
 	})
 	if err != nil {
 		return out, fmt.Errorf("output folder: %w", err)
@@ -157,6 +165,15 @@ func readUFMPkeys(ctx context.Context, c *ufmClient) (any, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	for _, p := range parts {
+		if slices.ContainsFunc(p.Guids, func(m ufmMember) bool { return m.Membership == nil }) {
+			bad = append(bad, "some members come without a membership")
+			break
+		}
+	}
+	if _, ok := parts[fmt.Sprintf("0x%x", ufmDefaultPkey)]; !ok {
+		bad = append(bad, "the default partition is missing")
+	}
 	return parts, bad, nil
 }
 
@@ -181,6 +198,25 @@ func readUFMSMConf(ctx context.Context, c *ufmClient) (any, []string, error) {
 	sm, bad, err := ufmSanitizeSMConf(data)
 	if err != nil {
 		return nil, nil, err
+	}
+	// A setting the whole configuration leaves out is asked for by name. Only
+	// these two, which are not secrets: a key is never asked for by name.
+	for _, s := range []struct {
+		name    string
+		missing bool
+	}{{"m_key_protection_level", sm.Protection == nil}, {"part_enforce", sm.PartEnforce == ""}} {
+		if !s.missing {
+			continue
+		}
+		data, err := c.get(ctx, "/app/smconf", "param_name="+s.name)
+		if err != nil {
+			bad = append(bad, s.name+" could not be asked for: "+err.Error())
+			if stop := errorStatusOnly(err); stop != nil {
+				return sm, bad, stop
+			}
+			continue
+		}
+		bad = append(bad, ufmAskSetting(&sm, s.name, data)...)
 	}
 	return sm, bad, nil
 }
@@ -249,23 +285,27 @@ func errorStatusOnly(err error) error {
 	return nil
 }
 
-// writeUFMFile writes one file readable by its owner only.
-func writeUFMFile(dir, name string, v any) error {
+// writeUFMFile writes one file readable by its owner only and returns the
+// SHA-256 of what it wrote.
+func writeUFMFile(dir, name string, v any) (string, error) {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		return err
+		return "", err
 	}
+	data = append(data, '\n')
 	f, err := os.CreateTemp(dir, ".ufm-*") // mode 0600
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer os.Remove(f.Name()) // fails after the rename, which is fine
-	_, err = f.Write(append(data, '\n'))
+	_, err = f.Write(data)
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
-	return os.Rename(f.Name(), filepath.Join(dir, name))
+	return fileSum(data), os.Rename(f.Name(), filepath.Join(dir, name))
 }
+
+func fileSum(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
