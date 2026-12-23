@@ -1,0 +1,26 @@
+# krew plugin manifest. tools/release fills it in for each release.
+apiVersion: krew.googlecontainertools.github.com/v1alpha2
+kind: Plugin
+metadata:
+  name: gpuwarden
+spec:
+  version: "{{.Version}}"
+  homepage: {{.RepoURL}}
+  shortDescription: Check tenant isolation on shared GPU clusters
+  description: |
+    Finds settings that weaken isolation between tenants on shared GPU
+    clusters. It reads a live cluster or a directory of manifests and reports
+    what it could not check. The scan does not change the cluster.
+  caveats: |
+    "kubectl gpuwarden verify" is for lab clusters only. It creates pods, some
+    of them privileged. Run it only where you have permission to test.
+  platforms:
+{{- range .Archives}}
+  - selector:
+      matchLabels:
+        os: {{.OS}}
+        arch: {{.Arch}}
+    uri: {{$.RepoURL}}/releases/download/{{$.Version}}/{{.Name}}
+    sha256: {{.SHA256}}
+    bin: gpuwarden
+{{- end}}

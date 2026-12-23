@@ -1,0 +1,73 @@
+# Changelog
+
+Changes that users notice. Each release has a dated section, and its text is
+the text of the GitHub release. The version rules are in
+[docs/RELEASING.md](docs/RELEASING.md#version-numbers).
+
+## Unreleased
+
+### Added
+
+### Changed
+
+### Fixed
+
+### Security
+
+## 0.1.0 (not released yet)
+
+The first release. This is early software: nothing has been validated in
+production.
+
+### Added
+
+- `gpuwarden scan`: 72 rules for Kubernetes, OpenShift and Slurm. It reads a
+  live cluster or saved files, changes nothing, and writes text, JSON or a
+  single HTML page. A check it could not run is listed as skipped.
+- `gpuwarden verify`: probes that act as one tenant and try to reach another
+  through GPU memory, shared memory, scratch files, the network or a GPU it
+  never asked for. For lab clusters only: it creates pods, some privileged.
+- `gpuwarden agent` and `gpuwarden anomaly`: record which pod uses each GPU on
+  a node, then look for GPU use that nobody requested. The agent reads the
+  dcgm-exporter metric names used up to 4.8.4 and the ones introduced in 4.9.0,
+  and reports GPU use as unknown when it finds neither.
+- GPW-114: Slurm metrics that can be read without a login, on Slurm 25.11 and
+  newer.
+- `gpuwarden correlate`: joins scheduler, GPU, network and host records.
+  Experimental.
+- `--metrics` on `scan`, `anomaly` and `correlate` writes the result as
+  Prometheus metrics, and `gpuwarden exporter` serves that file. Example
+  manifests and alert rules are in `deploy/`. Not yet tried on a live cluster.
+- Downloads for linux and darwin (amd64 and arm64), with signed checksums and
+  an SBOM, a multi-arch container image, and a krew manifest so it can run as
+  `kubectl gpuwarden`.
+- The license and the third-party notices are in every archive and in the image.
+
+### What has been tested
+
+| Part | Tested on | Still open |
+|---|---|---|
+| Kubernetes and OpenShift rules | Every rule on examples, most of them live on k3s and OKD 4.20 lab clusters | GPU rules on a cluster with GPUs |
+| Slurm rules | Saved command output | A live Slurm cluster |
+| GPU memory probe | NVIDIA RTX A6000, in Docker | Inside a cluster |
+| Shared memory, scratch and network probes | k3s and OKD 4.20 | Managed GPU clouds |
+| Unrequested GPU probe | k3s without a GPU, so inconclusive | A cluster with GPUs |
+| `agent` | One GPU host | Several GPU nodes, running as a DaemonSet next to a device plugin |
+| `correlate` | Synthetic records only | Real records |
+
+### Known limits
+
+- The scanner has not yet read a real GPU node, device plugin or GPU Operator
+  ClusterPolicy. Some field names and labels come from vendor documentation.
+- InfiniBand partition keys are not checked.
+- `correlate` misses the slow leak and the paused variant in its own synthetic
+  evaluation, and reports a planned agent outage as an attack. See
+  [docs/CORRELATE.md](docs/CORRELATE.md).
+- GPW-114 has not been tried against a running Slurm controller.
+- The dcgm-exporter names were checked on recorded output from 4.8.4 and
+  4.10.0 with an idle GPU and no pod labels.
+- MIG has not been tested with the agent or the GPU memory probe.
+- The lab tests above were run before this release. They were not repeated
+  with the published downloads, and installing through krew has not been tried
+  against a published release.
+- GPUWarden is not in the krew plugin index yet.

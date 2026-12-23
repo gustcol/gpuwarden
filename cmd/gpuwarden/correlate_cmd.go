@@ -83,15 +83,15 @@ func runCorrelate(args []string) (code int) {
 	defer func() { code = metrics.finish(code) }()
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
-			fmt.Println(correlateUsage)
+			fmt.Println(asProg(correlateUsage))
 			return 0
 		}
 		fmt.Fprintln(os.Stderr, "error:", err)
-		fmt.Fprintln(os.Stderr, correlateUsage)
+		fmt.Fprintln(os.Stderr, asProg(correlateUsage))
 		return 2
 	}
 	if fs.NArg() > 0 || (len(telem) == 0 && len(sacct) == 0 && len(flows) == 0) || (*format != "text" && *format != "json") {
-		fmt.Fprintln(os.Stderr, correlateUsage)
+		fmt.Fprintln(os.Stderr, asProg(correlateUsage))
 		return 2
 	}
 	var threshold anomaly.Severity

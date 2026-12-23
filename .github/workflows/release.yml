@@ -1,75 +1,197 @@
-# Runs when a tag like v0.1.0 is pushed. It builds static binaries for linux
-# and darwin (amd64 and arm64), signs the checksums with cosign (keyless),
-# attaches an SPDX SBOM, publishes a GitHub release, and pushes a multi-arch
-# image to ghcr.io with provenance and an SBOM.
+# Runs when a tag like v0.1.0 is pushed. It builds one archive per platform
+# (linux and darwin, amd64 and arm64), signs the checksums with cosign
+# (keyless), publishes a GitHub release with the CHANGELOG.md section, an SPDX
+# SBOM and the krew manifest, and pushes a multi-arch image to ghcr.io with provenance and an
+# SBOM. docs/RELEASING.md has the steps.
+#
+# Nothing here uses a shared cache: nothing from another run may end up in a
+# release.
 name: release
 on:
   push:
     tags: ["v*"]
 
-permissions:
-  contents: read
+permissions: {}
+
+# One run per tag at a time, never cancelled half way.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  binaries:
+  # Tests and builds with a read-only token, so the code that runs here can't
+  # publish or sign anything.
+  build:
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      # Job outputs can't be changed by later jobs, so publish can tell whether
+      # the files are still the ones built here.
+      sums-sha256: ${{ steps.sums.outputs.sha256 }}
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # All branches and their history, for the check below.
+          fetch-depth: 0
+          persist-credentials: false
+      # Every release has a signed tag. The API is asked, because checkout
+      # does not keep the tag object.
+      - name: The tag must be signed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          read -r type sha < <(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object.type + " " + .object.sha')
+          if [ "$type" != tag ] || [ "$(gh api "repos/$GH_REPO/git/tags/$sha" --jq .verification.verified)" != true ]; then
+            echo "$TAG is not a signed tag that GitHub can verify: use git tag -s"; exit 1
+          fi
+      # This stops a tag made by mistake on an unmerged commit. It can't stop
+      # someone who also changes this file in that commit: see SECURITY.md.
+      - name: The tagged commit must be on main
+        run: |
+          if ! git merge-base --is-ancestor HEAD refs/remotes/origin/main; then
+            echo "$TAG is not on main"; exit 1
+          fi
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # A supported Go release, so the binaries get current security fixes.
+          go-version: "1.27.5"
+          cache: false
+      - name: Test
+        run: make check
+      # -release fails on a tag that is not vMAJOR.MINOR.PATCH[-suffix].
+      - name: Build the release files
+        run: GOTOOLCHAIN=go1.27.5 go run ./tools/release -release -version "$TAG" -out dist
+      - name: Remember the checksums
+        id: sums
+        run: echo "sha256=$(sha256sum dist/SHA256SUMS | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          # One name per attempt. Later jobs ask for the artifact by ID.
+          name: release-files-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+          # An approval can wait up to 30 days.
+          retention-days: 30
+
+  # The SBOM tool is downloaded when this runs, so it gets a job of its own and
+  # only its report goes on. It reads the binaries, because it does not look
+  # inside the archives.
+  sbom:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: build
+    permissions:
+      contents: read
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: dist
+      - name: Unpack the binaries
+        run: |
+          set -euo pipefail
+          for archive in dist/*.tar.gz; do
+            dir="bin/$(basename "$archive" .tar.gz)"
+            mkdir -p "$dir"
+            tar -xzf "$archive" -C "$dir" gpuwarden
+          done
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        env:
+          SYFT_SOURCE_NAME: gpuwarden
+          SYFT_SOURCE_VERSION: ${{ github.ref_name }}
+        with:
+          path: bin
+          format: spdx-json
+          output-file: gpuwarden.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: sbom-${{ github.run_attempt }}
+          path: gpuwarden.spdx.json
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     environment: release
+    needs: [build, sbom]
     permissions:
       contents: write   # create the release and upload assets
       id-token: write   # keyless cosign signing
     env:
       TAG: ${{ github.ref_name }}
-      GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+          artifact-ids: ${{ needs.build.outputs.artifact-id }}
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          # A supported Go release, so the binaries get current security fixes.
-          go-version: "1.27.5"
-          # No shared cache: nothing from another run may end up in a release.
-          cache: false
-      - name: Test
-        run: make check
-      - name: Build static binaries
+          artifact-ids: ${{ needs.sbom.outputs.artifact-id }}
+          path: sbom
+      # Only the expected files, unchanged since the build, get signed.
+      - name: Check the files
+        env:
+          SUMS_SHA256: ${{ needs.build.outputs.sums-sha256 }}
         run: |
           set -euo pipefail
-          mkdir -p dist
-          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
-            os="${target%/*}"; arch="${target#*/}"
-            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath \
-              -ldflags "-s -w -X main.version=${TAG}" \
-              -o "dist/gpuwarden-${os}-${arch}" ./cmd/gpuwarden
+          echo "$SUMS_SHA256  dist/SHA256SUMS" | sha256sum --check --strict
+          files=(gpuwarden.yaml release-notes.md)
+          for p in darwin-amd64 darwin-arm64 linux-amd64 linux-arm64; do
+            files+=("gpuwarden-$TAG-$p.tar.gz")
           done
-          (cd dist && sha256sum gpuwarden-* > SHA256SUMS)
+          names() { printf '%s\n' "$@" | LC_ALL=C sort; }
+          in_dir() { find "$1" -mindepth 1 -printf '%P\n' | LC_ALL=C sort; }
+          diff <(names SHA256SUMS "${files[@]}") <(in_dir dist)
+          diff <(names gpuwarden.spdx.json) <(in_dir sbom)
+          diff <(names "${files[@]}") <(awk '{print $2}' dist/SHA256SUMS | LC_ALL=C sort)
+          (cd dist && sha256sum --check --strict SHA256SUMS)
+          # krew users trust the manifest, so its hashes must be the signed ones.
+          diff <(grep '\.tar\.gz$' dist/SHA256SUMS | LC_ALL=C sort) \
+            <(awk '$1 == "uri:" { sub(".*/", "", $2); name = $2 } $1 == "sha256:" { print $2 "  " name }' \
+              dist/gpuwarden.yaml | LC_ALL=C sort)
+          cp sbom/gpuwarden.spdx.json dist/
+          (cd dist && sha256sum gpuwarden.spdx.json >> SHA256SUMS)
           cat dist/SHA256SUMS
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign the checksums
         run: cosign sign-blob --yes --bundle dist/SHA256SUMS.sigstore.json dist/SHA256SUMS
-      - name: SPDX SBOM
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          path: .
-          format: spdx-json
-          output-file: dist/gpuwarden.spdx.json
-          upload-artifact: false
-          upload-release-assets: false
       - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "$TAG" dist/* --title "$TAG" --generate-notes --verify-tag
+          set -euo pipefail
+          flags=()
+          case "$TAG" in *-*) flags+=(--prerelease) ;; esac
+          # The changelog section, then GitHub's list of pull requests.
+          gh release create "$TAG" dist/* --title "$TAG" --verify-tag \
+            --notes-file dist/release-notes.md --generate-notes "${flags[@]}"
 
   image:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     environment: release
-    needs: binaries
+    needs: publish
     permissions:
       contents: read
       packages: write   # push to ghcr.io
-      id-token: write   # keyless signing and provenance
-      attestations: write
+      id-token: write   # keyless signing
     env:
       TAG: ${{ github.ref_name }}
     steps:
@@ -79,8 +201,12 @@ jobs:
       - name: Image name
         id: name
         run: echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          cache-binary: false
+          # This job can sign, so what it runs is pinned by digest. Dependabot
+          # does not update this pin or the SBOM scanner's below.
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -96,7 +222,7 @@ jobs:
           tags: ${{ steps.name.outputs.image }}:${{ env.TAG }}
           build-args: VERSION=${{ env.TAG }}
           provenance: mode=max
-          sbom: true
+          attests: type=sbom,generator=docker/buildkit-syft-scanner:1.13.0@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign the image by digest
         env:

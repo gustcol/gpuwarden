@@ -226,7 +226,7 @@ HTTP with no authentication. It reads the file on each request, so it shows the
 latest run. It needs no access to the cluster.`
 
 func runExporter(args []string) int {
-	fs := flag.NewFlagSet("exporter", flag.ContinueOnError)
+	fs := flag.NewFlagSet(prog+" exporter", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	file := fs.String("file", "", "")
 	listen := fs.String("listen", ":9403", "")
