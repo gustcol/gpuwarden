@@ -448,7 +448,7 @@ rules:
     severity: medium
     check: gpu-metrics-open
     controls: ["tenant-isolation/network"]
-    remediation: Add a NetworkPolicy in the exporter's namespace that selects its pods and allows the metrics port only from the monitoring namespace, and do not publish the port with hostNetwork, hostPort, NodePort or LoadBalancer. If you cannot, turn on authentication (dcgm-exporter takes --web-config-file with basic_auth_users or client certificates, AMD's exporter can sit behind kube-rbac-proxy) and give the scraper the credentials.
+    remediation: Add a NetworkPolicy in the exporter's namespace that selects its pods and allows the metrics port only from your monitoring namespace (use its real name), and do not publish the port with hostNetwork, hostPort, NodePort or LoadBalancer. Authentication is a second layer where you can mount a file. dcgm-exporter takes --web-config-file with basic_auth_users or client certificates, but the GPU Operator has no field to mount that file, and AMD's exporter can sit behind kube-rbac-proxy.
 
   - id: GPW-058
     title: Tenant pod attaches a network from another tenant's namespace

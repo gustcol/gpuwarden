@@ -83,7 +83,7 @@ func TestGPUMetrics(t *testing.T) {
 		return exporter(amdImage, ", env: [{name: METRICS_EXPORTER_PORT, value: '5000'}]"+podRes+ctr, spec)
 	}
 	xpum := func(env, args string) string {
-		return exporter(xpumImage, ", env: [{name: XPUM_EXPORTER_ONLY, value: '1'}"+env+"], command: [gunicorn, --bind, '0.0.0.0:29999'"+args+", 'xpum_rest_main:main()']"+podRes, "")
+		return exporter(xpumImage, ", env: [{name: XPUM_EXPORTER_ONLY, value: '1'}, {name: XPUM_EXPORTER_POD, value: '1'}"+env+"], command: [gunicorn, --bind, '0.0.0.0:29999'"+args+", 'xpum_rest_main:main()']"+podRes, "")
 	}
 	proxy := "}, {name: proxy, image: \"" + proxyImage + "\", args: ['--upstream=http://127.0.0.1:4999', '--secure-listen-address=0.0.0.0:5000'], ports: [{containerPort: 5000}]"
 	cases := []struct {
@@ -111,7 +111,7 @@ func TestGPUMetrics(t *testing.T) {
 		{"version", exporter(dcgmImage, operatorEnv+", args: [--version]"+podRes, ""), quiet, ""},
 		{"init container", exporter("busybox:1", "", ", initContainers: [{name: i, image: \""+dcgmImage+"\"}]"), quiet, ""},
 		{"known by command", exporter(other, operatorEnv+", command: [/usr/bin/dcgm-exporter]"+podRes, ""), fires, "port 9400"},
-		{"another image", exporter(other, operatorEnv+podRes, ""), quiet, ""},
+		{"another image", exporter(other, podRes, ""), quiet, ""},
 
 		{"policy lets only monitoring in", def + monitoringOnly, quiet, ""},
 		{"policy lets everyone in", def + gmPolicy("{podSelector: {}, ingress: [{}]}"), fires, "NetworkPolicy p lets callers"},

@@ -73,7 +73,7 @@ func (s *scope) metricsCache() *metricsCache {
 func exporterImage(image string) string {
 	repo, _, _ := advisory.SplitImage(image)
 	switch {
-	case path.Base(repo) == "dcgm-exporter":
+	case strings.HasSuffix(path.Base(repo), "dcgm-exporter"):
 		return exporterDCGM
 	case path.Base(repo) == "device-metrics-exporter":
 		return exporterAMD
@@ -116,9 +116,21 @@ func (cc *containerCommand) exporterLaunch(image string) (exporter string, l lau
 	return "", launched{}, false
 }
 
-// recognized says which exporter a container is, by its image or command.
+// dcgmVariables reports a container that sets a variable only dcgm-exporter
+// reads.
+func dcgmVariables(c map[string]any) string {
+	if slices.ContainsFunc(model.Slice(c, "env"), func(e map[string]any) bool {
+		return strings.HasPrefix(model.Str(e, "name"), "DCGM_EXPORTER_")
+	}) {
+		return exporterDCGM
+	}
+	return ""
+}
+
+// recognized says which exporter a container is, by its image, variables or
+// command.
 func recognized(c map[string]any) string {
-	if e := exporterImage(model.Str(c, "image")); e != "" {
+	if e := first(exporterImage(model.Str(c, "image")), dcgmVariables(c)); e != "" {
 		return e
 	}
 	// Reading a command costs far more than looking for the two names in it.
@@ -257,10 +269,23 @@ func mountOf(c map[string]any, file string) (mount map[string]any, rest string) 
 	return mount, rest
 }
 
-// podResources reports a mount that can hold the kubelet socket which names
-// the pod that uses each GPU.
+// podResourcesDir is where the kubelet serves the socket that names the pod
+// which uses each GPU.
+const podResourcesDir = "/var/lib/kubelet/pod-resources"
+
+// holdsSocket reports a node path that is the socket's directory, lies under it
+// or holds it.
+func holdsSocket(host string) bool {
+	if host == "" {
+		return false
+	}
+	host = strings.TrimSuffix(path.Clean(host), "/")
+	return strings.HasPrefix(podResourcesDir+"/", host+"/") || strings.HasPrefix(host, podResourcesDir+"/")
+}
+
+// podResources reports a mount that can hold the kubelet socket.
 func podResources(spec, c map[string]any) bool {
-	holds := func(s string) bool { return strings.Contains(s, "kubelet") || strings.Contains(s, "pod-resources") }
+	named := func(s string) bool { return strings.Contains(s, "kubelet") || strings.Contains(s, "pod-resources") }
 	paths, empty := map[string]string{}, map[string]bool{}
 	for _, v := range model.Slice(spec, "volumes") {
 		name := model.Str(v, "name")
@@ -270,7 +295,7 @@ func podResources(spec, c map[string]any) bool {
 	return slices.ContainsFunc(model.Slice(c, "volumeMounts"), func(m map[string]any) bool {
 		name := model.Str(m, "name")
 		// An emptyDir starts empty, whatever path it is mounted at.
-		return !empty[name] && (holds(model.Str(m, "mountPath")) || holds(paths[name]))
+		return !empty[name] && (named(model.Str(m, "mountPath")) || named(paths[name]) || holdsSocket(paths[name]))
 	})
 }
 
@@ -512,9 +537,17 @@ func (cc *containerCommand) judgeXPU(spec map[string]any, l launched) exporterVe
 	if !podResources(spec, cc.c) {
 		return exporterVerdict{limited: noPodNames}
 	}
+	// kube_pod and the like are added only when this is 1.
+	named := cc.envSetting(l, "XPUM_EXPORTER_POD")
+	if named.unknown == "" && named.value != "1" {
+		return exporterVerdict{limited: "XPUM_EXPORTER_POD is not 1, so its metrics name no pods"}
+	}
 	var v exporterVerdict
 	if auth.unknown != "" {
 		v.unread = "whether it asks for a password is not read: " + auth.unknown
+	}
+	if named.unknown != "" {
+		v.unread = first(v.unread, "whether metrics name pods is not read: "+named.unknown)
 	}
 	bind, ok := dashFlag(l.args, "bind", "b")
 	if !ok {
@@ -530,11 +563,12 @@ func (cc *containerCommand) judgeXPU(spec map[string]any, l launched) exporterVe
 func judgeExporter(all []model.Resource, ns string, spec, c map[string]any, sc *scope) (exporter string, v exporterVerdict, ok bool) {
 	image := exporterImage(model.Str(c, "image"))
 	if commandBytes(c) > maxCommandBytes {
-		return image, exporterVerdict{unread: overBudget}, image != ""
+		known := first(image, dcgmVariables(c))
+		return known, exporterVerdict{unread: overBudget}, known != ""
 	}
 	cc := readContainer(c)
 	exporter, l, found := cc.exporterLaunch(image)
-	exporter = first(exporter, image)
+	exporter = first(exporter, image, dcgmVariables(c))
 	if exporter == "" {
 		return "", v, false
 	}
@@ -687,18 +721,30 @@ func selects(selector, labels map[string]string) bool {
 	return true
 }
 
-// proxyInFront reports a kube-rbac-proxy next to the exporter that lets no path
-// through without a token or a client certificate.
-func proxyInFront(spec map[string]any, exporter string) bool {
-	return slices.ContainsFunc(model.Containers(spec), func(c map[string]any) bool {
-		repo, _, _ := advisory.SplitImage(model.Str(c, "image"))
-		if cname(c) == exporter || path.Base(repo) != "kube-rbac-proxy" {
-			return false
+// protectedProxy reports a kube-rbac-proxy that lets no path through without a
+// token or a client certificate.
+func protectedProxy(c map[string]any) bool {
+	repo, _, _ := advisory.SplitImage(model.Str(c, "image"))
+	if path.Base(repo) != "kube-rbac-proxy" {
+		return false
+	}
+	words := append(model.Strings(c, "command"), model.Strings(c, "args")...)
+	_, ignored := dashFlag(words, "ignore-paths")
+	return !ignored
+}
+
+// passesOn lists the ports of the other containers that serve while the pod
+// runs and may hand the exporter's metrics to a caller: all of them but a
+// protected proxy.
+func passesOn(spec map[string]any, exporter string) (ports []int, others bool) {
+	var kept []any
+	for _, c := range model.Slice(spec, "containers") {
+		if cname(c) == exporter || !protectedProxy(c) {
+			kept = append(kept, map[string]any(c))
 		}
-		words := append(model.Strings(c, "command"), model.Strings(c, "args")...)
-		_, ignored := dashFlag(words, "ignore-paths")
-		return !ignored
-	})
+	}
+	rest := map[string]any{"containers": kept, "initContainers": spec["initContainers"]}
+	return otherPorts(rest, exporter)
 }
 
 // metricsOutcomes answers for every exporter of a pod.
@@ -742,8 +788,8 @@ func metricsOutcomes(res model.Resource, spec map[string]any, all []model.Resour
 		ports := []int{v.port}
 		local := v.host == "localhost" || loopbackHost(v.host)
 		if local && v.unread == "" {
-			others, any := otherPorts(spec, name)
-			if pod.hostNetwork || !any || proxyInFront(spec, name) {
+			others, any := passesOn(spec, name)
+			if !any {
 				one(outcomeLimited, "it listens on loopback")
 				continue
 			}
@@ -753,6 +799,21 @@ func metricsOutcomes(res model.Resource, spec map[string]any, all []model.Resour
 		if sc.fromCluster && len(sc.namespaces) > 0 && !slices.Contains(sc.namespaces, ns) && !pod.hostNetwork {
 			one(outcomeNote, "its namespace is outside --namespace, so its NetworkPolicies and Services were not read")
 			continue
+		}
+		// besideOpen says why the exporter is not out of reach although its
+		// own port is.
+		besideOpen := func() string {
+			others, any := passesOn(spec, name)
+			if !any || local {
+				return ""
+			}
+			for _, port := range others {
+				if r := reachable(all, ns, pod, port, sc); r.open || r.notJudged != "" {
+					return "NetworkPolicy keeps other namespaces from the exporter's port, but another container of the pod serves " +
+						"on a port that it may not, and whether that one passes the metrics on is not read"
+				}
+			}
+			return ""
 		}
 		var note, wrongType, how string
 		var found *reach
@@ -790,6 +851,10 @@ func metricsOutcomes(res model.Resource, spec map[string]any, all []model.Resour
 			one(outcomeNote, "NetworkPolicy keeps other namespaces from the pod, but "+how+
 				", and whether NetworkPolicy limits that traffic depends on the network plugin")
 		default:
+			if why := besideOpen(); why != "" {
+				one(outcomeNote, why)
+				continue
+			}
 			one(outcomeLimited, "NetworkPolicy lets no other namespace reach it")
 		}
 	}

@@ -250,6 +250,10 @@ func (o Options) skip(r Rule) (Skip, bool) {
 	if len(partly) > 0 {
 		detail = append(detail, "read only part of "+strings.Join(partly, ", "))
 	}
+	// A scanner role made before this rule cannot list Services.
+	if r.Check == "gpu-metrics-open" && o.FromCluster && o.NotCollected["Service"] {
+		detail = append(detail, "if the scanner role is from an earlier release, apply the current deploy/scanner-rbac.yaml again")
+	}
 	if len(detail) > 0 {
 		return Skip{RuleID: r.ID, Reason: SkipNotCollected, Partial: true, Detail: strings.Join(detail, "; ")}, true
 	}
