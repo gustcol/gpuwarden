@@ -260,6 +260,10 @@ fingerprint:
 | GPW-059 | the network segment. Each tenant on it has a finding of its own |
 | GPW-060 | trust or spoof checking |
 | GPW-061 | nothing else, there is one per network and namespace |
+| GPW-062 | the container and the setting: a variable, a group of limit variables or a mount |
+| GPW-063 | the volume, its type, and for NFS the server and path |
+| GPW-064 | the container and the switch, not the address or the protocols |
+| GPW-065 | the product that shares the GPU |
 | GPW-300 | the runtime class, or that there is none |
 | GPW-301 | the runtime class and its handler |
 | GPW-302 | the names of all the Kata annotations it reports, not their values |
@@ -274,7 +278,7 @@ fingerprint:
 | GPW-321 | the StorageClass, and the namespace if it is one you declared confidential |
 | GPW-323 | an RDMA device, a secondary network, or both |
 | GPW-130 | nothing else |
-| GPW-056, GPW-113 | the component and its version |
+| GPW-056, GPW-113 | the component and its version, and the namespace for a finding about one tenant's server or a scheduler outside the platform namespaces |
 | GPW-104 | the value of `SelectTypeParameters` |
 | GPW-105 | nothing else |
 | GPW-201 (shared partition) | the partition number and the tenants in it |

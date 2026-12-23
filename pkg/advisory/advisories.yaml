@@ -1,5 +1,5 @@
-# Known isolation flaws in the GPU stack and in Slurm, used by GPW-056 and
-# GPW-113. This is a dated snapshot, not a feed: a version with no entry here
+# Known isolation flaws in the GPU stack, in Slurm, and in schedulers and
+# inference servers that run on GPU clusters, used by GPW-056 and GPW-113. This is a dated snapshot, not a feed: a version with no entry here
 # is not known to be safe. See "Known-vulnerable versions" in README.md for how
 # to update it. Add an entry only after reading the primary source.
 #
@@ -10,6 +10,13 @@
 # 620.70.10, the RTX row in 620.73.04. The Tesla value is used. Its Tesla R595
 # row is also labelled "R620"; the platform column and the RTX row say R595.
 # It has no row for R610 or R615, so a fixed version there is not judged.
+#
+# Schedulers and inference servers: "from" is the oldest affected version where
+# the source names one. A GHSA id stands where the vendor names no CVE. These
+# entries are a selection, not every advisory of these projects. vLLM and Argo
+# Workflows publish many more, some of them serious, that are not listed. Entries
+# whose source disagrees with itself are left out. "No known flaw" therefore
+# says little for these components.
 
 # Components with release branches. "parts" is how many leading numbers name a
 # branch. "current" lists the branches the newest advisories cover: a version on
@@ -70,7 +77,7 @@ advisories:
     fixed: "1.17.4"
     affected: "All versions up to and including 1.17.3"
     severity: high
-    condition: "NVIDIA says CVE-2025-23359 does not affect CDI use"
+    condition: "CVE-2025-23359 does not affect CDI use, NVIDIA says"
     source: https://github.com/NVIDIA/product-security/blob/main/2025/5616/5616.md
     checked: 2026-12-22
   - component: gpu-operator
@@ -78,7 +85,7 @@ advisories:
     fixed: "24.9.2"
     affected: "All versions up to and including 24.9.1"
     severity: high
-    condition: "NVIDIA says CVE-2025-23359 does not affect CDI use"
+    condition: "CVE-2025-23359 does not affect CDI use, NVIDIA says"
     source: https://github.com/NVIDIA/product-security/blob/main/2025/5616/5616.md
     checked: 2026-12-22
   - component: container-toolkit
@@ -86,7 +93,7 @@ advisories:
     fixed: "1.17.8"
     affected: "All versions up to and including 1.17.7 (CDI mode only for versions prior to 1.17.5)"
     severity: critical
-    condition: "versions before 1.17.5 are affected by CVE-2025-23266 and CVE-2025-23267 only in CDI mode"
+    condition: "CVE-2025-23266 and CVE-2025-23267 affect versions before 1.17.5 only in CDI mode"
     source: https://github.com/NVIDIA/product-security/blob/main/2025/5659/5659.md
     checked: 2026-12-22
   - component: gpu-operator
@@ -94,7 +101,7 @@ advisories:
     fixed: "25.3.2"
     affected: "All versions up to and including 25.3.1 (CDI mode only for versions prior to 25.3.1)"
     severity: critical
-    condition: "versions before 25.3.1 are affected by CVE-2025-23266 and CVE-2025-23267 only in CDI mode"
+    condition: "CVE-2025-23266 and CVE-2025-23267 affect versions before 25.3.1 only in CDI mode"
     source: https://github.com/NVIDIA/product-security/blob/main/2025/5659/5659.md
     checked: 2026-12-22
   - component: container-toolkit
@@ -400,3 +407,564 @@ advisories:
     affected: "releases of 26.05 before 26.05.4"
     source: https://lists.schedmd.com/mailman3/hyperkitty/list/slurm-users@lists.schedmd.com/thread/3YAYJNR6YFN6NLR3S5GVOI6BOTMEZUG5/
     checked: 2026-12-22
+  - component: vllm
+    cves: [CVE-2026-48746]
+    from: "0.3.0"
+    fixed: "0.22.0"
+    affected: ">=0.3.0, patched >=0.22.0"
+    severity: critical
+    condition: "CVE-2026-48746 does not affect a server behind an RFC-conforming web server such as nginx"
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-94f4-hr76-p5j6
+    checked: 2026-12-23
+  - component: vllm
+    cves: [GHSA-gjxg-fg82-xghr]
+    from: "0.6.5"
+    fixed: "0.35.0"
+    affected: ">= 0.6.5, < 0.35.0"
+    severity: medium
+    condition: "GHSA-gjxg-fg82-xghr needs an overlapping --root-path"
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-gjxg-fg82-xghr
+    checked: 2026-12-23
+  - component: vllm
+    cves: [GHSA-mcj5-2fwq-8jq4]
+    fixed: "0.35.0"
+    affected: ">= 0.0.1, < 0.35.0"
+    severity: medium
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-mcj5-2fwq-8jq4
+    checked: 2026-12-23
+  - component: vllm
+    cves: [GHSA-4whr-rc7m-8h52]
+    from: "0.27.0"
+    fixed: "0.35.0"
+    affected: ">= 0.27.0, < 0.35.0"
+    severity: medium
+    condition: "GHSA-4whr-rc7m-8h52 needs NIXL push"
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-4whr-rc7m-8h52
+    checked: 2026-12-23
+  - component: vllm
+    cves: [CVE-2026-114054]
+    fixed: "0.31.0"
+    affected: "< 0.31.0"
+    severity: medium
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-rh6f-3x46-j33q
+    checked: 2026-12-23
+  - component: vllm
+    cves: [CVE-2026-105752]
+    fixed: "0.30.0"
+    affected: "< 0.30.0"
+    severity: low
+    condition: "CVE-2026-105752 matters where requests carry cache_salt"
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-935w-9g4m-p28p
+    checked: 2026-12-23
+  - component: vllm
+    cves: [CVE-2026-137475]
+    from: "0.21.0"
+    fixed: "0.28.0"
+    affected: ">= 0.21.0, < 0.28.0"
+    severity: medium
+    condition: "CVE-2026-137475 needs the V1 model runner"
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-fpch-3xrf-7q96
+    checked: 2026-12-23
+  - component: vllm
+    cves: [CVE-2026-53923]
+    from: "0.5.5"
+    fixed: "0.24.0"
+    affected: ">= 0.5.5, patched >=0.24.0"
+    severity: medium
+    condition: "CVE-2026-53923 needs a GGUF model"
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-5jv2-g5wq-cmr4
+    checked: 2026-12-23
+  - component: vllm
+    cves: [CVE-2025-46570]
+    fixed: "0.9.0"
+    affected: "< 0.9.0"
+    severity: low
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-4qjh-9fv9-r85r
+    checked: 2026-12-23
+  - component: vllm
+    cves: [CVE-2025-47277]
+    from: "0.6.5"
+    fixed: "0.8.5"
+    affected: ">=0.6.5,<0.8.5"
+    severity: critical
+    condition: "CVE-2025-47277 needs PyNcclPipe with the V0 engine"
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-hjq4-87xh-g4fv
+    checked: 2026-12-23
+  - component: vllm
+    cves: [CVE-2025-32444]
+    from: "0.6.5"
+    fixed: "0.8.5"
+    affected: ">=0.6.5, patched v0.8.5"
+    severity: critical
+    condition: "CVE-2025-32444 needs the Mooncake integration"
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-hj4w-hm2g-p6w5
+    checked: 2026-12-23
+  - component: vllm
+    cves: [CVE-2025-25183]
+    fixed: "0.7.2"
+    affected: "<0.7.2"
+    severity: low
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-rm76-4mrf-v9r8
+    checked: 2026-12-23
+  - component: sglang
+    cves: [CVE-2026-15978]
+    from: "0.4.0"
+    fixed: "1.0.0"
+    affected: ">= 0.4.0, < 1.0.0"
+    severity: critical
+    condition: "CVE-2026-15978 applies only to servers started without API keys, the default before 1.0.0"
+    source: https://github.com/sgl-project/sglang/security/advisories/GHSA-cpqq-22v3-2wfm
+    checked: 2026-12-23
+  - component: sglang
+    cves: [CVE-2026-15977]
+    from: "0.5.8"
+    fixed: "1.0.0"
+    affected: ">= 0.5.8, < 1.0.0"
+    severity: high
+    source: https://github.com/sgl-project/sglang/security/advisories/GHSA-r8xv-p3w3-58q4
+    checked: 2026-12-23
+  - component: sglang
+    cves: [CVE-2026-93088]
+    from: "0.5.11"
+    fixed: "1.0.0"
+    affected: ">= 0.5.11, < 1.0.0"
+    severity: critical
+    condition: "CVE-2026-93088 needs diffusion disaggregated serving"
+    source: https://github.com/sgl-project/sglang/security/advisories/GHSA-fm7p-7wpc-xq28
+    checked: 2026-12-23
+  - component: sglang
+    cves: [CVE-2026-127222]
+    from: "0.5.8"
+    fixed: "0.5.22"
+    affected: ">= 0.5.8, < 0.5.22"
+    severity: high
+    source: https://github.com/sgl-project/sglang/security/advisories/GHSA-g9rw-rvrw-h747
+    checked: 2026-12-23
+  - component: sglang
+    cves: [CVE-2026-7301]
+    from: "0.5.5"
+    fixed: "0.5.22"
+    affected: ">= 0.5.5, < 0.5.22"
+    severity: critical
+    condition: "CVE-2026-7301 needs diffusion serving with a wildcard --host"
+    source: https://github.com/sgl-project/sglang/security/advisories/GHSA-f86f-x7qc-88rq
+    checked: 2026-12-23
+  - component: sglang
+    cves: [CVE-2026-15969]
+    from: "0.5.4"
+    fixed: "0.5.21"
+    affected: ">= 0.5.4.post1, < 0.5.21"
+    severity: critical
+    source: https://github.com/sgl-project/sglang/security/advisories/GHSA-fpcf-r8v9-57v9
+    checked: 2026-12-23
+  - component: sglang
+    cves: [CVE-2026-3060]
+    from: "0.5.7"
+    fixed: "0.5.21"
+    affected: ">= 0.5.7, < 0.5.21"
+    severity: critical
+    condition: "CVE-2026-3060 needs encoder disaggregation"
+    source: https://github.com/sgl-project/sglang/security/advisories/GHSA-xmq5-469h-5mwf
+    checked: 2026-12-23
+  - component: sglang
+    cves: [CVE-2026-3059]
+    from: "0.5.5"
+    fixed: "0.5.10"
+    affected: ">= 0.5.5, < 0.5.10"
+    severity: critical
+    condition: "CVE-2026-3059 needs diffusion serving"
+    source: https://github.com/sgl-project/sglang/security/advisories/GHSA-3cp7-c6q2-94xr
+    checked: 2026-12-23
+  - component: triton
+    cves: [CVE-2025-23323, CVE-2025-23324, CVE-2025-23325, CVE-2025-23326,
+      CVE-2025-23327, CVE-2025-23335]
+    fixed: "25.05"
+    affected: "All versions prior to 25.05"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5687/5687.md
+    checked: 2026-12-23
+  - component: triton
+    cves: [CVE-2025-23322, CVE-2025-23331]
+    fixed: "25.06"
+    affected: "All versions prior to 25.06"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5687/5687.md
+    checked: 2026-12-23
+  - component: triton
+    cves: [CVE-2025-23310, CVE-2025-23311, CVE-2025-23317, CVE-2025-23318,
+      CVE-2025-23319, CVE-2025-23268, CVE-2025-23320, CVE-2025-23321,
+      CVE-2025-23333, CVE-2025-23334]
+    fixed: "25.07"
+    affected: "All versions prior to 25.07"
+    severity: critical
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5687/5687.md
+    checked: 2026-12-23
+  - component: triton
+    cves: [CVE-2025-23268]
+    fixed: "25.07"
+    affected: "All versions prior to 25.07"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5691/5691.md
+    checked: 2026-12-23
+  - component: triton
+    cves: [CVE-2025-23316, CVE-2025-23328, CVE-2025-23329, CVE-2025-23336]
+    fixed: "25.08"
+    affected: "All versions prior to 25.08"
+    severity: critical
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5691/5691.md
+    checked: 2026-12-23
+  - component: triton
+    cves: [CVE-2025-33238, CVE-2025-33254, CVE-2026-24158]
+    fixed: "26.01"
+    affected: "All versions prior to 26.01"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5790/5790.md
+    checked: 2026-12-23
+  - component: triton
+    cves: [CVE-2026-24146, CVE-2026-24173, CVE-2026-24174, CVE-2026-24175,
+      CVE-2026-24147]
+    fixed: "26.02"
+    affected: "All versions prior to r26.02"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5816/5816.md
+    checked: 2026-12-23
+  - component: triton
+    cves: [CVE-2026-24207, CVE-2026-24213, CVE-2026-24214, CVE-2026-24209,
+      CVE-2026-24210, CVE-2026-24206, CVE-2026-24215, CVE-2026-24208]
+    fixed: "26.03"
+    affected: "All versions prior to r26.03"
+    severity: critical
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5828/5828.md
+    checked: 2026-12-23
+  - component: triton
+    cves: [CVE-2026-24264, CVE-2026-24266]
+    fixed: "26.04"
+    affected: "0.0 - 26.03"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5848/5848.md
+    checked: 2026-12-23
+  - component: triton
+    cves: [CVE-2026-47476, CVE-2026-47477, CVE-2026-47478, CVE-2026-47479,
+      CVE-2026-47480, CVE-2026-47482, CVE-2026-47481]
+    fixed: "26.05"
+    affected: "0.0 - 26.04"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5853/5853.md
+    checked: 2026-12-23
+  - component: triton
+    cves: [CVE-2026-47630, CVE-2026-47629, CVE-2026-47628, CVE-2026-47627,
+      CVE-2026-47606]
+    fixed: "26.06"
+    affected: "0.0-26.05"
+    severity: critical
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5865/5865.md
+    checked: 2026-12-23
+  - component: triton
+    cves: [CVE-2026-47625]
+    fixed: "26.04"
+    affected: "0.0-26.03"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5875/5875.md
+    checked: 2026-12-23
+  - component: triton
+    cves: [CVE-2026-16497]
+    fixed: "26.07"
+    affected: "0.0-26.06"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5875/5875.md
+    checked: 2026-12-23
+  - component: triton
+    cves: [CVE-2026-100969, CVE-2026-100965]
+    fixed: "26.05"
+    affected: "0 to 26.04"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5923/5923.md
+    checked: 2026-12-23
+  - component: dynamo
+    cves: [CVE-2026-47612]
+    fixed: "1.1.0"
+    affected: "0 to v1.0.0"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5842/5842.md
+    checked: 2026-12-23
+  - component: dynamo
+    cves: [CVE-2026-24254, CVE-2026-24253, CVE-2026-24255]
+    fixed: "1.1.1"
+    affected: "0 to v1.1.0"
+    severity: critical
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5842/5842.md
+    checked: 2026-12-23
+  - component: dynamo
+    cves: [CVE-2026-47623, CVE-2026-47613, CVE-2026-47614, CVE-2026-47615,
+      CVE-2026-47616, CVE-2026-47617, CVE-2026-47618, CVE-2026-47619,
+      CVE-2026-47621]
+    fixed: "1.2.0"
+    affected: "0 to v1.1.0"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5842/5842.md
+    checked: 2026-12-23
+  - component: dynamo
+    cves: [CVE-2026-47620, CVE-2026-47622]
+    fixed: "1.3.0"
+    affected: "0 to v1.2.0"
+    severity: medium
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5842/5842.md
+    checked: 2026-12-23
+  - component: dynamo
+    cves: [CVE-2026-67470]
+    fixed: "1.5.1"
+    affected: "0 to 1.5.0"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5916/5916.md
+    checked: 2026-12-23
+  - component: dynamo
+    cves: [CVE-2026-67471, CVE-2026-67469, CVE-2026-67468, CVE-2026-67467,
+      CVE-2026-67463, CVE-2026-67461, CVE-2026-67460, CVE-2026-67459,
+      CVE-2026-67458, CVE-2026-67457, CVE-2026-65146]
+    fixed: "1.6.0"
+    affected: "0 to 1.5.9"
+    severity: critical
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5916/5916.md
+    checked: 2026-12-23
+  - component: dynamo
+    cves: [CVE-2026-47474]
+    fixed: "1.6.2"
+    affected: "0 to 1.6.1"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5916/5916.md
+    checked: 2026-12-23
+  - component: yunikorn
+    cves: [CVE-2026-97146]
+    fixed: "1.10.0"
+    affected: "before 1.10.0"
+    severity: medium
+    source: https://cveawg.mitre.org/api/cve/CVE-2026-97146
+    checked: 2026-12-23
+  - component: yunikorn
+    cves: [CVE-2026-92393]
+    fixed: "1.10.0"
+    affected: "before 1.10.0"
+    severity: low
+    source: https://cveawg.mitre.org/api/cve/CVE-2026-92393
+    checked: 2026-12-23
+  - component: volcano
+    cves: [CVE-2025-32777]
+    fixed: "1.9.1"
+    affected: "< v1.11.2, < v1.10.2, < v1.9.1"
+    severity: high
+    condition: "CVE-2025-32777 needs a compromised Elastic service or extender plugin"
+    source: https://github.com/volcano-sh/volcano/security/advisories/GHSA-hg79-fw4p-25p8
+    checked: 2026-12-23
+  - component: volcano
+    cves: [CVE-2025-32777]
+    from: "1.10.0"
+    fixed: "1.10.2"
+    affected: "< v1.11.2, < v1.10.2, < v1.9.1"
+    severity: high
+    condition: "CVE-2025-32777 needs a compromised Elastic service or extender plugin"
+    source: https://github.com/volcano-sh/volcano/security/advisories/GHSA-hg79-fw4p-25p8
+    checked: 2026-12-23
+  - component: volcano
+    cves: [CVE-2025-32777]
+    from: "1.11.0"
+    fixed: "1.11.2"
+    affected: "< v1.11.2, < v1.10.2, < v1.9.1"
+    severity: high
+    condition: "CVE-2025-32777 needs a compromised Elastic service or extender plugin"
+    source: https://github.com/volcano-sh/volcano/security/advisories/GHSA-hg79-fw4p-25p8
+    checked: 2026-12-23
+  - component: volcano
+    cves: [CVE-2026-44247]
+    fixed: "1.12.4"
+    affected: "<v1.14.2, <v1.13.3, <1.12.4"
+    severity: medium
+    source: https://github.com/volcano-sh/volcano/security/advisories/GHSA-8wxp-xxp2-rcgx
+    checked: 2026-12-23
+  - component: volcano
+    cves: [CVE-2026-44247]
+    from: "1.13.0"
+    fixed: "1.13.3"
+    affected: "<v1.14.2, <v1.13.3, <1.12.4"
+    severity: medium
+    source: https://github.com/volcano-sh/volcano/security/advisories/GHSA-8wxp-xxp2-rcgx
+    checked: 2026-12-23
+  - component: volcano
+    cves: [CVE-2026-44247]
+    from: "1.14.0"
+    fixed: "1.14.2"
+    affected: "<v1.14.2, <v1.13.3, <1.12.4"
+    severity: medium
+    source: https://github.com/volcano-sh/volcano/security/advisories/GHSA-8wxp-xxp2-rcgx
+    checked: 2026-12-23
+  - component: volcano
+    cves: [GHSA-j38h-7pfq-cxmw]
+    from: "1.15.0"
+    fixed: "1.15.2"
+    affected: ">= 1.15.0, < 1.15.2"
+    severity: medium
+    source: https://github.com/volcano-sh/volcano/security/advisories/GHSA-j38h-7pfq-cxmw
+    checked: 2026-12-23
+  - component: argo-workflows
+    cves: [CVE-2026-31892]
+    from: "2.9.0"
+    fixed: "3.7.11"
+    affected: ">=2.9.0, <3.7.11"
+    severity: high
+    source: https://github.com/argoproj/argo-workflows/security/advisories/GHSA-3wf5-g532-rcrr
+    checked: 2026-12-23
+  - component: argo-workflows
+    cves: [CVE-2026-28229]
+    from: "3.7.0"
+    fixed: "3.7.11"
+    affected: ">= 3.7.0, <3.7.11"
+    severity: critical
+    source: https://github.com/argoproj/argo-workflows/security/advisories/GHSA-56px-hm34-xqj5
+    checked: 2026-12-23
+  - component: argo-workflows
+    cves: [CVE-2026-42296]
+    fixed: "3.7.14"
+    affected: "<3.7.14"
+    severity: high
+    source: https://github.com/argoproj/argo-workflows/security/advisories/GHSA-3775-99mw-8rp4
+    checked: 2026-12-23
+  - component: argo-workflows
+    cves: [CVE-2026-54526]
+    fixed: "3.7.15"
+    affected: "<3.7.15"
+    severity: high
+    source: https://github.com/argoproj/argo-workflows/security/advisories/GHSA-48p8-g2fx-3wwm
+    checked: 2026-12-23
+  - component: argo-workflows
+    cves: [CVE-2026-31892]
+    from: "4.0.0"
+    fixed: "4.0.2"
+    affected: ">=4.0.0, <4.0.2"
+    severity: high
+    source: https://github.com/argoproj/argo-workflows/security/advisories/GHSA-3wf5-g532-rcrr
+    checked: 2026-12-23
+  - component: argo-workflows
+    cves: [CVE-2026-28229]
+    from: "4.0.0"
+    fixed: "4.0.2"
+    affected: ">=4.0.0, <4.0.2"
+    severity: critical
+    source: https://github.com/argoproj/argo-workflows/security/advisories/GHSA-56px-hm34-xqj5
+    checked: 2026-12-23
+  - component: argo-workflows
+    cves: [CVE-2026-42296]
+    from: "4.0.0"
+    fixed: "4.0.5"
+    affected: ">=4.0.0, <4.0.5"
+    severity: high
+    source: https://github.com/argoproj/argo-workflows/security/advisories/GHSA-3775-99mw-8rp4
+    checked: 2026-12-23
+  - component: argo-workflows
+    cves: [CVE-2026-42295]
+    from: "4.0.0"
+    fixed: "4.0.5"
+    affected: ">=4.0.0, < 4.0.5"
+    severity: high
+    source: https://github.com/argoproj/argo-workflows/security/advisories/GHSA-7vf8-2cr6-54mf
+    checked: 2026-12-23
+  - component: argo-workflows
+    cves: [CVE-2026-42297]
+    from: "4.0.0"
+    fixed: "4.0.5"
+    affected: ">=4.0.0, < 4.0.5"
+    severity: high
+    source: https://github.com/argoproj/argo-workflows/security/advisories/GHSA-xchc-cqwg-g76q
+    checked: 2026-12-23
+  - component: argo-workflows
+    cves: [CVE-2026-54526]
+    from: "4.0.0"
+    fixed: "4.0.6"
+    affected: ">=4.0.0, < 4.0.6"
+    severity: high
+    source: https://github.com/argoproj/argo-workflows/security/advisories/GHSA-48p8-g2fx-3wwm
+    checked: 2026-12-23
+  - component: argo-workflows
+    cves: [GHSA-q65w-j2vp-47c4]
+    from: "4.1.0"
+    fixed: "4.1.4"
+    affected: ">= 4.1.0, < 4.1.4"
+    severity: high
+    source: https://github.com/argoproj/argo-workflows/security/advisories/GHSA-q65w-j2vp-47c4
+    checked: 2026-12-23
+  - component: sglang
+    cves: [CVE-2026-126021]
+    from: "0.5.10"
+    fixed: "0.5.23"
+    affected: ">= 0.5.10rc0, < 0.5.23"
+    severity: critical
+    condition: "CVE-2026-126021 needs the video generation API with frame interpolation"
+    source: https://github.com/sgl-project/sglang/security/advisories/GHSA-6c2x-4694-jcfw
+    checked: 2026-12-23
+  - component: sglang
+    cves: [CVE-2026-15976]
+    from: "0.5.8"
+    fixed: "0.5.23"
+    affected: ">= 0.5.8, < 0.5.23"
+    severity: critical
+    condition: "CVE-2026-15976 needs a legacy .tar checkpoint to be loaded"
+    source: https://github.com/sgl-project/sglang/security/advisories/GHSA-f4vj-wx52-xw47
+    checked: 2026-12-23
+  - component: vllm
+    cves: [CVE-2026-116176]
+    from: "0.9.2"
+    fixed: "0.24.0"
+    affected: ">= 0.9.2, < 0.24.0"
+    severity: high
+    condition: "CVE-2026-116176 needs the P2pNcclConnector"
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-vfp2-c8pq-v6h6
+    checked: 2026-12-23
+  - component: vllm
+    cves: [CVE-2025-29783]
+    from: "0.6.5"
+    fixed: "0.8.0"
+    affected: ">=0.6.5,<0.8.0"
+    severity: critical
+    condition: "CVE-2025-29783 needs the Mooncake integration"
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-x3m8-f7g5-qhm7
+    checked: 2026-12-23
+  - component: argo-workflows
+    cves: [GHSA-vm9v-p987-xm32]
+    from: "3.0.0"
+    fixed: "4.0.12"
+    affected: ">= 3.0.0 (v3, no patched version); >= 4.0.0, < 4.0.12"
+    severity: high
+    condition: "GHSA-vm9v-p987-xm32 needs an attacker who can write to the artifact storage a workflow reads, and no 3.x release has the fix"
+    source: https://github.com/argoproj/argo-workflows/security/advisories/GHSA-vm9v-p987-xm32
+    checked: 2026-12-23
+  - component: argo-workflows
+    cves: [GHSA-vm9v-p987-xm32]
+    from: "4.1.0"
+    fixed: "4.1.4"
+    affected: ">= 4.1.0, < 4.1.4"
+    severity: high
+    condition: "GHSA-vm9v-p987-xm32 needs an attacker who can write to the artifact storage a workflow reads"
+    source: https://github.com/argoproj/argo-workflows/security/advisories/GHSA-vm9v-p987-xm32
+    checked: 2026-12-23
+  - component: vllm
+    cves: [CVE-2026-22778]
+    from: "0.8.3"
+    fixed: "0.14.1"
+    affected: ">= 0.8.3, < 0.14.1"
+    severity: critical
+    condition: "CVE-2026-22778 needs a served video model"
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-4r2x-xpjr-7cvv
+    checked: 2026-12-23
+  - component: argo-workflows
+    cves: [CVE-2025-66626]
+    fixed: "3.6.14"
+    affected: "< 3.6.14"
+    severity: high
+    source: https://github.com/advisories/GHSA-xrqc-7xgx-c9vh
+    checked: 2026-12-23
+  - component: argo-workflows
+    cves: [CVE-2025-66626]
+    from: "3.7.0"
+    fixed: "3.7.5"
+    affected: ">= 3.7.0, < 3.7.5"
+    severity: high
+    source: https://github.com/advisories/GHSA-xrqc-7xgx-c9vh
+    checked: 2026-12-23

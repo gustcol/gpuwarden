@@ -82,6 +82,10 @@ var checks = map[string]checkFunc{
 	"secnet-shared-segment":  checkSharedSegment,
 	"secnet-vf":              checkVirtualFunction,
 	"secnet-no-policy":       checkNoMultiNetworkPolicy,
+	"vgpu-limits-off":        checkVGPULimitsOff,
+	"inline-network-volume":  checkInlineNetworkVolume,
+	"inference-admin-switch": checkInferenceSwitch,
+	"gpu-share-tenants":      checkSharedFractions,
 }
 
 func podFlag(field, msg string) checkFunc {

@@ -395,11 +395,11 @@ rules:
     remediation: Replace the ClusterRoleBinding to system:authenticated (or another group that holds every user) with RoleBindings in the namespaces of the teams that run batch work. This is the shape of CVE-2025-10725.
 
   - id: GPW-056
-    title: GPU stack runs a version with a known isolation flaw
+    title: GPU stack, scheduler or inference server runs a version with a known isolation flaw
     severity: high
     check: gpu-vulnerable-version
     controls: ["tenant-isolation/patching"]
-    remediation: Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. The advisory list is a dated snapshot, so no finding does not mean the version is safe.
+    remediation: Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.
 
   - id: GPW-057
     title: Tenant pod can reach MIG capabilities
@@ -407,6 +407,34 @@ rules:
     check: mig-capability
     controls: ["tenant-isolation/gpu-partitioning"]
     remediation: Remove privileged, the host /proc mount or the NVIDIA_MIG_CONFIG_DEVICES and NVIDIA_MIG_MONITOR_DEVICES settings. MIG capabilities let a container manage or watch the instances other tenants use.
+
+  - id: GPW-062
+    title: Tenant pod turns off the GPU memory or core limits of HAMi or Volcano vGPU
+    severity: high
+    check: vgpu-limits-off
+    controls: ["tenant-isolation/gpu-sharing"]
+    remediation: Remove CUDA_DISABLE_CONTROL, GPU_CORE_UTILIZATION_POLICY, the CUDA_DEVICE_MEMORY_LIMIT and CUDA_DEVICE_SM_LIMIT variables and any mount over /etc/ld.so.preload or /overrideEnv from tenant workloads, and deny them, with the hami.io/limit-delivery annotation, by an admission policy in tenant namespaces. The limits are cooperative even when on, so put tenants that do not trust each other on separate GPUs or MIG instances.
+
+  - id: GPW-063
+    title: Tenant pod mounts a network volume written straight into the pod
+    severity: high
+    check: inline-network-volume
+    controls: ["tenant-isolation/storage"]
+    remediation: Move the mount to a PersistentVolumeClaim bound to a volume the platform created. The restricted Pod Security Standard rejects the built-in types and flexVolume but allows inline CSI, so reject those with an admission policy, or remove Ephemeral from the volumeLifecycleModes of the driver's CSIDriver object. NFS is reported at high severity, the other types at medium. A storage provisioner in its own namespace needs --platform-namespaces.
+
+  - id: GPW-064
+    title: Inference server turns on an administration or development interface
+    severity: medium
+    check: inference-admin-switch
+    controls: ["tenant-isolation/network"]
+    remediation: Turn the switch off where callers are not trusted. Where it is needed (reinforcement learning with vLLM, model reload with Triton), let only the trainer or an administrator reach the port with a NetworkPolicy or an authenticating proxy, and do not serve other users from that server.
+
+  - id: GPW-065
+    title: Tenants share GPUs through HAMi, Volcano vGPU or KAI fractions
+    severity: medium
+    check: gpu-share-tenants
+    controls: ["tenant-isolation/gpu-sharing"]
+    remediation: A software memory limit protects against overuse, not against a hostile tenant. Keep GPU shares to one tenant per node pool, or give tenants MIG instances or whole GPUs.
 
   - id: GPW-058
     title: Tenant pod attaches a network from another tenant's namespace

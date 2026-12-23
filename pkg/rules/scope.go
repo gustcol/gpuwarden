@@ -129,6 +129,7 @@ var checkNeeds = map[string][]string{
 	"secnet-shared-segment":  {kindNetDef, "Pod"},
 	"secnet-vf":              {kindNetDef, "Pod"},
 	"secnet-no-policy":       {kindNetDef, kindMultiNetPolicy, "Pod"},
+	"gpu-share-tenants":      {"Pod"},
 }
 
 // gpuSharingKinds are what the sharing rules read: the ClusterPolicy or
@@ -146,7 +147,8 @@ func NeedsClusterView(rs []Rule) bool {
 	for _, r := range rs {
 		if sharingChecks[r.Check] || r.Check == "gpu-node-shared" || r.Check == "gpu-node-replicas" ||
 			r.Check == "gpu-node-mig-state" || r.Check == "dra-no-quota" || r.Check == "gpu-vulnerable-version" ||
-			secnetChecks[r.Check] {
+			secnetChecks[r.Check] ||
+			r.Check == "gpu-share-tenants" {
 			return true
 		}
 	}
@@ -168,6 +170,9 @@ var checkPartial = map[string][]string{
 	"dra-admin-access": {"Namespace"},
 	// Without nodes it still judges the pods that request a MIG device.
 	"mig-capability": {"Node"},
+	// Without nodes it cannot tell that HAMi serves a request that names no
+	// memory or core share.
+	"vgpu-limits-off": {"Node"},
 }
 
 var sccGrantKinds = []string{"SecurityContextConstraints", "Role", "RoleBinding", "ClusterRole", "ClusterRoleBinding"}
@@ -176,8 +181,8 @@ var sccGrantKinds = []string{"SecurityContextConstraints", "Role", "RoleBinding"
 const (
 	SkipPlatform     = "platform"      // the rule is for another platform: informational
 	SkipNotCollected = "not-collected" // an input could not be read: the scan is incomplete
-	// SkipNotJudged marks what an encryption or secondary network rule could
-	// not judge, or that it is not known whether confidential computing is
+	// SkipNotJudged marks what an encryption, secondary network, volume or
+	// inference rule could not judge, or that it is not known whether confidential computing is
 	// claimed. It does not make the scan incomplete. The confidential rules
 	// report their gaps under a claim as SkipSetting, which does.
 	SkipNotJudged = "not-judged"
@@ -284,6 +289,11 @@ type scope struct {
 	// sevs holds, during one check call, severities that replace the rule's
 	// own for single messages. See severity.
 	sevs map[string]string
+	// local marks, during one check call, messages about one tenant's own
+	// object under a rule whose findings are otherwise cluster wide.
+	local map[string]bool
+	// fractions caches the tenants that ask for GPU shares, per product.
+	fractions map[string][]string
 	// system tells platform namespaces apart. It ignores --include-system
 	// and --namespace: those choose what to report on, not who is a tenant.
 	system func(ns string) bool

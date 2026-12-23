@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 75,
+    "ruleCount": 79,
     "bySeverity": {
       "critical": 9,
-      "high": 34,
+      "high": 36,
       "low": 7,
-      "medium": 25
+      "medium": 27
     },
     "rules": [
       {
@@ -568,7 +568,7 @@
       },
       {
         "id": "GPW-056",
-        "title": "GPU stack runs a version with a known isolation flaw",
+        "title": "GPU stack, scheduler or inference server runs a version with a known isolation flaw",
         "severity": "high",
         "platforms": [
           "kubernetes",
@@ -619,6 +619,46 @@
       {
         "id": "GPW-061",
         "title": "Tenant secondary network without a MultiNetworkPolicy",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-062",
+        "title": "Tenant pod turns off the GPU memory or core limits of HAMi or Volcano vGPU",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-063",
+        "title": "Tenant pod mounts a network volume written straight into the pod",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-064",
+        "title": "Inference server turns on an administration or development interface",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true
+      },
+      {
+        "id": "GPW-065",
+        "title": "Tenants share GPUs through HAMi, Volcano vGPU or KAI fractions",
         "severity": "medium",
         "platforms": [
           "kubernetes",

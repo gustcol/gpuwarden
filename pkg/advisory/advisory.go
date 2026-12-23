@@ -1,9 +1,9 @@
 // Copyright 2026 Brainiacs B.V.
 // SPDX-License-Identifier: Apache-2.0
 
-// Package advisory holds the known isolation flaws of the GPU stack and of
-// Slurm, as a dated snapshot built into the binary, and matches versions
-// against it. Nothing here touches the network.
+// Package advisory holds the known isolation flaws of the GPU stack, of Slurm,
+// and of schedulers and inference servers that run on GPU clusters, as a dated
+// snapshot built into the binary, and matches versions against it. Nothing here touches the network.
 //
 // The one rule that matters: a version that cannot be read or judged is
 // Unknown. It is never reported as affected and never as fine.
@@ -35,15 +35,25 @@ const (
 	GPUDriver        = "gpu-driver"
 	KAIScheduler     = "kai-scheduler"
 	Slurm            = "slurm"
+	VLLM             = "vllm"
+	SGLang           = "sglang"
+	Triton           = "triton"
+	Dynamo           = "dynamo"
+	YuniKorn         = "yunikorn"
+	Volcano          = "volcano"
+	ArgoWorkflows    = "argo-workflows"
 )
 
-var components = []string{ContainerToolkit, GPUOperator, GPUDriver, KAIScheduler, Slurm}
+var components = []string{ContainerToolkit, GPUOperator, GPUDriver, KAIScheduler, Slurm,
+	VLLM, SGLang, Triton, Dynamo, YuniKorn, Volcano, ArgoWorkflows}
 
-// Advisory is one fix: the versions older than Fixed (on Branch, when set)
-// have the flaws in CVEs.
+// Advisory is one fix: the versions older than Fixed (on Branch, when set, or
+// not older than From) have the flaws in CVEs. An id is a CVE id, or the
+// vendor's GHSA id where the vendor's advisory names no CVE.
 type Advisory struct {
 	Component string   `yaml:"component"`
 	Branch    string   `yaml:"branch"`
+	From      string   `yaml:"from"` // oldest affected version; empty for all older
 	CVEs      []string `yaml:"cves"`
 	Fixed     string   `yaml:"fixed"`
 	Affected  string   `yaml:"affected"` // the source's own wording
@@ -69,9 +79,12 @@ type DB struct {
 func Default() (*DB, error) { return Load(defaultData) }
 
 var (
-	cvePattern    = regexp.MustCompile(`^CVE-\d{4}-\d{4,}$`)
+	idPattern     = regexp.MustCompile(`^(CVE-\d{4}-\d{4,}|GHSA(-[23456789cfghjmpqrvwx]{4}){3})$`)
 	releaseFormat = regexp.MustCompile(`^\d{1,9}\.\d{1,9}\.\d{1,9}$`)
-	branchFormat  = regexp.MustCompile(`^\d{1,9}(\.\d{1,9})?$`)
+	// Triton releases are numbered year.month.
+	calendarFormat = regexp.MustCompile(`^\d{2}\.\d{2}$`)
+	fourParts      = regexp.MustCompile(`^(v?\d+\.\d+\.\d+)\.(\d+)`)
+	branchFormat   = regexp.MustCompile(`^\d{1,9}(\.\d{1,9})?$`)
 )
 
 // Load parses and strictly validates an advisory list: unknown fields, a
@@ -126,14 +139,21 @@ func (db *DB) validate(a Advisory) error {
 	}
 	cves := map[string]bool{}
 	for _, c := range a.CVEs {
-		if !cvePattern.MatchString(c) || cves[c] {
+		if !idPattern.MatchString(c) || cves[c] {
 			return fmt.Errorf("bad or repeated CVE id %q", c)
 		}
 		cves[c] = true
 	}
 	v, ok := ParseVersion(a.Fixed)
-	if !ok || !releaseFormat.MatchString(a.Fixed) {
+	release := releaseFormat
+	if a.Component == Triton {
+		release = calendarFormat
+	}
+	if !ok || !release.MatchString(a.Fixed) {
 		return fmt.Errorf("fixed %q is not a full release version", a.Fixed)
+	}
+	if a.From != "" && (!release.MatchString(a.From) || a.Branch != "" || compareParts(parts(a.From), v.Parts) >= 0) {
+		return fmt.Errorf("from %q is not a release older than fixed %s", a.From, a.Fixed)
 	}
 	b, branched := db.Branches[a.Component]
 	switch {
@@ -152,6 +172,16 @@ func (db *DB) validate(a Advisory) error {
 	}
 	if _, err := time.Parse(time.DateOnly, a.Checked); err != nil {
 		return fmt.Errorf("checked %q is not a date (YYYY-MM-DD)", a.Checked)
+	}
+	// One finding joins the conditions of several entries, so each says which
+	// flaw it limits.
+	if a.Condition != "" && !slices.ContainsFunc(a.CVEs, func(id string) bool { return strings.HasPrefix(a.Condition, id+" ") }) {
+		return fmt.Errorf("condition %q does not start with an id of the entry", a.Condition)
+	}
+	// Slurm's announcements rate nothing. Every other source here does, and an
+	// entry without it would be ranked as the rule is.
+	if a.Severity == "" && a.Component != Slurm {
+		return errors.New("no severity")
 	}
 	switch a.Severity {
 	case "", "low", "medium", "high", "critical":
@@ -180,7 +210,7 @@ var (
 	// X.Y or X.Y.Z with an optional "v", then an optional suffix that starts
 	// with a separator (a vendor or distribution tag such as -ubuntu20.04,
 	// -ubi8, -1.el9) or a release candidate written without one (0rc1).
-	versionPattern = regexp.MustCompile(`^v?(\d{1,9})\.(\d{1,9})(?:\.(\d{1,9}))?((?:[-+_~]|rc\d)[0-9A-Za-z.+_~-]*)?$`)
+	versionPattern = regexp.MustCompile(`^v?(\d{1,9})\.(\d{1,9})(?:\.(\d{1,9}))?((?:[-+_~]|rc\d|\.post\d)[0-9A-Za-z.+_~-]*)?$`)
 	preRelease     = regexp.MustCompile(`(?i)(^|[-+_~.]|\d)(rc|alpha|beta|pre|dev)([-.]?\d|$|[-+_~.])`)
 )
 
@@ -256,6 +286,11 @@ func (db *DB) Match(component, raw string) Result {
 	if !slices.ContainsFunc(db.Advisories, func(a Advisory) bool { return a.Component == component }) {
 		return Result{Reason: "no advisories for " + component}
 	}
+	// vLLM has released four part versions such as v0.10.1.1, a later build of
+	// the third part.
+	if component == VLLM {
+		raw = fourParts.ReplaceAllString(raw, "$1.post$2")
+	}
 	v, ok := ParseVersion(raw)
 	if !ok {
 		return Result{Reason: "not a readable version"}
@@ -268,6 +303,9 @@ func (db *DB) Match(component, raw string) Result {
 			continue
 		}
 		if branched && compareParts(v.Parts, parts(a.Branch)) != 0 {
+			continue
+		}
+		if a.From != "" && compareParts(v.Parts, parts(a.From)) < 0 {
 			continue
 		}
 		fixed := parts(a.Fixed)

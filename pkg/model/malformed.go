@@ -5,6 +5,7 @@ package model
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -105,6 +106,16 @@ func Malformed(r Resource) string {
 		}
 	}
 	where := strings.Join(path, ".") + "."
+	var meta map[string]any = r
+	if len(path) > 1 {
+		meta = Map(r, path[:len(path)-1]...)
+	}
+	if why := wrongAnnotation(Map(meta, "metadata", "annotations")); why != "" {
+		return why
+	}
+	if why := wrongVolume(cur, where); why != "" {
+		return why
+	}
 	for _, f := range podFields {
 		if why := wrongField(cur, f, where); why != "" {
 			return why
@@ -128,6 +139,9 @@ func Malformed(r Resource) string {
 				if why := wrongField(c, f, where+k+"[]."); why != "" {
 					return why
 				}
+			}
+			if why := wrongEntry(c, where+k+"[]."); why != "" {
+				return why
 			}
 		}
 	}
@@ -159,7 +173,7 @@ const (
 var (
 	podFields = []field{
 		{"hostPID", aBool}, {"hostIPC", aBool}, {"hostNetwork", aBool}, {"automountServiceAccountToken", aBool},
-		{"runtimeClassName", aString}, {"volumes", aList}, {"securityContext", aMap}, {"securityContext.runAsNonRoot", aBool},
+		{"runtimeClassName", aString}, {"schedulerName", aString}, {"volumes", aList}, {"securityContext", aMap}, {"securityContext.runAsNonRoot", aBool},
 		{"securityContext.runAsUser", aNumber}, {"securityContext.seccompProfile", aMap},
 	}
 	metadataFields  = []field{{"metadata.annotations", aMap}, {"metadata.labels", aMap}}
@@ -192,6 +206,80 @@ var (
 		"CiliumClusterwideNetworkPolicy": ciliumFields,
 	}
 )
+
+// The annotations rules read. Every annotation value is a string to the API
+// server, and these are the ones a rule would take for "not set" otherwise.
+var readAnnotations = []string{"gpu-fraction", "gpu-memory", "gpu-fraction-container-name", "hami.io/limit-delivery",
+	"nvidia.com/vgpu-mode", "volcano.sh/vgpu-mode"}
+
+func wrongAnnotation(ann map[string]any) string {
+	for key, v := range ann {
+		read := slices.Contains(readAnnotations, key) || strings.HasPrefix(key, "nvidia.com/container.")
+		if _, text := v.(string); read && v != nil && !text {
+			return "a GPU sharing annotation is not a string"
+		}
+	}
+	return ""
+}
+
+// volumeSources are the volume types that rules read as a map.
+var volumeSources = []field{{"nfs", aMap}, {"iscsi", aMap}, {"fc", aMap}, {"cephfs", aMap}, {"rbd", aMap},
+	{"glusterfs", aMap}, {"csi", aMap}, {"csi.driver", aString}, {"flexVolume", aMap}, {"flexVolume.driver", aString},
+	{"hostPath", aMap}}
+
+func wrongVolume(spec map[string]any, where string) string {
+	list, _ := spec["volumes"].([]any)
+	for _, item := range list {
+		v, isMap := item.(map[string]any)
+		if !isMap {
+			return where + "volumes has an entry that is not a map"
+		}
+		for _, f := range volumeSources {
+			if why := wrongField(v, f, where+"volumes[]."); why != "" {
+				return why
+			}
+		}
+	}
+	return ""
+}
+
+// wrongEntry looks inside the lists of a container: a word, a variable or a
+// mount of the wrong type would otherwise be dropped without a trace.
+func wrongEntry(c map[string]any, where string) string {
+	// Only what JSON decodes to is judged here: a caller's own Go types are
+	// reported by the loader that takes them.
+	for _, k := range []string{"command", "args", "envFrom"} {
+		switch c[k].(type) {
+		case string, bool, int, int64, uint64, float64, map[string]any:
+			return where + k + " is not a list"
+		}
+	}
+	for _, k := range []string{"command", "args"} {
+		list, _ := c[k].([]any)
+		for _, item := range list {
+			if _, text := item.(string); item != nil && !text {
+				return where + k + " has an entry that is not a string"
+			}
+		}
+	}
+	for _, check := range []struct {
+		list  string
+		field field
+	}{{"env", field{"name", aString}}, {"env", field{"value", aString}}, {"env", field{"valueFrom", aMap}},
+		{"envFrom", field{"prefix", aString}}, {"volumeMounts", field{"mountPath", aString}}} {
+		list, _ := c[check.list].([]any)
+		for _, item := range list {
+			m, isMap := item.(map[string]any)
+			if !isMap {
+				return where + check.list + " has an entry that is not a map"
+			}
+			if why := wrongField(m, check.field, where+check.list+"[]."); why != "" {
+				return why
+			}
+		}
+	}
+	return ""
+}
 
 // wrongField says that a field holds another type than the rules expect, or "".
 func wrongField(m map[string]any, f field, where string) string {

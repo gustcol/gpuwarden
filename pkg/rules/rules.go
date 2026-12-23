@@ -307,7 +307,7 @@ func evaluate(ctx context.Context, rs []Rule, resources []model.Resource, opts O
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			sc.noted, sc.sevs, sc.keys, sc.gone = nil, nil, nil, nil
+			sc.noted, sc.sevs, sc.keys, sc.gone, sc.local = nil, nil, nil, nil, nil
 			msgs := check(res, resources, sc)
 			if err := ctx.Err(); err != nil {
 				return nil, err // the check may have stopped halfway
@@ -333,7 +333,7 @@ func evaluate(ctx context.Context, rs []Rule, resources []model.Resource, opts O
 						AffectedNamespace: ns,
 						Message:           msg + evidenceSuffix(rule.Evidence), Evidence: rule.Evidence,
 						Controls: rule.Controls, Remediation: rule.Remediation,
-						ClusterWide: rule.Check == "gpu-vulnerable-version", NoObject: rule.Check == "gpu-vulnerable-version",
+						ClusterWide: rule.Check == "gpu-vulnerable-version" && !sc.local[msg], NoObject: rule.Check == "gpu-vulnerable-version",
 						Key: sc.keys[msg], Absent: sc.gone[msg],
 					})
 				}

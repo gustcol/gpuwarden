@@ -1,0 +1,46 @@
+# The same areas done right: GPW-062 to GPW-065 and the scheduler and server
+# entries of GPW-056 must stay quiet.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vgpu-share
+  namespace: tenant-good
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      resources:
+        limits: {nvidia.com/gpu: 1, nvidia.com/gpumem: 3000}
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
+      volumeMounts: [{name: data, mountPath: /data}]
+  volumes:
+    - name: data
+      persistentVolumeClaim: {claimName: team-data}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: vllm
+  namespace: tenant-good
+spec:
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: vllm
+      image: vllm/vllm-openai:v0.35.0
+      args: ["--model", "m", "--enable-lora"]
+      env: [{name: VLLM_SERVER_DEV_MODE, value: "0"}]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]
