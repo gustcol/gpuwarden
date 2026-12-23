@@ -243,8 +243,8 @@ func TestSkipReasons(t *testing.T) {
 	}
 }
 
-// A finding about the cluster is reported on the first object that shows it. It
-// stays the same alert when that is another one.
+// A finding about the cluster is reported on the first object that shows it. Its
+// identity stays when that is another one.
 func TestClusterFindingKeepsItsIdentity(t *testing.T) {
 	id := func(path string) string {
 		d, _ := build(t, sarif.Input{Version: "t", Rules: catalogue(t),

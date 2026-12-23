@@ -5,6 +5,7 @@ package rules_test
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -168,6 +169,12 @@ func TestSharedSegmentNotJudged(t *testing.T) {
 		"malformed":                  {nad("team-a", "net", "", `{"type":`) + use, "not valid JSON"},
 		"config on the node":         {nad("team-a", "net", "", "") + use, "file on the node"},
 		"config is not a string":     {"apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata: {name: net, namespace: team-a}\nspec: {config: {type: macvlan}}\n", "not a string"},
+		"spec is not a map":          {"apiVersion: k8s.cni.cncf.io/v1\nkind: NetworkAttachmentDefinition\nmetadata: {name: net, namespace: team-a}\nspec: [a]\n", "not a map"},
+		"type is a number":           {nad("team-a", "net", "", `{"type":5}`), "not a string"},
+		"plugin type is a number":    {nad("team-a", "net", "", `{"plugins":[{"type":5}]}`), "not a string"},
+		"topology is a number":       {nad("team-a", "net", "", `{"type":"ovn-k8s-cni-overlay","topology":5}`), "not a string"},
+		"resource name is a number":  {strings.Replace(nad("team-a", "net", "NAME", `{"type":"sriov","vlan":100}`), `"NAME"`, "5", 1), "not a string"},
+		"annotation is a list":       {strings.Replace(netPod("team-a", "a", "net"), `: "net"}`, ": [net]}", 1), "annotation"},
 		"no type":                    {nad("team-a", "net", "", `{"name":"x"}`), "no plugin type"},
 		"empty plugin list":          {nad("team-a", "net", "", `{"plugins":[]}`), "no plugin type"},
 		"plugins not a list":         {nad("team-a", "net", "", `{"plugins":{}}`), "not a list"},
@@ -188,8 +195,16 @@ func TestSharedSegmentNotJudged(t *testing.T) {
 		if got := noteOf(notes, ruleSegment); !strings.Contains(got, c.contains) || !strings.Contains(got, "not judged") {
 			t.Errorf("%s: want a note containing %q, got %q", name, c.contains, got)
 		}
-		if rules.Incomplete(notes) {
-			t.Errorf("%s: must not make the scan incomplete", name)
+		// What cannot be read must not close an alert. In a cluster it stays a
+		// note: any tenant can store such a config there.
+		wrong := slices.Contains([]string{"malformed", "config is not a string", "spec is not a map", "plugins not a list",
+			"type is a number", "plugin type is a number", "topology is a number", "wrong field type", "resource name is a number",
+			"unreadable annotation", "annotation object, no list", "annotation is a list"}, name)
+		if rules.Incomplete(notes) != wrong {
+			t.Errorf("%s: incomplete = %v, want %v", name, !wrong, wrong)
+		}
+		if rules.Incomplete(secnetNotes(t, c.manifest, rules.Options{FromCluster: true})) {
+			t.Errorf("%s: a tenant could keep a live scan incomplete", name)
 		}
 	}
 }

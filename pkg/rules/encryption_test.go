@@ -322,7 +322,8 @@ func TestVolumeClassNull(t *testing.T) {
 	}
 }
 
-// A value of the wrong type ends in a finding or a note.
+// A value of the wrong type ends in a finding or makes the scan incomplete: a
+// note alone would let a pull request close an alert.
 func TestWrongTypesAreSaid(t *testing.T) {
 	sealed := "apiVersion: storage.k8s.io/v1\nkind: StorageClass\nmetadata: {name: d, annotations: {storageclass.kubernetes.io/is-default-class: 'true'}}\nprovisioner: driver.longhorn.io\nparameters: {encrypted: 'true'}"
 	claim := func(meta, spec string) string {
@@ -340,10 +341,21 @@ func TestWrongTypesAreSaid(t *testing.T) {
 		"default annotation is bool": {"GPW-321", docs(strings.Replace(sealed, "'true'}}", "true}}", 1), claim("", "{}")), "not a string"},
 		"network type is a number":   {"GPW-322", docs(on, ovnOdd+"{defaultNetwork: {type: 5}}"), "not a string"},
 		"default network is a list":  {"GPW-322", docs(on, ovnOdd+"{defaultNetwork: [a]}"), "not a string"},
+		"template is a number":       {"GPW-321", docs(sealed, "apiVersion: apps/v1\nkind: StatefulSet\nmetadata: {name: s, namespace: team}\nspec: {volumeClaimTemplates: [5]}"), "not a map"},
+		"template metadata":          {"GPW-321", docs(sealed, "apiVersion: apps/v1\nkind: StatefulSet\nmetadata: {name: s, namespace: team}\nspec: {volumeClaimTemplates: [{metadata: [a], spec: {}}]}"), "not a map"},
+		"template annotations":       {"GPW-321", docs(sealed, "apiVersion: apps/v1\nkind: StatefulSet\nmetadata: {name: s, namespace: team}\nspec: {volumeClaimTemplates: [{metadata: {annotations: [a]}, spec: {}}]}"), "not a map"},
+		"provisioner is a number":    {"GPW-321", docs(sc("c", "5", ""), pvc("team", "a", "c")), "wrong type"},
+		"EBS encrypted is a bool":    {"GPW-321", docs(sc("c", "ebs.csi.aws.com", "encrypted: true"), pvc("team", "a", "c")), "wrong type"},
+		"EBS parameters are a list":  {"GPW-321", docs(strings.Replace(sc("c", "ebs.csi.aws.com", ""), "{}", "[a]", 1), pvc("team", "a", "c")), "wrong type"},
+		"API server label":           {"GPW-320", strings.Replace(kubeAPIServer("a", "kube-system", ""), "component: kube-apiserver", "component: 5", 1), "not a string"},
+		"Calico v4 is a string":      {"GPW-322", felix("wireguardEnabled: 'false', wireguardEnabledV6: true"), "not true or false"},
+		"Calico v6 is a string":      {"GPW-322", felix("wireguardEnabled: true, wireguardEnabledV6: 'true'"), "not true or false"},
+		"IPsec mode is a number":     {"GPW-322", ovn("ipsecConfig: {mode: 5}"), "not a string"},
+		"Cilium beside ztunnel":      {"GPW-322", cilium("kube-system", "enable-ztunnel: 'true', enable-wireguard: true"), "not a string"},
 	} {
 		got := judge(t, c.manifest, rules.Options{})
-		if s := got.said(c.id, rules.SkipNotJudged); !strings.Contains(s, c.want) {
-			t.Errorf("%s: %q %+v", name, s, got.findings)
+		if s := got.said(c.id, rules.SkipSetting); !strings.Contains(s, c.want) || !rules.Incomplete(got.skips) {
+			t.Errorf("%s: %q %+v %+v", name, s, got.findings, got.skips)
 		}
 	}
 	for name, c := range map[string]struct{ id, manifest string }{
@@ -356,6 +368,20 @@ func TestWrongTypesAreSaid(t *testing.T) {
 	} {
 		if got := judge(t, c.manifest, rules.Options{}); len(got.of(c.id)) != 1 {
 			t.Errorf("%s: %+v %+v", name, got.findings, got.skips)
+		}
+	}
+}
+
+// A value that can be read and is not known stays a note.
+func TestUnknownValuesDoNotMakeTheScanIncomplete(t *testing.T) {
+	for name, manifest := range map[string]string{
+		"encryption type": apiServer("rot13"),
+		"provisioner":     docs(sc("c", "vendor.example/disk", ""), pvc("team", "a", "c")),
+		"class":           pvc("team", "a", "gone"),
+		"IPsec mode":      ovn("ipsecConfig: {mode: Sometimes}"),
+	} {
+		if got := judge(t, manifest, rules.Options{}); rules.Incomplete(got.skips) {
+			t.Errorf("%s: %+v", name, got.skips)
 		}
 	}
 }

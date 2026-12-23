@@ -181,7 +181,7 @@ const (
 	GapEmpty            GapReason = "empty"             // a manifest, or the whole input, holds no object
 	GapNotCollected     GapReason = "not-collected"     // from Input.NotCollected or PartlyRead, also for each rule that needs it
 	GapUnknownKind      GapReason = "unknown-kind"      // a name in one of those two that no rule knows
-	GapSettingUnknown   GapReason = "setting-unknown"   // a rule under a claim of confidential computing could not judge a setting
+	GapSettingUnknown   GapReason = "setting-unknown"   // a rule under a claim of confidential computing could not judge a setting, or a value has the wrong type
 	GapUnknownNamespace GapReason = "unknown-namespace" // a namespace or pattern in Options that matches nothing
 )
 

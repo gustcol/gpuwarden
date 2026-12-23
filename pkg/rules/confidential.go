@@ -84,6 +84,12 @@ func (s *scope) unknown(format string, args ...any) {
 	s.notes = append(s.notes, note{SkipNotJudged, fmt.Sprintf(format, args...)})
 }
 
+// wrongType records a value that the API server would refuse. The rules cannot
+// see what was meant, so unlike an unknown value it makes the scan incomplete.
+func (s *scope) wrongType(format string, args ...any) {
+	s.notes = append(s.notes, note{SkipSetting, fmt.Sprintf(format, args...)})
+}
+
 // uncovered records what a passing setting leaves open.
 func (s *scope) uncovered(format string, args ...any) {
 	s.notes = append(s.notes, note{SkipNotCovered, fmt.Sprintf(format, args...)})

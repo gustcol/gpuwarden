@@ -466,9 +466,13 @@ Notes on these four:
   to be the same network.
 - What cannot be judged is not a finding. It is listed as `not-judged` in the
   report and leaves the exit code alone: `spec.config` that is missing (the
-  file is on the node) or cannot be read, an SR-IOV network without the
-  `resourceName` annotation, an annotation Multus would refuse, a referenced
-  network that is not in the scanned objects, and the cases below.
+  file is on the node), an SR-IOV network without the `resourceName`
+  annotation, a network name Multus would refuse, a referenced network that is
+  not in the scanned objects, and the cases below.
+- In files, a value of the wrong type or JSON that cannot be read is listed as
+  `setting-unknown`, and the scan exits 3. With `--live` a broken CNI
+  configuration stays `not-judged`, because any tenant could store one and keep
+  every scan incomplete.
 - The CNI types macvlan, ipvlan, vlan, sriov, ib-sriov and ipoib are judged.
   tuning, bandwidth, portmap, firewall, sbr, vrf, route-override, rdma and loopback
   put no pod on a wire and are ignored, as is `ovn-k8s-cni-overlay` without a
@@ -765,7 +769,9 @@ broker that was not found.
 A `--namespace` scan of another namespace than the declared ones keeps its exit
 code and says they were not checked. Without a claim, and for the encryption
 rules, what cannot be seen (a managed control plane, an unknown storage driver
-or network plugin) is noted as not judged and the exit code stays as it was.
+or network plugin) is noted as not judged and the exit code stays as it was. A
+value of the wrong type, such as `storageClassName: 7`, makes the scan incomplete
+(exit 3).
 
 `ordinaryHandlers` tells the rules that a handler of yours is not confidential.
 Names are exact. A built-in confidential or development handler is refused, a

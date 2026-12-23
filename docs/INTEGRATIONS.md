@@ -809,10 +809,13 @@ different objects or problems. The same object written twice in one file is told
 apart by order. An object with only a `generateName` has no name, so that prefix
 is used too.
 
-An alert closes and a new one opens when the file or the object is renamed. A
-problem of the whole cluster, such as a vulnerable version (GPW-056), is reported
-on the first object that shows it. Its identity leaves out the file and the
-object, so it stays when another object comes first.
+An alert closes and a new one opens when the file or the object is renamed.
+GitHub also does that when the same result is
+[reported in another file](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support),
+whatever its fingerprint says. This matters for a problem of the whole cluster,
+such as a vulnerable version (GPW-056), which is reported on one object that shows
+it. Its fingerprint leaves out the file and the object, but when an object in
+another file takes its place, expect GitHub to close the alert and open a new one.
 
 GitHub reads only `primaryLocationLineHash`, so the identity is stored under that
 name. The bare fingerprint is next to it as `gpuwarden/v1`, to match an alert
@@ -835,7 +838,10 @@ SARIF `invocations` object. So:
 - A rule that ran and could not judge something, or that says what a setting
   leaves open, gives a note or a warning. Rules for another platform, or for
   confidential computing that nothing claims, are listed as not applicable. None
-  of these makes the scan incomplete.
+  of these makes the scan incomplete. So a change to a value that can be read but
+  that the rule does not know, such as an unknown StorageClass provisioner, can
+  still close an alert. Look at the notes of a scan that closes one. A value of
+  the wrong type makes the scan incomplete instead.
 - Each file or object that was not checked is also a result (GPW-000, medium),
   so it is visible in GitHub.
 - The example workflow uploads a branch scan only when it is complete. In a

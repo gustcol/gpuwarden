@@ -390,7 +390,7 @@ func Build(in Input) (Log, error) {
 			id = hash(fingerprint, l.Path, prefix)
 			if f.NoObject {
 				// The problem was only seen here first, so another file could
-				// take its place.
+				// take its place. GitHub still opens a new alert for a new path.
 				id = hash(fingerprint)
 			}
 		}
