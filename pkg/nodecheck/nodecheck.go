@@ -72,6 +72,9 @@ type Options struct {
 	// one. Tests replace them, to stall or to give files to other users.
 	statFD    func(path string) (fileStat, error)
 	statEntry func(path string) (fileStat, error)
+	// statOpen is about a file that is already open, so it cannot be about
+	// another one than the content came from.
+	statOpen func(f *os.File) (fileStat, error)
 	// readLink reads where an open file points, in the second look at a
 	// process.
 	readLink func(path string) (string, error)
@@ -144,6 +147,9 @@ func newHost(opt Options) *host {
 	}
 	if opt.statEntry == nil {
 		opt.statEntry = func(path string) (fileStat, error) { return statNoSync(path, false) }
+	}
+	if opt.statOpen == nil {
+		opt.statOpen = func(f *os.File) (fileStat, error) { return fromInfo(f.Stat()) }
 	}
 	h := &host{opt: opt, stopBy: time.Now().Add(opt.Timeout - opt.Timeout/10)}
 	h.procs = sync.OnceValues(h.readProcs)

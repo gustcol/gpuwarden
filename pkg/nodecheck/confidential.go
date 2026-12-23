@@ -77,17 +77,18 @@ func (h *host) ccRelevant() (ccFacts, *Result) {
 	return f, early
 }
 
-// claimed says that a Kata configuration in use asks for a confidential guest.
-func (h *host) claimed() (bool, *Result) {
+// claimed says that a Kata configuration in use asks for a confidential
+// guest. It is only asked where SNP is off and nothing is expected, so a file
+// that can't be judged is no claim there; unjudged says which.
+func (h *host) claimed() (yes bool, unjudged string) {
 	s := h.kata()
-	switch {
-	case s.confidential() > 0:
-		return true, nil
-	case len(s.unread) > 0:
-		r := unknown("whether the node claims a TEE is not known: " + s.unread[0])
-		return false, &r
+	if s.confidential() > 0 {
+		return true, ""
 	}
-	return false, nil
+	if len(s.unread) > 0 {
+		unjudged = "; " + s.unread[0]
+	}
+	return false, unjudged
 }
 
 // missingState is the state of something that a setup of this kind needs.
@@ -224,16 +225,13 @@ func (h *host) ccCPUHost() Result {
 		if h.opt.ExpectConfidential {
 			return r
 		}
-		claimed, early := h.claimed()
-		switch {
-		case early != nil:
-			return *early
-		case claimed:
+		claimed, unjudged := h.claimed()
+		if claimed {
 			r.State = Warning
 			return r
 		}
 		return Result{State: NotApplicable, Message: "node reports " + kind +
-			" host support without SEV-SNP, and no Kata configuration in use sets confidential_guest = true"}
+			" host support without SEV-SNP, and no Kata configuration in use sets confidential_guest = true" + unjudged}
 	case !h.opt.ExpectConfidential:
 		return Result{State: NotApplicable}
 	case f.flags["hypervisor"] && !f.kvmAMD && !f.kvmIntel:
@@ -387,12 +385,8 @@ func (h *host) ccIOMMUMode() Result {
 		if !f.flags["sev_snp"] && !f.sev && !f.sevES {
 			return Result{State: NotApplicable}
 		}
-		claimed, early := h.claimed()
-		switch {
-		case early != nil:
-			return *early
-		case !claimed:
-			return Result{State: NotApplicable}
+		if claimed, unjudged := h.claimed(); !claimed {
+			return Result{State: NotApplicable, Message: strings.TrimPrefix(unjudged, "; ")}
 		}
 	}
 	words, err := h.cmdline()
@@ -422,9 +416,10 @@ var kataRoots = []string{
 }
 
 type kataConfig struct {
+	real string // with links followed
 	path string // as found, below the root
 	conf tomlTable
-	// installed is false for a file kata-deploy ships but has not set up.
+	// installed is false for a file that is shipped and not set up.
 	installed    bool
 	confidential []string // hypervisor tables with confidential_guest = true
 	cocoDev      bool
@@ -490,7 +485,7 @@ func (s kataScan) confidential() (n int) {
 // readKata reads every Kata configuration file with the drop-ins next to it.
 func (h *host) readKata() kataScan {
 	var s kataScan
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	entries := 0
 	var walk func(dir string, depth int)
 	walk = func(dir string, depth int) {
@@ -527,25 +522,28 @@ func (h *host) readKata() kataScan {
 				}
 				continue
 			}
-			if seen[full] || (!info.IsDir() && !isTOML) {
-				continue
-			}
-			seen[full] = true
-			if info.IsDir() {
-				if depth >= maxKataDepth {
-					s.cannot(p, errTooMany)
-					continue
+			if !info.IsDir() {
+				// Every name of a file counts: one may be how it is set up.
+				if isTOML {
+					s.add(h, p, full)
 				}
-				walk(p, depth+1)
 				continue
 			}
-			s.add(h, p, full)
+			if depth >= maxKataDepth {
+				s.cannot(p, errTooMany)
+				continue
+			}
+			// A folder met again higher up is read again, further down.
+			if at, ok := seen[full]; !ok || depth+1 < at {
+				seen[full] = depth + 1
+				walk(p, depth+1)
+			}
 		}
 	}
 	for _, root := range kataRoots {
 		if full, err := h.resolve(root); err == nil {
-			if !seen[full] {
-				seen[full] = true
+			if at, ok := seen[full]; !ok || at > 0 {
+				seen[full] = 0
 				walk(root, 0)
 			}
 		} else if !missing(err) {
@@ -556,30 +554,16 @@ func (h *host) readKata() kataScan {
 }
 
 func (s *kataScan) add(h *host, listed, full string) {
-	c := kataConfig{path: listed, installed: true}
+	c := kataConfig{path: listed, installed: !h.shipped(listed, full)}
 	rel, err := filepath.Rel(h.opt.Root, full)
 	if err == nil {
 		err = h.rootOnly(listed)
 	}
-	if err == nil {
+	known := slices.IndexFunc(s.files, func(f kataConfig) bool { return f.real == full })
+	if err == nil && known < 0 {
 		c.conf, err = h.kataMerged(rel)
-	}
-	if err == nil {
-		c.confidential, err = confidentialTables(c.conf)
-	}
-	var dir string
-	if err == nil {
-		dir, err = h.resolve(path.Dir(listed))
-	}
-	// A file that is not a link, next to a runtimes folder, is one that
-	// kata-deploy ships and has not set up.
-	if err == nil && full == filepath.Join(dir, path.Base(listed)) {
-		info, statErr := h.stat(path.Join(path.Dir(listed), "runtimes"))
-		switch {
-		case statErr == nil:
-			c.installed = !info.IsDir()
-		case !missing(statErr):
-			err = statErr
+		if err == nil {
+			c.confidential, err = confidentialTables(c.conf)
 		}
 	}
 	if err != nil {
@@ -587,7 +571,39 @@ func (s *kataScan) add(h *host, listed, full string) {
 		return
 	}
 	c.cocoDev = strings.Contains(path.Base(listed), "coco-dev") || strings.Contains(path.Base(rel), "coco-dev")
-	s.files = append(s.files, c)
+	c.real = full
+	if known < 0 {
+		s.files = append(s.files, c)
+		return
+	}
+	f := &s.files[known]
+	if c.installed && !f.installed {
+		f.path, f.installed = c.path, true
+	}
+	f.cocoDev = f.cocoDev || c.cocoDev
+}
+
+// shipped says whether a file is only what the release put there: a
+// configuration-*.toml in a share/defaults folder, or in its runtime-rs folder,
+// that nothing has set up. configuration.toml is the one the runtime takes by
+// itself, whatever it leads to, and a name under /etc was put there by
+// somebody. kata-deploy sets up a file below runtimes/ or custom-runtimes/.
+func (h *host) shipped(listed, full string) bool {
+	if path.Base(listed) == "configuration.toml" || strings.HasPrefix(listed, "etc/") {
+		return false
+	}
+	if !strings.HasPrefix(filepath.Base(full), "configuration-") {
+		return false
+	}
+	for _, root := range kataRoots[1:] {
+		for _, dir := range []string{root, root + "/runtime-rs"} {
+			// A folder that can't be resolved holds no file that was.
+			if at, err := h.resolve(dir); err == nil && at == filepath.Dir(full) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // kataMerged is a file with the drop-ins of the config.d folder next to it,
@@ -949,6 +965,65 @@ const addDevTools = "add the output of nvidia-smi conf-compute -d"
 
 // judgeConfCompute reads saved output of nvidia-smi conf-compute -q, with that
 // of -d after it. A value that is there twice counts when any copy is bad.
+var errOtherUser = errors.New("belongs to another user")
+
+// readGiven reads a file named by the operator. The file and every folder and
+// link on the way must belong to root, a system account or the user running
+// the check, and nobody else may be able to write them. The file is judged by
+// its open descriptor, so it is the one the content came from.
+func (h *host) readGiven(file string) ([]byte, fs.FileInfo, error) {
+	trust := func(st fileStat) error {
+		switch {
+		case st.uid >= h.opt.MinUID && int(st.uid) != os.Geteuid():
+			return errOtherUser
+		case st.mode&syscall.S_IFMT == syscall.S_IFLNK:
+			return nil
+		case st.mode&syscall.S_IFMT == syscall.S_IFDIR && st.mode&syscall.S_ISVTX != 0:
+			return nil
+		case othersWrite(st):
+			return errUntrusted
+		}
+		return nil
+	}
+	visit := func(full string, _ fs.FileInfo) error {
+		st, err := h.opt.statEntry(full)
+		if err != nil {
+			return err
+		}
+		return trust(st)
+	}
+	if !filepath.IsAbs(file) {
+		wd, err := os.Getwd()
+		if err != nil {
+			return nil, nil, err
+		}
+		file = wd + "/" + file // not cleaned: ".." comes after the links
+	}
+	anywhere := &host{opt: h.opt}
+	anywhere.opt.Root = "/"
+	if err := visit("/", nil); err != nil {
+		return nil, nil, err
+	}
+	full, err := anywhere.follow(file, visit)
+	if err != nil {
+		return nil, nil, err
+	}
+	f, info, err := openRegular(full)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	st, err := h.opt.statOpen(f)
+	if err == nil {
+		err = trust(st)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := readLimited(f)
+	return data, info, err
+}
+
 // nvidiaPCI says whether an NVIDIA display device is on the PCI bus.
 func (h *host) nvidiaPCI() (bool, error) {
 	const dir = "sys/bus/pci/devices"
@@ -1063,22 +1138,14 @@ func (h *host) ccGPUState() Result {
 	}
 	// The file is the operator's, so it is not looked for below the root.
 	name := collect.Quoted(file)
-	data, info, err := readFile(file)
-	if err != nil {
-		return unknown(name + " could not be read")
-	}
-	real, err := filepath.EvalSymlinks(file)
-	if err != nil {
-		return unknown(name + " could not be read")
-	}
-	st, err := h.opt.statEntry(real)
+	data, info, err := h.readGiven(file)
 	switch {
+	case errors.Is(err, errOtherUser):
+		return unknown(name + " is not used: it, or a folder on the way, belongs to another user")
+	case errors.Is(err, errUntrusted):
+		return unknown(name + " is not used: a user other than its owner and root can change it or a folder on the way")
 	case err != nil:
 		return unknown(name + " could not be read")
-	case othersWrite(st):
-		return unknown(name + " is not used: a user other than its owner and root can change it")
-	case st.uid >= h.opt.MinUID && int(st.uid) != os.Geteuid():
-		return unknown(name + " is not used: it belongs to another user")
 	}
 	r := judgeConfCompute(data, h.opt.ExpectConfidential)
 	old := h.staleness(info.ModTime())

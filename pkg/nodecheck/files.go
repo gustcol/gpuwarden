@@ -113,11 +113,16 @@ func readFile(full string) ([]byte, fs.FileInfo, error) {
 		return nil, nil, err
 	}
 	defer f.Close()
+	data, err := readLimited(f)
+	return data, info, err
+}
+
+func readLimited(f io.Reader) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(f, maxFileSize+1))
 	if err == nil && len(data) > maxFileSize {
 		err = errors.New("file too large")
 	}
-	return data, info, err
+	return data, err
 }
 
 var errTooMany = errors.New("too many entries")

@@ -6,6 +6,7 @@ package nodecheck
 import (
 	"fmt"
 	"os"
+	"path"
 	"strconv"
 	"strings"
 	"testing"
@@ -205,9 +206,15 @@ func TestSEVOnlyHost(t *testing.T) {
 
 	n = sevOnly()
 	n.kata("etc/kata-containers/configuration.toml", "[hypervisor.qemu\n")
+	// On a plain host a file that can't be judged is not a claim, and says why.
 	rep = n.run(false)
-	want(t, rep, "cc-cpu-host", Unknown)
-	want(t, rep, "cc-iommu-mode", Unknown)
+	says(t, rep, "cc-cpu-host", NotApplicable, "could not be read or parsed")
+	says(t, rep, "cc-iommu-mode", NotApplicable, "could not be read or parsed")
+	rep = n.run(true)
+	want(t, rep, "cc-cpu-host", Critical)
+	want(t, rep, "cc-kata-config", Unknown)
+	n.param("kvm_amd", "sev_snp", "Y")
+	want(t, n.run(false), "cc-kata-config", Unknown)
 }
 
 // A CPU that reports sev_snp with SNP off matters only where somebody asks
@@ -371,6 +378,9 @@ func TestIOMMUMode(t *testing.T) {
 
 const kataDefaults = "opt/kata/share/defaults/kata-containers/"
 
+// snpSetUp is a file kata-deploy has set up, and not only shipped.
+const snpSetUp = kataDefaults + "runtimes/qemu-snp/configuration-qemu-snp.toml"
+
 const kataGood = `# a comment
 [hypervisor.qemu]
 path = "/opt/kata/bin/qemu"  # trailing comment
@@ -396,8 +406,8 @@ experimental = []
 func (n *node) kata(path, content string) { n.file(path, content, 0o644) }
 
 func TestKataConfig(t *testing.T) {
-	base := kataDefaults + "configuration-qemu-snp.toml"
-	dropIn := kataDefaults + "config.d/"
+	base := snpSetUp
+	dropIn := path.Dir(snpSetUp) + "/config.d/"
 	for name, c := range map[string]struct {
 		files map[string]string
 		state State
@@ -422,7 +432,7 @@ func TestKataConfig(t *testing.T) {
 		"annotation any":             {map[string]string{base: kataGood, dropIn + "a.toml": "[hypervisor.qemu]\nenable_annotations = [\".*\"]\n"}, Warning, "firmware"},
 		"bad annotation":             {map[string]string{base: kataGood, dropIn + "a.toml": "[hypervisor.qemu]\nenable_annotations = [\"(\"]\n"}, Unknown, ""},
 		"bad annotation and console": {map[string]string{base: kataGood, dropIn + "a.toml": "[hypervisor.qemu]\nenable_annotations = [\"(\"]\nenable_debug = true\n"}, Critical, "enable_debug"},
-		"coco-dev":                   {map[string]string{base: kataGood, kataDefaults + "configuration-qemu-coco-dev.toml": "[hypervisor.qemu]\n"}, Warning, "coco-dev"},
+		"coco-dev":                   {map[string]string{base: kataGood, kataDefaults + "runtimes/c/configuration-qemu-coco-dev.toml": "[hypervisor.qemu]\n"}, Warning, "coco-dev"},
 		"duplicate key":              {map[string]string{base: kataGood + "enable_debug = true\nenable_debug = false\n"}, Unknown, ""},
 		"duplicate table":            {map[string]string{base: kataGood + "[agent.kata]\nenable_debug = false\n"}, Unknown, ""},
 		"other spelling":             {map[string]string{base: kataGood, dropIn + "a.toml": "[Agent.kata]\nEnable_Debug = true\n"}, Unknown, ""},
@@ -524,7 +534,7 @@ func TestGPUBinding(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			n := newNode(t)
 			n.snp()
-			n.kata(kataDefaults+"configuration-qemu-nvidia-gpu-snp.toml", kataGood)
+			n.kata(snpSetUp, kataGood)
 			n.pci("0000:00:01.0", "0x1a03", "0x030000", "ast")
 			n.pci("0000:00:02.0", "0x10de", "0x068000", "")
 			for i, d := range c.drivers {
@@ -935,7 +945,7 @@ func TestDroppedErrors(t *testing.T) {
 	for _, link := range []string{"etc/kata-containers/more", kataDefaults + "runtimes"} {
 		n := newNode(t)
 		n.snp()
-		n.kata(kataDefaults+"configuration-qemu-snp.toml", kataGood)
+		n.claim()
 		n.link(link, "/"+link)
 		want(t, n.run(false), "cc-kata-config", Unknown)
 	}
@@ -1181,7 +1191,7 @@ func TestKataLimits(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			n := newNode(t)
 			n.snp()
-			n.kata(kataDefaults+"configuration-qemu-snp.toml", kataGood)
+			n.kata(snpSetUp, kataGood)
 			build(n)
 			want(t, n.run(false), "cc-kata-config", Unknown)
 		})
@@ -1194,4 +1204,173 @@ func TestKataRuntimeDebug(t *testing.T) {
 	n.kata("etc/kata-containers/configuration.toml", kataGood)
 	n.kata("etc/kata-containers/config.d/10.toml", "[runtime]\nenable_debug = true\n")
 	says(t, n.run(false), "cc-kata-config", Critical, "enable_debug = true in [runtime]")
+}
+
+// The owner and mode have to be those of the file that was read, not of what
+// the path leads to a moment later.
+func TestGPUStateSwappedFile(t *testing.T) {
+	n := newNode(t)
+	n.file("cc.txt", ccOn, 0o600)
+	file := n.path("cc.txt")
+	opt := n.options()
+	opt.ConfComputeFile = file
+	opened := opt.statOpen
+	opt.statOpen = func(f *os.File) (fileStat, error) {
+		st, err := opened(f)
+		st.uid = 4000 // the one that was read; the path now leads to root's
+		return st, err
+	}
+	says(t, Run(opt), "cc-gpu-state", Unknown, "another user")
+}
+
+func TestGPUStateFolders(t *testing.T) {
+	n := newNode(t)
+	n.file("out/saved/cc.txt", ccOn, 0o600)
+	n.link("good/cc.txt", "../out/saved/cc.txt")
+	n.mkdir("tenant")
+	n.link("tenant/cc.txt", "../out/saved/cc.txt")
+	chmod := func(p string, mode os.FileMode) {
+		if err := os.Chmod(n.path(p), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	chmod("tenant", 0o777)
+	run := func(file string, state State) {
+		t.Helper()
+		want(t, n.runFile(false, file), "cc-gpu-state", state)
+	}
+	file := n.path("out/saved/cc.txt")
+	run(file, OK)
+	run(n.path("good/cc.txt"), OK)
+	run(n.path("good")+"/../out/saved/cc.txt", OK)
+	run(n.path("tenant/cc.txt"), Unknown) // the tenant can point it anywhere
+	for _, folder := range []string{"out/saved", "out"} {
+		chmod(folder, 0o777)
+		run(file, Unknown)
+		chmod(folder, 0o777|os.ModeSticky)
+		run(file, OK)
+		chmod(folder, 0o775)
+		run(file, OK)
+		n.groups[n.path(folder)] = 100
+		run(file, Unknown)
+		delete(n.groups, n.path(folder))
+		chmod(folder, 0o755)
+		n.owners[n.path(folder)] = 4000
+		run(file, Unknown)
+		n.owners[n.path(folder)] = 999
+		run(file, OK)
+		delete(n.owners, n.path(folder))
+	}
+	t.Chdir(n.path("out"))
+	run("saved/cc.txt", OK)
+}
+
+func TestKataWalkOrder(t *testing.T) {
+	debug := strings.Replace(kataGood, "[agent.kata]\nenable_debug = false", "[agent.kata]\nenable_debug = true", 1)
+	template := kataDefaults + "configuration-snp.toml"
+	for name, link := range map[string]string{
+		"link first":                   "etc/kata-containers/configuration.toml",
+		"template first":               "usr/share/defaults/kata-containers/configuration.toml",
+		"link first in one folder":     kataDefaults + "a/configuration.toml",
+		"template first in one folder": kataDefaults + "configuration.toml",
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := newNode(t)
+			n.snp()
+			n.kata(template, debug)
+			n.link(link, "/"+template)
+			says(t, n.run(false), "cc-kata-config", Critical, "enable_debug")
+			says(t, n.run(true), "cc-kata-config", Critical, "enable_debug")
+		})
+	}
+}
+
+// A folder first met too deep is still read when it is met again higher up.
+func TestKataFolderMetTwice(t *testing.T) {
+	n := newNode(t)
+	n.snp()
+	n.kata("etc/kata-containers/a/b/c/d/e/f.toml", strings.Replace(kataGood, "debug_console_enabled = false", "debug_console_enabled = true", 1))
+	n.link("usr/share/defaults/kata-containers/e", "/etc/kata-containers/a/b/c/d/e")
+	says(t, n.run(false), "cc-kata-config", Critical, "debug_console_enabled")
+}
+
+// What the release ships is a template until something sets it up.
+func TestKataTemplatesAreNoClaim(t *testing.T) {
+	sev := func(t *testing.T) *node {
+		n := newNode(t)
+		n.amd("Y", "Y", "N")
+		n.file("proc/cmdline", "iommu=pt\n", 0o444)
+		return n
+	}
+	for _, dir := range []string{
+		kataDefaults, kataDefaults + "runtime-rs/",
+		"usr/share/defaults/kata-containers/", "usr/share/defaults/kata-containers/runtime-rs/",
+	} {
+		tmpl := dir + "configuration-qemu-snp.toml"
+		n := sev(t)
+		n.kata(tmpl, kataGood)
+		n.link(dir+"configuration-alias.toml", "configuration-qemu-snp.toml")
+		rep := n.run(false)
+		for _, id := range []string{"cc-cpu-host", "cc-iommu-mode", "cc-kata-config"} {
+			want(t, rep, id, NotApplicable)
+		}
+		rep = n.run(true)
+		want(t, rep, "cc-cpu-host", Critical)
+		says(t, rep, "cc-kata-config", Critical, "confidential_guest")
+
+		n = newNode(t)
+		n.snp()
+		n.kata(tmpl, kataGood)
+		want(t, n.run(false), "cc-kata-config", NotApplicable)
+		says(t, n.run(true), "cc-kata-config", Critical, "confidential_guest")
+	}
+	for name, build := range map[string]func(n *node){
+		"configuration.toml": func(n *node) { n.kata(kataDefaults+"configuration.toml", kataGood) },
+		"link into runtimes": func(n *node) {
+			n.kata("srv/x", "")
+			n.kata(snpSetUp, kataGood)
+			n.link(kataDefaults+"configuration-qemu-snp.toml", "runtimes/qemu-snp/configuration-qemu-snp.toml")
+		},
+		"runtimes": func(n *node) { n.kata(snpSetUp, kataGood) },
+		"custom runtimes": func(n *node) {
+			n.kata(kataDefaults+"custom-runtimes/c/configuration-c.toml", kataGood)
+		},
+		"etc": func(n *node) { n.kata("etc/kata-containers/configuration-qemu-snp.toml", kataGood) },
+		"configuration.toml to a template": func(n *node) {
+			n.kata(kataDefaults+"configuration-qemu-snp.toml", kataGood)
+			n.link(kataDefaults+"configuration.toml", "configuration-qemu-snp.toml")
+		},
+		"a folder that is a link": func(n *node) {
+			n.kata("srv/kata/share/defaults/kata-containers/configuration.toml", kataGood)
+			n.link("opt/kata", "/srv/kata")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := sev(t)
+			build(n)
+			want(t, n.run(false), "cc-cpu-host", Warning)
+		})
+	}
+	// Also where the whole of kata is somewhere else.
+	n := sev(t)
+	n.kata("srv/kata/share/defaults/kata-containers/configuration-qemu-snp.toml", kataGood)
+	n.link("opt/kata", "/srv/kata")
+	want(t, n.run(false), "cc-cpu-host", NotApplicable)
+}
+
+// The sticky bit keeps others from renaming what is in a folder. On a file it
+// protects nothing.
+func TestStickyIsForFoldersOnly(t *testing.T) {
+	n := newNode(t)
+	n.snp()
+	n.kata("etc/kata-containers/configuration.toml", kataGood)
+	n.file("cc.txt", ccOn, 0o600)
+	for _, p := range []string{"etc/kata-containers/configuration.toml", "cc.txt"} {
+		if err := os.Chmod(n.path(p), 0o666|os.ModeSticky); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rep := n.runFile(false, n.path("cc.txt"))
+	want(t, rep, "cc-kata-config", Unknown)
+	want(t, rep, "cc-gpu-state", Unknown)
 }

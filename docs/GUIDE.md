@@ -1240,8 +1240,21 @@ that when a Kata configuration in use has `confidential_guest = true`. Then:
 
 `cc-gpu-state` judges a file whenever you give it one.
 
-"In use" leaves out the files that kata-deploy ships and has not set up: those
-that are not links, in a folder that has a `runtimes` folder next to them.
+"In use" leaves out what the release only ships: a `configuration-*.toml` file
+in one of the two `share/defaults/kata-containers` folders, or in its
+`runtime-rs` folder. `configuration.toml`, links into `runtimes/`, and files
+under `runtimes/`, `custom-runtimes/` or `/etc` are in use. If you point
+containerd at a shipped file by its own name, node-check does not count it, and
+with `--expect-confidential` that is CRITICAL.
+
+A Kata file that can't be read or trusted is UNKNOWN on a node with SEV-SNP or
+TDX, or when expected. Elsewhere it claims nothing, and the message of the
+`not_applicable` result names it.
+
+kata-deploy's TEE profile (`try-kata-tee.values.yaml`) sets up the SNP and TDX
+runtimes on every node it selects, so plain nodes in that cluster get the
+claim warnings. It also installs `coco-dev`, which needs no TEE, so
+`cc-kata-config` always warns on the confidential nodes.
 
 With `--expect-confidential` you say that the node should have such a setup,
 either as a host or as a guest. A missing part is then CRITICAL.
@@ -1271,13 +1284,17 @@ Kata files are only read when root alone can change them: the file, its
 is writable by everybody or by a group other than root's. Anything else is
 UNKNOWN. The saved `nvidia-smi` file may also belong to a system account or to
 the user running the check, with the same rule on who may write it.
+That holds for the folders and links on the way to it as well, so save it where
+only you and root can write.
 
 Kata Containers reads every file in `config.d`, whatever its name. Outside
 those folders node-check reads only `.toml` files, so a configuration that the
 runtime is pointed at under another name is not judged.
 
 Protected PCIe mode reports `CC State: OFF`. It is judged as a mode of its own,
-on the ready state and DevTools.
+on the ready state and DevTools. NVIDIA's example of it shows
+the GPUs as `Not Ready`; that the line reads `Ready` once the mode is set up is
+not confirmed.
 
 One more limit: a mount made later over a parent folder hides the mounts below
 it, and node-check does not see that.

@@ -133,6 +133,11 @@ func (n *node) options() Options {
 			st, err := statPortable(path, false)
 			st.uid, st.gid = n.owners[path], n.groups[path]
 			return st, err
+		},
+		statOpen: func(f *os.File) (fileStat, error) {
+			st, err := fromInfo(f.Stat())
+			st.uid, st.gid = n.owners[f.Name()], n.groups[f.Name()]
+			return st, err
 		}}
 }
 
