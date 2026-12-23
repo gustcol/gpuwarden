@@ -124,7 +124,7 @@
           "id": "rule-slurm-metrics",
           "title": "Slurm metrics open without a login",
           "summary": "Slurm 25.11 and newer can serve job, user and node metrics over HTTP. When this is on, the default asks for no login, and everyone can read them unless private data is configured. A rule should flag it.",
-          "status": "active",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "The rule finds the open setting in saved Slurm configuration and stays quiet when only listed users have access."

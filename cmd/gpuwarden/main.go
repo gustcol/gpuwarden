@@ -543,13 +543,15 @@ func printText(rep textReport) {
 // because the scan is incomplete for them.
 func printSkips(rep textReport) {
 	var platform []string
-	var missing, notes, versions []rules.Skip
+	var missing, notes, versions, settings []rules.Skip
 	for _, s := range rep.Skips {
 		switch s.Reason {
 		case rules.SkipNotCollected:
 			missing = append(missing, s)
 		case rules.SkipVersion:
 			versions = append(versions, s)
+		case rules.SkipSetting:
+			settings = append(settings, s)
 		case rules.SkipCilium:
 			notes = append(notes, s)
 		default:
@@ -577,7 +579,13 @@ func printSkips(rep textReport) {
 			fmt.Printf("  %s: %s\n", s.RuleID, s.Detail)
 		}
 	}
-	if len(platform)+len(missing)+len(notes)+len(versions) > 0 {
+	if len(settings) > 0 {
+		fmt.Println("Settings not judged (this is not a clean result for them):")
+		for _, s := range settings {
+			fmt.Printf("  %s: %s\n", s.RuleID, s.Detail)
+		}
+	}
+	if len(platform)+len(missing)+len(notes)+len(versions)+len(settings) > 0 {
 		fmt.Println()
 	}
 }

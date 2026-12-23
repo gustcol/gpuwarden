@@ -473,6 +473,7 @@ The Slurm rules live in `pkg/rules/slurm.yaml` and are numbered from GPW-100:
 | GPW-111 | medium | `ConstrainRAMSpace` or `ConstrainCores` is not yes in cgroup.conf |
 | GPW-112 | medium | a GPU partition has no `AllowAccounts` or `AllowGroups` limit and is not exclusive per user |
 | GPW-113 | high | the `SLURM_VERSION` of `scontrol show config` has published security flaws (see [Known-vulnerable versions](#known-vulnerable-versions)) |
+| GPW-114 | medium | Slurm metrics are on and can be read without a login (see [Metrics without a login](#metrics-without-a-login)) |
 
 GPW-103 follows the Slurm documentation: with `select/cons_tres`, jobs of
 different users share a node by default, even with `OverSubscribe=NO`.
@@ -504,6 +505,48 @@ such as `pam_slurm_adopt`, containers or enroot settings, GPU driver state, or
 whether `ConstrainDevices` really holds on a node. Settings a node overrides
 locally (a node specific `cgroup.conf`) are not seen. It has not been run on
 a real Slurm cluster, and the lab has none running yet (see [docs/LAB.md](LAB.md)).
+
+### Metrics without a login
+
+Slurm 25.11 added HTTP metrics on the slurmctld port (`GET /metrics/jobs`,
+`nodes`, `partitions`, `scheduler` and `jobs-users-accts`, the last one with
+user and account names). GPW-114 is medium: the data is read only and holds no
+job content, but it shows tenants each other's names and activity, and every
+request takes locks inside slurmctld.
+
+The rule reads `scontrol show config` only. The first row that matches decides.
+"set" for `PrivateData` means any value other than `none`, including `events`
+and `accounts`, which hide nothing else in slurm.conf but still close the
+metrics.
+
+| `SLURM_VERSION` | Settings | GPW-114 |
+| --- | --- | --- |
+| older than 25.11 | no `MetricsType` line | not applicable |
+| any other or unreadable | no `MetricsType` line | not judged |
+| any | `MetricsType = (null)` | clean |
+| any | `CommunicationParameters` has `disable_http` | clean |
+| 25.11 | `PrivateData` set | clean (every request is refused) |
+| 25.11 | `PrivateData = none` | finding |
+| not 25.11 | `MetricsAuthUsers` set | clean |
+| any | no `PrivateData` line | not judged |
+| not 25.11 | no `MetricsAuthUsers` line | not judged |
+| not 25.11 | `PrivateData = none` | finding |
+| not 25.11 | `PrivateData` set, no `MetricsParameters` line | not judged |
+| not 25.11 | `PrivateData` set, `MetricsParameters` has `ignore_private_data` | finding |
+| not 25.11 | `PrivateData` set, without `ignore_private_data` | clean |
+
+"Not judged" is printed under "Settings not judged" and appears in `notes` with
+reason `setting-unknown`. "Not applicable" appears in `skippedRules` with
+reason `platform`. Neither makes the scan incomplete.
+
+The sources are the [metrics guide](https://slurm.schedmd.com/metrics.html),
+[slurm.conf](https://slurm.schedmd.com/slurm.conf.html) and the slurmctld
+source. The guide describes 26.05 and newer. The 25.11 behavior, where
+`MetricsAuthUsers` and `MetricsParameters` do not exist, comes from the source.
+
+The rule cannot see a firewall or network policy in front of the slurmctld
+port, so a finding means Slurm itself asks for no login. It was not tested
+against a running controller.
 
 ## Known-vulnerable versions
 
