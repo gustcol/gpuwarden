@@ -884,7 +884,7 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 		if j.Tenant == "" {
 			j.Tenant = j.User
 		}
-		if err != nil || (!end.IsZero() && end.Before(start)) || tooLong(j.User, j.Tenant, j.State) {
+		if err != nil || (!end.IsZero() && end.Before(start)) || tooLong(j.User, j.Tenant, j.State, j.Cluster) {
 			skipped = append(skipped, n)
 			continue
 		}

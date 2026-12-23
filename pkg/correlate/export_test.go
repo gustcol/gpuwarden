@@ -245,3 +245,27 @@ func TestSaveTimeOfAnEmptyExportIsSaid(t *testing.T) {
 		t.Errorf("%v %q", err, n)
 	}
 }
+
+// A cluster name comes from the file and is printed on a terminal.
+func TestClusterNamesAreSafeToPrint(t *testing.T) {
+	next := exportHeader(day2, "2026-03-03T00:00:00Z", "2026-03-03T00:15:00Z", allFlags)
+	row := "8|u|a|gpu|COMPLETED|2026-03-02T01:00:00|2026-03-02T03:00:00|s1|gres/gpu=2|"
+	for _, first := range []string{"c", "a\x1b[2Jb"} {
+		d := NewDataset()
+		if err := d.AddSacct("one.txt", exportFile(exportHeader(day1, day2, savedAt, allFlags), "1|u|a|gpu|COMPLETED|2026-03-01T01:00:00|2026-03-01T03:00:00|s1|gres/gpu=2|"+first+"|0"), time.UTC); err != nil {
+			t.Fatal(err)
+		}
+		err := d.AddSacct("two.txt", exportFile(next, row+"d\x1b]0;x\a|0"), time.UTC)
+		if err == nil || !strings.Contains(err.Error(), "two clusters") || strings.ContainsAny(err.Error(), "\x1b\a") {
+			t.Errorf("%q", err)
+		}
+	}
+	// A cluster name as long as a payload is a row that cannot be read.
+	d := NewDataset()
+	if err := d.AddSacct("long.txt", exportFile(next, row+strings.Repeat("c", maxNameBytes+1)+"|0"), time.UTC); err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Jobs) != 0 || d.sacctSkipped != 1 {
+		t.Errorf("%d jobs, %d skipped", len(d.Jobs), d.sacctSkipped)
+	}
+}

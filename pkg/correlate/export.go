@@ -178,7 +178,7 @@ func (d *Dataset) addSacctFrom(src int, f io.Reader, loc *time.Location) error {
 	cluster := d.cluster
 	for _, j := range jobs {
 		if j.Cluster != "" && cluster != "" && j.Cluster != cluster {
-			return fmt.Errorf("the exports are of two clusters, %s and %s; give those of the cluster whose nodes were recorded", cluster, j.Cluster)
+			return fmt.Errorf("the exports are of two clusters, %s and %s; give those of the cluster whose nodes were recorded", SafeText(cluster), SafeText(j.Cluster))
 		}
 		cluster = max(cluster, j.Cluster)
 	}

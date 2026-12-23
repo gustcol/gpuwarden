@@ -72,3 +72,14 @@ func TestCorrelateExportNeedsNoSpan(t *testing.T) {
 		t.Errorf("cut: exit %d\n%s%s", code, out, errOut)
 	}
 }
+
+// What a warning quotes may come from a file.
+func TestCorrelateWarningsAreSafeToPrint(t *testing.T) {
+	const table = "JobID|State|Start|End|NodeList|Cluster\n1|COMPLETED|2026-03-01T01:00:00|2026-03-01T02:00:00|s1|"
+	one := writeExportFile(t, "2026-03-01T00:00:00Z", "2026-03-02T00:00:00Z", table+"c\n")
+	two := writeExportFile(t, "2026-03-01T00:00:00Z", "2026-03-02T00:00:00Z", table+"d\x1b[2J\n")
+	_, _, stderr := correlateCode(t, "--sacct", one, "--sacct", two)
+	if !strings.Contains(stderr, "two clusters") || strings.Contains(stderr, "\x1b") {
+		t.Errorf("%q", stderr)
+	}
+}

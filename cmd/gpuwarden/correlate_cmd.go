@@ -212,7 +212,7 @@ func runCorrelate(args []string) (code int) {
 	ds := correlate.NewDataset()
 	warn := func(err error) {
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "warning:", err)
+			fmt.Fprintln(os.Stderr, "warning:", correlate.SafeText(err.Error()))
 		}
 	}
 	for _, p := range telem {
