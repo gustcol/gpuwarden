@@ -12,11 +12,11 @@ import (
 )
 
 const mixedConfigMaps = `{"kind":"List","items":[
- {"kind":"ConfigMap","metadata":{"name":"kube-root-ca.crt","namespace":"t"},"data":{"ca.crt":"-----BEGIN"}},
- {"kind":"ConfigMap","metadata":{"name":"empty","namespace":"t"}},
- {"kind":"ConfigMap","metadata":{"name":"plugin","namespace":"gpu-operator"},"data":{"any":"version: v1\nsharing:\n  timeSlicing: {}\n"}},
- {"kind":"ConfigMap","metadata":{"name":"default-mig-parted-config","namespace":"gpu-operator"},"data":{"config.yaml":"version: v1\nmig-configs:\n  all-disabled:\n    - devices: all\n      mig-enabled: false\n"}},
- {"kind":"ConfigMap","metadata":{"name":"custom-mig","namespace":"gpu-operator"},"data":{"layout":"version: v1\nmig-configs:\n  half: []\n"}}]}`
+ {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"kube-root-ca.crt","namespace":"t"},"data":{"ca.crt":"-----BEGIN"}},
+ {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"empty","namespace":"t"}},
+ {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"plugin","namespace":"gpu-operator"},"data":{"any":"version: v1\nsharing:\n  timeSlicing: {}\n"}},
+ {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"default-mig-parted-config","namespace":"gpu-operator"},"data":{"config.yaml":"version: v1\nmig-configs:\n  all-disabled:\n    - devices: all\n      mig-enabled: false\n"}},
+ {"apiVersion":"v1","kind":"ConfigMap","metadata":{"name":"custom-mig","namespace":"gpu-operator"},"data":{"layout":"version: v1\nmig-configs:\n  half: []\n"}}]}`
 
 func configMapNames(t *testing.T, res []map[string]any) string {
 	t.Helper()

@@ -95,7 +95,7 @@
     },
     "skippedInputs": {
       "type": "array",
-      "description": "Optional, left out when empty. Manifest files of a --dir scan that were not read: a dangling symlink, a symlink that leaves the scanned directory, an unreadable file, or one that is not valid YAML or JSON. A list item that is not an object, an object with a field of the wrong type, and a --namespace that no object is in are listed too. Any entry means the scan is incomplete (exit 3). The reason names no file content beyond the parser's line and column.",
+      "description": "Optional, left out when empty. Manifest files of a --dir scan that were not read: a dangling symlink, a symlink that leaves the scanned directory, an unreadable file, or one that is not valid YAML or JSON. A list item that is not an object, an object with a field of the wrong type or without a kind or apiVersion, and a --namespace that no object is in are listed too. Any entry means the scan is incomplete (exit 3). The reason names no file content beyond the parser's line and column.",
       "items": {
         "type": "object",
         "required": ["path", "reason"],

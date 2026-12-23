@@ -6,15 +6,10 @@
 package collect
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/gustcol/gpuwarden/pkg/kubeyaml"
 	"github.com/gustcol/gpuwarden/pkg/model"
@@ -49,39 +44,23 @@ func DecodeJSON(data []byte) ([]model.Resource, error) {
 }
 
 // Decode parses one or more YAML or JSON documents and flattens List objects.
-// The values are the ones kubectl would send, see pkg/kubeyaml.
+// Documents and values are the ones kubectl would send, see pkg/kubeyaml.
 func Decode(data []byte) ([]model.Resource, error) {
 	var out []model.Resource
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	for {
-		doc, err := decodeDocument(dec)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-		if doc == nil {
-			continue
-		}
+	err := kubeyaml.Documents(data, func(doc map[string]any) error {
 		out = append(out, flatten(doc)...)
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }
 
-// decodeDocument reads the next document, or returns io.EOF.
-func decodeDocument(dec *yaml.Decoder) (map[string]any, error) {
-	var node yaml.Node
-	if err := dec.Decode(&node); err != nil {
-		return nil, err
-	}
-	return kubeyaml.Decode(&node)
-}
-
 // flatten opens a List the way kubectl does. For kubectl every object with
 // items is a list, whatever its kind, so an object of another kind is returned
-// next to what it holds. An item without kind and apiVersion gets those of the
-// list (a PodList holds Pods). An item that is not an object is returned as
+// next to what it holds. An item whose kind and apiVersion are both missing or
+// empty gets those of the list (a PodList holds Pods). An item that is not an object is returned as
 // model.NotRead: it must not disappear.
 func flatten(doc map[string]any) []model.Resource {
 	kind, _ := doc["kind"].(string)
@@ -103,14 +82,13 @@ func flatten(doc map[string]any) []model.Resource {
 			out = append(out, model.NotRead(fmt.Sprintf("item %d of a list is not an object", i+1)))
 			continue
 		}
-		if m["kind"] == nil && m["apiVersion"] == nil {
+		if unset(m["kind"]) && unset(m["apiVersion"]) {
 			m = maps.Clone(m)
 			m["kind"], m["apiVersion"] = strings.TrimSuffix(kind, "List"), doc["apiVersion"]
-			if m["apiVersion"] == nil {
-				delete(m, "apiVersion")
-			}
 		}
 		out = append(out, flatten(m)...)
 	}
 	return out
 }
+
+func unset(v any) bool { return v == nil || v == "" }

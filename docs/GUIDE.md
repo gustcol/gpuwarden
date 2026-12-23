@@ -121,12 +121,17 @@ scan, have changes to them reviewed, or read them from the main branch.
 
 The scanner reads manifests the way kubectl does (`sigs.k8s.io/yaml`), so
 `privileged: yes`, `on` and `y` are true, `"yes"` is a string, and a key like `1`
-is the string `"1"`. The values were compared with version 1.6.0 of that library.
-A file is not read, and the scan exits 3, when it has no single meaning: a
-repeated key, a merge key (`<<`) after a field it also sets, or a map or null as
-a key. The same goes for a security field with the wrong type, such as
-`privileged: "true"`, and for a list item that is not an object. The reason is
-under `skippedInputs`.
+is the string `"1"`. It also cuts a file into documents where kubectl does: at
+every line that starts with `---`, before any YAML is read, or into JSON values
+when the file starts with `{`. Values and files were compared with
+`sigs.k8s.io/yaml` 1.6.0 and `k8s.io/cli-runtime` 0.38.0. A file is not read, and the scan exits 3, when it has no single meaning: a
+repeated key, a merge key (`<<`) after a field it also sets, a map or null as a
+key, text after `...`, or text on a separator line. The same goes for a security field with the wrong type, such as
+`privileged: "true"`, for a list item that is not an object, and for any
+object without a `kind` or `apiVersion`. So a folder that also holds other YAML,
+such as a Helm `values.yaml` or a `kustomization.yaml` without a kind, exits 3.
+`kubectl apply -f` reports an error for it too. Scan the rendered manifests in a
+folder of their own. The reason is under `skippedInputs`.
 
 ### Demos without a GPU
 

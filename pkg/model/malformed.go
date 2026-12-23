@@ -26,9 +26,9 @@ var podSpecPath = map[string][]string{
 // absent, so without this check such an object would pass through the rules
 // as if it were empty. The reason names the field and never quotes a value.
 //
-// An object without a kind is not judged here: a manifest directory can hold
-// files that are not Kubernetes objects. What is checked is a kind or
-// apiVersion that is not a string, metadata (and metadata.name and
+// What is checked is a kind or apiVersion that is missing, empty or not a
+// string (no rule looks at such an object, so it must not pass in silence),
+// metadata (and metadata.name and
 // metadata.namespace) of the wrong type, and for a workload kind the path to
 // its pod spec and the three container lists (a container list that is not a
 // list of maps would hide its containers from every check). The security fields the
@@ -39,14 +39,13 @@ func Malformed(r Resource) string {
 	if why, ok := r[""].(notRead); ok {
 		return string(why)
 	}
-	if v, ok := r["kind"]; ok {
-		if _, isStr := v.(string); !isStr {
-			return "kind is not a string"
+	for _, k := range []string{"kind", "apiVersion"} {
+		v := r[k]
+		if v == nil || v == "" {
+			return "it has no " + k
 		}
-	}
-	if v, ok := r["apiVersion"]; ok {
 		if _, isStr := v.(string); !isStr {
-			return "apiVersion is not a string"
+			return k + " is not a string"
 		}
 	}
 	if v, ok := r["metadata"]; ok {

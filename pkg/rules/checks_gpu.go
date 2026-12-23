@@ -5,8 +5,10 @@ package rules
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"gopkg.in/yaml.v3"
 
@@ -31,6 +33,8 @@ type sharingEntry struct {
 	unparsed bool
 	// mentions lists the strategies (timeSlicing, mps) an unparsed text names.
 	mentions []string
+	// names are the values in an unparsed text that can be a resource name.
+	names []string
 }
 
 // shared reports whether the entry really splits GPUs.
@@ -47,11 +51,11 @@ func dedupeKeys(n *yaml.Node) {
 	if n.Kind == yaml.MappingNode {
 		last := map[string]int{}
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			last[n.Content[i].Value] = i
+			last[repeatable(n, i)] = i
 		}
 		kept := make([]*yaml.Node, 0, len(n.Content))
 		for i := 0; i+1 < len(n.Content); i += 2 {
-			if last[n.Content[i].Value] == i {
+			if last[repeatable(n, i)] == i {
 				kept = append(kept, n.Content[i], n.Content[i+1])
 			}
 		}
@@ -62,13 +66,68 @@ func dedupeKeys(n *yaml.Node) {
 	}
 }
 
-func parsePluginConfig(text string) (map[string]any, error) {
+// repeatable identifies key i of a mapping for dedupeKeys. Merge keys and
+// aliases never count as a repeat: the text of an alias is the name of its
+// anchor, and two merges both apply. kubeyaml judges those.
+func repeatable(n *yaml.Node, i int) string {
+	if k := n.Content[i]; k.Kind == yaml.ScalarNode && k.ShortTag() != "!!merge" {
+		return k.Value
+	}
+	return fmt.Sprintf("\x00%d", i)
+}
+
+// parsePluginConfig decodes a device plugin config. With an error it returns
+// the single values of the text, as far as they could be told apart.
+func parsePluginConfig(text string) (cfg map[string]any, values []string, err error) {
 	var node yaml.Node
 	if err := yaml.Unmarshal([]byte(text), &node); err != nil {
-		return nil, err
+		return nil, strings.FieldsFunc(text, func(r rune) bool {
+			return unicode.IsSpace(r) || strings.ContainsRune(`"'{}[],:`, r)
+		}), err
 	}
+	values = scalars(&node, nil)
 	dedupeKeys(&node)
-	return kubeyaml.Decode(&node)
+	cfg, err = kubeyaml.Decode(&node)
+	return cfg, values, err
+}
+
+// scalars appends every single value below n. Aliases are left out, since what
+// they point at is in the same text.
+func scalars(n *yaml.Node, out []string) []string {
+	if n.Kind == yaml.ScalarNode {
+		v := n.Value
+		if n.ShortTag() == "!!binary" {
+			_ = n.Decode(&v) // keeps the text when it is not base64
+		}
+		return append(out, v)
+	}
+	for _, c := range n.Content {
+		out = scalars(c, out)
+	}
+	return out
+}
+
+// unparsedSharing stands for a config that could not be read. Any value in it
+// that has the form of a resource name may be one the GPUs are published under.
+func unparsedSharing(source, text string, values []string) []sharingEntry {
+	e := sharingEntry{source: source, unparsed: true}
+	mentioned := func(word string) bool {
+		return strings.Contains(text, word) || slices.Contains(values, word)
+	}
+	for _, w := range []string{"timeSlicing", "mps"} {
+		if mentioned(w) {
+			e.mentions = append(e.mentions, w)
+		}
+	}
+	if len(e.mentions) == 0 && !mentioned("sharing") {
+		return nil
+	}
+	for _, v := range values {
+		if domain, name, ok := strings.Cut(v, "/"); ok && domain != "" && name != "" && !strings.Contains(name, "/") {
+			e.names = append(e.names, v)
+		}
+	}
+	return []sharingEntry{e}
 }
 
 // pluginConfigSharing reads the sharing section of one device plugin config
@@ -76,18 +135,9 @@ func parsePluginConfig(text string) (map[string]any, error) {
 // section configures nothing. A text that does not parse and still mentions
 // sharing is assumed to share GPUs: it must not hide a config.
 func pluginConfigSharing(source, text string) []sharingEntry {
-	cfg, err := parsePluginConfig(text)
+	cfg, values, err := parsePluginConfig(text)
 	if err != nil {
-		var mentions []string
-		for _, w := range []string{"timeSlicing", "mps"} {
-			if strings.Contains(text, w) {
-				mentions = append(mentions, w)
-			}
-		}
-		if len(mentions) == 0 && !strings.Contains(text, "sharing") {
-			return nil
-		}
-		return []sharingEntry{{source: source, unparsed: true, mentions: mentions}}
+		return unparsedSharing(source, text, values)
 	}
 	var out []sharingEntry
 	for _, strategy := range []string{"timeSlicing", "mps"} {
@@ -267,7 +317,8 @@ func sharingConfigsOf(res model.Resource, all []model.Resource, sc *scope) []sha
 
 // gpuResources returns the extra resource names the device plugin configs in
 // force advertise GPUs under: every rename, and name.shared for each shared
-// resource. Names under nvidia.com/ and the other vendors are recognized by
+// resource. A config that could not be read counts with every name in it.
+// Names under nvidia.com/ and the other vendors are recognized by
 // prefix, see isGPUResource.
 func (sc *scope) gpuResources(all []model.Resource) map[string]bool {
 	if sc.gpuNames != nil {
@@ -277,6 +328,9 @@ func (sc *scope) gpuResources(all []model.Resource) map[string]bool {
 	for _, res := range all {
 		for _, e := range sharingConfigsOf(res, all, sc) {
 			if e.unparsed {
+				for _, n := range e.names {
+					names[n], names[n+".shared"] = true, true
+				}
 				continue
 			}
 			names[e.advertised] = true

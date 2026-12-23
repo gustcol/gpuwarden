@@ -248,3 +248,37 @@ func TestListItemsDoNotDisappear(t *testing.T) {
 		}
 	}
 }
+
+// kubectl cuts a file at every line that starts with ---, also where a YAML
+// parser sees a key and a block of text.
+func TestPodBehindASeparatorOnlyKubectlSees(t *testing.T) {
+	cm := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: x}\n"
+	pod := " " + strings.ReplaceAll(strings.TrimSpace(hostPod("tenant-a")), "\n", "\n ") + "\n"
+	for _, eol := range []string{"\n", "\r\n"} {
+		s := scanFiles(t, []string{okPod, strings.ReplaceAll(cm+"---#x: |\n"+pod, "\n", eol)})
+		if s.code != 1 || !s.has("GPW-002", "evil") || !s.has("GPW-004", "evil") {
+			t.Errorf("%q: exit %d, findings %+v", eol, s.code, s.report.Findings)
+		}
+	}
+	// kubectl does not read past the end of a document, other tools do.
+	if s := scanFiles(t, []string{okPod, cm + "...\n" + hostPod("tenant-a")}); s.code != 3 {
+		t.Errorf("object after an end mark: exit %d", s.code)
+	}
+}
+
+func TestObjectWithoutAKindIsNotClean(t *testing.T) {
+	item := "- kind: \"\"\n  apiVersion: \"\"\n  metadata: {name: evil, namespace: tenant-a}\n  spec: {hostPID: true, containers: [{name: c}]}\n"
+	if s := scanFiles(t, []string{okPod, "apiVersion: v1\nkind: PodList\nitems:\n" + item}); s.code != 1 || !s.has("GPW-002", "evil") {
+		t.Errorf("PodList item with an empty kind: exit %d, findings %+v", s.code, s.report.Findings)
+	}
+	for name, doc := range map[string]string{
+		"List":          "apiVersion: v1\nkind: List\nitems:\n" + item,
+		"no kind":       strings.Replace(hostPod("tenant-a"), "kind: Pod\n", "", 1),
+		"no apiVersion": strings.Replace(hostPod("tenant-a"), "apiVersion: v1\n", "", 1),
+		"other case":    strings.Replace(hostPod("tenant-a"), "kind: Pod\n", "Kind: Pod\n", 1),
+	} {
+		if s := scanFiles(t, []string{okPod, doc}); s.code != 3 || len(s.report.SkippedInputs) != 1 {
+			t.Errorf("%s: exit %d, skipped %+v", name, s.code, s.report.SkippedInputs)
+		}
+	}
+}
