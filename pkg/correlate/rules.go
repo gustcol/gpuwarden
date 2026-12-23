@@ -365,13 +365,12 @@ func sortedTimes(m map[int64]time.Time) []time.Time {
 type signal struct {
 	layer              Layer
 	start, end, detect time.Time
-	heldTo             time.Time // end of the longest record, when end is not it
 	ev                 Evidence
 	peer, proc, gpu    string
 	procs              []*TRec // host records a list matched
 	flows              bool    // flow records a list matched
 	regular            bool    // small flows at regular intervals
-	recs               []int   // the flow records, as indexes into ix.flows
+	recs               []int   // the listed flow records, as indexes into ix.flows
 	uncounted          bool    // says too little to count toward the severity
 }
 
@@ -420,7 +419,13 @@ func ruleHiddenMiner(ix *index) ruleOut {
 				s.peer = fmt.Sprintf("%s:%d", pk.Peer, pk.Port)
 			}
 			s.ev.Reason = fmt.Sprintf("%d small flows to %s outside the cluster at regular intervals", s.ev.Records, s.peer)
-			s.regular = true
+			// Those to a listed peer are listed records, which the list
+			// signal of the peer holds.
+			listed := false
+			if l := ix.cfg.Lists; l != nil {
+				_, listed = l.Peer(pk.Peer, pk.Port)
+			}
+			s.regular = !listed
 			add(pk.wkey, s)
 		}
 	}
@@ -468,8 +473,8 @@ func ruleHiddenMiner(ix *index) ruleOut {
 }
 
 // nameNodeFindings puts the findings of a node on a Slurm job. It runs when a
-// finding holds all its evidence, so that the whole of it has to be that of
-// the job: a list match that reaches further takes the name away. Regular
+// finding holds all its evidence, so that every record that carries the name is
+// judged: a listed flow that reaches further takes the name away. Regular
 // flows alone name nobody, and name says so. A finding that rests on GPU
 // records alone, or that only gained process matches without any flow, is left
 // as it is.
@@ -523,7 +528,6 @@ func (f *Finding) add(s signal) {
 	f.flows = f.flows || s.flows
 	f.regular = f.regular || s.regular
 	f.recs = append(f.recs, s.recs...)
-	f.heldTo = maxTime(f.heldTo, s.heldTo)
 	f.Window.Start = minTime(f.Window.Start, s.start)
 	f.Window.End = maxTime(f.Window.End, s.end)
 	f.DetectableAt = maxTime(f.DetectableAt, s.detect)
@@ -624,13 +628,10 @@ func (ix *index) beacons(idx []int) []signal {
 			last = at[runEnd+1]
 		}
 		var refs []Ref
-		var heldTo time.Time
-		recs := idx[at[runStart]:last]
-		for _, i := range recs {
+		for _, i := range idx[at[runStart]:last] {
 			refs = append(refs, ix.flows[i].Ref)
-			heldTo = maxTime(heldTo, flowEnd(ix.flows[i]))
 		}
-		out = append(out, signal{layer: Network, start: when(runStart), end: when(runEnd), heldTo: heldTo, recs: recs, detect: detect, ev: ix.evidence(Network, "", refs)})
+		out = append(out, signal{layer: Network, start: when(runStart), end: when(runEnd), detect: detect, ev: ix.evidence(Network, "", refs)})
 		runStart = -1
 	}
 	for n := 1; n < len(at); n++ {

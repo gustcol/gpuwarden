@@ -290,8 +290,9 @@ and the finding names no tenant and no job for that end.
 A flow record can cover a long time, and jobs come and go on a node. XLR-003
 names a Slurm job and tenant for a node only when every flow record behind the
 finding lies inside that one job from start to end. XLR-002 never names a job
-for small flows at regular intervals alone, since a daemon of the node makes
-the same pattern; a listed flow or process has to be part of the finding
+for small flows at regular intervals to an unlisted peer alone, since a daemon
+of the node makes the same pattern. A listed flow or a process in a job cgroup
+carries the name, and is judged without them
 ([the terms](GUIDE.md#what-a-match-gives)). XLR-004 does the same for
 an end of a flow that is a node. Both also need a node that runs no pods, since a
 pod on the host network looks the same, and a `--sacct-span` that covers the

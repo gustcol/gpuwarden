@@ -38,22 +38,14 @@ func (ix *index) attribution(seen sacctSeen) *attribution {
 	return a
 }
 
-// name puts a finding about records of a node on the job they all belong to. A
-// process must say so itself, by its job cgroup. A flow record says only its
-// node and time, so it needs a node without pods and a sacct output that is
-// known to list every job of that time.
+// name puts a finding about records of a node on the job they belong to. Only
+// the records that carry the name are judged: processes, which say by their job
+// cgroup which job they are in, and listed flows, which say only their node and
+// time and so need a node without pods and a sacct output that is known to list
+// every job of that time. A time daemon or a monitoring agent of the node makes
+// the same regular flows as a miner, so those carry no name and take none away.
 func (a *attribution) name(f *Finding, node string) {
 	jobs, why := a.owner(f, node)
-	// A time daemon or a monitoring agent of the node makes the same regular
-	// flows, and a flow record holds only a node and a time. A listed flow or
-	// a process of the job has to carry the name.
-	if why == "" && f.regular && !f.flows && len(f.procs) == 0 {
-		what := "job "
-		if len(jobs) > 1 {
-			what = "jobs "
-		}
-		why = fmt.Sprintf("%s%s held %s in that period, but a daemon of the node makes the same regular flows", what, jobIDs(jobs), node)
-	}
 	// Without a process in its cgroup, only the sacct row says the job is there.
 	if why == "" && len(f.procs) == 0 {
 		if note := restsOnRunning("the name rests on", jobs...); note != "" {
@@ -61,23 +53,36 @@ func (a *attribution) name(f *Finding, node string) {
 		}
 		a.restsOnExport(f, jobs...)
 	}
-	switch {
-	case why != "":
+	if why != "" {
 		f.Notes = append(f.Notes, why+", so no job or tenant is named")
-	case len(jobs) == 1:
-		f.Entities.Job, f.Entities.Tenant = jobs[0].ID, jobs[0].Tenant
-	default:
-		f.Entities.Tenant = jobs[0].Tenant
+		return
+	}
+	f.Entities.Tenant = jobs[0].Tenant
+	if len(jobs) == 1 {
+		f.Entities.Job = jobs[0].ID
+	} else {
 		what := "processes"
-		if f.flows || f.regular {
+		if f.flows {
 			what = "records"
 		}
 		f.Notes = append(f.Notes, fmt.Sprintf("the matching %s are in different jobs of one tenant (%s), so no job is named", what, jobIDs(jobs)))
 	}
+	if f.regular {
+		f.besideRegular = true
+		on := "listed records"
+		switch {
+		case f.flows && len(f.procs) > 0:
+			on = "listed records and the matching process records"
+		case !f.flows:
+			on = "matching process records"
+		}
+		f.Notes = append(f.Notes, "the name rests on the "+on+"; the regular flows in this finding may come from the node itself")
+	}
 }
 
-// owner returns the job that the records of a finding belong to, or several
-// jobs when they are all of one tenant, or why neither can be told.
+// owner returns the job that the records carrying the name of a finding belong
+// to, or several jobs when they are all of one tenant, or why neither can be
+// told.
 func (a *attribution) owner(f *Finding, node string) ([]*Job, string) {
 	if why := a.noSacct(node); why != "" {
 		return nil, why
@@ -95,38 +100,92 @@ func (a *attribution) owner(f *Finding, node string) ([]*Job, string) {
 	if len(jobs) > 1 && (len(tenantsOf(jobs)) != 1 || jobs[0].Tenant == "") {
 		return nil, fmt.Sprintf("the matching processes are in different jobs (%s)", jobIDs(jobs))
 	}
-	if !f.flows && !f.regular {
-		if jobs == nil {
-			return nil, "no record says which job this is"
+	if !f.flows {
+		switch {
+		case jobs != nil:
+			return jobs, ""
+		case f.regular:
+			return nil, a.regularOnly(f, node)
 		}
-		return jobs, ""
+		return nil, "no record says which job this is"
 	}
-	// The one job that holds all the flow records also held the node when the
-	// processes ran, so it is the job of the processes too.
-	to := maxTime(f.Window.End, f.heldTo)
-	j, why := a.flowJob(node, f.Window.Start, to, "matching records")
+	listed, why := a.listedOwner(f, node)
+	switch {
+	case why != "" && len(jobs) > 1:
+		return nil, fmt.Sprintf("the matching processes are in different jobs (%s)", jobIDs(jobs))
+	case why != "":
+		return nil, why
+	case jobs == nil:
+		return listed, ""
+	}
+	// Both carry a name, so they have to agree on it.
+	all, common := slices.Clone(listed), false
+	for _, j := range jobs {
+		if slices.Contains(listed, j) {
+			common = true
+		} else {
+			all = append(all, j)
+		}
+	}
+	if !common || len(all) > 1 && (len(tenantsOf(all)) != 1 || all[0].Tenant == "") {
+		return nil, fmt.Sprintf("the matching process records are in %s and the listed records in %s", jobList(jobs), jobList(listed))
+	}
+	return all, ""
+}
+
+func jobList(jobs []*Job) string {
+	if len(jobs) > 1 {
+		return "jobs " + jobIDs(jobs)
+	}
+	return "job " + jobIDs(jobs)
+}
+
+// regularOnly says why a finding with regular flows and nothing else that
+// matched names nobody, with the job that held the node when that can be told.
+func (a *attribution) regularOnly(f *Finding, node string) string {
+	const what = "matching records"
+	if why := a.sacctAlone(node, f.Window.Start, f.Window.End, what); why != "" {
+		return why
+	}
+	js := a.ix.slurmAt(node, f.Window.Start, f.Window.End)
+	if len(js) == 0 {
+		return fmt.Sprintf("no Slurm job in the sacct file holds %s during the %s", node, what)
+	}
+	return fmt.Sprintf("%s held %s in that period, but a daemon of the node makes the same regular flows", jobList(js), node)
+}
+
+// listedOwner is the job that holds every listed flow record of a finding to
+// its end, or the jobs of one tenant that followed one another and hold them,
+// or why neither can be told.
+func (a *attribution) listedOwner(f *Finding, node string) ([]*Job, string) {
+	var from, to time.Time
+	for n, i := range f.recs {
+		r := a.ix.flows[i]
+		if n == 0 || r.Time.Before(from) {
+			from = r.Time
+		}
+		to = maxTime(to, flowEnd(r))
+	}
+	j, why := a.flowJob(node, from, to, "matching records")
 	if why == "" {
 		return []*Job{j}, ""
 	}
-	if js := a.oneTenant(node, f, to); js != nil && (jobs == nil || jobs[0].Tenant == js[0].Tenant) {
+	if js := a.oneTenant(node, f, from, to); js != nil {
 		return js, ""
-	}
-	if len(jobs) > 1 {
-		why = fmt.Sprintf("the matching processes are in different jobs (%s)", jobIDs(jobs))
 	}
 	return nil, why
 }
 
-// oneTenant returns the jobs of a finding whose flow records lie in jobs of
-// one tenant that followed one another, each record inside one of them, or
-// nil. No job of another tenant may hold the node at any time of the finding.
-func (a *attribution) oneTenant(node string, f *Finding, to time.Time) []*Job {
+// oneTenant returns the jobs of a finding whose listed flow records lie in jobs
+// of one tenant that followed one another, each record inside one of them, or
+// nil. No job of another tenant may hold the node at any time between the first
+// of those records and the last.
+func (a *attribution) oneTenant(node string, f *Finding, from, to time.Time) []*Job {
 	ix := a.ix
-	// GPU records between two jobs say nothing about whose they are.
-	if f.Entities.GPU != "" || a.sacctAlone(node, f.Window.Start, to, "records") != "" {
+	if a.sacctAlone(node, from, to, "records") != "" {
 		return nil
 	}
-	js := ix.slurmAt(node, f.Window.Start, to)
+	js := ix.slurmAt(node, from, to)
 	if len(js) < 2 || len(tenantsOf(js)) != 1 || js[0].Tenant == "" || slices.ContainsFunc(js, func(j *Job) bool { return j.Conflict }) {
 		return nil
 	}

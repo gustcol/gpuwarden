@@ -419,28 +419,37 @@ A list never removes or lowers a finding. `--known-peers` and `--host-allow`
 do not apply to the lists.
 
 A finding about a node, not a pod, names a Slurm job and its account only when
-nothing leaves room for another owner:
+the records that carry the name leave no room for another owner. Two kinds of
+record carry a name:
 
-- every matching process is in the cgroup of that one job (`slurmJob` of the
-  agent record). A daemon, a login process or a process of another job leaves
-  the finding without a name;
-- matching flow records have only a node and a time. They name a job only on a
-  node without pods (a pod on the host network looks the same), when
-  the period of the `sacct` output covers them and every record lies inside one
-  job that held the node alone. A job shown as running counts up to the stated end;
-- small flows at regular intervals name nobody on their own. A time daemon, a
-  monitoring agent or a license client on the node makes the same pattern, and
-  a flow record holds only a node and a time. The finding stays unnamed and a
-  note says which job held the node then. When a listed flow or a listed
-  process in a job cgroup is part of the same finding, it can be named, and
-  then every flow record in it, listed or regular, has to lie inside the job to
-  the end of its duration. Otherwise it names nobody and keeps its evidence and
-  severity.
+- a matching process, which is in the cgroup of one job (`slurmJob` of the agent
+  record). A daemon, a login process or a process of no job leaves the finding
+  without a name;
+- a listed flow. It has only a node and a time, so it names a job only on a node
+  without pods (a pod on the host network looks the same), when the period of
+  the `sacct` output covers it, and when every listed flow record of the finding
+  lies inside one job that held the node alone, to the end of its duration. A
+  job shown as running counts up to the stated end.
 
-A process seen in several jobs of one tenant on a node names the tenant and no
-job. So do the flows of an XLR-002 finding that lie in jobs of one tenant that
-followed one another, when each record is inside one of them, no other tenant
-held the node in between and the finding has no GPU record.
+When a finding has both, they have to agree. A process of one job and listed
+flows of another name nobody.
+
+Small flows at regular intervals to a peer that is not listed carry no name. A
+time daemon, a monitoring agent or a license client on the node makes the same
+pattern. A finding that has only these stays unnamed, and a note says which job
+held the node then. Next to a listed flow or a process they neither give a name
+nor take one away, so a tenant cannot hide by polling something all the time.
+They stay in the finding's evidence, window and severity, and a note says that
+the name does not rest on them and that they may come from the node itself. When
+the severity is higher only because of them, the note says that too.
+
+The name covers the records it rests on and nothing else in the finding, so
+regular flows can run past the named job.
+
+Processes seen in several jobs of one tenant on a node name the tenant and no
+job. So do listed flows that lie in jobs of one tenant that followed one
+another, when each record is inside one of them and no other tenant held the
+node in between.
 
 Otherwise job and tenant are left empty and the finding says why.
 
