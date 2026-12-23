@@ -67,6 +67,22 @@ jobs:
           shellcheck -x tools/chart-test.sh
           tools/chart-test.sh
 
+  # The release pushes these images. Build them here, so that a missing folder
+  # shows up in the pull request and not on release day.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the images and start both programs
+        run: |
+          docker build -t gpuwarden .
+          docker build -t gpuwarden-scanner -f deploy/prometheus/Dockerfile.scanner .
+          docker run --rm --network none gpuwarden version
+          docker run --rm --network none --entrypoint /usr/local/bin/kubectl gpuwarden-scanner version --client
+
   govulncheck:
     runs-on: ubuntu-latest
     timeout-minutes: 15

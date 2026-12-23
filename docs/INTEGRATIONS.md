@@ -323,8 +323,9 @@ A cluster administrator has to
 ## Helm chart
 
 [`charts/gpuwarden`](../charts/gpuwarden) installs the scheduled scan with its
-exporter, and the node agent if you ask for it. It has been rendered and
-checked, but not installed on a cluster yet.
+exporter, and the node agent if you ask for it. It was installed, upgraded and
+removed on OKD 4.20, where every pod ran under `restricted-v2` and nothing was
+left behind. It has not been installed on plain Kubernetes yet.
 
 No image is published, so build and push your own first. The scan needs a
 second image with `kubectl` in it:

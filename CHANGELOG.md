@@ -31,6 +31,13 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- A live scan inside a pod failed with "connection to the server
+  localhost:8080 was refused" when the pod had no kubeconfig, so the scan job
+  of the Helm chart and of `deploy/prometheus` never ran. `kubectl` ignores the
+  pod's service account when it gets `--request-timeout`, so GPUWarden now
+  leaves that flag out there.
+- The `Dockerfile` did not build, because it did not copy `internal`. CI now
+  builds the images.
 - `correlate` took more than 64 runs of one job ID as contradicting rows, so a
   job requeued that often lost its XLR-004 finding.
 - `correlate`: XLR-003 and XLR-004 could name the wrong Slurm job and tenant
@@ -58,7 +65,7 @@ production.
 
 - A Helm chart in `charts/gpuwarden` for the scheduled scan with its Prometheus
   exporter and, as an option, the node agent. You build the images yourself. The
-  chart has not been installed on a cluster yet.
+  chart was installed on OKD 4.20, not on plain Kubernetes yet.
 - `gpuwarden attest nonce` and `gpuwarden attest verify`: check an AMD SEV-SNP
   report and an NVIDIA attestation token offline against your own nonce. Tested
   on made-up evidence with test keys, on one published SEV-SNP report (from
