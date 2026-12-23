@@ -5,7 +5,9 @@ package rules
 
 import (
 	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
 )
@@ -84,5 +86,78 @@ func TestOpenServerReadsPoliciesOnce(t *testing.T) {
 	}
 	if got := sc.openCache().shaped; got != 50 {
 		t.Errorf("checked %d policies, want 50", got)
+	}
+}
+
+// A pod that asks for more work than its budget is not judged, and costs no
+// more than the budget.
+func TestOpenServerBudget(t *testing.T) {
+	var all []model.Resource
+	// Policies that all select differently cannot be grouped.
+	for i := range 3000 {
+		var labels []any
+		for range 100 {
+			labels = append(labels, "x")
+		}
+		all = append(all, model.Resource{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+			"metadata": map[string]any{"name": fmt.Sprint(i), "namespace": "a"},
+			"spec": map[string]any{"podSelector": map[string]any{"matchExpressions": []any{
+				map[string]any{"key": fmt.Sprint("k", i), "operator": "NotIn", "values": labels}}}}})
+	}
+	pod := func(name string, args []any) model.Resource {
+		return model.Resource{"apiVersion": "v1", "kind": "Pod", "metadata": map[string]any{"name": name, "namespace": "a"},
+			"spec": map[string]any{"containers": []any{map[string]any{"name": "c", "image": "vllm/vllm-openai:v1", "args": args}}}}
+	}
+	long := []any{}
+	for range 40000 {
+		long = append(long, "--flag-x")
+	}
+	for name, p := range map[string]model.Resource{"policy steps": pod("p", nil), "command text": pod("q", long)} {
+		resources := append(all[:len(all):len(all)], p)
+		sc := newScope(resources, Options{FromCluster: true})
+		spec, _ := model.PodSpec(p)
+		out := openServers(p, spec, resources, sc)
+		if len(out) != 1 || out[0].kind != outcomeNote || out[0].reason != overBudget {
+			t.Errorf("%s: %+v", name, out)
+		}
+		if got := sc.openCache().read; got > 2*maxPodSteps {
+			t.Errorf("%s: %d steps", name, got)
+		}
+	}
+}
+
+// Policies that select the same pods and name the same ports are read as one.
+func TestOpenServerGroupsPolicies(t *testing.T) {
+	var all []model.Resource
+	for i := range 3000 {
+		all = append(all, model.Resource{"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy",
+			"metadata": map[string]any{"name": fmt.Sprint(i), "namespace": "a"},
+			"spec": map[string]any{"podSelector": map[string]any{}, "ingress": []any{map[string]any{
+				"ports": []any{map[string]any{"port": 1}}}}}})
+	}
+	pod := model.Resource{"apiVersion": "v1", "kind": "Pod", "metadata": map[string]any{"name": "p", "namespace": "a"},
+		"spec": map[string]any{"containers": []any{map[string]any{"name": "c", "image": "vllm/vllm-openai:v1"}}}}
+	all = append(all, pod)
+	sc := newScope(all, Options{FromCluster: true})
+	spec, _ := model.PodSpec(pod)
+	if out := openServers(pod, spec, all, sc); len(out) != 1 || out[0].kind != outcomeLimited {
+		t.Errorf("%+v", out)
+	}
+	if got := sc.openCache().read; got > 20 {
+		t.Errorf("%d steps", got)
+	}
+}
+
+// Splitting the arguments is one pass. Looking back over the earlier words for
+// each argument takes minutes here.
+func TestCommandSegmentsIsLinear(t *testing.T) {
+	args := make([]any, maxCommandWords)
+	for i := range args {
+		args[i] = strings.Repeat("-a ", 200)
+	}
+	start := time.Now()
+	commandSegments(map[string]any{"args": args})
+	if d := time.Since(start); d > 30*time.Second {
+		t.Errorf("took %s", d)
 	}
 }

@@ -135,10 +135,6 @@ func within(t *testing.T, manifest string) {
 	}
 }
 
-func TestOpenServerManyShellFlags(t *testing.T) {
-	within(t, openNS+server(vllm, withArgs(strings.Repeat("'-a -b -r', ", 19000)+"-r"), ""))
-}
-
 func TestOpenServerManyPorts(t *testing.T) {
 	var launches, ports []string
 	for i := range 32 {
