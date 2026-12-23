@@ -85,6 +85,11 @@ case "$*" in
 "show configuration")
 	echo "Configuration data as of 2026-03-02T00:00:00"
 	echo "PrivateData            = ${STUB_LOCAL_PRIVATE:-none}"
+	# A slurmdbd that is down: exit 0, errors and no section of it.
+	if [ -n "${STUB_DBD_DOWN-}" ]; then
+		echo "sacctmgr: error: Sending PersistInit msg: Connection refused" >&2
+		exit 0
+	fi
 	echo
 	echo "SlurmDBD configuration:"
 	echo "PidFile                = /run/slurmdbd.pid"
@@ -104,13 +109,17 @@ queue=${STUB_QUEUE-0}
 echo "Agent queue size:    0"
 echo "DBD Agent queue size: $queue"
 `,
+	"stat": `#!/usr/bin/env bash
+[ -z "${STUB_OWNER-}" ] || { echo "$STUB_OWNER 700"; exit 0; }
+PATH=/usr/bin:/bin exec stat "$@"
+`,
 	"sleep": `#!/usr/bin/env bash
 echo "$1" >>"$STUB_LOG.slept"
 `,
 	"id": `#!/usr/bin/env bash
 case $1 in
 -u) echo "${STUB_UID:-1000}" ;;
--un) echo tester ;;
+-un) echo "${STUB_USER-tester}" ;;
 esac
 `,
 }
@@ -323,6 +332,25 @@ func TestOnlyACallerWhoSeesAllJobsExports(t *testing.T) {
 		}
 		if c.code == 5 && !strings.Contains(r.msg, "PrivateData") {
 			t.Errorf("%s: %s", name, r.msg)
+		}
+	}
+}
+
+func TestSlurmdbdThatCannotBeReached(t *testing.T) {
+	dir := outDir(t)
+	r := export(t, dir, noon, "", "STUB_DBD_DOWN=1")
+	if r.code != 3 || len(files(t, dir)) != 0 || !strings.Contains(r.msg, "cannot reach slurmdbd") ||
+		!strings.Contains(r.msg, "Connection refused") || strings.Contains(r.msg, "PrivateData") {
+		t.Errorf("exit %d, files %v\n%s", r.code, files(t, dir), r.msg)
+	}
+}
+
+// The advice names root once, also when root is who runs the script.
+func TestDirectoryOfAnotherUserMessage(t *testing.T) {
+	for user, want := range map[string]string{"root": "belongs to root\n", "tester": "belongs to root or tester\n"} {
+		r := export(t, outDir(t), noon, "", "STUB_OWNER=4242", "STUB_USER="+user)
+		if r.code != 4 || !strings.HasSuffix(r.msg, want) {
+			t.Errorf("%s: exit %d\n%q", user, r.code, r.msg)
 		}
 	}
 }

@@ -60,12 +60,14 @@ outdir=$real
 
 # Whoever can write to a directory on the way can swap what is below it.
 check_directories() {
-	local dir=$outdir state owner mode
+	local dir=$outdir state owner mode who
+	who=$(id -un)
+	[ "$who" = root ] && who=root || who="root or $who"
 	while :; do
 		state=$(stat -c '%u %a' -- "$dir") || fail 4 "cannot look at $dir"
 		read -r owner mode <<<"$state"
 		[ "$owner" = 0 ] || [ "$owner" = "$EUID" ] ||
-			fail 4 "$dir belongs to another user; use a directory whose whole path belongs to root or $(id -un)"
+			fail 4 "$dir belongs to another user; use a directory whose whole path belongs to $who"
 		if ((8#$mode & 8#022)) && { [ "$dir" = "$outdir" ] || ! ((8#$mode & 8#1000)); }; then
 			fail 4 "$dir can be written to by group or others (mode $mode); chmod go-w it, or use another directory"
 		fi
@@ -199,6 +201,10 @@ config=$(sacctmgr show configuration 2>"$work/err") ||
 	fail 3 "sacctmgr show configuration failed: $(head -c 300 "$work/err")"
 # Only the part of slurmdbd counts; the lines before it are slurm.conf.
 dbd=$(awk '/^SlurmDBD configuration:/ { on = 1; next } on' <<<"$config")
+# When slurmdbd does not answer, sacctmgr exits 0, prints why on stderr and
+# leaves its part out.
+[ -n "$dbd" ] ||
+	fail 3 "cannot reach slurmdbd: sacctmgr show configuration printed nothing of it: $(head -c 300 "$work/err")"
 may_see_all_jobs
 
 # Restarts came with Slurm 25.05; sacct refuses a column it does not know.
