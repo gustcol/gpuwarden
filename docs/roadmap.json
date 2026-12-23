@@ -132,8 +132,8 @@
         {
           "id": "rule-inference",
           "title": "Inference servers open across namespaces",
-          "summary": "Rules for model servers such as vLLM and Triton. Administration and development switches left on are reported now. Still to come: a rule for servers that any tenant can call without authentication.",
-          "status": "active",
+          "summary": "Rules for model servers such as vLLM and Triton. They report administration and development switches left on, and servers that any tenant can call without authentication.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "The rule fires on an open server fixture and stays quiet when callers are limited."
