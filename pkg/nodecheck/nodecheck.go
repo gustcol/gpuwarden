@@ -1,0 +1,197 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+// Package nodecheck looks at one node of a shared GPU cluster and says whether
+// tenants are kept apart on it. It only reads local files under a root folder:
+// no network, no commands and no process environments. It never changes the
+// node.
+package nodecheck
+
+import (
+	"io/fs"
+	"slices"
+	"sync"
+	"syscall"
+	"time"
+)
+
+// State is the outcome of one check or of the whole run.
+type State string
+
+// The states. NotApplicable and Skipped count as neither good nor bad.
+const (
+	OK            State = "ok"
+	Warning       State = "warning"
+	Critical      State = "critical"
+	Unknown       State = "unknown" // something needed could not be read
+	NotApplicable State = "not_applicable"
+	Skipped       State = "skipped"
+)
+
+// Defaults for Options.
+const (
+	DefaultTimeout = 2 * time.Second
+	DefaultMinUID  = 1000
+)
+
+// Result is the outcome of one check.
+type Result struct {
+	ID      string `json:"id"`
+	State   State  `json:"state"`
+	Message string `json:"message,omitempty"`
+	// Details holds process IDs, user IDs and file names. It is only filled
+	// when Options.Details is set.
+	Details []string `json:"details,omitempty"`
+}
+
+// Report is the outcome of one run.
+type Report struct {
+	Tool    string   `json:"tool"`
+	Version string   `json:"version,omitempty"`
+	State   State    `json:"state"`
+	Checks  []Result `json:"checks"`
+}
+
+// Options say what to look at.
+type Options struct {
+	Root         string        // folder that holds proc, sys, dev and etc; "" is /
+	Timeout      time.Duration // checks still running after this are Unknown
+	SlurmConfDir string        // folder with slurm.conf, below Root; "" searches the usual ones
+	MinUID       uint32        // users below this are system accounts
+	AllowUIDs    []uint32      // further accounts that may be on the node without a job
+	EndingJob    string        // job whose Epilog is running, so it no longer counts
+	Skip         []string      // check IDs not to run
+	Details      bool
+
+	// owner returns the user ID of a file. Tests replace it, because they
+	// cannot give files to other users.
+	owner func(path string, info fs.FileInfo) (uint32, bool)
+}
+
+func fileOwner(_ string, info fs.FileInfo) (uint32, bool) {
+	st, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, false
+	}
+	return st.Uid, true
+}
+
+type check struct {
+	id  string
+	run func() Result
+}
+
+var checkIDs = []string{
+	"gpu-fencing", "bmc-device", "dpu-device", "ib-management-device", "imex-channel",
+	"driver-params", "monitoring-ports", "leftover-processes", "leftover-gpu", "leftover-shm",
+}
+
+// IDs lists the checks in the order they are reported.
+func IDs() []string { return slices.Clone(checkIDs) }
+
+// Run runs the checks and returns within about Options.Timeout.
+func Run(opt Options) Report {
+	if opt.Root == "" {
+		opt.Root = "/"
+	}
+	if opt.Timeout <= 0 {
+		opt.Timeout = DefaultTimeout
+	}
+	if opt.MinUID == 0 {
+		opt.MinUID = DefaultMinUID
+	}
+	if opt.owner == nil {
+		opt.owner = fileOwner
+	}
+	h := &host{opt: opt}
+	h.procs = sync.OnceValues(h.readProcs)
+	h.node = sync.OnceValues(h.readNode)
+	fns := map[string]func() Result{
+		"gpu-fencing":          h.gpuFencing,
+		"bmc-device":           h.bmcDevice,
+		"dpu-device":           h.dpuDevice,
+		"ib-management-device": h.ibDevice,
+		"imex-channel":         h.imexChannel,
+		"driver-params":        h.driverParams,
+		"monitoring-ports":     h.monitoringPorts,
+		"leftover-processes":   h.leftoverProcesses,
+		"leftover-gpu":         h.leftoverGPU,
+		"leftover-shm":         h.leftoverShm,
+	}
+	checks := make([]check, 0, len(checkIDs))
+	for _, id := range checkIDs {
+		checks = append(checks, check{id, fns[id]})
+	}
+	return runChecks(checks, opt.Skip, opt.Timeout)
+}
+
+// runChecks runs the checks side by side. One that panics or is still running
+// at the deadline is Unknown. A blocked goroutine is left behind, which is
+// fine for a command that exits right after.
+func runChecks(checks []check, skip []string, timeout time.Duration) Report {
+	rep := Report{Tool: "gpuwarden node-check", Checks: make([]Result, len(checks))}
+	done := make([]chan Result, len(checks))
+	for i, c := range checks {
+		done[i] = make(chan Result, 1)
+		if slices.Contains(skip, c.id) {
+			done[i] <- Result{State: Skipped}
+			continue
+		}
+		go func(out chan<- Result, run func() Result) {
+			defer func() {
+				if recover() != nil {
+					out <- Result{State: Unknown, Message: "the check failed inside gpuwarden"}
+				}
+			}()
+			out <- run()
+		}(done[i], c.run)
+	}
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	expired := false
+	for i, c := range checks {
+		var r Result
+		select {
+		case r = <-done[i]:
+		default:
+			late := Result{State: Unknown, Message: "not finished within " + timeout.String()}
+			if expired {
+				r = late
+				break
+			}
+			select {
+			case r = <-done[i]:
+			case <-deadline.C:
+				expired, r = true, late
+			}
+		}
+		r.ID = c.id
+		rep.Checks[i] = r
+	}
+	rep.State = overall(rep.Checks)
+	return rep
+}
+
+func rank(s State) int {
+	switch s {
+	case Critical:
+		return 3
+	case Warning:
+		return 2
+	case Unknown:
+		return 1
+	}
+	return 0
+}
+
+// overall is the worst state. A real problem outranks Unknown, and Unknown
+// outranks OK.
+func overall(checks []Result) State {
+	worst := OK
+	for _, r := range checks {
+		if rank(r.State) > rank(worst) {
+			worst = r.State
+		}
+	}
+	return worst
+}

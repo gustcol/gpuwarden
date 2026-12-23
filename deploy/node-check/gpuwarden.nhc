@@ -1,0 +1,25 @@
+# shellcheck shell=bash
+# LBNL Node Health Check file. Put it in the NHC scripts folder (often
+# /etc/nhc/scripts) and add one of these lines to nhc.conf:
+#
+#   * || check_gpuwarden_node                       # log only
+#   * || check_gpuwarden_node --fail-on critical    # NHC fails the node
+#
+# NHC marks a node offline when a check fails, unless MARK_OFFLINE=0. Run the
+# first line for a while before you use the second.
+
+function check_gpuwarden_node() {
+    local line rc bin=${GPUWARDEN_BIN:-/usr/local/bin/gpuwarden}
+
+    line=$(timeout -k 1 10 "$bin" node-check --format nhc --fail-on never "$@" </dev/null 2>/dev/null)
+    rc=$?
+    if [[ $rc -eq 1 ]]; then
+        die 1 "check_gpuwarden_node:  $line"
+        return 1
+    fi
+    # A missing or crashed binary is logged, not treated as a sick node.
+    if [[ $rc -ne 0 || "$line" != "gpuwarden node-check OK"* ]]; then
+        log "check_gpuwarden_node:  ${line:-gpuwarden node-check did not run, status $rc}"
+    fi
+    return 0
+}

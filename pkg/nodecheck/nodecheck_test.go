@@ -1,0 +1,467 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package nodecheck
+
+import (
+	"encoding/json"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+	"unicode"
+)
+
+// node is a fake root with /proc, /sys, /dev and /etc under a temp folder.
+type node struct {
+	t      *testing.T
+	root   string
+	owners map[string]uint32
+}
+
+func newNode(t *testing.T) *node {
+	t.Helper()
+	n := &node{t: t, root: t.TempDir(), owners: map[string]uint32{}}
+	for _, d := range []string{"dev/shm", "proc/1/net", "sys/fs/cgroup", "proc/sysvipc"} {
+		n.mkdir(d)
+	}
+	n.proc(1, 0, "systemd", "0::/init.scope")
+	n.file("proc/1/net/tcp", tcpHeader, 0o444)
+	n.file("proc/1/net/tcp6", tcpHeader, 0o444)
+	n.file("proc/sysvipc/shm", "       key      shmid perms   size  cpid  lpid nattch   uid   gid\n", 0o444)
+	return n
+}
+
+const tcpHeader = "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+
+func (n *node) path(p string) string { return filepath.Join(n.root, p) }
+
+func (n *node) mkdir(p string) {
+	n.t.Helper()
+	if err := os.MkdirAll(n.path(p), 0o755); err != nil {
+		n.t.Fatal(err)
+	}
+}
+
+func (n *node) file(p, content string, mode fs.FileMode) {
+	n.t.Helper()
+	n.mkdir(filepath.Dir(p))
+	if err := os.Remove(n.path(p)); err != nil && !os.IsNotExist(err) {
+		n.t.Fatal(err)
+	}
+	if err := os.WriteFile(n.path(p), []byte(content), 0o600); err != nil {
+		n.t.Fatal(err)
+	}
+	if err := os.Chmod(n.path(p), mode); err != nil {
+		n.t.Fatal(err)
+	}
+}
+
+func (n *node) link(p, target string) {
+	n.t.Helper()
+	n.mkdir(filepath.Dir(p))
+	if err := os.Symlink(target, n.path(p)); err != nil {
+		n.t.Fatal(err)
+	}
+}
+
+func (n *node) proc(pid, uid int, comm, cgroup string, fds ...string) {
+	n.t.Helper()
+	dir := "proc/" + strconv.Itoa(pid)
+	u := strconv.Itoa(uid)
+	n.file(dir+"/status", "Name:\t"+comm+"\nUid:\t"+u+"\t"+u+"\t"+u+"\t"+u+"\n", 0o444)
+	n.file(dir+"/comm", comm+"\n", 0o444)
+	n.file(dir+"/cgroup", cgroup+"\n", 0o444)
+	n.mkdir(dir + "/fd")
+	for i, target := range fds {
+		n.link(dir+"/fd/"+strconv.Itoa(i), target)
+	}
+}
+
+// slurm makes the tree a Slurm compute node with slurmd running.
+func (n *node) slurm(cgroupConf, taskPlugin string) {
+	n.proc(10, 0, "slurmd", "0::/system.slice/slurmd.service")
+	n.file("etc/slurm/slurm.conf", "ClusterName=lab\nTaskPlugin="+taskPlugin+"\n", 0o644)
+	n.file("etc/slurm/cgroup.conf", cgroupConf, 0o644)
+}
+
+// job adds a running job with one user process.
+func (n *node) job(id, uid, pid int) {
+	cg := "/system.slice/slurmstepd.scope/job_" + strconv.Itoa(id)
+	n.mkdir("sys/fs/cgroup" + cg)
+	n.proc(pid, 0, "slurmstepd", "0::"+cg+"/step_0/slurm")
+	n.proc(pid+1, uid, "train", "0::"+cg+"/step_0/user/task_0")
+}
+
+func (n *node) shm(name string, uid uint32) {
+	n.file("dev/shm/"+name, "x", 0o600)
+	n.owners[n.path("dev/shm/"+name)] = uid
+}
+
+func (n *node) options() Options {
+	return Options{Root: n.root, Timeout: 10 * time.Second, MinUID: 1000,
+		owner: func(path string, _ fs.FileInfo) (uint32, bool) { return n.owners[path], true }}
+}
+
+func result(t *testing.T, rep Report, id string) Result {
+	t.Helper()
+	for _, r := range rep.Checks {
+		if r.ID == id {
+			return r
+		}
+	}
+	t.Fatalf("no check %q in %+v", id, rep.Checks)
+	return Result{}
+}
+
+func want(t *testing.T, rep Report, id string, state State) {
+	t.Helper()
+	if r := result(t, rep, id); r.State != state {
+		t.Errorf("%s: state %s (%s), want %s", id, r.State, r.Message, state)
+	}
+}
+
+func TestPlainHostIsOK(t *testing.T) {
+	n := newNode(t)
+	// A logged in user on a host without Slurm is not a leftover.
+	n.proc(200, 1000, "bash", "0::/user.slice/user-1000.slice")
+	n.shm("app", 1000)
+	rep := Run(n.options())
+	if rep.State != OK {
+		t.Fatalf("state %s: %+v", rep.State, rep.Checks)
+	}
+	for _, r := range rep.Checks {
+		if r.State != OK && r.State != NotApplicable {
+			t.Errorf("%s: %s %s", r.ID, r.State, r.Message)
+		}
+	}
+}
+
+func TestMissingRootIsUnknown(t *testing.T) {
+	rep := Run(Options{Root: filepath.Join(t.TempDir(), "nope")})
+	if rep.State != Unknown {
+		t.Fatalf("state %s", rep.State)
+	}
+	for _, r := range rep.Checks {
+		if r.State == OK {
+			t.Errorf("%s is ok with nothing to read", r.ID)
+		}
+	}
+}
+
+func TestDeviceModes(t *testing.T) {
+	n := newNode(t)
+	// Normal modes: the GPU and verbs files are open to all by design.
+	n.file("dev/nvidia0", "", 0o666)
+	n.file("dev/infiniband/uverbs0", "", 0o666)
+	n.file("dev/infiniband/umad0", "", 0o600)
+	n.file("dev/ipmi0", "", 0o600)
+	n.file("dev/rshim0/boot", "", 0o600)
+	rep := Run(n.options())
+	want(t, rep, "bmc-device", OK)
+	want(t, rep, "dpu-device", OK)
+	want(t, rep, "ib-management-device", OK)
+
+	n.file("dev/ipmi0", "", 0o666)
+	n.file("dev/rshim0/boot", "", 0o606)
+	n.file("dev/infiniband/issm0", "", 0o662)
+	n.file("dev/nvidia-caps-imex-channels/channel0", "", 0o666)
+	rep = Run(n.options())
+	want(t, rep, "bmc-device", Critical)
+	want(t, rep, "dpu-device", Critical)
+	want(t, rep, "ib-management-device", Critical)
+	want(t, rep, "imex-channel", Warning)
+}
+
+func TestSymlinkStaysInsideRoot(t *testing.T) {
+	n := newNode(t)
+	outside := filepath.Join(t.TempDir(), "params")
+	if err := os.WriteFile(outside, []byte("RmProfilingAdminOnly: 1\nInitializeSystemMemoryAllocations: 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	n.link("proc/driver/nvidia/params", outside)
+	want(t, Run(n.options()), "driver-params", Unknown)
+}
+
+func TestDriverParams(t *testing.T) {
+	for _, tc := range []struct {
+		params string
+		state  State
+	}{
+		{"RmProfilingAdminOnly: 1\nInitializeSystemMemoryAllocations: 1\n", OK},
+		{"RmProfilingAdminOnly: 0\nInitializeSystemMemoryAllocations: 1\n", Warning},
+		{"RmProfilingAdminOnly: 1\nInitializeSystemMemoryAllocations: 0\n", Warning},
+		{"Mobile: 4294967295\n", Unknown},
+	} {
+		n := newNode(t)
+		n.file("proc/driver/nvidia/params", tc.params, 0o444)
+		want(t, Run(n.options()), "driver-params", tc.state)
+	}
+	n := newNode(t)
+	want(t, Run(n.options()), "driver-params", NotApplicable)
+	n.file("dev/nvidia0", "", 0o666)
+	want(t, Run(n.options()), "driver-params", Unknown)
+}
+
+func TestMonitoringPorts(t *testing.T) {
+	line := func(addr string, port int, st string) string {
+		return "   0: " + addr + ":" + strings.ToUpper(strconv.FormatInt(int64(port)+0x10000, 16)[1:]) + " 00000000:0000 " + st + "\n"
+	}
+	n := newNode(t)
+	n.file("proc/1/net/tcp", tcpHeader+line("0100007F", 5555, "0A")+line("00000000", 22, "0A")+line("00000000", 9400, "01"), 0o444)
+	want(t, Run(n.options()), "monitoring-ports", OK)
+
+	zero6 := strings.Repeat("0", 32)
+	n.file("proc/1/net/tcp6", tcpHeader+line(zero6, 1778, "0A"), 0o444)
+	rep := Run(n.options())
+	want(t, rep, "monitoring-ports", Warning)
+	if msg := result(t, rep, "monitoring-ports").Message; !strings.Contains(msg, "1778") {
+		t.Errorf("message %q", msg)
+	}
+
+	if err := os.Remove(n.path("proc/1/net/tcp")); err != nil {
+		t.Fatal(err)
+	}
+	n.file("proc/1/net/tcp6", tcpHeader, 0o444)
+	want(t, Run(n.options()), "monitoring-ports", Unknown)
+}
+
+func TestFencing(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cgroupConf, plugin string
+		state              State
+	}{
+		"fenced":  {"ConstrainDevices=yes\n", "task/affinity,task/cgroup", OK},
+		"case":    {"constraindevices = YES # on\n", "task/cgroup", OK},
+		"off":     {"ConstrainDevices=no\n", "task/cgroup", Critical},
+		"default": {"#ConstrainDevices=yes\n", "task/cgroup", Critical},
+		"no task": {"ConstrainDevices=yes\n", "task/affinity", Critical},
+		"short":   {"ConstrainDevices=yes\n", "affinity, cgroup", OK},
+		"include": {"Include other.conf\n", "task/cgroup", Unknown},
+	} {
+		n := newNode(t)
+		n.slurm(tc.cgroupConf, tc.plugin)
+		n.file("dev/nvidia0", "", 0o666)
+		if r := result(t, Run(n.options()), "gpu-fencing"); r.State != tc.state {
+			t.Errorf("%s: %s %s, want %s", name, r.State, r.Message, tc.state)
+		}
+	}
+
+	n := newNode(t)
+	n.slurm("ConstrainDevices=no\n", "task/cgroup")
+	want(t, Run(n.options()), "gpu-fencing", NotApplicable) // no GPU
+	n.file("dev/nvidia0", "", 0o666)
+	if err := os.Chmod(n.path("etc/slurm/cgroup.conf"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	want(t, Run(n.options()), "gpu-fencing", Unknown) // any user can edit it
+	if err := os.RemoveAll(n.path("etc/slurm")); err != nil {
+		t.Fatal(err)
+	}
+	want(t, Run(n.options()), "gpu-fencing", Unknown)
+}
+
+func TestLeftovers(t *testing.T) {
+	n := newNode(t)
+	n.slurm("ConstrainDevices=yes\n", "task/cgroup")
+	n.job(7, 2000, 100)
+	n.shm("mine", 2000)
+	n.shm("root", 0)
+	rep := Run(n.options())
+	want(t, rep, "leftover-processes", OK)
+	want(t, rep, "leftover-gpu", OK)
+	want(t, rep, "leftover-shm", OK)
+
+	// Another user with no job. A cgroup they named themselves does not count.
+	n.proc(300, 3000, "secretname", "0::/user.slice/system.slice/slurmstepd.scope/job_7", "/dev/nvidia0")
+	n.shm("evil\nname", 3000)
+	rep = Run(n.options())
+	want(t, rep, "leftover-processes", Warning)
+	want(t, rep, "leftover-gpu", Critical)
+	want(t, rep, "leftover-shm", Warning)
+	for _, r := range rep.Checks {
+		if len(r.Details) != 0 || strings.Contains(r.Message, "3000") || strings.Contains(r.Message, "secretname") {
+			t.Errorf("%s gives details without being asked: %q %v", r.ID, r.Message, r.Details)
+		}
+	}
+
+	opt := n.options()
+	opt.Details = true
+	rep = Run(opt)
+	all := strings.Join(result(t, rep, "leftover-shm").Details, " ")
+	if !strings.Contains(all, "uid 3000") || strings.ContainsRune(all, '\n') {
+		t.Errorf("shm details %q", all)
+	}
+	if d := strings.Join(result(t, rep, "leftover-processes").Details, " "); !strings.Contains(d, "pid 300") {
+		t.Errorf("process details %q", d)
+	}
+
+	opt = n.options()
+	opt.AllowUIDs = []uint32{3000}
+	rep = Run(opt)
+	want(t, rep, "leftover-processes", OK)
+	want(t, rep, "leftover-shm", OK)
+}
+
+func TestEndingJobIsNotRunning(t *testing.T) {
+	n := newNode(t)
+	n.slurm("ConstrainDevices=yes\n", "task/cgroup")
+	n.job(7, 2000, 100)
+	n.shm("mine", 2000)
+	opt := n.options()
+	opt.EndingJob = "7"
+	rep := Run(opt)
+	want(t, rep, "leftover-processes", Warning)
+	want(t, rep, "leftover-shm", Warning)
+}
+
+func TestCgroupV1Jobs(t *testing.T) {
+	n := newNode(t)
+	n.slurm("ConstrainDevices=yes\n", "task/cgroup")
+	n.mkdir("sys/fs/cgroup/freezer/slurm/uid_2000/job_9")
+	n.proc(100, 0, "slurmstepd", "7:freezer:/slurm/uid_2000/job_9/step_0")
+	n.shm("mine", 2000)
+	want(t, Run(n.options()), "leftover-shm", OK)
+}
+
+func TestUnknownWhenJobsCannotBeTold(t *testing.T) {
+	// slurmstepd runs but there is no job cgroup (proctrack/linuxproc).
+	n := newNode(t)
+	n.slurm("ConstrainDevices=yes\n", "task/cgroup")
+	n.proc(100, 0, "slurmstepd", "0::/system.slice/slurmd.service")
+	n.proc(101, 2000, "train", "0::/system.slice/slurmd.service")
+	want(t, Run(n.options()), "leftover-processes", Unknown)
+
+	// A job with only root processes: its user is not known.
+	n = newNode(t)
+	n.slurm("ConstrainDevices=yes\n", "task/cgroup")
+	n.mkdir("sys/fs/cgroup/system.slice/slurmstepd.scope/job_8")
+	n.shm("whose", 2000)
+	want(t, Run(n.options()), "leftover-shm", Unknown)
+
+	// hidepid: process 1 cannot be seen, so the list is not complete.
+	n = newNode(t)
+	n.slurm("ConstrainDevices=yes\n", "task/cgroup")
+	if err := os.RemoveAll(n.path("proc/1/status")); err != nil {
+		t.Fatal(err)
+	}
+	want(t, Run(n.options()), "leftover-processes", Unknown)
+}
+
+func TestSysVSharedMemory(t *testing.T) {
+	n := newNode(t)
+	n.slurm("ConstrainDevices=yes\n", "task/cgroup")
+	n.file("proc/sysvipc/shm", "key shmid perms size cpid lpid nattch uid gid\n 0 1 600 4096 5 5 0 3000 3000\n", 0o444)
+	want(t, Run(n.options()), "leftover-shm", Warning)
+}
+
+func TestSkip(t *testing.T) {
+	n := newNode(t)
+	n.file("dev/ipmi0", "", 0o666)
+	opt := n.options()
+	opt.Skip = []string{"bmc-device"}
+	rep := Run(opt)
+	want(t, rep, "bmc-device", Skipped)
+	if rep.State != OK {
+		t.Errorf("state %s", rep.State)
+	}
+}
+
+func TestDeadlineAndPanicAreUnknown(t *testing.T) {
+	block := make(chan struct{})
+	defer close(block)
+	rep := runChecks([]check{
+		{"hangs", func() Result { <-block; return Result{State: OK} }},
+		{"panics", func() Result { panic("boom") }},
+		{"fine", func() Result { return Result{State: OK} }},
+	}, nil, 50*time.Millisecond)
+	want(t, rep, "hangs", Unknown)
+	want(t, rep, "panics", Unknown)
+	want(t, rep, "fine", OK)
+	if rep.State != Unknown {
+		t.Errorf("state %s", rep.State)
+	}
+}
+
+func report(states ...State) Report {
+	var checks []check
+	for i, s := range states {
+		s := s
+		checks = append(checks, check{"c" + strconv.Itoa(i), func() Result { return Result{State: s, Message: "m"} }})
+	}
+	return runChecks(checks, nil, time.Second)
+}
+
+func TestExitCodes(t *testing.T) {
+	for _, tc := range []struct {
+		states         []State
+		format, failOn string
+		code           int
+	}{
+		{[]State{OK, NotApplicable}, "nagios", "", 0},
+		{[]State{OK, Warning}, "nagios", "", 1},
+		{[]State{Warning, Critical, Unknown}, "nagios", "", 2},
+		{[]State{OK, Unknown}, "json", "", 3},
+		{[]State{Unknown, Warning}, "nagios", "", 1},
+		{[]State{Critical}, "npd", "critical", 1},
+		{[]State{Warning}, "npd", "critical", 0},
+		{[]State{Warning, Unknown}, "npd", "critical", 3},
+		{[]State{Warning}, "npd", "warning", 1},
+		{[]State{Unknown}, "npd", "never", 3},
+		{[]State{Critical}, "npd", "never", 0},
+		{[]State{Unknown, Warning}, "nhc", "critical", 0},
+		{[]State{Critical}, "nhc", "critical", 1},
+		{[]State{Unknown}, "nhc", "unknown", 1},
+		{[]State{Critical}, "nhc", "never", 0},
+	} {
+		if got := ExitCode(report(tc.states...), tc.format, tc.failOn); got != tc.code {
+			t.Errorf("%v %s fail-on %q: %d, want %d", tc.states, tc.format, tc.failOn, got, tc.code)
+		}
+	}
+}
+
+func TestOutputIsOneBoundedLine(t *testing.T) {
+	rep := Report{State: Critical, Checks: []Result{
+		{ID: "a", State: Critical, Message: "bad\n|name\x1b" + strings.Repeat("é", 900)},
+		{ID: "b", State: Warning, Message: "w"},
+	}}
+	for format, max := range map[string]int{"nagios": 480, "nhc": 480, "npd": 80} {
+		line := Line(rep, format)
+		if len(line) > max {
+			t.Errorf("%s: %d bytes", format, len(line))
+		}
+		for _, r := range line {
+			if unicode.IsControl(r) || r == '|' || r == '�' {
+				t.Errorf("%s: bad rune %q in %q", format, r, line)
+			}
+		}
+		if !strings.Contains(line, "CRITICAL") {
+			t.Errorf("%s: %q", format, line)
+		}
+	}
+	if got := Line(report(OK, NotApplicable), "nagios"); got != "GPUWARDEN OK - 1 ok, 1 not applicable" {
+		t.Errorf("ok line %q", got)
+	}
+}
+
+func TestJSON(t *testing.T) {
+	data, err := JSON(Run(newNode(t).options()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		State  string `json:"state"`
+		Checks []struct {
+			ID, State, Message string
+		} `json:"checks"`
+	}
+	if err := json.Unmarshal(data, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.State != "ok" || len(out.Checks) != len(IDs()) {
+		t.Errorf("%s", data)
+	}
+}

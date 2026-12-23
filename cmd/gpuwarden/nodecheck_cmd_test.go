@@ -1,0 +1,102 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+func TestNodeCheckExitCodes(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "nope")
+	for name, tc := range map[string]struct {
+		args []string
+		code int
+	}{
+		"nothing to read":        {[]string{"--root", missing}, 3},
+		"report only":            {[]string{"--root", missing, "--always-exit-zero"}, 0},
+		"bad flag":               {[]string{"--no-such-flag"}, 3},
+		"bad flag, report only":  {[]string{"--no-such-flag", "--always-exit-zero"}, 0},
+		"bad value, report only": {[]string{"-always-exit-zero", "--timeout", "soon"}, 0},
+		"bad format":             {[]string{"--format", "xml"}, 3},
+		"bad check name":         {[]string{"--skip", "nope"}, 3},
+		"bad job":                {[]string{"--ending-job", "x;y"}, 3},
+		"fail-on with nagios":    {[]string{"--fail-on", "warning"}, 3},
+		"extra argument":         {[]string{"now"}, 3},
+		"help":                   {[]string{"-h"}, 0},
+		"npd unknown":            {[]string{"--root", missing, "--format", "npd"}, 3},
+		"nhc unknown":            {[]string{"--root", missing, "--format", "nhc"}, 0},
+	} {
+		if got := run(append([]string{"node-check"}, tc.args...)); got != tc.code {
+			t.Errorf("%s: exit %d, want %d", name, got, tc.code)
+		}
+	}
+}
+
+// The example hooks must not drain a node by accident.
+func TestNodeCheckExampleHooks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs bash")
+	}
+	dir, err := filepath.Abs("../../deploy/node-check")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	fake := filepath.Join(bin, "gpuwarden")
+	write := func(body string) {
+		if err := os.WriteFile(fake, []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bash := func(script string) (string, error) {
+		cmd := exec.Command("bash", "-c", script)
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "GPUWARDEN_BIN=" + fake, "GPUWARDEN_LOGGER=true", "SLURM_JOB_ID=42"}
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	// Prolog, Epilog and HealthCheckProgram scripts exit 0 whatever happens.
+	for _, script := range []string{"slurm-prolog.sh", "slurm-epilog.sh", "slurm-healthcheck.sh"} {
+		for _, body := range []string{"echo CRITICAL; exit 2", "kill -9 $$"} {
+			write(body)
+			if out, err := bash(filepath.Join(dir, script)); err != nil {
+				t.Errorf("%s with %q: %v %s", script, body, err, out)
+			}
+		}
+		if err := os.Remove(fake); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := bash(filepath.Join(dir, script)); err != nil {
+			t.Errorf("%s without the binary: %v %s", script, err, out)
+		}
+	}
+	var npd map[string]any
+	data, err := os.ReadFile(filepath.Join(dir, "npd-gpuwarden.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &npd); err != nil {
+		t.Errorf("npd-gpuwarden.json: %v", err)
+	}
+
+	nhc := `die() { echo "DIE $*"; return 1; }; log() { echo "LOG $*"; }; . ` + filepath.Join(dir, "gpuwarden.nhc") + `; check_gpuwarden_node; echo "rc=$?"`
+	for body, wants := range map[string][]string{
+		`echo "args: $*"`:      {"rc=0", "--format nhc --fail-on never"},
+		"echo BAD; exit 1":     {"DIE 1 check_gpuwarden_node:  BAD", "rc=1"},
+		"echo crashed; exit 2": {"LOG", "rc=0"},
+	} {
+		write(body)
+		out, _ := bash(nhc)
+		for _, w := range wants {
+			if !strings.Contains(out, w) {
+				t.Errorf("nhc with %q: %q lacks %q", body, out, w)
+			}
+		}
+	}
+}
