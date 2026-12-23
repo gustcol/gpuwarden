@@ -1,4 +1,4 @@
-# A dcgm-exporter that only the monitoring namespace reaches.
+# A dcgm-exporter on loopback, in a namespace that only monitoring reaches.
 apiVersion: v1
 kind: Namespace
 metadata:
@@ -49,6 +49,8 @@ spec:
         - name: exporter
           image: registry.example.com/nvidia/dcgm-exporter@sha256:2222222222222222222222222222222222222222222222222222222222222222
           env:
+            # Only the node itself can scrape it.
+            - {name: DCGM_EXPORTER_LISTEN, value: "127.0.0.1:9400"}
             - {name: DCGM_EXPORTER_KUBERNETES, value: "true"}
           resources:
             limits: {cpu: 500m, memory: 512Mi}
@@ -57,8 +59,3 @@ spec:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities: {drop: [ALL]}
-          volumeMounts:
-            - {name: pod-gpu-resources, mountPath: /var/lib/kubelet/pod-resources, readOnly: true}
-      volumes:
-        - name: pod-gpu-resources
-          emptyDir: {}

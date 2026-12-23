@@ -121,7 +121,12 @@ func recognized(c map[string]any) string {
 	if e := exporterImage(model.Str(c, "image")); e != "" {
 		return e
 	}
-	if len(model.Strings(c, "command")) == 0 || commandBytes(c) > maxCommandBytes {
+	// Reading a command costs far more than looking for the two names in it.
+	named := func(w string) bool {
+		return strings.Contains(w, "dcgm-exporter") || strings.Contains(w, "xpum_rest_main")
+	}
+	if len(model.Strings(c, "command")) == 0 || commandBytes(c) > maxCommandBytes ||
+		!slices.ContainsFunc(model.Strings(c, "command"), named) && !slices.ContainsFunc(model.Strings(c, "args"), named) {
 		return ""
 	}
 	name, _, _ := readContainer(c).exporterLaunch("")
@@ -256,12 +261,16 @@ func mountOf(c map[string]any, file string) (mount map[string]any, rest string) 
 // the pod that uses each GPU.
 func podResources(spec, c map[string]any) bool {
 	holds := func(s string) bool { return strings.Contains(s, "kubelet") || strings.Contains(s, "pod-resources") }
-	paths := map[string]string{}
+	paths, empty := map[string]string{}, map[string]bool{}
 	for _, v := range model.Slice(spec, "volumes") {
-		paths[model.Str(v, "name")] = model.Str(v, "hostPath", "path")
+		name := model.Str(v, "name")
+		paths[name] = model.Str(v, "hostPath", "path")
+		_, empty[name] = v["emptyDir"]
 	}
 	return slices.ContainsFunc(model.Slice(c, "volumeMounts"), func(m map[string]any) bool {
-		return holds(model.Str(m, "mountPath")) || holds(paths[model.Str(m, "name")])
+		name := model.Str(m, "name")
+		// An emptyDir starts empty, whatever path it is mounted at.
+		return !empty[name] && (holds(model.Str(m, "mountPath")) || holds(paths[name]))
 	})
 }
 

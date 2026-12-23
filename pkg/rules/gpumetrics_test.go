@@ -103,6 +103,7 @@ func TestGPUMetrics(t *testing.T) {
 		{"nothing turns the mapping on", exporter(dcgmImage, "", ""), quiet, ""},
 		{"pod-resources but no mapping", exporter(dcgmImage, podRes, ""), quiet, ""},
 		{"mapping without pod-resources", exporter(dcgmImage, operatorEnv, ""), quiet, ""},
+		{"an emptyDir holds no socket", exporter(dcgmImage, operatorEnv+podRes, ", volumes: [{name: pr, emptyDir: {}}]"), quiet, ""},
 		{"envFrom", exporter(dcgmImage, ", envFrom: [{configMapRef: {name: e}}]"+podRes, ""), noted, "envFrom"},
 		{"script", exporter(dcgmImage, operatorEnv+", command: [/bin/sh, /start.sh]"+podRes, ""), noted, "not read"},
 		{"extra arguments", exporter(dcgmImage, operatorEnv+", command: [sh, -c, 'dcgm-exporter $EXTRA_ARGS']"+podRes, ""), noted, "variable"},
