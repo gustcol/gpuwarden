@@ -1,0 +1,19 @@
+# GPUWarden rules for InfiniBand read from NVIDIA UFM (gpuwarden scan --ufm-dir).
+# The ids and titles mean the same as in the InfiniBand rules for OpenSM files.
+# Same format as catalogue.yaml; every rule here is for platform fabric.
+rules:
+  - id: GPW-201
+    title: InfiniBand partitions do not keep tenants apart
+    severity: high
+    check: ufm-partitions
+    platforms: [fabric]
+    controls: ["tenant-isolation/network"]
+    remediation: In UFM, make tenant ports limited members of the default partition (0x7fff), keep full membership for the infrastructure ports that need it, and give each tenant a partition of its own. A shared service such as storage is a full member of a partition where the tenants are limited members. Set UFM's default membership to limited so that new ports don't join as full members. Then collect again.
+
+  - id: GPW-202
+    title: The subnet manager runs with weak or default protection
+    severity: high
+    check: ufm-sm
+    platforms: [fabric]
+    controls: ["tenant-isolation/network"]
+    remediation: In UFM's subnet manager settings set a random m_key with m_key_protection_level 2, replace the default sm_key and sa_key with random values and leave partition enforcement on in both directions. UFM can overwrite some opensm.conf values from gv.cfg, so set them where UFM reads them. Plan an M_Key change before making it on a running fabric.

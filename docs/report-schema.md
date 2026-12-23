@@ -207,6 +207,10 @@ and rule ids from GPW-200. `source.type` is `dir`. In a finding,
 report. The `fabric` value of `platform` and of a rule's `platforms` was added
 without changing `schemaVersion`.
 
+`gpuwarden scan --ufm-dir` uses the same layout with rule ids GPW-201 and
+GPW-202. Its findings are on `InfiniBandPartition` and `OpenSMConfig` (the
+subnet manager settings UFM reports).
+
 ## Skipped rules
 
 `skippedRules` has two kinds of entries. It means "did not run".

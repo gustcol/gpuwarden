@@ -1,0 +1,302 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package collect
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// Parsers for the answers of the UFM REST API, after the NVIDIA UFM Enterprise
+// REST API Guide v6.27.1. Each one keeps an allowlist of fields, and each kept
+// value has a fixed shape (a GUID, a number, one of a few words), so no key,
+// password, token or free text can pass into a saved file. What they return is
+// also the format of the saved files. Problem texts never quote the input.
+
+type ufmVersion struct {
+	Release string `json:"ufm_release_version"`
+}
+
+// ufmMember is a port in a partition. A null or unreadable membership is nil.
+type ufmMember struct {
+	GUID       string  `json:"guid"`
+	Membership *string `json:"membership"`
+}
+
+type ufmPartition struct {
+	Guids []ufmMember `json:"guids"`
+}
+
+type ufmPort struct {
+	GUID        string `json:"guid"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// ufmPage is one page of GET resources/ports.
+type ufmPage struct {
+	Total, Filtered, Pages int
+	Ports                  []ufmPort
+}
+
+// ufmSM is what is left of the subnet manager settings: the state of each key
+// (zero, default or set), never its value.
+type ufmSM struct {
+	MKey        string `json:"m_key,omitempty"`
+	SMKey       string `json:"sm_key,omitempty"`
+	SAKey       string `json:"sa_key,omitempty"`
+	Protection  *int   `json:"m_key_protection_level,omitempty"`
+	PerPort     *bool  `json:"m_key_per_port,omitempty"`
+	NoEnforce   *bool  `json:"no_partition_enforcement,omitempty"`
+	PartEnforce string `json:"part_enforce,omitempty"`
+}
+
+const (
+	ufmHostPort   = "Computer IB Port"
+	ufmSwitchPort = "Switch IB Port"
+)
+
+var (
+	ufmVersionPattern  = regexp.MustCompile(`^[0-9]{1,3}(\.[0-9]{1,3}){1,3}(-[0-9]{1,6})?$`)
+	ufmPortNamePattern = regexp.MustCompile(`^[0-9a-f]{1,16}_[0-9]{1,4}$`)
+)
+
+var errUFMShape = errors.New("the answer is not in the documented format")
+
+// decodeOne reads exactly one JSON value.
+func decodeOne(data []byte, v any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	if err := dec.Decode(v); err != nil {
+		return errUFMShape
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return errUFMShape
+	}
+	return nil
+}
+
+// ufmGUID returns a GUID as 16 lower case hex digits.
+func ufmGUID(s string) (string, bool) {
+	s = strings.TrimPrefix(strings.ToLower(s), "0x")
+	if len(s) == 0 || len(s) > 16 {
+		return "", false
+	}
+	n, err := strconv.ParseUint(s, 16, 64)
+	if err != nil || n == 0 {
+		return "", false
+	}
+	return formatGUID(n)[2:], true
+}
+
+// problems collects each kind of fault once.
+type problems []string
+
+func (p *problems) add(text string) {
+	for _, have := range *p {
+		if have == text {
+			return
+		}
+	}
+	*p = append(*p, text)
+}
+
+func ufmSanitizeVersion(data []byte) (ufmVersion, error) {
+	var v ufmVersion
+	if err := decodeOne(data, &v); err != nil || !ufmVersionPattern.MatchString(v.Release) {
+		return ufmVersion{}, errors.New("the answer holds no ufm_release_version that reads as a version")
+	}
+	return v, nil
+}
+
+// ufmSanitizePkeys reads GET resources/pkeys?guids_data=true, keyed by P_Key.
+func ufmSanitizePkeys(data []byte) (map[string]ufmPartition, []string, error) {
+	var raw map[string]*struct {
+		Guids *[]struct {
+			GUID       string `json:"guid"`
+			Membership any    `json:"membership"`
+		} `json:"guids"`
+	}
+	if err := decodeOne(data, &raw); err != nil || raw == nil {
+		return nil, nil, errUFMShape
+	}
+	keys := make([]string, 0, len(raw))
+	for k := range raw {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := map[string]ufmPartition{}
+	var bad problems
+	for _, k := range keys {
+		hex, ok := strings.CutPrefix(strings.ToLower(k), "0x")
+		pkey, err := strconv.ParseUint(hex, 16, 16)
+		if !ok || err != nil || pkey == 0 || pkey > 0x7fff {
+			bad.add("a partition has no readable P_Key")
+			continue
+		}
+		name := "0x" + strconv.FormatUint(pkey, 16)
+		entry := raw[k]
+		if entry == nil || entry.Guids == nil {
+			bad.add("partition " + name + " comes without its members")
+			continue
+		}
+		if _, twice := out[name]; twice {
+			bad.add("partition " + name + " is listed twice")
+		}
+		part := ufmPartition{Guids: append([]ufmMember{}, out[name].Guids...)}
+		for _, m := range *entry.Guids {
+			guid, ok := ufmGUID(m.GUID)
+			if !ok {
+				bad.add("a member has no readable GUID")
+				continue
+			}
+			member := ufmMember{GUID: guid}
+			switch v := m.Membership.(type) {
+			case nil:
+			case string:
+				if v == "full" || v == "limited" {
+					member.Membership = &v
+				} else {
+					bad.add("a member has an unknown membership")
+				}
+			default:
+				bad.add("a member has an unknown membership")
+			}
+			part.Guids = append(part.Guids, member)
+		}
+		out[name] = part
+	}
+	return out, bad, nil
+}
+
+// cleanPort keeps a port only when its GUID and name have the expected shape.
+// An unknown description becomes "other", which is treated like a host port.
+func cleanPort(p ufmPort) (ufmPort, bool) {
+	guid, ok := ufmGUID(p.GUID)
+	name := strings.ToLower(p.Name)
+	if !ok || !ufmPortNamePattern.MatchString(name) {
+		return ufmPort{}, false
+	}
+	if p.Description != ufmHostPort && p.Description != ufmSwitchPort {
+		p.Description = "other"
+	}
+	return ufmPort{GUID: guid, Name: name, Description: p.Description}, true
+}
+
+func cleanPorts(in []ufmPort, bad *problems) []ufmPort {
+	out := make([]ufmPort, 0, len(in))
+	for _, p := range in {
+		if c, ok := cleanPort(p); ok {
+			out = append(out, c)
+		} else {
+			bad.add("a port has no readable GUID and name")
+		}
+	}
+	return out
+}
+
+// ufmSanitizePage reads one page of GET resources/ports.
+func ufmSanitizePage(data []byte) (ufmPage, []string, error) {
+	var raw struct {
+		Total    *int       `json:"total_resources"`
+		Filtered *int       `json:"filtered_resources"`
+		Pages    *int       `json:"num_of_pages"`
+		Data     *[]ufmPort `json:"data"`
+	}
+	if err := decodeOne(data, &raw); err != nil || raw.Total == nil || raw.Filtered == nil || raw.Pages == nil || raw.Data == nil {
+		return ufmPage{}, nil, errors.New("the answer is not a page of the documented format")
+	}
+	var bad problems
+	return ufmPage{Total: *raw.Total, Filtered: *raw.Filtered, Pages: *raw.Pages, Ports: cleanPorts(*raw.Data, &bad)}, bad, nil
+}
+
+// ufmSanitizeSMConf reads GET app/smconf?param_name. The answer holds the
+// fabric's keys; only their state leaves this function.
+func ufmSanitizeSMConf(data []byte) (ufmSM, []string, error) {
+	var raw map[string]any
+	if err := decodeOne(data, &raw); err != nil || raw == nil {
+		return ufmSM{}, nil, errUFMShape
+	}
+	var sm ufmSM
+	var bad problems
+	number := func(name string) (uint64, bool) {
+		v, present := raw[name]
+		if !present {
+			return 0, false
+		}
+		var n uint64
+		var err error
+		switch x := v.(type) {
+		case string:
+			n, err = strconv.ParseUint(x, 0, 64)
+		case json.Number:
+			n, err = strconv.ParseUint(x.String(), 10, 64)
+		default:
+			err = errUFMShape
+		}
+		if err != nil {
+			bad.add(name + " could not be read")
+			return 0, false
+		}
+		return n, true
+	}
+	flag := func(name string) *bool {
+		v, present := raw[name]
+		if !present {
+			return nil
+		}
+		switch x := v.(type) {
+		case bool:
+			return &x
+		case string:
+			if strings.EqualFold(x, "true") || strings.EqualFold(x, "false") {
+				b := strings.EqualFold(x, "true")
+				return &b
+			}
+		}
+		bad.add(name + " could not be read")
+		return nil
+	}
+	state := func(name string, hasDefault bool) string {
+		n, ok := number(name)
+		switch {
+		case !ok:
+			return ""
+		case n == 0:
+			return "zero"
+		case n == 1 && hasDefault:
+			return "default"
+		}
+		return "set"
+	}
+	sm.MKey = state("m_key", false)
+	sm.SMKey = state("sm_key", true)
+	sm.SAKey = state("sa_key", true)
+	if n, ok := number("m_key_protection_level"); ok {
+		if n <= 3 {
+			level := int(n)
+			sm.Protection = &level
+		} else {
+			bad.add("m_key_protection_level could not be read")
+		}
+	}
+	sm.PerPort = flag("m_key_per_port")
+	sm.NoEnforce = flag("no_partition_enforcement")
+	if v, present := raw["part_enforce"]; present {
+		s, _ := v.(string)
+		switch s = strings.ToLower(s); s {
+		case "both", "in", "out", "off":
+			sm.PartEnforce = s
+		default:
+			bad.add("part_enforce could not be read")
+		}
+	}
+	return sm, bad, nil
+}

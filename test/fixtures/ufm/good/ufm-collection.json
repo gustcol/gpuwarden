@@ -1,0 +1,12 @@
+{
+  "format": 1,
+  "note": "synthetic data built from the examples in the UFM Enterprise REST API Guide v6.27.1, not from a real UFM",
+  "collector": "test",
+  "collectedAt": "2026-12-23T00:00:00Z",
+  "inputs": {
+    "version": "ok",
+    "pkeys": "ok",
+    "ports": "ok",
+    "smconf": "ok"
+  }
+}

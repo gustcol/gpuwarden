@@ -1,0 +1,9 @@
+# Synthetic. Port GUIDs made up for the tests.
+tenants:
+  team-a:
+    - guid: "0x0002c903000a0001"
+    - guid: "0x0002c903000a0002"
+  team-b:
+    - guid: "0x0002c903000b0001"
+infrastructure:
+  - guid: "0x0002c90300000001"

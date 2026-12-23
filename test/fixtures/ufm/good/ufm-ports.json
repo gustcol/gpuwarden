@@ -1,0 +1,27 @@
+[
+  {
+    "guid": "0002c903000a0001",
+    "name": "0002c903000a0001_1",
+    "description": "Computer IB Port"
+  },
+  {
+    "guid": "0002c903000a0002",
+    "name": "0002c903000a0002_1",
+    "description": "Computer IB Port"
+  },
+  {
+    "guid": "0002c903000b0001",
+    "name": "0002c903000b0001_1",
+    "description": "Computer IB Port"
+  },
+  {
+    "guid": "0002c90300000001",
+    "name": "0002c90300000001_1",
+    "description": "Computer IB Port"
+  },
+  {
+    "guid": "900a840300ac8c40",
+    "name": "900a840300ac8c40_1",
+    "description": "Switch IB Port"
+  }
+]

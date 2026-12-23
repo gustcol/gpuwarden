@@ -79,6 +79,8 @@ func run(args []string) int {
 		return runCorrelate(args[1:])
 	case "exporter":
 		return runExporter(args[1:])
+	case "collect-ufm":
+		return collectUFM(args[1:])
 	}
 	fmt.Fprintf(os.Stderr, "error: unknown command %q\n\n", args[0])
 	usage(os.Stderr)
@@ -95,6 +97,10 @@ Usage:
   gpuwarden scan --slurm-dir <saved>        scan saved scontrol output and cgroup.conf/gres.conf
   gpuwarden scan --fabric-dir <saved>       scan saved InfiniBand partition and OpenSM files (no hardware
                                            access, see docs/GUIDE.md; not tried on a real fabric)
+  gpuwarden collect-ufm --url https://<ufm> --out <dir>
+                                           save InfiniBand partitions, ports and SM settings from NVIDIA UFM
+                                           (GET only, see gpuwarden collect-ufm -h; not tried on a real UFM)
+  gpuwarden scan --ufm-dir <dir>            scan what collect-ufm saved, with your tenants.yaml
   gpuwarden report --from <json> [--verify <json>] --html <file>  render a saved JSON report as HTML
   gpuwarden verify [b1|b2|b3|b4|b5] [--cli oc|kubectl] [--node n] [--keep] [--json f]
                                            active isolation probes (lab only, see gpuwarden verify -h)
@@ -187,6 +193,11 @@ func listRules(args []string) int {
 			fabric, err = rules.DefaultFabric()
 			rs = append(rs, fabric...)
 		}
+		var ufm []rules.Rule
+		if err == nil {
+			ufm, err = rules.DefaultUFM()
+			rs = addUnlisted(rs, ufm)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -220,6 +231,7 @@ func scan(args []string) (code int) {
 	slurmLive := fs.Bool("slurm", false, "scan a Slurm cluster with scontrol (read only)")
 	slurmDir := fs.String("slurm-dir", "", "directory with saved scontrol output and cgroup.conf/gres.conf")
 	fabricDir := fs.String("fabric-dir", "", "directory with saved InfiniBand files: partitions.conf, opensm.conf, tenants.yaml and smpquery-pkeys-*.txt")
+	ufmDir := fs.String("ufm-dir", "", "folder saved by gpuwarden collect-ufm, with tenants.yaml")
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file for --live (passed to the CLI as --kubeconfig)")
 	kctx := fs.String("context", "", "kubeconfig context for --live (passed to the CLI as --context)")
 	configPath := fs.String("config", "", "scan config file (YAML, see docs/gpuwarden.example.yaml); flags override it")
@@ -260,9 +272,13 @@ func scan(args []string) (code int) {
 	}
 
 	if *fabricDir != "" {
-		return scanFabric(fabricScan{dir: *fabricDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "",
+		return scanFabric(fabricScan{dir: *fabricDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *ufmDir != "",
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
 			metrics: metrics})
+	}
+	if *ufmDir != "" {
+		return scanUFM(ufmScan{dir: *ufmDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "",
+			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped})
 	}
 	if *slurmLive || *slurmDir != "" {
 		if len(systemNS) > 0 {

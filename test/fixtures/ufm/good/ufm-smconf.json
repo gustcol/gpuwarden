@@ -1,0 +1,9 @@
+{
+  "m_key": "set",
+  "sm_key": "set",
+  "sa_key": "set",
+  "m_key_protection_level": 2,
+  "m_key_per_port": false,
+  "no_partition_enforcement": false,
+  "part_enforce": "both"
+}

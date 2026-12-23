@@ -1,0 +1,92 @@
+[
+  {
+    "description": "Computer IB Port",
+    "number": 1,
+    "external_number": 1,
+    "physical_state": "Link Up",
+    "lid": 4,
+    "logical_state": "Active",
+    "guid": "0002c903000a0001",
+    "name": "0002c903000a0001_1",
+    "systemID": "0002c903000a0001",
+    "system_name": "node",
+    "system_ip": "192.0.2.10",
+    "peer_ip": "192.0.2.20",
+    "capabilities": [
+      "reset"
+    ],
+    "severity": "Info"
+  },
+  {
+    "description": "Computer IB Port",
+    "number": 1,
+    "external_number": 1,
+    "physical_state": "Link Up",
+    "lid": 4,
+    "logical_state": "Active",
+    "guid": "0002c903000a0002",
+    "name": "0002c903000a0002_1",
+    "systemID": "0002c903000a0002",
+    "system_name": "node",
+    "system_ip": "192.0.2.10",
+    "peer_ip": "192.0.2.20",
+    "capabilities": [
+      "reset"
+    ],
+    "severity": "Info"
+  },
+  {
+    "description": "Computer IB Port",
+    "number": 1,
+    "external_number": 1,
+    "physical_state": "Link Up",
+    "lid": 4,
+    "logical_state": "Active",
+    "guid": "0002c903000b0001",
+    "name": "0002c903000b0001_1",
+    "systemID": "0002c903000b0001",
+    "system_name": "node",
+    "system_ip": "192.0.2.10",
+    "peer_ip": "192.0.2.20",
+    "capabilities": [
+      "reset"
+    ],
+    "severity": "Info"
+  },
+  {
+    "description": "Computer IB Port",
+    "number": 1,
+    "external_number": 1,
+    "physical_state": "Link Up",
+    "lid": 4,
+    "logical_state": "Active",
+    "guid": "0002c90300000001",
+    "name": "0002c90300000001_1",
+    "systemID": "0002c90300000001",
+    "system_name": "node",
+    "system_ip": "192.0.2.10",
+    "peer_ip": "192.0.2.20",
+    "capabilities": [
+      "reset"
+    ],
+    "severity": "Info"
+  },
+  {
+    "description": "Switch IB Port",
+    "number": 1,
+    "external_number": 1,
+    "physical_state": "Link Up",
+    "lid": 4,
+    "logical_state": "Active",
+    "guid": "900a840300ac8c40",
+    "name": "900a840300ac8c40_1",
+    "systemID": "900a840300ac8c40",
+    "system_name": "switch",
+    "system_ip": "192.0.2.10",
+    "peer_ip": "192.0.2.20",
+    "capabilities": [
+      "reset"
+    ],
+    "severity": "Info"
+  }
+]

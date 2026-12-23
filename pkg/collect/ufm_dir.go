@@ -1,0 +1,320 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package collect
+
+import (
+	"fmt"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/gustcol/gpuwarden/pkg/model"
+)
+
+const (
+	ufmMaxSaved      = 64 << 20
+	ufmDefaultPkey   = 0x7fff
+	ufmMaxNamedGUIDs = 3
+)
+
+// UFM 6.15 to 6.27 have REST API guides with the same shape for what is read.
+const ufmMajor, ufmMinorFirst, ufmMinorLast = 6, 15, 27
+
+func formatGUID(n uint64) string { return fmt.Sprintf("0x%016x", n) }
+
+func knownUFMVersion(v string) bool {
+	parts := strings.SplitN(v, ".", 3)
+	if len(parts) < 2 {
+		return false
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minor, err2 := strconv.Atoi(strings.SplitN(parts[1], "-", 2)[0])
+	return err1 == nil && err2 == nil && major == ufmMajor && minor >= ufmMinorFirst && minor <= ufmMinorLast
+}
+
+// UFMFromDir reads a saved collection and tenants.yaml. Anything missing or
+// not understood ends up in NotCollected, so it can never read as a clean
+// fabric.
+func UFMFromDir(dir string) (*Result, error) {
+	if _, err := os.ReadDir(dir); err != nil {
+		return nil, err
+	}
+	res := &Result{NotCollected: map[string]bool{}, Details: map[string]string{}}
+	missing := func(kind string, g gaps) {
+		if len(g) > 0 {
+			res.NotCollected[kind] = true
+			res.Details[kind] = g.String()
+		}
+	}
+	var partGaps, smGaps gaps
+
+	var manifest ufmManifest
+	data, err := readFabricFile(dir, UFMFileManifest, fabricMaxFile)
+	if err == nil {
+		if decodeOne(data, &manifest) != nil || manifest.Format != ufmFormat {
+			err = fmt.Errorf("%s is not a collection of format %d", UFMFileManifest, ufmFormat)
+		}
+	}
+	if err != nil {
+		g := gaps{err.Error() + ", so nothing shows that a collection finished"}
+		missing(model.KindFabricPartitionData, g)
+		missing(model.KindFabricSM, g)
+		return res, nil
+	}
+	status := func(input string, g ...*gaps) {
+		s := manifest.Inputs[input]
+		if s == ufmOK {
+			return
+		}
+		if s == "" {
+			s = "no status"
+		}
+		for _, list := range g {
+			list.add("%s: %s", input, Printable(s))
+		}
+	}
+
+	// The version comes first: it qualifies everything else.
+	var version ufmVersion
+	data, err = readFabricFile(dir, UFMFileVersion, fabricMaxFile)
+	if err == nil {
+		version, err = ufmSanitizeVersion(data)
+	}
+	switch {
+	case err != nil:
+		partGaps.add("UFM version unknown: %v", err)
+		smGaps.add("UFM version unknown: %v", err)
+	case !knownUFMVersion(version.Release):
+		text := fmt.Sprintf("UFM %s is outside the versions this was written for (%d.%d to %d.%d)",
+			version.Release, ufmMajor, ufmMinorFirst, ufmMajor, ufmMinorLast)
+		partGaps.add("%s", text)
+		smGaps.add("%s", text)
+	}
+	status(ufmInputVersion, &partGaps, &smGaps)
+
+	// Tenants and partitions: without both there is nothing to judge.
+	tenants := &Tenants{}
+	data, err = readFabricFile(dir, FabricFileTenants, fabricMaxFile)
+	if err == nil {
+		var t *Tenants
+		if t, err = ParseTenants(data); err == nil {
+			tenants = t
+		}
+	}
+	haveTenants := err == nil
+	if !haveTenants {
+		partGaps.add("%v, so tenant ports cannot be told from infrastructure", err)
+	}
+	status(ufmInputPkeys, &partGaps)
+	var parts map[string]ufmPartition
+	data, err = readFabricFile(dir, UFMFilePkeys, ufmMaxSaved)
+	if err == nil {
+		var bad []string
+		if parts, bad, err = ufmSanitizePkeys(data); err != nil {
+			err = fmt.Errorf("%s: %w", UFMFilePkeys, err)
+		}
+		for _, b := range bad {
+			partGaps.add("%s: %s", UFMFilePkeys, b)
+		}
+	}
+	if err != nil {
+		partGaps.add("%v", err)
+	}
+	usable := haveTenants && parts != nil
+
+	known := map[string]bool{}
+	for _, p := range tenants.Ports {
+		known[formatGUID(p.GUID)] = true
+	}
+	unlisted := map[string]bool{}
+	if usable {
+		res.Resources = append(res.Resources, ufmResources(parts, tenants, known, unlisted, &partGaps)...)
+	}
+
+	// The port list shows host ports that are in no partition listing.
+	status(ufmInputPorts, &partGaps)
+	var ports []ufmPort
+	data, err = readFabricFile(dir, UFMFilePorts, ufmMaxSaved)
+	if err == nil {
+		err = decodeOne(data, &ports)
+	}
+	if err != nil {
+		partGaps.add("%v", err)
+	} else {
+		var bad problems
+		ports = cleanPorts(ports, &bad)
+		for _, b := range bad {
+			partGaps.add("%s: %s", UFMFilePorts, b)
+		}
+		if len(ports) == 0 {
+			partGaps.add("%s lists no ports", UFMFilePorts)
+		}
+		// A port name starts with a GUID, and there is a "guid" field. The guide
+		// does not say which is the port's. "guid" counts only when no other
+		// port has it, so a node GUID can't stand for two ports.
+		held := map[string]int{}
+		for _, p := range ports {
+			held[p.GUID]++
+		}
+		for _, p := range ports {
+			prefix, _, _ := strings.Cut(p.Name, "_")
+			byName, ok := ufmGUID(prefix)
+			if p.Description == ufmSwitchPort || (ok && known["0x"+byName]) || (held[p.GUID] == 1 && known["0x"+p.GUID]) {
+				continue
+			}
+			unlisted["0x"+byName] = true
+		}
+	}
+	if haveTenants && len(unlisted) > 0 {
+		names := make([]string, 0, len(unlisted))
+		for g := range unlisted {
+			names = append(names, g)
+		}
+		sort.Strings(names)
+		if len(names) > ufmMaxNamedGUIDs {
+			names = append(names[:ufmMaxNamedGUIDs], "...")
+		}
+		partGaps.add("UFM shows %d port GUIDs that %s does not list (%s)", len(unlisted), FabricFileTenants, strings.Join(names, ", "))
+	}
+	if usable {
+		missing(model.KindFabricPartitionGaps, partGaps)
+	} else {
+		missing(model.KindFabricPartitionData, partGaps)
+	}
+
+	status(ufmInputSMConf, &smGaps)
+	var sm ufmSM
+	data, err = readFabricFile(dir, UFMFileSMConf, fabricMaxFile)
+	if err == nil {
+		if decodeOne(data, &sm) != nil {
+			err = fmt.Errorf("%s: %w", UFMFileSMConf, errUFMShape)
+		}
+	}
+	if err != nil {
+		smGaps.add("%v", err)
+		missing(model.KindFabricSM, smGaps)
+		return res, nil
+	}
+	res.Resources = append(res.Resources, ufmSMResource(sm, &smGaps))
+	missing(model.KindFabricSMGaps, smGaps)
+	return res, nil
+}
+
+// ufmResources turns partitions and tenant ports into what the rules read.
+func ufmResources(parts map[string]ufmPartition, tenants *Tenants, known, unlisted map[string]bool, g *gaps) []model.Resource {
+	var out []model.Resource
+	names := make([]string, 0, len(parts))
+	for name := range parts {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	inDefault := map[string]bool{}
+	haveDefault := false
+	for _, name := range names {
+		pkey, err := strconv.ParseUint(strings.TrimPrefix(name, "0x"), 16, 16)
+		if err != nil {
+			continue // the parser only returns P_Keys it has read
+		}
+		members := map[string]any{}
+		unknown := 0
+		for _, m := range parts[name].Guids {
+			guid := "0x" + m.GUID
+			if !known[guid] {
+				unlisted[guid] = true
+			}
+			if m.Membership == nil {
+				unknown++
+				continue
+			}
+			if members[guid] != "full" { // listed twice, full counts
+				members[guid] = *m.Membership
+			}
+		}
+		if unknown > 0 {
+			g.add("partition 0x%04x: %d members come without a membership", pkey, unknown)
+		}
+		if pkey == ufmDefaultPkey {
+			haveDefault = true
+			for guid := range members {
+				inDefault[guid] = true
+			}
+		}
+		out = append(out, model.NewFabric(model.KindFabricPartition, fmt.Sprintf("0x%04x", pkey), map[string]any{
+			"pkey": int(pkey), "ports": members,
+		}))
+	}
+	if !haveDefault {
+		g.add("the answer has no partition 0x%04x, so membership of the default partition is unknown", ufmDefaultPkey)
+	}
+	var tenantNames []string
+	for _, p := range tenants.Ports {
+		tenantNames = append(tenantNames, p.Tenant)
+	}
+	tenantLabels := labels(tenantNames)
+	var absent []string
+	for _, p := range tenants.Ports {
+		guid := formatGUID(p.GUID)
+		if p.Tenant != "" {
+			if haveDefault && !inDefault[guid] {
+				absent = append(absent, guid)
+			}
+		}
+		out = append(out, model.NewFabric(model.KindFabricPort, guid, map[string]any{"tenant": p.Tenant, "label": tenantLabels[p.Tenant], "guid": guid}))
+	}
+	// Every port belongs to the default partition, so a tenant port that is not
+	// in the answer was not seen: a wrong GUID, or a list that is not whole.
+	if n := len(absent); n > 0 {
+		sort.Strings(absent)
+		if n > ufmMaxNamedGUIDs {
+			absent = append(absent[:ufmMaxNamedGUIDs], "...")
+		}
+		g.add("%d tenant ports are not shown with a membership in partition 0x%04x (%s); check that these are port GUIDs",
+			n, ufmDefaultPkey, strings.Join(absent, ", "))
+	}
+	return out
+}
+
+// ufmSMResource works out what holds in effect and notes what the answer did
+// not say.
+func ufmSMResource(sm ufmSM, g *gaps) model.Resource {
+	state := func(name, s string) string {
+		switch s {
+		case "zero", "default", "set":
+			return s
+		}
+		g.add("%s: the answer does not give %s", UFMFileSMConf, name)
+		return ""
+	}
+	mkey, smkey, sakey := state("m_key", sm.MKey), state("sm_key", sm.SMKey), state("sa_key", sm.SAKey)
+	protection := -1
+	if sm.Protection != nil {
+		protection = *sm.Protection
+	}
+	// With m_key_per_port the subnet manager sets a key if there is none and
+	// raises level 0 to 2 (UFM user manual, Security Features).
+	if sm.PerPort != nil && *sm.PerPort {
+		if mkey == "zero" {
+			mkey = "set"
+		}
+		if protection == 0 {
+			protection = 2
+		}
+	}
+	if mkey == "set" && protection < 0 {
+		g.add("%s: the answer does not give m_key_protection_level", UFMFileSMConf)
+	}
+	enforce := ""
+	switch {
+	case sm.NoEnforce != nil && *sm.NoEnforce:
+		enforce = "off"
+	case sm.PartEnforce == "both" || sm.PartEnforce == "in" || sm.PartEnforce == "out" || sm.PartEnforce == "off":
+		enforce = sm.PartEnforce
+	default:
+		g.add("%s: the answer does not give part_enforce", UFMFileSMConf)
+	}
+	return model.NewFabric(model.KindFabricSM, UFMFileSMConf, map[string]any{
+		"mkey": mkey, "smkey": smkey, "sakey": sakey, "protection": protection, "enforce": enforce,
+	})
+}

@@ -1,0 +1,49 @@
+{
+  "0x7fff": {
+    "partition": "management",
+    "ip_over_ib": true,
+    "guids": [
+      {
+        "guid": "0002c903000a0001",
+        "membership": "full",
+        "index0": false
+      },
+      {
+        "guid": "0002c903000a0002",
+        "membership": "limited",
+        "index0": false
+      },
+      {
+        "guid": "0002c903000b0001",
+        "membership": "limited",
+        "index0": false
+      },
+      {
+        "guid": "0002c90300000001",
+        "membership": "full",
+        "index0": false
+      }
+    ]
+  },
+  "0x1": {
+    "partition": "api_pkey_0x1",
+    "ip_over_ib": true,
+    "guids": [
+      {
+        "guid": "0002c903000a0001",
+        "membership": "full",
+        "index0": false
+      },
+      {
+        "guid": "0002c903000b0001",
+        "membership": "full",
+        "index0": false
+      },
+      {
+        "guid": "0002c90300000001",
+        "membership": "full",
+        "index0": false
+      }
+    ]
+  }
+}

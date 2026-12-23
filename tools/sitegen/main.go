@@ -94,9 +94,18 @@ func ruleRows() ([][4]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	ufm, err := rules.DefaultUFM()
+	if err != nil {
+		return nil, err
+	}
 	var rows [][4]string
+	listed := map[string]bool{} // rules that share an id are listed once
 	add := func(rs []rules.Rule, fallback string) {
 		for _, r := range rs {
+			if listed[r.ID] {
+				continue
+			}
+			listed[r.ID] = true
 			platform := fallback
 			if len(r.Platforms) == 1 {
 				platform = r.Platforms[0]
@@ -107,6 +116,7 @@ func ruleRows() ([][4]string, error) {
 	add(base, "both")
 	add(slurm, "slurm")
 	add(fabric, "fabric")
+	add(ufm, "fabric")
 	return rows, nil
 }
 
