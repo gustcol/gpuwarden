@@ -19,9 +19,11 @@ open(sys.argv[2], "wb").write(b)' "$1" "$2" "$3"
 }
 
 # snp_collect DIR: fresh nonce, report over it, and the signing certificate.
+# Evidence from an earlier run is kept under a timestamped name, never deleted.
 snp_collect() {
   local d="$1" key p i ok=0
-  rm -rf "$d"; mkdir -p "$d/certs"
+  set_aside "$d"
+  mkdir -p "$d/certs"
   "$GPUWARDEN" attest nonce --out "$d/nonce.json" --report-data "$d/request.bin" >"$d/nonce.hex"
   rc_of "$SNPGUEST" report "$d/report.bin" "$d/request.bin"
   [ "$RC" = 0 ] || fail "snpguest report failed (exit $RC). Is $SEV_GUEST_DEV usable?"

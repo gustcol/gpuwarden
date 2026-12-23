@@ -151,7 +151,6 @@ step_t0() {
 run_neb() {
   local id="$1" review_ok="$2" tsv line verdict text
   [ -f "$KUBE" ] || cant "no kubeconfig: run the k3s step first"
-  rm -rf "$STEP_DIR/run"
   rc_of env NEB_STATE_DIR="$KUBE_DIR" NEB_RESULTS_ROOT="$STEP_DIR/run" NEB_GPUWARDEN="$GPUWARDEN" \
     PLATFORM_NAMESPACES="$GPU_NS" IMAGE_CUDA="$IMAGE_CUDA_PINNED" VERIFY_TIMEOUT=5m DCGM=1 DCGM_URL="$DCGM_SVC_URL" \
     AGENT_IMAGE="${AGENT_IMAGE:-}" bash "$REPO_ROOT/lab/nebius/run-tests.sh" --only "$id"

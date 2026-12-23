@@ -73,6 +73,12 @@ step_nvattest() {
 
 step_persistence() {
   if pgrep -a nvidia-persiste 2>/dev/null | grep -- '--uvm-persistence-mode' >/dev/null; then pass "nvidia-persistenced already runs with --uvm-persistence-mode"; fi
+  # In CC mode, when the last client closes the GPU the driver drops the session
+  # keys, and only a GPU reset brings it back. So hold the device open while the
+  # daemon restarts.
+  local dev="${NVIDIA_DEV:-/dev/nvidia0}" hold
+  [ -e "$dev" ] || cant "$dev is not there: not restarting nvidia-persistenced without holding the GPU open"
+  exec {hold}<>"$dev" || cant "$dev cannot be opened: the GPU may need a reset (NVIDIA's CC deployment guide)"
   if [ -f /usr/lib/systemd/system/nvidia-persistenced.service ] || [ -f /lib/systemd/system/nvidia-persistenced.service ]; then
     mkdir -p /etc/systemd/system/nvidia-persistenced.service.d
     printf '[Service]\nExecStart=\nExecStart=/usr/bin/nvidia-persistenced --user nvidia-persistenced --uvm-persistence-mode --verbose\n' \
@@ -153,9 +159,10 @@ PY
 }
 
 step_gpu_attest() {
-  local d
+  local d f
   d="$(evidence_dir)"
   snp_ensure_fresh "$d"
+  for f in token.json jwks.json nvidia-anchor.pem; do set_aside "$d/$f" "$d/previous"; done
   rc_of "$NVATTEST" --format json attest --device gpu --verifier remote --nonce "$(cat "$d/nonce.hex")" >"$d/token.json"
   note "nvattest exit $RC"
   python3 -I -c 'import json,sys; assert json.load(open(sys.argv[1]))["detached_eat"]' "$d/token.json" 2>/dev/null \
@@ -205,7 +212,10 @@ step_attest_negative() {
   mapfile -t args < <(token_args)
   NEG_BAD=0
   "$GPUWARDEN" attest nonce --out "$t/other-nonce.json" >/dev/null
-  expect_reject wrong-nonce nonce-mismatch --nonce "$t/other-nonce.json" "${args[@]}"
+  # Each piece alone: with both, the CPU report's mismatch would be enough.
+  expect_reject wrong-nonce-cpu nonce-mismatch --nonce "$t/other-nonce.json" --snp-report "$d/report.bin" --certs "$d/certs"
+  expect_reject wrong-nonce-gpu nonce-mismatch --nonce "$t/other-nonce.json" --nras-token "$d/token.json" \
+    --nvidia-keys "$d/jwks.json" --nvidia-root "$d/nvidia-anchor.pem"
   python3 -I -c 'import json,sys
 d = json.load(open(sys.argv[1]))
 tok = d["detached_eat"][0][1].split(".")

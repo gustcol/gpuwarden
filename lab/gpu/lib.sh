@@ -185,6 +185,18 @@ step_index() {
   done
   return 1
 }
+stamp() { date -u +%Y%m%dT%H%M%S.%N; }
+
+# set_aside PATH [INTO]: rename what is there with a timestamp, so that running
+# something again never destroys evidence or results.
+set_aside() {
+  local into
+  [ -e "$1" ] || return 0
+  into="${2:-$(dirname "$1")}"
+  mkdir -p "$into"
+  mv -n "$1" "$into/$(basename "$1").$(stamp)"
+}
+
 step_dir() { printf '%s/steps/%02d-%s' "$RESULTS" "$(step_index "$1")" "$1"; }
 step_verdict() { sed -n 's/^verdict=//p' "$(step_dir "$1")/status" 2>/dev/null || true; }
 
@@ -250,7 +262,8 @@ run_one() {
   local i="$1" name limit needs flag dir need t0 rc=0 verdict missing=""
   name="${STEP_NAMES[$i]}"; limit="${STEP_LIMITS[$i]}"; needs="${STEP_NEEDS[$i]}"; flag="${STEP_FLAGS[$i]}"
   dir="$(step_dir "$name")"
-  rm -rf "$dir"; mkdir -p "$dir"; : >"$dir/notes"
+  set_aside "$dir" "$RESULTS/previous"
+  mkdir -p "$dir"; : >"$dir/notes"
   log ""
   log "== $name: ${STEP_TITLES[$i]} (limit ${limit}s)"
   time_line
