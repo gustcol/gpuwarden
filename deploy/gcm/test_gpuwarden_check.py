@@ -263,12 +263,65 @@ def test_without_gcm_is_unknown(tmp_path):
     assert got.stdout.startswith("UNKNOWN - ")
 
 
+TCP_HEADER = (
+    "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when"
+    " retrnsmt   uid  timeout inode\n"
+)
+
+
+def fake_node(root: Path, state: str) -> None:
+    """Saved node data: the /proc, /sys and /dev files node-check reads."""
+    for d in ["dev/shm", "proc/1/net", "proc/1/fd", "proc/1/ns", "proc/sysvipc", "sys/fs/cgroup", "sys/module"]:
+        (root / d).mkdir(parents=True)
+    ids = "0\t0\t0\t0"
+    files = {
+        "proc/1/status": f"Name:\tsystemd\nState:\tS (sleeping)\nUid:\t{ids}\nThreads:\t1\n",
+        "proc/1/stat": "1 (systemd) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 500 0 0\n",
+        "proc/1/comm": "systemd\n",
+        "proc/1/cgroup": "0::/init.scope\n",
+        "proc/1/maps": "7f0000000000-7f0000001000 r-xp 00000000 08:01 9 /usr/lib/libc.so\n",
+        "proc/cpuinfo": "vendor_id\t: AuthenticAMD\nflags\t\t: svm\n",
+        "proc/cmdline": "root=/dev/sda1\n",
+        "proc/stat": "cpu 1\nbtime 1\n",
+        "proc/1/net/tcp": TCP_HEADER,
+        "proc/1/net/tcp6": TCP_HEADER,
+        "proc/sysvipc/shm": "key shmid perms size cpid lpid nattch uid gid\n",
+    }
+    if state == "warning":  # a DCGM exporter on every address
+        files["proc/1/net/tcp"] += (
+            "   0: 00000000:24B8 00000000:0000 0A 00000000:00000000 00:00000000"
+            " 00000000     0        0 4242 1 0000000000000000 100 0 0 10 0\n"
+        )
+    if state == "critical":  # a BMC device every user can open
+        files["dev/ipmi0"] = ""
+    if state == "unknown":
+        del files["proc/1/net/tcp"]
+        del files["proc/cpuinfo"]
+    for name, content in files.items():
+        (root / name).write_text(content)
+    for name, target in [("exe", "/usr/sbin/systemd"), ("ns/pid", "pid:[1]"), ("ns/mnt", "mnt:[1]")]:
+        (root / "proc/1" / name).symlink_to(target)
+    if state == "critical":
+        (root / "dev/ipmi0").chmod(0o666)
+
+
 @pytest.mark.skipif("GPUWARDEN_BIN" not in os.environ, reason="no real binary")
-def test_real_binary(tmp_path):
-    root = tmp_path / "node"
-    (root / "proc").mkdir(parents=True)
-    (root / "dev").mkdir()
-    got = run(tmp_path, Path(os.environ["GPUWARDEN_BIN"]), f"--root={root}")
-    assert got.returncode in (0, 1, 2, 3)
-    assert "gpuwarden node check. " in got.stdout
-    assert "did not print" not in got.stdout
+@pytest.mark.parametrize(
+    "state,code,word,text",
+    [
+        ("ok", 0, "OK", "not applicable"),
+        ("warning", 1, "WARNING", "monitoring-ports: "),
+        ("critical", 2, "CRITICAL", "bmc-device: /dev/ipmi0"),
+        ("unknown", 3, "UNKNOWN", "cc-cpu-host: "),
+    ],
+)
+def test_real_binary(tmp_path, state, code, word, text):
+    fake_node(tmp_path / "node", state)
+    sink = f"file_path={tmp_path}/sink.jsonl"
+    binary = Path(os.environ["GPUWARDEN_BIN"])
+    got = run(tmp_path, binary, f"--root={tmp_path}/node", "--sink=file", "-o", sink)
+    print(got.stdout + (tmp_path / "sink.jsonl").read_text())
+    assert got.returncode == code, got.stdout + got.stderr
+    assert got.stdout.startswith(f"{word} - gpuwarden node check. "), got.stdout
+    assert text in got.stdout, got.stdout
+    assert records(tmp_path)[0]["int"]["result"] == code

@@ -32,6 +32,6 @@ CGO_ENABLED=0 GOOS=linux go build -o "$work/bin/gpuwarden" ./cmd/gpuwarden
 chmod 755 "$work" "$work/bin"
 
 docker run --rm --network none --cpus 2 --memory 2g --pids-limit 512 \
-  -e GPUWARDEN_BIN=/opt/bin/gpuwarden -e PYTHONDONTWRITEBYTECODE=1 \
+  -e GPUWARDEN_BIN=/opt/bin/gpuwarden -e PYTHONDONTWRITEBYTECODE=1 -e PYTEST_ARGS \
   -v "$work/bin:/opt/bin:ro" -v "$PWD/deploy/gcm:/opt/check:ro" -w /opt/check \
-  "$image" sh -c 'ty check --python /usr/local/bin/python3 . && python -m pytest -q -p no:cacheprovider .'
+  "$image" sh -c 'ty check --python /usr/local/bin/python3 . && python -m pytest -q -p no:cacheprovider ${PYTEST_ARGS:-} .'
