@@ -55,6 +55,12 @@ production.
 | `agent` | One GPU host | Several GPU nodes, running as a DaemonSet next to a device plugin |
 | `correlate` | Synthetic records only | Real records |
 
+### Fixed
+
+- A live scan is incomplete (exit 3) when any list a rule reads is refused,
+  and when it can't tell whether the cluster is OpenShift. Neither passes for a
+  clean result.
+
 ### Known limits
 
 - The scanner has not yet read a real GPU node, device plugin or GPU Operator

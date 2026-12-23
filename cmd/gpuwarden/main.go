@@ -283,7 +283,7 @@ func scan(args []string) (code int) {
 			strings.Join(opts.PlatformNamespaces, ", "))
 	}
 	source, sourceType, sourceLoc := "dir:"+*dir, "dir", *dir
-	discovered := false
+	discovered, platformUnknown := false, false
 	serverVersion := ""
 	if *live {
 		sel := collect.Selection{Kubeconfig: *kubeconfig, Context: *kctx}
@@ -301,7 +301,7 @@ func scan(args []string) (code int) {
 			return 2
 		}
 		resources, opts.NotCollected = res.Resources, res.NotCollected
-		discovered = res.OpenShift
+		discovered, platformUnknown = res.OpenShift, res.OpenShiftUnknown
 		serverVersion = res.ServerVersion
 	} else {
 		dr, err := collect.ScanDir(*dir)
@@ -320,6 +320,9 @@ func scan(args []string) (code int) {
 	}
 
 	platform, platformSource := rules.ResolvePlatform(*platformFlag, *live, discovered, resources)
+	if platformUnknown && platformSource == "no-scc-api" {
+		platform, platformSource = "", "undetermined" // every rule applies
+	}
 	opts.Platform = platform
 	if *live && platform == rules.PlatformOpenShift && !opts.NotCollected["SecurityContextConstraints"] && collect.MissingSCCs(resources) {
 		if opts.NotCollected == nil {

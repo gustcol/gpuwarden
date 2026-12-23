@@ -28,10 +28,13 @@ func (f *fakeCluster) run(_ context.Context, name string, args ...string) ([]byt
 		return []byte(`{"major":"1","minor":"31","gitVersion":"v1.31.2"}`), nil, nil
 	}
 	if len(args) >= 2 && args[0] == "get" && args[1] == "--raw=/apis/security.openshift.io" {
+		if a, ok := f.answers["openshift"]; ok && strings.HasPrefix(a, "ERR:") {
+			return nil, []byte(a[4:]), errors.New("exit status 1")
+		}
 		if f.answers["openshift"] == "yes" {
 			return []byte(`{"kind":"APIGroup"}`), nil, nil
 		}
-		return nil, []byte("the server could not find the requested resource"), errors.New("exit status 1")
+		return nil, []byte("Error from server (NotFound): the server could not find the requested resource"), errors.New("exit status 1")
 	}
 	if len(args) < 2 || args[0] != "get" {
 		return nil, []byte("unexpected call"), errors.New("exit status 1")
@@ -325,8 +328,8 @@ func TestOwnerKindsAreContextOnlyAndScaledDownOnesDropped(t *testing.T) {
 	if strings.Join(got, ",") != "live" {
 		t.Fatalf("got %v", got)
 	}
-	if len(res.NotCollected) != 0 {
-		t.Fatalf("owner kinds must not disable rules: %v", res.NotCollected)
+	if !res.NotCollected["ReplicationController"] {
+		t.Fatalf("the rules read its templates, so a refused list is a gap: %v", res.NotCollected)
 	}
 	if !strings.Contains(warn, "replicationcontrollers") || !strings.Contains(warn, "not be merged") {
 		t.Fatalf("warning: %q", warn)

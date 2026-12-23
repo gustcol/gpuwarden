@@ -85,6 +85,9 @@ type Result struct {
 	// API. The platform decides which namespace names are reserved, not the
 	// CLI that happened to be installed.
 	OpenShift bool
+	// OpenShiftUnknown says discovery failed and no SCC was read, so the
+	// platform of the cluster is not known.
+	OpenShiftUnknown bool
 	// ServerVersion is the API server gitVersion (for example v1.31.2), read
 	// with one `get --raw=/version`. Empty when the call failed or the answer
 	// had no gitVersion.
@@ -100,8 +103,8 @@ type kindSpec struct {
 	// A cluster without it is fine and gets no warning.
 	optionalAPI bool
 	// ownerOnly kinds are read so findings on pods can be matched to the
-	// workload that owns them. Failing to read them only means duplicates
-	// are not merged; it never disables a rule.
+	// workload that owns them. Failing to read them means duplicates are not
+	// merged, and their templates are not judged.
 	ownerOnly bool
 	// clusterScoped kinds are read in full even with --namespace, because
 	// bindings in a namespace point at ClusterRoles, and SCCs are not
@@ -203,11 +206,24 @@ func (o Options) get(ctx context.Context, arg string, name string, clusterScoped
 	return res, msg, nil
 }
 
-func (o Options) isOpenShift(ctx context.Context) bool {
+// isOpenShift asks for the security.openshift.io API. Only a clear "not found"
+// says the cluster is not OpenShift: any other failure is returned, so that a
+// timeout cannot turn the OpenShift rules into "not applicable".
+func (o Options) isOpenShift(ctx context.Context) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
-	_, _, err := o.Run(ctx, o.CLI, "get", "--raw=/apis/security.openshift.io", requestTimeout)
-	return err == nil
+	_, stderr, err := o.Run(ctx, o.CLI, "get", "--raw=/apis/security.openshift.io", requestTimeout)
+	if err == nil {
+		return true, nil
+	}
+	msg := strings.TrimSpace(string(stderr))
+	if notFound(msg) || apiMissing(msg) {
+		return false, nil
+	}
+	if msg == "" {
+		msg = err.Error()
+	}
+	return false, errors.New(firstLine(msg))
 }
 
 // serverVersion reads the API server version. It is informational, so any
@@ -243,7 +259,8 @@ func Live(o Options) (*Result, error) {
 	o.defaults()
 	ctx := context.Background()
 	out := &Result{NotCollected: map[string]bool{}}
-	out.OpenShift = o.isOpenShift(ctx)
+	openShift, discoveryErr := o.isOpenShift(ctx)
+	out.OpenShift = openShift
 	out.ServerVersion = o.serverVersion(ctx)
 
 	namespaces, err := o.namespaces(ctx)
@@ -298,7 +315,8 @@ func Live(o Options) (*Result, error) {
 		case k.ownerOnly && apiMissing(msg):
 			// e.g. no ReplicationControllers API: nothing to match.
 		case k.ownerOnly:
-			fmt.Fprintf(o.Warn, "warning: could not read %s (%s); duplicate findings will not be merged\n",
+			out.NotCollected[k.kind] = true
+			fmt.Fprintf(o.Warn, "warning: could not read %s (%s); duplicate findings will not be merged and their templates are not checked\n",
 				k.arg, firstLine(msg))
 		default:
 			out.NotCollected[k.kind] = true
@@ -309,6 +327,12 @@ func Live(o Options) (*Result, error) {
 	if out.OpenShift && !out.NotCollected[sccKind] && MissingSCCs(out.Resources) {
 		out.NotCollected[sccKind] = true
 		fmt.Fprintln(o.Warn, SCCMissingWarning)
+	}
+	// SCCs that were read settle the platform whatever discovery said.
+	if discoveryErr != nil && MissingSCCs(out.Resources) {
+		out.OpenShiftUnknown = true
+		out.NotCollected[sccKind] = true
+		fmt.Fprintf(o.Warn, "warning: could not tell whether the cluster is OpenShift (%v); the SCC rules are skipped and the scan is incomplete (--platform sets it)\n", discoveryErr)
 	}
 	return out, nil
 }
