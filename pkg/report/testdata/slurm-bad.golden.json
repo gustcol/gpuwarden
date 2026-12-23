@@ -216,7 +216,7 @@
         "apiVersion": "slurm/v1"
       },
       "message": "partition has GPU nodes, OverSubscribe is YES:4 and ExclusiveUser is NO, so jobs of different users can run on the same node at the same time and share the host: memory bandwidth, /dev/shm if not contained, PCIe and NVLink peers. GPU devices are not confirmed to be fenced per job (see GPW-100 and GPW-102), so jobs may also reach each other's GPUs",
-      "remediation": "With select/cons_tres, jobs of different users share a node by default, even with OverSubscribe=NO (YES and FORCE only change how cores are shared, and GRES such as gpu are never oversubscribed). Set OverSubscribe=EXCLUSIVE or ExclusiveUser=YES on partitions with GPU nodes so each node runs the jobs of one user at a time. This follows the Slurm documentation; confirm it on the Soperator lab. The finding is high; it is reported as medium when ConstrainDevices=yes and task/cgroup are in place, because each job then only sees its own GPUs.",
+      "remediation": "With select/cons_tres, jobs of different users share a node by default, even with OverSubscribe=NO (YES and FORCE only change how cores are shared, and GRES such as gpu are never oversubscribed). On partitions with GPU nodes set OverSubscribe=EXCLUSIVE or ExclusiveUser=YES (Exclusive=NODE or Exclusive=USER from 26.05) so each node runs the jobs of one user at a time. This follows the Slurm documentation; confirm it on the Soperator lab. The finding is high; it is reported as medium when ConstrainDevices=yes and task/cgroup are in place, because each job then only sees its own GPUs.",
       "controls": [
         "tenant-isolation/gpu"
       ]
@@ -318,7 +318,7 @@
         "apiVersion": "slurm/v1"
       },
       "message": "JobContainerType is job_container/none, so jobs share the node's /tmp and /dev/shm and can read each other's files",
-      "remediation": "Set JobContainerType=job_container/tmpfs (or the equivalent plugin of your Slurm version) and configure it in job_container.conf, so each job gets a private /tmp and /dev/shm. It needs PrologFlags=Contain.",
+      "remediation": "Set NamespaceType=namespace/tmpfs (JobContainerType=job_container/tmpfs before 25.11) and configure it in job_container.conf, so each job gets a private /tmp and /dev/shm. It needs PrologFlags=Contain.",
       "controls": [
         "tenant-isolation/storage"
       ]
@@ -386,7 +386,7 @@
         "apiVersion": "slurm/v1"
       },
       "message": "partition has GPU nodes with AllowAccounts=ALL and AllowGroups=ALL, so any account can submit to it. Because the partition is also shared between users (GPW-103), anyone who gets an account can place a job on a node that runs other tenants' jobs; restrict who can submit",
-      "remediation": "Limit who can submit with AllowAccounts or AllowGroups on the partition (or with a partition QOS), or make the partition exclusive per user with OverSubscribe=EXCLUSIVE or ExclusiveUser=YES.",
+      "remediation": "Limit who can submit with AllowAccounts or AllowGroups on the partition (or with a partition QOS), or make the partition exclusive per user with OverSubscribe=EXCLUSIVE or ExclusiveUser=YES (Exclusive=NODE or Exclusive=USER from 26.05).",
       "controls": [
         "tenant-isolation/access"
       ]

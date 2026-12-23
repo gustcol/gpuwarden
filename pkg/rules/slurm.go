@@ -6,6 +6,7 @@ package rules
 import (
 	_ "embed"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -204,7 +205,8 @@ func shown(v string) string {
 }
 
 func checkSlurmConstrainDevices(res model.Resource, all []model.Resource, _ *scope) []string {
-	if res.Kind() != model.KindSlurmCgroup || slurmBool(res.Setting("constraindevices")) {
+	if res.Kind() != model.KindSlurmCgroup || slurmBool(res.Setting("constraindevices")) ||
+		slurmCgroupUnknown(res, all, "ConstrainDevices") {
 		return nil
 	}
 	gpu, unnamed := slurmGPUNodes(all)
@@ -216,25 +218,18 @@ func checkSlurmConstrainDevices(res model.Resource, all []model.Resource, _ *sco
 		shown(res.Setting("constraindevices")))}
 }
 
-func checkSlurmProctrack(cfg model.Resource, _ []model.Resource) []string {
-	if v := cfg.Setting("proctracktype"); v != "proctrack/cgroup" {
+func checkSlurmProctrack(cfg model.Resource, all []model.Resource) []string {
+	if v := cfg.Setting("proctracktype"); v != "proctrack/cgroup" && slurmGaps["slurm-proctrack"](all) == "" {
 		return []string{fmt.Sprintf("ProctrackType is %s, so processes of a finished job can survive and keep running next to the next tenant's job", shown(v))}
 	}
 	return nil
 }
 
-func checkSlurmTaskCgroup(cfg model.Resource, _ []model.Resource) []string {
-	if v := cfg.Setting("taskplugin"); !csvHas(v, "task/cgroup") {
+func checkSlurmTaskCgroup(cfg model.Resource, all []model.Resource) []string {
+	if v := cfg.Setting("taskplugin"); !csvHas(v, "task/cgroup") && slurmGaps["slurm-task-cgroup"](all) == "" {
 		return []string{fmt.Sprintf("TaskPlugin is %s without task/cgroup, so the cgroup limits for cores, memory and devices are not applied to jobs", shown(v))}
 	}
 	return nil
-}
-
-// partitionIsExclusive reports whether a partition keeps jobs of different
-// users off the same node: OverSubscribe=EXCLUSIVE or ExclusiveUser=YES.
-func partitionIsExclusive(p model.Resource) bool {
-	mode, _, _ := strings.Cut(strings.ToUpper(p.Setting("oversubscribe")), ":")
-	return mode == "EXCLUSIVE" || slurmBool(p.Setting("exclusiveuser"))
 }
 
 // gpuPartitionNote says why a partition counts as a GPU partition.
@@ -250,22 +245,30 @@ func gpuPartitionNote(p model.Resource, undetermined map[string]bool) string {
 // different users share a node by default, even with OverSubscribe=NO: NO only
 // stops two jobs from sharing the same cores. YES and FORCE are also about
 // cores, and GRES such as gpu are never oversubscribed. Keeping users apart on
-// a node takes OverSubscribe=EXCLUSIVE or ExclusiveUser=YES on the partition.
+// a node takes OverSubscribe=EXCLUSIVE or ExclusiveUser=YES on the partition
+// (Exclusive=NODE, USER or TOPO from 26.05).
 //
 // The finding is high, except when GPU devices are still fenced per job
 // (ConstrainDevices=yes in cgroup.conf and task/cgroup in TaskPlugin): then
 // users share the host but not each other's GPUs, and it is medium. If either
 // file was not read, the answer is unknown and the severity stays high.
 func checkSlurmOversubscribe(res model.Resource, all []model.Resource, sc *scope) []string {
-	if res.Kind() != model.KindSlurmPartition || partitionIsExclusive(res) {
+	if res.Kind() != model.KindSlurmPartition {
+		return nil
+	}
+	if exclusive, known := slurmExclusivity(res); exclusive || !known {
 		return nil
 	}
 	ps, undetermined := gpuPartitions(all)
 	for _, p := range ps {
 		if p.Name() == res.Name() {
+			key, value := "ExclusiveUser", res.Setting("exclusiveuser")
+			if v := res.Setting("exclusive"); v != "" {
+				key, value = "Exclusive", v
+			}
 			msg := fmt.Sprintf(
-				"%s, OverSubscribe is %s and ExclusiveUser is %s, so jobs of different users can run on the same node at the same time and share the host: memory bandwidth, /dev/shm if not contained, PCIe and NVLink peers",
-				gpuPartitionNote(p, undetermined), shown(res.Setting("oversubscribe")), shown(res.Setting("exclusiveuser")))
+				"%s, OverSubscribe is %s and %s is %s, so jobs of different users can run on the same node at the same time and share the host: memory bandwidth, /dev/shm if not contained, PCIe and NVLink peers",
+				gpuPartitionNote(p, undetermined), shown(res.Setting("oversubscribe")), key, shown(value))
 			if slurmDevicesFenced(all) {
 				msg += ". ConstrainDevices=yes and task/cgroup are in place, so each job only sees its own GPUs; this is medium instead of high"
 				msg = sc.severity(msg, "medium")
@@ -298,7 +301,10 @@ func slurmDevicesFenced(all []model.Resource) bool {
 // any account or group can use, which is not exclusive per user either. It
 // says nothing about how users share a node: that is GPW-103.
 func checkSlurmPartitionAccess(res model.Resource, all []model.Resource, _ *scope) []string {
-	if res.Kind() != model.KindSlurmPartition || partitionIsExclusive(res) {
+	if res.Kind() != model.KindSlurmPartition {
+		return nil
+	}
+	if exclusive, known := slurmExclusivity(res); exclusive || !known {
 		return nil
 	}
 	if restricts(res.Setting("allowaccounts")) || restricts(res.Setting("allowgroups")) {
@@ -323,7 +329,7 @@ func restricts(v string) bool {
 
 func checkSlurmSelectMemory(cfg model.Resource, all []model.Resource) []string {
 	ps, _ := gpuPartitions(all)
-	if len(ps) == 0 {
+	if len(ps) == 0 || slurmGaps["slurm-select-memory"](all) != "" {
 		return nil
 	}
 	v := cfg.Setting("selecttypeparameters")
@@ -340,7 +346,8 @@ func checkSlurmSelectMemory(cfg model.Resource, all []model.Resource) []string {
 
 func checkSlurmNoEpilog(cfg model.Resource, all []model.Resource) []string {
 	ps, _ := gpuPartitions(all)
-	if len(ps) == 0 || cfg.Setting("epilog") != "" {
+	// Since 24.05 it is a list, printed as Epilog[0], Epilog[1] and so on.
+	if len(ps) == 0 || len(slurmLookup(cfg, "Epilog").values) > 0 || slurmGaps["slurm-no-epilog"](all) != "" {
 		return nil
 	}
 	return []string{fmt.Sprintf(
@@ -348,9 +355,9 @@ func checkSlurmNoEpilog(cfg model.Resource, all []model.Resource) []string {
 		partitionNames(ps))}
 }
 
-func checkSlurmAccounting(cfg model.Resource, _ []model.Resource) []string {
+func checkSlurmAccounting(cfg model.Resource, all []model.Resource) []string {
 	v := cfg.Setting("accountingstorageenforce")
-	if csvHas(v, "limits") || csvHas(v, "all") {
+	if csvHas(v, "limits") || csvHas(v, "all") || slurmGaps["slurm-accounting"](all) != "" {
 		return nil
 	}
 	return []string{fmt.Sprintf(
@@ -358,41 +365,47 @@ func checkSlurmAccounting(cfg model.Resource, _ []model.Resource) []string {
 		shown(v))}
 }
 
-// jobContainerPlugins lists the JobContainerType plugins known to give a job a
-// private /tmp and /dev/shm. Plugin names change between Slurm versions, so
-// any other job_container/* plugin counts too, except the ones in
-// jobContainerNoIsolation. Confirm both lists on the lab Slurm version.
-var jobContainerPlugins = []string{"job_container/tmpfs"}
+// jobContainerNoIsolation lists plugins that do not isolate /tmp. Confirm on
+// the lab Slurm version.
+var jobContainerNoIsolation = []string{"none", "cncu"}
 
-// jobContainerNoIsolation lists job_container plugins that do not isolate
-// /tmp. Confirm on the lab Slurm version.
-var jobContainerNoIsolation = []string{"job_container/none", "job_container/cncu"}
-
-func jobContainerIsolates(v string) bool {
-	v = strings.ToLower(strings.TrimSpace(v))
-	for _, n := range jobContainerNoIsolation {
-		if v == n {
-			return false
+// jobContainerIsolates reports whether a NamespaceType or JobContainerType
+// value names a plugin that gives a job a private /tmp and /dev/shm. Slurm
+// prints the value as written, so namespace/tmpfs, job_container/tmpfs and
+// tmpfs are the same plugin, and 25.11 added namespace/linux. Any other plugin
+// with one of the two prefixes counts too. Confirm on the lab Slurm version.
+func jobContainerIsolates(value string) bool {
+	for _, v := range strings.Split(strings.ToLower(value), ",") {
+		v = strings.TrimSpace(v)
+		name, long := strings.CutPrefix(v, "namespace/")
+		if !long {
+			name, long = strings.CutPrefix(v, "job_container/")
 		}
-	}
-	for _, n := range jobContainerPlugins {
-		if v == n {
+		if name == "" || slices.Contains(jobContainerNoIsolation, name) {
+			continue
+		}
+		if long || name == "linux" || strings.Contains(name, "tmpfs") {
 			return true
 		}
 	}
-	return strings.HasPrefix(v, "job_container/") || strings.Contains(v, "tmpfs")
+	return false
 }
 
 func checkSlurmJobContainer(cfg model.Resource, _ []model.Resource) []string {
-	if v := cfg.Setting("jobcontainertype"); !jobContainerIsolates(v) {
-		return []string{fmt.Sprintf("JobContainerType is %s, so jobs share the node's /tmp and /dev/shm and can read each other's files", shown(v))}
+	// 25.11 renamed JobContainerType to NamespaceType.
+	s := slurmLookup(cfg, "NamespaceType", "JobContainerType")
+	if s.present && !jobContainerIsolates(s.value()) {
+		return []string{fmt.Sprintf("%s is %s, so jobs share the node's /tmp and /dev/shm and can read each other's files", s.name, shown(s.value()))}
 	}
 	return nil
 }
 
 // checkSlurmPrivateData (GPW-109): without jobs, usage and users in
 // PrivateData, any user can list other users' jobs, usage and accounts.
-func checkSlurmPrivateData(cfg model.Resource, _ []model.Resource) []string {
+func checkSlurmPrivateData(cfg model.Resource, all []model.Resource) []string {
+	if slurmGaps["slurm-private-data"](all) != "" {
+		return nil
+	}
 	v := cfg.Setting("privatedata")
 	if strings.EqualFold(v, "none") {
 		v = ""
@@ -492,13 +505,13 @@ func checkSlurmSharedGPU(_ model.Resource, all []model.Resource) []string {
 
 // checkSlurmConstrainCoresRAM (GPW-111): without ConstrainRAMSpace and
 // ConstrainCores a job can use cores and memory beyond its allocation.
-func checkSlurmConstrainCoresRAM(res model.Resource, _ []model.Resource, _ *scope) []string {
+func checkSlurmConstrainCoresRAM(res model.Resource, all []model.Resource, _ *scope) []string {
 	if res.Kind() != model.KindSlurmCgroup {
 		return nil
 	}
 	var bad []string
 	for _, k := range []struct{ key, name string }{{"constrainramspace", "ConstrainRAMSpace"}, {"constraincores", "ConstrainCores"}} {
-		if !slurmBool(res.Setting(k.key)) {
+		if !slurmBool(res.Setting(k.key)) && !slurmCgroupUnknown(res, all, k.name) {
 			bad = append(bad, fmt.Sprintf("%s is %s", k.name, shown(res.Setting(k.key))))
 		}
 	}
@@ -508,9 +521,9 @@ func checkSlurmConstrainCoresRAM(res model.Resource, _ []model.Resource, _ *scop
 	return []string{strings.Join(bad, " and ") + " in cgroup.conf (the default is no), so a job can use cores and memory it was not allocated, and starve or crash its neighbors on the node"}
 }
 
-func checkSlurmPrologContain(cfg model.Resource, _ []model.Resource) []string {
+func checkSlurmPrologContain(cfg model.Resource, all []model.Resource) []string {
 	v := cfg.Setting("prologflags")
-	if csvHas(v, "contain") || csvHas(v, "x11") { // X11 implies Contain
+	if csvHas(v, "contain") || csvHas(v, "x11") || slurmGaps["slurm-prolog-contain"](all) != "" { // X11 implies Contain
 		return nil
 	}
 	return []string{fmt.Sprintf(

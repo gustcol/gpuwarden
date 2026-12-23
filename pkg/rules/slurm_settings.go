@@ -1,0 +1,280 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package rules
+
+import (
+	"fmt"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/gustcol/gpuwarden/pkg/advisory"
+	"github.com/gustcol/gpuwarden/pkg/model"
+)
+
+// The Slurm releases whose source was read for the keys and values the rules
+// use. See the Slurm part of docs/GUIDE.md.
+var (
+	slurmFirstChecked = [2]int{24, 5}
+	slurmLastChecked  = [2]int{26, 11}
+)
+
+const slurmCheckedRange = "24.05 to 26.11"
+
+// slurmSetting is one setting of `scontrol show config` or cgroup.conf.
+type slurmSetting struct {
+	name    string   // the name it was found under, or the first one asked for
+	values  []string // the values that are set
+	present bool     // a line was printed, even with (null)
+}
+
+func (s slurmSetting) value() string { return strings.Join(s.values, ",") }
+
+// slurmLookup reads a setting printed as "Name" or, for lists, as "Name[0]",
+// "Name[1]" and so on. When a release renamed a setting, give every name: the
+// first one that was printed wins.
+func slurmLookup(r model.Resource, names ...string) slurmSetting {
+	spec := model.Map(r, "spec")
+	for _, name := range names {
+		low := strings.ToLower(name)
+		index := map[string]int{}
+		var keys []string
+		for k := range spec {
+			if k == low {
+				index[k] = -1
+			} else if n, ok := strings.CutPrefix(k, low+"["); ok {
+				i, err := strconv.Atoi(strings.TrimSuffix(n, "]"))
+				if err != nil || !strings.HasSuffix(n, "]") {
+					continue
+				}
+				index[k] = i
+			} else {
+				continue
+			}
+			keys = append(keys, k)
+		}
+		if len(keys) == 0 {
+			continue
+		}
+		sort.Slice(keys, func(i, j int) bool { return index[keys[i]] < index[keys[j]] })
+		s := slurmSetting{name: name, present: true}
+		for _, k := range keys {
+			if v := r.Setting(k); v != "" {
+				s.values = append(s.values, v)
+			}
+		}
+		return s
+	}
+	return slurmSetting{name: names[0]}
+}
+
+// slurmRelease is the SLURM_VERSION of the collected configuration.
+type slurmRelease struct {
+	config bool // there is a configuration to read it from
+	text   string
+	parts  [2]int
+	known  bool
+}
+
+func slurmReleaseOf(all []model.Resource) slurmRelease {
+	var rel slurmRelease
+	for _, r := range all {
+		if r.Kind() != model.KindSlurmConfig {
+			continue
+		}
+		rel.config, rel.text = true, r.Setting("slurm_version")
+		if v, ok := advisory.ParseVersion(rel.text); ok && len(v.Parts) >= 2 {
+			rel.parts, rel.known = [2]int{v.Parts[0], v.Parts[1]}, true
+		}
+	}
+	return rel
+}
+
+func (r slurmRelease) older() bool {
+	return r.known && slices.Compare(r.parts[:], slurmFirstChecked[:]) < 0
+}
+
+func (r slurmRelease) newer() bool {
+	return r.known && slices.Compare(r.parts[:], slurmLastChecked[:]) > 0
+}
+
+func (r slurmRelease) checked() bool { return r.known && !r.older() && !r.newer() }
+
+// doubt says why the release is not one the rules were checked against, or ""
+// when it is, or when there is no configuration at all (the rules that need
+// it are skipped then).
+func (r slurmRelease) doubt() string {
+	var why string
+	switch {
+	case !r.config || r.checked():
+		return ""
+	case r.older():
+		why = fmt.Sprintf("Slurm %s is older than the releases the rules were checked against (%s)", r.text, slurmCheckedRange)
+	case r.newer():
+		why = fmt.Sprintf("Slurm %s is newer than the releases the rules were checked against (%s)", r.text, slurmCheckedRange)
+	case r.text == "":
+		why = fmt.Sprintf("scontrol show config has no SLURM_VERSION (the rules were checked against %s)", slurmCheckedRange)
+	default:
+		why = fmt.Sprintf("Slurm version %q cannot be read (the rules were checked against %s)", r.text, slurmCheckedRange)
+	}
+	return why + ", so a missing setting may not be judged and no finding does not mean this rule is satisfied"
+}
+
+// A slurmGap says which value a check needs and cannot judge, "" when it can.
+type slurmGap func(all []model.Resource) string
+
+// slurmAlwaysPrinted is for settings every checked release prints, as (null)
+// or none when unset. A missing line says nothing about the cluster.
+func slurmAlwaysPrinted(names ...string) slurmGap {
+	return func(all []model.Resource) string {
+		for _, r := range all {
+			if r.Kind() == model.KindSlurmConfig && !slurmLookup(r, names...).present {
+				return "scontrol show config has no " + strings.Join(names, " or ")
+			}
+		}
+		return ""
+	}
+}
+
+// slurmOmittedWhenUnset is for settings that have no line when unset: the
+// checked releases from since on. There a missing line means unset.
+func slurmOmittedWhenUnset(name string, since [2]int) slurmGap {
+	return func(all []model.Resource) string {
+		rel := slurmReleaseOf(all)
+		if rel.checked() && slices.Compare(rel.parts[:], since[:]) >= 0 {
+			return ""
+		}
+		for _, r := range all {
+			if r.Kind() == model.KindSlurmConfig && !slurmLookup(r, name).present {
+				return fmt.Sprintf("scontrol show config has no %s, and what that means depends on the release", name)
+			}
+		}
+		return ""
+	}
+}
+
+// onGPUPartitions limits a gap to clusters with GPU partitions, where the rule
+// applies.
+func onGPUPartitions(gap slurmGap) slurmGap {
+	return func(all []model.Resource) string {
+		if ps, _ := gpuPartitions(all); len(ps) == 0 {
+			return ""
+		}
+		return gap(all)
+	}
+}
+
+// slurmCgroupUnknown reports whether a missing cgroup setting cannot be judged.
+// cgroup.conf leaves defaults out (no, on the checked releases), and the
+// cgroup section of `scontrol show config` always prints them.
+func slurmCgroupUnknown(res model.Resource, all []model.Resource, name string) bool {
+	return !slurmLookup(res, name).present &&
+		(res.Setting("source") == "scontrol show config" || slurmReleaseOf(all).newer())
+}
+
+func slurmCgroupGap(names ...string) slurmGap {
+	return func(all []model.Resource) string {
+		for _, r := range all {
+			if r.Kind() != model.KindSlurmCgroup {
+				continue
+			}
+			var missing []string
+			for _, n := range names {
+				if slurmCgroupUnknown(r, all, n) {
+					missing = append(missing, n)
+				}
+			}
+			if len(missing) > 0 {
+				return "the cgroup settings have no " + strings.Join(missing, " or ")
+			}
+		}
+		return ""
+	}
+}
+
+// slurmExclusivity reports whether a partition keeps jobs of different users
+// off the same node, and whether the record says so either way. Up to 25.11 it
+// prints ExclusiveUser and OverSubscribe=EXCLUSIVE, from 26.05 a single
+// Exclusive=NO, NODE, USER or TOPO.
+func slurmExclusivity(p model.Resource) (exclusive, known bool) {
+	mode, _, _ := strings.Cut(strings.ToUpper(p.Setting("oversubscribe")), ":")
+	if mode == "EXCLUSIVE" || slurmBool(p.Setting("exclusiveuser")) {
+		return true, true
+	}
+	switch v := strings.ToUpper(p.Setting("exclusive")); v {
+	case "NODE", "USER", "TOPO":
+		return true, true
+	case "NO":
+		return false, true
+	case "":
+		return false, slurmLookup(p, "exclusiveuser").present
+	}
+	return false, false
+}
+
+func slurmPartitionGap(all []model.Resource) string {
+	ps, _ := gpuPartitions(all)
+	var names []string
+	for _, p := range ps {
+		if _, known := slurmExclusivity(p); !known {
+			names = append(names, p.Name())
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return "scontrol show partition does not say in a known form whether these partitions are exclusive: " + strings.Join(names, ", ")
+}
+
+// slurmGaps lists every check that reads settings. The version check is not
+// here: it has its own notes.
+var slurmGaps = map[string]slurmGap{
+	"slurm-constrain-devices": func(all []model.Resource) string {
+		if gpu, unnamed := slurmGPUNodes(all); len(gpu) == 0 && !unnamed {
+			return ""
+		}
+		return slurmCgroupGap("ConstrainDevices")(all)
+	},
+	"slurm-proctrack":        slurmAlwaysPrinted("ProctrackType"),
+	"slurm-task-cgroup":      slurmAlwaysPrinted("TaskPlugin"),
+	"slurm-oversubscribe":    slurmPartitionGap,
+	"slurm-select-memory":    onGPUPartitions(slurmOmittedWhenUnset("SelectTypeParameters", [2]int{})),
+	"slurm-no-epilog":        onGPUPartitions(slurmOmittedWhenUnset("Epilog", [2]int{24, 5})),
+	"slurm-accounting":       slurmAlwaysPrinted("AccountingStorageEnforce"),
+	"slurm-job-container":    slurmAlwaysPrinted("NamespaceType", "JobContainerType"),
+	"slurm-prolog-contain":   slurmAlwaysPrinted("PrologFlags"),
+	"slurm-private-data":     slurmAlwaysPrinted("PrivateData"),
+	"slurm-shared-gpu":       func([]model.Resource) string { return "" },
+	"slurm-constrain-cores":  slurmCgroupGap("ConstrainCores", "ConstrainRAMSpace"),
+	"slurm-partition-access": slurmPartitionGap,
+}
+
+// SettingNotes lists the Slurm rules that could not judge a setting, and, on a
+// release that was not checked, every rule that reads one. None of them is a
+// clean result. The entries are Partial: the scan is not incomplete for them.
+func SettingNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
+	doubt := slurmReleaseOf(resources).doubt()
+	var out []Skip
+	for _, r := range rs {
+		gap, reads := slurmGaps[r.Check]
+		if !reads {
+			continue
+		}
+		if s, skipped := o.skip(r); skipped && !s.Partial {
+			continue
+		}
+		var why []string
+		if g := gap(resources); g != "" {
+			why = append(why, "not judged: "+g)
+		}
+		if doubt != "" {
+			why = append(why, doubt)
+		}
+		if len(why) > 0 {
+			out = append(out, Skip{RuleID: r.ID, Reason: SkipSetting, Partial: true, Detail: strings.Join(why, "; ")})
+		}
+	}
+	return out
+}

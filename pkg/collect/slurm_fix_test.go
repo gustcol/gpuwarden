@@ -16,7 +16,7 @@ import (
 
 const (
 	fixCfg  = "ProctrackType = proctrack/cgroup\nTaskPlugin = task/cgroup\nEpilog = (null)\nSLURM_CONF = /etc/slurm/slurm.conf\n"
-	fixPart = "PartitionName=gpu Nodes=gpu[01-02] OverSubscribe=YES:4\n"
+	fixPart = "PartitionName=gpu Nodes=gpu[01-02] ExclusiveUser=NO OverSubscribe=YES:4\n"
 	fixNode = "NodeName=gpu01 Gres=gpu:4 State=IDLE\n"
 )
 
