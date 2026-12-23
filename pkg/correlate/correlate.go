@@ -68,10 +68,11 @@ const (
 
 // Evidence is what one layer contributes to a finding.
 type Evidence struct {
-	Layer   Layer    `json:"layer"`
-	Reason  string   `json:"reason"`
-	Records int      `json:"records"` // how many source records support the reason
-	Refs    []string `json:"refs"`    // a few of them, as "file:line"
+	Layer     Layer    `json:"layer"`
+	Reason    string   `json:"reason"`
+	Records   int      `json:"records"` // how many source records support the reason
+	Refs      []string `json:"refs"`    // a few of them, as "file:line"
+	uncounted bool     // does not count toward the severity
 }
 
 // Entities names what a finding is about. Empty fields are left out.
@@ -508,8 +509,16 @@ func entityKey(e Entities) string {
 // confidence.
 func rate(f *Finding) {
 	seen := map[Layer]bool{}
+	uncounted := false
 	for _, e := range f.Evidence {
+		if e.uncounted {
+			uncounted = true
+			continue
+		}
 		seen[e.Layer] = true
+	}
+	if uncounted {
+		f.Notes = append(f.Notes, "the listed name is an interpreter, which ordinary training also runs, so it does not count toward the severity")
 	}
 	switch n := len(seen); {
 	case n >= 3:

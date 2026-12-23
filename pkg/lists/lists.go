@@ -19,6 +19,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -45,6 +46,15 @@ const (
 	deletedMark = " (deleted)"
 )
 
+var (
+	// A share is written as a plain decimal. YAML would read 010 as 8.
+	plainDecimal = regexp.MustCompile(`^(0|[1-9][0-9]*)(\.[0-9]+)?$`)
+	interpreter  = regexp.MustCompile(`^(python[0-9.]*|bash|sh|dash|zsh|java|node|perl|ruby)$`)
+	// The last group of an IPv6 address that looks like a port.
+	portLike = regexp.MustCompile(`:(443|[0-9]{4})$`)
+	yamlLine = regexp.MustCompile(`line ([0-9]+)`)
+)
+
 // Entry is the list entry that matched.
 type Entry struct {
 	Text  string // as the operator wrote it
@@ -52,6 +62,9 @@ type Entry struct {
 	// CommCut is set when the entry is longer than the kernel's process name
 	// and only its first 15 bytes could be compared.
 	CommCut bool
+	// Interpreter is set for the name of a program that runs other programs,
+	// such as python3: ordinary training matches it too.
+	Interpreter bool
 }
 
 // Share is the number of GPUs agreed with one tenant.
@@ -70,6 +83,9 @@ type ports struct {
 type Lists struct {
 	// Window is the time over which the GPU shares are agreed.
 	Window time.Duration
+	// Warnings say what was taken but is probably not what was meant. Like
+	// errors they name the line and do not quote it.
+	Warnings []string
 
 	addrs        map[netip.Addr]*ports
 	nets         map[netip.Prefix]*ports
@@ -245,6 +261,19 @@ type parser struct {
 	file, label string
 }
 
+func (p parser) warnf(n *yaml.Node, format string, args ...any) {
+	p.l.Warnings = append(p.l.Warnings, fmt.Sprintf("%s:%d: "+format, append([]any{p.file, n.Line}, args...)...))
+}
+
+// notYAML reports a file the YAML reader refuses. Its own message can quote
+// the file, which may be the wrong one, so only the line is taken from it.
+func notYAML(file string, err error) error {
+	if m := yamlLine.FindStringSubmatch(err.Error()); m != nil {
+		file += ":" + m[1]
+	}
+	return fmt.Errorf("%s: not valid YAML", file)
+}
+
 func (p parser) errf(n *yaml.Node, format string, args ...any) error {
 	return fmt.Errorf("%s:%d: "+format, append([]any{p.file, n.Line}, args...)...)
 }
@@ -294,6 +323,10 @@ func (p parser) strings(n *yaml.Node, what string) ([]*yaml.Node, error) {
 		return nil, p.errf(n, "%s must be a list with at least one entry", what)
 	}
 	for _, e := range n.Content {
+		if e.Kind == yaml.MappingNode && len(e.Content) == 2 && e.Content[1].Tag == "!!null" {
+			// "- 1.2.3.4:" is a map to YAML, not a string.
+			return nil, p.errf(e, "%s: an entry ends with \":\" and there is no port after it; leave the \":\" out", what)
+		}
 		if e.Kind != yaml.ScalarNode || e.Tag != "!!str" {
 			return nil, p.errf(e, "%s: every entry must be a string", what)
 		}
@@ -319,7 +352,7 @@ func (l *Lists) load(file string) error {
 	if err := dec.Decode(&doc); errors.Is(err, io.EOF) {
 		return fmt.Errorf("%s: the file holds no list (pools, processes, gpuShares)", file)
 	} else if err != nil {
-		return fmt.Errorf("%s: %w", file, err)
+		return notYAML(file, err)
 	}
 	if err := dec.Decode(&next); !errors.Is(err, io.EOF) {
 		return fmt.Errorf("%s: only one document is allowed", file)
@@ -378,6 +411,9 @@ func (p parser) pool(n *yaml.Node) error {
 		host, portText, hasPort = strings.Cut(host, ":")
 	}
 	port := 0
+	if hasPort && portText == "" {
+		return p.errf(n, "pools: there is no port after the \":\"; leave the \":\" out, or write address:port")
+	}
 	if hasPort {
 		var err error
 		if port, err = strconv.Atoi(portText); err != nil || port < 1 || port > 65535 {
@@ -434,10 +470,16 @@ func (p parser) pool(n *yaml.Node) error {
 		if a.Zone() != "" {
 			return p.errf(n, "pools: an address with a zone is not an entry")
 		}
+		if !hasPort && !strings.HasPrefix(n.Value, "[") && a.Is6() && !strings.Contains(host, ".") && portLike.MatchString(host) {
+			p.warnf(n, "pools: read as one IPv6 address for every port; write [address]:port if its last group is a port")
+		}
 		a = a.Unmap()
 		p.l.addrs[a] = slot(p.l.addrs[a])
 		add(p.l.addrs[a])
 		return nil
+	}
+	if strings.Count(host, ":") > 1 && !strings.HasPrefix(n.Value, "[") {
+		return p.errf(n, "pools: not an IPv6 address; with a port it is written [address]:port")
 	}
 	name := hostName(host)
 	if !validName(name) {
@@ -471,6 +513,7 @@ func (p parser) processes(v *yaml.Node) error {
 	for _, n := range entries {
 		s := n.Value
 		e := Entry{Text: s, Where: fmt.Sprintf("%s:%d", p.label, n.Line)}
+		e.Interpreter = interpreter.MatchString(strings.ToLower(s[strings.LastIndex(s, "/")+1:]))
 		m, key := p.l.procs, strings.ToLower(s)
 		switch {
 		case strings.HasPrefix(s, "/"):
@@ -485,6 +528,9 @@ func (p parser) processes(v *yaml.Node) error {
 		}
 		m[key] = e
 		p.l.nproc++
+		if e.Interpreter {
+			p.warnf(n, "processes: an interpreter also runs ordinary training, so a match adds nothing to the severity")
+		}
 		if !strings.HasPrefix(s, "/") && len(key) > commLen {
 			if _, ok := p.l.cut[key[:commLen]]; !ok {
 				p.l.cut[key[:commLen]] = e
@@ -523,9 +569,9 @@ func (p parser) gpuShares(key, v *yaml.Node) error {
 					return err
 				}
 				var gpus float64
-				if share.Kind != yaml.ScalarNode || (share.Tag != "!!int" && share.Tag != "!!float") ||
+				if share.Kind != yaml.ScalarNode || !plainDecimal.MatchString(share.Value) || (share.Tag != "!!int" && share.Tag != "!!float") ||
 					share.Decode(&gpus) != nil || math.IsNaN(gpus) || gpus < 0 || gpus > maxShare {
-					return p.errf(share, "gpuShares.tenants: a share is a number of GPUs from 0 to %d", maxShare)
+					return p.errf(share, "gpuShares.tenants: a share is a plain decimal number of GPUs from 0 to %d, such as 8 or 2.5", maxShare)
 				}
 				p.l.shares[name.Value] = gpus
 			}

@@ -198,6 +198,9 @@ func runCorrelate(args []string) (code int) {
 			fmt.Fprintln(os.Stderr, "error: --lists:", correlate.SafeText(err.Error()))
 			return 2
 		}
+		for _, w := range cfg.Lists.Warnings {
+			fmt.Fprintln(os.Stderr, "warning: --lists:", correlate.SafeText(w))
+		}
 	}
 
 	// A file that cannot be read does not stop the run: its layer is marked

@@ -236,7 +236,7 @@ func (ix *index) processSignals(l *lists.Lists, sigs map[wkey][]signal, out *rul
 			var names, entries uniq
 			var recs []*TRec
 			rounds := map[int64]bool{}
-			cut := false
+			cut, onlyInterpreters := false, true
 			for i := from; i < to; i++ {
 				refs = append(refs, hits[i].Rec.Ref)
 				rounds[hits[i].T.Unix()] = true
@@ -244,9 +244,10 @@ func (ix *index) processSignals(l *lists.Lists, sigs map[wkey][]signal, out *rul
 				names.add(procName(hits[i].Rec))
 				entries.add(found[i].Text + ", " + found[i].Where)
 				cut = cut || found[i].CommCut
+				onlyInterpreters = onlyInterpreters && found[i].Interpreter
 			}
 			what := "process " + names.first[0]
-			s := signal{layer: Host, start: hits[from].T, end: hits[to-1].T, proc: names.first[0], procs: recs}
+			s := signal{layer: Host, start: hits[from].T, end: hits[to-1].T, proc: names.first[0], procs: recs, uncounted: onlyInterpreters}
 			if names.n > 1 {
 				what, s.proc = fmt.Sprintf("processes under %d names (%s)", names.n, names.list(", ")), ""
 			}

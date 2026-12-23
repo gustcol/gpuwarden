@@ -338,6 +338,7 @@ type signal struct {
 	peer, proc, gpu    string
 	procs              []*TRec // host records a list matched
 	flows              bool    // flow records a list matched
+	uncounted          bool    // says too little to count toward the severity
 }
 
 func ruleHiddenMiner(ix *index) ruleOut {
@@ -464,6 +465,7 @@ func (ix *index) groupSignals(k wkey, ss []signal) []Finding {
 
 // add puts the evidence of a signal into a finding.
 func (f *Finding) add(s signal) {
+	s.ev.uncounted = s.uncounted
 	f.Evidence = append(f.Evidence, s.ev)
 	f.procs = append(f.procs, s.procs...)
 	f.flows = f.flows || s.flows

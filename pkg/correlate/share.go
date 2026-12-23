@@ -345,6 +345,9 @@ func ruleOverShare(ix *index) ruleOut {
 			return u != nil && u.gpuSeconds > limit
 		})
 		if over < 0 {
+			if u := a.use[s.Tenant]; u != nil && u.pods && u.jobs {
+				out.notes = append(out.notes, fmt.Sprintf("the pods of namespace %s and Slurm account %s were added together, because they have one name", s.Tenant, s.Tenant))
+			}
 			u := a.use[s.Tenant]
 			if u == nil {
 				absent = append(absent, s.Tenant)
@@ -372,6 +375,9 @@ func ruleOverShare(ix *index) ruleOut {
 		}
 		if u.pods && !u.jobs {
 			f.Entities.Namespace = s.Tenant
+		}
+		if u.pods && u.jobs {
+			f.Notes = append(f.Notes, fmt.Sprintf("this adds the pods of namespace %s and Slurm account %s together, because they have one name", s.Tenant, s.Tenant))
 		}
 		why := append(append([]string{}, in.gaps...), u.unknown...)
 		if over > 0 {
