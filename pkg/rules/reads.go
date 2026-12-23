@@ -30,6 +30,10 @@ var extraReads = []struct {
 		"gpu-device-hostpath", "run-as-root", "priv-escalation", "host-port", "proc-mount", "seccomp-unconfined",
 		"automount-token", "runtime-socket", "gpu-no-limit", "gpu-shared-env"},
 		[][]string{workloadKinds}},
+	// The secondary network checks follow every workload to the networks it
+	// attaches and read the Multus ConfigMap.
+	{[]string{"secnet-cross-namespace", "secnet-shared-segment", "secnet-vf", "secnet-no-policy"},
+		[][]string{workloadKinds, {"ConfigMap"}}},
 	{[]string{"gpu-env-bypass"}, [][]string{workloadKinds, gpuNameKinds, draKinds}},
 	{[]string{"gpu-nvidia-runtime"}, [][]string{workloadKinds, gpuNameKinds}},
 	{[]string{"mig-capability"}, [][]string{workloadKinds}},

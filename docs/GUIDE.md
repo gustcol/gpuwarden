@@ -421,24 +421,41 @@ Notes on these four:
   declared with `--platform-namespaces`). An unqualified `default-network` is
   looked up in its `multusNamespace`, `kube-system` when unset. An
   install configured by flags or by a file on the node cannot be seen, and
-  GPW-058 says so.
+  GPW-058 says so. It also says the setting is unknown when one of the
+  ConfigMaps cannot be read.
 - GPW-059 reports what the Kubernetes objects say. Switch port VLANs, VXLAN on
   a DPU and P_Keys that the subnet manager assigns by GUID can separate tenants
   and are not visible. A declared P_Key is applied by ib-kubernetes, not by the
-  CNI, and is not verified here. For a partition ib-kubernetes manages, the key
-  is read from the `mellanox.infiniband.pkey` annotation. The same master name on two nodes is assumed
+  CNI, and is not verified here. With `ibKubernetesEnabled`, the key is
+  read from the `mellanox.infiniband.pkey` annotation. The same master name on two nodes is assumed
   to be the same network.
-- "Not judged" (low) covers: `spec.config` that is missing (the file is on the
-  node) or cannot be read, an SR-IOV network without the `resourceName`
-  annotation, an annotation Multus would refuse, and a referenced network that
-  is not in the scanned objects. Low findings do not change the exit code by
-  default.
+- "Not judged" findings (low) cover: `spec.config` that is missing (the file
+  is on the node) or cannot be read, an SR-IOV network without the
+  `resourceName` annotation, an annotation Multus would refuse, and a
+  referenced network that is not in the scanned objects. Low findings do not
+  change the exit code by default.
 - The CNI types macvlan, ipvlan, vlan, sriov, ib-sriov and ipoib are judged.
-  host-device, bridge and bond are reported as not judged. OVN-Kubernetes and
-  other types get no finding. Operator objects (SriovNetwork, SriovIBNetwork, MacvlanNetwork,
-  IPoIBNetwork) are not read either: the scan reads the
-  NetworkAttachmentDefinition they create, so a directory that holds only the
-  operator objects shows nothing for them.
+  tuning, bandwidth, portmap, firewall, sbr, vrf, route-override and loopback
+  put no pod on a wire and are ignored, as is `ovn-k8s-cni-overlay` without a
+  `topology`, which is the cluster network. Every other type that tenants can
+  use (ovs, cnv-bridge, bridge, host-device, bond, OVN-Kubernetes localnet and
+  layer2, and so on) is listed as `not-judged` in the report. That is not a
+  finding and does not change the exit code.
+- Operator objects (SriovNetwork, SriovIBNetwork, MacvlanNetwork,
+  IPoIBNetwork) are not read: the scan reads the NetworkAttachmentDefinition
+  they create, so a directory that holds only the operator objects shows
+  nothing for them.
+- `defaultNetworks` in the Multus ConfigMap, together with `clusterNetwork`,
+  attaches networks to every pod outside `systemNamespaces`. Those with a
+  NetworkAttachmentDefinition in `multusNamespace` are judged like any other
+  attachment, and the rest are listed as `not-judged`.
+- Two definitions of one network in the files are combined, so what either of
+  them allows counts. A network without a namespace is judged for its own
+  settings, and tenants are not compared on it.
+- Segments are matched by name only. Overlapping IPAM ranges are not matched,
+  and neither is the same wire under different names, such as the interface
+  `ens1f0.100` and VLAN 100 on `ens1f0`, ipvlan on `ib0` and an IPoIB network
+  on `ib0`, or two SR-IOV resource names on one port.
 - GPW-060 does not report an unset `spoofChk` or `trust`, because the default
   depends on the NIC driver.
 - A policy counts for GPW-061 when it selects the pod and covers ingress, and no

@@ -68,3 +68,16 @@ func TestRefusedClusterViewWarning(t *testing.T) {
 		t.Errorf("warning: %s", warn.String())
 	}
 }
+
+// Policies of other namespaces are read with --namespace too: without them a
+// covered network looks open.
+func TestNamespaceScanReadsPoliciesClusterWide(t *testing.T) {
+	const mnps = "multi-networkpolicies.k8s.cni.cncf.io"
+	f := &fakeCluster{}
+	if _, err := Live(Options{CLI: "kubectl", Namespace: "tenant", ClusterView: true, Run: f.run, Warn: &strings.Builder{}}); err != nil {
+		t.Fatal(err)
+	}
+	if !f.has("get "+mnps+" -A") && !f.has("get "+mnps+" --all-namespaces") {
+		t.Errorf("calls: %v", f.calls)
+	}
+}

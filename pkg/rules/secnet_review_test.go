@@ -104,13 +104,6 @@ func TestOtherCNITypes(t *testing.T) {
 	if got := run(t, ruleSegment, pair("", vlan("ens1f0", 100), "", vlan("ens1f0", 101)), rules.Options{}); len(got) != 0 {
 		t.Errorf("one vlan each:%s", describe(got))
 	}
-	for _, typ := range []string{"host-device", "bridge", "bond"} {
-		m := nad("team-a", "net", "", `{"type":"`+typ+`"}`)
-		got := run(t, ruleSegment, m, rules.Options{})
-		if len(got) != 1 || got[0].Severity != "low" || !strings.Contains(got[0].Message, "not judged") || !strings.Contains(got[0].Message, typ) {
-			t.Errorf("%s:%s", typ, describe(got))
-		}
-	}
 	// A default OpenShift: platform networks nobody attaches, and tenant
 	// networks of the cluster network plugin.
 	quiet := nad("openshift-multus", "a", "", `{"type":"bridge"}`) + nad("openshift-sriov-network-operator", "b", "", `{"type":"host-device"}`) +
