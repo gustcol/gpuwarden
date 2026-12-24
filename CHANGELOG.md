@@ -9,31 +9,21 @@ the text of the GitHub release. The version rules are in
 ### Before you upgrade
 
 - Apply `deploy/scanner-rbac.yaml` again, or upgrade the chart. A live scan now
-  also lists the `Accounting` and `RestApi` objects of the Slinky operator, where
-  it is installed. Without the right the scan is incomplete.
+  also lists the `Accounting` and `RestApi` objects of the Slinky operator and
+  the objects of KubeVirt, where they are installed. Without the right the scan
+  is incomplete.
+- A recording shorter than an hour counts ANM-008 as not evaluated in
+  `--metrics`, so such a run is no longer complete.
+- ANM-008 and ANM-009 can make `anomaly --fail-on low` or `--fail-on medium`
+  exit 1 where it did not before.
+- `node-check`: without `--gpu-memory-file` no node changes its state or exit
+  code. The two new checks show as `not_applicable`, so the count in the one
+  line output grows by two.
+  With the option, expect new warnings: on GPUs that have ECC turned off, as
+  workstation cards can, and on hosts that run with `iommu=pt`. Try it on a few
+  nodes before you let `--fail-on warning` act on it. The GCM check has the same
+  option.
 
-### Added
-
-- Three rules for Slurm clusters that run in Kubernetes. GPW-078 reports who
-  outside the cluster's namespace can read the Secrets with the Slurm auth key
-  and the JWT key. GPW-079 reports who can exec or attach there, add debug
-  containers, change or create pods or workloads, change the ConfigMaps Slinky
-  loads, or reach the kubelet through `nodes/proxy`. GPW-080 reports slurmctld, slurmdbd
-  and slurmrestd when pods of other namespaces can reach them. They also run for
-  namespaces declared with `--slurm-namespaces`. No Secret is read or listed.
-Apply `deploy/scanner-rbac.yaml` again, or upgrade the chart. A live scan now
-lists KubeVirt objects where KubeVirt is installed, and is incomplete without
-that right.
-
-### Added
-
-- GPW-081 reports a GPU node where Slurm jobs can use GPUs that Kubernetes
-  gives to other pods: a Slurm worker pod can open GPUs it did not request, and
-  the node still offers them. It also reports a slurm-bridge node where a pod
-  holds a GPU that the bridge did not place.
-- GPW-082 reports NVIDIA passthrough GPUs, listed in KubeVirt's
-  `permittedHostDevices`, that ordinary pods of a tenant namespace can ask for.
-  There is one finding for each device.
 ### Security
 
 - `--openreports` and `--policyreport` could report a rule as passed although
@@ -46,21 +36,42 @@ that right.
   `tenantNamespaces` pattern a failing rule turned into a pass. Such rules are
   now reported as skipped, with the reason. Read your reports again if you
   relied on a `pass` from 0.2.0 or earlier.
-
-### Added
-
-- `--ocsf <file>` for `scan`, `anomaly` and `correlate` writes OCSF 1.3.0
-  events, one JSON object per line: Compliance Findings for a scan, Detection
-  Findings for the other two. What was not judged is listed as such. No SIEM or
-  data lake has ingested the files yet.
 - A sharing config in a tenant namespace could rename GPUs to `cpu`, so that an
   ordinary CPU quota counted as a GPU quota and GPW-052 reported nothing. Only
   the platform's sharing configs now decide which quota is a GPU quota. If your
   device plugin runs outside those namespaces, name its namespace with
   `--platform-namespaces`.
+- GPW-009 now reports, as medium, a pod annotation that asks for an NVIDIA GPU
+  (`cdi.k8s.io/` and `nvidia.cdi.k8s.io`). Only nodes set up to act on it give
+  the GPU. On the one setup tried, k3s with the GPU Operator and its NRI plugin
+  not running, it gave none. Earlier versions did not read it.
+- GPW-009 now follows a claim on the device list path to its PersistentVolume,
+  so a volume that points at `/dev/null` is seen. Grant the scan
+  PersistentVolumes and claims, or the rule is reported as partial.
+- GPW-009 and GPW-047 now say what they could not judge in a manifest that
+  names no namespace. Before, such a pod looked clean, for example one that
+  takes `NVIDIA_VISIBLE_DEVICES` from a Secret.
 
 ### Added
 
+- Three rules for Slurm clusters that run in Kubernetes. GPW-078 reports who
+  outside the cluster's namespace can read the Secrets with the Slurm auth key
+  and the JWT key. GPW-079 reports who can exec or attach there, add debug
+  containers, change or create pods or workloads, change the ConfigMaps Slinky
+  loads, or reach the kubelet through `nodes/proxy`. GPW-080 reports slurmctld, slurmdbd
+  and slurmrestd when pods of other namespaces can reach them. They also run for
+  namespaces declared with `--slurm-namespaces`. No Secret is read or listed.
+- GPW-081 reports a GPU node where Slurm jobs can use GPUs that Kubernetes
+  gives to other pods: a Slurm worker pod can open GPUs it did not request, and
+  the node still offers them. It also reports a slurm-bridge node where a pod
+  holds a GPU that the bridge did not place.
+- GPW-082 reports NVIDIA passthrough GPUs, listed in KubeVirt's
+  `permittedHostDevices`, that ordinary pods of a tenant namespace can ask for.
+  There is one finding for each device.
+- `--ocsf <file>` for `scan`, `anomaly` and `correlate` writes OCSF 1.3.0
+  events, one JSON object per line: Compliance Findings for a scan, Detection
+  Findings for the other two. What was not judged is listed as such. No SIEM or
+  data lake has ingested the files yet.
 - `anomaly` reports a pod that holds GPUs and leaves them idle for an hour as
   waste, at low severity (ANM-008). `--idle-after` and `--idle-util` change the
   thresholds. Time without utilization samples is not judged.
@@ -68,16 +79,11 @@ that right.
   a new `gpu_xid` record, and `anomaly` reports a new fault with the pods that
   held the GPU (ANM-009). It does not say which of them caused it. A fault that
   follows a gap in the data is low severity and says so.
-- A negative GPU utilization from dcgm-exporter is a missing value.
-- A recording shorter than an hour counts ANM-008 as not evaluated in
-  `--metrics`, so such a run is no longer complete.
 - The JSON field `notEvaluated` of `anomaly` lists every rule that could not be
   evaluated, with a reason.
 - DCGM has no Xid value before a GPU's first fault. ANM-009 then says so in the
   notes, in the JSON field `notEvaluated` and in
   `gpuwarden_rule_not_evaluated`, and does not make the run incomplete.
-- ANM-008 and ANM-009 can make `anomaly --fail-on low` or `--fail-on medium`
-  exit 1 where it did not before.
 - `gpuwarden verify b7` checks whether one tenant of a time-sliced or MPS shared
   GPU can read another's marker, and with `--allow-fault` whether its invalid
   memory access reaches the other. It runs only when named, and faults nothing
@@ -97,12 +103,6 @@ that right.
   when page retirement waits, and on uncorrectable errors since the driver was
   loaded. `gpu-iommu` warns when a GPU has no IOMMU group or is in pass-through.
   ECC does not stop every published Rowhammer attack, and an OK does not say so.
-- Without the new option no node changes its state or exit code. The two checks
-  show as `not_applicable`, so the count in the one line output grows by two.
-  With the option, expect new warnings: on GPUs that have ECC turned off, as
-  workstation cards can, and on hosts that run with `iommu=pt`. Try it on a few
-  nodes before you let `--fail-on warning` act on it. The GCM check has the same
-  option.
 - GPW-056 judges the containerd and CRI-O versions of GPU nodes. A build that
   may carry a distribution's own fixes is listed as not judged, not reported.
 - GPW-056 also judges DCGM, DCGM Exporter, Ray, Kubeflow Pipelines, Kubeflow
@@ -133,20 +133,9 @@ that right.
   FedRAMP 20x Key Security Indicators that FedRAMP relates to it. `all` now
   includes them.
 
-### Security
-
-- GPW-009 now reports, as medium, a pod annotation that asks for an NVIDIA GPU
-  (`cdi.k8s.io/` and `nvidia.cdi.k8s.io`). Only nodes set up to act on it give
-  the GPU. On the one setup tried, k3s with the GPU Operator and its NRI plugin
-  not running, it gave none. Earlier versions did not read it.
-- GPW-009 now follows a claim on the device list path to its PersistentVolume,
-  so a volume that points at `/dev/null` is seen. Grant the scan
-  PersistentVolumes and claims, or the rule is reported as partial.
-- GPW-009 and GPW-047 now say what they could not judge in a manifest that
-  names no namespace. Before, such a pod looked clean, for example one that
-  takes `NVIDIA_VISIBLE_DEVICES` from a Secret.
 ### Changed
 
+- A negative GPU utilization from dcgm-exporter is a missing value.
 - GPW-054 knows the ResourceClaim status permissions of Kubernetes 1.36. It now
   reports a tenant that can write `resourceclaims/binding`, and a group with
   node verbs on `resourceclaims/driver`. On a live cluster older than 1.36, or
