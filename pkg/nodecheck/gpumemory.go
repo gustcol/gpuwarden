@@ -48,6 +48,7 @@ type memoryReport struct {
 	unsupported []string            // GPUs without ECC
 	past        []string            // GPUs with errors before the driver was loaded
 	unread      []string            // GPUs with a value that is not judged
+	noRepair    []string            // GPUs that do not report their repairs
 	broken      int                 // rows that are no rows
 	gpus        map[string]bool
 }
@@ -163,12 +164,21 @@ func (m *memoryReport) row(gpu string, value func(string) string) {
 			unread()
 		}
 	}
+	// Row remapping has two columns and page retirement one. A model has one
+	// kind or the other, so with ECC on one of them has to answer.
+	failure, waits := value(colFailure), value(colRemap)
+	half := notAvailable(failure) != notAvailable(waits)
+	none := notAvailable(failure) && notAvailable(waits) && notAvailable(value(colRetire))
+	if (half && !notAvailable(mode)) || (none && mode == "Enabled") {
+		m.noRepair = add(m.noRepair, gpu)
+	}
 }
 
 func gpuList(gpus []string) string { return "GPU " + strings.Join(gpus, ", ") }
 
-// judgeGPUMemory judges saved query output on a node with so many GPU devices.
-func judgeGPUMemory(data []byte, devices int) Result {
+// judgeGPUMemory judges saved query output on a node that shows so many GPUs
+// to nvidia-smi. unseen says that a PCI device could not be read.
+func judgeGPUMemory(data []byte, shown int, unseen bool) Result {
 	m := parseGPUMemory(data)
 	if m == nil {
 		return unknown("the file does not read as " + gpuMemoryHow)
@@ -182,11 +192,34 @@ func judgeGPUMemory(data []byte, devices int) Result {
 	if len(m.unread) > 0 {
 		unjudged = append(unjudged, "a value of "+gpuList(m.unread)+" can't be read and is not judged")
 	}
+	if len(m.noRepair) > 0 {
+		unjudged = append(unjudged, "row remapping and page retirement of "+gpuList(m.noRepair)+" are not fully reported and not judged")
+	}
 	if m.broken > 0 {
 		unjudged = append(unjudged, fmt.Sprintf("%d lines of the file can't be read and are not judged", m.broken))
 	}
-	if len(m.gpus) < devices {
-		unjudged = append(unjudged, fmt.Sprintf("the file lists %d of %d GPUs", len(m.gpus), devices))
+	if unseen {
+		unjudged = append(unjudged, "a PCI device could not be read, so GPUs may be missing")
+	}
+	// The indexes of nvidia-smi count from 0 over the GPUs it shows.
+	var strange []string
+	for gpu := range m.gpus {
+		if n, _ := strconv.Atoi(gpu); n >= shown {
+			strange = append(strange, gpu)
+		}
+	}
+	slices.Sort(strange)
+	switch {
+	case shown <= 0:
+	case len(m.gpus) > shown:
+		unjudged = append(unjudged, fmt.Sprintf("the file lists %d GPUs and the node shows %d, so it may be another node's", len(m.gpus), shown))
+	default:
+		if len(m.gpus) < shown {
+			unjudged = append(unjudged, fmt.Sprintf("the file lists %d of %d GPUs", len(m.gpus), shown))
+		}
+		if len(strange) > 0 {
+			unjudged = append(unjudged, "the file lists "+gpuList(strange)+", which the node does not have")
+		}
 	}
 	if len(m.unsupported) > 0 {
 		notes = append(notes, "no ECC support on "+gpuList(m.unsupported)+", so this is not a clean result")
@@ -206,23 +239,35 @@ func judgeGPUMemory(data []byte, devices int) Result {
 	return Result{State: OK, Message: message([]string{"node reports ECC on, with no change or repair waiting"}, notes)}
 }
 
-// hasGPU says whether the node has an NVIDIA GPU, by its device files or else
-// on the PCI bus, and how many device files there are.
-func (h *host) hasGPU() (there bool, devices int, early *Result) {
-	gpus, err := h.gpuDevices()
+// pciGPUs lists the NVIDIA display controllers on the PCI bus, and counts the
+// devices that could not be read.
+func (h *host) pciGPUs() (at []string, unread int, err error) {
+	const dir = "sys/bus/pci/devices"
+	names, err := h.names(dir)
+	if missing(err) {
+		return nil, 0, nil
+	}
 	if err != nil {
-		r := unknown("/dev could not be read")
-		return false, 0, &r
+		return nil, 0, err
 	}
-	if len(gpus) > 0 {
-		return true, len(gpus), nil
+	for _, name := range names {
+		device := dir + "/" + name
+		vendor, _, err := h.read(device + "/vendor")
+		if err == nil && strings.TrimSpace(string(vendor)) != "0x10de" {
+			continue
+		}
+		var class []byte
+		if err == nil {
+			class, _, err = h.read(device + "/class")
+		}
+		switch {
+		case err != nil:
+			unread++
+		case strings.HasPrefix(string(class), "0x03"):
+			at = append(at, device)
+		}
 	}
-	there, err = h.nvidiaPCI()
-	if err != nil {
-		r := unknown("a PCI device could not be read")
-		return false, 0, &r
-	}
-	return there, 0, nil
+	return at, unread, nil
 }
 
 func (h *host) gpuMemory() Result {
@@ -230,14 +275,35 @@ func (h *host) gpuMemory() Result {
 	if file == "" {
 		return Result{State: NotApplicable, Message: "not looked at: no --gpu-memory-file"}
 	}
-	there, devices, early := h.hasGPU()
-	switch {
-	case early != nil:
-		return *early
-	case !there:
-		return Result{State: NotApplicable}
+	nodes, err := h.gpuDevices()
+	if err != nil {
+		return unknown("/dev could not be read")
 	}
-	return h.judgeSaved(file, func(data []byte) Result { return judgeGPUMemory(data, devices) })
+	gpus, unread, err := h.pciGPUs()
+	unseen := err != nil || unread > 0
+	var onHost, vfio int
+	for _, at := range gpus {
+		// nvidia-smi does not list the virtual functions of a vGPU host.
+		if _, err := h.stat(at + "/physfn"); err == nil {
+			continue
+		}
+		if h.boundToVFIO(at) {
+			vfio++
+		} else {
+			onHost++
+		}
+	}
+	// A device file can stay behind when its GPU moves to VFIO.
+	shown := max(len(nodes)-vfio, onHost)
+	switch {
+	case len(nodes) == 0 && len(gpus) == 0 && unseen:
+		return unknown("a PCI device could not be read")
+	case len(nodes) == 0 && len(gpus) == 0:
+		return Result{State: NotApplicable, Message: "no NVIDIA GPU was found on the node, so the file was not looked at"}
+	case shown <= 0 && vfio > 0 && !unseen:
+		return Result{State: NotApplicable, Message: "every NVIDIA GPU is bound to VFIO, where nvidia-smi on this host can't see it, so this is not a clean result"}
+	}
+	return h.judgeSaved(file, func(data []byte) Result { return judgeGPUMemory(data, shown, unseen) })
 }
 
 // gpuIOMMU looks at the IOMMU group of every NVIDIA GPU on the PCI bus. It is
@@ -247,35 +313,16 @@ func (h *host) gpuIOMMU() Result {
 	if h.opt.GPUMemoryFile == "" {
 		return Result{State: NotApplicable}
 	}
-	const dir = "sys/bus/pci/devices"
-	names, err := h.names(dir)
-	if missing(err) {
-		return Result{State: NotApplicable}
-	}
+	found, unread, err := h.pciGPUs()
 	if err != nil {
-		return unknown("/" + dir + " could not be read")
+		return unknown("/sys/bus/pci/devices could not be read")
 	}
-	var gpus, off, through, unread int
-	for _, name := range names {
-		at := dir + "/" + name
+	var gpus, off, through int
+	groups := map[string]int{}
+	for _, at := range found {
 		read := func(file string) (string, error) {
 			data, _, err := h.read(at + "/" + file)
 			return strings.TrimSpace(string(data)), err
-		}
-		vendor, err := read("vendor")
-		if err == nil && vendor != "0x10de" {
-			continue
-		}
-		var class string
-		if err == nil {
-			class, err = read("class")
-		}
-		if err != nil {
-			unread++
-			continue
-		}
-		if !strings.HasPrefix(class, "0x03") { // display controllers
-			continue
 		}
 		gpus++
 		if _, err := h.stat(at + "/iommu_group"); missing(err) {
@@ -284,6 +331,9 @@ func (h *host) gpuIOMMU() Result {
 		} else if err != nil {
 			unread++
 			continue
+		}
+		if group, err := h.resolve(at + "/iommu_group"); err == nil {
+			groups[filepath.Base(group)]++
 		}
 		// VFIO without an IOMMU makes a group too, and names it so.
 		if group, err := read("iommu_group/name"); err == nil && group == "vfio-noiommu" {
@@ -326,7 +376,17 @@ func (h *host) gpuIOMMU() Result {
 	case unread > 0:
 		return unknown("the IOMMU setting of a PCI device can't be read and is not judged")
 	}
-	return Result{State: OK, Message: "node reports the IOMMU on for every NVIDIA GPU"}
+	message := "node reports the IOMMU on for every NVIDIA GPU"
+	shared := 0
+	for _, n := range groups {
+		if n > 1 {
+			shared += n
+		}
+	}
+	if shared > 0 {
+		message += fmt.Sprintf("; %d of them are in an IOMMU group with another GPU, and the IOMMU does not separate devices inside a group", shared)
+	}
+	return Result{State: OK, Message: message}
 }
 
 func (h *host) boundToVFIO(device string) bool {
@@ -335,5 +395,5 @@ func (h *host) boundToVFIO(device string) bool {
 		return false
 	}
 	driver, err := os.Readlink(filepath.Join(full, "driver"))
-	return err == nil && strings.HasSuffix(filepath.Base(driver), "vfio-pci")
+	return err == nil && strings.Contains(filepath.Base(driver), "vfio")
 }

@@ -2907,9 +2907,22 @@ What `gpu-memory` says for each GPU:
   from earlier in the life of the GPU are only named in the message. Without
   persistence mode the driver can unload between jobs, which starts this count
   again.
-- A value that can't be read, a GPU with a device file but no line in the file,
-  and a line that is cut off are **not judged**: UNKNOWN, unless something else
-  already is a WARNING.
+- A value that can't be read and a line that is cut off are **not judged**:
+  UNKNOWN, unless something else already is a WARNING.
+- With ECC on, the repairs have to be readable: both `remapped_rows` columns,
+  or `retired_pages.pending` where neither is there. Otherwise they are not
+  judged.
+- The file has to list the GPUs the node shows: its NVIDIA GPUs on the PCI bus
+  that are not bound to VFIO, or its device files where the bus can't be seen,
+  as in some containers. Fewer lines, more lines or a GPU index the node does
+  not have are not judged. **A file from another node with as many GPUs can't
+  be told apart.**
+- With every GPU bound to VFIO, or with no GPU to be seen, as under WSL, the
+  check is `not_applicable` and the message says why.
+
+NVIDIA's flag for too many SRAM errors
+(`ecc.errors.uncorrected.aggregate.sram.thresholdExceeded`) is not judged, and
+neither are the other SRAM, corrected or per unit counters.
 
 The file is trusted on the same terms as the one for `--conf-compute-file`: it
 has to belong to root, a system account or the user who runs the check, nobody
@@ -2922,7 +2935,8 @@ the `vfio-noiommu` group, means the IOMMU is off for that GPU. A group type of
 `identity` is pass-through, as `iommu=pt` on the kernel command line gives it
 ([kernel documentation](https://github.com/torvalds/linux/blob/v6.12/Documentation/ABI/testing/sysfs-kernel-iommu_groups)).
 Both are a WARNING. A GPU bound to `vfio-pci` in a group is taken as limited,
-whatever the type says. In an x86 virtual machine the check is
+whatever the type says. The IOMMU does not separate devices that share a group,
+and the message of an OK says when GPUs do. In an x86 virtual machine the check is
 `not_applicable`: the IOMMU that counts is the host's. Arm virtual machines are
 not told apart, so one without a virtual IOMMU gets the warning. Many GPU hosts
 run with `iommu=pt` for speed, so expect this warning there. Use

@@ -73,10 +73,14 @@ real, control = results(sys.argv[1]), results(sys.argv[2])
 for name in ("gpu-memory", "gpu-iommu"):
     print(f"{name}: {real[name]['state']}: {real[name].get('message', '')}")
 got = control["gpu-memory"]
-if got["state"] != "warning" or "ECC is off" not in got.get("message", ""):
+reported = got["state"] == "warning" and "ECC is off" in got.get("message", "")
+mine = real["gpu-memory"]
+# Output that can't be read fails the control too, so it is named first.
+if mine["state"] == "unknown" or (not reported and "not judged" in mine.get("message", "")):
+    sys.exit(f"FAIL: the nvidia-smi output can't be read in full: {mine.get('message', '')}; "
+             "keep the result folder, gpu-memory.csv has the output")
+if not reported:
     sys.exit(f"FAIL: positive control: ECC off was not reported, got {got['state']}")
 print("positive control: ECC off was reported")
-if real["gpu-memory"]["state"] == "unknown":
-    sys.exit("FAIL: node-check could not judge the real output; keep the result folder")
 PY
 echo "results in $out"

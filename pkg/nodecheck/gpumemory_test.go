@@ -229,3 +229,96 @@ func TestGPUMemoryChecksComeLast(t *testing.T) {
 		t.Errorf("last IDs %v: earlier places must not move", got)
 	}
 }
+
+// With ECC on, a repair that nothing reports on was not looked at.
+func TestGPUMemoryRepairMustBeReadable(t *testing.T) {
+	for name, c := range map[string]struct {
+		columns string // failure was given second in the header
+		state   State
+	}{
+		"nothing readable": {"[N/A], [N/A], [N/A]", Unknown},
+		"pending only":     {"No, [N/A], [N/A]", Unknown},
+		"failure only":     {"[N/A], No, No", Unknown},
+		"both remap":       {"No, No, [N/A]", OK},
+		"retirement only":  {"[N/A], [N/A], No", OK},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, opt := gpuNode(t, 1, gpuMemoryHeader+"0, Enabled, Enabled, 0, 0, "+c.columns+"\n")
+			says(t, Run(opt), "gpu-memory", c.state)
+		})
+	}
+}
+
+func gpuRows(indexes ...int) string {
+	rows := gpuMemoryHeader
+	for _, i := range indexes {
+		rows += strconv.Itoa(i) + ", Enabled, Enabled, 0, 0, No, No, No\n"
+	}
+	return rows
+}
+
+func TestGPUMemoryCountAgainstTheNode(t *testing.T) {
+	eight := []string{"nvidia", "nvidia", "nvidia", "nvidia", "nvidia", "nvidia", "nvidia", "nvidia"}
+	for name, c := range map[string]struct {
+		devices int
+		pci     []string // drivers of the NVIDIA GPUs on the bus
+		rows    []int
+		state   State
+		says    string
+	}{
+		"no device files":       {0, eight, []int{0}, Unknown, "1 of 8 GPUs"},
+		"one device file":       {1, eight, []int{0}, Unknown, "1 of 8 GPUs"},
+		"all listed":            {0, eight, []int{0, 1, 2, 3, 4, 5, 6, 7}, OK, ""},
+		"more rows than GPUs":   {2, nil, []int{0, 1, 2, 3}, Unknown, "4 GPUs and the node shows 2"},
+		"an index too high":     {2, nil, []int{0, 7}, Unknown, "GPU 7, which the node does not have"},
+		"one on VFIO":           {1, []string{"vfio-pci", "nvidia"}, []int{0}, OK, ""},
+		"one on VFIO, old file": {2, []string{"vfio-pci", "nvidia"}, []int{0}, OK, ""},
+		"a VFIO variant driver": {1, []string{"nvgrace_gpu_vfio_pci", "nvidia"}, []int{0}, OK, ""},
+		"all on VFIO":           {0, []string{"vfio-pci", "vfio-pci"}, []int{0}, NotApplicable, "bound to VFIO"},
+		"no GPU to be seen":     {0, nil, []int{0}, NotApplicable, "no NVIDIA GPU"},
+		"no driver on one":      {1, []string{"", "nvidia"}, []int{0}, Unknown, "1 of 2 GPUs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n, opt := gpuNode(t, c.devices, gpuRows(c.rows...))
+			for i, driver := range c.pci {
+				n.pci("0000:4"+strconv.Itoa(i)+":00.0", "0x10de", "0x030200", driver)
+			}
+			says(t, Run(opt), "gpu-memory", c.state, c.says)
+		})
+	}
+}
+
+// nvidia-smi does not list the virtual functions of a vGPU host.
+func TestGPUMemoryLeavesVirtualFunctionsOut(t *testing.T) {
+	n, opt := gpuNode(t, 1, gpuRows(0))
+	n.pci("0000:41:00.0", "0x10de", "0x030200", "nvidia")
+	n.pci("0000:41:00.4", "0x10de", "0x030200", "nvidia")
+	n.link("sys/devices/pci0000:00/0000:41:00.4/physfn", "../0000:41:00.0")
+	says(t, Run(opt), "gpu-memory", OK)
+}
+
+func TestGPUIOMMUSharedGroup(t *testing.T) {
+	for name, c := range map[string]struct {
+		groups []string
+		shared bool
+	}{
+		"own groups": {[]string{"1", "2"}, false},
+		"one group":  {[]string{"1", "1"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n, opt := gpuNode(t, 0, gpuMemoryHeader)
+			for i, group := range c.groups {
+				addr := "0000:4" + strconv.Itoa(i) + ":00.0"
+				n.pci(addr, "0x10de", "0x030200", "nvidia")
+				n.file("sys/kernel/iommu_groups/"+group+"/type", "DMA\n", 0o444)
+				n.link("sys/devices/pci0000:00/"+addr+"/iommu_group", "../../../kernel/iommu_groups/"+group)
+			}
+			rep := Run(opt)
+			says(t, rep, "gpu-iommu", OK)
+			m := result(t, rep, "gpu-iommu").Message
+			if got := strings.Contains(m, "does not separate devices inside a group"); got != c.shared {
+				t.Errorf("message %q", m)
+			}
+		})
+	}
+}
