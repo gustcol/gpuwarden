@@ -11,7 +11,7 @@ for the [AI Cloud Validation Suite](#nvidia-ai-cloud-validation-suite), the
 [PolicyReport](#policyreport-wgpolicyk8sio) files, the [OCSF events](#ocsf-output), the
 [admission and compliance policies](GUIDE.md#admission-and-compliance-policies)
 and a [Helm chart](#helm-chart). Each section says how far it was tested. The
-validator, for one, has not run inside AI Cluster Runtime yet. OpenTelemetry,
+AI Cluster Runtime validator, for one, has not run on a GPU cluster. OpenTelemetry,
 Hubble and Tetragon are not built. The
 [roadmap](https://www.gpuwarden.com/roadmap) shows the status of each item.
 
@@ -494,10 +494,9 @@ managed Kubernetes service.
 
 [AI Cluster Runtime](https://github.com/NVIDIA/aicr) (AICR) checks a cluster
 against a recipe and can run third-party validator containers.
-`gpuwarden aicr` is GPUWarden's read-only scan in that form. The contract below
-was read from the source of AICR v1.5.0. **It has not run inside AICR yet.**
-It was tested with a fake `kubectl` and the environment variables AICR sets.
-NVIDIA has not reviewed or endorsed it.
+`gpuwarden aicr` is GPUWarden's read-only scan in that form. It has run inside
+AICR v1.5.0, on a one node kind cluster without GPUs ([what
+ran](#what-ran-in-aicr)). NVIDIA has not reviewed or endorsed it.
 
 ### Set it up
 
@@ -563,18 +562,26 @@ Kueue API, say) is not a gap when it is absent. Rules listed as "not judged" in
 the evidence, such as a GPU driver of unknown version, do not change the exit
 code, the same as in `scan`.
 
+`aicr validate` itself exits 8 both for failed and for other. With
+`--fail-on-error=false` it exits 0, so read the status in its report.
+
 ### Tenant and platform namespaces
 
 The recipe doesn't say which namespaces belong to tenants, so you give them as
 arguments in the catalog entry:
 
-- `--platform-namespaces=a,b`: platform components, not tenants. Without this,
-  the components your recipe installs are judged as tenants, and the check will
-  likely fail.
+- `--platform-namespaces=a,b`: platform components, not tenants. The rules that
+  compare or judge tenants leave them out. Without this, the components your
+  recipe installs are judged as tenants, and the check will likely fail.
 - `--tenant-namespaces=team-*`: only these count as tenants. A pattern that
   matches no tenant is named in the evidence and the result is incomplete, not
   passed, so a typo can't drop a tenant quietly.
 - `--profile`, `--platform` and `--fail-on` work as they do in `scan`.
+
+The first two don't stop the rules that look at a single namespace or pod. A
+platform namespace, or one outside your pattern, without a NetworkPolicy still
+gets GPW-010, which is high and fails the check by default. Only system
+namespaces such as `kube-system` are left out.
 
 A `--config` file can't be used, because AICR mounts no file of yours.
 So `aicr` can't be told about confidential namespaces or handlers yet. Its
@@ -614,6 +621,24 @@ only reads, but its token could do anything: treat the image like any other
 cluster-admin workload, build it yourself and pin it by digest. If that is not
 acceptable, run the scan outside AICR with the read-only role in
 `deploy/scanner-rbac.yaml`.
+
+### What ran in AICR
+
+AICR v1.5.0 on kind with Kubernetes v1.37.0, with the scanner image built from
+these files (`kubectl` v1.37.0), loaded into kind and named by tag. The recipe
+came from `aicr recipe --service kind`, with the check added to it and the other
+conformance checks skipped with `--skip-check`. AICR took the snapshot itself.
+
+| Cluster state | Check status | `aicr` exit |
+|---|---|---|
+| A privileged pod in a tenant namespace | failed | 8 |
+| Every namespace that isn't a system one has a NetworkPolicy, `--tenant-namespaces=team-*` | passed | 0 |
+| The same, with a pattern that matches nothing | other (incomplete) | 8 |
+| The same, with `cluster-admin` edited to leave out `networkpolicies` | other (incomplete) | 8 |
+
+The edit of `cluster-admin` was made to take a right away in a throwaway
+cluster. Not tried: a GPU cluster, a recipe with its components installed,
+`--validator-service-account-name`, evidence bundles and the other phases.
 
 ### Evidence
 
@@ -744,9 +769,10 @@ the binary at `/usr/local/bin/gpuwarden`.
 
 They follow the documented contract of each tool. The scripts and the NHC
 function are tested with stand-in binaries. The Slurm hooks and the NHC check
-have also run in a [Slurm lab](GUIDE.md#what-has-run-on-a-real-slurm). Nothing
-has run inside Node Problem Detector yet. The [GCM health check](#inside-meta-gcm) has
-run inside GCM, in a container with made-up node data.
+have also run in a [Slurm lab](GUIDE.md#what-has-run-on-a-real-slurm). The
+[Node Problem Detector](#node-problem-detector) config has run in NPD v1.37.0
+on a one node kind cluster. The [GCM health check](#inside-meta-gcm) has run
+inside GCM, in a container with made-up node data.
 
 | Slot | What the tool does with a failure | Example |
 |---|---|---|
@@ -785,13 +811,52 @@ would take the node offline for everybody.
 ### Node Problem Detector
 
 Pass `npd-gpuwarden.json` to `--config.custom-plugin-monitor`. The binary must
-be in the NPD container, or on the host for an NPD service. In a container, run
-it with `hostPID`, `hostIPC` and `privileged`, mount the node's `/` read only at
-`/host`, and keep `--root /host`. Without `hostIPC` the System V segments it
-sees are the container's own. Without enough privilege the programs, namespaces
-and open files of other processes can't be read, and the result is UNKNOWN. For an NPD service on the host, remove the two `--root`
-arguments. The condition is `GPUIsolationProblem`, and by default only
-CRITICAL sets it.
+be in the NPD container, or on the host for an NPD service. The NPD image does
+not have it, so build your own on top:
+
+```dockerfile
+FROM registry.k8s.io/node-problem-detector/node-problem-detector:v1.37.0
+COPY gpuwarden /usr/local/bin/gpuwarden
+```
+
+The `gpuwarden` there is a Linux binary built with `CGO_ENABLED=0`. In a
+DaemonSet, run the container with `hostPID`, `hostIPC` and `privileged`, mount
+the node's `/` read only at `/host`, and keep `--root /host`. Give it `NODE_NAME`
+from `spec.nodeName` and a ServiceAccount bound to the `system:node-problem-detector`
+ClusterRole. The image's entrypoint turns on NPD's own log monitors, so add the
+flag to the ones you use. For an NPD service on the host, remove the two
+`--root` arguments.
+
+The condition is `GPUIsolationProblem`:
+
+| Status | Meaning |
+|---|---|
+| True | A check is at or above `--fail-on`: by default, only CRITICAL |
+| False | No check is at that level and every check could be read |
+| Unknown | Something could not be read, and no problem was found |
+
+Alert on True and on Unknown. A WARNING leaves it False unless you add
+`"--fail-on", "warning"` to the `args`. The reason is `GPUIsolationNodeCheck`
+for False and Unknown, so read the status, not the reason. NPD's
+`problem_gauge` metric is 0 for both False and Unknown, so it can't show that a
+node is healthy. A True can turn into Unknown when a later run can't read what
+it saw, or runs out of time.
+
+Keep `skip_initial_status`. Without it NPD reports False each time it starts,
+before the check has run, even over a problem it reported before. With it, a
+new node has no such condition until the first run ends.
+
+The checks that look at other processes need `hostPID` and enough privilege. On
+a node with Slurm and no `privileged` they were UNKNOWN. Without `hostIPC` the
+System V segments it sees are the container's own, so `leftover-shm` is UNKNOWN
+unless it finds something else. On a node without Slurm these checks don't
+apply, and the result can be OK without those settings.
+
+What was run: NPD v1.37.0 with this config and binary in a privileged DaemonSet
+on kind (Kubernetes v1.37.0), on a node without a GPU. The critical state was a
+world writable `/dev/ipmi0` made inside the node, the unreadable one a link loop
+in its place, and the warning a process listening on port 9400. It has not run
+on a GPU node or as a host service.
 
 ### Confidential computing nodes
 

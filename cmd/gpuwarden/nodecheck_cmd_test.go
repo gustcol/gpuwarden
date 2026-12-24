@@ -79,13 +79,27 @@ func TestNodeCheckExampleHooks(t *testing.T) {
 			t.Errorf("%s without the binary: %v %s", script, err, out)
 		}
 	}
-	var npd map[string]any
+	var npd struct {
+		PluginConfig struct {
+			SkipInitialStatus bool `json:"skip_initial_status"`
+		} `json:"pluginConfig"`
+		Conditions []struct{ Reason string } `json:"conditions"`
+	}
 	data, err := os.ReadFile(filepath.Join(dir, "npd-gpuwarden.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal(data, &npd); err != nil {
 		t.Errorf("npd-gpuwarden.json: %v", err)
+	}
+	// Without this, Node Problem Detector reports the condition as False when
+	// it starts, before the check has run.
+	if !npd.PluginConfig.SkipInitialStatus {
+		t.Error("npd-gpuwarden.json: skip_initial_status is not true")
+	}
+	// Node Problem Detector also gives this reason to an Unknown condition.
+	if len(npd.Conditions) != 1 || npd.Conditions[0].Reason != "GPUIsolationNodeCheck" {
+		t.Errorf("npd-gpuwarden.json: the default reason must not read as a pass: %v", npd.Conditions)
 	}
 
 	nhc := `die() { echo "DIE $*"; return 1; }; log() { echo "LOG $*"; }; . ` + filepath.Join(dir, "gpuwarden.nhc") + `; check_gpuwarden_node; echo "rc=$?"`

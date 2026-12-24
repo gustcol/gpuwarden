@@ -462,6 +462,7 @@ run. See [docs/gpuwarden.example.yaml](gpuwarden.example.yaml).
 ```
 platformNamespaces: [cert-manager, kyverno]   # not tenants
 tenantNamespaces: ["team-*", ml-prod]         # when set, only these are tenants
+                                              # (rules about one namespace still check the others)
 gpuDrivers: [gpu.nvidia.com]                  # extra DRA drivers that count as GPUs
 tenantLabel: capsule.clastix.io/tenant        # namespaces with one value are one tenant
 tenantMap: tenants.yaml                       # the same by name, next to this file
@@ -3670,7 +3671,10 @@ A check that does not apply to the node is `not_applicable`. The overall state
 is the worst one, with UNKNOWN above OK and below WARNING. A usage error is
 also 3. An input that is there but can't be read is never OK. A missing one can
 mean that the thing is not there: a kernel without System V IPC has no
-`/proc/sysvipc/shm`, and a node without IPv6 has no `/proc/net/tcp6`.
+`/proc/sysvipc/shm`, and a node without IPv6 has no `/proc/net/tcp6`. In a
+container without the node's IPC namespace (`hostIPC`), that file lists the
+container's own segments, so `leftover-shm` is UNKNOWN there unless it finds
+something.
 
 `--format npd` and `--format nhc` use what those tools understand, which has no
 warning level. `--fail-on` picks what counts as a problem there: `critical`
@@ -3708,8 +3712,9 @@ and `--timeout` (default 2s).
 - Tested on made up `/proc`, `/sys` and `/dev` trees, and run once on a Linux
   host without Slurm or a GPU, and as a normal user on one with an NVIDIA GPU.
   The leftover checks had nothing to do there. The Slurm hooks and the NHC
-  check have run in a [Slurm lab](#what-has-run-on-a-real-slurm). It has not
-  run inside NPD. Inside GCM it has run only in a
+  check have run in a [Slurm lab](#what-has-run-on-a-real-slurm). It ran inside
+  [NPD on a kind node](INTEGRATIONS.md#node-problem-detector) without a GPU.
+  Inside GCM it has run only in a
   [container with made-up data](INTEGRATIONS.md#inside-meta-gcm).
 - The `cc-` checks were tested on made up trees and run on two Linux servers
   without SEV-SNP or TDX in use. They have not run on a host with SEV-SNP or TDX,
