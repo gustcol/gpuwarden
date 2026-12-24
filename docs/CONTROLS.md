@@ -72,17 +72,17 @@ rule counts as `found nothing` when the scan was narrowed with:
 - `tenantNamespaces` in a config file
 
 Platform namespaces, from `--platform-namespaces`, a config file or a
-`--profile`, are read, but GPW-034 to 039, 042, 048 to 054, 056 to 066, 068 and 072 do
+`--profile`, are read, but GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072 and 081 do
 not count them as tenants, and nothing can check that they hold no tenant. Those
 rules are then not fully judged.
 
-GPW-009, 045 and 047 are not fully judged either. A GPU sharing config in a
+GPW-009, 045, 047 and 081 are not fully judged either. A GPU sharing config in a
 declared namespace is read, and the resource names it advertises then count as a
 GPU request. That can clear a finding of these rules.
 
 A control that maps none of these rules can still end in
 `nothing found by the mapped rules and probes`. AI Conformance
-`secure_accelerator_access` maps GPW-009, so it cannot with any declared
+`secure_accelerator_access` maps GPW-009 and 081, so it cannot with any declared
 platform namespace. That includes `--profile openshift`, which declares
 `cert-manager`.
 
@@ -227,7 +227,7 @@ control and what it leaves open. The data is
 | SP 800-53 SC-7(21), isolation of components | B4, GPW-010, 043, 044, 061, 201, 202 |
 | SP 800-53 SC-39, process isolation | GPW-001, 002, 004, 005, 015, 018, 101 |
 | SP 800-53 SI-2, flaw remediation | GPW-056, 113 |
-| AI Conformance `secure_accelerator_access` | B5, B1, GPW-008, 009, 046 |
+| AI Conformance `secure_accelerator_access` | B5, B1, GPW-008, 009, 046, 081 |
 | NIS2 Annex 6.8.1 | B4, GPW-010, 043, 044, 058, 059, 201 |
 | NIS2 Annex 6.8.2(e) | B4, GPW-003, 010, 014, 043, 044, 061, 201, 202 |
 | NIS2 Annex 6.7.2 | B4, B6, GPW-010, 043, 044, 058, 059, 060, 061, 067, 201 |

@@ -25,6 +25,8 @@ var notPodAnnotations = []string{
 	bridgeTaint,
 	// Labels of slurm-bridge (GPW-081).
 	bridgeExternalNode, bridgeJobLabel,
+	// Resource names of the Intel device plugin (GPW-081).
+	"gpu.intel.com/i915", "gpu.intel.com/xe", "gpu.intel.com/dxg",
 	// Annotations of NetworkAttachmentDefinitions, policies, StorageClasses,
 	// claims, nodes and namespaces.
 	annPolicyFor, annResourceName, annIBPartitionKey, claimClassAnnotation, hamiNodeAnnotation,

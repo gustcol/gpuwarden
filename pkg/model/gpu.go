@@ -137,6 +137,8 @@ type DRAIndex struct {
 	templates  map[string][]string
 	gpuNodes   map[string]bool
 	gpuDevices map[string]int
+	// gpuSpread says that a GPU ResourceSlice names no single node.
+	gpuSpread bool
 }
 
 // IsGPUDRADriver reports whether text names a GPU DRA driver: the built-in
@@ -239,6 +241,8 @@ func NewDRAIndexDrivers(all []Resource, drivers []string) *DRAIndex {
 				if n := Str(r, "spec", "nodeName"); n != "" {
 					x.gpuNodes[n] = true
 					x.gpuDevices[n] += len(Slice(r, "spec", "devices"))
+				} else {
+					x.gpuSpread = true
 				}
 			}
 		}
@@ -273,6 +277,10 @@ func (x *DRAIndex) GPUDevices(node string) int {
 	}
 	return x.gpuDevices[node]
 }
+
+// GPUSpread reports whether a ResourceSlice of a GPU driver names no single
+// node (allNodes, nodeSelector or perDeviceNodeSelection).
+func (x *DRAIndex) GPUSpread() bool { return x != nil && x.gpuSpread }
 
 // GPUNode reports whether a ResourceSlice publishes GPUs of a DRA driver on
 // the node.

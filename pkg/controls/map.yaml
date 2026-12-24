@@ -320,7 +320,7 @@ controls:
     title: Flaw Remediation
     entries:
       - ids: [GPW-056]
-        why: It reports a GPU stack, scheduler or inference server still on a version with a known isolation flaw.
+        why: It reports a GPU stack, container runtime, scheduler or inference server still on a version with a known isolation flaw.
         not: It does not know the time your organization allows for an update, the list is dated and partial, and a rebuilt image can keep an old tag.
       - ids: [GPW-113]
         why: It reports a Slurm release with a known security flaw that is still in use.
@@ -336,7 +336,7 @@ controls:
       - ids: [B1]
         why: The reason given for the requirement includes reading another tenant's data from GPU memory, which B1 tries after the first pod ends.
         not: Neither the upstream test nor its plan asks for this, and B1 does not try to reach a device that a running pod holds.
-      - ids: [GPW-008, GPW-009, GPW-046]
+      - ids: [GPW-008, GPW-009, GPW-046, GPW-081]
         why: Each reports a way for a container to get an accelerator that the device plugin or DRA did not assign.
         not: It reads configuration and runs nothing in a container.
 

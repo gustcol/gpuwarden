@@ -602,7 +602,7 @@ func TestPlatformNamespacesLeaveOnlyTheirRulesOpen(t *testing.T) {
 	r.Scope.PlatformNamespaces = []string{"cert-manager"}
 	res := Assess(load(t), r, allProbes(verify.Pass, verify.NotFound))
 	for control, want := range map[string][]string{
-		aiAccess:          {"GPW-009"},
+		aiAccess:          {"GPW-009", "GPW-081"},
 		"SP 800-53 AC-3":  {"GPW-009", "GPW-047", "GPW-053", "GPW-066"},
 		"SP 800-53 AC-6":  {"GPW-042", "GPW-051", "GPW-054"},
 		"SP 800-53 SC-39": nil,
@@ -633,7 +633,7 @@ func TestPlatformRulesMatchTheSchema(t *testing.T) {
 	if !strings.Contains(string(doc), "not judged as tenants by "+platformRules+".") {
 		t.Error("docs/report.schema.json names other rules than " + platformRules)
 	}
-	if !strings.Contains(string(doc), "count for GPW-009, 045 and 047") {
+	if !strings.Contains(string(doc), "count for GPW-009, 045, 047 and 081") {
 		t.Error("docs/report.schema.json leaves out the rules a sharing config changes")
 	}
 	for id, want := range map[string]bool{"GPW-033": false, "GPW-034": true, "GPW-039": true, "GPW-040": false,

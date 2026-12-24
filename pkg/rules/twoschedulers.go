@@ -93,9 +93,29 @@ func possibleWorker(pod model.Resource, namespaces map[string]bool, o Options) b
 		})
 }
 
+// intelDevices are the resources under gpu.intel.com/ that hand out a GPU
+// (Intel device plugins v0.34.0). The others are memory and shares of a GPU,
+// and the monitoring resources, which open all of them.
+var intelDevices = map[string]bool{"gpu.intel.com/i915": true, "gpu.intel.com/xe": true, "gpu.intel.com/dxg": true}
+
+// gpuDevice says whether a resource hands out GPUs. trusted are the names the
+// sharing configs of platform namespaces give (trustedResources): a tenant can
+// write a config of its own that renames anything.
+func gpuDevice(name string, trusted map[string]bool) bool {
+	return model.IsGPUResource(name, trusted) && (!strings.HasPrefix(name, "gpu.intel.com/") || intelDevices[name] || trusted[name])
+}
+
+// asksForGPU says whether a pod asks for a GPU. A quantity that cannot be read
+// counts.
+func asksForGPU(spec map[string]any, trusted map[string]bool) bool {
+	return slices.ContainsFunc(model.Containers(spec), func(c map[string]any) bool {
+		return slices.ContainsFunc(model.ContainerGPUResourcesOrUnreadable(c, trusted), func(name string) bool { return gpuDevice(name, trusted) })
+	})
+}
+
 // heldGPUs returns the GPUs the device plugin gives a running pod. A quantity
 // that cannot be read holds nothing.
-func heldGPUs(pod model.Resource, extra map[string]bool) map[string]float64 {
+func heldGPUs(pod model.Resource, trusted map[string]bool) map[string]float64 {
 	held := map[string]float64{}
 	spec := model.Map(pod, "spec")
 	containers := model.Slice(spec, "containers")
@@ -105,7 +125,10 @@ func heldGPUs(pod model.Resource, extra map[string]bool) map[string]float64 {
 		}
 	}
 	for _, c := range containers {
-		for _, name := range model.ContainerGPUResources(c, extra) {
+		for _, name := range model.ContainerGPUResources(c, trusted) {
+			if !gpuDevice(name, trusted) {
+				continue
+			}
 			v, ok := model.Map(c, "resources", "limits")[name]
 			if !ok {
 				v = model.Map(c, "resources", "requests")[name]
@@ -138,9 +161,9 @@ func (sc *scope) gpuReach(pod model.Resource, c map[string]any, holds bool, all 
 		return "asks for devices as mounts under " + deviceListRoot, ""
 	}
 	from, unread, _ := sc.referencedDevices(pod, c, all)
-	set := from != "" || slices.ContainsFunc(model.Slice(c, "env"), func(e map[string]any) bool {
-		return model.Str(e, "name") == model.VisibleDevicesEnv && model.VisibleDevicesGPU(model.Str(e, "value"))
-	})
+	// Of a variable that is set twice the last one counts.
+	value, _ := envValue(model.Slice(c, "env"), model.VisibleDevicesEnv)
+	set := from != "" || model.VisibleDevicesGPU(value)
 	switch {
 	case set && holds:
 		return "", "a worker requests GPUs and sets NVIDIA_VISIBLE_DEVICES too, and which of the two the runtime follows is not known"
@@ -175,7 +198,7 @@ const (
 // Slinky configuration can be known to have none: of Soperator only the
 // ConfigMap is read, not the Gres its NodeSets give slurmd.
 func (sc *scope) workerGRES(pod model.Resource, all []model.Resource) int {
-	if len(heldGPUs(pod, sc.gpuResources(all))) > 0 {
+	if len(heldGPUs(pod, sc.trustedResources(all))) > 0 {
 		return gresNamed
 	}
 	found, unsure := false, sc.notCollected["NodeSet"] || sc.notCollected["Controller"]
@@ -189,6 +212,12 @@ func (sc *scope) workerGRES(pod model.Resource, all []model.Resource) int {
 		found = true
 		unsure = unsure || c.Object.Kind() != "Controller" || c.Unjudged != "" || c.NoConf != "" || c.NoGres != "" ||
 			c.ClaimsDevices || len(c.Doubts) > 0
+	}
+	// The NodeSet that owns the worker may give its slurmd a GRES.
+	for _, r := range model.Slice(pod, "metadata", "ownerReferences") {
+		if model.Str(r, "kind") == "NodeSet" && ofAPIGroup(model.Str(r, "apiVersion"), "slinky.slurm.net") {
+			unsure = unsure || !slices.ContainsFunc(sc.ofKindIn(all, "NodeSet", pod.Namespace()), func(n model.Resource) bool { return n.Name() == model.Str(r, "name") })
+		}
 	}
 	// A Gres that follows other words of extraConf is not read into c.GPU.
 	for _, n := range sc.ofKindIn(all, "NodeSet", pod.Namespace()) {
@@ -209,7 +238,8 @@ type gpuPods struct {
 	// others hold a GPU and are not Slurm's: a namespace the operator declared
 	// for Slurm is, a container name or a custom resource is not.
 	others []string
-	// slurmd are those of others that have a slurmd container.
+	// slurmd are those of others that have a slurmd container, in a namespace
+	// that declaring as Slurm's would change something for.
 	slurmd []string
 	// placed says that pods carry the label of a pod slurm-bridge placed.
 	placed bool
@@ -221,13 +251,14 @@ type gpuPods struct {
 // bridge, a pod that slurm-bridge placed is left out.
 func (sc *scope) tenantGPUPods(node, bridge string, all []model.Resource) (out gpuPods) {
 	dra := sc.draIndex(all)
+	trusted := sc.trustedResources(all)
 	for _, p := range sc.index(all).podsOnNode[node] {
 		spec := model.Map(p, "spec")
 		ns := p.Namespace()
 		if !sc.workload(ns) || sc.finished(p) || sc.slurm[ns] && namedSlurmd(p) != nil {
 			continue
 		}
-		if !hasGPURequest(spec, all, sc) && !dra.PodUsesGPU(ns, spec) {
+		if !asksForGPU(spec, trusted) && !dra.PodUsesGPU(ns, spec) {
 			out.unread = out.unread || slices.ContainsFunc(model.PodClaimRefs(spec), func(r model.ClaimRef) bool { return !dra.ClaimKnown(ns, r) })
 			continue
 		}
@@ -237,7 +268,7 @@ func (sc *scope) tenantGPUPods(node, bridge string, all []model.Resource) (out g
 		}
 		name := ns + "/" + p.Name()
 		out.others = append(out.others, name)
-		if namedSlurmd(p) != nil {
+		if namedSlurmd(p) != nil && !sc.slurm[ns] && slices.ContainsFunc(sc.clusters, func(c model.SlurmCluster) bool { return c.Object.Namespace() == ns }) {
 			out.slurmd = append(out.slurmd, name)
 		}
 	}
@@ -265,11 +296,11 @@ func (sc *scope) twoSchedulers(node model.Resource, all []model.Resource) (findi
 		}
 	}
 	namespaces := sc.slurmNamespacesFound(all)
-	extra := sc.gpuResources(all)
+	trusted := sc.trustedResources(all)
 	allocatable := model.Map(node, "status", "allocatable")
 	gpus, unreadable := map[string]float64{}, false
 	for name, v := range allocatable {
-		if !model.IsGPUResource(name, extra) {
+		if !gpuDevice(name, trusted) {
 			continue
 		}
 		n, ok := model.ParseQuantity(v)
@@ -281,13 +312,14 @@ func (sc *scope) twoSchedulers(node model.Resource, all []model.Resource) (findi
 	// worker or not, it can still open.
 	free := map[string]float64{}
 	var reach []string
-	named, without := false, false
+	named, without, worker := false, false, false
 	for _, p := range sc.index(all).podsOnNode[node.Name()] {
 		c := slurmdContainer(p, namespaces)
 		if c == nil || sc.finished(p) {
 			continue
 		}
-		held := heldGPUs(p, extra)
+		worker = true
+		held := heldGPUs(p, trusted)
 		how, why := sc.gpuReach(p, c, len(held) > 0, all)
 		if how == "" && why == "" {
 			continue
@@ -358,11 +390,51 @@ func (sc *scope) twoSchedulers(node model.Resource, all []model.Resource) (findi
 			notes = append(notes, "pods hold GPUs under the scheduler of slurm-bridge with its slurm-jobid label; its webhook rejects a new pod that sets the label, and whether that webhook runs is not read")
 		}
 	}
+	if worker || bridged {
+		notes = append(notes, sc.uncounted(node, gpus, all)...)
+	}
 	// A claim that was not read may hold a GPU where the answer turns on it.
 	if others.unread && (bridged || len(reach) > 0) {
 		notes = append(notes, "a ResourceClaim of a pod on the node was not read, so whether the pod holds a GPU is not known")
 	}
 	return "", notes
+}
+
+// uncounted says what on a node with Slurm may be a GPU and is not counted as
+// one.
+func (sc *scope) uncounted(node model.Resource, gpus map[string]float64, all []model.Resource) (notes []string) {
+	trusted, configured := sc.trustedResources(all), sc.gpuResources(all)
+	// A plain name that offers nothing may have been renamed.
+	renamed := len(gpus) > 0
+	for _, n := range gpus {
+		renamed = renamed && n == 0
+	}
+	for name := range model.Map(node, "status", "allocatable") {
+		domain, _, extended := strings.Cut(name, "/")
+		switch {
+		case !extended || strings.HasSuffix(domain, "kubernetes.io") || gpuDevice(name, trusted) || domain == "gpu.intel.com":
+		case configured[name]:
+			notes = append(notes, fmt.Sprintf("a sharing config outside a platform namespace names %s, which the node offers; it is not counted as a GPU (--platform-namespaces declares a namespace)", name))
+		case domain == "amd.com" || renamed:
+			notes = append(notes, fmt.Sprintf("the node offers %s, which is not recognized as a GPU and is not counted", name))
+		}
+	}
+	for _, p := range sc.index(all).podsOnNode[node.Name()] {
+		if !sc.workload(p.Namespace()) || sc.finished(p) {
+			continue
+		}
+		for _, c := range model.Containers(model.Map(p, "spec")) {
+			for _, name := range model.ContainerGPUResourcesOrUnreadable(c, nil) {
+				if strings.HasPrefix(name, "gpu.intel.com/") && strings.HasSuffix(name, "_monitoring") {
+					notes = append(notes, fmt.Sprintf("a pod requests %s, which opens every Intel GPU of the node, and it is not counted here", name))
+				}
+			}
+		}
+	}
+	if sc.draIndex(all).GPUSpread() {
+		notes = append(notes, "a ResourceSlice publishes GPUs without naming one node, so which nodes have them is not judged")
+	}
+	return notes
 }
 
 func checkTwoSchedulersNode(res model.Resource, all []model.Resource, sc *scope) []string {
@@ -394,12 +466,22 @@ func TwoSchedulerNotes(rs []Rule, resources []model.Resource, o Options) []Skip 
 		}
 	}
 	namespaces := sc.slurmNamespacesFound(resources)
+	tied := false
 	for node, pods := range sc.index(resources).podsOnNode {
-		if !read[node] && slices.ContainsFunc(pods, func(p model.Resource) bool { return slurmdContainer(p, namespaces) != nil }) {
+		if !slices.ContainsFunc(pods, func(p model.Resource) bool { return !sc.finished(p) && slurmdContainer(p, namespaces) != nil }) {
+			continue
+		}
+		tied = tied || read[node]
+		if !read[node] {
 			places["a Slurm worker runs on a node that was not read"] = append(places["a Slurm worker runs on a node that was not read"], node)
 		}
 	}
 	var out []Skip
+	// A manifest has no nodeName before its pod is scheduled.
+	if !o.FromCluster && len(namespaces) > 0 && !tied {
+		out = append(out, Skip{RuleID: id, Reason: SkipNotJudged, Partial: true,
+			Detail: "the input has Slurm objects, but no Slurm worker in it can be tied to a Node that was read"})
+	}
 	for _, why := range sortedKeys(keysOf(places)) {
 		out = append(out, Skip{RuleID: id, Reason: SkipNotJudged, Partial: true,
 			Detail: fmt.Sprintf("%s (node %s)", why, shortList(places[why]))})

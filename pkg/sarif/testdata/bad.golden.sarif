@@ -1243,13 +1243,13 @@
             {
               "id": "GPW-056",
               "shortDescription": {
-                "text": "GPU stack, scheduler or inference server runs a version with a known isolation flaw"
+                "text": "GPU stack, container runtime, scheduler or inference server runs a version with a known isolation flaw"
               },
               "fullDescription": {
-                "text": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe."
+                "text": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. containerd and CRI-O are read from the node status; a distribution build that may carry its own fixes is listed as not judged. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe."
               },
               "help": {
-                "text": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe."
+                "text": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. containerd and CRI-O are read from the node status; a distribution build that may carry its own fixes is listed as not judged. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe."
               },
               "defaultConfiguration": {
                 "level": "error"
@@ -1620,10 +1620,10 @@
                 "text": "Slurm jobs can use GPUs that Kubernetes gives to other pods"
               },
               "fullDescription": {
-                "text": "Keep the node for one scheduler. Either let the Slurm NodeSet request every GPU of the node (nvidia.com/gpu) or stop the device plugin from offering them there, or keep Slurm workers off the node. A taint counts only when an admission policy also stops tenants from tolerating it. If the pod named on a tainted node is your own Slurm worker, declare its namespace with --slurm-namespaces. Configure the GPU GRES in Slurm only on nodes that are Slurm's alone. With slurm-bridge, restrict the toleration of slinky.slurm.net/managed-node with an admission policy."
+                "text": "Keep the node for one scheduler. Either let the Slurm NodeSet request every GPU of the node (nvidia.com/gpu) or stop the device plugin from offering them there, or keep Slurm workers off the node. A taint counts only when an admission policy also stops tenants from tolerating it. If the pod named on a tainted node is your own Slurm worker, declare its namespace with --slurm-namespaces; that counts where the namespace holds the Controller or SlurmCluster. Configure the GPU GRES in Slurm only on nodes that are Slurm's alone. With slurm-bridge, restrict the toleration of slinky.slurm.net/managed-node with an admission policy."
               },
               "help": {
-                "text": "Keep the node for one scheduler. Either let the Slurm NodeSet request every GPU of the node (nvidia.com/gpu) or stop the device plugin from offering them there, or keep Slurm workers off the node. A taint counts only when an admission policy also stops tenants from tolerating it. If the pod named on a tainted node is your own Slurm worker, declare its namespace with --slurm-namespaces. Configure the GPU GRES in Slurm only on nodes that are Slurm's alone. With slurm-bridge, restrict the toleration of slinky.slurm.net/managed-node with an admission policy."
+                "text": "Keep the node for one scheduler. Either let the Slurm NodeSet request every GPU of the node (nvidia.com/gpu) or stop the device plugin from offering them there, or keep Slurm workers off the node. A taint counts only when an admission policy also stops tenants from tolerating it. If the pod named on a tainted node is your own Slurm worker, declare its namespace with --slurm-namespaces; that counts where the namespace holds the Controller or SlurmCluster. Configure the GPU GRES in Slurm only on nodes that are Slurm's alone. With slurm-bridge, restrict the toleration of slinky.slurm.net/managed-node with an admission policy."
               },
               "defaultConfiguration": {
                 "level": "error"
@@ -2026,7 +2026,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 22
+                  "startLine": 23
                 }
               }
             }
@@ -6326,7 +6326,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 22
+                  "startLine": 23
                 }
               }
             }
@@ -7326,7 +7326,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 22
+                  "startLine": 23
                 }
               }
             }

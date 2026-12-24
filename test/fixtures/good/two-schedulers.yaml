@@ -9,6 +9,7 @@ metadata:
 status:
   allocatable:
     nvidia.com/gpu: "4"
+  nodeInfo: {containerRuntimeVersion: "containerd://v2.4.4"}
 ---
 apiVersion: slinky.slurm.net/v1beta1
 kind: NodeSet

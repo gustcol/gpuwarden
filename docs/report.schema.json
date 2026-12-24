@@ -43,12 +43,12 @@
         "platformNamespaces": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Sorted namespaces the operator declared to be platform components (--platform-namespaces, --config, --profile). They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068 and 072. GPU sharing configs in them count for GPW-009, 045 and 047."
+          "description": "Sorted namespaces the operator declared to be platform components (--platform-namespaces, --config, --profile). They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072 and 081. GPU sharing configs in them count for GPW-009, 045, 047 and 081."
         },
         "slurmNamespaces": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Sorted namespaces the operator declared to hold a Slurm cluster and no Kubernetes tenant (--slurm-namespaces, --config). Those that hold a Slurm cluster are not judged in them by GPW-011 to 013, 034, 039, 041 and 045."
+          "description": "Sorted namespaces the operator declared to hold a Slurm cluster and no Kubernetes tenant (--slurm-namespaces, --config). Those that hold a Slurm cluster are not judged in them by GPW-011 to 013, 034, 039, 041, 045 and 081."
         },
         "tenantNamespaces": {
           "type": "array",

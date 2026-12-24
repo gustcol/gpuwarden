@@ -5,6 +5,7 @@ package rules_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
@@ -361,4 +362,107 @@ func TestTwoSchedulersGRES(t *testing.T) {
 		{"Soperator", "apiVersion: slurm.nebius.ai/v1\nkind: SlurmCluster\nmetadata: {name: s, namespace: slurm}\n---\n" +
 			"apiVersion: v1\nkind: ConfigMap\nmetadata: {name: s-slurm-configs, namespace: slurm}\ndata: {slurm.conf: \"ClusterName=s\"}\n---\n" + node + twoWorker(privSC), twoLive, unknown, ""},
 	})
+}
+
+// A tenant can run a DaemonSet with the device plugin's name and a config that
+// renames nvidia.com/gpu. Its names count for nothing.
+func TestTwoSchedulersTenantSharingConfig(t *testing.T) {
+	plugin := "apiVersion: apps/v1\nkind: DaemonSet\nmetadata: {name: nvidia-device-plugin, namespace: team-a, labels: {name: nvidia-device-plugin-ds}}\nspec:\n  template:\n    spec:\n      volumes: [{name: c, configMap: {name: dp}}]\n      containers: [{name: nvidia-device-plugin-ctr, image: nvcr.io/nvidia/k8s-device-plugin:v0.17.0, volumeMounts: [{name: c, mountPath: /config}]}]\n---\n" +
+		"apiVersion: v1\nkind: ConfigMap\nmetadata: {name: dp, namespace: team-a}\ndata:\n  config.yaml: |\n    version: v1\n    sharing:\n      timeSlicing:\n        resources:\n        - {name: nvidia.com/gpu, rename: example.com/web, replicas: 4}\n---\n"
+	node := twoNode("n1", "", `{example.com/web: "8", nvidia.com/gpu: "2"}`)
+	held := twoNode("n1", ownTaint, "")
+	web := strings.Replace(twoPod("team-b", "web", "x"), "nvidia.com/gpu", "example.com/web", 1)
+	runTwoCases(t, []twoCase{
+		{"no false finding", twoController + plugin + node + twoWorker(privSC+holdsAll), twoLive, "", "--platform-namespaces"},
+		{"finding stays", twoController + plugin + node + twoWorker("      env: [{name: NVIDIA_VISIBLE_DEVICES, value: all}]\n      resources: {limits: {example.com/web: 1}}\n"), twoLive, "sets NVIDIA_VISIBLE_DEVICES", ""},
+		{"a pod with the name holds no GPU", twoController + plugin + held + twoWorker(privSC) + web, twoLive, "", "toleration"},
+	})
+}
+
+func TestTwoSchedulersIntel(t *testing.T) {
+	hold := "      resources: {limits: {gpu.intel.com/i915: 2}}\n"
+	node := func(more string) string {
+		return twoNode("n1", "", `{gpu.intel.com/i915: "2", `+more+`}`)
+	}
+	monitor := strings.Replace(twoPod("team-a", "job", "x"), "nvidia.com/gpu", "gpu.intel.com/i915_monitoring", 1)
+	runTwoCases(t, []twoCase{
+		{"monitoring is no device", twoController + node(`gpu.intel.com/i915_monitoring: "1"`) + twoWorker(privSC+hold), twoLive, "", ""},
+		{"memory and millicores are no devices", twoController + node(`gpu.intel.com/millicores: "2000", gpu.intel.com/memory.max: "16G", gpu.intel.com/tiles: "2"`) + twoWorker(privSC+hold), twoLive, "", ""},
+		{"a pod with the monitoring resource", twoController + node(`gpu.intel.com/i915_monitoring: "1"`) + twoWorker(privSC+hold) + monitor, twoLive, "", "every Intel GPU"},
+	})
+}
+
+func TestTwoSchedulersUncounted(t *testing.T) {
+	slice := func(where, device string) string {
+		return "apiVersion: resource.k8s.io/v1\nkind: ResourceSlice\nmetadata: {name: s1}\nspec: {driver: gpu.nvidia.com, " + where + ", devices: [{name: gpu-0" + device + "}]}\n---\n"
+	}
+	dra := twoController + twoNode("n1", "", `{cpu: "8"}`)
+	runTwoCases(t, []twoCase{
+		{"AMD partitions", twoController + twoNode("n1", "", `{amd.com/cpx_nps4: "64"}`) + twoWorker(privSC), twoLive, "", "amd.com/cpx_nps4"},
+		{"renamed, config absent", twoController + twoNode("n1", "", `{nvidia.com/gpu: "0", example.com/slice: "8"}`) + twoWorker(privSC), twoLive, "", "example.com/slice"},
+		{"slice for all nodes", dra + slice("allNodes: true", "") + twoWorker(privSC), twoLive, "", "without naming one node"},
+		{"slice with nodes per device", dra + slice("perDeviceNodeSelection: true", ", nodeName: n1") + twoWorker(privSC), twoLive, "", "without naming one node"},
+	})
+}
+
+func TestTwoSchedulersUntiedWorker(t *testing.T) {
+	files := rules.Options{Platform: rules.PlatformKubernetes}
+	nodeSet := "apiVersion: slinky.slurm.net/v1beta1\nkind: NodeSet\nmetadata: {name: gpu, namespace: slurm}\nspec: {controllerRef: {name: c1}, extraConf: \"Gres=gpu:8\"}\n---\n"
+	pending := strings.Replace(twoWorker(privSC), "  nodeName: n1\n", "", 1)
+	done := strings.Replace(twoWorker(privSC), "---", "status: {phase: Failed}\n---", 1)
+	const note = "can be tied to a Node"
+	runTwoCases(t, []twoCase{
+		{"files without a Node", twoController + nodeSet + pending, files, "", note},
+		{"files with no worker", twoController + nodeSet, files, "", note},
+		{"files, worker without nodeName", twoController + nodeSet + twoNode("n1", "", "") + pending, files, "", note},
+		{"files without Slurm", twoNode("n1", "", ""), files, "", ""},
+		{"finished worker on a node not read", twoController + done, twoLive, "", ""},
+	})
+}
+
+func TestTwoSchedulersOwnerAndVariable(t *testing.T) {
+	cm := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: c1-config, namespace: slurm}\ndata:\n  slurm.conf: |\n    ClusterName=c1\n---\n"
+	n := twoNode("n1", "", "")
+	env := func(a, b string) string {
+		return "      env: [{name: NVIDIA_VISIBLE_DEVICES, value: " + a + "}, {name: NVIDIA_VISIBLE_DEVICES, value: " + b + "}]\n"
+	}
+	runTwoCases(t, []twoCase{
+		{"owning NodeSet not read", twoController + cm + n + ownedWorker(privSC), twoLive, "is not known", ""},
+		{"variable set twice, last off", twoController + n + twoWorker(env("all", "void")), twoLive, "", ""},
+		{"variable set twice, last on", twoController + n + twoWorker(env("void", "all")), twoLive, "sets NVIDIA_VISIBLE_DEVICES", ""},
+	})
+}
+
+// Declaring a namespace changes something only where it holds a Controller or
+// a SlurmCluster.
+func TestTwoSchedulersHint(t *testing.T) {
+	nodeSet := "apiVersion: slinky.slurm.net/v1beta1\nkind: NodeSet\nmetadata: {name: gpu, namespace: slurm}\nspec: {controllerRef: {name: c1}}\n---\n"
+	m := nodeSet + twoNode("n1", ownTaint, "") + twoWorker(privSC+holdsOne)
+	found, _ := twoSchedulers(t, m, twoLive)
+	if len(found) != 1 || strings.Contains(found[0], "--slurm-namespaces") {
+		t.Errorf("findings = %q", found)
+	}
+}
+
+// One finding is not listed as reported and as quieted.
+func TestTwoSchedulersQuietedByKey(t *testing.T) {
+	res, err := collect.Decode([]byte(twoController + twoNode("n1", bridgeKept, "") + twoWorker(holdsOne) + twoPod("team-a", "job", "default-scheduler")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := rules.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	all = slices.DeleteFunc(all, func(r rules.Rule) bool { return r.ID != "GPW-081" })
+	o := twoLive
+	o.SlurmClusters = collect.SlurmClusters(res)
+	o.SlurmNamespaces = []string{"slurm"}
+	out, err := rules.Run(context.Background(), all, res, o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Findings) != 1 || len(out.Quieted) != 0 {
+		t.Errorf("findings = %d, quieted = %+v", len(out.Findings), out.Quieted)
+	}
 }
