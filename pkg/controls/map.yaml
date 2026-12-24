@@ -18,6 +18,20 @@
 #   07.04.2026), from the BSI's C5 pages at https://www.bsi.bund.de.
 # - NIST OLIR reference 155, version 1.0.0, posted 2023-11-13, for SP 800-53
 #   Rev 5.1.1 and ISO/IEC 27001:2022. ISO's standard itself was not read.
+# Read on 2026-12-24:
+# - ANSSI SecNumCloud, version 3.2 of 8 March 2022, the French PDF:
+#   https://cyber.gouv.fr/sites/default/files/document/secnumcloud-referentiel-exigences-v3.2.pdf
+# - Regulation (EU) 2022/2554 of 14 December 2022, OJ L 333, 27.12.2022, and
+#   Commission Delegated Regulation (EU) 2024/1774 of 13 March 2024, OJ L,
+#   25.6.2024, XHTML from the Publications Office:
+#   http://publications.europa.eu/resource/celex/32022R2554
+#   http://publications.europa.eu/resource/celex/32024R1774
+# - FedRAMP Consolidated Rules for 2026, version 33 (last updated 2026-12-03),
+#   FedRAMP/rules at commit 43e916b3ad2c2a82b1bc682df894ec10de25f195.
+#
+# A name after "&" and "*" reuses an entry word for word. The SecNumCloud and
+# DORA points ask for much the same things, so they share entries. Those words
+# must therefore not be about one framework.
 sources:
   - key: nist-800-234
     framework: nist
@@ -52,12 +66,42 @@ sources:
       CC BY-ND 4.0, https://creativecommons.org/licenses/by-nd/4.0/. Only its
       criterion identifiers are used here. The titles and descriptions are our
       own, not the BSI's text, and the BSI has not reviewed them.
+  - key: secnumcloud
+    framework: secnumcloud
+    name: SecNumCloud 3.2
+    url: https://cyber.gouv.fr/sites/default/files/document/secnumcloud-referentiel-exigences-v3.2.pdf
+    note: >-
+      SecNumCloud is ANSSI's set of requirements for cloud providers, and its
+      text is French. Only its requirement numbers are used here. The titles and
+      descriptions are our own English, not ANSSI's text or a translation of it,
+      and ANSSI has not reviewed them. A qualification is ANSSI's decision after
+      an audit, which a scan is not.
+  - key: dora
+    framework: dora
+    name: DORA (EU) 2022/2554 Article
+    url: http://data.europa.eu/eli/reg/2022/2554/oj
+    note: >-
+      Regulation (EU) 2022/2554 (DORA) puts duties on financial entities, and an
+      oversight framework on critical ICT third-party service providers. Its
+      Article 2 also lists other ICT third-party service providers, which come under
+      it mostly through the contracts their financial customers need (Article
+      30). This tool never says who is in scope, and this is not legal advice.
+  - key: dora-rts
+    framework: dora
+    name: DORA RTS (EU) 2024/1774 Article
+    url: http://data.europa.eu/eli/reg_del/2024/1774/oj
+    note: >-
+      The points of Delegated Regulation (EU) 2024/1774 are addressed to
+      financial entities. A scan of a provider's cluster is at most material
+      that such an entity can ask for.
 
-crosswalk:
-  of: nist-800-53
+crosswalks:
+- of: nist-800-53
   framework: iso27001
+  by: NIST's crosswalk
   name: 800-53-Rev5-to-ISO 27001-2022
   version: 1.0.0
+  target: ISO/IEC 27001:2022
   url: https://csrc.nist.gov/csrc/media/Projects/olir/documents/submissions/sp800-53r5-to-iso-27001-mapping-2022-OLIR-2023-10-12-UPDATED.xlsx
   note: >-
     The ISO/IEC 27001:2022 identifiers are NIST's (OLIR reference 155, posted
@@ -73,6 +117,29 @@ crosswalk:
     SC-7(21): []
     SC-39: []
     SI-2: [A.6.8, A.8.8, A.8.32]
+- of: nist-800-53
+  framework: fedramp20x
+  by: FedRAMP's rules file
+  name: CR26
+  version: "33"
+  target: FedRAMP 20x
+  url: https://github.com/FedRAMP/rules/blob/43e916b3ad2c2a82b1bc682df894ec10de25f195/fedramp-consolidated-rules.json
+  note: >-
+    The Key Security Indicators (KSI) are FedRAMP's, from its Consolidated Rules
+    for 2026, version 33, at commit 43e916b3ad2c2a82b1bc682df894ec10de25f195.
+    Only their identifiers are used. FedRAMP lists SP 800-53 controls as related
+    to each indicator. A result for a related control does not validate the
+    indicator, and most indicators ask for persistent work that one scan does
+    not show.
+  ids:
+    AC-3: [KSI-IAM-APM, KSI-IAM-ELP, KSI-IAM-JIT]
+    AC-4(21): [KSI-CNA-ULN]
+    AC-6: [KSI-IAM-ELP, KSI-IAM-JIT]
+    CM-6: [KSI-CMT-LMC, KSI-CMT-RMV, KSI-MLA-EVC, KSI-SVC-ACM]
+    SC-4: [KSI-CNA-ULN, KSI-IAM-ELP, KSI-PIY-RSD, KSI-SVC-PRR, KSI-SVC-SIN]
+    SC-7(21): [KSI-CNA-RNT, KSI-CNA-ULN]
+    SC-39: [KSI-IAM-ELP, KSI-IAM-JIT, KSI-SVC-EIS]
+    SI-2: [KSI-CMT-VTD]
 
 controls:
   - source: nist-800-234
@@ -594,3 +661,383 @@ controls:
       - ids: [GPW-021]
         why: An admin role bound to a group that every user is in also gives the provider's own people and technical users more than their tasks need.
         not: The criterion is about the provider's own people and accounts, not those of tenants. It does not look at personal assignment, time limits, logging, multi-factor authentication or inventories.
+
+  - source: secnumcloud
+    id: "5.3 c)"
+    title: Risk assessment of failed separation and incomplete erasure of shared resources (input to it only)
+    entries:
+      - &gpu_memory
+        ids: [B1]
+        why: It tests whether a tenant can read what the previous tenant left in GPU memory.
+        not: It covers one GPU, driver and node, and not time slicing, MPS, caches or registers.
+      - &left_files
+        ids: [B2, B3]
+        why: They test whether a tenant can read a file that another tenant left in shared memory or scratch space.
+        not: They use their own pods on one node, not your volumes or stored data.
+      - &host_memory
+        ids: [GPW-001, GPW-007]
+        why: Host IPC and host /dev/shm let pods reach shared memory that other pods use.
+        not: It does not show that any data was read.
+      - &host_paths
+        ids: [GPW-006, GPW-072]
+        why: A host path outlives the pod, and one to the kubelet's volume directories reaches the volumes and tokens of other pods.
+        not: It does not read the path, and a kubelet with another root directory is not recognized.
+      - &shared_gpu
+        ids: [GPW-035, GPW-036, GPW-048, GPW-065, GPW-110]
+        why: These report tenants or jobs that can use one GPU without the hardware partitioning that MIG gives.
+        not: No memory is read, and a GPU that is shared over time is not tested.
+      - &slurm_shared
+        ids: [GPW-103, GPW-105, GPW-107]
+        why: These report Slurm settings that let jobs share a node, or leave a GPU uncleared when a job ends.
+        not: It does not list what jobs leave behind, and it does not read what the Epilog does.
+      - &shared_volume
+        ids: [GPW-068]
+        why: Volumes of two tenants that name one directory of shared storage do not keep their data apart.
+        not: It reads volume objects, not the export rules or permissions on the storage system, and reads no data.
+      - &host_escape
+        ids: [GPW-002, GPW-004, GPW-005, GPW-018]
+        why: The host PID namespace, privileged mode, powerful capabilities and the runtime socket put other containers on the node within reach.
+        not: It reads pod specs. It does not show how strong the kernel's separation is or whether a sandbox is used.
+      - &job_isolation
+        ids: [GPW-015, GPW-101, GPW-102]
+        why: An unmasked procMount, or Slurm without cgroup tracking and limits, weakens what keeps one workload apart from another.
+        not: It reads the pod spec and the Slurm configuration, not running processes.
+      - &probe_network
+        ids: [B4]
+        why: It tries to reach a server of one tenant from a pod of another.
+        not: It uses its own pods in lab namespaces on the pod network, not your workloads or their policies.
+      - &open_metrics
+        ids: [B6, GPW-067]
+        why: Open GPU metrics carry the names of other tenants' namespaces and pods to a tenant pod.
+        not: B6 uses one lab tenant and the exporters it finds or you name. The rule reads configuration and fetches nothing.
+      - &host_network
+        ids: [GPW-003, GPW-014]
+        why: The host network and host ports move a pod's traffic out of the separation that NetworkPolicy gives.
+        not: It does not test what can reach the pod or what the pod can reach.
+      - &network_policy
+        ids: [GPW-010, GPW-043, GPW-044]
+        why: NetworkPolicy is what keeps the pod network of one tenant apart from the others and from the rest.
+        not: It reads policy objects, does not test that the network plugin enforces them, and does not evaluate Cilium policies. Encryption of the traffic is not looked at.
+      - &secondary_network
+        ids: [GPW-058, GPW-059, GPW-060, GPW-061]
+        why: These report secondary networks that tenants share, can send across or that have no filter.
+        not: It reads pod and network definitions, not the switches or network cards. The network outside the cluster may filter.
+      - &fabric
+        ids: [GPW-201, GPW-202]
+        why: InfiniBand partitions keep tenants apart on the fabric, and a weakly protected subnet manager puts them at risk of change.
+        not: It reads saved files and settings, not the running fabric, and sends no traffic.
+      - &devices
+        ids: [B5, GPW-008, GPW-009, GPW-046, GPW-047, GPW-100]
+        why: Each is a way for a workload to reach a GPU that was not assigned to it.
+        not: B5 tries a few pod shapes on one node. The rules read configuration and run nothing in a container.
+      - &gpu_sharing
+        ids: [GPW-020, GPW-037, GPW-038, GPW-049, GPW-057, GPW-062]
+        why: These report shared GPUs and GPU nodes, and settings that undo the partitioning or limits of a shared GPU or reach its MIG capabilities.
+        not: It reads configuration. It does not show that a limit was crossed or that anything was read.
+      - &written_volume
+        ids: [GPW-063]
+        why: A network volume written into a pod lets whoever writes the pod choose which shared storage it mounts.
+        not: It reads the pod spec, not what the storage server allows.
+      - &scc
+        ids: [GPW-025, GPW-026, GPW-027, GPW-029]
+        why: These report security context constraints that give tenants, or broad groups, access to the host or any user ID.
+        not: It reads the constraints and their grants on OpenShift, not whether any pod used them.
+
+  - source: secnumcloud
+    id: "9.7 a)"
+    title: Separation between customers
+    entries:
+      - *gpu_memory
+      - *left_files
+      - *host_memory
+      - *host_paths
+      - *shared_gpu
+      - *slurm_shared
+      - *shared_volume
+      - *host_escape
+      - *job_isolation
+      - *probe_network
+      - *open_metrics
+      - *host_network
+      - *network_policy
+      - *secondary_network
+      - *fabric
+      - *devices
+      - &open_services
+        ids: [GPW-053, GPW-064, GPW-066, GPW-114]
+        why: A Ray head, an inference server or Slurm metrics without authentication, or with an administration interface on, answer whoever can reach them.
+        not: It reads the configuration of what it recognizes and calls none of it.
+      - &tenant_rights
+        ids: [GPW-021, GPW-042, GPW-051, GPW-054]
+        why: These report identities with power over other tenants, over the cluster or over devices that others hold.
+        not: It judges the bindings and claims it read, not access that another authorizer grants, and not whether it was used.
+      - &slurm_private
+        ids: [GPW-109]
+        why: PrivateData decides whether Slurm users see each other's jobs, usage and accounts.
+        not: It does not run queries as an ordinary user.
+      - *gpu_sharing
+      - *written_volume
+      - *scc
+      - &tenant_webhook
+        ids: [GPW-034]
+        why: Whoever controls a webhook served from a tenant namespace sees the objects of others that it is sent, and may rewrite them.
+        not: It reads the webhook configuration, not what the backend does.
+
+  - source: secnumcloud
+    id: "9.7 c)"
+    title: Separating the technical infrastructure from what administers it
+    entries:
+      - &admin_host_network
+        ids: [GPW-003]
+        why: A tenant pod on the host network is on the network of the node, which often carries administration traffic.
+        not: It does not know which networks are used for administration.
+      - &admin_egress
+        ids: [GPW-010, GPW-044]
+        why: Without a NetworkPolicy or a default-deny egress, nothing in the cluster policy stops a tenant pod from connecting toward management endpoints.
+        not: It never tries to reach them, a firewall outside may stop it, and no separate administration network is looked for.
+      - &admin_fabric
+        ids: [GPW-202]
+        why: A weakly protected subnet manager leaves the administration of the fabric open to change.
+        not: It reads opensm.conf or saved UFM settings, not which hosts can reach the manager.
+
+  - source: secnumcloud
+    id: "10.1 a)"
+    title: Encryption against recovery of data from a reallocated resource or medium
+    entries:
+      - *gpu_memory
+      - *left_files
+      - &stored_encryption
+        ids: [GPW-320, GPW-321]
+        why: These report secrets or tenant volumes that the settings leave unencrypted where they are stored.
+        not: It reads settings, not disks, and does not see encryption done by hardware or the storage system.
+
+  - source: secnumcloud
+    id: "12.11"
+    title: Handling technical vulnerabilities
+    entries:
+      - &known_flaws
+        ids: [GPW-056, GPW-113]
+        why: These report a GPU stack, container runtime, scheduler or inference server on a version with a known security flaw.
+        not: The list is dated and partial, a rebuilt image can keep an old tag, and no time limit for an update is checked.
+
+  - source: secnumcloud
+    id: "13.2 a)"
+    title: Separating network flows, by customer among other things
+    entries:
+      - *probe_network
+      - *open_metrics
+      - *host_network
+      - *network_policy
+      - *secondary_network
+      - *fabric
+      - &traffic_encryption
+        ids: [GPW-130, GPW-322]
+        why: These report Slurm or pod network traffic that the settings leave unencrypted.
+        not: It reads settings, not traffic, does not see encryption done by hardware or the application, and says nothing about how administration is reached.
+
+  - source: dora
+    id: "28(5)"
+    title: Which providers a financial entity may sign with, on security (no standard is named or checked)
+    entries:
+      - *gpu_memory
+      - *left_files
+      - *host_memory
+      - *host_paths
+      - *shared_gpu
+      - *slurm_shared
+      - *shared_volume
+      - *host_escape
+      - *job_isolation
+      - *probe_network
+      - *open_metrics
+      - *host_network
+      - *network_policy
+      - *secondary_network
+      - *fabric
+      - *devices
+      - *open_services
+      - *tenant_rights
+      - *slurm_private
+      - *gpu_sharing
+      - *written_volume
+      - *scc
+      - *tenant_webhook
+      - &pod_settings
+        ids: [GPW-016, GPW-022, GPW-023, GPW-024, GPW-028]
+        why: Seccomp profiles, Pod Security levels and built-in SCCs are the restrictive settings for what a pod may do.
+        not: It reads objects, not admission exemptions or profiles on the nodes, and does not test that a pod is rejected.
+      - &webhooks
+        ids: [GPW-030, GPW-031, GPW-032, GPW-033, GPW-039, GPW-040, GPW-041]
+        why: An admission webhook that fails open, can be skipped or runs at an address nobody can vouch for may not enforce its settings.
+        not: It does not read the webhook's policy.
+      - &storage_driver
+        ids: [GPW-069, GPW-071]
+        why: Inline CSI volumes and an unchecked certificate of a storage management API are insecure settings of shared storage.
+        not: It reads each setting alone, not the storage system behind it.
+      - &slurm_limit
+        ids: [GPW-111]
+        why: This Slurm limit is a setting that keeps a job inside what it was given.
+        not: It reads the configuration, not running jobs.
+      - &export_settings
+        ids: [GPW-070, GPW-073, GPW-074, GPW-075, GPW-076, GPW-077]
+        why: These report exports of shared storage that trust the client or limit it too little.
+        not: It reads a saved export list or the pod spec of a driver, not firewalls, Kerberos setup or file permissions, and does not know which clients belong to which tenant.
+      - &root_user
+        ids: [GPW-012, GPW-013]
+        why: A container that may run as root or gain privileges can hold more than its task needs.
+        not: It reads the pod spec, not the user a running process has.
+      - &open_access
+        ids: [GPW-055, GPW-108, GPW-112]
+        why: A right to run batch workloads or to use a partition that everyone holds, or SSH that no job limits, is access that was not restricted.
+        not: It does not judge named users and groups, and does not try a login.
+      - *known_flaws
+      - &pod_identity
+        ids: [GPW-017]
+        why: A service account token in a tenant pod is a credential for the API server that the pod may not need.
+        not: It does not show what the token was used for.
+      - &quotas
+        ids: [GPW-011, GPW-019, GPW-045, GPW-050, GPW-052, GPW-104, GPW-106]
+        why: These report GPU, CPU or memory use that no quota or limit holds, so one tenant can take what others need.
+        not: It reads configuration, not use. This is about capacity, not about reading data.
+      - *stored_encryption
+      - *traffic_encryption
+      - &confidential
+        ids: [GPW-300, GPW-301, GPW-302, GPW-303, GPW-304, GPW-305, GPW-306, GPW-307, GPW-308, GPW-309, GPW-323]
+        why: Where confidential computing is claimed, these report where the configuration does not back the claim.
+        not: They run only on such a claim, some are experimental, and nothing is attested.
+
+  - source: dora
+    id: "30(2)(c)"
+    title: What the contract says about protecting data
+    entries:
+      - *gpu_memory
+      - *left_files
+      - *host_memory
+      - *host_paths
+      - *shared_gpu
+      - *slurm_shared
+      - *shared_volume
+      - *host_escape
+      - *job_isolation
+      - *probe_network
+      - *open_metrics
+      - *host_network
+      - *network_policy
+      - *secondary_network
+      - *fabric
+      - *devices
+      - *open_services
+      - *tenant_rights
+      - *slurm_private
+      - *gpu_sharing
+      - *written_volume
+      - *scc
+      - *tenant_webhook
+      - *stored_encryption
+      - *traffic_encryption
+      - *storage_driver
+      - *export_settings
+
+  - source: dora
+    id: "30(3)(c)"
+    title: What a provider behind a key function has in place to protect the service
+    entries:
+      - *gpu_memory
+      - *left_files
+      - *host_memory
+      - *host_paths
+      - *shared_gpu
+      - *slurm_shared
+      - *shared_volume
+      - *host_escape
+      - *job_isolation
+      - *probe_network
+      - *open_metrics
+      - *host_network
+      - *network_policy
+      - *secondary_network
+      - *fabric
+      - *devices
+      - *open_services
+      - *tenant_rights
+      - *slurm_private
+      - *gpu_sharing
+      - *written_volume
+      - *scc
+      - *tenant_webhook
+      - *pod_settings
+      - *webhooks
+      - *storage_driver
+      - *slurm_limit
+      - *export_settings
+      - *root_user
+      - *open_access
+      - *known_flaws
+      - *pod_identity
+      - *quotas
+      - *stored_encryption
+      - *traffic_encryption
+      - *confidential
+
+  - source: dora-rts
+    id: "6(2)"
+    title: What the rules on encryption have to cover, only where stored data and cluster traffic are concerned
+    entries:
+      - *stored_encryption
+      - *traffic_encryption
+
+  - source: dora-rts
+    id: "10(2)"
+    title: Finding and fixing known weaknesses
+    entries:
+      - *known_flaws
+
+  - source: dora-rts
+    id: "11(2)(b)"
+    title: Hardened settings, and a check that they are in use
+    entries:
+      - *job_isolation
+      - *slurm_private
+      - *pod_settings
+      - *webhooks
+      - *tenant_webhook
+      - *storage_driver
+      - *slurm_limit
+      - *export_settings
+      - *scc
+      - *stored_encryption
+      - *traffic_encryption
+      - *quotas
+
+  - source: dora-rts
+    id: "13(a)"
+    title: Keeping parts of the network away from each other
+    entries:
+      - *probe_network
+      - *open_metrics
+      - *host_network
+      - *network_policy
+      - *secondary_network
+      - *fabric
+
+  - source: dora-rts
+    id: "13(c)"
+    title: Administration on a network of its own
+    entries:
+      - *admin_host_network
+      - *admin_egress
+      - *admin_fabric
+
+  - source: dora-rts
+    id: "21(a)"
+    title: No more access than a task needs
+    entries:
+      - *devices
+      - *open_services
+      - *tenant_rights
+      - *host_escape
+      - *root_user
+      - *open_access
+      - *export_settings
+      - *scc
+      - *pod_identity
