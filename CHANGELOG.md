@@ -26,6 +26,13 @@ the text of the GitHub release. The version rules are in
 
 ### Changed
 
+- A live scan reads pods, Jobs, ReplicaSets and ConfigMaps a page at a time,
+  unless the server URL has a path. In a lab with made-up pods, 25,000 finish
+  within the chart's 1 GiB, where a scan of 20,000 was killed before. 30,000 did
+  not finish, and 40,000 need 2 GiB.
+- If the list of pods stops part way, a live scan still reports the other kinds.
+  It says that the pods are missing and never exits 0, also not with
+  `--allow-skipped`.
 - OCSF events: a finding has `status_id` 1, New. The resources of `anomaly` and
   `correlate` events have a `uid` in the form `scan` uses, so the same pod can
   be matched across files. `correlate` names the tenant as the owner of the pod

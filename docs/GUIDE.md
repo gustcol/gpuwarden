@@ -136,7 +136,9 @@ read, a Slurm rule could not judge a setting it needs, or `--dir` skipped files 
 that leaves the scanned directory, a malformed file, an object that is not a readable Kubernetes resource such as a `kind` that is not a string or a container list that is not a list, each reported on stderr and
 under `skippedInputs` in the JSON), or the input held no Kubernetes objects at all, or no object in the
 `--namespace` you named. `--allow-skipped` accepts skipped rules and skipped
-files, but an empty input or namespace is always 3. Rules skipped only because they name the other platform are
+files, but an empty input or namespace is always 3, and so is a live scan whose
+list of pods was cut short (see [Large clusters](#large-clusters)). Either is 1
+when a finding reaches `--fail-on`. Rules skipped only because they name the other platform are
 informational and do not change the exit code. `gpuwarden anomaly` uses 3 when
 the telemetry file holds no records. `gpuwarden correlate` uses 3 when an input
 could not be read in full, or a rule was not evaluated or ran degraded
@@ -346,18 +348,58 @@ not fit can still get the scan killed (exit code 137), and then there is no
 report. `GOMEMLIMIT` replaces the goal if you set it. With cgroup v1 nothing is
 read, so set `GOMEMLIMIT` yourself.
 
-Measured with the 0.3.1 image on saved files of made-up pods, with one CPU:
+A live scan reads pods, Jobs, ReplicaSets and ConfigMaps 500 at a time with
+`kubectl get --raw`, so `kubectl` never holds a whole list. Two cases read a
+kind in one `get` call instead, which needs far more memory, and say so on
+stderr:
 
-| Pods | Memory limit | Time |
-|---|---|---|
-| 10,000 | 1 GiB | 19 s |
-| 40,000 | 1 GiB | 44 s |
-| 40,000 | 2 GiB | 29 s |
+- The server URL in the kubeconfig has a path, as behind some proxies. `kubectl`
+  before 1.34 drops that path from a `--raw` request and would ask another
+  server.
+- `--raw` itself does not work: the CLI does not know the flag, the API path is
+  not found, or the answer is not a list.
 
-Each is a single run on a busy machine, so take the times as a rough guide. Real
-pods can be larger. A live scan of this size was not tried, and there `kubectl`
-needs memory in the same container too. The chart gives a scan 1 GiB
-(`scan.resources`). Raise it when a scan ends with 137 or gets slow.
+A refused or failed first page is reported as it is, without a second try in one
+call. If a later page fails, or a page does not say clearly whether more
+follows, nothing of that kind is used and the kind counts as not read. A page
+token that expired starts the list again, once. All paged reads of a scan share
+nine minutes, and the kinds that are left when they are used up count as not
+read. When the pods are lost in one of these ways after their first page, or for
+lack of time, the other kinds are still judged and reported, the reports say
+that the pods are missing, and the scan never exits 0, also not with
+`--allow-skipped`.
+
+Measured live as the chart's CronJob, with 1 CPU and kubectl 1.35.12, against
+Kubernetes 1.36.4. The nodes were fake ones made by
+[kwok](https://kwok.sigs.k8s.io/) 0.8.0, with 100 pods in each namespace. Time
+and memory are of the whole pod:
+
+| Running pods | Nodes | Memory limit | Time | Peak memory | Result |
+|---|---|---|---|---|---|
+| 20,000 | 800 | 1 GiB | 40 s | 799 MiB | finished |
+| 25,000 | 1,000 | 1 GiB | 103 and 105 s | 810 to 813 MiB | finished, every kind read |
+| 30,000 | 1,600 | 1 GiB | | 891 MiB | stopped by the 900 s deadline of the Job |
+| 40,000 | 1,600 | 1 GiB | | 1 GiB | killed (137) |
+| 40,000 | 1,600 | 1 GiB | | 968 MiB | the list of pods expired before its end |
+| 40,000 | 1,600 | 2 GiB | 63 s | 1.6 GiB | finished |
+
+The 20,000, 30,000 and 40,000 pod rows were measured with an earlier build of
+this change. The run whose list of pods expired would now start the list again
+once.
+
+The 25,000 pod runs read about 36,600 resources in all. Before lists were read
+in pages, a scan of 20,000 pods with 1 GiB was killed after 11 seconds, and one
+of 5,000 pods already peaked at 851 MiB.
+
+So the default of 1 GiB (`scan.resources`) is enough for about 25,000 pods like
+these. Past that the garbage collector runs all the time, and the scan gets slow
+before it gets killed. Set `scan.resources.limits.memory=2Gi` for 40,000. Real
+pods are often larger than these, and findings take memory too, so your numbers
+will differ. Most times come from single runs on a busy machine.
+
+On saved files of made-up pods, which are smaller than what an API server
+returns, the 0.3.1 image with one CPU took 19 s for 10,000 pods and 44 s for
+40,000 with 1 GiB, and 29 s for 40,000 with 2 GiB.
 
 ### SARIF for code scanning
 

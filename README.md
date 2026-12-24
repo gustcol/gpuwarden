@@ -127,7 +127,7 @@ list of what is in it.
 | Part | Tested on | Still open |
 |---|---|---|
 | Kubernetes and OpenShift rules | Every rule on examples, most of them live on k3s and OKD 4.20 lab clusters, 22 GPU rules on a two node k3s cluster with an A100 each, with a bad and a good example | GPUs passed to virtual machines, confidential GPUs, Kata, AMD and Intel GPUs |
-| Scans of large clusters | Saved files with 40,000 made-up pods in a 1 GiB container | A live cluster of that size |
+| Scans of large clusters | A live cluster with 25,000 made-up pods within the chart's 1 GiB, and saved files with 40,000 | Real pods, which are often larger. 30,000 live pods did not finish with 1 GiB |
 | Slurm rules and `correlate` on Slurm | Slurm 25.11.9 and 24.11.5 in a lab without GPUs, and saved output | A production cluster, GPU nodes at scale |
 | GPU memory probe | NVIDIA RTX A6000 in Docker, A100 80 GB on a one node k3s with and without MIG | Several GPUs or nodes |
 | Shared GPU probe (B7) | k3s with one A100, time slicing and MPS | Other GPUs, several nodes |
