@@ -26,7 +26,7 @@ func init() {
 	checkNeeds["enc-volumes"] = []string{"StorageClass", "PersistentVolumeClaim"}
 	checkPartial["enc-volumes"] = workloadKinds
 	scanChecks["enc-pod-network"] = scanCheck{run: checkPodNetwork}
-	checkPartial["enc-pod-network"] = []string{"ConfigMap", "FelixConfiguration", "Network"}
+	checkPartial["enc-pod-network"] = []string{"ConfigMap", "FelixConfiguration", "Network", "Pod"}
 }
 
 const encryptionFlag = "--encryption-provider-config"

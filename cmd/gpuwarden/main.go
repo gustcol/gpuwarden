@@ -569,6 +569,7 @@ func scan(args []string) (code int) {
 	var clusterInfo collect.ClusterInfo
 	var skippedInputs []collect.SkippedInput
 	var ignored *report.IgnoredFiles
+	podsCut := false // a live scan that has none of the pods
 	if len(opts.PlatformNamespaces) > 0 {
 		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081 and 082: %s\n",
 			strings.Join(opts.PlatformNamespaces, ", "))
@@ -592,7 +593,7 @@ func scan(args []string) (code int) {
 		}
 		resources = res.Resources
 		platformSource = collectedOptions(&opts, res, *platformFlag)
-		serverVersion = res.ServerVersion
+		serverVersion, podsCut = res.ServerVersion, res.PodsCut
 	} else {
 		dr, err := collect.ScanDir(*dir)
 		for _, sk := range dr.Skipped {
@@ -666,6 +667,9 @@ func scan(args []string) (code int) {
 			ran.SkippedResources, len(ran.SkippedNamespaces), quotedList(ran.SkippedNamespaces))
 	}
 	findings, skips, scanned := ran.Findings, ran.Skips, ran.Resources
+	if podsCut {
+		skips = sayPodsMissing(rs, platform, skips)
+	}
 	if !*live && *namespace == "" {
 		for _, f := range findings {
 			if model.IsSystemNamespace(f.Namespace) {
@@ -712,7 +716,7 @@ func scan(args []string) (code int) {
 			ClusterServer: clusterInfo.Server, ClusterContext: clusterInfo.Context,
 			Namespace: namespace,
 			Cluster:   report.BuildCluster(resources, serverVersion),
-			Inventory: report.BuildInventory(resources, opts),
+			Inventory: inventory(resources, opts, podsCut),
 		})
 		err := writeReports(out, *jsonPath, *htmlPath)
 		if err == nil {
@@ -727,6 +731,9 @@ func scan(args []string) (code int) {
 	code = exitCode(worst, threshold, incomplete, *allowSkipped)
 	// Like an empty input, --allow-skipped does not turn this into a pass.
 	emptyPass := code == 0 && emptyNamespace
+	if code == 0 && podsCut { // --allow-skipped does not make this a pass either
+		code = 3
+	}
 	refusedPass := code == 0 && refused && !emptyPass // the refusal is already explained
 	if emptyPass || refusedPass {
 		code = 3
@@ -752,10 +759,43 @@ func scan(args []string) (code int) {
 			return 2
 		}
 	}
-	if code == 3 && !emptyPass && !refusedPass {
+	if code == 3 && !emptyPass && !refusedPass && !podsCut { // a cut list of pods was already explained
 		fmt.Fprintln(os.Stderr, "error: some rules could not run, or some files were not read, so a clean result proves nothing (use --allow-skipped to accept that)")
 	}
 	return code
+}
+
+// sayPodsMissing makes a scan without its pods incomplete in every output when
+// the catalogue has no rule that reads them, which --rules allows: every rule
+// that ran says what was missing. A catalogue with such a rule says it already.
+func sayPodsMissing(rs []rules.Rule, platform string, skips []rules.Skip) []rules.Skip {
+	for _, s := range rules.Skips(rs, rules.Options{Platform: platform, NotCollected: map[string]bool{"Pod": true}}) {
+		if s.Reason == rules.SkipNotCollected {
+			return skips
+		}
+	}
+	absent := map[string]bool{}
+	for _, s := range skips {
+		if s.Reason == rules.SkipPlatform || s.Reason == rules.SkipNoClaim {
+			absent[s.RuleID] = true
+		}
+	}
+	for _, r := range rs {
+		if !absent[r.ID] {
+			skips = append(skips, rules.Skip{RuleID: r.ID, Reason: rules.SkipNotCollected, Partial: true,
+				Detail: "could not read Pod to the end; no pod is in this scan"})
+		}
+	}
+	return skips
+}
+
+// inventory is left out without the pods: it would show GPU nodes that no
+// tenant runs on.
+func inventory(resources []model.Resource, o rules.Options, podsCut bool) *report.Inventory {
+	if podsCut {
+		return nil
+	}
+	return report.BuildInventory(resources, o)
 }
 
 // collectedOptions tells the rules what a live collection says: what could not

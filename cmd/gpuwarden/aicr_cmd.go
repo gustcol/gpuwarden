@@ -202,6 +202,9 @@ func aicrScan(args []string, w io.Writer) int {
 		// The error text can hold the API server address, so it is not printed.
 		return incomplete("the cluster could not be read (pods are required)")
 	}
+	if res.PodsCut {
+		return incomplete("the list of pods could not be read to the end")
+	}
 	if len(res.Resources) == 0 {
 		return incomplete("the cluster returned no objects")
 	}

@@ -10,11 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/gustcol/gpuwarden/pkg/kubeyaml"
 	"github.com/gustcol/gpuwarden/pkg/model"
 )
 
@@ -57,11 +60,24 @@ type Options struct {
 	Run        Runner // defaults to running the real CLI
 	Warn       io.Writer
 	Timeout    time.Duration
+
+	// inCluster says whether the CLI uses the account of its own pod.
+	inCluster func() bool
+	// selected and paging are set by Live.
+	selected, paging bool
+	// listTime is what is left for the paged reads of the whole scan.
+	listTime *time.Duration
 }
 
 func (o *Options) defaults() {
 	if o.Run == nil {
 		o.Run = execRunner
+	}
+	o.selected = o.Kubeconfig != "" || o.Context != ""
+	if o.inCluster == nil {
+		o.inCluster = func() bool {
+			return len(inClusterArgs([]string{requestTimeout}, os.Getenv, fileExists)) == 0
+		}
 	}
 	o.Run = Selection{Kubeconfig: o.Kubeconfig, Context: o.Context}.Wrap(o.Run)
 	o.Kubeconfig, o.Context = "", "" // applied by the wrapper now
@@ -71,6 +87,8 @@ func (o *Options) defaults() {
 	if o.Timeout == 0 {
 		o.Timeout = callTimeout
 	}
+	left := listTimeouts * o.Timeout
+	o.listTime = &left
 }
 
 // Result is what a live collection returns.
@@ -81,6 +99,10 @@ type Result struct {
 	NotCollected map[string]bool
 	// PartlyRead holds the kinds of which only some objects could be listed.
 	PartlyRead map[string]bool
+	// PodsCut says that the list of pods stopped part way, so none of them is
+	// in Resources. Pod is in NotCollected too. A caller must not report such
+	// a scan as clean.
+	PodsCut bool
 	// CollectedAt is when a saved collection was made, if it records that.
 	CollectedAt string
 	// Details says why a kind is in NotCollected, when the collector knows
@@ -122,10 +144,13 @@ type kindSpec struct {
 	// clusterView kinds are read from every namespace when ClusterView is set,
 	// even with --namespace, because some rules compare tenants.
 	clusterView bool
+	// paged is the API path of the group and version, for the kinds that can
+	// be very many. They are read a page at a time, see pages.
+	paged string
 }
 
 var namespacedKinds = []kindSpec{
-	{arg: "pods", kind: "Pod", required: true, clusterView: true},
+	{arg: "pods", kind: "Pod", required: true, clusterView: true, paged: "api/v1"},
 	{arg: "networkpolicies", kind: "NetworkPolicy"},
 	{arg: "resourcequotas", kind: "ResourceQuota"},
 	// Cilium policies exist only where Cilium is the CNI. They are read so a
@@ -141,7 +166,7 @@ var namespacedKinds = []kindSpec{
 	{arg: "deployments", kind: "Deployment"},
 	{arg: "statefulsets", kind: "StatefulSet"},
 	{arg: "daemonsets", kind: "DaemonSet", clusterView: true},
-	{arg: "jobs", kind: "Job"},
+	{arg: "jobs", kind: "Job", paged: "apis/batch/v1"},
 	{arg: "cronjobs", kind: "CronJob"},
 	{arg: "deploymentconfigs", kind: "DeploymentConfig", optionalAPI: true},
 	{arg: "serviceaccounts", kind: "ServiceAccount"},
@@ -205,14 +230,14 @@ var namespacedKinds = []kindSpec{
 	// The host devices that virtual machines may use (GPW-082). KubeVirt's
 	// object is in its own namespace, not in a tenant one.
 	{arg: "kubevirts.kubevirt.io", kind: "KubeVirt", optionalAPI: true, allNamespaces: true},
-	{arg: "replicasets", kind: "ReplicaSet", ownerOnly: true},
+	{arg: "replicasets", kind: "ReplicaSet", ownerOnly: true, paged: "apis/apps/v1"},
 	{arg: "replicationcontrollers", kind: "ReplicationController", ownerOnly: true},
 	// ConfigMap bodies are read from every namespace, because the operator
 	// namespace is not known before the read. Only the GPU configs are kept
 	// (see GPUConfigMap); the rest is dropped as soon as it is decoded and is
 	// never written anywhere. See docs/LAB.md. They are read last: the
 	// workloads say which ones NVIDIA_VISIBLE_DEVICES comes from.
-	{arg: "configmaps", kind: "ConfigMap", allNamespaces: true},
+	{arg: "configmaps", kind: "ConfigMap", allNamespaces: true, paged: "api/v1"},
 }
 
 // KindOf returns the kind the rules know under a name, which can be the kind or
@@ -256,6 +281,182 @@ func (o Options) get(ctx context.Context, arg string, name string, clusterScoped
 		return nil, msg, fmt.Errorf("%s get %s: cannot read output: %w", o.CLI, arg, err)
 	}
 	return res, msg, nil
+}
+
+// pageSize is how many objects one request of a paged read asks for.
+const pageSize = 500
+
+// list reads one kind and passes what it read through trim. trim must treat
+// each object on its own, since a paged read calls it once for every page.
+func (o Options) list(ctx context.Context, k kindSpec, trim func([]model.Resource) []model.Resource) ([]model.Resource, string, error) {
+	if k.paged != "" && o.paging {
+		res, msg, err := o.pages(ctx, k, trim)
+		if !errors.Is(err, errNoRaw) {
+			return res, msg, err
+		}
+		fmt.Fprintf(o.Warn, "note: could not read %s a page at a time (%s); reading them in one call, which needs much more memory\n",
+			k.arg, firstLine(msg))
+	}
+	res, msg, err := o.get(ctx, k.arg, "", k.clusterScoped)
+	if err != nil {
+		return nil, msg, err
+	}
+	return trim(res), msg, nil
+}
+
+// canPage says whether `get --raw` asks the same server as every other call.
+// kubectl before 1.34 drops the path of the server URL from a --raw request, so
+// behind a proxy such as https://host/k8s/clusters/c-1 it would read another
+// cluster. Pages are only used when the URL is known to have no path. server is
+// the URL that was read, "" when there is none.
+func (o Options) canPage(ctx context.Context) (ok bool, server string) {
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	// Not Describe: it loses the URL when the file names no current context.
+	out, _, err := o.Run(ctx, o.CLI, "config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}")
+	if err == nil {
+		server = strings.TrimSpace(string(out))
+	}
+	if server == "" && !o.selected && o.inCluster() {
+		return true, "" // https://$KUBERNETES_SERVICE_HOST:$KUBERNETES_SERVICE_PORT
+	}
+	u, err := url.Parse(server)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" &&
+		(u.Path == "" || u.Path == "/") && u.RawQuery == "", server
+}
+
+var (
+	// errNoRaw says that --raw cannot be used at all, so the ordinary get may.
+	errNoRaw = errors.New("--raw cannot be used")
+	// errCut says that a list stopped after its first page.
+	errCut = errors.New("the list stopped part way")
+)
+
+// listTimeouts is how many call timeouts all paged reads of a scan may take
+// together: nine minutes, within the 900 s deadline of the chart's Job.
+const listTimeouts = 6
+
+// pages reads a kind with `get --raw`, one page per call. `get -o json` holds
+// the whole list in the CLI before it prints it, which for some thousands of
+// pods is more memory than a scan has. --raw copies the answer as it comes.
+// Nothing is returned of a list that was not read to its end. The error wraps
+// errCut when a page had been read, so that no later failure can be taken for
+// a missing API, and errNoRaw when the first call shows that --raw is no use.
+func (o Options) pages(ctx context.Context, k kindSpec, trim func([]model.Resource) []model.Resource) ([]model.Resource, string, error) {
+	// A list that there is no time left for is not read, and like one that
+	// stopped part way it costs its kind and not the scan.
+	spent := fmt.Sprintf("the %s that all paged lists of a scan share are used up", listTimeouts*o.Timeout)
+	if *o.listTime <= 0 {
+		return nil, spent, fmt.Errorf("%s get %s failed: %w: %s", o.CLI, k.arg, errCut, spent)
+	}
+	ctx, cancel := context.WithTimeout(ctx, *o.listTime)
+	defer cancel()
+	defer func(start time.Time) { *o.listTime -= time.Since(start) }(time.Now())
+	path := "/" + k.paged
+	if o.Namespace != "" {
+		path += "/namespaces/" + url.PathEscape(o.Namespace)
+	}
+	path += "/" + k.arg + "?limit=" + strconv.Itoa(pageSize)
+
+	var res []model.Resource
+	read, restarted := false, false
+	next, seen := "", map[string]bool{}
+	for {
+		page, token, msg, err := o.page(ctx, k, path+next)
+		if err == nil && seen[token] {
+			err = errors.New("the server gave the same continue token twice")
+		}
+		if err == nil && token != "" {
+			err = ctx.Err()
+		}
+		if err != nil {
+			said := msg != ""
+			if !said {
+				msg = err.Error()
+			}
+			// A token lasts a few minutes. One more try from the start.
+			if read && !restarted && expired(msg) && ctx.Err() == nil {
+				res, next, seen, restarted = nil, "", map[string]bool{}, true
+				continue
+			}
+			out := ctx.Err() != nil // the shared time, not one call
+			if out {
+				msg, said = spent, true
+			}
+			switch {
+			case read || out:
+				err = fmt.Errorf("%w: %w", errCut, err)
+			case errors.Is(err, errNotList) || strings.Contains(msg, "unknown flag") || notFound(msg) || apiMissing(msg):
+				err = fmt.Errorf("%w: %w", errNoRaw, err)
+			}
+			if said {
+				err = fmt.Errorf("%w: %s", err, msg)
+			}
+			return nil, msg, fmt.Errorf("%s get %s failed: %w", o.CLI, k.arg, err)
+		}
+		res, read = append(res, trim(page)...), true
+		if token == "" {
+			return res, msg, nil
+		}
+		seen[token] = true
+		next = "&continue=" + url.QueryEscape(token)
+	}
+}
+
+func expired(msg string) bool {
+	return strings.Contains(msg, "(Expired)") || strings.Contains(msg, "(Gone)")
+}
+
+// errNotList is an answer that is not the list that was asked for.
+var errNotList = errors.New("the answer is not the list that was asked for")
+
+// page reads one page of a list and returns the token of the next one, "" on
+// the last. A page that does not say clearly whether more follows is an error:
+// part of a list must not pass for all of it.
+func (o Options) page(ctx context.Context, k kindSpec, path string) (res []model.Resource, token, msg string, err error) {
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	stdout, stderr, err := o.Run(ctx, o.CLI, "get", "--raw="+path, requestTimeout)
+	msg = strings.TrimSpace(string(stderr))
+	if err != nil {
+		return nil, "", msg, err
+	}
+	msg = "" // warnings of a call that worked are no reason for a failure
+	var doc map[string]any
+	if err := json.Unmarshal(stdout, &doc); err != nil {
+		return nil, "", msg, fmt.Errorf("%w: cannot read output: %w", errNotList, err)
+	}
+	if kind, _ := doc["kind"].(string); kind != k.kind+"List" {
+		return nil, "", msg, fmt.Errorf("%w: not a %sList", errNotList, k.kind)
+	}
+	meta, ok := doc["metadata"].(map[string]any)
+	if !ok {
+		return nil, "", msg, errors.New("incomplete list: no metadata object")
+	}
+	if v, has := meta["continue"]; has {
+		if token, ok = v.(string); !ok {
+			return nil, "", msg, errors.New("incomplete list: the continue token is not a string")
+		}
+	}
+	if items, has := doc["items"]; !has {
+		return nil, "", msg, errors.New("incomplete list: no items")
+	} else if _, isArray := items.([]any); !isArray && items != nil {
+		return nil, "", msg, errors.New("incomplete list: the items are not an array")
+	}
+	if v, has := meta["remainingItemCount"]; has && token == "" {
+		if n, ok := v.(float64); !ok || n > 0 {
+			return nil, "", msg, errors.New("incomplete list: items remain and there is no continue token")
+		}
+	}
+	var out flat
+	if err := (&Budget{}).flatten(ctx, doc, kubeyaml.Place{}, 0, &out); err != nil {
+		return nil, "", msg, err
+	}
+	// kubectl leaves managedFields out of what it prints, the API does not.
+	for _, r := range out.resources {
+		delete(model.Map(r, "metadata"), "managedFields")
+	}
+	return out.resources, token, msg, nil
 }
 
 // isOpenShift asks for the security.openshift.io API. Only a clear "not found"
@@ -328,6 +529,11 @@ func Live(o Options) (*Result, error) {
 	}
 	out.Resources = append(out.Resources, namespaces...)
 
+	paging, server := o.canPage(ctx)
+	if o.paging = paging; !paging && server != "" {
+		fmt.Fprintln(o.Warn, "note: the server URL has a path, so long lists are read in one call, which needs much more memory")
+	}
+
 	for _, k := range namespacedKinds {
 		scoped := o
 		if k.allNamespaces {
@@ -337,7 +543,23 @@ func Live(o Options) (*Result, error) {
 		if wide {
 			scoped.Namespace = ""
 		}
-		res, msg, err := scoped.get(ctx, k.arg, "", k.clusterScoped)
+		var refs map[string]bool
+		var devices map[[2]string]map[string]bool
+		if k.kind == "ConfigMap" { // once, not for every page
+			refs, devices = slurmRefs(out.Resources), deviceRefs(out.Resources)
+		}
+		trim := func(res []model.Resource) []model.Resource {
+			switch k.kind {
+			case "Pod":
+				return withoutFinishedPods(res)
+			case "ReplicaSet", "ReplicationController":
+				return withoutScaledDown(res)
+			case "ConfigMap":
+				return filterConfigMaps(res, refs, devices)
+			}
+			return res
+		}
+		res, msg, err := scoped.list(ctx, k, trim)
 		if err != nil && wide {
 			// The cluster-wide read was refused. Read the namespace alone, as a
 			// plain --namespace scan does, and say the rules that compare
@@ -345,18 +567,10 @@ func Live(o Options) (*Result, error) {
 			out.NotCollected[k.kind] = true
 			fmt.Fprintf(o.Warn, "warning: could not read %s in every namespace (%s); the rules that compare tenants are skipped\n",
 				k.arg, firstLine(msg))
-			res, msg, err = o.get(ctx, k.arg, "", k.clusterScoped)
+			res, msg, err = o.list(ctx, k, trim)
 		}
 		switch {
 		case err == nil:
-			switch k.kind {
-			case "Pod":
-				res = withoutFinishedPods(res)
-			case "ReplicaSet", "ReplicationController":
-				res = withoutScaledDown(res)
-			case "ConfigMap":
-				res = filterConfigMaps(res, slurmRefs(out.Resources), deviceRefs(out.Resources))
-			}
 			if len(res) > 0 && strings.HasPrefix(k.kind, "Cilium") {
 				// Not a finding: nothing is wrong. It tells the reader that
 				// these policies exist and the network rules ignore them.
@@ -364,11 +578,17 @@ func Live(o Options) (*Result, error) {
 					len(res), k.kind)
 			}
 			out.Resources = append(out.Resources, res...)
+		case k.kind == "Pod" && errors.Is(err, errCut):
+			// What was read of the pods is dropped: the other kinds are still
+			// judged, and the rules that read pods say they lack them.
+			out.NotCollected[k.kind], out.PodsCut = true, true
+			fmt.Fprintf(o.Warn, "warning: could not read %s to the end (%s); no pod was checked and the scan is incomplete\n",
+				k.arg, firstLine(msg))
 		case k.required:
 			return nil, err
 		case k.optionalAPI && apiMissing(msg):
 			// This cluster does not have the API. Nothing to say.
-		case k.ownerOnly && apiMissing(msg):
+		case k.ownerOnly && apiMissing(msg) && !errors.Is(err, errCut):
 			// e.g. no ReplicationControllers API: nothing to match.
 		case k.ownerOnly:
 			out.NotCollected[k.kind] = true

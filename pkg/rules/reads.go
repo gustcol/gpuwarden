@@ -51,6 +51,8 @@ var extraReads = []struct {
 	// the DRA devices of the node.
 	{[]string{checkTwoSchedulers}, [][]string{gpuNameKinds, draKinds}},
 	{[]string{"dra-admin-access"}, [][]string{{"ResourceClaim", "ResourceClaimTemplate"}}},
+	// The kube-apiserver pod says whether a feature gate is off.
+	{[]string{"dra-write"}, [][]string{{"Pod"}}},
 	{[]string{"psa-missing", "psa-privileged", "psa-baseline"}, [][]string{{"Namespace"}}},
 }
 
