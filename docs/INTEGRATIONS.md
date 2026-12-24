@@ -1270,6 +1270,20 @@ A severity GPUWarden doesn't know would be 0, Unknown. A filter that drops
 Informational events also drops the gaps, so keep them if you want to know what
 was not checked.
 
+### Status and resources
+
+A finding has `status_id` 1, `status` `New`. GPUWarden keeps no record of what
+you have reviewed, so every run says New again. Lines that are not findings
+(what a rule did, a gap, that a run happened) have no `status_id`. In a scan,
+whether a check passed is in `compliance.status_id`, below, not in `status_id`.
+
+Each resource of a finding has a `uid` made of its type, what tells two of that
+name apart, and its name: `Pod/<namespace>/<name>`, `Node/<name>`,
+`GPU/<node>/<index>`, `Job/<id>`. So the same pod has one `uid` in all three
+files. `correlate` also sets `resources[].owner.name` to the tenant on the pod
+and the job, when it knows the tenant: the namespace, or for Slurm the account
+or user. `scan` and `anomaly` set no owner.
+
 ### Not judged is not a pass
 
 In a scan, `compliance.status_id` says what happened:
@@ -1355,6 +1369,75 @@ into a link, so treat such text as untrusted.
 Events hold names of pods, namespaces and nodes, and lists of weak spots. Keep
 the file as private as the report.
 
+### Read the files with Tenzir
+
+[Tenzir](https://github.com/tenzir/tenzir) is a pipeline engine that knows the
+OCSF classes and fields. It is a command line tool, not a dashboard. It runs
+from a container image on your machine, with no account and no network. The
+engine is under the Apache 2.0 license since release 7.0.0. These steps were run
+with Tenzir 7.0.0.
+
+Write the three files into one folder, here `ocsf/`:
+
+```sh
+mkdir -p ocsf
+gpuwarden scan --dir test/fixtures/bad --ocsf ocsf/scan.jsonl
+go run ./tools/synth -out telemetry.jsonl
+gpuwarden anomaly --in telemetry.jsonl --ocsf ocsf/anomaly.jsonl
+go run ./tools/synth -scenario s2-obvious -seed 1 -dir synth
+gpuwarden correlate --telemetry synth/telemetry.jsonl --sacct synth/sacct.txt \
+  --flows synth/flows.jsonl --platform-tenants monitoring \
+  --slurm-nodes 'slurm-node-[0-1]' --ocsf ocsf/correlate.jsonl
+```
+
+The scan exits 1, as it has findings.
+
+OCSF writes a time as a number of milliseconds. Tenzir wants its own time type
+and would set a plain number to `null`, so convert the times before
+`ocsf_cast`. Put this in `load.tql`:
+
+```
+from_file "/data/*.jsonl" { read_ndjson }
+time = from_epoch(time * 1ms)
+if start_time? != null {
+  start_time = from_epoch(start_time * 1ms)
+  end_time = from_epoch(end_time * 1ms)
+  finding_info.first_seen_time = from_epoch(finding_info.first_seen_time * 1ms)
+  finding_info.last_seen_time = from_epoch(finding_info.last_seen_time * 1ms)
+}
+this = ocsf_cast(this)
+this = ocsf_derive(this)
+```
+
+`ocsf_cast` holds each event to the class and version it names, and warns about
+a field the class does not have or a required one that is missing.
+`ocsf_derive` checks that each id goes with its caption.
+
+Count the lines by class, severity and status:
+
+```sh
+tenzir() {
+  docker run --rm -i --network none -v "$PWD/ocsf:/data:ro" \
+    ghcr.io/tenzir/tenzir:v7.0.0@sha256:945bf8b7f054088a4cf130460b3a154847efd2f2dc35511b79aeefe4c91289db \
+    run "$1"
+}
+tenzir "$(cat load.tql)
+summarize class_name, severity, status?, compliance?.status?, status_code?, count=count()
+sort class_name, severity"
+```
+
+List what was not judged:
+
+```sh
+tenzir "$(cat load.tql)
+where compliance?.status_id? == 2 or status_code? in [\"not_judged\", \"not_evaluated\", \"degraded\", \"unreadable\", \"absent\", \"empty\"]
+select class_name, title=finding_info.title"
+```
+
+In the first result, read a scan line by `compliance.status` and a detection
+line without a `status` by `status_code`. A line with `compliance.status`
+`Warning`, or one of the codes above, is not a pass.
+
 ### What was tested
 
 The tests check every kind of line against a
@@ -1362,10 +1445,15 @@ The tests check every kind of line against a
 definitions: known attributes only, required ones present, types and enum
 values.
 
-An earlier build of this export, without the `run` lines, was also checked
-outside these tests. A validator built on the full 1.3.0 definitions passed
-1,447 events, and the official 1.3.0 validator passed 621 events with 0 errors
-and 0 warnings.
+The files of all three commands, from the bad fixtures and synthetic telemetry,
+were also checked with the official
+[OCSF server](https://github.com/ocsf/ocsf-server) (commit `b573f34`) run
+locally on the 1.3.0 schema, compiled with `ocsf-schema-compiler` 1.1.1: 435
+events, 0 errors, 0 warnings. With the server's extra option to warn about
+recommended attributes that are left out, it lists many, such as `observables`,
+`confidence_id` on scan lines and `resources[].owner` where no owner is known.
+
+Tenzir 7.0.0 read the same files with the steps above.
 
 Not tried:
 

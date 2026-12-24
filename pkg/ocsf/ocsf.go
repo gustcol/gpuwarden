@@ -73,6 +73,8 @@ type event struct {
 	Confidence   string   `json:"confidence,omitempty"`
 	Score        *int     `json:"confidence_score,omitempty"`
 	RiskScore    *int     `json:"risk_score,omitempty"`
+	StatusID     int      `json:"status_id,omitempty"`
+	Status       string   `json:"status,omitempty"`
 	StatusCode   string   `json:"status_code,omitempty"`
 	StatusDetail string   `json:"status_detail,omitempty"`
 	Message      string   `json:"message,omitempty"`
@@ -120,6 +122,21 @@ func newEvent(class int, command, productVersion string, at time.Time, severityI
 		SeverityID: severityID, Severity: severityNames[severityID],
 		Metadata: object{"version": version, "product": product, "log_name": command},
 	}
+}
+
+// open marks an event as a finding nobody has reviewed. GPUWarden keeps no
+// review state. What is not a finding has no status, so that a count of new
+// findings holds findings only.
+func (e *event) open() { e.StatusID, e.Status = 1, "New" }
+
+// resource is one entry of resources. Its uid is the same in the three
+// commands: the type, then what tells two of that name apart, then the name.
+func resource(kind, within, name string) object {
+	uid := kind + "/" + name
+	if within != "" {
+		uid = kind + "/" + within + "/" + name
+	}
+	return set(object{}, "uid", uid, "type", kind, "name", name)
 }
 
 func millis(t time.Time) int64 {
@@ -248,12 +265,9 @@ func Scan(r report.Report, namespace string) ([]byte, error) {
 		if t := texts(f.Controls); len(t) > 0 {
 			e.Compliance["requirements"] = t
 		}
-		id := f.Resource.Kind + "/" + f.Resource.Name
-		if f.Resource.Namespace != "" {
-			id = f.Resource.Kind + "/" + f.Resource.Namespace + "/" + f.Resource.Name
-		}
-		res := set(object{}, "uid", id, "name", f.Resource.Name, "namespace", f.Resource.Namespace, "type", f.Resource.Kind)
-		e.Resources = []object{res}
+		e.open()
+		res := resource(f.Resource.Kind, f.Resource.Namespace, f.Resource.Name)
+		e.Resources = []object{set(res, "namespace", f.Resource.Namespace)}
 		if f.Remediation != "" {
 			e.Remediation = object{"desc": text(f.Remediation)}
 		}
@@ -373,6 +387,7 @@ func Anomaly(findings []anomaly.Finding, coverage anomaly.Coverage, reasons map[
 	var out []event
 	for _, f := range findings {
 		e := newEvent(detectionClass, "anomaly", run.Version, f.LastSeen, severity(string(f.Severity)))
+		e.open()
 		e.Count = f.Count
 		score := int(math.Round(f.Score))
 		e.RiskScore = &score
@@ -391,10 +406,10 @@ func Anomaly(findings []anomaly.Finding, coverage anomaly.Coverage, reasons map[
 		e.FindingInfo = set(object{"uid": uid, "analytic": analytic},
 			"title", title, "desc", f.Reason)
 		if f.Pod != "" {
-			e.Resources = append(e.Resources, set(object{}, "name", f.Pod, "namespace", f.Namespace, "type", "Pod"))
+			e.Resources = append(e.Resources, set(resource("Pod", f.Namespace, f.Pod), "namespace", f.Namespace))
 		}
 		if f.Node != "" {
-			e.Resources = append(e.Resources, set(object{}, "name", f.Node, "type", "Node"))
+			e.Resources = append(e.Resources, resource("Node", "", f.Node))
 		}
 		e.Unmapped = set(object{}, "namespace", f.Namespace, "subject", f.Subject, "metric", f.Metric)
 		if f.Metric != "" {
@@ -456,6 +471,7 @@ func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
 	}
 	for i, f := range rep.Findings {
 		e := newEvent(detectionClass, "correlate", run.Version, f.DetectableAt, severity(string(f.Severity)))
+		e.open()
 		score := int(math.Round(f.Confidence * 100))
 		e.Score = &score
 		switch {
@@ -478,10 +494,22 @@ func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
 		e.FindingInfo = set(object{"uid": uids[i], "analytic": set(object{"type_id": 1, "type": "Rule"}, "uid", f.ID, "name", f.Title)},
 			"title", f.Title, "desc", said)
 		x := f.Entities
-		for _, r := range [][3]string{{"Pod", x.Pod, x.Namespace}, {"Node", x.Node, ""}, {"Job", x.Job, ""}, {"GPU", x.GPU, ""}} {
-			if r[1] != "" {
-				e.Resources = append(e.Resources, set(object{}, "type", r[0], "name", r[1], "namespace", r[2]))
+		// The tenant owns its pod and job. A node and its GPUs are not its own.
+		for _, r := range []struct {
+			kind, name, namespace, within string
+			owned                         bool
+		}{
+			{"Pod", x.Pod, x.Namespace, x.Namespace, true}, {"Node", x.Node, "", "", false},
+			{"Job", x.Job, "", "", true}, {"GPU", x.GPU, "", x.Node, false},
+		} {
+			if r.name == "" {
+				continue
 			}
+			res := set(resource(r.kind, r.within, r.name), "namespace", r.namespace)
+			if r.owned && x.Tenant != "" {
+				res["owner"] = set(object{}, "name", x.Tenant)
+			}
+			e.Resources = append(e.Resources, res)
 		}
 		e.Unmapped = set(object{}, "scenario", f.Scenario, "tenant", x.Tenant, "namespace", x.Namespace,
 			"process", x.Process, "peer", x.Peer, "peer_tenant", x.PeerTenant, "peer_job", x.PeerJob)
