@@ -6,6 +6,13 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+- `gpuwarden anomaly` and `gpuwarden correlate` take `--platform-namespaces`. A
+  DaemonSet pod in a declared namespace that holds a GPU device and requests no
+  GPU, such as the NVIDIA device plugin or DCGM exporter, is named in a note
+  instead of a high finding (ANM-002, or the host part of XLR-001). Every other
+  rule still runs for it, so you no longer need `--ignore-namespaces` for these
+  pods. Nothing is recognized without the declaration. Without it the finding
+  stays, and its text now names the option.
 - `gpuwarden controls --framework` takes three more names
   ([controls](docs/CONTROLS.md)). `secnumcloud` maps requirements of ANSSI
   SecNumCloud 3.2. `dora` maps provisions of Articles 28 and 30 of Regulation
