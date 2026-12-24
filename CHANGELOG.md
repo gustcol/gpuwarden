@@ -13,6 +13,12 @@ the text of the GitHub release. The version rules are in
   Findings for the other two. What was not judged is listed as such. No SIEM or
   data lake has ingested the files yet.
 
+### Fixed
+
+- `--openreports` and `--policyreport` no longer report a rule as passed when
+  objects in system namespaces were left out, by a `--live` scan without
+  `--include-system` or by `--system-namespaces`.
+
 ## 0.2.0 - 2026-12-24
 
 This release fixes ways in which 0.1.0 could miss a tenant that uses a GPU it

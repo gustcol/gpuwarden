@@ -157,7 +157,8 @@ func runAnomaly(args []string) (code int) {
 			}
 		}
 		fmt.Fprintln(os.Stderr, "warning: "+safeText(why)+", so nothing was checked; exit 3 (incomplete)")
-		if err := anomalyOCSF(*ocsfPath, nil, []string{why + ", so nothing was checked"}); err != nil {
+		if err := anomalyOCSF(*ocsfPath, nil, anomaly.Assess(recs, d),
+			[]ocsf.Gap{{Code: "not_judged", About: "records", Title: "Nothing was checked", Detail: why + ", so nothing was checked"}}); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			return 2
 		}
@@ -172,18 +173,22 @@ func runAnomaly(args []string) (code int) {
 
 	// The findings cannot speak for processes that were not read.
 	var notes []string
+	var unjudged []ocsf.Gap // the same, for --ocsf
 	gaps := telemetry.ProcGaps(recs)
 	if gap := gaps.String(); gap != "" {
 		notes = append(notes, "the host view is incomplete: "+gap+". ANM-002, ANM-006 and ANM-007 did not judge them.")
+		unjudged = append(unjudged, ocsf.Gap{Code: "not_judged", About: "host-view", Title: "The host view is incomplete", Detail: notes[len(notes)-1]})
 	}
 	if note := telemetry.NoStateNote(recs); note != "" {
 		notes = append(notes, note)
+		unjudged = append(unjudged, ocsf.Gap{Code: "not_judged", About: "source-state", Title: "Source states are missing", Detail: note})
 	}
-	ocsfNotes := notes
 	if len(cfg.IgnoreNamespaces) > 0 {
-		ocsfNotes = append(slices.Clone(notes), "no rule judged the namespaces left out with --ignore-namespaces: "+strings.Join(cfg.IgnoreNamespaces, ", "))
+		names := strings.Join(slices.Sorted(slices.Values(cfg.IgnoreNamespaces)), ",")
+		unjudged = append(unjudged, ocsf.Gap{Code: "not_judged", About: "ignored-namespaces/" + names, Title: "Namespaces were left out",
+			Detail: "no rule judged the namespaces left out with --ignore-namespaces: " + names})
 	}
-	if err := anomalyOCSF(*ocsfPath, findings, ocsfNotes); err != nil {
+	if err := anomalyOCSF(*ocsfPath, findings, anomaly.Assess(recs, cfg), unjudged); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
@@ -227,11 +232,11 @@ func runAnomaly(args []string) (code int) {
 }
 
 // anomalyOCSF writes the events of an anomaly run, when asked for.
-func anomalyOCSF(path string, findings []anomaly.Finding, notes []string) error {
+func anomalyOCSF(path string, findings []anomaly.Finding, coverage anomaly.Coverage, gaps []ocsf.Gap) error {
 	if path == "" {
 		return nil
 	}
-	data, err := ocsf.Anomaly(findings, notes, ocsf.Run{Version: version, At: time.Now()})
+	data, err := ocsf.Anomaly(findings, coverage, gaps, ocsf.Run{Version: version, At: time.Now()})
 	return writeOCSF(path, data, err)
 }
 

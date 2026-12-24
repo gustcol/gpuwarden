@@ -1120,8 +1120,8 @@ full scan may find more, and only a scan without `--namespace` updates them.
 | Result | Meaning |
 | --- | --- |
 | `fail` | A finding. `policy` is the rule id, `resources` the object |
-| `pass` | The rule ran on everything it reads and found nothing. Not written with `--namespace`, when manifest files were skipped or when no objects were read |
-| `skip` | The rule does not apply (another platform, or no claim), did not judge everything, or says what a passing setting does not cover. Also `system-namespaces` when some were left out, and `outside-namespace` with `--namespace` |
+| `pass` | The rule ran on everything it reads and found nothing. Not written with `--namespace`, when manifest files were skipped, when no objects were read or when objects in system namespaces were left out (a `--live` scan without `--include-system` leaves them out) |
+| `skip` | The rule does not apply (another platform, or no claim), did not judge everything, or says what a passing setting does not cover. Also `system-namespaces` when some were left out (then no rule passes), and `outside-namespace` with `--namespace` |
 | `error` | The rule could not run, or files or objects were not read |
 
 The objects are named `gpuwarden`, and `gpuwarden-2` and so on when one would
@@ -1248,8 +1248,8 @@ its custom sources support "OCSF version 1.3 and earlier" (read on 2026-12-24).
 | Command | Class | What gets a line |
 | --- | --- | --- |
 | `scan` | Compliance Finding (2003) | Each finding, and what each rule did: passed, not judged or not applicable |
-| `anomaly` | Detection Finding (2004) | Each finding, and each gap the run reports |
-| `correlate` | Detection Finding (2004) | Each finding, and each rule or layer that was not judged in full |
+| `anomaly` | Detection Finding (2004) | Each finding, each rule not judged in full, each other gap, and that it ran |
+| `correlate` | Detection Finding (2004) | Each finding, each rule or layer not judged in full, and that it ran |
 
 Each file holds one class, as a Security Lake custom source needs.
 
@@ -1261,7 +1261,7 @@ Each file holds one class, as a Security Lake custom source needs.
 | high | 4 | High |
 | medium | 3 | Medium |
 | low | 2 | Low |
-| Not a finding: what a rule did, or a gap | 1 | Informational |
+| Not a finding: what a rule did, a gap, or that a run happened | 1 | Informational |
 
 A severity GPUWarden doesn't know would be 0, Unknown. A filter that drops
 Informational events also drops the gaps, so keep them if you want to know what
@@ -1279,14 +1279,18 @@ In a scan, `compliance.status_id` says what happened:
 | 99 | Not applicable | `not_applicable` | The rule is for another platform, or needs a claim you did not make |
 
 No rule is reported as passed when an input was not read, when no object was
-read, or with `--namespace`. A rule with a finding kept out by
+read, with `--namespace`, or when objects in system namespaces were left out. A
+`--live` scan leaves those out unless you add `--include-system`, so it usually
+reports no pass at all. A rule with a finding kept out by
 `--slurm-namespaces` does not pass either. The rules for a pass are the same as
 for [OpenReports](#openreports).
 
 A Detection Finding has no pass. A gap is a line with `status_code`
 `not_judged`, `not_evaluated`, `degraded`, `not_applicable`, `unreadable`,
-`absent`, `empty` or `note`, and the reason in `status_detail`. An empty file
-means the run reported no finding and no gap.
+`absent`, `empty` or `note`, and the reason in `status_detail`. `anomaly`
+writes one `degraded` or `not_evaluated` line for each rule that lacked some or
+all of an input. Each file also has a line with `status_code` `run` that lists
+what was evaluated, so a run with no finding is not an empty file.
 
 ### Finding uid
 
@@ -1300,7 +1304,8 @@ means the run reported no finding and no gap.
   start time is added. If the earlier one leaves the recording, the later one
   takes over its uid.
 - What a rule did is `gpuwarden/<pass|skip|error>/<rule>`, a gap is
-  `gpuwarden/<status_code>/<rule, layer or number>`.
+  `gpuwarden/<status_code>/<what it is about>`, and the run line is
+  `gpuwarden/run/<command>`.
 
 The uid does not name the cluster. If you collect from several, add that in your
 pipeline, or use `unmapped.cluster_context` of a live scan.
@@ -1326,10 +1331,14 @@ The tests check every kind of line against a
 definitions: known attributes only, required ones present, types and enum
 values.
 
+An earlier build of this export, without the `run` lines, was also checked
+outside these tests. A validator built on the full 1.3.0 definitions passed
+1,447 events, and the official 1.3.0 validator passed 621 events with 0 errors
+and 0 warnings.
+
 Not tried:
 
-- No SIEM or data lake has ingested these files, and no OCSF validator other
-  than these tests has read them.
+- No SIEM or data lake has ingested these files.
 - Security Lake takes custom sources as Parquet files, partitioned by region,
   account and day. GPUWarden writes JSON lines. Converting and uploading is not
   built or tried.

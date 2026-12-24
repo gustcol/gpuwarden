@@ -314,17 +314,44 @@ func identity(parts ...string) string {
 	return "v1:" + hex.EncodeToString(h.Sum(nil))
 }
 
-// gap is a Detection Finding record about something that was not judged.
-func gap(command string, run Run, code, about, title, detail string) event {
+// Gap is something a run did not judge.
+type Gap struct {
+	// Code is the status_code, such as not_judged.
+	Code string
+	// About names what was not judged. It goes into the uid, so it has to be
+	// the same from run to run for the same gap.
+	About         string
+	Title, Detail string
+}
+
+// record is a Detection Finding event that is not a finding: a gap, or that the
+// command ran.
+func record(command string, run Run, g Gap) event {
 	e := newEvent(detectionClass, command, run.Version, run.At, 1)
-	e.StatusCode, e.StatusDetail, e.Message = code, text(detail), text(detail)
-	e.FindingInfo = set(object{"uid": nameOf("gpuwarden/" + code + "/" + about)}, "title", title, "desc", detail)
+	e.StatusCode, e.StatusDetail, e.Message = g.Code, text(g.Detail), text(g.Detail)
+	e.FindingInfo = set(object{"uid": nameOf("gpuwarden/" + g.Code + "/" + g.About)}, "title", g.Title, "desc", g.Detail)
 	return e
 }
 
-// Anomaly renders the findings of an anomaly run. notes say what the run did
-// not judge.
-func Anomaly(findings []anomaly.Finding, notes []string, run Run) ([]byte, error) {
+// ran is the record that says the command ran, so that a run without a finding
+// or a gap does not leave an empty file.
+func ran(command string, run Run, findings int, evaluated, partial, notEvaluated []string) event {
+	list := func(l []string) string {
+		if len(l) == 0 {
+			return "none"
+		}
+		return strings.Join(l, ", ")
+	}
+	e := record(command, run, Gap{Code: "run", About: command, Title: "gpuwarden " + command + " ran",
+		Detail: fmt.Sprintf("%d findings. Rules evaluated: %s. Partial: %s. Not evaluated: %s.",
+			findings, list(evaluated), list(partial), list(notEvaluated))})
+	return e
+}
+
+// Anomaly renders the findings of an anomaly run, then a record for each rule
+// that coverage says was not judged in full, for each other gap, and one that
+// says the command ran.
+func Anomaly(findings []anomaly.Finding, coverage anomaly.Coverage, gaps []Gap, run Run) ([]byte, error) {
 	var out []event
 	for _, f := range findings {
 		e := newEvent(detectionClass, "anomaly", run.Version, f.LastSeen, severity(string(f.Severity)))
@@ -357,14 +384,23 @@ func Anomaly(findings []anomaly.Finding, notes []string, run Run) ([]byte, error
 		}
 		out = append(out, e)
 	}
-	for i, n := range notes {
-		out = append(out, gap("anomaly", run, "not_judged", "anomaly/"+strconv.Itoa(i+1), "Not everything was judged", n))
+	for _, id := range coverage.Partial {
+		out = append(out, record("anomaly", run, Gap{"degraded", id, id + " was degraded",
+			id + " ran over part of the data: some records it needs are missing"}))
 	}
+	for _, id := range coverage.NotEvaluated {
+		out = append(out, record("anomaly", run, Gap{"not_evaluated", id, id + " was not evaluated",
+			"an input of " + id + " is missing altogether"}))
+	}
+	for _, g := range gaps {
+		out = append(out, record("anomaly", run, g))
+	}
+	out = append(out, ran("anomaly", run, len(findings), coverage.Evaluated, coverage.Partial, coverage.NotEvaluated))
 	return marshal(out)
 }
 
 // Correlate renders a correlate report: its findings, then one record for each
-// rule and layer that was not judged in full.
+// rule and layer that was not judged in full, and one that says it ran.
 func Correlate(rep correlate.Report, run Run) ([]byte, error) {
 	var out []event
 	// Findings about the same entities share an identity. The earliest keeps
@@ -442,9 +478,18 @@ func Correlate(rep correlate.Report, run Run) ([]byte, error) {
 	}
 
 	add := func(code, about, title string, detail []string) {
-		out = append(out, gap("correlate", run, code, about, title, strings.Join(detail, "; ")))
+		out = append(out, record("correlate", run, Gap{code, about, title, strings.Join(detail, "; ")}))
 	}
+	var evaluated, partial, notEvaluated []string
 	for _, r := range rep.Rules {
+		switch r.Status {
+		case correlate.StatusEvaluated:
+			evaluated = append(evaluated, r.ID)
+		case correlate.StatusDegraded:
+			partial = append(partial, r.ID)
+		default:
+			notEvaluated = append(notEvaluated, r.ID)
+		}
 		said := r.Reason
 		if said == "" {
 			said = r.Title
@@ -461,6 +506,12 @@ func Correlate(rep correlate.Report, run Run) ([]byte, error) {
 			add("not_applicable", r.ID, r.ID+" has a check that does not apply", texts(r.NotApplicable))
 		}
 	}
+	// The share rule is left out of a report altogether without --lists.
+	if !slices.ContainsFunc(rep.Rules, func(r correlate.RuleStatus) bool { return r.ID == correlate.IDOverShare }) {
+		notEvaluated = append(notEvaluated, correlate.IDOverShare)
+		add("not_evaluated", correlate.IDOverShare, correlate.IDOverShare+" was not evaluated",
+			[]string{"it needs agreed GPU shares, given with --lists"})
+	}
 	for _, l := range rep.Layers {
 		said := texts(append([]string{l.Reason}, l.Notes...))
 		about, name := "layer-"+string(l.Layer), "the "+string(l.Layer)+" layer"
@@ -474,5 +525,6 @@ func Correlate(rep correlate.Report, run Run) ([]byte, error) {
 			add("note", about, name+" has notes", said)
 		}
 	}
+	out = append(out, ran("correlate", run, len(rep.Findings), evaluated, partial, notEvaluated))
 	return marshal(out)
 }

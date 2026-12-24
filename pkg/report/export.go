@@ -83,7 +83,8 @@ type RuleState struct {
 }
 
 // RuleStates says what each rule did. A rule is "pass" only when nothing about
-// it, or about the input, was left unjudged, it is not in failed and the scan
+// it, or about the input, was left unjudged (a system namespace that was left
+// out counts), it is not in failed and the scan
 // was not narrowed to the namespace only. outside counts the findings a
 // narrowed export leaves out. The exports share it, so that none of them can
 // report as passed what another reports as not judged.
@@ -141,13 +142,14 @@ func RuleStates(r Report, only string, outside int, failed map[string]bool) []Ru
 		status("", "outside-namespace", "skip", fmt.Sprintf("%d findings this scan reported on cluster scoped objects or in other namespaces are not in this file; a full scan may find more", outside))
 	}
 	if s := r.SkippedNamespaces; s != nil && s.Resources > 0 {
-		status("", "system-namespaces", "skip", fmt.Sprintf("%d resources in system namespaces were not checked: %s",
+		status("", "system-namespaces", "skip", fmt.Sprintf("%d resources in system namespaces were not checked, so no rule is reported as passed: %s",
 			s.Resources, strings.Join(s.Namespaces, ", ")))
 	}
 	if r.Summary.Resources == 0 {
 		status("", "input-objects", "error", "no objects were read, so nothing was checked")
 	}
-	if only == "" && len(r.SkippedInputs) == 0 && r.Summary.Resources > 0 {
+	leftOut := r.SkippedNamespaces != nil && r.SkippedNamespaces.Resources > 0
+	if only == "" && !leftOut && len(r.SkippedInputs) == 0 && r.Summary.Resources > 0 {
 		for _, rule := range r.Catalogue.Rules {
 			if !failed[rule.ID] && !unjudged[rule.ID] {
 				status("", rule.ID, "pass", "no finding in the objects this scan judged")

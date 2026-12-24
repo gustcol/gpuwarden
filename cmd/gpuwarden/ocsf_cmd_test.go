@@ -125,7 +125,8 @@ func TestAnomalyOCSF(t *testing.T) {
 	if code := run("--in", empty, "--ocsf", path); code != 3 {
 		t.Fatalf("empty: exit %d", code)
 	}
-	if es := ocsfLines(t, path); len(es) != 1 || es[0]["status_code"] != "not_judged" {
+	if es := ocsfLines(t, path); !strings.Contains(ocsfUIDs(es), "gpuwarden/not_judged/records\n") ||
+		!strings.Contains(ocsfUIDs(es), "gpuwarden/not_evaluated/ANM-001\n") {
 		t.Errorf("empty input: %v", es)
 	}
 	// A run that fails leaves no events of an earlier one behind.
@@ -157,5 +158,39 @@ func TestCorrelateOCSF(t *testing.T) {
 	}
 	if code, _, _ = correlateCode(t, "--telemetry", telem, "--ocsf", path, "--json", path); code != 2 {
 		t.Errorf("one path for two outputs: exit %d", code)
+	}
+}
+
+// A recording with only the pod inventory and DCGM leaves rules that need
+// process records without an input. The file must say so, and a run that found
+// nothing must not leave an empty file.
+func TestAnomalyOCSFSaysWhichRulesDidNotRun(t *testing.T) {
+	dir := t.TempDir()
+	in, path := filepath.Join(dir, "t.jsonl"), filepath.Join(dir, "o.jsonl")
+	rec := `{"schemaVersion":"1","type":"pod","source":"kube","time":"2026-03-01T00:00:00Z","node":"n1","namespace":"a","pod":"p","gpuRequest":1}
+{"schemaVersion":"1","type":"gpu_usage","source":"dcgm","time":"2026-03-01T00:00:00Z","node":"n1","namespace":"a","pod":"p","gpu":"0","gpuUtilPercent":50}
+`
+	if err := os.WriteFile(in, []byte(rec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, _ := capture(t, func() int { return runAnomaly([]string{"--in", in, "--ocsf", path}) })
+	uids := ocsfUIDs(ocsfLines(t, path))
+	for _, want := range []string{"gpuwarden/run/anomaly\n", "gpuwarden/not_evaluated/ANM-002\n", "gpuwarden/not_evaluated/ANM-006\n", "gpuwarden/not_evaluated/ANM-003\n"} {
+		if code != 0 || !strings.Contains(uids, want) {
+			t.Errorf("exit %d, no %q in:\n%s", code, want, uids)
+		}
+	}
+}
+
+// Correlate says that it ran, and that the share rule needs --lists.
+func TestCorrelateOCSFRunRecord(t *testing.T) {
+	telem, sacct, flows := writeScenarioFiles(t, "benign-idle")
+	path := filepath.Join(t.TempDir(), "o.jsonl")
+	correlateCode(t, "--telemetry", telem, "--sacct", sacct, "--flows", flows, "--platform-tenants", "monitoring", "--slurm-nodes", "slurm-node-[0-1]", "--ocsf", path)
+	uids := ocsfUIDs(ocsfLines(t, path))
+	for _, want := range []string{"gpuwarden/run/correlate\n", "gpuwarden/not_evaluated/XLR-006\n"} {
+		if !strings.Contains(uids, want) {
+			t.Errorf("no %q in:\n%s", want, uids)
+		}
 	}
 }

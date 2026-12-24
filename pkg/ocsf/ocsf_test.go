@@ -310,14 +310,21 @@ func TestAnomaly(t *testing.T) {
 	f := anomaly.Finding{ID: anomaly.IDUsageNoRequest, Severity: anomaly.High, Score: 90.4, Reason: "why", Node: "n1",
 		Namespace: "a", Pod: "p", Metric: "gpu_util_percent", FirstSeen: start, LastSeen: start.Add(time.Minute), Count: 3}
 	run := ocsf.Run{Version: "1.2.3", At: start.Add(time.Hour)}
-	data, err := ocsf.Anomaly([]anomaly.Finding{f}, []string{"the host view is incomplete"}, run)
+	coverage := anomaly.Coverage{Evaluated: []string{"ANM-001"}, Partial: []string{"ANM-006"}, NotEvaluated: []string{"ANM-002"}}
+	host := ocsf.Gap{Code: "not_judged", About: "host-view", Title: "t", Detail: "the host view is incomplete"}
+	data, err := ocsf.Anomaly([]anomaly.Finding{f}, coverage, []ocsf.Gap{host}, run)
 	if err != nil {
 		t.Fatal(err)
 	}
 	es := events(t, data)
-	if len(es) != 2 || es[0]["class_uid"] != 2004.0 || es[0]["severity_id"] != 4.0 || es[0]["risk_score"] != 90.0 ||
+	for _, uid := range []string{"gpuwarden/degraded/ANM-006", "gpuwarden/not_evaluated/ANM-002", "gpuwarden/not_judged/host-view", "gpuwarden/run/anomaly"} {
+		if e := find(es, uid); e == nil || e["severity_id"] != 1.0 {
+			t.Errorf("%s: %v", uid, e)
+		}
+	}
+	if len(es) != 5 || es[0]["class_uid"] != 2004.0 || es[0]["severity_id"] != 4.0 || es[0]["risk_score"] != 90.0 ||
 		es[0]["time"] != float64(f.LastSeen.UnixMilli()) || es[0]["count"] != 3.0 ||
-		es[1]["status_code"] != "not_judged" || es[1]["severity_id"] != 1.0 {
+		es[0]["status_code"] != nil {
 		t.Fatalf("%v", es)
 	}
 	// The identity is what the engine merges on, not what changes on the way.
@@ -325,7 +332,7 @@ func TestAnomaly(t *testing.T) {
 	g.Score, g.Count, g.Reason, g.LastSeen, g.Severity = 10, 9, "other", start.Add(time.Hour), anomaly.Low
 	other := f
 	other.Pod = "p2"
-	data, err = ocsf.Anomaly([]anomaly.Finding{g, other}, nil, run)
+	data, err = ocsf.Anomaly([]anomaly.Finding{g, other}, coverage, nil, run)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +342,14 @@ func TestAnomaly(t *testing.T) {
 		!strings.HasPrefix(uid.(string), "v1:") {
 		t.Errorf("uids %v %v %v", uid, at(again[0], "finding_info", "uid"), at(again[1], "finding_info", "uid"))
 	}
-	if data, err = ocsf.Anomaly(nil, nil, run); err != nil || len(data) != 0 {
+	// A gap keeps its uid when another one appears before it.
+	data, err = ocsf.Anomaly(nil, anomaly.Coverage{}, []ocsf.Gap{{Code: "not_judged", About: "source-state", Title: "t", Detail: "d"}, host}, run)
+	if err != nil || find(events(t, data), "gpuwarden/not_judged/host-view") == nil {
+		t.Errorf("gap uid moved: %s %v", data, err)
+	}
+	// A run with nothing to report is not an empty file.
+	data, err = ocsf.Anomaly(nil, anomaly.Coverage{}, nil, run)
+	if err != nil || find(events(t, data), "gpuwarden/run/anomaly") == nil {
 		t.Errorf("nothing found: %q %v", data, err)
 	}
 }
@@ -363,7 +377,7 @@ func TestCorrelate(t *testing.T) {
 		t.Fatal(err)
 	}
 	es := events(t, data)
-	if len(es) != 6 {
+	if len(es) != 8 {
 		t.Fatalf("%d events", len(es))
 	}
 	if es[0]["severity_id"] != 3.0 || es[0]["confidence_score"] != 55.0 || es[0]["start_time"] != float64(start.UnixMilli()) {
@@ -380,8 +394,10 @@ func TestCorrelate(t *testing.T) {
 			t.Errorf("%s: %v", uid, e)
 		}
 	}
-	if data, err = ocsf.Correlate(correlate.Report{}, ocsf.Run{At: start}); err != nil || len(data) != 0 {
-		t.Errorf("empty report: %q %v", data, err)
+	for _, uid := range []string{"gpuwarden/not_evaluated/XLR-006", "gpuwarden/run/correlate"} {
+		if find(es, uid) == nil {
+			t.Errorf("no %s", uid)
+		}
 	}
 }
 
@@ -393,6 +409,32 @@ func TestIsExport(t *testing.T) {
 	} {
 		if ocsf.IsExport([]byte(s)) {
 			t.Errorf("%q is taken for our own file", s)
+		}
+	}
+}
+
+// Objects left out with the system namespaces were not judged, so no rule
+// passes, in OCSF and in OpenReports alike.
+func TestNoPassWhenSystemNamespacesAreLeftOut(t *testing.T) {
+	r := scanReport(report.Input{Resources: 1, SkippedResources: 1, SkippedNamespaces: []string{"kube-system"}})
+	es := render(t, r, "")
+	for _, e := range es {
+		if at(e, "compliance", "status_id") == 1.0 {
+			t.Errorf("a pass: %v", at(e, "finding_info", "uid"))
+		}
+	}
+	if e := find(es, "gpuwarden/skip/system-namespaces"); e == nil || at(e, "compliance", "status_id") != 2.0 {
+		t.Errorf("system namespaces: %v", e)
+	}
+	for name, export := range map[string]func(report.Report, report.OpenReportsOptions) ([]byte, error){
+		"openreports": report.OpenReports, "policyreport": report.PolicyReports,
+	} {
+		data, err := export(r, report.OpenReportsOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(data, []byte(`result: "pass"`)) || !bytes.Contains(data, []byte("system-namespaces")) {
+			t.Errorf("%s:\n%s", name, data)
 		}
 	}
 }
