@@ -23,8 +23,13 @@ the text of the GitHub release. The version rules are in
 - DCGM has no Xid value before a GPU's first fault. ANM-009 then says so in the
   notes, in the JSON field `notEvaluated` and in
   `gpuwarden_rule_not_evaluated`, and does not make the run incomplete.
-- ANM-008 and ANM-009 can make `anomaly --fail-on low` or `--fail-on medium` exit 1 where it
-  did not before.
+- ANM-008 and ANM-009 can make `anomaly --fail-on low` or `--fail-on medium`
+  exit 1 where it did not before.
+- `scan --platform-subjects User:name,Group:name` (`platformSubjects` in the
+  config file, `PlatformSubjects` in `pkg/scan`) declares users and groups that
+  belong to the platform. Without it `--tenant-label` could not be used on k3s,
+  where parts of the control plane sign in as users of their own. Only the
+  tenant label check reads it.
 - `node-check --gpu-memory-file` reads saved `nvidia-smi --query-gpu` output and
   adds two checks. `gpu-memory` warns when ECC is off on a GPU that has it, when
   the mode is about to change, when row remapping failed or waits for a reset,
@@ -54,6 +59,10 @@ the text of the GitHub release. The version rules are in
 
 ### Changed
 
+- When a tenant label is refused, the reason writes out the
+  `--platform-namespaces` and `--platform-subjects` values that would be needed.
+  It never suggests a namespace, user or group that the scan can see is a
+  tenant's.
 - A scan of GPU nodes that report no container runtime now lists it under
   "Versions not judged".
 
