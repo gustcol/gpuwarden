@@ -6,6 +6,45 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Added
+
+- `correlate`: the lists file can state an accepted margin over each tenant's
+  GPU share, for all tenants or one by one (`gpuShares.marginPercent`,
+  `gpuShares.tenantMarginPercent`). A tenant over its share but within the
+  margin is named in a note. Without a margin nothing changes.
+- `correlate --slurm-metrics` reads saved metrics of slurmctld (Slurm 25.11 or
+  newer) and says when the `sacct` output lacks running jobs. Equal counts are
+  no proof that the output is complete.
+- The GPW-009 admission policies report pod annotations that name an NVIDIA
+  device (`cdi.k8s.io/`, `nvidia.cdi.k8s.io`), also when one is added to a
+  running pod. The scan did this already.
+- `lab/gpu/two-node.sh` checks the GPU rules and the agent on two rented VMs with
+  one GPU each. It ran on two A100 VMs: 22 rules told the bad example from the
+  good one, and the agent's records matched the jobs.
+- The docs show how to read the OCSF files with Tenzir, and how to get a
+  NetObserv export for `gpuwarden flows`.
+
+### Changed
+
+- OCSF events: a finding has `status_id` 1, New. The resources of `anomaly` and
+  `correlate` events have a `uid` in the form `scan` uses, so the same pod can
+  be matched across files. `correlate` names the tenant as the owner of the pod
+  and the job.
+- `correlate`: the note on tenants without an agreed GPU share names up to 50 of
+  them, most GPU-hours first, instead of three.
+
+### Fixed
+
+- The Node Problem Detector config no longer reports a node as healthy before
+  the first check has run, and its default reason no longer reads as a pass.
+  Copy the new `deploy/node-check/npd-gpuwarden.json` if you use it.
+- `node-check` reports `leftover-shm` as UNKNOWN when it can't tell that it sees
+  the node's System V segments, as in a container without `hostIPC`. It said OK
+  before.
+- `lab/slurm/collect.sh` copies the plugin stack and the Apptainer,
+  SingularityCE and Enroot config files. Without them GPW-115 to GPW-119 could
+  not be judged from its output.
+
 ## 0.3.1 - 2026-12-24
 
 This release is for large clusters. 0.3.0 and earlier could be killed for using

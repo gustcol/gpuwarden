@@ -3,9 +3,10 @@
 This is a first version. It runs on synthetic data and fake `/proc` trees in
 tests. The agent has also run on a GPU host (an RTX A6000, outside a
 cluster), where it matched 40 GPU processes to their devices by device
-number. As a DaemonSet it has run once, on a one node k3s with an A100 under a
-4 minute load ([GPU-LAB.md](GPU-LAB.md)). The anomaly thresholds were not tuned on real tenant traffic. Treat them as
-starting values, and the DCGM parsing as checked only against that one host.
+number. As a DaemonSet it has run on a one node k3s with an A100, and on two
+k3s nodes with an A100 each, where its records matched the four short jobs that
+ran ([GPU-LAB.md](GPU-LAB.md#what-ran-on-two-nodes)). The anomaly thresholds were not tuned on real tenant traffic. Treat them as
+starting values, and the DCGM parsing as checked only on these machines.
 Output of dcgm-exporter 4.8.4 and 4.10.0 was recorded separately, see
 [DCGM metric names](#dcgm-metric-names).
 
