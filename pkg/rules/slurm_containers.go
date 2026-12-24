@@ -73,6 +73,8 @@ func kernelMount(res model.Resource, fsName string) mount {
 	if res.Name() == "singularity.conf" {
 		key := "allow kernel " + fsName
 		switch {
+		case res.Setting(key) == "" && res.Setting("reads kernel") == "":
+			return mount{mountOn, key + " is not set in singularity.conf", key}
 		case res.Setting(key) != "no":
 			return mount{mountOn, fmt.Sprintf("%s is %s in singularity.conf (the default is yes)", key, shown(res.Setting(key))), key}
 		case res.Setting("reads kernel") != "":
@@ -125,6 +127,8 @@ func encryptedMount(res model.Resource) mount {
 		return mount{}
 	case v == "no":
 		return mount{mountUnknown, key + " is no in apptainer.conf, and its comments do not show a release that reads it (up to 1.1.7 the kernel always mounted)", key}
+	case v == "" && res.Setting("reads setuid-mount") == "":
+		return mount{mountOn, key + " is not set in apptainer.conf", key}
 	case v == "":
 		v = "unset, which means yes,"
 	}
@@ -141,12 +145,17 @@ const (
 
 // containerLimit judges the limit container settings, which apply to every
 // image the tool loads, overlays and bound images included. Every limit that
-// is set has to pass, so one that holds is enough. why describes limitOpen and
-// limitUnknown.
+// is set has to pass, so one that holds is enough. The owner and group limits
+// hold when they name root alone: the owner one only compares who owns the
+// image file, so anybody listed runs images of their own. why describes
+// limitOpen and limitUnknown.
 func containerLimit(res model.Resource) (state int, why string) {
-	groups := res.Setting("limit container groups")
-	onlyRoot := groups != "" && !slices.ContainsFunc(strings.Split(groups, ","), func(g string) bool { return strings.TrimSpace(g) != "root" })
-	if res.Setting("limit container owners") != "" || onlyRoot {
+	owners, groups := res.Setting("limit container owners"), res.Setting("limit container groups")
+	onlyRoot := func(list string) bool {
+		// An empty entry, as after a trailing comma, names nobody.
+		return list != "" && !slices.ContainsFunc(strings.Split(list, ","), func(v string) bool { return strings.TrimSpace(v) != "root" && strings.TrimSpace(v) != "" })
+	}
+	if onlyRoot(owners) || onlyRoot(groups) {
 		return limitHolds, ""
 	}
 	paths := res.Setting("limit container paths")
@@ -161,7 +170,10 @@ func containerLimit(res model.Resource) (state int, why string) {
 			state, why = limitUnknown, "limit container paths lists "+paths+", and the scan does not see who can write there"
 		}
 	}
-	if groups != "" {
+	switch {
+	case owners != "":
+		return limitUnknown, "limit container owners lists " + owners + ", and the images those users own pass"
+	case groups != "":
 		return limitUnknown, "limit container groups lists " + groups + ", and the scan does not see who is in them"
 	}
 	return state, why
@@ -206,7 +218,7 @@ func checkKernelSquashfs(res model.Resource, _ []model.Resource, sc *scope) []st
 // user can create files in.
 func inWorldWritable(p string) bool {
 	p = path.Clean(p)
-	for _, dir := range []string{"/tmp", "/var/tmp", "/dev/shm"} {
+	for _, dir := range []string{"/tmp", "/var/tmp", "/dev/shm", "/run/lock", "/var/lock"} {
 		if p == dir || strings.HasPrefix(p, dir+"/") {
 			return true
 		}
@@ -284,7 +296,8 @@ func enrootPath(value string) (kind int, shown string) {
 	switch {
 	case shown == "":
 		return pathPerUser, shown
-	case strings.ContainsAny(rest, "$`"):
+	// ".." can lead out of the directory the rest of the value names.
+	case strings.ContainsAny(rest, "$`") || slices.Contains(strings.Split(shown, "/"), ".."):
 		return pathUnknown, shown
 	case tilde && strings.HasPrefix(value, "~"):
 		return pathPerUser, shown
@@ -308,6 +321,7 @@ func enrootPath(value string) (kind int, shown string) {
 type enrootValue struct {
 	kind        int
 	shown, file string
+	when        string // " when X is not set" for a fallback, or ""
 }
 
 // enrootValues lists the values of a setting that can take effect: Enroot
@@ -316,6 +330,7 @@ type enrootValue struct {
 func enrootValues(res model.Resource, key string) []enrootValue {
 	list, _ := model.Map(res, "spec")[key].([]any)
 	var out []enrootValue
+	var unset []string
 	for _, item := range list {
 		m, _ := item.(map[string]any)
 		value, _ := m["value"].(string)
@@ -325,11 +340,18 @@ func enrootValues(res model.Resource, key string) []enrootValue {
 		}
 		kind, v := enrootPath(value)
 		file, _ := m["file"].(string)
-		out = append(out, enrootValue{kind, v, file})
+		when := ""
+		if len(unset) > 0 {
+			when = " when " + strings.Join(unset, " or ") + " is not set"
+		}
+		out = append(out, enrootValue{kind, v, file, when})
 		certain := true
 		for _, match := range enrootVar.FindAllStringSubmatch(expanded, -1) {
 			if name := match[1] + match[2]; name != "UID" && name != "EUID" && name != "HOME" {
 				certain = false
+				if !slices.Contains(unset, name) {
+					unset = append(unset, name)
+				}
 			}
 		}
 		if certain {
@@ -345,16 +367,21 @@ func rootTree(p string) bool {
 	return strings.HasPrefix(p, "/etc/") || strings.HasPrefix(p, "/usr/") || strings.HasPrefix(p, "/opt/")
 }
 
+// configPath reports whether Enroot only reads the directory a setting names.
+func configPath(key string) bool {
+	return key == "ENROOT_CONFIG_PATH" || key == "ENROOT_SYSCONF_PATH"
+}
+
 // enrootShared returns the message for a path setting that gives every user
-// the same directory, or "". Enroot only reads the config path, so a fixed one
-// is a finding only where users can write.
+// the same directory, or "". A fixed config or sysconf path is a finding only
+// where users can write.
 func enrootShared(res model.Resource, key, then string, sc *scope) string {
 	for _, c := range enrootValues(res, key) {
-		if c.kind != pathShared || key == "ENROOT_CONFIG_PATH" && !inWorldWritable(c.shown) {
+		if c.kind != pathShared || configPath(key) && !inWorldWritable(c.shown) {
 			continue
 		}
-		msg := fmt.Sprintf("%s is %s in %s, with no user in it, so every user of a node gets the same directory. %s. The scan does not see its permissions",
-			key, c.shown, c.file, then)
+		msg := fmt.Sprintf("%s is %s in %s%s, with no user in it, so every user of a node gets the same directory. %s. The scan does not see its permissions",
+			key, c.shown, c.file, c.when, then)
 		if inWorldWritable(c.shown) {
 			msg += ", nor whether a job container gives each job its own copy of it"
 		}
@@ -376,6 +403,7 @@ func checkEnrootCache(res model.Resource, _ []model.Resource, sc *scope) []strin
 	for _, c := range []struct{ key, then string }{
 		{"ENROOT_CACHE_PATH", "Enroot uses a layer that is already in the cache without checking it again, so a user who can write there can put content into the next user's image"},
 		{"ENROOT_CONFIG_PATH", "Enroot runs the scripts in hooks.d there when a container starts, so a user who can write there can run code as the next user"},
+		{"ENROOT_SYSCONF_PATH", "Enroot runs the scripts in hooks.d there when a container starts, so a user who can write there can run code as the next user"},
 	} {
 		if msg := enrootShared(res, c.key, c.then, sc); msg != "" {
 			out = append(out, msg)
@@ -384,20 +412,38 @@ func checkEnrootCache(res model.Resource, _ []model.Resource, sc *scope) []strin
 	return out
 }
 
+// pyxisLine is one line of the plugin stack that loads Pyxis.
+type pyxisLine struct{ runtime, file string }
+
+func pyxisLines(res model.Resource) []pyxisLine {
+	list, _ := model.Map(res, "spec")["lines"].([]any)
+	var out []pyxisLine
+	for _, item := range list {
+		m, _ := item.(map[string]any)
+		runtime, _ := m["runtime_path"].(string)
+		file, _ := m["file"].(string)
+		out = append(out, pyxisLine{runtime, file})
+	}
+	return out
+}
+
 func checkPyxisRuntime(res model.Resource, _ []model.Resource, sc *scope) []string {
-	v := res.Setting("runtime_path")
-	if v == "" || !inWorldWritable(v) {
-		return nil
+	for _, line := range pyxisLines(res) {
+		v := line.runtime
+		if v == "" || !inWorldWritable(v) {
+			continue
+		}
+		// slurmd creates runtime_path when it starts. When that is below the
+		// shared directory, the attack needs it to be missing later.
+		when := " (before slurmd does, or after a cleanup removed them)"
+		if c := path.Clean(v); c == "/tmp" || c == "/var/tmp" || c == "/dev/shm" || c == "/run/lock" || c == "/var/lock" {
+			when = ""
+		}
+		return []string{sc.key(fmt.Sprintf(
+			"a Pyxis line in %s sets runtime_path=%s, under a directory every user can write. Pyxis accepts that directory, and the one per user inside it, when they already exist, whoever owns them, so a user who creates them first%s controls the image files of another user's job",
+			line.file, v, when), "runtime_path")}
 	}
-	// slurmd creates runtime_path when it starts. When that is below the
-	// shared directory, the attack needs it to be missing later.
-	when := ""
-	if c := path.Clean(v); c != "/tmp" && c != "/var/tmp" && c != "/dev/shm" {
-		when = " (before slurmd does, or after a cleanup removed them)"
-	}
-	return []string{sc.key(fmt.Sprintf(
-		"the Pyxis line in %s sets runtime_path=%s, under a directory every user can write. Pyxis accepts that directory, and the one per user inside it, when they already exist, whoever owns them, so a user who creates them first%s controls the image files of another user's job",
-		res.Setting("file"), v, when), "runtime_path")}
+	return nil
 }
 
 // ownedPath reports whether only root can be expected to create a directory
@@ -418,7 +464,8 @@ func containerGaps(check string, res model.Resource) (unread, unseen, uncovered 
 	var keys []string
 	switch check {
 	case "apptainer-kernel-extfs":
-		if m := kernelMount(res, "extfs"); m.state == mountUnknown {
+		state, _ := containerLimit(res)
+		if m := kernelMount(res, "extfs"); m.state == mountUnknown && state != limitHolds {
 			unread = append(unread, m.said)
 		}
 	case "apptainer-kernel-squashfs":
@@ -427,14 +474,14 @@ func containerGaps(check string, res model.Resource) (unread, unseen, uncovered 
 			break
 		}
 		squash, encrypted := kernelMount(res, "squashfs"), encryptedMount(res)
-		switch {
-		case squash.state != mountOn && encrypted.state != mountOn:
-			for _, m := range []mount{squash, encrypted} {
-				if m.state == mountUnknown {
-					unread = append(unread, m.said)
-				}
+		for _, m := range []mount{squash, encrypted} {
+			// An unknown squashfs state stays noted beside the encrypted
+			// finding. Where squashfs is mounted anyway, the other adds nothing.
+			if m.state == mountUnknown && squash.state != mountOn {
+				unread = append(unread, m.said)
 			}
-		case state == limitUnknown:
+		}
+		if state == limitUnknown && (squash.state == mountOn || encrypted.state == mountOn) {
 			unseen = append(unseen, res.Name()+": "+why)
 		}
 		if state == limitNone && squash.state == mountOff && res.Name() == "apptainer.conf" && res.Setting("unparsed") == "" && res.Setting("allow setuid") != "no" &&
@@ -444,14 +491,22 @@ func containerGaps(check string, res model.Resource) (unread, unseen, uncovered 
 	case "enroot-shared-data":
 		keys = []string{"ENROOT_DATA_PATH"}
 	case "enroot-shared-cache":
-		keys = []string{"ENROOT_CACHE_PATH", "ENROOT_CONFIG_PATH"}
+		keys = []string{"ENROOT_CACHE_PATH", "ENROOT_CONFIG_PATH", "ENROOT_SYSCONF_PATH"}
 	case "pyxis-runtime-path":
-		if v := res.Setting("runtime_path"); v != "" && !inWorldWritable(v) && !ownedPath(v) {
-			unseen = append(unseen, fmt.Sprintf("runtime_path is %s, and whether a user can create it first is not seen", v))
+		lines := pyxisLines(res)
+		for _, line := range lines {
+			if v := line.runtime; v != "" && !inWorldWritable(v) && !ownedPath(v) {
+				unseen = append(unseen, fmt.Sprintf("runtime_path is %s, and whether a user can create it first is not seen", v))
+			}
+		}
+		if len(lines) > 1 {
+			unseen = append(unseen, "there is more than one Pyxis line, and which runtime_path takes effect is not judged")
 		}
 	}
 	for _, k := range keys {
 		for _, c := range enrootValues(res, k) {
+			path := c.shown
+			c.shown += c.when
 			switch {
 			case c.kind == pathUnknown:
 				unread = append(unread, fmt.Sprintf("%s is %s, and it is not known whether that differs between users", k, c.shown))
@@ -461,7 +516,7 @@ func containerGaps(check string, res model.Resource) (unread, unseen, uncovered 
 				unseen = append(unseen, fmt.Sprintf("%s is %s: who can create the directories above the user's own is not seen", k, c.shown))
 			case c.kind == pathPerGroup:
 				unseen = append(unseen, fmt.Sprintf("%s is %s, which the members of a group share: who they are is not seen", k, c.shown))
-			case c.kind == pathShared && k == "ENROOT_CONFIG_PATH" && !inWorldWritable(c.shown) && !rootTree(c.shown):
+			case c.kind == pathShared && configPath(k) && !inWorldWritable(path) && !rootTree(path):
 				unseen = append(unseen, fmt.Sprintf("%s is %s for every user: who can write hooks there is not seen", k, c.shown))
 			}
 		}

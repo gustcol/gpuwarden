@@ -200,8 +200,10 @@ const maxIncludeDepth = 8
 
 // readPlugstack looks for the Pyxis line as Slurm reads the stack: line by
 // line, with an include loaded where it stands. Of the included files only
-// those of plugstack.conf.d are part of the input. conf is nil when there is
-// no Pyxis line, seen says that a plugstack file is in the input.
+// those of plugstack.conf.d are part of the input. Every Pyxis line is kept:
+// Slurm 25.11.9 means to load a plugin once, but compares pointers to the
+// names, so a second line loads too. conf is nil when there is no Pyxis line,
+// seen says that a plugstack file is in the input.
 func readPlugstack(dir string) (conf map[string]any, unread []string, seen bool) {
 	main, present, problem := readSaved(dir, SlurmFilePlugstack)
 	files, problems := readDir(dir, SlurmDirPlugstack, func(string) bool { return true })
@@ -214,19 +216,24 @@ func readPlugstack(dir string) (conf map[string]any, unread []string, seen bool)
 	case !present:
 		return nil, nil, false
 	}
+	_, err := os.Lstat(filepath.Join(dir, SlurmDirPlugstack))
+	saved := err == nil
+	var lines []any
 	missing, loads := false, 0
 	var walk func(savedFile, int)
 	walk = func(f savedFile, depth int) {
 		for _, line := range strings.Split(string(f.data), "\n") {
 			line, _, _ = strings.Cut(line, "#")
 			words := strings.Fields(line)
-			if len(words) < 2 || conf != nil {
-				continue // Slurm loads a plugin once, the first time it is named
+			if len(words) < 2 {
+				continue
 			}
 			if words[0] == "include" {
 				sub, pattern := path.Split(words[1])
+				// A saved directory is whole, so no match there is no file.
 				found := false
 				if path.Base(sub) == SlurmDirPlugstack && depth < maxIncludeDepth {
+					found = saved
 					for _, in := range files {
 						n := path.Base(in.name)
 						ok, err := path.Match(pattern, n)
@@ -248,10 +255,15 @@ func readPlugstack(dir string) (conf map[string]any, unread []string, seen bool)
 					runtime = v
 				}
 			}
-			conf = map[string]any{"runtime_path": runtime, "file": f.name}
+			if len(lines) < maxValues {
+				lines = append(lines, map[string]any{"runtime_path": runtime, "file": f.name})
+			}
 		}
 	}
 	walk(main, 0)
+	if lines != nil {
+		conf = map[string]any{"lines": lines}
+	}
 	if missing {
 		unread = append(unread, "plugstack.conf includes files that are not in the input, so whether Pyxis is loaded, and with which runtime_path, is not known")
 	}

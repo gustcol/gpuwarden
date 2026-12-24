@@ -336,7 +336,7 @@ func TestPlugstackIncludes(t *testing.T) {
 		"a name without .conf":     {all, "pyxis", tmp, true},
 		"not matched":              {"include plugstack.conf.d/*.conf\n", "pyxis", tmp, false},
 		"included before the line": {all + run, "x.conf", tmp, true},
-		"included after the line":  {run + all, "x.conf", tmp, false},
+		"included after the line":  {run + all, "x.conf", tmp, true},
 		"not included":             {run, "x.conf", tmp, false},
 	} {
 		ids, _, _ := containerScan(t, map[string]string{"enroot.conf": "#\n", "plugstack.conf": c.main, "plugstack.conf.d/" + c.file: c.text})
@@ -395,6 +395,148 @@ func TestEncryptedDefaultIsLow(t *testing.T) {
 		fs := containerFindings(t, dir)
 		if len(fs) != 1 || fs[0].Severity != want || !strings.Contains(fs[0].Message, "setuid starter is installed") {
 			t.Errorf("want %s, got %+v", want, fs)
+		}
+	}
+}
+
+// containerMessages returns the findings of one rule for some files.
+func containerMessages(t *testing.T, files map[string]string, rule string) []string {
+	t.Helper()
+	dir := t.TempDir()
+	for n, text := range files {
+		p := filepath.Join(dir, n)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out []string
+	for _, f := range containerFindings(t, dir) {
+		if f.RuleID == rule {
+			out = append(out, f.Message)
+		}
+	}
+	return out
+}
+
+// The owner limit only compares who owns the image file, so an ordinary user in
+// the list runs images of their own.
+func TestLimitOwnersOnlyRootHolds(t *testing.T) {
+	on := hardened + "allow setuid-mount extfs = yes\nallow setuid-mount squashfs = yes\n"
+	for owners, holds := range map[string]bool{"root": true, "root, root": true, "alice": false, "root, alice": false} {
+		for name, text := range map[string]string{
+			"apptainer.conf":   on + "limit container owners = " + owners + "\n",
+			"singularity.conf": stockSing + "limit container owners = " + owners + "\n",
+		} {
+			ids, skips, _ := containerScan(t, map[string]string{name: text})
+			if slices.Contains(ids, "GPW-115") == holds || slices.Contains(ids, "GPW-116") {
+				t.Errorf("%s owners %s: findings %v", name, owners, ids)
+			}
+			if s := skips["GPW-116"]; strings.Contains(s.Detail, "limit container owners") == holds {
+				t.Errorf("%s owners %s: skip %+v", name, owners, s)
+			}
+		}
+	}
+}
+
+// Up to 1.1.7 there are no setuid-mount options: their defaults are not quoted,
+// and the squashfs state stays noted beside the encrypted finding.
+func TestUnknownReleaseBesideAnEncryptedFinding(t *testing.T) {
+	files := map[string]string{"apptainer.conf": "allow setuid = yes\nmax loop devices = 256\nallow setuid-mount extfs = no\n"}
+	_, skips, _ := containerScan(t, files)
+	if s := skips["GPW-116"]; s.Reason != rules.SkipSetting || !strings.Contains(s.Detail, "allow setuid-mount squashfs is unset") {
+		t.Errorf("skip %+v", s)
+	}
+	msgs := containerMessages(t, files, "GPW-116")
+	if len(msgs) != 1 || strings.Contains(msgs[0], "means yes") || !strings.Contains(msgs[0], "is not set") {
+		t.Errorf("messages %v", msgs)
+	}
+	msgs = containerMessages(t, map[string]string{"singularity.conf": "max loop devices = 256\n"}, "GPW-115")
+	if len(msgs) != 1 || strings.Contains(msgs[0], "default is yes") {
+		t.Errorf("singularity messages %v", msgs)
+	}
+}
+
+func TestContainerPathEdges(t *testing.T) {
+	for _, v := range []string{"$HOME/../shared", "/raid/$USER/../shared", "~/../shared", "/run/$(id -u)/.."} {
+		ids, skips, _ := containerScan(t, map[string]string{"enroot.conf": "ENROOT_DATA_PATH " + v + "\n"})
+		if len(ids) != 0 || skips["GPW-117"].Reason != rules.SkipSetting {
+			t.Errorf("%s: findings %v, skip %+v", v, ids, skips["GPW-117"])
+		}
+	}
+	for _, dir := range []string{"/run/lock", "/var/lock"} {
+		_, skips, _ := containerScan(t, map[string]string{"enroot.conf": "ENROOT_DATA_PATH " + dir + "/$(id -u)\n"})
+		if s := skips["GPW-117"]; s.Reason != rules.SkipSetting || !strings.Contains(s.Detail, "every user can write") {
+			t.Errorf("%s: skip %+v", dir, s)
+		}
+		ids, _, _ := containerScan(t, map[string]string{"enroot.conf": "#\n", "plugstack.conf": pyxisLine + " runtime_path=" + dir + "/p\n"})
+		if !slices.Contains(ids, "GPW-119") {
+			t.Errorf("%s: findings %v", dir, ids)
+		}
+	}
+}
+
+// A value behind one that may be empty only takes effect then.
+func TestEnrootFallbackSaysWhen(t *testing.T) {
+	msgs := containerMessages(t, map[string]string{"enroot.conf": "ENROOT_DATA_PATH /raid/$USER\n",
+		"enroot.conf.d/a.conf": "ENROOT_DATA_PATH /raid/shared\n"}, "GPW-117")
+	if len(msgs) != 1 || !strings.Contains(msgs[0], "when USER is not set") {
+		t.Errorf("messages %v", msgs)
+	}
+	msgs = containerMessages(t, map[string]string{"enroot.conf": "ENROOT_DATA_PATH /raid/shared\n"}, "GPW-117")
+	if len(msgs) != 1 || strings.Contains(msgs[0], "is not set") {
+		t.Errorf("messages %v", msgs)
+	}
+}
+
+// Enroot runs hooks from the sysconf path too.
+func TestEnrootSysconfPath(t *testing.T) {
+	for v, want := range map[string]string{"/tmp/enroot": "GPW-118", "/etc/enroot": ""} {
+		ids, _, _ := containerScan(t, map[string]string{"enroot.conf": "ENROOT_SYSCONF_PATH " + v + "\n"})
+		if strings.Join(ids, ",") != want {
+			t.Errorf("%s: findings %v", v, ids)
+		}
+	}
+	_, skips, _ := containerScan(t, map[string]string{"enroot.conf": "ENROOT_SYSCONF_PATH /raid/enroot\n"})
+	if s := skips["GPW-118"]; !strings.Contains(s.Detail, "who can write hooks") {
+		t.Errorf("skip %+v", s)
+	}
+}
+
+// Slurm 25.11.9 compares pointers to find a plugin it already has, so it loads
+// a second Pyxis line too.
+func TestEveryPyxisLine(t *testing.T) {
+	tmp, run := pyxisLine+" runtime_path=/tmp/p\n", pyxisLine+"\n"
+	for name, main := range map[string]string{"second": run + tmp, "first": tmp + run} {
+		ids, skips, _ := containerScan(t, map[string]string{"enroot.conf": "#\n", "plugstack.conf": main})
+		if !slices.Contains(ids, "GPW-119") {
+			t.Errorf("%s: findings %v", name, ids)
+		}
+		if s := skips["GPW-119"]; s.Reason != rules.SkipNotJudged || !strings.Contains(s.Detail, "more than one") {
+			t.Errorf("%s: skip %+v", name, s)
+		}
+	}
+}
+
+// An include that matches nothing in a plugstack.conf.d that was saved is
+// complete input.
+func TestPlugstackIncludeWithoutMatch(t *testing.T) {
+	_, skips, _ := containerScan(t, map[string]string{"enroot.conf": "#\n",
+		"plugstack.conf":          "include /etc/slurm/plugstack.conf.d/*.conf\n",
+		"plugstack.conf.d/README": "x\n"})
+	if s, ok := skips["GPW-119"]; ok {
+		t.Errorf("skip %+v", s)
+	}
+}
+
+// With a limit that holds, the release does not matter.
+func TestLimitThatHoldsLeavesNothingUnjudged(t *testing.T) {
+	for _, owners := range []string{"root", "root,"} {
+		ids, skips, _ := containerScan(t, map[string]string{"apptainer.conf": "max loop devices = 256\nlimit container owners = " + owners + "\n"})
+		if len(ids) != 0 || skips["GPW-115"].Reason != "" || skips["GPW-116"].Reason != "" {
+			t.Errorf("%q: findings %v, skips %+v %+v", owners, ids, skips["GPW-115"], skips["GPW-116"])
 		}
 	}
 }

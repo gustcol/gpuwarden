@@ -2245,7 +2245,7 @@ releases where they differ.
 | GPW-116 | a kernel squashfs mount of a user's image: `allow setuid-mount encrypted` not `no`, `allow setuid-mount squashfs = yes` (or `iflimited` with a limit), `allow kernel squashfs` not `no` | unsafe in both: Apptainer has `encrypted = yes`, SingularityCE `squashfs = yes` | Apptainer: `encrypted = no`, and `squashfs` at `iflimited` or `no` |
 | GPW-117 | `ENROOT_DATA_PATH` without the user in it | safe: under the home directory | a directory per user that others cannot create first |
 | GPW-118 | the same for `ENROOT_CACHE_PATH`, and an `ENROOT_CONFIG_PATH` that users can write | safe: under the home directory | the same |
-| GPW-119 | Pyxis `runtime_path=` under `/tmp`, `/var/tmp` or `/dev/shm` | safe: `/run/pyxis` | the default |
+| GPW-119 | Pyxis `runtime_path=` under `/tmp`, `/var/tmp`, `/dev/shm`, `/run/lock` or `/var/lock` | safe: `/run/pyxis` | the default |
 
 **Kernel mounts (GPW-115, GPW-116).** In setuid mode the tools can mount images
 with the kernel's file system drivers. A user who writes the image chooses what
@@ -2269,9 +2269,11 @@ no` closes it too.
 The `limit container owners`, `groups` and `paths` settings apply to every
 image the tool loads
 ([source](https://github.com/apptainer/apptainer/blob/v1.6.1/internal/pkg/runtime/engine/apptainer/prepare_linux.go)).
-Owners, or the group `root` alone, keep both rules quiet. A path under `/tmp`,
-`/var/tmp`, `/dev/shm`, or `/` or `/home` themselves, limits nothing. For any
-other group or path the scan does not know who gets through: GPW-116 notes
+`owners` or `groups` naming `root` alone keep both rules quiet. The owner limit
+only compares who owns the image file, so an ordinary user in the list runs
+images of their own. A path under `/tmp`, `/var/tmp`, `/dev/shm`, `/run/lock`
+or `/var/lock`, or `/` or `/home` themselves, limits nothing. For any other
+owner, group or path the scan does not know who gets through: GPW-116 notes
 that, and GPW-115 still reports the option, which is off by default for a
 reason. The limit state is part of the GPW-115 fingerprint, so accepting one
 finding does not hide a later, worse one. `ecl.toml` is not read, and the scan
@@ -2295,13 +2297,16 @@ path, takes a layer that is already in the cache
 and [runs the hooks](https://github.com/NVIDIA/enroot/blob/v4.2.1/src/runtime.sh)
 it finds under the config path. Only `$VAR`, `${VAR}`, `$(id -u)`, `$(id -un)`,
 `$(id -g)`, `$(id -gn)` and `$(whoami)` are read as the user, group or job.
-Other forms, such as `${USER:-all}`, are not judged.
+Other forms, such as `${USER:-all}`, and paths with a `..` part are not judged.
+`ENROOT_SYSCONF_PATH`, where Enroot also looks for hooks, is judged like the
+config path.
 
 A per user path is clean under the home directory, `/run`, `/var/lib`, `/opt`,
 `/usr` or `/etc`. Elsewhere the scan notes that it does not see who can create
 the directories above the user's own. It also notes a per group path: the group
 may well be the tenant, but its members are not in these files. A per user
-path under `/tmp`, `/var/tmp` or `/dev/shm` is not judged and makes the scan
+path under `/tmp`, `/var/tmp`, `/dev/shm`, `/run/lock` or `/var/lock` is not
+judged and makes the scan
 incomplete: another user can create it first unless a prolog does, or each job
 has its own `/tmp`.
 
@@ -2309,7 +2314,8 @@ As in Enroot, the first value that does not come out empty wins, across
 `enroot.conf.d`. A value that depends on a variable which may be unset leaves
 the next one in play, and a last line without a newline is not read
 ([source](https://github.com/NVIDIA/enroot/blob/v4.2.1/enroot.in)). The worst
-value that can take effect is judged. Users can change these settings for
+value that can take effect is judged, and a finding about a later one says
+which variable has to be unset. Users can change these settings for
 themselves with environment variables. Jobs started through Pyxis cannot
 change the cache, data and runtime paths that way, but can change the config
 path
@@ -2318,7 +2324,7 @@ path
 A fixed data or cache path that other users cannot write makes Enroot fail for
 them rather than leak. The scan reports it anyway, because it does not see
 permissions. The config path is only read, so a fixed one is reported only
-under `/tmp`, `/var/tmp` or `/dev/shm`, is clean under `/etc`, `/usr` and
+in a directory every user can write, is clean under `/etc`, `/usr` and
 `/opt`, and is noted elsewhere.
 
 **Pyxis (GPW-119).** Pyxis puts temporary image files in
@@ -2330,7 +2336,10 @@ after a cleanup of `/tmp`. A path outside `/run`, `/var/lib`, `/opt`, `/usr`
 and `/etc` is noted. The `include` lines of `plugstack.conf` are followed as
 [Slurm does](https://github.com/SchedMD/slurm/blob/slurm-25-11-9-1/src/common/spank.c)
 for files in `plugstack.conf.d`. An include of anything else makes the scan
-incomplete.
+incomplete. Every Pyxis line is judged: Slurm 25.11.9 means to load a plugin
+once, but its check compares two copies of the name by address, so a second
+line loads too. With more than one, the scan notes that it does not judge which
+`runtime_path` takes effect.
 
 **Left alone on purpose.** `user bind control`, `mount dev`, `mount home`,
 `ENROOT_RESTRICT_DEV` and the like decide what a user sees of the host inside
