@@ -4,8 +4,11 @@
 package correlate
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/gustcol/gpuwarden/pkg/telemetry"
 )
 
 const plugin = "nvidia-device-plugin-daemonset-x7k2p"
@@ -90,5 +93,58 @@ func TestPlatformHintOnlyForPlatformShapes(t *testing.T) {
 	f := one(t, analyzeDeclared(t, w), IDOutsideJob)
 	if strings.Contains(strings.Join(f.Notes, "\n"), "--platform-namespaces") {
 		t.Errorf("hint on an ordinary pod: %v", f.Notes)
+	}
+}
+
+// A note names only some pods. The report has all of them.
+func TestReportListsEveryDeclaredPod(t *testing.T) {
+	w := base()
+	for i := range 15 {
+		daemon(w, "kube-system", fmt.Sprintf("plugin-%02d", i), "DaemonSet")
+	}
+	rep := analyzeDeclared(t, w, "kube-system")
+	got := status(rep, IDOutsideJob).DeclaredPlatformPods
+	if len(got) != 15 || got[0].Pod != "plugin-00" || got[14].Pod != "plugin-14" || got[14].Node != "n1" {
+		t.Errorf("declared pods = %+v", got)
+	}
+	if status(analyzeDeclared(t, w), IDOutsideJob).DeclaredPlatformPods != nil {
+		t.Error("pods listed without a declaration")
+	}
+}
+
+// One record that says DaemonSet must not speak for the others.
+func TestEveryRecordMustSayDaemonSet(t *testing.T) {
+	for _, other := range []string{"", "None", "Deployment"} {
+		for _, at := range []int{0, 10, -1} {
+			w := base()
+			daemon(w, "kube-system", plugin, "DaemonSet")
+			var pods []int
+			for i := range w.recs {
+				if w.recs[i].Type == telemetry.TypePod && w.recs[i].Pod == plugin {
+					pods = append(pods, i)
+				}
+			}
+			if at < 0 { // all but the last
+				for _, i := range pods[:len(pods)-1] {
+					w.recs[i].OwnerKind = other
+				}
+			} else {
+				w.recs[pods[at]].OwnerKind = other
+			}
+			rep := analyzeDeclared(t, w, "kube-system")
+			one(t, rep, IDOutsideJob)
+			if n := len(status(rep, IDOutsideJob).DeclaredPlatformPods); n != 0 {
+				t.Errorf("owner %q at %d: %d pods listed", other, at, n)
+			}
+		}
+	}
+}
+
+func TestHintSaysWhenOwnerIsMissing(t *testing.T) {
+	w := base()
+	daemon(w, "kube-system", plugin, "")
+	text := strings.Join(one(t, analyzeDeclared(t, w), IDOutsideJob).Notes, "\n")
+	if !strings.Contains(text, "no ownerKind") || strings.Contains(text, "declare it with") {
+		t.Errorf("hint: %q", text)
 	}
 }

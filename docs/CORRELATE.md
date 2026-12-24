@@ -119,7 +119,9 @@ are from ANM-001.
 A device plugin or exporter installed in another namespace, such as
 `kube-system`, is reported. If tenants cannot create pods there, name it with
 `--platform-namespaces`. A GPU process of a DaemonSet pod in a declared
-namespace then is no XLR-001 evidence, and a note names the pod. GPU usage
+namespace then is no XLR-001 evidence, as long as every record of the pod says
+that a DaemonSet owns it. A note names the pods, and `declaredPlatformPods` in
+the JSON report lists all of them. GPU usage
 attributed to the pod still counts, and no other rule changes. This option is
 about pods; `--platform-tenants` is about who may talk to whom (XLR-004).
 [TELEMETRY.md](TELEMETRY.md#anomaly-model) says what the declaration trusts.

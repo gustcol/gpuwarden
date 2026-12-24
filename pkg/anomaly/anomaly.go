@@ -207,7 +207,7 @@ func AnalyzeDeclared(recs []telemetry.Record, cfg Config) ([]Finding, []Platform
 	for _, k := range keys {
 		e.tick(k.t, k.node, ticks[k])
 	}
-	return e.results(), sortPlatformPods(e.declared)
+	return e.results(), SortPlatformPods(e.declared)
 }
 
 type podKey struct{ ns, pod string }
@@ -216,6 +216,17 @@ type podEntry struct {
 	req        int
 	owner      string
 	unresolved int // DRA claims the agent could not resolve to a DeviceClass
+	// notDaemonSet is the owner of the first record of the pod in this round
+	// that does not say DaemonSet, or nil when all do.
+	notDaemonSet *string
+}
+
+// platformOwner is the owner that decides whether a declaration covers the pod.
+func (p podEntry) platformOwner() string {
+	if p.notDaemonSet != nil {
+		return *p.notDaemonSet
+	}
+	return p.owner
 }
 
 type engine struct {
@@ -235,7 +246,14 @@ func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {
 		if r.Type != telemetry.TypePod || r.GPURequest == nil {
 			continue
 		}
-		inv[podKey{r.Namespace, r.Pod}] = podEntry{*r.GPURequest, r.OwnerKind, r.UnresolvedClaims}
+		k := podKey{r.Namespace, r.Pod}
+		ent := podEntry{req: *r.GPURequest, owner: r.OwnerKind, unresolved: r.UnresolvedClaims}
+		if prev, ok := inv[k]; ok && prev.notDaemonSet != nil {
+			ent.notDaemonSet = prev.notDaemonSet
+		} else if r.OwnerKind != "DaemonSet" {
+			ent.notDaemonSet = &r.OwnerKind
+		}
+		inv[k] = ent
 		if *r.GPURequest > 0 {
 			nsHasGPUPod[r.Namespace] = true
 		}
@@ -295,7 +313,7 @@ func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {
 				e.add(e.unresolvedFinding(node, r.Namespace, r.Pod, ent.unresolved,
 					"has a process holding "+quoteList(r.Devices)+" open", "", 0), t)
 			} else if ok && ent.req == 0 {
-				if DeclaredPlatformPod(e.cfg.PlatformNamespaces, r.Namespace, ent.owner) {
+				if DeclaredPlatformPod(e.cfg.PlatformNamespaces, r.Namespace, ent.platformOwner()) {
 					e.declared = append(e.declared, PlatformPod{Node: node, Namespace: r.Namespace, Pod: r.Pod})
 					continue
 				}
@@ -306,7 +324,7 @@ func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {
 				reason := fmt.Sprintf("A process (pid %d) in pod %s/%s on node %s has %s open, but the pod requests no GPU. "+
 					"It reaches the device without going through the device plugin.",
 					pid, r.Namespace, r.Pod, node, quoteList(r.Devices))
-				if hint := PlatformHint(e.cfg.PlatformNamespaces, r.Namespace, r.Pod, ent.owner); hint != "" {
+				if hint := PlatformHint(e.cfg.PlatformNamespaces, r.Namespace, r.Pod, ent.platformOwner()); hint != "" {
 					reason += " " + hint
 				}
 				e.add(Finding{

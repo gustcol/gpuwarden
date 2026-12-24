@@ -355,11 +355,13 @@ Things to know:
   gpuwarden anomaly --in telemetry.jsonl --platform-namespaces gpu-operator
   ```
 
-  A pod in a declared namespace that the inventory records as owned by a
-  DaemonSet is then named in a note (all of them in the JSON field
-  `declaredPlatformPods`) and gets no ANM-002. ANM-001 (with its exemption
+  A pod in a declared namespace is then named in a note and gets no ANM-002,
+  but only when every record of it says that a DaemonSet owns it. The JSON
+  output has all of them: `declaredPlatformPods` at the top for `anomaly`, and
+  in the XLR-001 entry of `rules` for `correlate`. ANM-001 (with its exemption
   above), ANM-005, ANM-006, ANM-007 and the baselines run as before. Other pods
-  in that namespace are still reported, and so is a record without `ownerKind`.
+  in that namespace are still reported, and so is a pod with a record that has
+  no `ownerKind`.
   Name only namespaces that tenants cannot create pods in: whoever can create a
   DaemonSet there can hold a GPU without this finding. Without the option, the
   text of an ANM-002 finding for a pod that looks like one of these names the

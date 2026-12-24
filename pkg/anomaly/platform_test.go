@@ -54,7 +54,7 @@ func TestOnlyDaemonSetPodsAreDeclaredPlatformPods(t *testing.T) {
 			t.Errorf("owner %q: findings %s, declared %+v", owner, ids(fs), declared)
 			continue
 		}
-		if !strings.Contains(fs[0].Reason, "not recorded as owned by a DaemonSet") {
+		if !strings.Contains(fs[0].Reason, "not every record of this pod") {
 			t.Errorf("owner %q: reason %q", owner, fs[0].Reason)
 		}
 	}
@@ -107,7 +107,7 @@ func TestPlatformLookingHolderNamesTheOption(t *testing.T) {
 	}{
 		{pluginPod, "DaemonSet", true},
 		{"nvidia-dcgm-exporter-abcde", "DaemonSet", true},
-		{"nvidia-dcgm-exporter-abcde", "", true},
+		{"nvidia-dcgm-exporter-abcde", "", true}, // it says what is missing
 		{"nvidia-dcgm-exporter-abcde", "Deployment", false},
 		{"miner", "DaemonSet", false},
 		{"x-nvidia-device-plugin-a", "DaemonSet", false},
@@ -120,5 +120,22 @@ func TestPlatformLookingHolderNamesTheOption(t *testing.T) {
 		if got := strings.Contains(fs[0].Reason, "--platform-namespaces"); got != c.want {
 			t.Errorf("%s owner %q: hint = %v, reason %q", c.pod, c.owner, got, fs[0].Reason)
 		}
+	}
+}
+
+func TestHintSaysWhenOwnerIsMissing(t *testing.T) {
+	fs := Analyze(holding("kube-system", pluginPod, ""), DefaultConfig())
+	if ids(fs) != "ANM-002/high" || !strings.Contains(fs[0].Reason, "no ownerKind") || strings.Contains(fs[0].Reason, "declare it with") {
+		t.Errorf("%s: %+v", ids(fs), fs)
+	}
+}
+
+// Two records of one pod in one round: the DaemonSet one does not win.
+func TestEveryRecordOfARoundMustSayDaemonSet(t *testing.T) {
+	recs := holding("plat", "plugin", "None")
+	recs = append(recs, podRec("plat", "plugin", 0, "DaemonSet"))
+	fs, declared := AnalyzeDeclared(recs, declaring("plat"))
+	if ids(fs) != "ANM-002/high" || len(declared) != 0 {
+		t.Errorf("%s, declared %+v", ids(fs), declared)
 	}
 }

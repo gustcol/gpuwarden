@@ -57,4 +57,8 @@ func TestCorrelatePlatformNamespaces(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "declared") || !strings.Contains(out, "kube-system/nvidia-dcgm-exporter-x7k2p") {
 		t.Errorf("declared: code %d\n%s", code, out)
 	}
+	_, out, _ = correlateCode(t, append(args, "--format", "json", "--platform-namespaces", "kube-system")...)
+	if !strings.Contains(out, `"declaredPlatformPods"`) || !strings.Contains(out, `"pod": "nvidia-dcgm-exporter-x7k2p"`) {
+		t.Errorf("json: %s", out)
+	}
 }

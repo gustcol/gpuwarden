@@ -172,11 +172,11 @@ func ruleOutsideJob(ix *index) ruleOut {
 					continue
 				}
 				if j := ix.podAt(k, r.Time); j != nil {
-					if anomaly.DeclaredPlatformPod(ix.cfg.PlatformNamespaces, k.Namespace, j.OwnerKind) {
+					if anomaly.DeclaredPlatformPod(ix.cfg.PlatformNamespaces, k.Namespace, j.platformOwner()) {
 						declared = append(declared, anomaly.PlatformPod{Node: k.Node, Namespace: k.Namespace, Pod: k.Pod})
 						continue
 					}
-					hint = anomaly.PlatformHint(ix.cfg.PlatformNamespaces, k.Namespace, k.Pod, j.OwnerKind)
+					hint = anomaly.PlatformHint(ix.cfg.PlatformNamespaces, k.Namespace, k.Pod, j.platformOwner())
 				}
 			case r.PodUID != "":
 				switch {
@@ -326,6 +326,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 	} else if ix.ds.scontrol.given {
 		out.unjudged = append(out.unjudged, "the scontrol input was not used: it needs the sacct output to say which job held which node")
 	}
+	out.platformPods = anomaly.SortPlatformPods(declared)
 	if note := anomaly.PlatformNote(declared); note != "" {
 		out.notes = append(out.notes, note)
 	}

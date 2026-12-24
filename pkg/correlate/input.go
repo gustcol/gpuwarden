@@ -118,6 +118,19 @@ type Job struct {
 	UID              string
 	UnresolvedClaims int
 	OwnerKind        string
+	// notDaemonSet is set when a record of the pod does not say that a
+	// DaemonSet owns it; otherOwner is what the first such record says.
+	notDaemonSet bool
+	otherOwner   string
+}
+
+// platformOwner is the owner that decides whether a platform declaration
+// covers the pod: DaemonSet only when every record of it says so.
+func (j *Job) platformOwner() string {
+	if j.notDaemonSet {
+		return j.otherOwner
+	}
+	return j.OwnerKind
 }
 
 // Dataset is everything that was read. Build it with NewDataset and the Add
