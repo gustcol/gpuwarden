@@ -259,7 +259,7 @@
           "id": "rule-slurm-keys",
           "title": "Slurm keys and ports in Kubernetes",
           "summary": "Who can read the keys that Slurm keeps in the cluster, open a shell in its pods, or reach its control ports from another namespace.",
-          "status": "next",
+          "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "The rules find an open setup on a Slinky test cluster and stay quiet on a closed one."
@@ -268,7 +268,7 @@
           "id": "rule-two-schedulers",
           "title": "One GPU, two schedulers",
           "summary": "Slurm and Kubernetes can both hand out the GPUs of one node without knowing of each other. Report nodes where that is possible.",
-          "status": "next",
+          "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "A node open to both schedulers is reported, and a node kept for one of them is not."
@@ -277,7 +277,7 @@
           "id": "rule-hpc-containers",
           "title": "Apptainer and Enroot settings",
           "summary": "Read the settings of the container tools that Slurm sites use, Apptainer and Enroot with Pyxis, and report the ones that weaken the separation between users.",
-          "status": "later",
+          "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "Each rule has a failing and a passing example, and has been tried on a Slurm lab with both tools."
@@ -330,7 +330,7 @@
           "id": "probe-shared-gpu",
           "title": "Fault and memory isolation on a shared GPU",
           "summary": "A probe that checks whether one client of a time-sliced or MPS GPU can read another's memory or take it down with a fault.",
-          "status": "blocked",
+          "status": "active",
           "scenarios": [],
           "needs": [
             "Exclusive GPU",
@@ -395,7 +395,7 @@
           "id": "xid",
           "title": "Driver faults tied to a pod",
           "summary": "Record GPU driver faults and name the pods that were on that GPU at the time.",
-          "status": "later",
+          "status": "active",
           "scenarios": [],
           "needs": [
             "One GPU node"
@@ -601,7 +601,7 @@
           "id": "waste-idle",
           "title": "Idle GPU reservations",
           "summary": "Jobs that hold GPUs and leave them idle. Reported as waste, low severity, with neutral wording.",
-          "status": "next",
+          "status": "active",
           "scenarios": [
             "S2"
           ],
