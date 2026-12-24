@@ -306,15 +306,38 @@ spec:
         !(has(dyn(object).metadata.resourceVersion) &&
         size(dyn(object).metadata.resourceVersion) < 20 &&
         dyn(object).metadata.resourceVersion.matches('^0*[1-9][0-9]{0,18}$'))))
-    # An update that leaves the pod spec as it was is let through, so that
-    # finalizers can be removed and namespaces deleted.
+    # The pod annotations, of the pod or of the template.
+    - name: annotations
+      expression: |-
+        dyn(object).kind == 'Pod' ? (has(dyn(object).metadata.annotations) ? dyn(object).metadata.annotations : {}) :
+        dyn(object).kind == 'CronJob' ? (has(dyn(object).spec.jobTemplate.spec.template.metadata) &&
+          has(dyn(object).spec.jobTemplate.spec.template.metadata.annotations) ?
+          dyn(object).spec.jobTemplate.spec.template.metadata.annotations : {}) :
+        has(dyn(object).spec.template) && has(dyn(object).spec.template.metadata) &&
+          has(dyn(object).spec.template.metadata.annotations) ? dyn(object).spec.template.metadata.annotations : {}
+    # An update that leaves the pod spec and the annotations that name devices as
+    # they were is let through, so that finalizers can be removed and namespaces
+    # deleted.
     - name: unchanged
       expression: |-
         oldObject != null && has(dyn(oldObject).kind) &&
         variables.spec == (
         dyn(oldObject).kind == 'Pod' ? dyn(oldObject).spec :
         dyn(oldObject).kind == 'CronJob' ? dyn(oldObject).spec.jobTemplate.spec.template.spec :
-        has(dyn(oldObject).spec.template) ? dyn(oldObject).spec.template.spec : {})
+        has(dyn(oldObject).spec.template) ? dyn(oldObject).spec.template.spec : {}) &&
+        [
+        dyn(oldObject).kind == 'Pod' ? (has(dyn(oldObject).metadata.annotations) ? dyn(oldObject).metadata.annotations : {}) :
+        dyn(oldObject).kind == 'CronJob' ? (has(dyn(oldObject).spec.jobTemplate.spec.template.metadata) &&
+          has(dyn(oldObject).spec.jobTemplate.spec.template.metadata.annotations) ?
+          dyn(oldObject).spec.jobTemplate.spec.template.metadata.annotations : {}) :
+        has(dyn(oldObject).spec.template) && has(dyn(oldObject).spec.template.metadata) &&
+          has(dyn(oldObject).spec.template.metadata.annotations) ? dyn(oldObject).spec.template.metadata.annotations : {}].exists(o,
+          o == variables.annotations ||
+          size(o) <= 256 && size(variables.annotations) <= 256 &&
+          [o.filter(k, k.startsWith('cdi.k8s.io/') || k == 'nvidia.cdi.k8s.io' || k == 'nvidia.cdi.k8s.io/pod' || k.startsWith('nvidia.cdi.k8s.io/container.'))].exists(before,
+            [variables.annotations.filter(k, k.startsWith('cdi.k8s.io/') || k == 'nvidia.cdi.k8s.io' || k == 'nvidia.cdi.k8s.io/pod' || k.startsWith('nvidia.cdi.k8s.io/container.'))].exists(now,
+              size(now) <= 16 && size(now) == size(before) && now.all(k,
+                before.exists(j, j == k && o[j] == variables.annotations[k])))))
   validations:
     - expression: |-
         variables.unchanged || !([variables.pinned].exists(pinned,
@@ -360,6 +383,23 @@ spec:
                             t.contains('..') && t.matches(r'(^|/)\.\.(/|$)') ||
                             t.matches(r'(?s)^(\.?/)*var(/+\.)*/+run(/+\.)*/+nvidia-container-devices([^/]|(/+\.)*/+([^/.]|\.[^/]))')))))))))))
       message: "GPW-009: a hostPath volume is mounted under /var/run/nvidia-container-devices, which asks NVIDIA's container toolkit for devices past the scheduler, with a GPU request too. Remove the mount and request the GPU as a resource. A path over 128 characters, more than 4 such mounts or 64 mounts in a container, or more than 64 containers are reported without being read."
+    - expression: |-
+        variables.unchanged || !([variables.annotations].exists(a,
+          [variables.spec].exists(s,
+            size(a) > 256 || [a.filter(k, k.startsWith('cdi.k8s.io/') || k == 'nvidia.cdi.k8s.io' || k == 'nvidia.cdi.k8s.io/pod' || k.startsWith('nvidia.cdi.k8s.io/container.'))].exists(keys,
+              size(keys) > 16 || keys.exists(k,
+                size(a[k]) > 2048 || (k.startsWith('cdi.k8s.io/') ?
+                  a[k].matches(r'(^|,)(all|[0-9]+(:[0-9]+)?|(GPU|MIG)-[^,]+)(,|$)') || a[k].matches(r'(^|,)(nvidia\.com/(gpu|imex-channel)|(management|runtime)\.nvidia\.com/gpu|k8s\.device-plugin\.nvidia\.com/(gpu|imex-channel)|k8s\.gpu\.nvidia\.com/(device|claim))=[^,]') :
+                  a[k].matches(r'(^|,)(nvidia\.com/(gpu|imex-channel)|(management|runtime)\.nvidia\.com/gpu|k8s\.device-plugin\.nvidia\.com/(gpu|imex-channel)|k8s\.gpu\.nvidia\.com/(device|claim))=[^,]') && !a[k].contains('management.nvidia.com/gpu') && [
+                    has(s.containers) ? s.containers : [],
+                    has(s.initContainers) ? s.initContainers : [],
+                    has(s.ephemeralContainers) ? s.ephemeralContainers : []].exists(l,
+                    size(l) > 64 || l.exists(c,
+                      k == 'nvidia.cdi.k8s.io/container.' + c.name ||
+                      !keys.exists(j, j == 'nvidia.cdi.k8s.io/container.' + c.name) &&
+                      (k == 'nvidia.cdi.k8s.io/pod' ||
+                      k == 'nvidia.cdi.k8s.io' && !keys.exists(j, j == 'nvidia.cdi.k8s.io/pod'))))))))))
+      message: "GPW-009: a pod annotation (cdi.k8s.io/ or nvidia.cdi.k8s.io) names an NVIDIA device for a runtime to inject past the scheduler, with a GPU request too. Remove the annotation and request the GPU as a resource. More than 256 annotations, more than 16 of these two kinds, or one with a value over 2048 characters are reported without being read."
 ---
 apiVersion: policies.kyverno.io/v1
 kind: ValidatingPolicy

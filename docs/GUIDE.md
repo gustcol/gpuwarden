@@ -615,7 +615,17 @@ cluster accepts that CA for logins. Check both before you rely on a label.
 
 The plain label has run on a live k3s v1.35.12 with the GPU Operator. Without
 the two users above it was refused, and with them two labeled namespaces were
-grouped into one tenant. It has not run against a real Capsule.
+grouped into one tenant.
+
+Capsule v0.16.1 has run on Kubernetes 1.35.8 in kind, with two tenants, one of
+them with two namespaces that their owner created. The label and a tenant map
+both grouped the two, and the other tenant was still reported. A tenant owner
+who changed the label of an own namespace got it back, and Capsule's webhooks
+refused the other tries to move a namespace from one tenant to another, or into
+one. So did they for a service account that may patch every namespace. The scan
+used the label once Capsule's namespace was declared as platform and, on
+kubeadm clusters such as kind, `User:kube-apiserver-kubelet-client` too.
+Capsule's administrators were not tried.
 
 The scan can't see everything that writes a label. Access outside RBAC (cloud
 IAM, an authorization webhook) is invisible to it, and so is who wrote the label
@@ -3780,7 +3790,8 @@ All of them only report. Nothing is rejected until you change that.
 
 The first two forms judge a new object, and an update that changes its pod
 spec, ephemeral containers and images included. An update that leaves the pod
-spec as it was is let through without a warning.
+spec as it was is let through without a warning. GPW-009 also judges an update
+that adds or changes a CDI annotation, on a running pod or in a template.
 
 Expect warnings from node agents. Anything that mounts `/`, `/dev`, `/run` or
 `/var/lib/kubelet` from the host is reported under GPW-008, monitoring, log and
@@ -3919,6 +3930,9 @@ after a restart or an eviction too.
     more than 64 mounts in one container (the service account token
     that a pod gets counts), more than 4 whose path holds
     `nvidia-container-devices`, or one of those over 128 characters.
+  - GPW-009: more than 256 annotations on a pod or template, more than 16
+    that start with `cdi.k8s.io/` or name `nvidia.cdi.k8s.io`, or a value of
+    one of those over 2048 characters.
   - A request is not counted in a container with more than 16 limits or more
     than 4 `nvidia.com/` names, and for GPW-047 in a list of more than 64
     containers.
@@ -3939,8 +3953,17 @@ after a restart or an eviction too.
 - Without a counted request, GPW-009 reports `NVIDIA_VISIBLE_DEVICES` with any
   `valueFrom`, because the value can't be read here. The scan resolves
   ConfigMaps and fields of the pod. A variable that comes from `envFrom` or
-  from the image is not seen. Neither is a host path behind a
-  PersistentVolume, or a CDI annotation. The scan reports both.
+  from the image is not seen.
+- GPW-009 does not see a host path behind a PersistentVolume. The pod only
+  names a claim, and admission can't look up the claim or its volume. The scan
+  does, so keep running it, and don't let tenants create PersistentVolumes.
+- GPW-009 reports a pod annotation that names an NVIDIA GPU or IMEX channel
+  under `cdi.k8s.io/` or `nvidia.cdi.k8s.io`, with a GPU request too, as the
+  scan does. It also reports a device named `none` or `void`, which the scan
+  leaves out. Like the scan, it says nothing about devices of other kinds.
+  An `nvidia.cdi.k8s.io` value that names a `management.nvidia.com/gpu` device
+  gets no warning. NVIDIA's plugin injects nothing for it outside the
+  namespaces you allow, and the scan lists it as not judged.
 - GPW-009 reports a host path mounted under
   `/var/run/nvidia-container-devices` with a GPU request too. A mount with a
   `subPath` is left alone. A mount path with `..` that names that directory is
@@ -3984,13 +4007,19 @@ Run only the lines for what you installed.
 ### What has been tried
 
 On Kubernetes 1.35.8 in kind, with ValidatingAdmissionPolicy and with Kyverno
-1.20.0:
+1.20.0, as shipped and with `Deny` and `Fail`:
 
 - The fixtures in `test/fixtures/policies` got the same answers as the scan,
   apart from the DRA case above and the ReplicaSet that Kyverno skips at
-  admission.
-- Under `Deny` a new object and a changed pod spec were rejected, and objects
-  made before could be scaled and deleted, with their namespace.
+  admission. Kyverno's background reports listed that one too.
+- Under `Deny` the bad objects were rejected and the good ones created. An
+  object made before could be scaled, labeled and given other annotations, and
+  a device annotation could be removed, but not added or changed.
+
+Tried before the annotation check was added:
+
+- Under `Deny` a changed pod spec was rejected, and objects made before could
+  be deleted, with their namespace.
 - Pods built to be as expensive as possible, up to about 1.2 MB, were reported
   by both, except for the memory case above under Kyverno.
 - With Kyverno's processes stopped, a matched create took about 2 seconds.
@@ -4008,7 +4037,9 @@ expressions were evaluated with the CEL library that release uses
 ([compliance-sdk](https://github.com/ComplianceAsCode/compliance-sdk)) against
 the `caught` and `pass` fixtures, read back from a kind cluster one object at a
 time. Each got the answer the scan gives. ReplicaSets and
-ReplicationControllers were left out, since these rules don't read them.
+ReplicationControllers were left out, since these rules don't read them. The
+annotation check was added to GPW-009 after that run. The CRD still accepts the
+rule, and it has been evaluated with cel-go only.
 
 ## Roadmap
 

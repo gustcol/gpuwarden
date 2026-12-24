@@ -52,3 +52,13 @@
 {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "mount-devices", "namespace": "gpwt-team"}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "volumeMounts": [{"name": "d", "mountPath": "/var/run/nvidia-container-devices/all"}]}], "volumes": [{"name": "d", "hostPath": {"path": "/dev/null"}}]}}
 ---
 {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "mount-devices-with-gpu", "namespace": "gpwt-team"}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "volumeMounts": [{"name": "d", "mountPath": "/var/run/nvidia-container-devices/all"}], "resources": {"limits": {"nvidia.com/gpu": "1"}}}], "volumes": [{"name": "d", "hostPath": {"path": "/dev/null"}}]}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "cdi-annotation", "namespace": "gpwt-team", "annotations": {"cdi.k8s.io/x": "nvidia.com/gpu=all"}}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10"}]}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "cdi-annotation-with-gpu", "namespace": "gpwt-team", "annotations": {"cdi.k8s.io/x": "vendor.example/dev=a,nvidia.com/gpu=1"}}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "resources": {"limits": {"nvidia.com/gpu": "1"}}}]}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "nri-annotation", "namespace": "gpwt-team", "annotations": {"nvidia.cdi.k8s.io/container.c": "nvidia.com/gpu=all"}}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10"}]}}
+---
+{"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": "nri-template", "namespace": "gpwt-team"}, "spec": {"selector": {"matchLabels": {"app": "nri-template"}}, "template": {"metadata": {"labels": {"app": "nri-template"}, "annotations": {"nvidia.cdi.k8s.io/pod": "nvidia.com/gpu=0"}}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10"}]}}, "replicas": 0}}
+---
+{"apiVersion": "batch/v1", "kind": "CronJob", "metadata": {"name": "cdi-cron", "namespace": "gpwt-team"}, "spec": {"schedule": "0 0 1 1 *", "suspend": true, "jobTemplate": {"spec": {"template": {"metadata": {"annotations": {"cdi.k8s.io/x": "all"}}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10"}], "restartPolicy": "Never"}}}}}}

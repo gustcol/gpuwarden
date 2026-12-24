@@ -287,7 +287,7 @@ func TestPolicyFormsShareTheirExpressions(t *testing.T) {
 		variables, _ := vap[id].Spec["variables"].([]any)
 		for _, v := range variables {
 			m, _ := v.(map[string]any)
-			if m["name"] != "spec" && m["name"] != "unchanged" && m["name"] != "pinned" && !strings.Contains(squash(c), squash("["+m["expression"].(string)+"].exists(")) {
+			if m["name"] != "spec" && m["name"] != "annotations" && m["name"] != "unchanged" && m["name"] != "pinned" && !strings.Contains(squash(c), squash("["+m["expression"].(string)+"].exists(")) {
 				t.Errorf("%s: the CustomRule lacks the list of %v", id, m["name"])
 			}
 		}

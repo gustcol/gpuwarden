@@ -30,3 +30,9 @@
 {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "mount-subpath", "namespace": "gpwt-team"}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "volumeMounts": [{"name": "d", "mountPath": "/var/run/nvidia-container-devices/all", "subPath": "x"}]}], "volumes": [{"name": "d", "hostPath": {"path": "/dev/null"}}]}}
 ---
 {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "mount-emptydir", "namespace": "gpwt-team"}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "volumeMounts": [{"name": "d", "mountPath": "/var/run/nvidia-container-devices/all"}]}], "volumes": [{"name": "d", "emptyDir": {}}]}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "annotation-other-vendor", "namespace": "gpwt-team", "annotations": {"cdi.k8s.io/x": "vendor.example/dev=a", "nvidia.com/gpu": "all"}}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10"}]}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "annotation-no-device", "namespace": "gpwt-team", "annotations": {"cdi.k8s.io/x": "nvidia.com/gpu=", "nvidia.cdi.k8s.io/other": "nvidia.com/gpu=all"}}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10"}]}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "annotation-other-container", "namespace": "gpwt-team", "annotations": {"nvidia.cdi.k8s.io/container.z": "nvidia.com/gpu=all"}}, "spec": {"containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10"}]}}
