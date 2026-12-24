@@ -186,8 +186,7 @@ func AnalyzeDeclared(recs []telemetry.Record, cfg Config) ([]Finding, []Platform
 	}
 	cfg = cfg.withIdleDefaults()
 	e := &engine{cfg: cfg, series: map[string]*series{}, found: map[string]*Finding{},
-		idle: newIdleTracker(cfg), longestIdle: map[*Finding]time.Duration{}, xid: xidTracker{last: map[gpuKey]int{}, held: map[gpuKey]holders{}, gone: map[gpuKey]bool{},
-			rounds: map[string]time.Time{}, read: map[string]time.Time{}}}
+		idle: newIdleTracker(cfg), longestIdle: map[*Finding]time.Duration{}}
 	e.hostAllow = map[string]bool{}
 	for _, h := range cfg.HostAllow {
 		e.hostAllow[h] = true

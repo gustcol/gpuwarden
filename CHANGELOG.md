@@ -13,13 +13,17 @@ the text of the GitHub release. The version rules are in
   thresholds. Time without utilization samples is not judged.
 - The agent records the last GPU driver fault code (Xid) from dcgm-exporter in
   a new `gpu_xid` record, and `anomaly` reports a new fault with the pods that
-  held the GPU (ANM-009). It does not say which of them caused it.
+  held the GPU (ANM-009). It does not say which of them caused it. A fault that
+  follows a gap in the data is low severity and says so.
+- A negative GPU utilization from dcgm-exporter is a missing value.
 - A recording shorter than an hour counts ANM-008 as not evaluated in
   `--metrics`, so such a run is no longer complete.
+- The JSON field `notEvaluated` of `anomaly` lists every rule that could not be
+  evaluated, with a reason.
 - DCGM has no Xid value before a GPU's first fault. ANM-009 then says so in the
   notes, in the JSON field `notEvaluated` and in
   `gpuwarden_rule_not_evaluated`, and does not make the run incomplete.
-- Both can make `anomaly --fail-on low` or `--fail-on medium` exit 1 where it
+- ANM-008 and ANM-009 can make `anomaly --fail-on low` or `--fail-on medium` exit 1 where it
   did not before.
 - `node-check --gpu-memory-file` reads saved `nvidia-smi --query-gpu` output and
   adds two checks. `gpu-memory` warns when ECC is off on a GPU that has it, when

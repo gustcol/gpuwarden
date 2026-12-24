@@ -112,6 +112,8 @@ func TestDCGMUnusableValues(t *testing.T) {
 	for _, v := range []string{"1", "1.5", "4"} {
 		wantValues(t, "ratio "+v, fb+line("DCGM_FI_DEV_GPU_UTIL_RATIO", v), "1", "100")
 	}
+	// Under the old name too: a negative value is not an idle GPU.
+	wantValues(t, "old util -1", line("DCGM_FI_DEV_FB_USED", "1")+line("DCGM_FI_DEV_GPU_UTIL", "-1"), "1", "none")
 	util := line("DCGM_FI_DEV_GPU_UTIL_RATIO", "0.5")
 	for _, v := range []string{"-1", "NaN", "+Inf"} {
 		wantValues(t, "bytes "+v, util+line("DCGM_FI_DEV_FB_USED_BYTES", v), "none", "50")

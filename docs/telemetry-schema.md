@@ -95,7 +95,8 @@ without any for `proc` was made by an older agent or without `--host-pid`.
 
 With source `dcgm` there is only `ok`: the exporter was scraped and served GPU
 usage, so a GPU the round does not name had no pod and no Xid value then. It is
-written since `gpu_xid`, when the round has other records. The fields below and
+written since `gpu_xid`, when the round has other records. ANM-009 dates a
+fault only when the round before has this record or a `gpu_xid`. The fields below and
 the rules on gaps are about `proc`.
 
 | Field | Type | Notes |

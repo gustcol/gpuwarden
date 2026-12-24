@@ -62,6 +62,31 @@ type idleStretch struct {
 	total, busy time.Duration // sampled
 }
 
+type idleName struct{ node, ns, pod string }
+
+// idleSpan is how long pods of one name were held on a node, and how much of
+// that time was not judged. A pod created again under its name adds to it.
+type idleSpan struct {
+	at                 time.Time // the last round that held the name
+	judged             bool      // in that round
+	held, missing, far time.Duration
+}
+
+// hold adds the time since the node's round before, if it held the name too.
+func (sp *idleSpan) hold(t, before time.Time, judged bool) {
+	if !sp.at.IsZero() && sp.at.Equal(before) {
+		d := t.Sub(before)
+		sp.held += d
+		switch {
+		case d > maxStep:
+			sp.far += d
+		case !judged || !sp.judged:
+			sp.missing += d
+		}
+	}
+	sp.at, sp.judged = t, judged
+}
+
 // idleSample is one pod in one round.
 type idleSample struct {
 	key   idleKey
@@ -74,11 +99,12 @@ type idleTracker struct {
 	cfg    Config
 	ignore map[string]bool
 	pods   map[idleKey]*idlePod
+	names  map[idleName]*idleSpan
 	rounds map[string]time.Time // node -> its last round
 }
 
 func newIdleTracker(cfg Config) *idleTracker {
-	it := &idleTracker{cfg: cfg, ignore: map[string]bool{}, pods: map[idleKey]*idlePod{}, rounds: map[string]time.Time{}}
+	it := &idleTracker{cfg: cfg, ignore: map[string]bool{}, pods: map[idleKey]*idlePod{}, names: map[idleName]*idleSpan{}, rounds: map[string]time.Time{}}
 	for _, ns := range cfg.IgnoreNamespaces {
 		it.ignore[ns] = true
 	}
@@ -109,7 +135,7 @@ func (it *idleTracker) round(t time.Time, node string, recs []telemetry.Record) 
 		}
 		u.gpus[r.GPU] = true
 		switch {
-		case r.GPUUtilPercent == nil:
+		case r.GPUUtilPercent == nil || *r.GPUUtilPercent < 0:
 			u.missing = true
 		case *r.GPUUtilPercent >= it.cfg.IdleUtil:
 			u.busy = true
@@ -119,6 +145,15 @@ func (it *idleTracker) round(t time.Time, node string, recs []telemetry.Record) 
 	// breaks the chain: the time across it is not counted.
 	before := it.rounds[node]
 	it.rounds[node] = t
+	// A round with no pod record at all has lost the inventory, or the node
+	// is empty. Usage of a known pod says that it is still there.
+	if !slices.ContainsFunc(recs, func(r telemetry.Record) bool { return r.Type == telemetry.TypePod }) {
+		for k := range usage {
+			if sp := it.names[idleName{node, k.ns, k.pod}]; sp != nil {
+				sp.hold(t, before, false)
+			}
+		}
+	}
 	var out []idleSample
 	seen := map[idleKey]bool{}
 	for _, r := range recs {
@@ -145,9 +180,14 @@ func (it *idleTracker) round(t time.Time, node string, recs []telemetry.Record) 
 			s.state = idleYes
 		}
 		p.missing.round(true, s.state == idleUnjudged)
+		n := idleName{node, r.Namespace, r.Pod}
+		if it.names[n] == nil {
+			it.names[n] = &idleSpan{}
+		}
+		it.names[n].hold(t, before, s.state != idleUnjudged)
 		if s.state != idleUnjudged {
 			d := t.Sub(p.prev)
-			if p.prev.Equal(before) && d > maxStep {
+			if !p.prev.IsZero() && p.prev.Equal(before) && d > maxStep {
 				p.far++
 			}
 			if p.prev.Equal(before) && d > 0 && d <= maxStep {
@@ -228,9 +268,9 @@ func assessIdle(recs []telemetry.Record, cfg Config) idleCoverage {
 	for _, r := range byRound(recs) {
 		it.round(r.t, r.node, r.recs)
 	}
+	// The pods of one name that never held their GPUs for IdleAfter.
 	type named struct {
 		pods        int
-		covered     bool
 		total, busy time.Duration
 	}
 	byName := map[string]*named{}
@@ -244,10 +284,11 @@ func assessIdle(recs []telemetry.Record, cfg Config) idleCoverage {
 			n = &named{}
 			byName[name] = n
 		}
-		n.pods++
-		n.covered = n.covered || p.covered
-		n.total += p.total
-		n.busy += p.busy
+		if !p.covered {
+			n.pods++
+			n.total += p.total
+			n.busy += p.busy
+		}
 		if p.last.Sub(p.first) < cfg.IdleAfter {
 			continue
 		}
@@ -259,8 +300,31 @@ func assessIdle(recs []telemetry.Record, cfg Config) idleCoverage {
 		}
 	}
 	for name, n := range byName {
-		if n.pods > 1 && !n.covered && n.total >= cfg.IdleAfter && float64(n.busy) <= idleTolerance*float64(n.total) {
+		if n.pods > 1 && n.total >= cfg.IdleAfter && float64(n.busy) <= idleTolerance*float64(n.total) {
 			recreated[name] = true
+		}
+	}
+	// Also a pod that was judged once, and a name whose pods each lived for
+	// less than IdleAfter: what was not judged since is said.
+	spans := map[string]idleSpan{}
+	for k, sp := range it.names {
+		name := k.ns + "/" + k.pod
+		sum := spans[name]
+		sum.held += sp.held
+		sum.missing += sp.missing
+		sum.far += sp.far
+		spans[name] = sum
+	}
+	for name, sp := range spans {
+		if sp.held < cfg.IdleAfter {
+			continue
+		}
+		over := func(d time.Duration) bool { return d > maxStep && float64(d) > idleTolerance*float64(sp.held) }
+		if over(sp.far) {
+			sparse[name] = true
+		}
+		if over(sp.missing) {
+			notJudged[name] = true
 		}
 	}
 	c := idleCoverage{

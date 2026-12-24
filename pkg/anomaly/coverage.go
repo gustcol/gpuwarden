@@ -107,6 +107,8 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 	inv, usage, proc := map[tick]bool{}, map[tick]bool{}, map[tick]bool{}
 	gpuPod, busy, podProc := map[tick]bool{}, map[tick]bool{}, map[tick]bool{}
 	faults := map[tick]bool{} // rounds with gpu_xid records
+	read := map[tick]bool{}   // rounds with DCGM data
+	readNodes := map[string]bool{}
 	// Nodes with a pod inventory or DCGM records report every round. A node
 	// with process records alone (Slurm) writes only while a GPU is held.
 	heartbeat := map[string]bool{}
@@ -119,6 +121,9 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 		// A state says something about a round, it is not the node
 		// reporting.
 		if r.Type == telemetry.TypeSourceState {
+			if r.Source == telemetry.SourceDCGM && r.State == telemetry.StateOK {
+				read[tick{r.Time.UnixNano(), r.Node}], readNodes[r.Node] = true, true
+			}
 			continue
 		}
 		k := tick{r.Time.UnixNano(), r.Node}
@@ -140,7 +145,7 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 			}
 		case telemetry.TypeGPUUsage:
 			heartbeat[r.Node] = true
-			usage[k] = true
+			usage[k], read[k], readNodes[r.Node] = true, true, true
 			if val(r.FBUsedMiB) >= busyFBMiB || val(r.GPUUtilPercent) >= cfg.MinUtil {
 				busy[k] = true
 				busyNodes[r.Node] = true
@@ -154,7 +159,7 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 			}
 		case telemetry.TypeGPUXid:
 			heartbeat[r.Node] = true
-			faults[k] = true
+			faults[k], read[k], readNodes[r.Node] = true, true, true
 		case telemetry.TypeGPUProcess:
 			proc[k] = true
 			procNodes[r.Node] = true
@@ -168,14 +173,14 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 	// Look at each node round by round.
 	silentUsage, silentProc, stopped := false, false, false
 	lostUsageInv, lostProcInv := false, false
-	lostFaults := false
+	lostFaults, lostRead := false, false
 	for node, set := range rounds {
 		times := make([]int64, 0, len(set))
 		for t := range set {
 			times = append(times, t)
 		}
 		slices.Sort(times)
-		var noUsage, noProc, noUsageInv, noProcInv, noFaults gap
+		var noUsage, noProc, noUsageInv, noProcInv, noFaults, noRead gap
 		starting, hadGPUPod, everInv, everUsage, everPodProc := 0, false, false, false, false
 		everFault := false
 		gaps := 0 // rounds with GPU pods and no usage, the start included
@@ -205,6 +210,8 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 			}
 			noFaults.round(usage[k], !faults[k])
 			everFault = everFault || faults[k]
+			// A GPU node without DCGM data: a fault would not be seen.
+			noRead.round(readNodes[node] || gpuPod[k] || proc[k], !read[k])
 			// A GPU in use and no process holding it: the /proc scan gave nothing.
 			noProc.round(busy[k], !proc[k])
 			// Records that need the inventory to be judged, and none.
@@ -213,6 +220,7 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 		}
 		silentUsage = silentUsage || noUsage.lost() || gaps == len(times)
 		lostFaults = lostFaults || noFaults.lost() || (everUsage && !everFault)
+		lostRead = lostRead || noRead.lost()
 		silentProc = silentProc || noProc.lost() || (busyNodes[node] && !procNodes[node])
 		lostUsageInv = lostUsageInv || noUsageInv.lost() || (everUsage && !everInv)
 		lostProcInv = lostProcInv || noProcInv.lost() || (everPodProc && !everInv)
@@ -277,6 +285,8 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 
 	fault, why := covNone, ""
 	switch {
+	case len(faults) > 0 && lostRead:
+		fault, why = covPartial, "DCGM data is missing for some nodes or rounds, so a fault there was not seen, and a second fault with the same code across such a gap looks like the first."
 	case len(faults) > 0 && !lostFaults:
 		fault = covFull
 	case len(faults) > 0:

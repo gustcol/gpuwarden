@@ -263,7 +263,100 @@ func TestRecordedIdleAndXid(t *testing.T) {
 	if len(idle) != 1 || !strings.Contains(idle[0].Reason, "for 3m49s of 3m49s") {
 		t.Errorf("idle = %+v", idle)
 	}
-	if x := xids(fs); len(x) != 1 || x[0].Pod != "xid-thrower" || x[0].Namespace != ns || x[0].Severity != Medium || !strings.Contains(x[0].Reason, "Xid 31") {
+	// The recording was made before the agent wrote a state for DCGM, so it
+	// cannot say that there was no code before: the fault is not dated.
+	x := xids(fs)
+	if len(x) != 1 || x[0].Pod != "xid-thrower" || x[0].Namespace != ns || x[0].Severity != Low || !strings.Contains(x[0].Reason, "Xid 31") || !strings.Contains(x[0].Reason, "may be older") {
 		t.Errorf("xid = %+v", x)
+	}
+	// With the states that the agent writes now, it is.
+	for _, r := range slices.Clone(recs) {
+		if r.Type == telemetry.TypeGPUUsage {
+			recs = append(recs, telemetry.Record{Type: telemetry.TypeSourceState, Source: telemetry.SourceDCGM, State: telemetry.StateOK, Time: r.Time, Node: r.Node})
+		}
+	}
+	if x = xids(Analyze(recs, cfg)); len(x) != 1 || x[0].Pod != "xid-thrower" || x[0].Severity != Medium {
+		t.Errorf("xid with states = %+v", x)
+	}
+}
+
+// named gives the rounds of one pod with the name a/p: its uid, whether it has
+// an inventory record and its utilization (< 0 for none).
+func named(from, n int, uid string, inventory func(i int) bool, util float64) (out []telemetry.Record) {
+	for i := from; i < from+n; i++ {
+		at := idleStart.Add(time.Duration(i) * time.Minute)
+		if inventory == nil || inventory(i) {
+			r := invRec(at, "a", "p", 1)
+			r.PodUID = uid
+			out = append(out, r)
+		}
+		if util >= 0 {
+			out = append(out, utilRec(at, "a", "p", "0", util))
+		} else {
+			out = append(out, utilRec(at, "z", "other", "3", 50))
+		}
+	}
+	return out
+}
+
+// Time after the first judged hour that was not judged is still reported.
+func TestAssessIdleUnjudgedAfterTheFirstHour(t *testing.T) {
+	busy := func() []telemetry.Record { return named(0, 62, "0", nil, 50) }
+	sparse := busy()
+	for i := 0; i < 100; i++ {
+		sparse = append(sparse, named(68+6*i, 1, "0", nil, 0)...)
+	}
+	never := func(int) bool { return false }
+	odd := func(i int) bool { return i%2 == 0 }
+	recreated, noUtil := busy(), busy()
+	for k := range 12 {
+		uid := fmt.Sprint(k + 1)
+		recreated = append(recreated, named(62+50*k, 50, uid, nil, 0)...)
+		noUtil = append(noUtil, named(62+50*k, 50, uid, nil, -1)...)
+	}
+	for name, c := range map[string]struct {
+		recs []telemetry.Record
+		list func(Coverage) []string
+	}{
+		"6 minutes apart":             {sparse, func(c Coverage) []string { return c.IdleSparse }},
+		"no inventory":                {append(busy(), named(62, 600, "0", never, 0)...), func(c Coverage) []string { return c.IdleNotJudged }},
+		"inventory every other round": {append(busy(), named(62, 600, "0", odd, 0)...), func(c Coverage) []string { return c.IdleNotJudged }},
+		"recreated and idle":          {recreated, func(c Coverage) []string { return c.IdleRecreated }},
+		"recreated without samples":   {noUtil, func(c Coverage) []string { return c.IdleNotJudged }},
+	} {
+		cov := Assess(c.recs, DefaultConfig())
+		if !slices.Contains(c.list(cov), "a/p") || slices.Contains(cov.Evaluated, IDIdle) {
+			t.Errorf("%s: %+v", name, cov)
+		}
+	}
+	// A few rounds without a sample are not worth a note.
+	few := append(busy(), named(62, 2, "0", nil, -1)...)
+	few = append(few, named(64, 200, "0", nil, 50)...)
+	if c := Assess(few, DefaultConfig()); !slices.Contains(c.Evaluated, IDIdle) {
+		t.Errorf("short gap: %+v", c)
+	}
+}
+
+// The first round of a pod has nothing before it to be far from.
+func TestAssessIdleFirstRoundIsNotFar(t *testing.T) {
+	c := Assess(append(named(0, 62, "0", nil, 50), named(62, 90, "1", func(i int) bool { return i%2 == 0 }, 0)...), DefaultConfig())
+	if c.IdleSparse != nil {
+		t.Errorf("coverage = %+v", c)
+	}
+}
+
+func TestIdleNegativeUtilizationIsNoSample(t *testing.T) {
+	if f := find(Analyze(minutes(90, constant(0)), DefaultConfig()), IDIdle, "a"); f == nil {
+		t.Fatal("no finding for zero")
+	}
+	recs := minutes(90, constant(0))
+	for i := range recs {
+		if recs[i].GPUUtilPercent != nil {
+			v := -1.0
+			recs[i].GPUUtilPercent = &v
+		}
+	}
+	if f := find(Analyze(recs, DefaultConfig()), IDIdle, "a"); f != nil {
+		t.Errorf("negative values: %+v", f)
 	}
 }

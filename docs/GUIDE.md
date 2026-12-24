@@ -42,7 +42,9 @@ rule details and known limits.
   Kubernetes node with a GPU so far. A device plugin or exporter holds the
   device and requests no GPU. To have such DaemonSet pods listed and not
   reported, declare their namespace with `--platform-namespaces`
-  ([what it trusts](TELEMETRY.md#anomaly-model)).
+  ([what it trusts](TELEMETRY.md#anomaly-model)). Among the rules are
+  [idle GPUs](TELEMETRY.md#idle-gpus-anm-008) (ANM-008, reported as waste) and
+  [driver faults](TELEMETRY.md#driver-faults-anm-009) (ANM-009).
 - `gpuwarden correlate` joins saved scheduler, GPU, network and host records
   offline and runs six cross-layer rules (XLR-001 to XLR-006). A finding
   lists its evidence per layer, and a rule that lacks a layer is reported as

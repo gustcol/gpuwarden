@@ -425,6 +425,12 @@ named in a note, and ANM-008 is then reported as run over part of the data, or
 as not run, also in `--metrics`. A recording shorter than `--idle-after`
 cannot judge anything, so ANM-008 counts as not evaluated.
 
+Time that was not judged is also added up per pod name. It is reported when it
+is more than 5 minutes and more than 5 percent of the time the name was held,
+even after a pod of that name was judged once: rounds too far apart, rounds
+without samples or without the inventory, and pods recreated before
+`--idle-after`. A negative utilization counts as no sample.
+
 Two more cases are named in notes of their own, and ANM-008 does not count as
 fully evaluated for them: pods whose rounds are more than 5 minutes apart, and
 pods that were idle but were created again under the same name each time before
@@ -449,16 +455,27 @@ Limits:
 
 The agent records the last Xid code DCGM holds for each GPU
 ([`gpu_xid`](telemetry-schema.md#gpu_xid-source-dcgm)). ANM-009 reports a
-code that changed to something other than 0, or that appeared for a GPU the
-recording had shown without one. A GPU that DCGM did not name in the node's
-round before, while DCGM was read, had none. The finding names the pods that
-held the GPU in the round that first showed the code or in the node's round
-before it (at most 5 minutes earlier). With several pods it makes one finding
-for each, every one naming all of them. None of them is blamed: an Xid can come
-from a program, from the driver or from the hardware
-([Xid errors](https://docs.nvidia.com/deploy/xid-errors/)). Severity is medium.
-It is low when the age of the code is not known (it was there when the
-recording first showed the GPU), or when the same code was gone and came back.
+code other than 0 that the GPU did not show before. When rows of one GPU differ
+in a round, each code counts. With several pods it makes one finding for each,
+every one naming all of them. None of them is blamed: an Xid can come from a
+program, from the driver or from the hardware
+([Xid errors](https://docs.nvidia.com/deploy/xid-errors/)).
+
+The fault is dated, and the severity is medium, only when the node's round
+before, at most 5 minutes earlier, says which codes there were: it has a
+`source_state` record for `dcgm` or a `gpu_xid` record. The finding then names
+the pods that held the GPU in either of the two rounds.
+
+In every other case the severity is low and the reason says why: a gap without
+Xid data (with its length), an agent that was upgraded during the recording, or
+a code that was there when the recording first showed the GPU. The finding
+names the pods of the round that showed the code and, separately, the last
+known holders before it. It is also low when the same code was gone and came
+back.
+
+An exporter that starts to serve the field in the middle of a recording cannot
+be told from a first fault: before and after look the same as on a GPU that
+never had one.
 
 On MIG, each GPU instance and compute instance has its own value. `gpu_usage`
 records name no instance, so when a pod that held the GPU in the round before
@@ -472,6 +489,8 @@ Xid event
 "The value is the specific XID error"), and then keeps it:
 
 - The same code again looks like no new fault. A second Xid 31 is not seen.
+  When the code is still there after more than 5 minutes without Xid data, the
+  finding says so.
 - Of several faults between two rounds only the last code is seen.
 - The time of the fault is not known, only the round that first showed it.
 - A pod that started and ended between two rounds is not named. One that ended
@@ -494,6 +513,9 @@ field `notEvaluated` and in `gpuwarden_rule_not_evaluated`. That does not mean
 that there was no fault: an exporter whose metric list lacks the field looks
 the same. Because this is the normal state, ANM-009 alone does not set
 `gpuwarden_run_complete` to 0.
+
+ANM-009 is only partly evaluated when a GPU node has no DCGM data for some
+rounds, or none at all.
 
 Not confirmed on real hardware: how long a value stays, and MIG.
 

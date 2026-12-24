@@ -136,3 +136,38 @@ func TestAnomalyNotesRoundsTooFarApart(t *testing.T) {
 		t.Errorf("%q", out)
 	}
 }
+
+// What a recording cannot judge is listed in notEvaluated, and a short one is
+// said in words too.
+func TestAnomalyListsWhatIsNotEvaluated(t *testing.T) {
+	var short, noDCGM string
+	for i := 0; i < 30; i++ {
+		at := time.Date(2026, 3, 1, 12, i, 0, 0, time.UTC).Format(time.RFC3339)
+		pre := `{"schemaVersion":"1","time":"` + at + `","node":"n","namespace":"t","pod":"p",`
+		pod := pre + `"type":"pod","source":"kube","gpuRequest":1}` + "\n"
+		noDCGM += pod
+		short += pod + pre + `"type":"gpu_usage","source":"dcgm","gpu":"0","fbUsedMiB":500,"gpuUtilPercent":0}` + "\n"
+	}
+	for name, c := range map[string]struct{ in, rule, note string }{
+		"30 minutes": {short, "ANM-008", "ANM-008 not evaluated"},
+		"no DCGM":    {noDCGM, "ANM-009", ""},
+	} {
+		_, out, _ := anomalyOn(t, c.in, "--format", "json")
+		var rep struct {
+			NotEvaluated []struct{ Rule, Reason string } `json:"notEvaluated"`
+		}
+		if err := json.Unmarshal([]byte(out), &rep); err != nil {
+			t.Fatalf("%s: %v in %q", name, err, out)
+		}
+		found := false
+		for _, n := range rep.NotEvaluated {
+			found = found || (n.Rule == c.rule && n.Reason != "")
+		}
+		if !found {
+			t.Errorf("%s: notEvaluated = %+v", name, rep.NotEvaluated)
+		}
+		if _, text, _ := anomalyOn(t, c.in); c.note != "" && !strings.Contains(text, c.note) {
+			t.Errorf("%s: %q", name, text)
+		}
+	}
+}

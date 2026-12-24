@@ -105,8 +105,9 @@ func FetchDCGM(ctx context.Context, c *http.Client, url string) (DCGMScrape, err
 //
 // The exporter adds up the processes of a pod under both utilization names, so
 // a value above fully busy is real. One GPU cannot be more than that, so it
-// becomes 100. Apart from this, the old names are passed through as served.
-// Under the new names a negative value is unusable.
+// becomes 100. Apart from this, the old names are passed through as served,
+// but a negative utilization is unusable under either name, and so is negative
+// memory under the new one.
 func dcgmValue(name string, v float64) (out float64, isFB, known, ok bool) {
 	switch name {
 	case metricFBUsed, metricFBUsedBytes:
@@ -122,6 +123,9 @@ func dcgmValue(name string, v float64) (out float64, isFB, known, ok bool) {
 	case metricFBUsed:
 		return v, true, true, true
 	case metricGPUUtil:
+		if v < 0 {
+			return 0, false, true, false
+		}
 		return math.Min(v, 100), false, true, true
 	}
 	if v < 0 {

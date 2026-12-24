@@ -197,19 +197,33 @@ func runAnomaly(args []string) (code int) {
 			notes = append(notes, fmt.Sprintf(n.text, len(n.pods), strings.Join(n.pods[:min(len(n.pods), 3)], ", ")))
 		}
 	}
+	hasUsage := slices.ContainsFunc(recs, func(r telemetry.Record) bool { return r.Type == telemetry.TypeGPUUsage })
+	idleReason := "no pod that held GPUs has " + idleAfter.String() + " of utilization samples in this recording. A shorter recording cannot show an idle pod."
+	hasGPUPod := slices.ContainsFunc(recs, func(r telemetry.Record) bool { return r.GPURequest != nil && *r.GPURequest > 0 })
+	named := len(cover.IdleNotJudged)+len(cover.IdleSparse)+len(cover.IdleRecreated) > 0
+	if hasUsage && hasGPUPod && !named && slices.Contains(cover.NotEvaluated, anomaly.IDIdle) {
+		notes = append(notes, anomaly.IDIdle+" not evaluated: "+idleReason)
+	}
 	type unjudged struct {
 		Rule   string `json:"rule"`
 		Reason string `json:"reason"`
 	}
 	var notEvaluated []unjudged
+	for _, id := range cover.NotEvaluated {
+		reason := "the recording lacks the records this rule needs."
+		switch id {
+		case anomaly.IDIdle:
+			reason = idleReason
+		case anomaly.IDXid:
+			reason = cover.XidReason
+		}
+		notEvaluated = append(notEvaluated, unjudged{id, reason})
+	}
 	// Without any DCGM data ANM-009 is unjudged like the other usage rules,
-	// and there is nothing of its own to say.
-	hasUsage := slices.ContainsFunc(recs, func(r telemetry.Record) bool { return r.Type == telemetry.TypeGPUUsage })
+	// and there is nothing of its own to say in a note.
 	if cover.XidReason != "" && hasUsage {
 		state := "not evaluated"
-		if slices.Contains(cover.NotEvaluated, anomaly.IDXid) {
-			notEvaluated = append(notEvaluated, unjudged{anomaly.IDXid, cover.XidReason})
-		} else {
+		if !slices.Contains(cover.NotEvaluated, anomaly.IDXid) {
 			state = "only partly evaluated"
 		}
 		notes = append(notes, anomaly.IDXid+" "+state+": "+cover.XidReason)
