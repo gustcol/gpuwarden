@@ -14,7 +14,7 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
-var slurmRuleIDs = []string{"GPW-100", "GPW-101", "GPW-102", "GPW-103", "GPW-104", "GPW-105", "GPW-106", "GPW-107", "GPW-108", "GPW-109", "GPW-110", "GPW-111", "GPW-112", "GPW-113", "GPW-114", "GPW-130"}
+var slurmRuleIDs = []string{"GPW-100", "GPW-101", "GPW-102", "GPW-103", "GPW-104", "GPW-105", "GPW-106", "GPW-107", "GPW-108", "GPW-109", "GPW-110", "GPW-111", "GPW-112", "GPW-113", "GPW-114", "GPW-115", "GPW-116", "GPW-117", "GPW-118", "GPW-119", "GPW-130"}
 
 const slurmFixtures = "../../test/fixtures/slurm/"
 
@@ -177,7 +177,7 @@ func TestSlurmNoGPUsNoGPURules(t *testing.T) {
 	// Strip every GPU from the bad fixture: only the rules that do not depend
 	// on GPUs may remain.
 	ids, _ := slurmScan(t, copyFixture(t, "bad", bare))
-	if got := strings.Join(ids, ","); got != "GPW-101,GPW-102,GPW-106,GPW-107,GPW-108,GPW-109,GPW-111,GPW-113,GPW-114,GPW-130" {
+	if got := strings.Join(ids, ","); got != "GPW-101,GPW-102,GPW-106,GPW-107,GPW-108,GPW-109,GPW-111,GPW-113,GPW-114,GPW-115,GPW-116,GPW-117,GPW-118,GPW-119,GPW-130" {
 		t.Errorf("got %s", got)
 	}
 }

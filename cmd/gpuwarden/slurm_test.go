@@ -54,7 +54,7 @@ func TestScanSlurmWritesSchemaV1Report(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rep.SchemaVersion != "1" || rep.Platform != "slurm" || rep.PlatformSource != "flag" ||
-		rep.Source.Type != "dir" || rep.Summary.Findings != 16 {
+		rep.Source.Type != "dir" || rep.Summary.Findings != 21 {
 		t.Errorf("unexpected report: %+v", rep)
 	}
 }

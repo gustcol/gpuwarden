@@ -21,7 +21,8 @@ import (
 
 // File names inside a --slurm-dir directory. Each holds the text the matching
 // command or file prints. A file that is not there counts as a source that
-// could not be read.
+// could not be read. The optional files of the container tools are in
+// slurm_containers.go.
 const (
 	SlurmFileConfig    = "scontrol-show-config.txt"    // scontrol show config
 	SlurmFilePartition = "scontrol-show-partition.txt" // scontrol show partition -a -o
@@ -70,7 +71,9 @@ func SlurmFromDir(dir string) (*Result, error) {
 			problems[key] = fmt.Sprintf("%s is larger than %d MiB and was not parsed", name, sourceLimit(key)>>20)
 		}
 	}
-	return buildSlurm(in, problems), nil
+	res := buildSlurm(in, problems)
+	res.Resources = append(res.Resources, containerConfigs(dir)...)
+	return res, nil
 }
 
 var errTooLarge = errors.New("file is over the size limit")

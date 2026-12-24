@@ -320,7 +320,9 @@ controls:
       - ids: [GPW-077]
         why: An outer export that gives more than the export inside it undoes the stricter setting.
         not: The export list does not show file systems, and no access is tried.
-
+      - ids: [GPW-115, GPW-116]
+        why: Letting the kernel mount images that users wrote is a setting that leaves more open than a job needs.
+        not: It does not see whether the setuid starter is installed, and reports no known flaw.
   - source: nist-800-53
     id: SC-4
     title: Information in Shared System Resources
@@ -355,7 +357,9 @@ controls:
       - ids: [GPW-072]
         why: A host path to the kubelet's volume directories reaches the mounted volumes and tokens of other pods on the node.
         not: It does not show that any data was read, and a kubelet with another root directory is not recognized.
-
+      - ids: [GPW-117, GPW-118, GPW-119]
+        why: A directory for containers, caches or image files that other users can reach is a shared resource where one user's files can reach another.
+        not: It reads the configuration, not the directories or their permissions.
   - source: nist-800-53
     id: SC-7(21)
     title: Boundary Protection, Isolation of System Components
@@ -528,6 +532,9 @@ controls:
       - ids: [GPW-077]
         why: An outer export that gives more than the export inside it undoes the stricter setting.
         not: The export list does not show file systems, and no access is tried.
+      - ids: [GPW-115, GPW-116]
+        why: Letting the kernel mount images that users wrote is a setting that leaves more open than a job needs.
+        not: It does not see whether the setuid starter is installed, and reports no known flaw.
 
   - source: nis2
     id: "11.2"
@@ -585,6 +592,9 @@ controls:
       - ids: [GPW-072]
         why: A host path to the kubelet's volume directories reaches the mounted volumes of other tenants' pods on the node.
         not: It does not show that any data was read.
+      - ids: [GPW-117, GPW-118, GPW-119]
+        why: A directory for containers, caches or image files that other users can reach is a shared resource where one user's files can reach another.
+        not: It reads the configuration, not the directories or their permissions.
 
   - source: bsi-c5
     id: COS-06
@@ -677,6 +687,9 @@ controls:
       - ids: [GPW-077]
         why: An outer export that gives more than the export inside it undoes the stricter setting.
         not: The export list does not show file systems, and no access is tried.
+      - ids: [GPW-115, GPW-116]
+        why: Letting the kernel mount images that users wrote is a setting that leaves more open than a job needs.
+        not: It does not see whether the setuid starter is installed, and reports no known flaw.
 
   - source: bsi-c5
     id: IAM-06
@@ -714,6 +727,10 @@ controls:
         ids: [GPW-103, GPW-105, GPW-107]
         why: These report Slurm settings that let jobs share a node, or leave a GPU uncleared when a job ends.
         not: It does not list what jobs leave behind, and it does not read what the Epilog does.
+      - &container_dirs
+        ids: [GPW-117, GPW-118, GPW-119]
+        why: These report directories for containers, caches or image files that other users of a node can reach.
+        not: It reads the configuration of Enroot and Pyxis, not the directories or their permissions.
       - &shared_volume
         ids: [GPW-068]
         why: Volumes of two tenants that name one directory of shared storage do not keep their data apart.
@@ -726,6 +743,10 @@ controls:
         ids: [GPW-015, GPW-101, GPW-102]
         why: An unmasked procMount, or Slurm without cgroup tracking and limits, weakens what keeps one workload apart from another.
         not: It reads the pod spec and the Slurm configuration, not running processes.
+      - &kernel_images
+        ids: [GPW-115, GPW-116]
+        why: Where the kernel mounts images that users wrote, a flaw in its drivers is a way from one job to the whole node.
+        not: It does not see whether the setuid starter is installed, and reports no known flaw.
       - &probe_network
         ids: [B4]
         why: It tries to reach a server of one tenant from a pod of another.
@@ -777,9 +798,11 @@ controls:
       - *host_paths
       - *shared_gpu
       - *slurm_shared
+      - *container_dirs
       - *shared_volume
       - *host_escape
       - *job_isolation
+      - *kernel_images
       - *probe_network
       - *open_metrics
       - *host_network
@@ -869,9 +892,11 @@ controls:
       - *host_paths
       - *shared_gpu
       - *slurm_shared
+      - *container_dirs
       - *shared_volume
       - *host_escape
       - *job_isolation
+      - *kernel_images
       - *probe_network
       - *open_metrics
       - *host_network
@@ -947,9 +972,11 @@ controls:
       - *host_paths
       - *shared_gpu
       - *slurm_shared
+      - *container_dirs
       - *shared_volume
       - *host_escape
       - *job_isolation
+      - *kernel_images
       - *probe_network
       - *open_metrics
       - *host_network
@@ -979,9 +1006,11 @@ controls:
       - *host_paths
       - *shared_gpu
       - *slurm_shared
+      - *container_dirs
       - *shared_volume
       - *host_escape
       - *job_isolation
+      - *kernel_images
       - *probe_network
       - *open_metrics
       - *host_network
@@ -1032,6 +1061,7 @@ controls:
     title: Hardened settings, and a check that they are in use
     entries:
       - *job_isolation
+      - *kernel_images
       - *slurm_private
       - *pod_settings
       - *webhooks

@@ -88,6 +88,11 @@ GPW-111 slurm-constrain-cores
 GPW-112 slurm-partition-access
 GPW-113 slurm-vulnerable-version
 GPW-114 slurm-open-metrics
+GPW-115 apptainer-kernel-extfs
+GPW-116 apptainer-kernel-squashfs
+GPW-117 enroot-shared-data
+GPW-118 enroot-shared-cache
+GPW-119 pyxis-runtime-path
 GPW-130 slurm-tls
 GPW-201 fabric-partitions
 GPW-202 fabric-opensm

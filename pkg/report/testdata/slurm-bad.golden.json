@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 16,
+    "ruleCount": 21,
     "bySeverity": {
       "critical": 1,
-      "high": 4,
+      "high": 7,
       "low": 2,
-      "medium": 9
+      "medium": 11
     },
     "rules": [
       {
@@ -173,6 +173,56 @@
         "check": "slurm-open-metrics"
       },
       {
+        "id": "GPW-115",
+        "title": "Kernel mounts users' ext file system images for Apptainer or SingularityCE",
+        "severity": "high",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true,
+        "check": "apptainer-kernel-extfs"
+      },
+      {
+        "id": "GPW-116",
+        "title": "Kernel mounts users' squashfs images for Apptainer or SingularityCE",
+        "severity": "medium",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true,
+        "check": "apptainer-kernel-squashfs"
+      },
+      {
+        "id": "GPW-117",
+        "title": "Enroot unpacks containers of all users into one directory",
+        "severity": "high",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true,
+        "check": "enroot-shared-data"
+      },
+      {
+        "id": "GPW-118",
+        "title": "Enroot users share a layer cache or config directory",
+        "severity": "high",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true,
+        "check": "enroot-shared-cache"
+      },
+      {
+        "id": "GPW-119",
+        "title": "Pyxis keeps image files under a directory every user can write",
+        "severity": "medium",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true,
+        "check": "pyxis-runtime-path"
+      },
+      {
         "id": "GPW-130",
         "title": "Slurm does not use TLS for its own traffic",
         "severity": "low",
@@ -185,13 +235,13 @@
     ]
   },
   "summary": {
-    "resources": 11,
-    "findings": 16,
+    "resources": 14,
+    "findings": 21,
     "bySeverity": {
       "critical": 1,
-      "high": 4,
+      "high": 7,
       "low": 2,
-      "medium": 9
+      "medium": 11
     }
   },
   "findings": [
@@ -284,6 +334,60 @@
         "tenant-isolation/patching"
       ],
       "fingerprint": "v1:72d2cce52399c7fdf3a68023b3e79a0280f9d6f5c9225ade33d019bff6448479"
+    },
+    {
+      "ruleId": "GPW-115",
+      "severity": "high",
+      "title": "Kernel mounts users' ext file system images for Apptainer or SingularityCE",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmContainerConf",
+        "namespace": "",
+        "name": "apptainer.conf",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "allow setuid-mount extfs is yes in apptainer.conf (the default is no) and setuid mode is allowed, so the kernel ext4 driver mounts file system images that users wrote. This only matters where the setuid starter is installed (apptainer-suid in Apptainer's packages), which the config files do not show. There, a flaw in that kernel driver can give any user root on a node that others share",
+      "remediation": "In apptainer.conf keep \"allow setuid-mount extfs = no\" (the default). In singularity.conf set \"allow kernel extfs = no\" (SingularityCE 3.11.2 and newer; older releases ignore it); its default is yes. The images are then mounted through FUSE, except that Apptainer 1.1.8 to 1.2 refuses them. \"allow setuid = no\" closes it too.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:16b35a7ac06ae648b35dfbfd1e3792b16c809099c81b6ebd15e519e55b136465"
+    },
+    {
+      "ruleId": "GPW-117",
+      "severity": "high",
+      "title": "Enroot unpacks containers of all users into one directory",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmContainerConf",
+        "namespace": "",
+        "name": "enroot.conf",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "ENROOT_DATA_PATH is /raid/enroot/data in enroot.conf, with no user in it, so every user of a node gets the same directory. Container file systems are unpacked there, so where permissions allow it one user can read or change another's container, a named Pyxis container included. The scan does not see its permissions",
+      "remediation": "Put the user in ENROOT_DATA_PATH in enroot.conf, for example /var/lib/enroot-data/user-$(id -u), and create it with mode 0700 in a prolog. Or remove the line to keep the default in the user's home directory.",
+      "controls": [
+        "tenant-isolation/storage"
+      ],
+      "fingerprint": "v1:270f1c12be0a008ba5939ada25e6dae6b674b386fa7972465ab45baae4a1a640"
+    },
+    {
+      "ruleId": "GPW-118",
+      "severity": "high",
+      "title": "Enroot users share a layer cache or config directory",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmContainerConf",
+        "namespace": "",
+        "name": "enroot.conf",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "ENROOT_CACHE_PATH is /raid/enroot/cache in enroot.conf, with no user in it, so every user of a node gets the same directory. Enroot uses a layer that is already in the cache without checking it again, so a user who can write there can put content into the next user's image. The scan does not see its permissions",
+      "remediation": "Put the user, or the group of one tenant with $(id -g), in ENROOT_CACHE_PATH and the user in ENROOT_CONFIG_PATH, in a directory only root can write (keep ENROOT_SYSCONF_PATH at /etc/enroot), or remove the lines to keep the defaults in the user's home directory. Users cannot create directories under one only root can write, so a prolog has to create theirs.",
+      "controls": [
+        "tenant-isolation/storage"
+      ],
+      "fingerprint": "v1:9af855d5b1c9a1a3e7dba7bc7dc573094515674838a9c30c93bec7234e0cab14"
     },
     {
       "ruleId": "GPW-101",
@@ -446,6 +550,42 @@
         "tenant-isolation/visibility"
       ],
       "fingerprint": "v1:d4d9770c572bf30e1870197cad37e2935c04e13c3a6bf868dab399b53e40b75b"
+    },
+    {
+      "ruleId": "GPW-116",
+      "severity": "medium",
+      "title": "Kernel mounts users' squashfs images for Apptainer or SingularityCE",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmContainerConf",
+        "namespace": "",
+        "name": "apptainer.conf",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "allow setuid-mount squashfs is yes in apptainer.conf and setuid mode is allowed, so the kernel squashfs driver mounts images that users wrote. This only matters where the setuid starter is installed (apptainer-suid in Apptainer's packages), which the config files do not show. There, a flaw in that kernel driver can give any user root on a node that others share",
+      "remediation": "In apptainer.conf set \"allow setuid-mount encrypted = no\" (its default is yes), leave \"allow setuid-mount squashfs\" at iflimited or set it to no, and do not list directories users can write in \"limit container paths\". With \"limit container\" settings in use, squashfs = no lets users go around them with ptrace, so keep iflimited there and stop users from writing images that pass the limits. In singularity.conf set \"allow kernel squashfs = no\" (SingularityCE 3.11.2 and newer); its default is yes, and encrypted SIF images stop working. \"allow setuid = no\" closes it too, and is how to clear this finding where the setuid starter is not installed.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:b22c156ec29de292acd7ae30542218f8834fd1eaddbcd9eb97a13ccee94164e3"
+    },
+    {
+      "ruleId": "GPW-119",
+      "severity": "medium",
+      "title": "Pyxis keeps image files under a directory every user can write",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmContainerConf",
+        "namespace": "",
+        "name": "plugstack.conf",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "a Pyxis line in plugstack.conf sets runtime_path=/tmp/pyxis, under a directory every user can write. Pyxis accepts that directory, and the one per user inside it, when they already exist, whoever owns them, so a user who creates them first (before slurmd does, or after a cleanup removed them) controls the image files of another user's job",
+      "remediation": "Remove runtime_path from the Pyxis line in plugstack.conf to use /run/pyxis, or point it into a directory only root can write.",
+      "controls": [
+        "tenant-isolation/storage"
+      ],
+      "fingerprint": "v1:c2c96dd5c09bfd5cdf65675d8cc575d03eeee3926e96a9bc118e8d20c90a614d"
     },
     {
       "ruleId": "GPW-105",

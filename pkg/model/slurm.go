@@ -18,6 +18,9 @@ const (
 	KindSlurmNode      = "SlurmNode"      // one per node
 	KindSlurmCgroup    = "SlurmCgroupConf"
 	KindSlurmGres      = "SlurmGresConf"
+	// KindSlurmContainerConf is the config of a container tool of the nodes,
+	// named after its file.
+	KindSlurmContainerConf = "SlurmContainerConf"
 )
 
 // NewSlurm builds a Slurm resource.

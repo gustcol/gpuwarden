@@ -122,6 +122,46 @@ rules:
     controls: ["tenant-isolation/visibility"]
     remediation: On 26.05 and newer, set MetricsAuthUsers to the users that collect metrics, or set PrivateData and remove ignore_private_data from MetricsParameters, which leaves access to root and SlurmUser. Either way nobody can log in until SlurmctldHttpAuthParameters is set, for example jwt_key= with the HS256 key that signs your tokens (AuthAltTypes=auth/jwt issues them). On 25.11, setting PrivateData closes the endpoints to everyone, the collector included. If nothing reads the metrics, remove MetricsType. Restrict who can reach the slurmctld port as well.
 
+  - id: GPW-115
+    title: Kernel mounts users' ext file system images for Apptainer or SingularityCE
+    severity: high
+    check: apptainer-kernel-extfs
+    platforms: [slurm]
+    controls: ["tenant-isolation/privilege"]
+    remediation: In apptainer.conf keep "allow setuid-mount extfs = no" (the default). In singularity.conf set "allow kernel extfs = no" (SingularityCE 3.11.2 and newer; older releases ignore it); its default is yes. The images are then mounted through FUSE, except that Apptainer 1.1.8 to 1.2 refuses them. "allow setuid = no" closes it too.
+
+  - id: GPW-116
+    title: Kernel mounts users' squashfs images for Apptainer or SingularityCE
+    severity: medium
+    check: apptainer-kernel-squashfs
+    platforms: [slurm]
+    controls: ["tenant-isolation/privilege"]
+    remediation: In apptainer.conf set "allow setuid-mount encrypted = no" (its default is yes), leave "allow setuid-mount squashfs" at iflimited or set it to no, and do not list directories users can write in "limit container paths". With "limit container" settings in use, squashfs = no lets users go around them with ptrace, so keep iflimited there and stop users from writing images that pass the limits. In singularity.conf set "allow kernel squashfs = no" (SingularityCE 3.11.2 and newer); its default is yes, and encrypted SIF images stop working. "allow setuid = no" closes it too, and is how to clear this finding where the setuid starter is not installed.
+
+  - id: GPW-117
+    title: Enroot unpacks containers of all users into one directory
+    severity: high
+    check: enroot-shared-data
+    platforms: [slurm]
+    controls: ["tenant-isolation/storage"]
+    remediation: Put the user in ENROOT_DATA_PATH in enroot.conf, for example /var/lib/enroot-data/user-$(id -u), and create it with mode 0700 in a prolog. Or remove the line to keep the default in the user's home directory.
+
+  - id: GPW-118
+    title: Enroot users share a layer cache or config directory
+    severity: high
+    check: enroot-shared-cache
+    platforms: [slurm]
+    controls: ["tenant-isolation/storage"]
+    remediation: Put the user, or the group of one tenant with $(id -g), in ENROOT_CACHE_PATH and the user in ENROOT_CONFIG_PATH, in a directory only root can write (keep ENROOT_SYSCONF_PATH at /etc/enroot), or remove the lines to keep the defaults in the user's home directory. Users cannot create directories under one only root can write, so a prolog has to create theirs.
+
+  - id: GPW-119
+    title: Pyxis keeps image files under a directory every user can write
+    severity: medium
+    check: pyxis-runtime-path
+    platforms: [slurm]
+    controls: ["tenant-isolation/storage"]
+    remediation: Remove runtime_path from the Pyxis line in plugstack.conf to use /run/pyxis, or point it into a directory only root can write.
+
   - id: GPW-130
     title: Slurm does not use TLS for its own traffic
     severity: low
