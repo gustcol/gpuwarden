@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gustcol/gpuwarden/internal/costtest"
 	"github.com/gustcol/gpuwarden/pkg/model"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
@@ -135,10 +136,7 @@ func TestEvaluateScales(t *testing.T) {
 	}
 	for _, mixed := range []bool{false, true} {
 		res := syntheticCluster(20000, mixed)
-		start := time.Now()
-		rules.EvaluateFor(rs, res, rules.PlatformOpenShift)
-		if d := time.Since(start); d > 15*time.Second {
-			t.Errorf("mixed=%v: evaluating %d resources took %s, want under 15s", mixed, len(res), d)
-		}
+		what := fmt.Sprintf("evaluating %d resources, mixed=%v", len(res), mixed)
+		costtest.Within(t, what, 15*time.Second, func() { rules.EvaluateFor(rs, res, rules.PlatformOpenShift) })
 	}
 }

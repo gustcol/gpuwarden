@@ -8,7 +8,7 @@ the NetObserv converter, the [node check](#node-check) with its
 [AI Cluster Runtime validator](#nvidia-ai-cluster-runtime-validator), the step
 for the [AI Cloud Validation Suite](#nvidia-ai-cloud-validation-suite), the
 [DefectDojo](#defectdojo), [OpenReports](#openreports) and
-[PolicyReport](#policyreport-wgpolicyk8sio) files, the
+[PolicyReport](#policyreport-wgpolicyk8sio) files, the [OCSF events](#ocsf-output), the
 [admission and compliance policies](GUIDE.md#admission-and-compliance-policies)
 and a [Helm chart](#helm-chart). Each section says how far it was tested. The
 validator, for one, has not run inside AI Cluster Runtime yet. OpenTelemetry,
@@ -52,6 +52,7 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
 | OpenTelemetry logs | Search and security tools the operator already has |
 | [OpenReports](https://github.com/openreports/reports-api) or [PolicyReport](#policyreport-wgpolicyk8sio) objects | Clusters that show policy results from several tools |
 | SARIF | Manifests checked in a pull request |
+| [OCSF events](#ocsf-output) | Security data lakes and SIEMs that read one common schema |
 
 ## Order of work
 
@@ -1122,8 +1123,8 @@ full scan may find more, and only a scan without `--namespace` updates them.
 | Result | Meaning |
 | --- | --- |
 | `fail` | A finding. `policy` is the rule id, `resources` the object |
-| `pass` | The rule ran on everything it reads and found nothing. Not written with `--namespace`, when manifest files were skipped or when no objects were read |
-| `skip` | The rule does not apply (another platform, or no claim), did not judge everything, or says what a passing setting does not cover. Also `system-namespaces` when some were left out, and `outside-namespace` with `--namespace` |
+| `pass` | The rule ran on everything it reads and found nothing. Not written with `--namespace`, when manifest files were skipped, when no objects were read, when objects in system namespaces were left out (a `--live` scan without `--include-system` leaves them out) or under a [declaration](#when-no-rule-passes) |
+| `skip` | The rule does not apply (another platform, or no claim), did not judge everything, or says what a passing setting does not cover. Also `system-namespaces` when some were left out (then no rule passes), and `outside-namespace` with `--namespace` |
 | `error` | The rule could not run, or files or objects were not read |
 
 The objects are named `gpuwarden`, and `gpuwarden-2` and so on when one would
@@ -1229,6 +1230,151 @@ once, not twice. But after the PolicyReport objects were deleted it showed
 nothing at all, although the OpenReports objects were still there. So apply one
 format only. If you switch, delete the old objects first, then apply the new
 ones.
+
+## OCSF output
+
+`scan --ocsf <file>`, `anomaly --ocsf <file>` and `correlate --ocsf <file>`
+write events of the [Open Cybersecurity Schema Framework](https://schema.ocsf.io/1.3.0/),
+release 1.3.0, one JSON object per line. GPUWarden only writes the file.
+Getting it into a product is your pipeline's job.
+
+```
+gpuwarden scan --live --ocsf scan.jsonl
+gpuwarden anomaly --in telemetry.jsonl --ocsf anomaly.jsonl
+gpuwarden correlate --telemetry telemetry.jsonl --flows flows.jsonl --ocsf correlate.jsonl
+```
+
+Why 1.3.0: Amazon Security Lake
+[says](https://docs.aws.amazon.com/security-lake/latest/userguide/custom-sources.html)
+its custom sources support "OCSF version 1.3 and earlier" (read on 2026-12-24).
+
+| Command | Class | What gets a line |
+| --- | --- | --- |
+| `scan` | Compliance Finding (2003) | Each finding, and what each rule did: passed, not judged or not applicable |
+| `anomaly` | Detection Finding (2004) | Each finding, each rule not judged in full, each other gap, and that it ran |
+| `correlate` | Detection Finding (2004) | Each finding, each rule or layer not judged in full, and that it ran |
+
+Each file holds one class, as a Security Lake custom source needs.
+
+### Severity
+
+| GPUWarden | `severity_id` | `severity` |
+| --- | --- | --- |
+| critical | 5 | Critical |
+| high | 4 | High |
+| medium | 3 | Medium |
+| low | 2 | Low |
+| Not a finding: what a rule did, a gap, or that a run happened | 1 | Informational |
+
+A severity GPUWarden doesn't know would be 0, Unknown. A filter that drops
+Informational events also drops the gaps, so keep them if you want to know what
+was not checked.
+
+### Not judged is not a pass
+
+In a scan, `compliance.status_id` says what happened:
+
+| `status_id` | `status` | `status_code` | Meaning |
+| --- | --- | --- | --- |
+| 3 | Fail | `fail` | A finding |
+| 1 | Pass | `pass` | No finding, and nothing about the rule or the input was left unjudged |
+| 2 | Warning | `not_judged` | Not run, not judged in full, or not covered. OCSF uses Warning for missing information |
+| 99 | Not applicable | `not_applicable` | The rule is for another platform, or needs a claim you did not make |
+
+No rule is reported as passed when an input was not read, when no object was
+read, with `--namespace`, or when objects in system namespaces were left out. A
+`--live` scan leaves those out unless you add `--include-system`, so it usually
+reports no pass at all. OpenReports and PolicyReport follow the same rules for
+a pass.
+
+#### When no rule passes
+
+Some options make rules look away, and GPUWarden has no list of which rules.
+Under any of these, no rule is reported as passed. Each rule without a finding
+is `not_judged` (`skip` in OpenReports) and names the option, and a
+`declarations` line says the same once:
+
+- `--platform-namespaces`, also when a `--profile`, a config file or a tenant
+  map fills it
+- `tenantNamespaces`, `confidentialHandlers` or `ordinaryHandlers` in a config
+- `--system-namespaces`
+- `--tenant-label` or a tenant map, when what the grouping took out could not be
+  counted
+
+Where the scan does have the list, only the rules on it lose their pass: those
+with a finding kept out by `--slurm-namespaces`, and those where the tenant
+grouping removed one.
+
+Each scan file also has a line `gpuwarden/run/scan` with the number of rules,
+findings and objects, so a scan with a small catalogue of your own does not look
+like a full one. It is `status_id` 99 and `status_code` `run`.
+
+A Detection Finding has no pass. A gap is a line with `status_code`
+`not_judged`, `not_evaluated`, `degraded`, `not_applicable`, `unreadable`,
+`absent`, `empty` or `note`, and the reason in `status_detail`. `anomaly`
+writes one `degraded` or `not_evaluated` line for each rule that lacked some or
+all of an input. An option that takes something out of what is reported, such
+as `--host-allow`, `--known-peers`, `--platform-tenants`,
+`--platform-namespaces` or `--ignore-namespaces`, gets a line too. Each file
+also has a line with `status_code` `run` that lists
+what was evaluated, so a run with no finding is not an empty file.
+
+### Finding uid
+
+`finding_info.uid` is the same from run to run for the same problem.
+
+- A scan finding uses the report's `fingerprint`.
+- An anomaly finding is hashed from its id, node, namespace, pod, subject and
+  metric. A new score or count keeps the uid.
+- A correlate finding is hashed from its id and the entities it names, the
+  process id included. When a second finding of one run names the same ones, its
+  start time is added. If the earlier one leaves the recording, the later one
+  takes over its uid.
+- What a rule did is `gpuwarden/<pass|skip|error>/<rule>`, a gap is
+  `gpuwarden/<status_code>/<what it is about>`, and the run line is
+  `gpuwarden/run/<command>`.
+
+A time before 2000, or more than a day after the run, is replaced with the time
+of the run. The recorded one is in `unmapped.original_time`, or
+`original_start_time` and `original_end_time`.
+
+The uid does not name the cluster. If you collect from several, add that in your
+pipeline, or use `unmapped.cluster_context` of a live scan.
+
+Every event is `activity_id` 1, Create. GPUWarden sends no Update or Close, and
+a finding that goes away just stops showing up.
+
+### Text from tenants
+
+Names, messages and reasons can hold text that a tenant chose. Control,
+direction and line separator characters become spaces and long text is cut.
+The text only goes into free text fields. No URL field, `references` or
+`observables` is written. A viewer may still turn an address inside a message
+into a link, so treat such text as untrusted.
+
+Events hold names of pods, namespaces and nodes, and lists of weak spots. Keep
+the file as private as the report.
+
+### What was tested
+
+The tests check every kind of line against a
+[shortened copy](../pkg/ocsf/testdata/NOTICE) of the 1.3.0 class and object
+definitions: known attributes only, required ones present, types and enum
+values.
+
+An earlier build of this export, without the `run` lines, was also checked
+outside these tests. A validator built on the full 1.3.0 definitions passed
+1,447 events, and the official 1.3.0 validator passed 621 events with 0 errors
+and 0 warnings.
+
+Not tried:
+
+- No SIEM or data lake has ingested these files.
+- Security Lake takes custom sources as Parquet files, partitioned by region,
+  account and day. GPUWarden writes JSON lines. Converting and uploading is not
+  built or tried.
+- No OCSF profile is declared, so the `cloud` attributes are not set. Whether a
+  product needs them was not checked.
 
 ## SARIF output
 

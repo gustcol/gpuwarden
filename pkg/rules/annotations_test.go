@@ -19,6 +19,9 @@ import (
 // that are not annotations a rule reads from a pod: resources, labels, API
 // groups, images and annotations of other objects.
 var notPodAnnotations = []string{
+	// Kinds of CDI devices, the values of annotations.
+	managementKind, "runtime.nvidia.com/gpu", "k8s.device-plugin.nvidia.com/gpu", "k8s.gpu.nvidia.com/device",
+	"k8s.gpu.nvidia.com/claim", "nvidia.com/imex-channel", "k8s.device-plugin.nvidia.com/imex-channel",
 	// The prefix of the extended resources of DeviceClasses.
 	"deviceclass.resource.kubernetes.io/",
 	// The API group of the KubeVirt object.
