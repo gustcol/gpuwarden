@@ -2405,8 +2405,9 @@ locally (a node specific `cgroup.conf`) are not seen.
 ### Container tools on the nodes
 
 GPW-115 to GPW-119 read the config files of Apptainer, SingularityCE, Enroot
-and Pyxis. Copy them from a GPU node into the `--slurm-dir` directory under
-the names they have in `/etc`:
+and Pyxis. `lab/slurm/collect.sh` copies the ones of the host it runs on, so
+run it on a GPU node or on a host with the same files. You can also copy them
+into the `--slurm-dir` directory by hand, under the names they have in `/etc`:
 
 ```
 cp /etc/apptainer/apptainer.conf /etc/enroot/enroot.conf /etc/slurm/plugstack.conf DIR/
@@ -2549,8 +2550,20 @@ and two test users, without Slurm (`lab/gpu/hpc-containers.sh`):
   `encrypted = no`, Apptainer refused the image. The image was built by root,
   standing for a user's own machine.
 
-The findings followed each. GPW-118, GPW-119, the SingularityCE settings and
-the older releases were tried on example files only.
+The findings followed each.
+
+All five rules were also tried on a one node Slurm 25.11.2 from the Ubuntu
+26.04 packages, with Apptainer 1.6.1, Enroot 4.2.1 and Pyxis 0.24.0 (built from
+its release source), in an emulated VM without a GPU. For each rule the setting
+it reports was set, the files were collected with `lab/slurm/collect.sh` and
+scanned, and the finding was there. With the recommended value it was gone, and
+a job with `apptainer exec`, one with `--container-image` and one with `enroot
+start` still ran. This compared settings with findings only. It did not try
+what one user can do to another. To run Enroot there took the `enroot+caps`
+package and `kernel.apparmor_restrict_unprivileged_userns=0`.
+
+The SingularityCE settings, the older releases and Apptainer's `conf.d`
+drop-ins were tried on example files only.
 
 ### What has run on a real Slurm
 
