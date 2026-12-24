@@ -1152,6 +1152,15 @@
       "goal": "Turn starting values into measured ones and run detection as records arrive.",
       "items": [
         {
+          "id": "large-scan",
+          "title": "Scans of large clusters",
+          "summary": "Since 0.3.1 a scan keeps to the memory limit of its container and takes about a third less time. Saved files with 40,000 made-up pods finish within 1 GiB, where 0.3.0 was killed. A live scan of that size was not tried.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "A live scan of a cluster with tens of thousands of pods finishes within the chart's default limits."
+        },
+        {
           "id": "tuning",
           "title": "Measured thresholds",
           "summary": "Every threshold starts as an assumption. Replace each with a value measured on lab recordings and say where it came from.",

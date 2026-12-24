@@ -6,6 +6,15 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+## 0.3.1 - 2026-12-24
+
+This release is for large clusters. 0.3.0 and earlier could be killed for using
+too much memory before they gave a result, and were slower than they had to be.
+The rules and the reports are the same as in 0.3.0. Nothing has to change on
+your side when you upgrade.
+
+Tried on saved files with made-up pods, not on a live cluster of that size.
+
 ### Changed
 
 - `gpuwarden` keeps to the memory limit of its container (cgroup v2). It aims to
@@ -13,9 +22,9 @@ the text of the GitHub release. The version rules are in
   of saved files with 40,000 made-up pods was killed before and finishes now.
   Close to the limit it is slower. `GOMEMLIMIT` still wins if you set it.
 - Large scans are faster. With 40,000 made-up pods one took 9 seconds instead
-  of 14 on the same machine, with the same report. GPW-062 walked every node
-  for each container that asks for a GPU. With 10,000 nodes and
-  10,000 such containers that alone took 27 seconds.
+  of 14 on the same machine, with the same report. GPW-062 walked every node for
+  each container that asks for a GPU. With 10,000 nodes and 10,000 such
+  containers that alone took 27 seconds.
 
 ## 0.3.0 - 2026-12-24
 

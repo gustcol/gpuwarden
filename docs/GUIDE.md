@@ -79,7 +79,7 @@ current folder:
 
 ```bash
 podman run --rm --network none --read-only --cap-drop all \
-  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.3.0 scan --dir /w
+  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.3.1 scan --dir /w
 ```
 
 `docker run` takes the same arguments. On Podman 5.4.2 as root and Podman 4.9.3
