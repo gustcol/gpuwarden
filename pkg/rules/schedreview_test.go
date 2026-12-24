@@ -4,10 +4,12 @@
 package rules_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/gustcol/gpuwarden/internal/costtest"
 	"github.com/gustcol/gpuwarden/pkg/collect"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
@@ -219,12 +221,11 @@ func TestLongCommandIsBounded(t *testing.T) {
 			"exec form": srv("tenant-a", args(strings.Repeat(yamlQuote(word)+",", 100000)+"x")),
 			"one line":  shellPod(long),
 		} {
-			start := time.Now()
-			got := commandNotes(t, m)
-			run(t, "GPW-064", m, rules.Options{})
-			if d := time.Since(start); d > 15*time.Second {
-				t.Errorf("%s of %q took %v", name, word, d)
-			}
+			var got string
+			costtest.Within(t, fmt.Sprintf("%s of %q", name, word), 15*time.Second, func() {
+				got = commandNotes(t, m)
+				run(t, "GPW-064", m, rules.Options{})
+			})
 			if !strings.Contains(got, "tenant-a/Pod/s container c") {
 				t.Errorf("%s of %q: %q", name, word, got)
 			}

@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/anomaly"
+	"github.com/gustcol/gpuwarden/pkg/ocsf"
 	"github.com/gustcol/gpuwarden/pkg/telemetry"
 )
 
@@ -100,14 +101,17 @@ func runAnomaly(args []string) (code int) {
 	minSamples := fs.Int("min-samples", d.MinSamples, "samples needed before the baseline is used")
 	k := fs.Float64("k", d.K, "spike threshold in robust standard deviations (MAD based)")
 	ignore := fs.String("ignore-namespaces", "", "comma separated namespaces that every rule skips. Risky: a tenant who can create such a namespace hides its GPU use. Default: none")
+	idleAfter := fs.Duration("idle-after", d.IdleAfter, "report a pod that holds GPUs idle for this long (ANM-008)")
+	idleUtil := fs.Float64("idle-util", d.IdleUtil, "GPU utilization in percent below which a sample is idle (ANM-008)")
 	var platformNS nameList
 	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components, as for scan: a DaemonSet pod there that holds a device and requests no GPU is listed in a note instead of ANM-002. Every other rule still runs for it. Name only namespaces that tenants cannot create pods in; comma list, repeatable")
 	hostAllow := fs.String("host-allow", "", "comma separated comm names or exe paths of host processes that may hold a GPU device (ANM-006). Default: none")
+	ocsfPath := fs.String("ocsf", "", "also write OCSF 1.3.0 events to this file, one JSON object per line")
 	metrics := metricsFlags(fs, "anomaly")
 	_ = fs.Parse(args)
 	defer func() { code = metrics.finish(code) }()
 	if *in == "" || (*format != "text" && *format != "json") {
-		fmt.Fprintln(os.Stderr, asProg("usage: gpuwarden anomaly --in <telemetry.jsonl> [--format text|json] [--fail-on low|medium|high] [--platform-namespaces <list>] [--metrics <file> [--metrics-namespaces]]  (default fail-on: never)"))
+		fmt.Fprintln(os.Stderr, asProg("usage: gpuwarden anomaly --in <telemetry.jsonl> [--format text|json] [--ocsf <file>] [--fail-on low|medium|high] [--platform-namespaces <list>] [--idle-after 1h] [--idle-util 1] [--metrics <file> [--metrics-namespaces]]  (default fail-on: never)"))
 		return 2
 	}
 	switch {
@@ -120,6 +124,12 @@ func runAnomaly(args []string) (code int) {
 	case !(*k > 0) || math.IsInf(*k, 0):
 		fmt.Fprintf(os.Stderr, "error: --k must be a number greater than 0 (got %v)\n", *k)
 		return 2
+	case *idleAfter <= 0:
+		fmt.Fprintf(os.Stderr, "error: --idle-after must be greater than 0 (got %v)\n", *idleAfter)
+		return 2
+	case !(*idleUtil > 0 && *idleUtil <= 100):
+		fmt.Fprintf(os.Stderr, "error: --idle-util must be above 0 and at most 100 (got %v)\n", *idleUtil)
+		return 2
 	}
 	var threshold anomaly.Severity
 	if *failOn != "" {
@@ -128,6 +138,10 @@ func runAnomaly(args []string) (code int) {
 			fmt.Fprintln(os.Stderr, "error: --fail-on must be low, medium or high (leave it out to never fail on findings)")
 			return 2
 		}
+	}
+	if err := prepareOCSF(*ocsfPath, *in, *metrics.path); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
 	}
 	var r io.Reader = os.Stdin
 	if *in != "-" {
@@ -153,10 +167,16 @@ func runAnomaly(args []string) (code int) {
 			}
 		}
 		fmt.Fprintln(os.Stderr, "warning: "+safeText(why)+", so nothing was checked; exit 3 (incomplete)")
+		if err := anomalyOCSF(*ocsfPath, nil, anomaly.Assess(recs, d), nil,
+			[]ocsf.Gap{{Code: "not_judged", About: "records", Title: "Nothing was checked", Detail: why + ", so nothing was checked"}}); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
 		return 3
 	}
 	cfg := d
 	cfg.Window, cfg.MinSamples, cfg.K = *window, *minSamples, *k
+	cfg.IdleAfter, cfg.IdleUtil = *idleAfter, *idleUtil
 	cfg.IgnoreNamespaces = splitList(*ignore)
 	cfg.HostAllow = splitList(*hostAllow)
 	cfg.PlatformNamespaces = platformNS.list()
@@ -165,15 +185,89 @@ func runAnomaly(args []string) (code int) {
 
 	// The findings cannot speak for processes that were not read.
 	var notes []string
+	var unjudged []ocsf.Gap // the same, for --ocsf
 	gaps := telemetry.ProcGaps(recs)
 	if gap := gaps.String(); gap != "" {
 		notes = append(notes, "the host view is incomplete: "+gap+". ANM-002, ANM-006 and ANM-007 did not judge them.")
+		unjudged = append(unjudged, ocsf.Gap{Code: "not_judged", About: "host-view", Title: "The host view is incomplete", Detail: notes[len(notes)-1]})
 	}
 	if note := anomaly.PlatformNote(declared); note != "" {
 		notes = append(notes, note)
 	}
 	if note := telemetry.NoStateNote(recs); note != "" {
 		notes = append(notes, note)
+		unjudged = append(unjudged, ocsf.Gap{Code: "not_judged", About: "source-state", Title: "Source states are missing", Detail: note})
+	}
+	if len(cfg.IgnoreNamespaces) > 0 {
+		names := strings.Join(slices.Sorted(slices.Values(cfg.IgnoreNamespaces)), ",")
+		unjudged = append(unjudged, ocsf.Gap{Code: "not_judged", About: "ignored-namespaces/" + names, Title: "Namespaces were left out",
+			Detail: "ANM-001, ANM-002, ANM-005 and ANM-007 skipped the namespaces of --ignore-namespaces: " + names +
+				". ANM-003, ANM-004 and ANM-006 do not apply the list."})
+	}
+	if len(cfg.HostAllow) > 0 {
+		unjudged = append(unjudged, ocsf.Declared("host-allow", cfg.HostAllow, "ANM-006 does not report these host processes"))
+	}
+	if len(cfg.PlatformNamespaces) > 0 {
+		effect := "ANM-002 does not report a DaemonSet pod there that holds a device and requests no GPU"
+		if note := anomaly.PlatformNote(declared); note != "" {
+			effect += ". " + note
+		}
+		unjudged = append(unjudged, ocsf.Declared("platform-namespaces", cfg.PlatformNamespaces, effect))
+	}
+	cover := anomaly.Assess(recs, cfg)
+	for _, n := range []struct {
+		pods  []string
+		about string
+		text  string
+	}{
+		{cover.IdleNotJudged, "samples", "utilization samples are missing for %d pod(s) that held GPUs (%s), so ANM-008 did not judge all of their time. That is not a sign that they were busy or idle."},
+		{cover.IdleSparse, "rounds", "ANM-008 did not judge all of the time of %d pod(s) that held GPUs (%s): collection rounds are more than " + anomaly.IdleMaxStep.String() + " apart there, and time across such a step is not counted."},
+		{cover.IdleRecreated, "recreated", "%d pod(s) (%s) were idle but were created again each time before one of them had held its GPUs for " + idleAfter.String() + ", so ANM-008 did not judge them."},
+	} {
+		if len(n.pods) > 0 {
+			notes = append(notes, fmt.Sprintf(n.text, len(n.pods), strings.Join(n.pods[:min(len(n.pods), 3)], ", ")))
+			unjudged = append(unjudged, ocsf.Gap{Code: "not_judged", About: anomaly.IDIdle + "/" + n.about, Title: anomaly.IDIdle + " did not judge all pods", Detail: notes[len(notes)-1]})
+		}
+	}
+	hasUsage := slices.ContainsFunc(recs, func(r telemetry.Record) bool { return r.Type == telemetry.TypeGPUUsage })
+	idleReason := "no pod that held GPUs has " + idleAfter.String() + " of utilization samples in this recording. A shorter recording cannot show an idle pod."
+	hasGPUPod := slices.ContainsFunc(recs, func(r telemetry.Record) bool { return r.GPURequest != nil && *r.GPURequest > 0 })
+	named := len(cover.IdleNotJudged)+len(cover.IdleSparse)+len(cover.IdleRecreated) > 0
+	if hasUsage && hasGPUPod && !named && slices.Contains(cover.NotEvaluated, anomaly.IDIdle) {
+		notes = append(notes, anomaly.IDIdle+" not evaluated: "+idleReason)
+	}
+	type skipped struct {
+		Rule   string `json:"rule"`
+		Reason string `json:"reason"`
+	}
+	var notEvaluated []skipped
+	reasons := map[string]string{} // for --ocsf
+	for _, id := range cover.NotEvaluated {
+		reason := "the recording lacks the records this rule needs."
+		switch id {
+		case anomaly.IDIdle:
+			reason = idleReason
+		case anomaly.IDXid:
+			reason = cover.XidReason
+		}
+		notEvaluated = append(notEvaluated, skipped{id, reason})
+		reasons[id] = reason
+	}
+	if cover.XidReason != "" {
+		reasons[anomaly.IDXid] = cover.XidReason
+	}
+	if err := anomalyOCSF(*ocsfPath, findings, cover, reasons, unjudged); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+	// Without any DCGM data ANM-009 is unjudged like the other usage rules,
+	// and there is nothing of its own to say in a note.
+	if cover.XidReason != "" && hasUsage {
+		state := "not evaluated"
+		if !slices.Contains(cover.NotEvaluated, anomaly.IDXid) {
+			state = "only partly evaluated"
+		}
+		notes = append(notes, anomaly.IDXid+" "+state+": "+cover.XidReason)
 	}
 	if *format == "json" {
 		enc := json.NewEncoder(os.Stdout)
@@ -187,6 +281,9 @@ func runAnomaly(args []string) (code int) {
 		}
 		if len(gaps.Pods) > 0 {
 			out["unreadPods"] = gaps.Pods
+		}
+		if notEvaluated != nil {
+			out["notEvaluated"] = notEvaluated
 		}
 		if len(declared) > 0 {
 			out["declaredPlatformPods"] = declared
@@ -215,6 +312,15 @@ func runAnomaly(args []string) (code int) {
 		}
 	}
 	return 0
+}
+
+// anomalyOCSF writes the events of an anomaly run, when asked for.
+func anomalyOCSF(path string, findings []anomaly.Finding, coverage anomaly.Coverage, reasons map[string]string, gaps []ocsf.Gap) error {
+	if path == "" {
+		return nil
+	}
+	data, err := ocsf.Anomaly(findings, coverage, reasons, gaps, ocsf.Run{Version: version, At: time.Now()})
+	return writeOCSF(path, data, err)
 }
 
 func hostname() string {

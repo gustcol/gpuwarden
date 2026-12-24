@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/gustcol/gpuwarden/pkg/ocsf"
 	"github.com/gustcol/gpuwarden/pkg/report"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
@@ -25,6 +26,7 @@ type exports struct {
 	accept       nameList // --accept-not-judged
 	openReports  string
 	policyReport string
+	ocsf         string
 	namespace    string // --namespace of the scan
 }
 
@@ -37,7 +39,9 @@ const exportUsage = `  --defectdojo <file>   (name ending in .json) also write D
   --openreports <file>  also write OpenReports objects as YAML (you apply them)
   --policyreport <file>  also write the same as wgpolicyk8s.io/v1alpha2 PolicyReport objects,
                      for viewers that do not read OpenReports. Apply one of the two, not both
-                     All three replace only a file GPUWarden wrote; another file there is exit 2`
+  --ocsf <file>       also write OCSF 1.3.0 events, one JSON object per line: a Compliance
+                     Finding for each finding and for what each rule did (docs/INTEGRATIONS.md)
+                     All four replace only a file GPUWarden wrote; another file there is exit 2`
 
 func (e *exports) register(fs *flag.FlagSet) {
 	fs.StringVar(&e.dojo, "defectdojo", "", "write DefectDojo Generic Findings Import JSON to this file")
@@ -45,9 +49,10 @@ func (e *exports) register(fs *flag.FlagSet) {
 	fs.Var(&e.accept, "accept-not-judged", "rule ids whose not-judged parts do not stop the DefectDojo file; comma list, repeatable")
 	fs.StringVar(&e.openReports, "openreports", "", "write OpenReports YAML to this file")
 	fs.StringVar(&e.policyReport, "policyreport", "", "write wgpolicyk8s.io PolicyReport YAML to this file")
+	fs.StringVar(&e.ocsf, "ocsf", "", "write OCSF events to this file")
 }
 
-func (e exports) wanted() bool { return e.dojo != "" || e.reportObjects() != "" }
+func (e exports) wanted() bool { return e.dojo != "" || e.reportObjects() != "" || e.ocsf != "" }
 
 // reportObjects is the flag that asks for Kubernetes report objects, if any.
 func (e exports) reportObjects() string {
@@ -107,6 +112,9 @@ func (e exports) prepare(rulesPath string, otherOutputs ...string) error {
 	if err := distinct(e.policyReport, otherOutputs...); err != nil {
 		return err
 	}
+	if err := prepareOCSF(e.ocsf, append(otherOutputs, e.dojo, e.openReports, e.policyReport)...); err != nil {
+		return err
+	}
 	if e.dojo != "" {
 		if !strings.HasSuffix(strings.ToLower(e.dojo), ".json") {
 			return fmt.Errorf("--defectdojo %s: the file name must end in .json", e.dojo)
@@ -125,6 +133,36 @@ func (e exports) prepare(rulesPath string, otherOutputs ...string) error {
 	}
 	if e.policyReport != "" {
 		return replaceable("--policyreport", e.policyReport, report.IsPolicyReportExport)
+	}
+	return nil
+}
+
+// prepareOCSF runs before a scan, anomaly or correlate run that writes OCSF.
+// It refuses a path that cannot be replaced and removes the events of an
+// earlier run, so that a run that fails leaves none to be shipped again.
+func prepareOCSF(path string, others ...string) error {
+	if path == "" {
+		return nil
+	}
+	if err := distinct(path, others...); err != nil {
+		return err
+	}
+	if err := replaceable("--ocsf", path, ocsf.IsExport); err != nil {
+		return err
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("--ocsf: %w", err)
+	}
+	return nil
+}
+
+// writeOCSF writes what render gave.
+func writeOCSF(path string, data []byte, err error) error {
+	if err == nil {
+		err = writeExport(path, data)
+	}
+	if err != nil {
+		return fmt.Errorf("--ocsf: %w", err)
 	}
 	return nil
 }
@@ -307,6 +345,17 @@ func (e exports) write(rep report.Report) (refused bool, err error) {
 			return false, err
 		}
 		s, err := stageExport(out.path, data)
+		if err != nil {
+			return false, err
+		}
+		staged = append(staged, s)
+	}
+	if e.ocsf != "" {
+		data, err := ocsf.Scan(rep, e.namespace)
+		if err != nil {
+			return false, err
+		}
+		s, err := stageExport(e.ocsf, data)
 		if err != nil {
 			return false, err
 		}

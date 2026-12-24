@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gustcol/gpuwarden/internal/costtest"
 	"github.com/gustcol/gpuwarden/pkg/telemetry"
 )
 
@@ -67,11 +68,8 @@ func TestManyRowsForOneJobIDStayCheap(t *testing.T) {
 		if overlap {
 			jobs = append(jobs, Job{Kind: "slurm", ID: "7", Tenant: "b", Nodes: []string{"s2"}, GPUs: 1, Start: t0, End: t0.Add(time.Hour)})
 		}
-		begin := time.Now()
-		out := mergeJobs(jobs)
-		if el := time.Since(begin); el > 3*time.Second {
-			t.Errorf("took %s", el)
-		}
+		var out []*Job
+		costtest.Within(t, fmt.Sprintf("overlap %v", overlap), 3*time.Second, func() { out = mergeJobs(jobs) })
 		if len(out) != len(jobs) {
 			t.Fatalf("%d jobs, want %d", len(out), len(jobs))
 		}

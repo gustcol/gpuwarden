@@ -209,13 +209,13 @@
             {
               "id": "GPW-009",
               "shortDescription": {
-                "text": "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES or a device mount"
+                "text": "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES, a device mount or a CDI annotation"
               },
               "fullDescription": {
-                "text": "Remove the variable, and any hostPath mount under /var/run/nvidia-container-devices, and request the GPU as a resource, so the scheduler and quotas see it. A request counts only under a name that can be handed out on the pod's node. The mounts need a hostPath volume, so keep tenants from using one (the Pod Security baseline level does). Where volume mounts are accepted, turning the variable off for unprivileged pods does not stop them."
+                "text": "Remove the variable, any cdi.k8s.io or nvidia.cdi.k8s.io annotation that names a GPU, and any mount under /var/run/nvidia-container-devices, and request the GPU as a resource, so the scheduler and quotas see it. A request counts only under a name that can be handed out on the pod's node. Pod Security does not check these annotations, so refuse them in tenant namespaces with an admission policy. A mount can come from a hostPath volume, which the Pod Security baseline level forbids in a pod, or through a claim on a PersistentVolume, which that level allows, so do not let tenants create PersistentVolumes and check the ones they can claim. Where volume mounts are accepted, turning the variable off for unprivileged pods does not stop them."
               },
               "help": {
-                "text": "Remove the variable, and any hostPath mount under /var/run/nvidia-container-devices, and request the GPU as a resource, so the scheduler and quotas see it. A request counts only under a name that can be handed out on the pod's node. The mounts need a hostPath volume, so keep tenants from using one (the Pod Security baseline level does). Where volume mounts are accepted, turning the variable off for unprivileged pods does not stop them."
+                "text": "Remove the variable, any cdi.k8s.io or nvidia.cdi.k8s.io annotation that names a GPU, and any mount under /var/run/nvidia-container-devices, and request the GPU as a resource, so the scheduler and quotas see it. A request counts only under a name that can be handed out on the pod's node. Pod Security does not check these annotations, so refuse them in tenant namespaces with an admission policy. A mount can come from a hostPath volume, which the Pod Security baseline level forbids in a pod, or through a claim on a PersistentVolume, which that level allows, so do not let tenants create PersistentVolumes and check the ones they can claim. Where volume mounts are accepted, turning the variable off for unprivileged pods does not stop them."
               },
               "defaultConfiguration": {
                 "level": "error"

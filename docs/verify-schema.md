@@ -25,7 +25,7 @@ Read the version first and refuse versions you do not know.
 | `summary` | object | `pass`, `leak`, `inconclusive` counts |
 | `exitCode` | integer | `0` all pass, `1` a leak, `4` inconclusive (1 wins over 4) |
 
-A probe has `id` (`B1` to `B6`), `name`, `verdict` (`PASS`, `LEAK`,
+A probe has `id` (`B1` to `B7`), `name`, `verdict` (`PASS`, `LEAK`,
 `INCONCLUSIVE`), `reason`, and `broken` and `isolated`, each `outcome`
 (`FOUND`, `NOT_FOUND`, `ERROR`), `detail`, `namespaces` and `node` (the node
 the run used, when known). Only `outcome`, `detail` and `namespaces` are
@@ -34,6 +34,21 @@ required in `broken` and `isolated`; `node` is optional, and `gpuwarden report
 refused to run (B1 without a GPU).
 
 Exit code 2 (usage error, cluster unreachable) writes no report.
+
+## B7 fields
+
+`broken` and `isolated` of B7 may carry `sharedGpu`, with the outcome of each
+of its two parts. It is absent when a run stopped before both were judged.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `sharedGpu.memory` | string | `FOUND`, `NOT_FOUND` or `ERROR` |
+| `sharedGpu.fault` | string | `FOUND`, `NOT_FOUND`, `ERROR`, or `NOT_RUN` without `--allow-fault` |
+| `sharedGpu.mpsMode` | string | `single-user`, `multi-user`, `unknown`, or `none` when the holder was no MPS client. Absent when the processes were not listed |
+| `sharedGpu.nonzeroBytes` | integer | Bytes tenant B read in newly allocated memory that were not 0 |
+
+In `broken`, `FOUND` means the probe can see that kind of leak. In `isolated`,
+`FOUND` is the leak. B7 also sets `gpu` and `writerGpuUuid` as B1 does.
 
 ## Optional B1 fields
 

@@ -19,6 +19,58 @@ that right.
 - GPW-082 reports NVIDIA passthrough GPUs, listed in KubeVirt's
   `permittedHostDevices`, that ordinary pods of a tenant namespace can ask for.
   There is one finding for each device.
+### Security
+
+- `--openreports` and `--policyreport` could report a rule as passed although
+  the scan had not judged everything it covers. This happened when objects in
+  system namespaces were left out, and under a declaration that makes rules
+  look away: `--platform-namespaces`, a `--profile` or tenant map that declares
+  platform namespaces, `tenantNamespaces`, `--system-namespaces`,
+  `--slurm-namespaces`, `--tenant-label`, `--tenant-map`,
+  `confidentialHandlers` or `ordinaryHandlers`. With a mistyped
+  `tenantNamespaces` pattern a failing rule turned into a pass. Such rules are
+  now reported as skipped, with the reason. Read your reports again if you
+  relied on a `pass` from 0.2.0 or earlier.
+
+### Added
+
+- `--ocsf <file>` for `scan`, `anomaly` and `correlate` writes OCSF 1.3.0
+  events, one JSON object per line: Compliance Findings for a scan, Detection
+  Findings for the other two. What was not judged is listed as such. No SIEM or
+  data lake has ingested the files yet.
+- A sharing config in a tenant namespace could rename GPUs to `cpu`, so that an
+  ordinary CPU quota counted as a GPU quota and GPW-052 reported nothing. Only
+  the platform's sharing configs now decide which quota is a GPU quota. If your
+  device plugin runs outside those namespaces, name its namespace with
+  `--platform-namespaces`.
+
+### Added
+
+- `anomaly` reports a pod that holds GPUs and leaves them idle for an hour as
+  waste, at low severity (ANM-008). `--idle-after` and `--idle-util` change the
+  thresholds. Time without utilization samples is not judged.
+- The agent records the last GPU driver fault code (Xid) from dcgm-exporter in
+  a new `gpu_xid` record, and `anomaly` reports a new fault with the pods that
+  held the GPU (ANM-009). It does not say which of them caused it. A fault that
+  follows a gap in the data is low severity and says so.
+- A negative GPU utilization from dcgm-exporter is a missing value.
+- A recording shorter than an hour counts ANM-008 as not evaluated in
+  `--metrics`, so such a run is no longer complete.
+- The JSON field `notEvaluated` of `anomaly` lists every rule that could not be
+  evaluated, with a reason.
+- DCGM has no Xid value before a GPU's first fault. ANM-009 then says so in the
+  notes, in the JSON field `notEvaluated` and in
+  `gpuwarden_rule_not_evaluated`, and does not make the run incomplete.
+- ANM-008 and ANM-009 can make `anomaly --fail-on low` or `--fail-on medium`
+  exit 1 where it did not before.
+- `gpuwarden verify b7` checks whether one tenant of a time-sliced or MPS shared
+  GPU can read another's marker, and with `--allow-fault` whether its invalid
+  memory access reaches the other. It runs only when named, and faults nothing
+  unless it has seen that no other process or GPU pod uses the GPU. On a node
+  where another pod holds a GPU it starts nothing, unless `--allow-busy-gpu` asks
+  for the memory part alone. A PASS does not prove that freed memory is cleared.
+  In one run on one A100, no marker was found; the fault stayed in its own
+  tenant with time slicing and reached the other tenant with MPS.
 - `scan --platform-subjects User:name,Group:name` (`platformSubjects` in the
   config file, `PlatformSubjects` in `pkg/scan`) declares users and groups that
   belong to the platform. Without it `--tenant-label` could not be used on k3s,
@@ -58,6 +110,18 @@ that right.
   FedRAMP 20x Key Security Indicators that FedRAMP relates to it. `all` now
   includes them.
 
+### Security
+
+- GPW-009 now reports, as medium, a pod annotation that asks for an NVIDIA GPU
+  (`cdi.k8s.io/` and `nvidia.cdi.k8s.io`). Only nodes set up to act on it give
+  the GPU. On the one setup tried, k3s with the GPU Operator and its NRI plugin
+  not running, it gave none. Earlier versions did not read it.
+- GPW-009 now follows a claim on the device list path to its PersistentVolume,
+  so a volume that points at `/dev/null` is seen. Grant the scan
+  PersistentVolumes and claims, or the rule is reported as partial.
+- GPW-009 and GPW-047 now say what they could not judge in a manifest that
+  names no namespace. Before, such a pod looked clean, for example one that
+  takes `NVIDIA_VISIBLE_DEVICES` from a Secret.
 ### Changed
 
 - GPW-054 knows the ResourceClaim status permissions of Kubernetes 1.36. It now
@@ -72,6 +136,10 @@ that right.
   tenant's.
 - A scan of GPU nodes that report no container runtime now lists it under
   "Versions not judged".
+
+### Fixed
+
+- `docs/verify.schema.json` rejected reports with a B6 result or a MIG device.
 
 ## 0.2.0 - 2026-12-24
 

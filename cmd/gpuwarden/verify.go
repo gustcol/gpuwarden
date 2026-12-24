@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
+	"syscall"
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/collect"
@@ -17,6 +19,7 @@ import (
 
 const verifyUsage = `Usage:
   gpuwarden verify [b1|b2|b3|b4|b5|b6 ...] [options]   run isolation probes (default: all)
+  gpuwarden verify b7 [--allow-fault]            two tenants on one shared GPU, only when named
   gpuwarden verify b1 --docker [--cap-mib N]     B1 on this host with docker, no cluster
 
 Each probe runs a positive control (a deliberately broken setup that must leak) and
@@ -43,9 +46,14 @@ Options:
   --runtime-class <c>  B5: RuntimeClass for the third variant (default nvidia; "" skips it)
   --metrics-target <host:port>  B6: the GPU metrics exporter to fetch (default: ready
                      dcgm-exporter pods, found by their usual labels in any namespace)
+  --allow-fault      B7: let tenant B make an invalid memory access on the shared GPU. It can
+                     crash every program on that GPU. Refused unless nothing else uses it.
+                     Without it B7 can find a leak but never passes. Not with --keep
+  --allow-busy-gpu   B7: run the memory part although other pods hold a GPU. It fills GPU
+                     memory, so their allocations can fail. Without it B7 starts nothing there
   --reader-tries <n> B1: reruns of the reader when it lands on another GPU than the writer (default 3)
   --docker           B1 only: use the local docker and GPU instead of a cluster
-  --cap-mib <n>      B1: GPU memory the probe may touch. Cluster default 8192, 0 is the whole GPU.
+  --cap-mib <n>      B1 and B7: GPU memory each process of the probe may touch. Cluster default 8192, 0 is the whole GPU.
                      With --docker: default 4096, 64 to 8192
   --apparmor-unconfined  with --docker: run the probe containers without AppArmor, for hosts
                      whose docker-default profile makes CUDA fail ("OS call failed")
@@ -54,6 +62,19 @@ Options:
 Exit codes: 0 all probes pass, 1 a leak in isolated mode, 2 usage error or the
 cluster could not be reached, 4 at least one probe is inconclusive (its positive
 control did not leak, or a run failed). 1 wins over 4.`
+
+// verifySignals cancels the run when it is told to stop, so that it still
+// deletes its pods. SIGPIPE is ignored: a closed output, such as a tee that
+// died of the same Ctrl-C, must not end the process before the cleanup.
+func verifySignals(parent context.Context) (context.Context, context.CancelFunc) {
+	signal.Ignore(syscall.SIGPIPE)
+	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	// Under nohup the hangup stays ignored.
+	if !signal.Ignored(syscall.SIGHUP) {
+		sigs = append(sigs, syscall.SIGHUP)
+	}
+	return signal.NotifyContext(parent, sigs...)
+}
 
 func verifyCmd(args []string) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
@@ -72,7 +93,7 @@ func verifyCmd(args []string) int {
 	fs.StringVar(&img.CUDA, "image-cuda", img.CUDA, "image for B1")
 	docker := fs.Bool("docker", false, "B1 on this host with docker")
 	unconfined := fs.Bool("apparmor-unconfined", false, "with --docker: run without the AppArmor profile")
-	capMiB := fs.Int("cap-mib", -1, "B1 GPU memory cap in MiB (cluster default 8192, 0 is the whole GPU; docker default 4096)")
+	capMiB := fs.Int("cap-mib", -1, "B1 and B7 GPU memory cap in MiB (cluster default 8192, 0 is the whole GPU; docker default 4096)")
 	gpuRes := fs.String("gpu-resource", "nvidia.com/gpu", "extended resource that requests a GPU")
 	schedule := fs.Bool("schedule", false, "use nodeSelector and tolerations instead of nodeName")
 	var tols tolerationFlag
@@ -81,6 +102,8 @@ func verifyCmd(args []string) int {
 	readerTries := fs.Int("reader-tries", verify.DefaultReaderTries, "B1: reader attempts when it lands on another GPU")
 	gpu := fs.String("gpu", "0", "GPU index or UUID with --docker")
 	metricsTarget := fs.String("metrics-target", "", "B6: exporter to fetch, as host:port")
+	allowFault := fs.Bool("allow-fault", false, "B7: make an invalid memory access on the shared GPU")
+	allowBusy := fs.Bool("allow-busy-gpu", false, "B7: run the memory part while other pods hold a GPU")
 
 	// Probe names and flags may be mixed: parse, take one name, parse again.
 	var names []string
@@ -98,7 +121,7 @@ func verifyCmd(args []string) int {
 	for _, n := range names {
 		p, ok := verify.Lookup(n)
 		if !ok {
-			fmt.Fprintf(os.Stderr, "error: unknown probe %q (b1, b2, b3, b4, b5, b6)\n", n)
+			fmt.Fprintf(os.Stderr, "error: unknown probe %q (b1, b2, b3, b4, b5, b6, b7)\n", n)
 			return verify.ExitUsage
 		}
 		probes = append(probes, p)
@@ -112,13 +135,25 @@ func verifyCmd(args []string) int {
 			return verify.ExitUsage
 		}
 	}
+	if *allowFault && !slices.ContainsFunc(probes, func(p verify.Probe) bool { return p.ID == "B7" }) {
+		fmt.Fprintln(os.Stderr, "error: --allow-fault is only for b7")
+		return verify.ExitUsage
+	}
+	if *allowFault && *keep {
+		fmt.Fprintln(os.Stderr, "error: --allow-fault cannot be used with --keep: the pods hold every replica of the GPU")
+		return verify.ExitUsage
+	}
+	if *allowBusy && !slices.ContainsFunc(probes, func(p verify.Probe) bool { return p.ID == "B7" }) {
+		fmt.Fprintln(os.Stderr, "error: --allow-busy-gpu is only for b7")
+		return verify.ExitUsage
+	}
 	if *docker && (len(probes) != 1 || probes[0].ID != "B1") {
 		fmt.Fprintln(os.Stderr, asProg("error: --docker works with b1 only: gpuwarden verify b1 --docker"))
 		return verify.ExitUsage
 	}
 	fmt.Fprintln(os.Stderr, asProg("gpuwarden verify runs active probes. Use it only on a lab cluster you operate or may test."))
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := verifySignals(context.Background())
 	defer stop()
 	started := time.Now()
 	meta := verify.Meta{Version: version, Kept: *keep, Node: *node, Started: started}
@@ -169,7 +204,7 @@ func verifyCmd(args []string) int {
 			Node:         *node, Keep: *keep, Timeout: *timeout, Images: img, Log: os.Stderr,
 			GPUResource: *gpuRes, CapMiB: *capMiB, ReaderTries: *readerTries,
 			Schedule: *schedule, Tolerations: tols.list, RuntimeClass: *runtimeClass,
-			MetricsTarget: *metricsTarget,
+			MetricsTarget: *metricsTarget, AllowFault: *allowFault, AllowBusy: *allowBusy,
 		})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)

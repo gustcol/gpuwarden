@@ -34,7 +34,11 @@ rule details and known limits.
   (B2), scratch (B3), network (B4), GPU access without a request (B5) and the
   GPU metrics exporter (B6). Each has a positive control that must
   leak and an isolated run that must not; a probe whose control fails is
-  inconclusive, never a pass. Lab only, see [docs/VERIFY.md](VERIFY.md).
+  inconclusive, never a pass. `verify b7` tests two tenants on a time-sliced or
+  MPS shared GPU and runs only when named. It fills GPU memory, so it starts
+  nothing on a node where another pod holds a GPU unless you pass
+  `--allow-busy-gpu`. In one run on one A100, MPS did not
+  contain a fault. Lab only, see [docs/VERIFY.md](VERIFY.md).
 - `gpuwarden agent` is a read-only node agent (DaemonSet manifests in
   `deploy/agent/`) that records GPU use per pod as JSON lines, and
   `gpuwarden anomaly` runs a rule and median/MAD model over a recording. See
@@ -42,7 +46,9 @@ rule details and known limits.
   Kubernetes node with a GPU so far. A device plugin or exporter holds the
   device and requests no GPU. To have such DaemonSet pods listed and not
   reported, declare their namespace with `--platform-namespaces`
-  ([what it trusts](TELEMETRY.md#anomaly-model)).
+  ([what it trusts](TELEMETRY.md#anomaly-model)). Among the rules are
+  [idle GPUs](TELEMETRY.md#idle-gpus-anm-008) (ANM-008, reported as waste) and
+  [driver faults](TELEMETRY.md#driver-faults-anm-009) (ANM-009).
 - `gpuwarden correlate` joins saved scheduler, GPU, network and host records
   offline and runs six cross-layer rules (XLR-001 to XLR-006). A finding
   lists its evidence per layer, and a rule that lacks a layer is reported as
@@ -340,6 +346,18 @@ relative to its root. The exit codes are the same as without `--sarif`. If the
 file cannot be written the exit code is 2. The severity mapping, how incomplete
 scans are marked, the limits and a GitHub Actions workflow are in
 [INTEGRATIONS.md](INTEGRATIONS.md#sarif-output).
+
+### OCSF events
+
+```
+bin/gpuwarden scan --dir deploy --ocsf gpuwarden.jsonl
+```
+
+`scan`, `anomaly` and `correlate` take `--ocsf <file>` and write OCSF 1.3.0
+events, one per line. What was not judged is in the file and is never a pass.
+The command removes an OCSF file of an earlier run before it starts, and leaves
+any other file alone (exit 2). The fields and the severity mapping are in
+[INTEGRATIONS.md](INTEGRATIONS.md#ocsf-output).
 
 ### HTML report
 
@@ -1039,8 +1057,8 @@ Rule GPW-042 (binding to a tenant) belongs with the RBAC rules:
 | --- | --- | --- |
 | GPW-042 | high, critical for `*` or cluster-admin, or for a RoleBinding in a platform namespace | ClusterRoleBinding that gives a tenant service account (the default one too), the `system:serviceaccounts:<tenant>` group or a broad group a ClusterRole that allows wildcards, secrets get/list/watch, pods create, pods/exec create, nodes/proxy, escalate, bind or impersonate, or writes on webhook configurations, the NVIDIA ClusterPolicy or DRA DeviceClasses. A role that was not collected is reported as unreadable. Subjects that GPW-021 already reports (cluster-admin, admin or edit to a broad group, cluster-admin to a tenant service account group) are left to GPW-021. A RoleBinding is reported when it binds a tenant service account (or its group or user form) from another namespace, or a broad group (system:authenticated, system:serviceaccounts, anonymous) in any namespace: high, critical when the binding is in kube-system, an OpenShift, operator or declared platform namespace. RoleBindings in the account's own namespace are not reported. "Full cluster access" (critical) needs a wildcard resource with a write or wildcard verb in `*`, the core group or a privilege-bearing group (rbac, admissionregistration, certificates, authentication, authorization, apiextensions, apiregistration, oauth.openshift.io, user.openshift.io, security.openshift.io), or an unscoped escalate, bind or impersonate on a wildcard resource; a wildcard resource in other named API groups is high when it can write and not reported when read-only, except for secrets, OAuth tokens and identities. A wildcard verb on any resource is always at least high ("all verbs on ..."). Also covered: writes on CustomResourceDefinitions and APIServices, and deletecollection wherever delete counts. Also covered: writes on NetworkPolicies, namespace update or patch, ResourceQuota and LimitRange changes, pods/ephemeralcontainers and admission policies |
 
-GPW-009 reports the two ways a pod spec can ask NVIDIA's container toolkit for
-GPUs past the scheduler. Both are high.
+GPW-009 reports three ways a pod can ask for GPUs past the scheduler. The
+variable and the mounts are high, the annotation is medium.
 
 - `NVIDIA_VISIBLE_DEVICES` set in a container that does not request an NVIDIA
   GPU (`amd.com/gpu` and `gpu.intel.com/*` requests do not excuse it). A
@@ -1058,7 +1076,56 @@ GPUs past the scheduler. Both are high.
   `emptyDir` or a ConfigMap is not a `/dev/null` mount. Another host path is
   reported too, since it may be a link to `/dev/null`. The device plugin's
   `volume-mounts` strategy adds its own mounts at the runtime, not in the pod
-  spec.
+  spec. A claim is followed to its PersistentVolume, and a `hostPath` volume
+  there is judged the same way. This covers claims, claim templates of
+  ephemeral volumes and of StatefulSets. When the claim or the volume is not in
+  the input, or the claim is not bound, the pod is listed as not judged.
+- A pod annotation that names a CDI device, with or without a GPU request. See
+  below.
+
+A pod annotation can name a CDI device to inject. It is only a request. Whether
+it gives the pod a GPU depends on how the node is set up, which the scan can't
+see, so the finding is medium and says "asks for":
+
+| Annotation on the pod | Who acts on it |
+| --- | --- |
+| `cdi.k8s.io/<any>` | NVIDIA's container runtime in `cdi` mode, or in `auto` mode when every name has a kind, and only when the annotation reaches it. CRI-O copies pod annotations into the container it starts. containerd does so only with `pod_annotations` set on the runtime handler, which is not its default and which NVIDIA's toolkit does not set. |
+| `nvidia.cdi.k8s.io/container.<name>`, `nvidia.cdi.k8s.io/pod`, `nvidia.cdi.k8s.io` | The NRI plugin of NVIDIA's container toolkit, which the GPU Operator runs with `cdi.nriPluginEnabled` (off by default). NVIDIA [documents](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/cdi.html) that a pod in any namespace can ask it for a GPU that is not a management device. The most specific key wins. |
+
+This was tried on one node: an A100, k3s v1.35.12 (containerd 2.2) and GPU
+Operator v26.7.3, with the driver and the toolkit installed on the host, so the
+NRI plugin did not run. No pod annotation gave a GPU there. A live scan of that
+node reported the pod with the `cdi.k8s.io/` annotation; the NRI form was not
+checked in that scan. The CRI-O and NRI
+rows come from the source code and NVIDIA's documentation and have not been
+tried.
+
+containerd and CRI-O also inject CDI devices themselves, but from container
+annotations, which a pod spec can't set. The device plugin's `cdi-annotations`
+strategy writes its annotations there, so ordinary device plugin use is not
+reported.
+
+The scan can't see how the nodes are set up, so it reports the annotation
+wherever it is. NVIDIA's runtime in `cdi` mode also takes `all`, an index or a
+GPU or MIG UUID without a kind in a `cdi.k8s.io/` annotation, and reads it as
+`nvidia.com/gpu`, so those are reported too. It counts these kinds as NVIDIA GPUs: `nvidia.com/gpu`,
+`management.nvidia.com/gpu`, `runtime.nvidia.com/gpu`,
+`k8s.device-plugin.nvidia.com/gpu`, `k8s.gpu.nvidia.com/device` and
+`k8s.gpu.nvidia.com/claim`, and the `imex-channel` kinds as IMEX channels. Any
+other name, or one that is not written as `vendor/class=device`, is listed as
+not judged. So is an NRI annotation that names a `management.nvidia.com/gpu`
+device, because the plugin gives those only to the namespaces it is set up with.
+A toolkit or device plugin set to another annotation prefix is not covered.
+
+The sources, at the versions read: the
+[CDI annotations](https://github.com/cncf-tags/container-device-interface/blob/v1.0.1/pkg/cdi/annotations.go),
+containerd ([CDI](https://github.com/k3s-io/containerd/blob/v2.2.10-k3s1/internal/cri/server/container_create_linux.go),
+[pod annotations](https://github.com/k3s-io/containerd/blob/v2.2.10-k3s1/internal/cri/server/container_create.go)),
+CRI-O ([CDI](https://github.com/cri-o/cri-o/blob/v1.34.0/internal/factory/container/device_linux.go),
+[pod annotations](https://github.com/cri-o/cri-o/blob/v1.34.0/internal/factory/container/container.go)),
+[NVIDIA's container runtime](https://github.com/NVIDIA/nvidia-container-toolkit/blob/v1.20.3/internal/config/image/cuda_image.go)
+and its
+[NRI plugin](https://github.com/NVIDIA/nvidia-container-toolkit/blob/v1.20.3/cmd/nvidia-ctk-installer/container/runtime/nri/plugin.go).
 
 A scan never reads a Secret. A variable set by a `secretKeyRef`, a
 `resourceFieldRef`, a field filled in at run time, or a ConfigMap that is not in
@@ -1124,6 +1191,10 @@ Notes on GPW-046, GPW-047 and GPW-052:
   is not warned about. Their presence is judged by the objects read, so an
   installed Kueue with no queue defined looks like none. A list that is refused
   makes GPW-052 run on what it has and the scan incomplete.
+- A quota on a renamed GPU resource counts for GPW-052 when the rename comes
+  from the platform: the config a ClusterPolicy points at, or a device plugin
+  in a platform namespace. Name other plugin namespaces with
+  `--platform-namespaces`. A tenant's config cannot make a quota count.
 - The field names these rules rely on are written from vendor documentation
   and are kept in `pkg/rules/checks_gpuaccess.go`, marked "confirm on lab
   cluster".
@@ -3411,7 +3482,7 @@ tenants is only in the scanner.
 | GPW-001 | `hostIPC: true` |
 | GPW-007 | the host's `/dev/shm` mounted into a pod |
 | GPW-008 | a GPU, InfiniBand, IPMI or GPU driver path mounted from the host, or a directory above one |
-| GPW-009 | GPUs asked for past the scheduler: `NVIDIA_VISIBLE_DEVICES` without a GPU request, or a device mount |
+| GPW-009 | GPUs asked for past the scheduler: `NVIDIA_VISIBLE_DEVICES` without a GPU request, a device mount or a CDI annotation (medium) |
 | GPW-047 | an NVIDIA RuntimeClass on a pod that requests no NVIDIA GPU |
 
 GPW-001 and GPW-007 apply to every tenant pod, with or without a GPU, as in the
@@ -3588,8 +3659,8 @@ after a restart or an eviction too.
 - Without a counted request, GPW-009 reports `NVIDIA_VISIBLE_DEVICES` with any
   `valueFrom`, because the value can't be read here. The scan resolves
   ConfigMaps and fields of the pod. A variable that comes from `envFrom` or
-  from the image is not seen, and neither is a host path behind a
-  PersistentVolume.
+  from the image is not seen. Neither is a host path behind a
+  PersistentVolume, or a CDI annotation. The scan reports both.
 - GPW-009 reports a host path mounted under
   `/var/run/nvidia-container-devices` with a GPU request too. A mount with a
   `subPath` is left alone. A mount path with `..` that names that directory is

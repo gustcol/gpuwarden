@@ -13,7 +13,7 @@ seconds) and `node`. The anomaly model uses that pair as the round.
 | Field | Type | Notes |
 |---|---|---|
 | `schemaVersion` | string | `"1"` |
-| `type` | string | `pod`, `gpu_usage`, `gpu_process` or `source_state` |
+| `type` | string | `pod`, `gpu_usage`, `gpu_process`, `source_state` or `gpu_xid` |
 | `source` | string | `kube`, `dcgm` or `proc` |
 | `time` | string | RFC 3339, UTC |
 | `node` | string | node name (`--node`, `$NODE_NAME` or hostname) |
@@ -47,6 +47,26 @@ is not zero. See [DCGM metric names](TELEMETRY.md#dcgm-metric-names).
 Samples without a pod label are not written, they are counted in
 `gpuwarden_agent_dcgm_unattributed_samples`.
 
+## `gpu_xid` (source `dcgm`)
+
+The last driver fault code (Xid) the DCGM exporter holds for a GPU. It is in
+recordings made after 0.2.0, one record per GPU or MIG instance and pod label,
+in every round in which the exporter serves a value for it. See
+[driver faults](TELEMETRY.md#driver-faults-anm-009).
+
+| Field | Type | Notes |
+|---|---|---|
+| `gpu`, `gpuUuid` | string | as in `gpu_usage` |
+| `gpuInstance` | string | MIG GPU instance (`GPU_I_ID`), absent for a whole GPU |
+| `gpuComputeInstance` | string | MIG compute instance (`GPU_CI_ID`), when the exporter writes it |
+| `xid` | integer | the code, 0 for none. From `DCGM_FI_DEV_XID_ERRORS` (exporter up to 4.8.4) or `DCGM_FI_DEV_XID_ERROR` (from 4.9.0). A held value, not an event |
+| `namespace`, `pod`, `podUid` | string | absent when the exporter labels the GPU with no pod |
+
+A value that is not a whole number from 0 to 1048576 is dropped and counted in
+`gpuwarden_agent_dcgm_invalid_samples`. The record is written also when the
+scrape held no usage metric. No record means that the field was not read,
+not that there was no fault.
+
 ## `gpu_process` (source `proc`, only with `--host-pid`)
 
 A process that holds an NVIDIA device open. The device is recognized by its
@@ -68,10 +88,16 @@ device number (character device, major 195 or an NVIDIA major from
 
 Command lines, environment and file contents are never read.
 
-## `source_state` (source `proc`)
+## `source_state` (source `proc` or `dcgm`)
 
 Says whether `/proc` was read in full in a round. Since 0.2.0; a recording
-without any was made by an older agent or without `--host-pid`.
+without any for `proc` was made by an older agent or without `--host-pid`.
+
+With source `dcgm` there is only `ok`: the exporter was scraped and served GPU
+usage, so a GPU the round does not name had no pod and no Xid value then. It is
+written since `gpu_xid`, when the round has other records. ANM-009 dates a
+fault only when the round before has this record or a `gpu_xid`. The fields below and
+the rules on gaps are about `proc`.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -98,8 +124,8 @@ when it has other records, and none otherwise. See
 
 Adding an optional field keeps version 1. Renaming, removing or changing the
 meaning of a field bumps `schemaVersion`. A reader ignores fields it does not
-know. A new record type, such as `source_state`, keeps the version too: the
-rules skip a type they do not know. The JSON schema file does not allow them, so validate a recording with
+know. A new record type, such as `source_state` or `gpu_xid`, keeps the
+version too: the rules skip a type they do not know. The JSON schema file does not allow them, so validate a recording with
 the schema of the release that wrote it, or a newer one. `slurmJob`,
 `gpuMinors` and `capMinors` appear only on processes outside pods, so
 recordings of pods alone still pass an older schema.
