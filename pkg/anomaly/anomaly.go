@@ -89,6 +89,11 @@ type Config struct {
 	// by default. A tenant who can create a namespace with one of these names
 	// can hide its GPU use, so only list namespaces that tenants cannot create.
 	IgnoreNamespaces []string
+	// PlatformNamespaces are namespaces the operator declares to be platform
+	// components, as for a scan. A DaemonSet pod in one of them that holds a
+	// device without a request is listed by AnalyzeDeclared and is not ANM-002.
+	// Every other rule still runs for it.
+	PlatformNamespaces []string
 	// Exemptions suppress ANM-001 for known platform pods, which hold a GPU
 	// without a request. ANM-002 and ANM-005 still evaluate them.
 	Exemptions []Exemption
@@ -147,6 +152,13 @@ const madScale = 1.4826 // makes MAD comparable to a standard deviation for norm
 // Analyze runs the model over records in time order. Records may come from
 // several nodes and may be unsorted.
 func Analyze(recs []telemetry.Record, cfg Config) []Finding {
+	findings, _ := AnalyzeDeclared(recs, cfg)
+	return findings
+}
+
+// AnalyzeDeclared is Analyze that also returns the pods it did not report
+// because of Config.PlatformNamespaces.
+func AnalyzeDeclared(recs []telemetry.Record, cfg Config) ([]Finding, []PlatformPod) {
 	d := DefaultConfig()
 	if cfg.Window <= 0 {
 		cfg.Window = d.Window
@@ -195,7 +207,7 @@ func Analyze(recs []telemetry.Record, cfg Config) []Finding {
 	for _, k := range keys {
 		e.tick(k.t, k.node, ticks[k])
 	}
-	return e.results()
+	return e.results(), sortPlatformPods(e.declared)
 }
 
 type podKey struct{ ns, pod string }
@@ -213,6 +225,7 @@ type engine struct {
 	series    map[string]*series
 	found     map[string]*Finding
 	order     []string
+	declared  []PlatformPod
 }
 
 func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {
@@ -282,16 +295,24 @@ func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {
 				e.add(e.unresolvedFinding(node, r.Namespace, r.Pod, ent.unresolved,
 					"has a process holding "+quoteList(r.Devices)+" open", "", 0), t)
 			} else if ok && ent.req == 0 {
+				if DeclaredPlatformPod(e.cfg.PlatformNamespaces, r.Namespace, ent.owner) {
+					e.declared = append(e.declared, PlatformPod{Node: node, Namespace: r.Namespace, Pod: r.Pod})
+					continue
+				}
 				pid := 0
 				if r.PID != nil {
 					pid = *r.PID
 				}
+				reason := fmt.Sprintf("A process (pid %d) in pod %s/%s on node %s has %s open, but the pod requests no GPU. "+
+					"It reaches the device without going through the device plugin.",
+					pid, r.Namespace, r.Pod, node, quoteList(r.Devices))
+				if hint := PlatformHint(e.cfg.PlatformNamespaces, r.Namespace, r.Pod, ent.owner); hint != "" {
+					reason += " " + hint
+				}
 				e.add(Finding{
 					ID: IDProcessNoRequest, Severity: High, Score: 100,
-					Reason: fmt.Sprintf("A process (pid %d) in pod %s/%s on node %s has %s open, but the pod requests no GPU. "+
-						"It reaches the device without going through the device plugin.",
-						pid, r.Namespace, r.Pod, node, quoteList(r.Devices)),
-					Node: node, Namespace: r.Namespace, Pod: r.Pod,
+					Reason: reason,
+					Node:   node, Namespace: r.Namespace, Pod: r.Pod,
 				}, t)
 			}
 		}

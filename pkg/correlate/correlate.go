@@ -241,6 +241,10 @@ type Config struct {
 	GPUConstrainedNodes []string
 	// Exemptions are platform pods that hold a GPU without a request.
 	Exemptions []anomaly.Exemption
+	// PlatformNamespaces are declared platform namespaces, as for anomaly: a
+	// GPU process of a DaemonSet pod there is no XLR-001 evidence. The pod is
+	// noted. GPU usage attributed to it still counts.
+	PlatformNamespaces []string
 
 	// XLR-002.
 	SteadyWindow    time.Duration // length of the utilization window
