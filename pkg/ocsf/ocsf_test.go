@@ -1,0 +1,398 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package ocsf_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"math"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/anomaly"
+	"github.com/gustcol/gpuwarden/pkg/correlate"
+	"github.com/gustcol/gpuwarden/pkg/ocsf"
+	"github.com/gustcol/gpuwarden/pkg/report"
+	"github.com/gustcol/gpuwarden/pkg/rules"
+)
+
+type attribute struct {
+	Type, Object, Requirement, Profile string
+	Array, Deprecated                  bool
+	Enum                               map[string]string
+}
+
+type definition struct {
+	Attributes  map[string]attribute
+	Constraints map[string][]string
+}
+
+type definitions struct{ Classes, Objects map[string]definition }
+
+func load(t *testing.T) definitions {
+	t.Helper()
+	data, err := os.ReadFile("testdata/ocsf-1.3.0.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d definitions
+	if err := json.Unmarshal(data, &d); err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+// check holds an object to a definition: no unknown, deprecated or profile
+// attribute (GPUWarden declares no profile), required ones present, types,
+// enum values and the captions that go with them.
+func (d definitions) check(def definition, obj map[string]any, path string) []string {
+	var errs []string
+	for name, a := range def.Attributes {
+		if _, ok := obj[name]; !ok && a.Requirement == "required" && a.Profile == "" {
+			errs = append(errs, path+": missing "+name)
+		}
+	}
+	for _, names := range def.Constraints {
+		if !slices.ContainsFunc(names, func(n string) bool { _, ok := obj[n]; return ok }) {
+			errs = append(errs, fmt.Sprintf("%s: needs one of %v", path, names))
+		}
+	}
+	for name, v := range obj {
+		a, ok := def.Attributes[name]
+		p := path + "." + name
+		if !ok || a.Deprecated || a.Profile != "" {
+			errs = append(errs, p+": not an attribute GPUWarden may use in 1.3.0")
+			continue
+		}
+		values := []any{v}
+		if a.Array {
+			list, ok := v.([]any)
+			if !ok || len(list) == 0 {
+				errs = append(errs, p+": want a non-empty array")
+				continue
+			}
+			values = list
+		}
+		for _, v := range values {
+			errs = append(errs, d.value(a, v, p)...)
+		}
+		if caption, ok := obj[strings.TrimSuffix(name, "_id")].(string); ok && a.Enum != nil && strings.HasSuffix(name, "_id") {
+			if n, ok := v.(float64); ok && n != 99 && a.Enum[strconv.Itoa(int(n))] != caption {
+				errs = append(errs, fmt.Sprintf("%s: %v does not go with %q", p, v, caption))
+			}
+		}
+	}
+	return errs
+}
+
+func (d definitions) value(a attribute, v any, p string) []string {
+	bad := []string{fmt.Sprintf("%s: %v is not a %s", p, v, a.Type)}
+	switch a.Type {
+	case "string_t":
+		if s, ok := v.(string); !ok || s == "" {
+			return bad
+		}
+	case "integer_t", "long_t", "timestamp_t":
+		n, ok := v.(float64)
+		if !ok || n != math.Trunc(n) {
+			return bad
+		}
+		if a.Enum != nil && a.Enum[strconv.Itoa(int(n))] == "" {
+			return []string{fmt.Sprintf("%s: %v is not in the enum", p, v)}
+		}
+	case "json_t":
+	case "object_t":
+		m, ok := v.(map[string]any)
+		if !ok {
+			return bad
+		}
+		if a.Object == "object" { // the free form "unmapped"
+			return nil
+		}
+		def, ok := d.Objects[a.Object]
+		if !ok {
+			return []string{p + ": object " + a.Object + " is not in the test definitions"}
+		}
+		return d.check(def, m, p)
+	default:
+		return []string{p + ": type " + a.Type + " (URLs and the like) is not expected"}
+	}
+	return nil
+}
+
+// events parses the export and holds every line to its class.
+func events(t *testing.T, data []byte) []map[string]any {
+	t.Helper()
+	d := load(t)
+	var out []map[string]any
+	for i, line := range bytes.SplitAfter(data, []byte("\n")) {
+		if len(line) == 0 {
+			continue
+		}
+		var e map[string]any
+		if err := json.Unmarshal(line, &e); err != nil {
+			t.Fatalf("line %d: %v", i+1, err)
+		}
+		class := map[float64]string{2003: "compliance_finding", 2004: "detection_finding"}[e["class_uid"].(float64)]
+		def, ok := d.Classes[class]
+		if !ok {
+			t.Fatalf("line %d: class %v", i+1, e["class_uid"])
+		}
+		for _, msg := range d.check(def, e, fmt.Sprintf("line %d", i+1)) {
+			t.Error(msg)
+		}
+		if e["type_uid"] != e["class_uid"].(float64)*100+e["activity_id"].(float64) {
+			t.Errorf("line %d: type_uid %v", i+1, e["type_uid"])
+		}
+		if e["category_uid"] != 2.0 || at(e, "metadata", "version") != "1.3.0" {
+			t.Errorf("line %d: category or version", i+1)
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func at(v any, path ...string) any {
+	for _, p := range path {
+		if l, ok := v.([]any); ok {
+			v = l[0]
+		}
+		m, _ := v.(map[string]any)
+		v = m[p]
+	}
+	return v
+}
+
+func find(es []map[string]any, uid string) map[string]any {
+	for _, e := range es {
+		if at(e, "finding_info", "uid") == uid {
+			return e
+		}
+	}
+	return nil
+}
+
+var start = time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+
+func finding(id, severity, name string) rules.Finding {
+	return rules.Finding{RuleID: id, Severity: severity, Title: "Title of " + id, Kind: "Pod", APIVersion: "v1",
+		Namespace: "team-a", Name: name, Message: "message about " + name, Remediation: "do this",
+		Controls: []string{"tenant-isolation/ipc"}}
+}
+
+func scanReport(in report.Input) report.Report {
+	in.Version, in.Started, in.Finished = "1.2.3", start, start
+	for i := 1; i <= 6; i++ {
+		in.Rules = append(in.Rules, rules.Rule{ID: fmt.Sprintf("R-%d", i), Severity: "high", Title: "t"})
+	}
+	return report.Build(in)
+}
+
+func render(t *testing.T, r report.Report, namespace string) []map[string]any {
+	t.Helper()
+	data, err := ocsf.Scan(r, namespace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) > 0 && !ocsf.IsExport(data) {
+		t.Error("the export is not seen as our own")
+	}
+	return events(t, data)
+}
+
+func TestScanFindingsAndRuleStates(t *testing.T) {
+	r := scanReport(report.Input{Resources: 4,
+		Findings: []rules.Finding{finding("R-1", "critical", "a"), finding("R-1", "low", "b"), finding("R-1", "medium", "c"), finding("R-1", "high", "d")},
+		Skips: []rules.Skip{
+			{RuleID: "R-2", Reason: rules.SkipNotCollected, Detail: "the API server refused the list of NetworkPolicy"},
+			{RuleID: "R-3", Reason: rules.SkipPlatform, Detail: "openshift only"},
+			{RuleID: "R-4", Reason: rules.SkipNotJudged, Detail: "a setting could not be judged"},
+			{RuleID: "R-5", Reason: rules.SkipNotCovered, Detail: "not looked at"},
+		}})
+	es := render(t, r, "")
+	for _, f := range r.Findings {
+		e := find(es, f.Fingerprint)
+		want := map[string]float64{"critical": 5, "high": 4, "medium": 3, "low": 2}[f.Severity]
+		if e == nil || e["severity_id"] != want || at(e, "compliance", "status_id") != 3.0 || at(e, "compliance", "control") != "R-1" ||
+			at(e, "resources", "name") != f.Resource.Name || at(e, "remediation", "desc") != "do this" || e["time"] != float64(start.UnixMilli()) {
+			t.Errorf("finding %s: %v", f.Severity, e)
+		}
+	}
+	for uid, want := range map[string]struct {
+		id     float64
+		status string
+	}{
+		"gpuwarden/error/R-2": {2, "Warning"},
+		"gpuwarden/skip/R-3":  {99, "Not applicable"},
+		"gpuwarden/skip/R-4":  {2, "Warning"},
+		"gpuwarden/skip/R-5":  {2, "Warning"},
+		"gpuwarden/pass/R-6":  {1, "Pass"},
+	} {
+		e := find(es, uid)
+		if e == nil || at(e, "compliance", "status_id") != want.id || at(e, "compliance", "status") != want.status || e["severity_id"] != 1.0 {
+			t.Errorf("%s: %v", uid, e)
+		}
+	}
+	for _, id := range []string{"R-1", "R-2", "R-3", "R-4", "R-5"} {
+		if find(es, "gpuwarden/pass/"+id) != nil {
+			t.Errorf("%s is reported as passed", id)
+		}
+	}
+}
+
+func TestScanNeverPassesWhatItDidNotSee(t *testing.T) {
+	for name, c := range map[string]struct {
+		in        report.Input
+		namespace string
+		uid       string
+	}{
+		"empty input":   {report.Input{}, "", "gpuwarden/error/input-objects"},
+		"skipped input": {report.Input{Resources: 1, SkippedInputs: []report.SkippedInput{{Path: "x.yaml", Reason: "bad"}}}, "", "gpuwarden/error/input-files"},
+		"narrowed":      {report.Input{Resources: 1}, "team-a", "gpuwarden/skip/outside-namespace"},
+	} {
+		es := render(t, scanReport(c.in), c.namespace)
+		if find(es, c.uid) == nil {
+			t.Errorf("%s: no %s record", name, c.uid)
+		}
+		for _, e := range es {
+			if at(e, "compliance", "status_id") == 1.0 {
+				t.Errorf("%s: a pass: %v", name, at(e, "finding_info", "uid"))
+			}
+		}
+	}
+}
+
+func TestScanQuietedRuleDoesNotPass(t *testing.T) {
+	es := render(t, scanReport(report.Input{Resources: 1, SlurmQuieted: []rules.Finding{finding("R-2", "high", "q")}}), "")
+	if find(es, "gpuwarden/pass/R-2") != nil || find(es, "gpuwarden/skip/R-2") == nil {
+		t.Error("a rule with a finding kept out by --slurm-namespaces must not pass")
+	}
+}
+
+// Names a tenant chooses cannot add a line, reorder text, or reach a field a
+// consumer follows. events() refuses every URL typed field.
+func TestHostileText(t *testing.T) {
+	evil := "x\"}\n{\"class_uid\":2003}\u2028\u202e\x00\xffhttp://evil.example/" + strings.Repeat("y", 100000)
+	f := finding("R-1", "high", evil)
+	f.Namespace, f.Kind, f.APIVersion, f.Message = evil, evil, evil, evil
+	r := scanReport(report.Input{Resources: 1, Findings: []rules.Finding{f},
+		SkippedInputs: []report.SkippedInput{{Path: evil, Reason: evil}}})
+	data, err := ocsf.Scan(r, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	es := events(t, data)
+	if len(es) != bytes.Count(data, []byte("\n")) || len(es) != 2 {
+		t.Fatalf("%d events", len(es))
+	}
+	for _, bad := range []string{"\u2028", "\u202e", "\u0000", "src_url", "url_string", "references", "observables"} {
+		for _, e := range es {
+			flat := fmt.Sprintf("%v", e)
+			if strings.Contains(flat, bad) {
+				t.Errorf("%q is in the export", bad)
+			}
+		}
+	}
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		if len(line) > 32<<10 {
+			t.Errorf("a line of %d bytes", len(line))
+		}
+	}
+}
+
+func TestAnomaly(t *testing.T) {
+	f := anomaly.Finding{ID: anomaly.IDUsageNoRequest, Severity: anomaly.High, Score: 90.4, Reason: "why", Node: "n1",
+		Namespace: "a", Pod: "p", Metric: "gpu_util_percent", FirstSeen: start, LastSeen: start.Add(time.Minute), Count: 3}
+	run := ocsf.Run{Version: "1.2.3", At: start.Add(time.Hour)}
+	data, err := ocsf.Anomaly([]anomaly.Finding{f}, []string{"the host view is incomplete"}, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	es := events(t, data)
+	if len(es) != 2 || es[0]["class_uid"] != 2004.0 || es[0]["severity_id"] != 4.0 || es[0]["risk_score"] != 90.0 ||
+		es[0]["time"] != float64(f.LastSeen.UnixMilli()) || es[0]["count"] != 3.0 ||
+		es[1]["status_code"] != "not_judged" || es[1]["severity_id"] != 1.0 {
+		t.Fatalf("%v", es)
+	}
+	// The identity is what the engine merges on, not what changes on the way.
+	g := f
+	g.Score, g.Count, g.Reason, g.LastSeen, g.Severity = 10, 9, "other", start.Add(time.Hour), anomaly.Low
+	other := f
+	other.Pod = "p2"
+	data, err = ocsf.Anomaly([]anomaly.Finding{g, other}, nil, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := events(t, data)
+	uid := at(es[0], "finding_info", "uid")
+	if at(again[0], "finding_info", "uid") != uid || at(again[1], "finding_info", "uid") == uid ||
+		!strings.HasPrefix(uid.(string), "v1:") {
+		t.Errorf("uids %v %v %v", uid, at(again[0], "finding_info", "uid"), at(again[1], "finding_info", "uid"))
+	}
+	if data, err = ocsf.Anomaly(nil, nil, run); err != nil || len(data) != 0 {
+		t.Errorf("nothing found: %q %v", data, err)
+	}
+}
+
+func TestCorrelate(t *testing.T) {
+	f := correlate.Finding{ID: correlate.IDOutsideJob, Title: "GPU use outside a job", Severity: anomaly.Medium, Confidence: 0.55,
+		Entities: correlate.Entities{Node: "n1", Namespace: "a", Pod: "p"}, Window: correlate.Window{Start: start, End: start.Add(time.Minute)},
+		DetectableAt: start.Add(time.Second), Evidence: []correlate.Evidence{{Layer: correlate.GPU, Reason: "used", Records: 2, Refs: []string{"f:1"}}},
+		Notes: []string{"a note"}}
+	later := f
+	later.Window.Start = start.Add(time.Hour)
+	later.Window.End, later.DetectableAt = later.Window.Start, later.Window.Start
+	rep := correlate.Report{
+		Layers: []correlate.LayerStatus{{Layer: correlate.GPU, Status: correlate.LayerPresent}, {Layer: correlate.Network, Status: correlate.LayerUnreadable, Reason: "bad file"}},
+		Rules: []correlate.RuleStatus{
+			{ID: "XLR-001", Title: "a", Status: correlate.StatusEvaluated},
+			{ID: "XLR-002", Title: "b", Status: correlate.StatusDegraded, Reason: "no flows"},
+			{ID: "XLR-003", Title: "c", Status: correlate.StatusNotEvaluated, Reason: "network is absent"},
+			{ID: "XLR-005", Title: "e", Status: correlate.StatusEvaluated, NotApplicable: []string{"declared nodes"}},
+		},
+		Findings: []correlate.Finding{f, later},
+	}
+	data, err := ocsf.Correlate(rep, ocsf.Run{Version: "1", At: start})
+	if err != nil {
+		t.Fatal(err)
+	}
+	es := events(t, data)
+	if len(es) != 6 {
+		t.Fatalf("%d events", len(es))
+	}
+	if es[0]["severity_id"] != 3.0 || es[0]["confidence_score"] != 55.0 || es[0]["start_time"] != float64(start.UnixMilli()) {
+		t.Errorf("finding: %v", es[0])
+	}
+	if at(es[0], "finding_info", "uid") == at(es[1], "finding_info", "uid") {
+		t.Error("two findings share a uid")
+	}
+	for uid, code := range map[string]string{
+		"gpuwarden/degraded/XLR-002": "degraded", "gpuwarden/not_evaluated/XLR-003": "not_evaluated",
+		"gpuwarden/not_applicable/XLR-005": "not_applicable", "gpuwarden/unreadable/layer-network": "unreadable",
+	} {
+		if e := find(es, uid); e == nil || e["status_code"] != code {
+			t.Errorf("%s: %v", uid, e)
+		}
+	}
+	if data, err = ocsf.Correlate(correlate.Report{}, ocsf.Run{At: start}); err != nil || len(data) != 0 {
+		t.Errorf("empty report: %q %v", data, err)
+	}
+}
+
+func TestIsExport(t *testing.T) {
+	for _, s := range []string{"", "\n", "{}\n", "[]\n", "not json\n",
+		`{"class_uid":2003,"metadata":{"product":{"name":"other"}}}` + "\n",
+		`{"class_uid":1001,"metadata":{"product":{"name":"GPUWarden"}}}` + "\n",
+		`{"class_uid":2003,"metadata":{"product":{"name":"GPUWarden"}}}` + "\nmine\n",
+	} {
+		if ocsf.IsExport([]byte(s)) {
+			t.Errorf("%q is taken for our own file", s)
+		}
+	}
+}

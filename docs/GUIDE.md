@@ -302,6 +302,18 @@ file cannot be written the exit code is 2. The severity mapping, how incomplete
 scans are marked, the limits and a GitHub Actions workflow are in
 [INTEGRATIONS.md](INTEGRATIONS.md#sarif-output).
 
+### OCSF events
+
+```
+bin/gpuwarden scan --dir deploy --ocsf gpuwarden.jsonl
+```
+
+`scan`, `anomaly` and `correlate` take `--ocsf <file>` and write OCSF 1.3.0
+events, one per line. What was not judged is in the file and is never a pass.
+The command removes an OCSF file of an earlier run before it starts, and leaves
+any other file alone (exit 2). The fields and the severity mapping are in
+[INTEGRATIONS.md](INTEGRATIONS.md#ocsf-output).
+
 ### HTML report
 
 ```

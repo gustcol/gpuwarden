@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/anomaly"
+	"github.com/gustcol/gpuwarden/pkg/ocsf"
 	"github.com/gustcol/gpuwarden/pkg/telemetry"
 )
 
@@ -101,11 +102,12 @@ func runAnomaly(args []string) (code int) {
 	k := fs.Float64("k", d.K, "spike threshold in robust standard deviations (MAD based)")
 	ignore := fs.String("ignore-namespaces", "", "comma separated namespaces that every rule skips. Risky: a tenant who can create such a namespace hides its GPU use. Default: none")
 	hostAllow := fs.String("host-allow", "", "comma separated comm names or exe paths of host processes that may hold a GPU device (ANM-006). Default: none")
+	ocsfPath := fs.String("ocsf", "", "also write OCSF 1.3.0 events to this file, one JSON object per line")
 	metrics := metricsFlags(fs, "anomaly")
 	_ = fs.Parse(args)
 	defer func() { code = metrics.finish(code) }()
 	if *in == "" || (*format != "text" && *format != "json") {
-		fmt.Fprintln(os.Stderr, asProg("usage: gpuwarden anomaly --in <telemetry.jsonl> [--format text|json] [--fail-on low|medium|high] [--metrics <file> [--metrics-namespaces]]  (default fail-on: never)"))
+		fmt.Fprintln(os.Stderr, asProg("usage: gpuwarden anomaly --in <telemetry.jsonl> [--format text|json] [--ocsf <file>] [--fail-on low|medium|high] [--metrics <file> [--metrics-namespaces]]  (default fail-on: never)"))
 		return 2
 	}
 	switch {
@@ -126,6 +128,10 @@ func runAnomaly(args []string) (code int) {
 			fmt.Fprintln(os.Stderr, "error: --fail-on must be low, medium or high (leave it out to never fail on findings)")
 			return 2
 		}
+	}
+	if err := prepareOCSF(*ocsfPath, *in, *metrics.path); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
 	}
 	var r io.Reader = os.Stdin
 	if *in != "-" {
@@ -151,6 +157,10 @@ func runAnomaly(args []string) (code int) {
 			}
 		}
 		fmt.Fprintln(os.Stderr, "warning: "+safeText(why)+", so nothing was checked; exit 3 (incomplete)")
+		if err := anomalyOCSF(*ocsfPath, nil, []string{why + ", so nothing was checked"}); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
 		return 3
 	}
 	cfg := d
@@ -168,6 +178,14 @@ func runAnomaly(args []string) (code int) {
 	}
 	if note := telemetry.NoStateNote(recs); note != "" {
 		notes = append(notes, note)
+	}
+	ocsfNotes := notes
+	if len(cfg.IgnoreNamespaces) > 0 {
+		ocsfNotes = append(slices.Clone(notes), "no rule judged the namespaces left out with --ignore-namespaces: "+strings.Join(cfg.IgnoreNamespaces, ", "))
+	}
+	if err := anomalyOCSF(*ocsfPath, findings, ocsfNotes); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
 	}
 	if *format == "json" {
 		enc := json.NewEncoder(os.Stdout)
@@ -206,6 +224,15 @@ func runAnomaly(args []string) (code int) {
 		}
 	}
 	return 0
+}
+
+// anomalyOCSF writes the events of an anomaly run, when asked for.
+func anomalyOCSF(path string, findings []anomaly.Finding, notes []string) error {
+	if path == "" {
+		return nil
+	}
+	data, err := ocsf.Anomaly(findings, notes, ocsf.Run{Version: version, At: time.Now()})
+	return writeOCSF(path, data, err)
 }
 
 func hostname() string {

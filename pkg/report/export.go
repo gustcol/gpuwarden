@@ -75,3 +75,92 @@ func clean(s string, max int) string {
 		return c
 	}, string(runes))
 }
+
+// RuleState is what a rule, or a part of the input, has to say beside its
+// findings. Result is pass, skip or error.
+type RuleState struct {
+	Namespace, Rule, Result, Message string
+}
+
+// RuleStates says what each rule did. A rule is "pass" only when nothing about
+// it, or about the input, was left unjudged, it is not in failed and the scan
+// was not narrowed to the namespace only. outside counts the findings a
+// narrowed export leaves out. The exports share it, so that none of them can
+// report as passed what another reports as not judged.
+func RuleStates(r Report, only string, outside int, failed map[string]bool) []RuleState {
+	// What each rule did. A rule is "passed" only when nothing about it, or
+	// about the input, was left unjudged.
+	// One status for each rule, result and namespace, so that result ids stay
+	// unique when a rule says several things.
+	type key struct{ ns, rule, result string }
+	var order []key
+	messages := map[key][]string{}
+	status := func(ns, rule, result, message string) {
+		if only != "" {
+			ns = only // there is no cluster object to hold it
+		}
+		k := key{ns, rule, result}
+		if messages[k] == nil {
+			order = append(order, k)
+		}
+		if !slices.Contains(messages[k], message) {
+			messages[k] = append(messages[k], message)
+		}
+	}
+	unjudged := map[string]bool{}
+	for _, s := range r.SkippedRules {
+		unjudged[s.RuleID] = true
+		if s.Reason == rules.SkipPlatform || s.Reason == rules.SkipNoClaim {
+			status("", s.RuleID, "skip", "not applicable: "+s.Detail)
+		} else {
+			status("", s.RuleID, "error", "not judged, input not readable: "+s.Detail)
+		}
+	}
+	for _, n := range r.Notes {
+		unjudged[n.RuleID] = true
+		said := "not fully judged: "
+		if n.Reason == rules.SkipNotCovered {
+			said = "does not cover: "
+		}
+		status("", n.RuleID, "skip", said+n.Detail)
+		for _, ns := range n.Namespaces {
+			if namespaceName.MatchString(ns) && (only == "" || ns == only) {
+				status(ns, n.RuleID, "skip", "not judged in this namespace ("+n.Reason+")")
+			}
+		}
+	}
+	if len(r.SkippedInputs) > 0 {
+		var paths []string
+		for _, s := range r.SkippedInputs[:min(len(r.SkippedInputs), maxInputsListed)] {
+			paths = append(paths, s.Path)
+		}
+		status("", "input-files", "error", fmt.Sprintf("%d inputs were not read, so no rule is reported as passed: %s",
+			len(r.SkippedInputs), strings.Join(paths, ", ")))
+	}
+	if outside > 0 {
+		status("", "outside-namespace", "skip", fmt.Sprintf("%d findings this scan reported on cluster scoped objects or in other namespaces are not in this file; a full scan may find more", outside))
+	}
+	if s := r.SkippedNamespaces; s != nil && s.Resources > 0 {
+		status("", "system-namespaces", "skip", fmt.Sprintf("%d resources in system namespaces were not checked: %s",
+			s.Resources, strings.Join(s.Namespaces, ", ")))
+	}
+	if r.Summary.Resources == 0 {
+		status("", "input-objects", "error", "no objects were read, so nothing was checked")
+	}
+	if only == "" && len(r.SkippedInputs) == 0 && r.Summary.Resources > 0 {
+		for _, rule := range r.Catalogue.Rules {
+			if !failed[rule.ID] && !unjudged[rule.ID] {
+				status("", rule.ID, "pass", "no finding in the objects this scan judged")
+			}
+		}
+	}
+
+	out := make([]RuleState, len(order))
+	for i, k := range order {
+		out[i] = RuleState{k.ns, k.rule, k.result, strings.Join(messages[k], "; ")}
+	}
+	return out
+}
+
+// CleanText is clean for the exports that live outside this package.
+func CleanText(s string, max int) string { return clean(s, max) }

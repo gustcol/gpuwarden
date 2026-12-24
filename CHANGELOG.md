@@ -6,6 +6,13 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Added
+
+- `--ocsf <file>` for `scan`, `anomaly` and `correlate` writes OCSF 1.3.0
+  events, one JSON object per line: Compliance Findings for a scan, Detection
+  Findings for the other two. What was not judged is listed as such. No SIEM or
+  data lake has ingested the files yet.
+
 ## 0.2.0 - 2026-12-24
 
 This release fixes ways in which 0.1.0 could miss a tenant that uses a GPU it

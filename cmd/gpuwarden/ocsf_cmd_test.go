@@ -1,0 +1,161 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// ocsfLines reads an export: one JSON object on each line. Empty when there is
+// no file.
+func ocsfLines(t *testing.T, path string) []map[string]any {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var out []map[string]any
+	for _, line := range strings.SplitAfter(string(data), "\n") {
+		if line == "" {
+			continue
+		}
+		var e map[string]any
+		if err := json.Unmarshal([]byte(line), &e); err != nil || !strings.HasSuffix(line, "\n") {
+			t.Fatalf("%s: not one object per line: %v", path, err)
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func ocsfUIDs(events []map[string]any) string {
+	var b strings.Builder
+	for _, e := range events {
+		info, _ := e["finding_info"].(map[string]any)
+		uid, _ := info["uid"].(string)
+		b.WriteString(uid + "\n")
+	}
+	return b.String()
+}
+
+func TestScanOCSFWithARefusedList(t *testing.T) {
+	fakeKubectl(t)
+	t.Setenv("FAKE_DENY", "statefulsets")
+	path := filepath.Join(t.TempDir(), "o.jsonl")
+	if code := scan([]string{"--live", "--cli", "kubectl", "--fail-on", "critical", "--ocsf", path}); code != 3 {
+		t.Fatalf("exit %d, want 3", code)
+	}
+	uids := ocsfUIDs(ocsfLines(t, path))
+	if !strings.Contains(uids, "gpuwarden/error/GPW-001\n") || strings.Contains(uids, "gpuwarden/pass/GPW-001\n") {
+		t.Errorf("a rule whose input was refused:\n%s", uids)
+	}
+}
+
+func TestScanOCSFEmptyInputAndOwnFile(t *testing.T) {
+	out := t.TempDir()
+	path := filepath.Join(out, "o.jsonl")
+	if code := scan([]string{"--dir", "../../test/fixtures/bad", "--ocsf", path}); code != 1 {
+		t.Fatalf("exit %d, want 1", code)
+	}
+	if n := len(ocsfLines(t, path)); n < 10 {
+		t.Fatalf("%d events", n)
+	}
+	// A run over nothing replaces the file and says nothing was checked.
+	if code := scan([]string{"--dir", t.TempDir(), "--ocsf", path}); code != 3 {
+		t.Fatalf("empty: exit %d, want 3", code)
+	}
+	if uids := ocsfUIDs(ocsfLines(t, path)); uids != "gpuwarden/error/input-objects\n" {
+		t.Errorf("empty input: %q", uids)
+	}
+	// Another file is never replaced, and one path takes one output.
+	mine := filepath.Join(out, "mine")
+	if err := os.WriteFile(mine, []byte("keep me\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"--ocsf", mine}, {"--ocsf", path, "--json", path}, {"--ocsf", path, "--openreports", path}, {"--ocsf", path, "--metrics", path}} {
+		if code := scan(append([]string{"--dir", "../../test/fixtures/good"}, args...)); code != 2 {
+			t.Errorf("%v: exit %d, want 2", args, code)
+		}
+	}
+	if b, _ := os.ReadFile(mine); string(b) != "keep me\n" {
+		t.Error("another file was replaced")
+	}
+}
+
+func TestSlurmScanOCSF(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "o.jsonl")
+	scan([]string{"--slurm-dir", "../../test/fixtures/slurm/bad", "--ocsf", path})
+	if len(ocsfLines(t, path)) == 0 {
+		t.Error("no events")
+	}
+}
+
+func TestAnomalyOCSF(t *testing.T) {
+	dir := t.TempDir()
+	in, path := filepath.Join(dir, "t.jsonl"), filepath.Join(dir, "o.jsonl")
+	rec := `{"schemaVersion":"1","type":"pod","source":"kube","time":"2026-03-01T00:00:00Z","node":"n1","namespace":"a","pod":"p","gpuRequest":0}
+{"schemaVersion":"1","type":"gpu_usage","source":"dcgm","time":"2026-03-01T00:00:00Z","node":"n1","namespace":"a","pod":"p","gpu":"0","gpuUtilPercent":50}
+`
+	if err := os.WriteFile(in, []byte(rec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) int {
+		code, _, _ := capture(t, func() int { return runAnomaly(args) })
+		return code
+	}
+	if code := run("--in", in, "--ocsf", path); code != 0 {
+		t.Fatalf("exit %d", code)
+	}
+	if es := ocsfLines(t, path); len(es) == 0 || es[0]["class_uid"] != 2004.0 || !strings.HasPrefix(ocsfUIDs(es), "v1:") {
+		t.Errorf("events: %v", es)
+	}
+	run("--in", in, "--ignore-namespaces", "a", "--ocsf", path)
+	if es := ocsfLines(t, path); !strings.Contains(ocsfUIDs(es), "gpuwarden/not_judged/") {
+		t.Errorf("a skipped namespace does not show: %v", es)
+	}
+	empty := filepath.Join(dir, "empty.jsonl")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code := run("--in", empty, "--ocsf", path); code != 3 {
+		t.Fatalf("empty: exit %d", code)
+	}
+	if es := ocsfLines(t, path); len(es) != 1 || es[0]["status_code"] != "not_judged" {
+		t.Errorf("empty input: %v", es)
+	}
+	// A run that fails leaves no events of an earlier one behind.
+	if code := run("--in", filepath.Join(dir, "missing"), "--ocsf", path); code != 2 {
+		t.Fatalf("missing: exit %d", code)
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("the file of an earlier run is still there")
+	}
+	if code := run("--in", in, "--ocsf", in); code != 2 {
+		t.Errorf("output over input: exit %d", code)
+	}
+}
+
+func TestCorrelateOCSF(t *testing.T) {
+	telem, sacct, flows := writeScenarioFiles(t, "s3-obvious")
+	path := filepath.Join(t.TempDir(), "o.jsonl")
+	code, _, errOut := correlateCode(t, "--telemetry", telem, "--sacct", sacct, "--flows", flows, "--platform-tenants", "monitoring", "--ocsf", path)
+	if code != 3 {
+		t.Fatalf("exit %d: %s", code, errOut)
+	}
+	es := ocsfLines(t, path)
+	if uids := ocsfUIDs(es); !strings.Contains(uids, "v1:") || !strings.Contains(uids, "gpuwarden/degraded/XLR-005") {
+		t.Errorf("uids:\n%s", uids)
+	}
+	code, _, _ = correlateCode(t, "--telemetry", filepath.Join(t.TempDir(), "missing"), "--ocsf", path)
+	if code != 3 || !strings.Contains(ocsfUIDs(ocsfLines(t, path)), "gpuwarden/not_evaluated/XLR-001") {
+		t.Errorf("unreadable input: exit %d, %s", code, ocsfUIDs(ocsfLines(t, path)))
+	}
+	if code, _, _ = correlateCode(t, "--telemetry", telem, "--ocsf", path, "--json", path); code != 2 {
+		t.Errorf("one path for two outputs: exit %d", code)
+	}
+}
