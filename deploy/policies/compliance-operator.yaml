@@ -207,7 +207,7 @@ metadata:
     gpuwarden.io/rule: GPW-009
 spec:
   id: GPW-009
-  title: "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES or a device mount"
+  title: "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES, a device mount or a CDI annotation"
   description: "GPW-009: a container sets NVIDIA_VISIBLE_DEVICES, or takes it from a reference that can't be read here, and requests no NVIDIA GPU that counts. Remove the variable and request the GPU as a resource. More than 64 containers or 256 variables are reported without being read. GPW-009: a hostPath volume is mounted under /var/run/nvidia-container-devices, which asks NVIDIA's container toolkit for devices past the scheduler, with a GPU request too. Remove the mount and request the GPU as a resource. A path over 128 characters, more than 4 such mounts or 64 mounts in a container, or more than 64 containers are reported without being read."
   failureReason: "GPW-009: a container sets NVIDIA_VISIBLE_DEVICES, or takes it from a reference that can't be read here, and requests no NVIDIA GPU that counts. Remove the variable and request the GPU as a resource. More than 64 containers or 256 variables are reported without being read. GPW-009: a hostPath volume is mounted under /var/run/nvidia-container-devices, which asks NVIDIA's container toolkit for devices past the scheduler, with a GPU request too. Remove the mount and request the GPU as a resource. A path over 128 characters, more than 4 such mounts or 64 mounts in a container, or more than 64 containers are reported without being read. Run gpuwarden scan to see which objects."
   severity: high

@@ -6,6 +6,14 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Security
+
+- A sharing config in a tenant namespace could rename GPUs to `cpu`, so that an
+  ordinary CPU quota counted as a GPU quota and GPW-052 reported nothing. Only
+  the platform's sharing configs now decide which quota is a GPU quota. If your
+  device plugin runs outside those namespaces, name its namespace with
+  `--platform-namespaces`.
+
 ### Added
 
 - `gpuwarden verify b7` checks whether one tenant of a time-sliced or MPS shared
@@ -55,6 +63,18 @@ the text of the GitHub release. The version rules are in
   FedRAMP 20x Key Security Indicators that FedRAMP relates to it. `all` now
   includes them.
 
+### Security
+
+- GPW-009 now reports, as medium, a pod annotation that asks for an NVIDIA GPU
+  (`cdi.k8s.io/` and `nvidia.cdi.k8s.io`). Only nodes set up to act on it give
+  the GPU. On the one setup tried, k3s with the GPU Operator and its NRI plugin
+  not running, it gave none. Earlier versions did not read it.
+- GPW-009 now follows a claim on the device list path to its PersistentVolume,
+  so a volume that points at `/dev/null` is seen. Grant the scan
+  PersistentVolumes and claims, or the rule is reported as partial.
+- GPW-009 and GPW-047 now say what they could not judge in a manifest that
+  names no namespace. Before, such a pod looked clean, for example one that
+  takes `NVIDIA_VISIBLE_DEVICES` from a Secret.
 ### Changed
 
 - When a tenant label is refused, the reason writes out the
