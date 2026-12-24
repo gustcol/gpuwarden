@@ -1163,8 +1163,8 @@
         {
           "id": "large-scan",
           "title": "Scans of large clusters",
-          "summary": "Since 0.3.1 a scan keeps to the memory limit of its container and takes about a third less time. Saved files with 40,000 made-up pods finish within 1 GiB, where 0.3.0 was killed. A live scan of that size was not tried.",
-          "status": "active",
+          "summary": "A live scan of 25,000 made-up pods finishes within the chart's default limits, in under two minutes. 30,000 did not finish, and 40,000 need 2 GiB of memory. Fitting more needs a smaller form of the objects in memory.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "A live scan of a cluster with tens of thousands of pods finishes within the chart's default limits."
