@@ -22,6 +22,7 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/collect"
 	"github.com/gustcol/gpuwarden/pkg/events"
 	"github.com/gustcol/gpuwarden/pkg/model"
+	"github.com/gustcol/gpuwarden/pkg/ocsf"
 	"github.com/gustcol/gpuwarden/pkg/report"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 	"github.com/gustcol/gpuwarden/pkg/sarif"
@@ -143,12 +144,12 @@ Usage:
                                            which published controls the rules and probes are evidence
                                            toward, and what saved results show for each
   gpuwarden agent [--dcgm-url <url>] [--out <file>]   node telemetry agent (read only), JSON lines
-  gpuwarden anomaly --in <telemetry.jsonl> [--fail-on low|medium|high]
+  gpuwarden anomaly --in <telemetry.jsonl> [--fail-on low|medium|high] [--ocsf <file>]
                     [--platform-namespaces <list>]
                                            find anomalies in recorded telemetry (--fail-on default: never, exit 0)
   gpuwarden correlate [--telemetry <jsonl>] [--sacct <file>] [--flows <jsonl>]
                                            join saved scheduler, GPU, network and host records and run the
-                                           cross-layer rules (offline, see gpuwarden correlate -h)
+                                           cross-layer rules (offline, --ocsf <file>, see gpuwarden correlate -h)
   gpuwarden exporter --file <metrics file>  serve the file written by --metrics on /metrics
   gpuwarden flows --from netobserv --in <jsonl> --out <jsonl>
                                            convert NetObserv flow logs for correlate --flows (see gpuwarden flows -h)
@@ -362,7 +363,7 @@ func scan(args []string) (code int) {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
-	if err := exp.prepare(*rulesPath, *jsonPath, *htmlPath, *sarifPath); err != nil {
+	if err := exp.prepare(*rulesPath, *jsonPath, *htmlPath, *sarifPath, *metrics.path, *rulesPath, *configPath, *tenantMapFile); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
@@ -609,6 +610,14 @@ func scan(args []string) (code int) {
 			if *sarifPath != "" {
 				if err := sarifOut.write(dr, sarif.Input{Rules: rs, NoObjects: true, Incomplete: true, Notices: ignoredNotice(ignored), ExitCode: 3}); err != nil {
 					fmt.Fprintln(os.Stderr, "error: sarif:", err)
+					return 2
+				}
+			}
+			if exp.ocsf != "" {
+				data, err := ocsf.Scan(report.Build(report.Input{Version: version, SourceType: sourceType, SourceLoc: sourceLoc,
+					Rules: rs, SkippedInputs: reportInputs(skippedInputs), Started: started, Finished: time.Now()}), *namespace)
+				if err := writeOCSF(exp.ocsf, data, err); err != nil {
+					fmt.Fprintln(os.Stderr, "error:", err)
 					return 2
 				}
 			}

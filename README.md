@@ -84,6 +84,7 @@ podman run --rm --network none --read-only --cap-drop all \
 | GitHub code scanning | An [example workflow](docs/examples/gpuwarden-code-scanning.yml) shows findings on the lines of your manifests in a pull request |
 | DefectDojo | `scan --defectdojo` writes an import file, and a reimport updates findings instead of adding copies |
 | OpenReports and PolicyReport | `scan --openreports` or `--policyreport` writes Kubernetes report objects that you apply yourself |
+| OCSF | `scan`, `anomaly` and `correlate --ocsf` write OCSF 1.3.0 events as JSON lines, for data lakes and SIEMs. No product has ingested them yet |
 | Prometheus | `scan --metrics` and a small exporter, with example alerts and a [Grafana dashboard](docs/INTEGRATIONS.md#grafana-dashboard) |
 | NVIDIA AI Cluster Runtime | GPUWarden as a validator |
 | NVIDIA AI Cloud Validation Suite | GPUWarden as a step in the suite |

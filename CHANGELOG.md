@@ -8,6 +8,23 @@ the text of the GitHub release. The version rules are in
 
 ### Security
 
+- `--openreports` and `--policyreport` could report a rule as passed although
+  the scan had not judged everything it covers. This happened when objects in
+  system namespaces were left out, and under a declaration that makes rules
+  look away: `--platform-namespaces`, a `--profile` or tenant map that declares
+  platform namespaces, `tenantNamespaces`, `--system-namespaces`,
+  `--slurm-namespaces`, `--tenant-label`, `--tenant-map`,
+  `confidentialHandlers` or `ordinaryHandlers`. With a mistyped
+  `tenantNamespaces` pattern a failing rule turned into a pass. Such rules are
+  now reported as skipped, with the reason. Read your reports again if you
+  relied on a `pass` from 0.2.0 or earlier.
+
+### Added
+
+- `--ocsf <file>` for `scan`, `anomaly` and `correlate` writes OCSF 1.3.0
+  events, one JSON object per line: Compliance Findings for a scan, Detection
+  Findings for the other two. What was not judged is listed as such. No SIEM or
+  data lake has ingested the files yet.
 - A sharing config in a tenant namespace could rename GPUs to `cpu`, so that an
   ordinary CPU quota counted as a GPU quota and GPW-052 reported nothing. Only
   the platform's sharing configs now decide which quota is a GPU quota. If your
