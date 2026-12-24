@@ -82,3 +82,22 @@ func TestLoadRejectsBadJudgedFrom(t *testing.T) {
 		}
 	}
 }
+
+// Ray publishes hotfix images with a commit in the tag.
+func TestRayCommitTags(t *testing.T) {
+	d := db(t)
+	for _, v := range []string{"2.54.0.77f20b-py311-gpu", "2.56.0.9679a5-extra-py313-cu129", "2.56.0.123456"} {
+		if r := d.Match(Ray, v); r.Status != Vulnerable || !slices.Contains(r.CVEs(), "CVE-2026-126195") {
+			t.Errorf("%q: %v %s", v, r.Status, r.Reason)
+		}
+	}
+	if r := d.Match(Ray, "2.57.0.9679a5-py313"); r.Status != NoKnownFlaw {
+		t.Errorf("fixed: %v %s", r.Status, r.Reason)
+	}
+	// Only a six digit commit, and only for Ray.
+	for _, c := range [][2]string{{Ray, "2.54.0.77f2"}, {Ray, "2.54.0.zzzzzz"}, {Containerd, "2.2.1.77f20b"}} {
+		if r := d.Match(c[0], c[1]); r.Status != Unknown {
+			t.Errorf("%v: %v", c, r.Status)
+		}
+	}
+}

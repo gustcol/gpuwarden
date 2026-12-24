@@ -2708,6 +2708,7 @@ Where versions come from:
   every namespace. Ray is reported per namespace. The others count for the
   whole cluster only in a system or platform namespace, like schedulers. For
   DCGM Exporter the tag `<DCGM>-<exporter>` is read as the exporter version.
+  A commit in a Ray tag (`2.56.0.9679a5-py313`) is left out.
   Red Hat's builds under other image names are not seen.
 - Slurm: `SLURM_VERSION` of `scontrol show config`, which is the controller.
   The versions of the slurmd nodes are not checked.
@@ -2729,9 +2730,11 @@ not judged, with "may be fixed by your distribution" and the CVE ids, when:
 - it is a bare containerd number on a node whose `osImage` is Ubuntu, Debian,
   Amazon Linux, Azure Linux, Container-Optimized OS, Bottlerocket or SUSE.
   That includes nodes there that run the upstream project's or Docker's
-  packages, which cannot be told apart. Check the package changelog.
+  packages, which cannot be told apart. Check the package changelog. On SUSE a
+  version with `v` is listed this way too, because SUSE's package writes it.
 
-A version that starts with `v`, or a k3s or RKE2 build (`-k3s1`), is judged.
+Elsewhere a version that starts with `v` is judged, and so is a k3s or RKE2
+build (`-k3s1`) on any system.
 Other vendor builds that keep the bare number are judged as upstream and can be
 reported although they are patched.
 
@@ -2800,10 +2803,13 @@ root, because another user's open files can't be read otherwise.
 they import. containerd added the setting in 2.2.7 and 2.3.4, turned it off by
 default
 ([advisory](https://github.com/containerd/containerd/security/advisories/GHSA-p7v4-vr35-mj6f))
-and removed the feature in 2.4.0. Releases without the setting restore
-checkpoint images whatever the file says, and node-check doesn't know the
-version. So the check is `not_applicable`, never OK, when the setting is off or
-absent; GPW-056 judges the version. A configuration passed with `--config` from
+and removed the feature in 2.4.0. containerd 2.1.0 to 2.2.6 and 2.3.0 to 2.3.3
+restore checkpoint images through `CreateContainer` whatever the file says, and
+node-check doesn't know the version. So the check is `not_applicable`, never OK,
+when the setting is off or absent; GPW-056 judges the version. Files are applied
+in the order containerd imports them. In a `version = 3` file the older
+`io.containerd.grpc.v1.cri` table can turn the setting on but not off, since 2.2
+ignores it and 2.3 reads it. A configuration passed with `--config` from
 another place is not seen. CRI-O's own setting is not read.
 
 A job counts as running only while a `slurmstepd` owned by root is in the

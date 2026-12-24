@@ -300,6 +300,19 @@ type Result struct {
 	Matches []Advisory // the entries that affect the version
 }
 
+// rayCommit is the commit Ray writes into the tag of a hotfix image, as in
+// 2.56.0.9679a5-py313.
+var rayCommit = regexp.MustCompile(`^(v?\d+\.\d+\.\d+)\.[0-9a-f]{6}($|-)`)
+
+// WithoutCommit drops a commit from a version, which leaves the release it was
+// built from.
+func WithoutCommit(component, raw string) string {
+	if component != Ray {
+		return raw
+	}
+	return rayCommit.ReplaceAllString(raw, "$1$2")
+}
+
 // Match judges one version of a component.
 func (db *DB) Match(component, raw string) Result {
 	if !slices.ContainsFunc(db.Advisories, func(a Advisory) bool { return a.Component == component }) {
@@ -310,7 +323,7 @@ func (db *DB) Match(component, raw string) Result {
 	if component == VLLM {
 		raw = fourParts.ReplaceAllString(raw, "$1.post$2")
 	}
-	v, ok := ParseVersion(raw)
+	v, ok := ParseVersion(WithoutCommit(component, raw))
 	if !ok {
 		return Result{Reason: "not a readable version"}
 	}

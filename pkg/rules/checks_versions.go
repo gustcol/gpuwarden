@@ -191,15 +191,19 @@ var (
 	// distroContainerd is a system that ships containerd builds of its own,
 	// which report the bare upstream number. Ubuntu and Debian packaging sets
 	// exactly that and adds fixes as patches.
-	distroContainerd = regexp.MustCompile(`(?i)ubuntu|debian|amazon linux|azure linux|mariner|container-optimized|bottlerocket|suse`)
+	distroContainerd = regexp.MustCompile(`(?i)ubuntu|debian|amazon linux|azure linux|mariner|container-optimized|bottlerocket`)
 )
 
 // distroBuild reports whether a runtime version may carry fixes that its
-// number does not show. A "v" prefix is how upstream's own build writes it,
-// and k3s and RKE2 follow upstream releases.
+// number does not show. Upstream's own build writes a "v" prefix, but so does
+// SUSE's package (containerd.spec sets VERSION="v%{version}"), and k3s and
+// RKE2 follow upstream releases.
 func distroBuild(component, version, osImage string) bool {
 	switch {
 	case distroMark.MatchString(version):
+		return true
+	case component == advisory.Containerd && strings.Contains(strings.ToLower(osImage), "suse") &&
+		!strings.Contains(version, "-k3s") && !strings.Contains(version, "+k3s"):
 		return true
 	case strings.HasPrefix(version, "v") || strings.Contains(version, "-k3s") || strings.Contains(version, "+k3s"):
 		return false
@@ -535,7 +539,8 @@ func buildVersionReport(all []model.Resource, system func(string) bool, declared
 		why := s.why
 		if s.version != "" {
 			result := advisories.Match(s.component, s.version)
-			v, ok := advisory.ParseVersion(s.version)
+			release := advisory.WithoutCommit(s.component, s.version)
+			v, ok := advisory.ParseVersion(release)
 			switch result.Status {
 			case advisory.NoKnownFlaw:
 				continue
@@ -545,7 +550,7 @@ func buildVersionReport(all []model.Resource, system func(string) bool, declared
 						s.version, result.Fixed(), strings.Join(result.CVEs(), ", "))
 					break
 				}
-				shown, _, _ := strings.Cut(strings.TrimPrefix(s.version, "v"), "-")
+				shown, _, _ := strings.Cut(strings.TrimPrefix(release, "v"), "-")
 				if !ok || v.Pre {
 					shown = s.version
 				}

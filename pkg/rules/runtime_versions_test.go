@@ -45,6 +45,9 @@ func TestRuntimeDistributionBuildsAreNotJudged(t *testing.T) {
 		{"containerd://1.7.24~ds1", "Debian GNU/Linux 13 (trixie)"},
 		{"containerd://2.1.5", "Amazon Linux 2023.9"},
 		{"containerd://1.7.27-1", ""},
+		// SUSE's package writes a "v" like upstream's own build.
+		{"containerd://v1.7.27", "SUSE Linux Enterprise Server 15 SP7"},
+		{"containerd://v2.2.1", "openSUSE Leap 16.0"},
 		{"cri-o://1.31.5-4.rhaos4.18.gitabc1234.el9", "Red Hat Enterprise Linux CoreOS 418"},
 	} {
 		found, notes := runtimeScan(t, runtimeNode("n1", c.runtime, c.os))
@@ -110,5 +113,14 @@ func TestPlatformImagesJudged(t *testing.T) {
 		if len(found) != 0 || !strings.Contains(notes, "not judged") {
 			t.Errorf("%s: %v %q", image, found, notes)
 		}
+	}
+}
+
+func TestRayCommitTagsAreOneRelease(t *testing.T) {
+	m := workload("Deployment", "team-a", "a", "rayproject/ray:2.56.0.9679a5-extra-py313-cu129") +
+		workload("Deployment", "team-a", "b", "rayproject/ray:2.56.0-py312")
+	found, notes := versions(t, m, rules.Options{})
+	if len(found) != 1 || !strings.Contains(found[0].Message, "Ray 2.56.0 (") || notes != "" {
+		t.Errorf("%v %q", found, notes)
 	}
 }

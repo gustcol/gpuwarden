@@ -6,6 +6,7 @@ package nodecheck
 import (
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/gustcol/gpuwarden/pkg/collect"
@@ -23,13 +24,14 @@ const maxConfigFiles = 256
 // restoreSettings are the two CRI settings that decide whether a container can
 // be restored from a checkpoint image through CreateContainer. A key that no
 // file sets is nil.
-type restoreSettings struct{ viaCreate, criu, oldViaCreate, oldCRIU *bool }
+type restoreSettings struct{ viaCreate, criu *bool }
 
 // checkpointRestore reports enable_experimental_restore_via_create, which
 // containerd 2.2.7 and 2.3.4 added and leave off:
 // https://github.com/containerd/containerd/security/advisories/GHSA-p7v4-vr35-mj6f
-// Releases without the setting restore whatever the file says, and this check
-// cannot see the version, so it never reports OK.
+// Releases 2.1.0 to 2.2.6 and 2.3.0 to 2.3.3 restore whatever the file says,
+// and 2.4.0 removed the feature. This check cannot see the version, so it never
+// reports OK.
 func (h *host) checkpointRestore() Result {
 	found, failed := false, ""
 	for _, main := range containerdConfigs {
@@ -43,15 +45,7 @@ func (h *host) checkpointRestore() Result {
 			failed = main
 			continue
 		}
-		// The key of the version 3 configuration wins over the older one.
-		viaCreate, criu := s.viaCreate, s.criu
-		if viaCreate == nil {
-			viaCreate = s.oldViaCreate
-		}
-		if criu == nil {
-			criu = s.oldCRIU
-		}
-		if viaCreate != nil && *viaCreate && (criu == nil || *criu) {
+		if s.viaCreate != nil && *s.viaCreate && (s.criu == nil || *s.criu) {
 			return Result{State: Warning, Message: "/" + collect.Quoted(main) + " turns on restore from checkpoint images (enable_experimental_restore_via_create): " +
 				"with CRIU installed, whoever can create pods can get root and skip the pod's security settings (CVE-2026-95837)"}
 		}
@@ -63,7 +57,7 @@ func (h *host) checkpointRestore() Result {
 		return Result{State: NotApplicable, Message: "no containerd configuration in the usual places"}
 	}
 	return Result{State: NotApplicable, Message: "restore from checkpoint images is not turned on in the configuration; " +
-		"containerd before 2.2.7, and 2.3.0 to 2.3.3, restores them whatever it says"}
+		"containerd 2.1.0 to 2.2.6 and 2.3.0 to 2.3.3 restores them whatever it says"}
 }
 
 // importError is a file that the configuration names and that cannot be had.
@@ -115,27 +109,36 @@ func (h *host) readContainerd(main string, s *restoreSettings) error {
 	return nil
 }
 
+// add lays one file over the ones before it. containerd migrates each file on
+// its own before merging: within a file the current table wins over
+// io.containerd.grpc.v1.cri, and between files the later one wins.
 func (s *restoreSettings) add(t tomlTable) error {
 	plugins, _ := t["plugins"].(tomlTable)
-	for _, p := range []struct {
-		name            string
-		viaCreate, criu **bool
-	}{
-		{"io.containerd.cri.v1.runtime", &s.viaCreate, &s.criu},
-		{"io.containerd.grpc.v1.cri", &s.oldViaCreate, &s.oldCRIU},
-	} {
-		table, _ := plugins[p.name].(tomlTable)
-		for key, into := range map[string]**bool{"enable_experimental_restore_via_create": p.viaCreate, "enable_criu": p.criu} {
-			v, ok := table[key]
-			if !ok {
-				continue
-			}
-			b, ok := v.(bool)
-			if !ok {
-				return errImport
-			}
-			*into = &b
+	raw, _ := t["version"].(tomlRaw)
+	version, _ := strconv.Atoi(string(raw))
+	current, _ := plugins["io.containerd.cri.v1.runtime"].(tomlTable)
+	old, _ := plugins["io.containerd.grpc.v1.cri"].(tomlTable)
+	for key, into := range map[string]**bool{"enable_experimental_restore_via_create": &s.viaCreate, "enable_criu": &s.criu} {
+		v, ok := current[key]
+		fromOld := false
+		if !ok && version < 4 { // containerd does not migrate version 4
+			v, ok = old[key]
+			fromOld = true
 		}
+		if !ok {
+			continue
+		}
+		b, isBool := v.(bool)
+		if !isBool {
+			return errImport
+		}
+		// containerd 2.2 ignores the old table of a version 3 file and 2.3
+		// reads it. The version is not known here, so it may turn either
+		// setting on and never off.
+		if fromOld && version == 3 && !b {
+			continue
+		}
+		*into = &b
 	}
 	return nil
 }
