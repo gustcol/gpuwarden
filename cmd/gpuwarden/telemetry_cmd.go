@@ -102,12 +102,14 @@ func runAnomaly(args []string) (code int) {
 	ignore := fs.String("ignore-namespaces", "", "comma separated namespaces that every rule skips. Risky: a tenant who can create such a namespace hides its GPU use. Default: none")
 	idleAfter := fs.Duration("idle-after", d.IdleAfter, "report a pod that holds GPUs idle for this long (ANM-008)")
 	idleUtil := fs.Float64("idle-util", d.IdleUtil, "GPU utilization in percent below which a sample is idle (ANM-008)")
+	var platformNS nameList
+	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components, as for scan: a DaemonSet pod there that holds a device and requests no GPU is listed in a note instead of ANM-002. Every other rule still runs for it. Name only namespaces that tenants cannot create pods in; comma list, repeatable")
 	hostAllow := fs.String("host-allow", "", "comma separated comm names or exe paths of host processes that may hold a GPU device (ANM-006). Default: none")
 	metrics := metricsFlags(fs, "anomaly")
 	_ = fs.Parse(args)
 	defer func() { code = metrics.finish(code) }()
 	if *in == "" || (*format != "text" && *format != "json") {
-		fmt.Fprintln(os.Stderr, asProg("usage: gpuwarden anomaly --in <telemetry.jsonl> [--format text|json] [--fail-on low|medium|high] [--idle-after 1h] [--idle-util 1] [--metrics <file> [--metrics-namespaces]]  (default fail-on: never)"))
+		fmt.Fprintln(os.Stderr, asProg("usage: gpuwarden anomaly --in <telemetry.jsonl> [--format text|json] [--fail-on low|medium|high] [--platform-namespaces <list>] [--idle-after 1h] [--idle-util 1] [--metrics <file> [--metrics-namespaces]]  (default fail-on: never)"))
 		return 2
 	}
 	switch {
@@ -166,7 +168,8 @@ func runAnomaly(args []string) (code int) {
 	cfg.IdleAfter, cfg.IdleUtil = *idleAfter, *idleUtil
 	cfg.IgnoreNamespaces = splitList(*ignore)
 	cfg.HostAllow = splitList(*hostAllow)
-	findings := anomaly.Analyze(recs, cfg)
+	cfg.PlatformNamespaces = platformNS.list()
+	findings, declared := anomaly.AnalyzeDeclared(recs, cfg)
 	metrics.set(anomalyRun(recs, cfg, findings))
 
 	// The findings cannot speak for processes that were not read.
@@ -174,6 +177,9 @@ func runAnomaly(args []string) (code int) {
 	gaps := telemetry.ProcGaps(recs)
 	if gap := gaps.String(); gap != "" {
 		notes = append(notes, "the host view is incomplete: "+gap+". ANM-002, ANM-006 and ANM-007 did not judge them.")
+	}
+	if note := anomaly.PlatformNote(declared); note != "" {
+		notes = append(notes, note)
 	}
 	if note := telemetry.NoStateNote(recs); note != "" {
 		notes = append(notes, note)
@@ -223,6 +229,9 @@ func runAnomaly(args []string) (code int) {
 		}
 		if notEvaluated != nil {
 			out["notEvaluated"] = notEvaluated
+		}
+		if len(declared) > 0 {
+			out["declaredPlatformPods"] = declared
 		}
 		_ = enc.Encode(out)
 	} else {

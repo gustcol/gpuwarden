@@ -21,6 +21,13 @@ the text of the GitHub release. The version rules are in
   `gpuwarden_rule_not_evaluated`, and does not make the run incomplete.
 - Both can make `anomaly --fail-on low` or `--fail-on medium` exit 1 where it
   did not before.
+- `gpuwarden anomaly` and `gpuwarden correlate` take `--platform-namespaces`. A
+  DaemonSet pod in a declared namespace that holds a GPU device and requests no
+  GPU, such as the NVIDIA device plugin or DCGM exporter, is named in a note
+  instead of a high finding (ANM-002, or the host part of XLR-001). Every other
+  rule still runs for it, so you no longer need `--ignore-namespaces` for these
+  pods. Nothing is recognized without the declaration. Without it the finding
+  stays, and its text now names the option.
 
 ## 0.2.0 - 2026-12-24
 
