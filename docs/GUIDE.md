@@ -336,8 +336,11 @@ were skipped, partial or not run. It is evidence for the objects scanned on one
 day, not a statement about the control.
 
 `--framework nis2,c5` shows points of the NIS2 Implementing Regulation and
-criteria of BSI C5:2026 in place of NIST. `--framework iso27001` adds the
-ISO/IEC 27001:2022 identifiers that NIST's crosswalk lists, and `all` shows
+criteria of BSI C5:2026 in place of NIST. `secnumcloud` shows requirements of
+ANSSI SecNumCloud 3.2, and `dora` provisions of DORA and of its Delegated
+Regulation (EU) 2024/1774. `iso27001` adds the ISO/IEC 27001:2022 identifiers
+that NIST's crosswalk lists, `fedramp20x` the FedRAMP 20x Key Security
+Indicators that FedRAMP relates to each SP 800-53 control, and `all` shows
 everything. See [CONTROLS.md](CONTROLS.md).
 
 ### Prometheus metrics and alerts

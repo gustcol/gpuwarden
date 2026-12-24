@@ -478,8 +478,8 @@ func WriteResult(w io.Writer, res Result) {
 			}
 			return safe(id)
 		}
-		if a.Control.Crosswalk != "" {
-			fmt.Fprintf(w, "  %s\n", a.Control.Crosswalk)
+		for _, line := range a.Control.Crosswalks {
+			fmt.Fprintf(w, "  %s\n", line)
 		}
 		if len(a.Against) > 0 {
 			var l []string

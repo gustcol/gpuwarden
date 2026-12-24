@@ -27,7 +27,10 @@ between releases.
 | `ai-conformance` | Kubernetes AI Conformance |
 | `nis2` | Points of the Annex to Implementing Regulation (EU) 2024/2690 |
 | `c5` | Criteria of BSI C5:2026 |
+| `secnumcloud` | Requirements of ANSSI SecNumCloud 3.2 |
+| `dora` | Provisions of Articles 28 and 30 of Regulation (EU) 2022/2554 and points of Delegated Regulation (EU) 2024/1774 |
 | `iso27001` | The SP 800-53 controls, each with the ISO/IEC 27001:2022 identifiers NIST's crosswalk lists |
+| `fedramp20x` | The SP 800-53 controls, each with the FedRAMP 20x Key Security Indicators FedRAMP relates to it |
 | `all` | Everything above |
 
 Without the flag you get `nist,ai-conformance`, the same output as before the
@@ -106,7 +109,8 @@ The system namespaces that a live scan skips by default are only noted.
   day. It is not a statement about the whole control. Most of each control is
   about policy, people and process, which no scan sees.
 - The map is our reading of each control. NIST, the CNCF, the Kubernetes
-  project, the BSI and the European Commission have not reviewed it.
+  project, the BSI, the European Commission, ANSSI, the European supervisory
+  authorities and FedRAMP have not reviewed it.
 - A rule that ran and found nothing may have had nothing to look at. A cluster
   with no webhook gives no webhook finding.
 - The command trusts the files you give it. They are not signed.
@@ -121,6 +125,8 @@ The system namespaces that a live scan skips by default are only noted.
   tenants share files, are on SC-4 and C5 OPS-31. GPW-069 to 071 and the NFS
   export rules GPW-073 to 077 are settings, so they are on CM-6, NIS2 6.3 and
   C5 OPS-26. An export list names no tenants, so it is not evidence on SC-4.
+- The SecNumCloud points and DORA 30(2)(c) that are about keeping customers
+  or their data apart leave out the NFS export rules too, for the same reason.
 - AC-6 maps GPW-073, which reads an NFS export list. A Kubernetes scan does
   not run it, so for AC-6 such a scan can at best end in
   `nothing found in the part that ran`.
@@ -134,6 +140,10 @@ The system namespaces that a live scan skips by default are only noted.
 | [Regulation (EU) 2024/2690](http://data.europa.eu/eli/reg_impl/2024/2690/oj), 17 October 2024, OJ L 18.10.2024 | Articles 1 and 2 and the Annex points, [from the Publications Office](http://publications.europa.eu/resource/celex/32024R2690), read 2026-12-23 |
 | [BSI C5:2026](https://www.bsi.bund.de/EN/Themen/Unternehmen-und-Organisationen/Informationen-und-Empfehlungen/Empfehlungen-nach-Angriffszielen/Cloud-Computing/Kriterienkatalog-C5/C5_2025/C5_2025_node.html) | The machine-readable catalog, version 1.0.2, first published 07.04.2026, read 2026-12-23 |
 | [NIST OLIR 155](https://csrc.nist.gov/projects/olir/informative-reference-catalog/details?referenceId=155), 800-53-Rev5-to-ISO 27001-2022, version 1.0.0, posted 2023-11-13 | The [crosswalk file](https://csrc.nist.gov/csrc/media/Projects/olir/documents/submissions/sp800-53r5-to-iso-27001-mapping-2022-OLIR-2023-10-12-UPDATED.xlsx), read 2026-12-23 |
+| [ANSSI SecNumCloud 3.2](https://cyber.gouv.fr/sites/default/files/document/secnumcloud-referentiel-exigences-v3.2.pdf), 8 March 2022 | The French PDF, read 2026-12-24 |
+| [Regulation (EU) 2022/2554](http://data.europa.eu/eli/reg/2022/2554/oj), 14 December 2022, OJ L 333, 27.12.2022 | Articles 2, 28 and 30, [from the Publications Office](http://publications.europa.eu/resource/celex/32022R2554), read 2026-12-24 |
+| [Delegated Regulation (EU) 2024/1774](http://data.europa.eu/eli/reg_del/2024/1774/oj), 13 March 2024, OJ L 25.6.2024 | Articles 10, 11, 13 and 21, [from the Publications Office](http://publications.europa.eu/resource/celex/32024R1774), read 2026-12-24 |
+| [FedRAMP Consolidated Rules for 2026](https://github.com/FedRAMP/rules/blob/43e916b3ad2c2a82b1bc682df894ec10de25f195/fedramp-consolidated-rules.json), version 33, updated 2026-12-03 | The rules file at commit `43e916b3`, read 2026-12-24 |
 | [Kubernetes AI Conformance 1.37](https://github.com/kubernetes-sigs/ai-conformance/blob/c36274a921e73a8f7cef968703fc1a779fafc937/conformance-versions/KubernetesAIConformance-1.37.yaml) | Requirement list, KARs and test code |
 
 SP 800-234 is an overlay on the moderate baseline. It says that an HPC system
@@ -196,6 +206,96 @@ most of what this tool checks about tenant isolation. It lists some for the base
 controls AC-4 and SC-7. We do not carry those over to the enhancements. The
 crosswalk was made for SP 800-53 Rev 5.1.1, and the map here was read in 5.2.0.
 
+## SecNumCloud 3.2
+
+SecNumCloud is the set of requirements ANSSI uses to qualify cloud providers.
+The text is French. The map uses only the requirement numbers, with titles and
+descriptions of our own in English. We found no statement in the PDF that
+allows reuse of its text, so none is copied. A qualification is ANSSI's
+decision after an audit. A scan is no part of that unless the auditor takes it.
+
+A scan can show an auditor point-in-time evidence on keeping customers apart
+(9.7 a), on keeping their network flows apart (13.2 a), on some paths toward
+administration (9.7 c) and on versions with known flaws (12.11). Point 5.3 c)
+asks for a risk assessment to cover, among other things, failed separation of
+memory, compute, storage and network shared between customers, and incomplete
+erasure when space is reallocated. Results can be input to that assessment.
+They are not the assessment, and a result with no finding does not show that
+the risk was assessed.
+
+Not mapped, although they are near:
+
+- 9.6, on administration interfaces. No rule checks that they cannot be
+  reached from a public network.
+- 13.2 c), on encrypted tunnels for administration flows. GPW-322 and GPW-130
+  read whether cluster traffic is encrypted, not how administration is reached.
+- Quotas and limits (GPW-011, 019, 045, 050, 052, 104 and 106) and the
+  confidential computing rules (GPW-300 to 309 and 323) are under none of these
+  points. They concern capacity, and protection from the operator, rather than
+  keeping customers apart.
+
+10.1 a) asks for an encryption mechanism. GPW-321 reads the storage classes of
+tenant volumes and GPW-320 the encryption of secrets in etcd. No rule looks at
+GPU memory encryption there, and a probe that finds nothing left behind does not
+show that anything was encrypted.
+
+SecNumCloud itself says that virtualization is not equivalent to physical
+separation. A scan does not tell you how your machines are separated physically.
+
+## DORA
+
+DORA is Regulation (EU) 2022/2554. It puts duties on financial entities, and an
+oversight framework on critical ICT third-party service providers. Article 2
+also lists other ICT third-party service providers. A provider that is not
+designated as critical comes under it mostly through the contracts its financial
+customers need under Article 30. The points of Delegated Regulation (EU)
+2024/1774 are addressed to financial entities. This tool never says who is in
+scope, and nothing here is legal advice.
+
+A scan of a provider's cluster can be dated material that a financial customer
+asks for. Article 30(3)(e)(ii) lets the parties agree on other assurance levels
+where the rights of other clients would be affected, which is the usual case on
+a shared cluster: one customer cannot inspect it freely. A `scan` and `verify`
+run can be part of such material. It does not replace the access, inspection
+and audit rights, and whether it is enough is for the parties to agree.
+
+- 28(5), 30(3)(c) and 30(3)(e)(ii) ask about security in general. They take
+  every built-in rule and probe, so that none was picked for a better result.
+  A scan never runs all of them, so these three do not end in
+  `nothing found by the mapped rules and probes`. Much of what they ask about
+  is still outside any rule.
+- Article 28(5) is about information security standards. A scan does not name
+  one or check that a provider follows it.
+- A probe run is not threat-led penetration testing (30(3)(d), Articles 26 and
+  27), so nothing is mapped to it.
+- Not mapped: availability, locations, incidents, exit plans, subcontracting
+  and concentration risk (Article 29). A scan sees none of them.
+- We did not read the technical standards on subcontracting, or the simplified
+  framework of the Delegated Regulation for the entities of Article 16(1) of
+  DORA. The points here are from its main framework.
+
+Several rules are under SecNumCloud and DORA points and under no control of the
+other frameworks, such as GPW-057 and 062 on shared GPUs. The other maps have not
+been extended to them yet.
+
+## FedRAMP 20x
+
+`--framework fedramp20x` maps nothing itself. Under each SP 800-53 control it
+repeats the Key Security Indicators (KSI) that name the control in FedRAMP's
+rules file, identifiers only. The repository of that file has no license file,
+so none of its names or statements are copied. The file is pinned to version 33
+at commit `43e916b3ad2c2a82b1bc682df894ec10de25f195`.
+
+A related control is not the indicator. A result does not validate a KSI, and
+FedRAMP certification needs an assessment. Most indicators ask for persistent
+review or persistent work. One scan is one day; scans on a schedule, with their
+dates, come closer and still show only what they read.
+
+Some indicators name the base controls AC-4 or SC-7, or an enhancement of a
+control, that the map does not hold. They are not carried over, as with the ISO
+crosswalk. So an indicator that is absent here may still have something to do
+with what a scan found, and most indicators are about things a scan never sees.
+
 ## Left out
 
 | Framework | Why |
@@ -203,7 +303,6 @@ crosswalk was made for SP 800-53 Rev 5.1.1, and the map here was read in 5.2.0.
 | SOC 2 | Not mapped. The download page for the criteria asks for an account, and we have not read them |
 | PCI DSS | Not mapped. We have not read it |
 | CSA CCM | Not mapped. We have not cleared its terms of use for this |
-| DORA | Not mapped yet |
 | EU AI Act | Not mapped |
 | ISO/IEC 27017 | Not read and not mapped |
 
@@ -240,6 +339,21 @@ control and what it leaves open. The data is
 | BSI C5:2026 OPS-35 | GPW-001, 002, 004, 005, 015, 016, 018 |
 | BSI C5:2026 OPS-26 | GPW-022, 023, 024, 028, 030, 031, 032, 039, 069, 070, 071, 073, 074, 075, 076, 077, 101, 102, 109, 111 |
 | BSI C5:2026 IAM-06 | GPW-021 |
+| SecNumCloud 3.2 5.3 c) | B1, B2, B3, B4, B5, B6, GPW-001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 014, 015, 018, 020, 025, 026, 027, 029, 035, 036, 037, 038, 043, 044, 046, 047, 048, 049, 057, 058, 059, 060, 061, 062, 063, 065, 067, 068, 072, 100, 101, 102, 103, 105, 107, 110, 201, 202 |
+| SecNumCloud 3.2 9.7 a) | B1, B2, B3, B4, B5, B6, GPW-001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 014, 015, 018, 020, 021, 025, 026, 027, 029, 034, 035, 036, 037, 038, 042, 043, 044, 046, 047, 048, 049, 051, 053, 054, 057, 058, 059, 060, 061, 062, 063, 064, 065, 066, 067, 068, 072, 100, 101, 102, 103, 105, 107, 109, 110, 114, 201, 202 |
+| SecNumCloud 3.2 9.7 c) | GPW-003, 010, 044, 202 |
+| SecNumCloud 3.2 10.1 a) | B1, B2, B3, GPW-130, 320, 321, 322 |
+| SecNumCloud 3.2 12.11 | GPW-056, 113 |
+| SecNumCloud 3.2 13.2 a) | B4, B6, GPW-003, 010, 014, 043, 044, 058, 059, 060, 061, 067, 130, 201, 202, 320, 321, 322 |
+| DORA Article 28(5) | B1, B2, B3, B4, B5, B6, GPW-001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 011, 012, 013, 014, 015, 016, 017, 018, 019, 020, 021, 022, 023, 024, 025, 026, 027, 028, 029, 030, 031, 032, 033, 034, 035, 036, 037, 038, 039, 040, 041, 042, 043, 044, 045, 046, 047, 048, 049, 050, 051, 052, 053, 054, 055, 056, 057, 058, 059, 060, 061, 062, 063, 064, 065, 066, 067, 068, 069, 070, 071, 072, 073, 074, 075, 076, 077, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 130, 201, 202, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 320, 321, 322, 323 |
+| DORA Article 30(2)(c) | B1, B2, B3, B4, B5, B6, GPW-001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 014, 015, 018, 020, 021, 025, 026, 027, 029, 034, 035, 036, 037, 038, 042, 043, 044, 046, 047, 048, 049, 051, 053, 054, 057, 058, 059, 060, 061, 062, 063, 064, 065, 066, 067, 068, 072, 100, 101, 102, 103, 105, 107, 109, 110, 114, 130, 201, 202, 320, 321, 322 |
+| DORA Article 30(3)(c) | B1, B2, B3, B4, B5, B6, GPW-001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 011, 012, 013, 014, 015, 016, 017, 018, 019, 020, 021, 022, 023, 024, 025, 026, 027, 028, 029, 030, 031, 032, 033, 034, 035, 036, 037, 038, 039, 040, 041, 042, 043, 044, 045, 046, 047, 048, 049, 050, 051, 052, 053, 054, 055, 056, 057, 058, 059, 060, 061, 062, 063, 064, 065, 066, 067, 068, 069, 070, 071, 072, 073, 074, 075, 076, 077, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 130, 201, 202, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 320, 321, 322, 323 |
+| DORA Article 30(3)(e)(ii) | B1, B2, B3, B4, B5, B6, GPW-001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 011, 012, 013, 014, 015, 016, 017, 018, 019, 020, 021, 022, 023, 024, 025, 026, 027, 028, 029, 030, 031, 032, 033, 034, 035, 036, 037, 038, 039, 040, 041, 042, 043, 044, 045, 046, 047, 048, 049, 050, 051, 052, 053, 054, 055, 056, 057, 058, 059, 060, 061, 062, 063, 064, 065, 066, 067, 068, 069, 070, 071, 072, 073, 074, 075, 076, 077, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 130, 201, 202, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 320, 321, 322, 323 |
+| DORA RTS 2024/1774 Article 10(2) | GPW-056, 113 |
+| DORA RTS 2024/1774 Article 11(2)(b) | GPW-011, 015, 016, 019, 022, 023, 024, 025, 026, 027, 028, 029, 030, 031, 032, 033, 034, 039, 040, 041, 045, 050, 052, 069, 070, 071, 073, 074, 075, 076, 077, 101, 102, 104, 106, 109, 111, 130, 320, 321, 322 |
+| DORA RTS 2024/1774 Article 13(a) | B4, B6, GPW-003, 010, 014, 043, 044, 058, 059, 060, 061, 067, 201, 202 |
+| DORA RTS 2024/1774 Article 13(c) | GPW-003, 010, 044, 202 |
+| DORA RTS 2024/1774 Article 21(a) | B5, GPW-002, 004, 005, 008, 009, 012, 013, 017, 018, 021, 025, 026, 027, 029, 042, 046, 047, 051, 053, 054, 055, 064, 066, 070, 073, 074, 075, 076, 077, 100, 108, 112, 114 |
 
 ## Kubernetes AI Conformance
 

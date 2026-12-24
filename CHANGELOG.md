@@ -6,6 +6,14 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+- `gpuwarden controls --framework` takes three more names
+  ([controls](docs/CONTROLS.md)). `secnumcloud` maps requirements of ANSSI
+  SecNumCloud 3.2. `dora` maps provisions of Articles 28 and 30 of Regulation
+  (EU) 2022/2554 and points of Delegated Regulation (EU) 2024/1774, and never
+  says who is in scope. `fedramp20x` shows, under each SP 800-53 control, the
+  FedRAMP 20x Key Security Indicators that FedRAMP relates to it. `all` now
+  includes them.
+
 ## 0.2.0 - 2026-12-24
 
 This release fixes ways in which 0.1.0 could miss a tenant that uses a GPU it
