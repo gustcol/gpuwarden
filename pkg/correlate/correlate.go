@@ -142,6 +142,9 @@ type RuleStatus struct {
 	// as declared by the operator. It is kept apart from what is missing:
 	// it does not make the rule degraded.
 	NotApplicable []string `json:"notApplicable,omitempty"`
+	// DeclaredPlatformPods are all the pods XLR-001 left out because of
+	// Config.PlatformNamespaces. A note names only some of them.
+	DeclaredPlatformPods []anomaly.PlatformPod `json:"declaredPlatformPods,omitempty"`
 }
 
 // LayerStatus says what was read for a layer.
@@ -241,6 +244,10 @@ type Config struct {
 	GPUConstrainedNodes []string
 	// Exemptions are platform pods that hold a GPU without a request.
 	Exemptions []anomaly.Exemption
+	// PlatformNamespaces are declared platform namespaces, as for anomaly: a
+	// GPU process of a DaemonSet pod there is no XLR-001 evidence. The pod is
+	// noted. GPU usage attributed to it still counts.
+	PlatformNamespaces []string
 
 	// XLR-002.
 	SteadyWindow    time.Duration // length of the utilization window
@@ -333,6 +340,8 @@ type ruleOut struct {
 	notes    []string // for the reader's information
 	na       []string // checks that do not apply, by the operator's declaration
 	unjudged []string // records the rule could not judge: each one makes the rule degraded
+	// platformPods are the declared platform pods that were left out.
+	platformPods []anomaly.PlatformPod
 }
 
 // ruleDef describes one rule: what it needs and how to run it.
@@ -494,6 +503,7 @@ func Analyze(ds *Dataset, cfg Config) Report {
 			st.Status, st.Reason = StatusDegraded, strings.Join(why, "; ")
 		}
 		st.Findings, st.Notes, st.NotApplicable = len(fs), out.notes, out.na
+		st.DeclaredPlatformPods = out.platformPods
 		rep.Rules = append(rep.Rules, st)
 		rep.Findings = append(rep.Findings, fs...)
 	}
