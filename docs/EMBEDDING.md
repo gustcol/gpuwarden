@@ -148,6 +148,11 @@ write about 160. So the default can cost 1.3 GiB. Set `MaxBytes` to what your pr
 that runs at the same time. `MaxBytes` doesn't cover `Input.Objects`, which are
 in memory already.
 
+The package never sets a memory limit for your process. Only the `gpuwarden`
+command reads the limit of its container. In a container, set `GOMEMLIMIT` or
+call `debug.SetMemoryLimit` yourself. `Run` uses several cores for part of the
+work since 0.3.1.
+
 `Run` stops when its context ends. It can't stop while one YAML document is
 turned into objects, which takes a few seconds for the worst 8 MiB we could write.
 
