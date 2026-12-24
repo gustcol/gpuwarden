@@ -157,7 +157,7 @@ func (sc *scope) gpuReach(pod model.Resource, c map[string]any, holds bool, all 
 		return "privileged", ""
 	}
 	spec := model.Map(pod, "spec")
-	if len(deviceListMounts(spec, c)) > 0 {
+	if len(sc.deviceListMounts(pod, spec, c, all)) > 0 {
 		return "asks for devices as mounts under " + deviceListRoot, ""
 	}
 	from, unread, _ := sc.referencedDevices(pod, c, all)
@@ -173,6 +173,9 @@ func (sc *scope) gpuReach(pod model.Resource, c map[string]any, holds bool, all 
 		return "sets NVIDIA_VISIBLE_DEVICES and requests no GPU", ""
 	case unread:
 		return "", "NVIDIA_VISIBLE_DEVICES of a worker was not judged, it may come from a Secret, or from a ConfigMap that is not in the input"
+	}
+	if len(sc.cdiAnnotations(pod, spec)) > 0 {
+		return "", "a worker asks for a GPU with a CDI annotation, and whether the runtime of the node acts on it is not known"
 	}
 	if !holds && slices.ContainsFunc(model.Slice(spec, "volumes"), func(v map[string]any) bool {
 		p := model.Str(v, "hostPath", "path")

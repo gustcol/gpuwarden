@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -48,6 +49,7 @@ func collectDCGM(t *testing.T, body string, rounds int) dcgmRun {
 	for i := 0; i < rounds; i++ {
 		run.usage, run.err = a.Collect(context.Background())
 	}
+	run.usage = slices.DeleteFunc(run.usage, func(r Record) bool { return r.Type == TypeSourceState })
 	run.metrics = a.Metrics.Render()
 	return run
 }
@@ -110,6 +112,8 @@ func TestDCGMUnusableValues(t *testing.T) {
 	for _, v := range []string{"1", "1.5", "4"} {
 		wantValues(t, "ratio "+v, fb+line("DCGM_FI_DEV_GPU_UTIL_RATIO", v), "1", "100")
 	}
+	// Under the old name too: a negative value is not an idle GPU.
+	wantValues(t, "old util -1", line("DCGM_FI_DEV_FB_USED", "1")+line("DCGM_FI_DEV_GPU_UTIL", "-1"), "1", "none")
 	util := line("DCGM_FI_DEV_GPU_UTIL_RATIO", "0.5")
 	for _, v := range []string{"-1", "NaN", "+Inf"} {
 		wantValues(t, "bytes "+v, util+line("DCGM_FI_DEV_FB_USED_BYTES", v), "none", "50")

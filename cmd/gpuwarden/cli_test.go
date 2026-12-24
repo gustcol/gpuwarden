@@ -50,7 +50,7 @@ func TestCaptureReadsBothStreams(t *testing.T) {
 func TestHelpAndVersionExitZeroOnStdout(t *testing.T) {
 	for _, a := range [][]string{{"--help"}, {"-h"}, {"help"}} {
 		code, out, _ := capture(t, func() int { return run(a) })
-		if code != 0 || !strings.Contains(out, "gpuwarden verify [b1|b2|b3|b4|b5|b6]") {
+		if code != 0 || !strings.Contains(out, "gpuwarden verify [b1|b2|b3|b4|b5|b6|b7]") {
 			t.Errorf("%v: exit %d, usage on stdout = %v", a, code, strings.Contains(out, "Usage:"))
 		}
 	}
@@ -85,6 +85,7 @@ func TestAnomalyRejectsNonsenseTuning(t *testing.T) {
 	for _, args := range [][]string{
 		{"--window", "0"}, {"--window", "-3"}, {"--k", "-1"}, {"--k", "0"}, {"--min-samples", "0"},
 		{"--window", "0", "--k", "-1"},
+		{"--idle-after", "0"}, {"--idle-after", "-1h"}, {"--idle-util", "0"}, {"--idle-util", "101"}, {"--idle-util", "NaN"},
 	} {
 		code, _, errOut := capture(t, func() int { return runAnomaly(append([]string{"--in", file}, args...)) })
 		if code != 2 || !strings.Contains(errOut, "error: --") {

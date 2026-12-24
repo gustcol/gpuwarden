@@ -22,6 +22,7 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/collect"
 	"github.com/gustcol/gpuwarden/pkg/events"
 	"github.com/gustcol/gpuwarden/pkg/model"
+	"github.com/gustcol/gpuwarden/pkg/ocsf"
 	"github.com/gustcol/gpuwarden/pkg/report"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 	"github.com/gustcol/gpuwarden/pkg/sarif"
@@ -136,19 +137,19 @@ Usage:
   gpuwarden scan --ufm-dir <dir>            scan what collect-ufm saved, with your tenants.yaml
   gpuwarden scan --nfs-dir <saved>          scan the saved output of exportfs -v from an NFS server
   gpuwarden report --from <json> [--verify <json>] --html <file>  render a saved JSON report as HTML
-  gpuwarden verify [b1|b2|b3|b4|b5|b6] [--cli oc|kubectl] [--node n] [--keep] [--json f]
+  gpuwarden verify [b1|b2|b3|b4|b5|b6|b7] [--cli oc|kubectl] [--node n] [--keep] [--json f]
                                            active isolation probes (lab only, see gpuwarden verify -h)
   gpuwarden rules                           list the rule catalogue
   gpuwarden controls [--framework <list>] [--results <json> [--verify <json>]]
                                            which published controls the rules and probes are evidence
                                            toward, and what saved results show for each
   gpuwarden agent [--dcgm-url <url>] [--out <file>]   node telemetry agent (read only), JSON lines
-  gpuwarden anomaly --in <telemetry.jsonl> [--fail-on low|medium|high]
+  gpuwarden anomaly --in <telemetry.jsonl> [--fail-on low|medium|high] [--ocsf <file>]
                     [--platform-namespaces <list>]
                                            find anomalies in recorded telemetry (--fail-on default: never, exit 0)
   gpuwarden correlate [--telemetry <jsonl>] [--sacct <file>] [--flows <jsonl>]
                                            join saved scheduler, GPU, network and host records and run the
-                                           cross-layer rules (offline, see gpuwarden correlate -h)
+                                           cross-layer rules (offline, --ocsf <file>, see gpuwarden correlate -h)
   gpuwarden exporter --file <metrics file>  serve the file written by --metrics on /metrics
   gpuwarden flows --from netobserv --in <jsonl> --out <jsonl>
                                            convert NetObserv flow logs for correlate --flows (see gpuwarden flows -h)
@@ -367,7 +368,7 @@ func scan(args []string) (code int) {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
-	if err := exp.prepare(*rulesPath, *jsonPath, *htmlPath, *sarifPath); err != nil {
+	if err := exp.prepare(*rulesPath, *jsonPath, *htmlPath, *sarifPath, *metrics.path, *rulesPath, *configPath, *tenantMapFile); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
@@ -614,6 +615,14 @@ func scan(args []string) (code int) {
 			if *sarifPath != "" {
 				if err := sarifOut.write(dr, sarif.Input{Rules: rs, NoObjects: true, Incomplete: true, Notices: ignoredNotice(ignored), ExitCode: 3}); err != nil {
 					fmt.Fprintln(os.Stderr, "error: sarif:", err)
+					return 2
+				}
+			}
+			if exp.ocsf != "" {
+				data, err := ocsf.Scan(report.Build(report.Input{Version: version, SourceType: sourceType, SourceLoc: sourceLoc,
+					Rules: rs, SkippedInputs: reportInputs(skippedInputs), Started: started, Finished: time.Now()}), *namespace)
+				if err := writeOCSF(exp.ocsf, data, err); err != nil {
+					fmt.Fprintln(os.Stderr, "error:", err)
 					return 2
 				}
 			}

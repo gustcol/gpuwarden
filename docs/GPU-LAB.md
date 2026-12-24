@@ -220,6 +220,20 @@ On 2026-12-24 all six cases passed on a k3s node with one NVIDIA A100 and GPU
 Operator v26.7.3. Both pods ran on the one GPU, and the script left no taint
 behind. Changes to the rule after that run are covered by unit tests only.
 
+## CDI annotations
+
+`lab/gpu/cdi-annotation.sh KUBECONFIG` is not one of the sessions. It takes a
+one-node k3s with the GPU Operator and a free GPU, starts unprivileged pods
+with a CDI annotation and no GPU request, and prints which of them see the GPU
+and which GPW-009 reports. A pod that requests a GPU is its positive control.
+The run is not valid when the scan fails to report the annotation pods.
+
+On an A100 with k3s v1.35.12 and GPU Operator v26.7.3, driver and toolkit on
+the host, no annotation gave a GPU. A live scan there reported the pod with the
+`cdi.k8s.io/` annotation; the NRI form was not checked. The pods of the `nvidia-cdi` RuntimeClass
+did not start there. The likely reason is that k3s's containerd had no handler
+of that name.
+
 ## What has been tried
 
 Sessions 1 and 2 on real hardware, as above. In session 1's byte sweep none of
@@ -249,6 +263,19 @@ Without a GPU or SEV-SNP, on an Ubuntu 24.04 VM under KVM:
 
 `lab/gpu/test/` holds the fake `nvidia-smi`. Point `NVIDIA_SMI` at it to walk
 through steps; its results mean nothing.
+
+## Idle GPU and Xid check
+
+`lab/gpu/idle-xid.sh KUBECONFIG [OUTPUT_DIR]` is not part of a session. Run it
+on the node of a one-node k3s that already has the GPU Operator, with
+`GPUWARDEN` pointing at a binary built from this tree. It checks
+[ANM-008 and ANM-009](TELEMETRY.md#idle-gpus-anm-008) with a pod that holds a
+GPU and does nothing, and then a pod whose own CUDA kernel writes to an address
+it does not have. It takes about 10 minutes, refuses to run when another
+process or pod uses a GPU, and deletes its namespace at the end. It has run
+on one A100 (k3s v1.35.12, GPU Operator v26.7.3, driver 580.196.07), and
+both checks passed. A cut of that recording is a test case in
+`pkg/anomaly/testdata`.
 
 ## Memory protection readings
 

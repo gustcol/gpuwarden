@@ -26,6 +26,9 @@ const (
 	// TypeSourceState says that a source could not be read in full in a
 	// round. Without one, a recording says nothing either way.
 	TypeSourceState = "source_state"
+	// TypeGPUXid is the last driver fault code (Xid) the exporter reports
+	// for a GPU or MIG instance, one record per pod it labels it with.
+	TypeGPUXid = "gpu_xid"
 )
 
 // States of a source, the values of the agent heartbeat in pkg/events.
@@ -67,6 +70,13 @@ type Record struct {
 	GPUUUID        string   `json:"gpuUuid,omitempty"`
 	FBUsedMiB      *float64 `json:"fbUsedMiB,omitempty"`
 	GPUUtilPercent *float64 `json:"gpuUtilPercent,omitempty"`
+
+	// gpu_xid, with GPU and GPUUUID
+	GPUInstance        string `json:"gpuInstance,omitempty"`        // MIG GPU instance, "" for a whole GPU
+	GPUComputeInstance string `json:"gpuComputeInstance,omitempty"` // MIG compute instance (GPU_CI_ID)
+	// Xid is the last Xid code, 0 for none. It is the value held, not an
+	// event: the same code again cannot be told from no new fault.
+	Xid *int `json:"xid,omitempty"`
 
 	// gpu_process
 	PID         *int     `json:"pid,omitempty"`
