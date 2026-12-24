@@ -3,7 +3,7 @@
 
 package netobserv
 
-// NetObserv export to converter to correlate. The fixtures in
+// NetObserv export to converter to correlate. The synthetic-*.jsonl fixtures in
 // test/fixtures/netobserv are synthetic: written by hand from the documented
 // field names, not captured from a cluster.
 

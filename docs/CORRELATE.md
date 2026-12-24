@@ -4,8 +4,9 @@ This is a first version. It has run on synthetic recordings, and on job records
 of a real Slurm next to made-up GPU and network records. No rule and
 no threshold in it was checked against a real cluster, and there is no
 collector for network flows. `gpuwarden flows` converts NetObserv exports,
-and it has not run on a live one. Read the numbers below as a test that the
-code does what the rules say. They are not evidence that it detects a real
+and it has run on those of a small lab cluster
+([what ran](flows-schema.md#what-has-run)). Read the numbers below as a test
+that the code does what the rules say. They are not evidence that it detects a real
 attack.
 
 ## What it is
@@ -27,8 +28,8 @@ flow records itself. For the Network Observability operator,
 `gpuwarden flows --from netobserv` converts an export
 ([NetObserv input](flows-schema.md#netobserv-input)). For other sources you
 have to write the small JSON lines format of
-[flows-schema.md](flows-schema.md) yourself. Neither path was tried on real
-flow data.
+[flows-schema.md](flows-schema.md) yourself. The NetObserv path was tried on
+exports of a lab cluster, the other on no real flow data.
 
 Flow records that are sampled, do not say whether they are, or come from a
 partial conversion make every rule that reads the network layer (XLR-002 to
@@ -861,5 +862,5 @@ number.
   made to sit under a threshold.
 - Five seeds vary noise and timing. They do not vary the cluster, the
   workloads or the attacker's method.
-- Nothing here was replayed from a real agent, a real `sacct` or a real flow
-  collector.
+- Nothing in this evaluation was replayed from a real agent, a real `sacct` or
+  a real flow collector.

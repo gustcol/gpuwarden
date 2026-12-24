@@ -26,7 +26,7 @@ which GPU, and whether the records of different layers agree.
 | Source | Kubernetes | OpenShift | Slurm | What it adds | Limits |
 |---|---|---|---|---|---|
 | [NVIDIA DCGM exporter](https://github.com/NVIDIA/dcgm-exporter) | yes | yes | yes | GPU use and memory | Already read by the agent, tried on one host |
-| [NetObserv](https://github.com/netobserv/network-observability-operator) | yes | yes | no | Bytes, addresses, pod names and DNS names per flow | Converter for Kafka and Loki JSON, not tried on a live export. Samples packets by default. DNS names are not kept |
+| [NetObserv](https://github.com/netobserv/network-observability-operator) | yes | yes | no | Bytes, addresses, pod names and DNS names per flow | Converter for Kafka and Loki JSON, run on a lab cluster. Samples packets by default. DNS names are not kept |
 | [Cilium Hubble](https://docs.cilium.io/en/stable/observability/hubble/configuration/export/) | with Cilium | with Cilium | no | Which pods talk to each other | Flow records have no byte count |
 | [Tetragon](https://github.com/cilium/tetragon) | yes | to confirm | on Linux hosts | Process starts and exits | Command lines may hold secrets, so we drop them |
 | Slurm accounting (`sacct`) | no | no | yes | Who held which node, and when | Does not say which GPU index a job got |
@@ -57,8 +57,8 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
 ## Order of work
 
 1. **NetObserv input.** `gpuwarden flows --from netobserv` converts exports
-   ([details](flows-schema.md#netobserv-input)). Next is a run against a live
-   FlowCollector on Kubernetes and on OpenShift.
+   ([details](flows-schema.md#netobserv-input)). Run on a lab cluster of plain
+   Kubernetes. Next is OpenShift.
 2. **Prometheus output.** Built, with a [Grafana dashboard](#grafana-dashboard).
    Run on a lab cluster. Not yet with the Prometheus Operator.
 3. **Helm chart.** Built, see [below](#helm-chart). Installed on OKD and on

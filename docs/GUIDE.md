@@ -66,7 +66,7 @@ rule details and known limits.
   SEV-SNP report, and no real NVIDIA token yet.
 - `gpuwarden flows --from netobserv` converts flow logs of the Network
   Observability operator (Kafka or Loki JSON) for `correlate --flows`. Offline
-  and read only. It has not run on a live NetObserv export. Sampled data is
+  and read only. It has run on exports of a small lab cluster. Sampled data is
   marked as such and never scaled. See
   [NetObserv input](flows-schema.md#netobserv-input).
 - `lab/` holds the manifests and the first probe script for the test bench.
