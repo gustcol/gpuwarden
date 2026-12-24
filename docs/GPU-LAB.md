@@ -247,9 +247,23 @@ on the node of a one-node k3s that already has the GPU Operator, with
 GPU and does nothing, and then a pod whose own CUDA kernel writes to an address
 it does not have. It takes about 10 minutes, refuses to run when another
 process or pod uses a GPU, and deletes its namespace at the end. It has run
-once, on one A100 (k3s v1.35.12, GPU Operator v26.7.3, driver 580.196.07), and
+on one A100 (k3s v1.35.12, GPU Operator v26.7.3, driver 580.196.07), and
 both checks passed. A cut of that recording is a test case in
 `pkg/anomaly/testdata`.
+
+## Memory protection readings
+
+`lab/gpu/memory-health.sh` is a short script of its own, apart from the
+sessions. Run it on any node with an NVIDIA driver:
+
+```bash
+sudo GPUWARDEN=$PWD/gpuwarden lab/gpu/memory-health.sh
+```
+
+It queries ECC, error counters and row remapping, saves the output without
+serial numbers or UUIDs to `memory-health-results/`, and runs `node-check` on
+it. It changes nothing on the GPU. It fails when `node-check` can't judge the
+output, or misses ECC off in an edited copy.
 
 ## Versions
 
