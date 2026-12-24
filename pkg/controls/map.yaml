@@ -817,7 +817,7 @@ controls:
     entries:
       - &known_flaws
         ids: [GPW-056, GPW-113]
-        why: These report a GPU stack, scheduler or inference server on a version with a known security flaw.
+        why: These report a GPU stack, container runtime, scheduler or inference server on a version with a known security flaw.
         not: The list is dated and partial, a rebuilt image can keep an old tag, and no time limit for an update is checked.
 
   - source: secnumcloud
