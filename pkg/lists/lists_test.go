@@ -60,7 +60,7 @@ func TestLoad(t *testing.T) {
 	if l.Window != 8*time.Hour {
 		t.Errorf("window %s", l.Window)
 	}
-	want := []Share{{"acct-b", 2.5}, {"nobody", 0}, {"tenant-a", 8}}
+	want := []Share{{Tenant: "acct-b", GPUs: 2.5}, {Tenant: "nobody", GPUs: 0}, {Tenant: "tenant-a", GPUs: 8}}
 	if got := l.Shares(); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("shares %v", got)
 	}

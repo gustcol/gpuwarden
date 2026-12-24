@@ -20,8 +20,13 @@ processes:
 
 # GPUs agreed with each tenant: the average number allocated over the window.
 # A tenant is a Kubernetes namespace or a Slurm account.
+# A margin is how far over its share, in percent of it, a tenant may go before
+# it is reported. Leave both margin keys out to report anything over the share.
 gpuShares:
   window: 24h
   tenants:
     tenant-a: 8
     acct-b: 2.5
+  marginPercent: 10          # for every tenant, 0 to 100
+  tenantMarginPercent:       # over the default, for a tenant listed above
+    acct-b: 0

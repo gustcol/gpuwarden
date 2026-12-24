@@ -177,3 +177,65 @@ func TestShareRuleNeedsTheSchedulerAndAShareList(t *testing.T) {
 		t.Error("XLR-006 without lists")
 	}
 }
+
+// Four hours at a share of 2 and a margin of 50% is 12 GPU-hours, to the
+// minute: a tick of the world is one minute.
+func TestShareMarginExactBoundary(t *testing.T) {
+	const lists = "gpuShares:\n  window: 4h\n  tenants: {a: 2}\n  marginPercent: 50\n"
+	w := &world{}
+	w.pod(0, 240, "n1", "a", "p", 3)
+	fs, st := shareRun(t, w, lists)
+	if len(fs) != 0 || st.Status != StatusEvaluated {
+		t.Fatalf("exactly at the margin: %+v %+v", fs, st)
+	}
+	if n := strings.Join(st.Notes, "; "); !strings.Contains(n, "within the accepted margin, so they are not reported (a: 3.00 against a share of 2)") {
+		t.Errorf("notes %q", n)
+	}
+	// Without the margin the same records are over.
+	if fs, _ = shareRun(t, w, share2); len(fs) != 1 || strings.Contains(reasons(fs[0]), "margin") {
+		t.Fatalf("no margin stated: %+v", fs)
+	}
+	// One GPU for one minute more is over.
+	w.pod(239, 240, "n1", "a", "extra", 1)
+	fs, _ = shareRun(t, w, lists)
+	if len(fs) != 1 || !strings.HasSuffix(reasons(fs[0]), "the agreed share is 2; the accepted margin is 50%, so an average up to 3 GPUs is not reported") {
+		t.Fatalf("over the margin: %+v", fs)
+	}
+}
+
+// A margin of 10% on a share of 10 is 11, which floats only reach nearly.
+func TestShareMarginRoundNumbers(t *testing.T) {
+	w := &world{}
+	w.pod(0, 240, "n1", "a", "p", 11)
+	if fs, _ := shareRun(t, w, "gpuShares:\n  window: 4h\n  tenants: {a: 10}\n  marginPercent: 10\n"); len(fs) != 0 {
+		t.Errorf("%+v", fs)
+	}
+}
+
+func TestShareMarginPerTenant(t *testing.T) {
+	const lists = "gpuShares:\n  window: 4h\n  tenants: {a: 2, b: 2}\n  marginPercent: 50\n  tenantMarginPercent: {b: 0}\n"
+	w := &world{}
+	w.pod(0, 240, "n1", "a", "p", 3)
+	w.pod(0, 240, "n1", "b", "q", 3)
+	for _, ns := range []string{"c", "d", "e", "f"} {
+		w.pod(0, 240, "n1", ns, "p", 1)
+	}
+	fs, st := shareRun(t, w, lists)
+	if len(fs) != 1 || fs[0].Entities.Tenant != "b" || !strings.Contains(reasons(fs[0]), "margin is 0%") {
+		t.Fatalf("%+v", fs)
+	}
+	if n := strings.Join(st.Notes, "; "); !strings.Contains(n, "no agreed share (c, d, e, f)") {
+		t.Errorf("notes %q", n)
+	}
+}
+
+// A margin does not let a record gap pass as a clean result.
+func TestShareMarginWithAGapIsNotJudged(t *testing.T) {
+	w := &world{}
+	w.pod(0, 60, "n1", "a", "p", 2)
+	w.pod(180, 240, "n1", "a", "p", 2)
+	fs, st := shareRun(t, w, "gpuShares:\n  window: 4h\n  tenants: {a: 2}\n  marginPercent: 10\n")
+	if len(fs) != 0 || st.Status != StatusDegraded || !strings.Contains(st.Reason, "share or margin in what was read are not judged (a)") {
+		t.Errorf("%+v %+v", fs, st)
+	}
+}

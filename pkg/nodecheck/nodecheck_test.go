@@ -394,6 +394,18 @@ func TestSysVSharedMemory(t *testing.T) {
 	want(t, Run(n.options()), "leftover-shm", Warning)
 }
 
+// A container without the node's IPC namespace reads its own System V table,
+// which says nothing about the node.
+func TestSysVSharedMemoryFromAnotherIPCNamespace(t *testing.T) {
+	n := newNode(t)
+	n.slurm("ConstrainDevices=yes\n", "task/cgroup")
+	n.file("proc/sysvipc/shm", "key shmid perms size cpid lpid nattch uid gid\n", 0o444)
+	n.link("proc/1/ns/ipc", "ipc:[1]")
+	want(t, Run(n.options()), "leftover-shm", Unknown)
+	n.shm("theirs", 3000) // what was found is still reported
+	want(t, Run(n.options()), "leftover-shm", Warning)
+}
+
 func TestSkip(t *testing.T) {
 	n := newNode(t)
 	n.file("dev/ipmi0", "", 0o666)

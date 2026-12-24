@@ -84,9 +84,10 @@ podman run --rm --network none --read-only --cap-drop all \
 | GitHub code scanning | An [example workflow](docs/examples/gpuwarden-code-scanning.yml) shows findings on the lines of your manifests in a pull request |
 | DefectDojo | `scan --defectdojo` writes an import file, and a reimport updates findings instead of adding copies |
 | OpenReports and PolicyReport | `scan --openreports` or `--policyreport` writes Kubernetes report objects that you apply yourself |
-| OCSF | `scan`, `anomaly` and `correlate --ocsf` write OCSF 1.3.0 events as JSON lines, for data lakes and SIEMs. No product has ingested them yet |
+| OCSF | `scan`, `anomaly` and `correlate --ocsf` write OCSF 1.3.0 events as JSON lines, for data lakes and SIEMs. Checked with the official OCSF server and read with Tenzir 7.0.0. No SIEM or data lake has ingested them yet |
 | Prometheus | `scan --metrics` and a small exporter, with example alerts and a [Grafana dashboard](docs/INTEGRATIONS.md#grafana-dashboard) |
-| NVIDIA AI Cluster Runtime | GPUWarden as a validator |
+| NVIDIA AI Cluster Runtime | GPUWarden as a validator, run in AICR v1.5.0 on kind without GPUs |
+| NetObserv | `gpuwarden flows` converts its Kafka or Loki export for `correlate`. Tried on a lab cluster |
 | NVIDIA AI Cloud Validation Suite | GPUWarden as a step in the suite |
 | Kubernetes admission, Kyverno, Compliance Operator | [Five single-object checks](docs/GUIDE.md#admission-and-compliance-policies) as policies. The first two tried on kind, the third not run by the operator |
 | Meta GCM | `node-check` as a [GCM health check](docs/INTEGRATIONS.md#inside-meta-gcm), tried in a container with made-up node data |
@@ -125,22 +126,22 @@ list of what is in it.
 
 | Part | Tested on | Still open |
 |---|---|---|
-| Kubernetes and OpenShift rules | Every rule on examples, most of them live on k3s and OKD 4.20 lab clusters, a few GPU rules on a k3s node with an A100 | Most GPU rules on a cluster with GPUs |
+| Kubernetes and OpenShift rules | Every rule on examples, most of them live on k3s and OKD 4.20 lab clusters, 22 GPU rules on a two node k3s cluster with an A100 each, with a bad and a good example | GPUs passed to virtual machines, confidential GPUs, Kata, AMD and Intel GPUs |
 | Scans of large clusters | Saved files with 40,000 made-up pods in a 1 GiB container | A live cluster of that size |
 | Slurm rules and `correlate` on Slurm | Slurm 25.11.9 and 24.11.5 in a lab without GPUs, and saved output | A production cluster, GPU nodes at scale |
 | GPU memory probe | NVIDIA RTX A6000 in Docker, A100 80 GB on a one node k3s with and without MIG | Several GPUs or nodes |
 | Shared GPU probe (B7) | k3s with one A100, time slicing and MPS | Other GPUs, several nodes |
 | Shared memory, scratch and network probes | k3s and OKD 4.20 | Managed GPU clouds |
 | Unrequested GPU probe | k3s with one A100: a `nvidia` RuntimeClass pod got the GPU with the default runtime setting, none with it off | Other platforms |
-| `agent` | One GPU host, and as a DaemonSet on one k3s node with an A100 | Several GPU nodes |
+| `agent` | One GPU host, and as a DaemonSet on two k3s nodes with an A100 each, where its records matched the four jobs that ran | Long runs, real work |
 | Idle GPUs and driver faults in `anomaly` | A pod left idle and a fault caused on purpose, on k3s with one A100 | GPUs split with MIG, long recordings |
 | Slurm on Kubernetes | Slinky 1.3.1 in a `kind` cluster without GPUs, and with one worker on an A100, where the key and port rules told an open setup from a closed one. Soperator from its source only | A real cluster with GPU workers |
-| `correlate` | Synthetic records, and `sacct` and `scontrol` output of the Slurm lab | Real GPU and network records |
-| Apptainer, Enroot and Pyxis settings | Example files. Apptainer 1.6.1 in a lab VM showed that the default lets the kernel mount a user's encrypted image | A Slurm cluster with these tools |
+| `correlate` | Synthetic records, `sacct`, `scontrol` and metrics output of Slurm labs, and network records of a small lab cluster | Real GPU records next to them, a cluster of real size |
+| Apptainer, Enroot and Pyxis settings | All five rules on a one node Slurm 25.11.2 lab with Apptainer 1.6.1, Enroot 4.2.1 and Pyxis 0.24.0, no GPU. Apptainer in a lab VM showed that the default lets the kernel mount a user's encrypted image | A production cluster, GPU nodes, SingularityCE |
 | InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |
 | NFS export rules | Saved files, and `exportfs -v` of a Linux NFS server in a test VM | A production server, older nfs-utils releases, other NFS servers |
 | `collect-ufm` | A local test server with synthetic answers | A real UFM |
-| `node-check` | One GPU host read only, GPU memory health on an A100 and an RTX A6000, and Slurm hooks and NHC in the lab | A real cron or systemd setup, the other health tools |
+| `node-check` | One GPU host read only, GPU memory health on an A100 and an RTX A6000, Slurm hooks and NHC in the lab, and Node Problem Detector on a kind node | A real cron or systemd setup, Node Problem Detector on a GPU node |
 | `attest` | An AMD SEV-SNP report from a rented confidential VM, and made-up NVIDIA tokens | A real NVIDIA token, a confidential GPU |
 
 Nothing has been validated in production yet. InfiniBand settings are read

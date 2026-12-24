@@ -26,7 +26,7 @@ const flowsUsage = `usage: gpuwarden flows --from netobserv --in <export.jsonl>.
 
 Converts flow logs of the Network Observability operator (NetObserv) into the
 flow records gpuwarden correlate reads (docs/flows-schema.md). It reads the
-files it is given and contacts nothing. It has not run on a live export.
+files it is given and contacts nothing. It has run on a small lab cluster only.
 
   --in            JSON lines: messages of the Kafka exporter, or the output of
                   logcli query --output=jsonl --include-common-labels. May be repeated.

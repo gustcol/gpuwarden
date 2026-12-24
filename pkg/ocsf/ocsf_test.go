@@ -95,7 +95,7 @@ func (d definitions) check(def definition, obj map[string]any, path string) []st
 func (d definitions) value(a attribute, v any, p string) []string {
 	bad := []string{fmt.Sprintf("%s: %v is not a %s", p, v, a.Type)}
 	switch a.Type {
-	case "string_t":
+	case "string_t", "username_t":
 		if s, ok := v.(string); !ok || s == "" {
 			return bad
 		}
@@ -546,6 +546,54 @@ func TestImplausibleTimes(t *testing.T) {
 			if said, _ := at(e, "unmapped", "original_time").(string); said != bad.Format(time.RFC3339Nano) {
 				t.Errorf("%v: original_time %q", bad, said)
 			}
+		}
+	}
+}
+
+// A tool groups on standard fields: an open finding is New, what is not a
+// finding has no status, and a resource has one uid in all three files.
+func TestStatusAndResourceIdentity(t *testing.T) {
+	scan := render(t, scanReport(report.Input{Resources: 1, Findings: []rules.Finding{finding("R-1", "high", "a")}}), "")
+	run := ocsf.Run{Version: "1", At: start}
+	data, err := ocsf.Anomaly([]anomaly.Finding{{ID: "ANM-001", Severity: anomaly.High, Node: "n1", Namespace: "team-a", Pod: "a",
+		FirstSeen: start, LastSeen: start}}, anomaly.Coverage{NotEvaluated: []string{"ANM-002"}}, nil, nil, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	detected := events(t, data)
+	data, err = ocsf.Correlate(correlate.Report{Findings: []correlate.Finding{{ID: "XLR-001", Title: "t", Severity: anomaly.High,
+		Entities: correlate.Entities{Node: "n1", Namespace: "team-a", Pod: "a", Tenant: "team-a", Job: "7", GPU: "3"},
+		Window:   correlate.Window{Start: start, End: start}, DetectableAt: start}}}, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := events(t, data)
+	for _, es := range [][]map[string]any{scan, detected, joined} {
+		for _, e := range es {
+			uid, _ := at(e, "finding_info", "uid").(string)
+			if isFinding := strings.HasPrefix(uid, "v1:"); isFinding && (e["status_id"] != 1.0 || e["status"] != "New") {
+				t.Errorf("finding %s: status %v %v", uid, e["status_id"], e["status"])
+			} else if !isFinding && (e["status_id"] != nil || e["status"] != nil) {
+				t.Errorf("%s is not a finding and has a status", uid)
+			}
+		}
+	}
+	for name, c := range map[string]struct {
+		event map[string]any
+		want  []string // uid, then the owner
+	}{
+		"scan":    {scan[0], []string{"Pod/team-a/a "}},
+		"anomaly": {detected[0], []string{"Pod/team-a/a ", "Node/n1 "}},
+		// The tenant owns the pod and the job, not the node or its GPU.
+		"correlate": {joined[0], []string{"Pod/team-a/a team-a", "Node/n1 ", "Job/7 team-a", "GPU/n1/3 "}},
+	} {
+		var got []string
+		for _, r := range c.event["resources"].([]any) {
+			owner, _ := at(r, "owner", "name").(string)
+			got = append(got, fmt.Sprintf("%v %s", at(r, "uid"), owner))
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: resources %q, want %q", name, got, c.want)
 		}
 	}
 }

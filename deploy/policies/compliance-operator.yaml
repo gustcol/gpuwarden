@@ -208,8 +208,8 @@ metadata:
 spec:
   id: GPW-009
   title: "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES, a device mount or a CDI annotation"
-  description: "GPW-009: a container sets NVIDIA_VISIBLE_DEVICES, or takes it from a reference that can't be read here, and requests no NVIDIA GPU that counts. Remove the variable and request the GPU as a resource. More than 64 containers or 256 variables are reported without being read. GPW-009: a hostPath volume is mounted under /var/run/nvidia-container-devices, which asks NVIDIA's container toolkit for devices past the scheduler, with a GPU request too. Remove the mount and request the GPU as a resource. A path over 128 characters, more than 4 such mounts or 64 mounts in a container, or more than 64 containers are reported without being read."
-  failureReason: "GPW-009: a container sets NVIDIA_VISIBLE_DEVICES, or takes it from a reference that can't be read here, and requests no NVIDIA GPU that counts. Remove the variable and request the GPU as a resource. More than 64 containers or 256 variables are reported without being read. GPW-009: a hostPath volume is mounted under /var/run/nvidia-container-devices, which asks NVIDIA's container toolkit for devices past the scheduler, with a GPU request too. Remove the mount and request the GPU as a resource. A path over 128 characters, more than 4 such mounts or 64 mounts in a container, or more than 64 containers are reported without being read. Run gpuwarden scan to see which objects."
+  description: "GPW-009: a container sets NVIDIA_VISIBLE_DEVICES, or takes it from a reference that can't be read here, and requests no NVIDIA GPU that counts. Remove the variable and request the GPU as a resource. More than 64 containers or 256 variables are reported without being read. GPW-009: a hostPath volume is mounted under /var/run/nvidia-container-devices, which asks NVIDIA's container toolkit for devices past the scheduler, with a GPU request too. Remove the mount and request the GPU as a resource. A path over 128 characters, more than 4 such mounts or 64 mounts in a container, or more than 64 containers are reported without being read. GPW-009: a pod annotation (cdi.k8s.io/ or nvidia.cdi.k8s.io) names an NVIDIA device for a runtime to inject past the scheduler, with a GPU request too. Remove the annotation and request the GPU as a resource. More than 256 annotations, more than 16 of these two kinds, or one with a value over 2048 characters are reported without being read."
+  failureReason: "GPW-009: a container sets NVIDIA_VISIBLE_DEVICES, or takes it from a reference that can't be read here, and requests no NVIDIA GPU that counts. Remove the variable and request the GPU as a resource. More than 64 containers or 256 variables are reported without being read. GPW-009: a hostPath volume is mounted under /var/run/nvidia-container-devices, which asks NVIDIA's container toolkit for devices past the scheduler, with a GPU request too. Remove the mount and request the GPU as a resource. A path over 128 characters, more than 4 such mounts or 64 mounts in a container, or more than 64 containers are reported without being read. GPW-009: a pod annotation (cdi.k8s.io/ or nvidia.cdi.k8s.io) names an NVIDIA device for a runtime to inject past the scheduler, with a GPU request too. Remove the annotation and request the GPU as a resource. More than 256 annotations, more than 16 of these two kinds, or one with a value over 2048 characters are reported without being read. Run gpuwarden scan to see which objects."
   severity: high
   checkType: Platform
   scannerType: CEL
@@ -250,19 +250,19 @@ spec:
     !([['kube-system', 'kube-public', 'kube-node-lease']].exists(platform,
       [[]].exists(extra,
         (pods.items.filter(o, !(o.metadata.namespace in platform ||
-            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec, false]) +
+            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec, false, has(o.metadata.annotations) ? o.metadata.annotations : {}]) +
         deployments.items.filter(o, !(o.metadata.namespace in platform ||
-            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true]) +
+            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true, has(o.spec.template.metadata) && has(o.spec.template.metadata.annotations) ? o.spec.template.metadata.annotations : {}]) +
         statefulsets.items.filter(o, !(o.metadata.namespace in platform ||
-            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true]) +
+            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true, has(o.spec.template.metadata) && has(o.spec.template.metadata.annotations) ? o.spec.template.metadata.annotations : {}]) +
         daemonsets.items.filter(o, !(o.metadata.namespace in platform ||
-            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true]) +
+            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true, has(o.spec.template.metadata) && has(o.spec.template.metadata.annotations) ? o.spec.template.metadata.annotations : {}]) +
         jobs.items.filter(o, !(o.metadata.namespace in platform ||
-            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true]) +
+            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.template.spec, true, has(o.spec.template.metadata) && has(o.spec.template.metadata.annotations) ? o.spec.template.metadata.annotations : {}]) +
         cronjobs.items.filter(o, !(o.metadata.namespace in platform ||
-            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.jobTemplate.spec.template.spec, true])).exists(w,
+            o.metadata.namespace == 'openshift' || o.metadata.namespace.startsWith('openshift-'))).map(o, [o.spec.jobTemplate.spec.template.spec, true, has(o.spec.jobTemplate.spec.template.metadata) && has(o.spec.jobTemplate.spec.template.metadata.annotations) ? o.spec.jobTemplate.spec.template.metadata.annotations : {}])).exists(w,
           [w[1] && has(w[0].nodeName) && w[0].nodeName != ''].exists(pinned,
-            [w[0]].exists(s,
+            [w[2]].exists(a, [w[0]].exists(s,
               ([
                 has(s.containers) ? s.containers : [],
                 has(s.initContainers) ? s.initContainers : [],
@@ -296,7 +296,21 @@ spec:
                         m.mountPath)].exists(p,
                           size(p) > 4 || p.exists(t, size(t) > 128 ||
                             t.contains('..') && t.matches(r'(^|/)\.\.(/|$)') ||
-                            t.matches(r'(?s)^(\.?/)*var(/+\.)*/+run(/+\.)*/+nvidia-container-devices([^/]|(/+\.)*/+([^/.]|\.[^/]))'))))))))))))))
+                            t.matches(r'(?s)^(\.?/)*var(/+\.)*/+run(/+\.)*/+nvidia-container-devices([^/]|(/+\.)*/+([^/.]|\.[^/]))'))))))))||
+              (
+                size(a) > 256 || [a.filter(k, k.startsWith('cdi.k8s.io/') || k == 'nvidia.cdi.k8s.io' || k == 'nvidia.cdi.k8s.io/pod' || k.startsWith('nvidia.cdi.k8s.io/container.'))].exists(keys,
+                  size(keys) > 16 || keys.exists(k,
+                    size(a[k]) > 2048 || (k.startsWith('cdi.k8s.io/') ?
+                      a[k].matches(r'(^|,)(all|[0-9]+(:[0-9]+)?|(GPU|MIG)-[^,]+)(,|$)') || a[k].matches(r'(^|,)(nvidia\.com/(gpu|imex-channel)|(management|runtime)\.nvidia\.com/gpu|k8s\.device-plugin\.nvidia\.com/(gpu|imex-channel)|k8s\.gpu\.nvidia\.com/(device|claim))=[^,]') :
+                      a[k].matches(r'(^|,)(nvidia\.com/(gpu|imex-channel)|(management|runtime)\.nvidia\.com/gpu|k8s\.device-plugin\.nvidia\.com/(gpu|imex-channel)|k8s\.gpu\.nvidia\.com/(device|claim))=[^,]') && !a[k].contains('management.nvidia.com/gpu') && [
+                        has(s.containers) ? s.containers : [],
+                        has(s.initContainers) ? s.initContainers : [],
+                        has(s.ephemeralContainers) ? s.ephemeralContainers : []].exists(l,
+                        size(l) > 64 || l.exists(c,
+                          k == 'nvidia.cdi.k8s.io/container.' + c.name ||
+                          !keys.exists(j, j == 'nvidia.cdi.k8s.io/container.' + c.name) &&
+                          (k == 'nvidia.cdi.k8s.io/pod' ||
+                          k == 'nvidia.cdi.k8s.io' && !keys.exists(j, j == 'nvidia.cdi.k8s.io/pod')))))))))))))))
 ---
 apiVersion: compliance.openshift.io/v1alpha1
 kind: CustomRule

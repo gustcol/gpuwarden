@@ -258,6 +258,15 @@
         "uid": {"type": "string_t", "requirement": "recommended"},
         "version": {"type": "string_t", "requirement": "optional"}
       }
+    },
+    "user": {
+      "constraints": {"at_least_one": ["account", "name", "uid"]},
+      "attributes": {
+        "name": {"type": "username_t", "requirement": "recommended"},
+        "type": {"type": "string_t", "requirement": "optional"},
+        "type_id": {"type": "integer_t", "requirement": "recommended", "enum": {"0": "Unknown", "1": "User", "2": "Admin", "3": "System", "99": "Other"}},
+        "uid": {"type": "string_t", "requirement": "recommended"}
+      }
     }
   }
 }

@@ -24,7 +24,7 @@ Read the version first and refuse versions you do not know.
 
 A layer has `layer`, `status` (`present`, `degraded`, `absent`, `empty`,
 `unreadable`), `records`, and optionally `sources` (which of `telemetry`,
-`sacct`, `flows` were given for it), `reason` and `notes` (rows that were
+`sacct`, `flows`, `slurm-metrics` were given for it), `reason` and `notes` (rows that were
 left out, values that were cut). `degraded` means the layer is used, but an
 input given for it could not be read or rows of it were left out. The host
 layer is also `degraded`, or `unreadable`, when the agent could not read every

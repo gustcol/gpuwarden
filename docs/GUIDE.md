@@ -66,7 +66,7 @@ rule details and known limits.
   SEV-SNP report, and no real NVIDIA token yet.
 - `gpuwarden flows --from netobserv` converts flow logs of the Network
   Observability operator (Kafka or Loki JSON) for `correlate --flows`. Offline
-  and read only. It has not run on a live NetObserv export. Sampled data is
+  and read only. It has run on exports of a small lab cluster. Sampled data is
   marked as such and never scaled. See
   [NetObserv input](flows-schema.md#netobserv-input).
 - `lab/` holds the manifests and the first probe script for the test bench.
@@ -462,6 +462,7 @@ run. See [docs/gpuwarden.example.yaml](gpuwarden.example.yaml).
 ```
 platformNamespaces: [cert-manager, kyverno]   # not tenants
 tenantNamespaces: ["team-*", ml-prod]         # when set, only these are tenants
+                                              # (rules about one namespace still check the others)
 gpuDrivers: [gpu.nvidia.com]                  # extra DRA drivers that count as GPUs
 tenantLabel: capsule.clastix.io/tenant        # namespaces with one value are one tenant
 tenantMap: tenants.yaml                       # the same by name, next to this file
@@ -614,7 +615,17 @@ cluster accepts that CA for logins. Check both before you rely on a label.
 
 The plain label has run on a live k3s v1.35.12 with the GPU Operator. Without
 the two users above it was refused, and with them two labeled namespaces were
-grouped into one tenant. It has not run against a real Capsule.
+grouped into one tenant.
+
+Capsule v0.16.1 has run on Kubernetes 1.35.8 in kind, with two tenants, one of
+them with two namespaces that their owner created. The label and a tenant map
+both grouped the two, and the other tenant was still reported. A tenant owner
+who changed the label of an own namespace got it back, and Capsule's webhooks
+refused the other tries to move a namespace from one tenant to another, or into
+one. So did they for a service account that may patch every namespace. The scan
+used the label once Capsule's namespace was declared as platform and, on
+kubeadm clusters such as kind, `User:kube-apiserver-kubelet-client` too.
+Capsule's administrators were not tried.
 
 The scan can't see everything that writes a label. Access outside RBAC (cloud
 IAM, an authorization webhook) is invisible to it, and so is who wrote the label
@@ -667,6 +678,9 @@ gpuShares:
   tenants:
     tenant-a: 8              # a namespace or a Slurm account
     acct-b: 2.5
+  marginPercent: 10          # optional, 0 to 100, see GPU share
+  tenantMarginPercent:       # optional, per tenant, over the default
+    acct-b: 0
 ```
 
 The three keys are optional, but a file needs at least one, and a key that is
@@ -678,7 +692,9 @@ repeated key, a wrong type, a tenant listed twice, a share below 0 or above
 where there is one, and the command exits 2 without reading anything else. A
 message never quotes a line of a file that is not valid YAML. A share is a
 plain decimal such as `8` or `2.5`. Forms such as `010`, `0x10` or `1_000` are
-refused, because they are easy to read wrong.
+refused, because they are easy to read wrong. A margin is written the same way.
+A margin below 0 or above 100, or one for a tenant that has no share, is an
+error too.
 
 ### Pool entries
 
@@ -967,7 +983,17 @@ exports that reach past the last record, only the last window before that end
 is judged. A pod counts its GPU request for as long as
 the inventory lists it. A Slurm job counts the GPUs of `AllocTRES` from start
 to end. This is what was allocated, not what was computed on. A tenant is over
-its share when the average is above the number, with no margin.
+its share when the average is above the number.
+
+**The margin.** You can state how far over the share you accept, in percent of
+the share: `marginPercent` for every tenant and `tenantMarginPercent` for single
+tenants, which wins over the default. With a share of 8 and a margin of 10, an
+average of 8.8 GPUs is not reported and anything above it is. The finding states
+the share, the margin and the number it was held against, and a note names the
+tenants that are over their share but within the margin, each with its average.
+When records are missing the note says the average is at least that. Without either key
+there is no margin, and anything above the share is reported. A share of 0 stays
+0 with any margin.
 
 A namespace and a Slurm account with the same name are one tenant here: their
 GPUs are added, and the finding or a note says so.
@@ -975,7 +1001,7 @@ GPUs are added, and the finding or a note says so.
 **When a tenant is within its share.** Missing records can only make the sum
 smaller. So a tenant over its share in what was read is reported, whatever is
 missing, and the finding says the average is a lower bound. A tenant within its
-share is judged only when nothing is missing. Otherwise it is listed as not
+share, or within its margin, is judged only when nothing is missing. Otherwise it is listed as not
 judged, the rule is `degraded` and the run exits 3. It is not judged when:
 
 - a node with a pod inventory does not cover the window (up to 1% may be
@@ -1001,7 +1027,8 @@ above that no pod node ever covers the window.
 
 A tenant with an agreed share that has no job or pod in the window is named in
 a note, so that a spelling mistake shows. So are tenants that hold GPUs and
-have no agreed share. A MIG instance or a time-slicing replica counts as one
+have no agreed share. That note names up to 50 of them, the ones with the most
+GPU-hours first, and counts the rest. A MIG instance or a time-slicing replica counts as one
 GPU, so a share is in the units the pod requests. With `sacct` input alone,
 pods are not counted at all. Shards and MPS shares that
 `AllocTRES` does not count as `gres/gpu` are not counted. A node that sends
@@ -2378,8 +2405,9 @@ locally (a node specific `cgroup.conf`) are not seen.
 ### Container tools on the nodes
 
 GPW-115 to GPW-119 read the config files of Apptainer, SingularityCE, Enroot
-and Pyxis. Copy them from a GPU node into the `--slurm-dir` directory under
-the names they have in `/etc`:
+and Pyxis. `lab/slurm/collect.sh` copies the ones of the host it runs on, so
+run it on a GPU node or on a host with the same files. You can also copy them
+into the `--slurm-dir` directory by hand, under the names they have in `/etc`:
 
 ```
 cp /etc/apptainer/apptainer.conf /etc/enroot/enroot.conf /etc/slurm/plugstack.conf DIR/
@@ -2522,8 +2550,20 @@ and two test users, without Slurm (`lab/gpu/hpc-containers.sh`):
   `encrypted = no`, Apptainer refused the image. The image was built by root,
   standing for a user's own machine.
 
-The findings followed each. GPW-118, GPW-119, the SingularityCE settings and
-the older releases were tried on example files only.
+The findings followed each.
+
+All five rules were also tried on a one node Slurm 25.11.2 from the Ubuntu
+26.04 packages, with Apptainer 1.6.1, Enroot 4.2.1 and Pyxis 0.24.0 (built from
+its release source), in an emulated VM without a GPU. For each rule the setting
+it reports was set, the files were collected with `lab/slurm/collect.sh` and
+scanned, and the finding was there. With the recommended value it was gone, and
+a job with `apptainer exec`, one with `--container-image` and one with `enroot
+start` still ran. This compared settings with findings only. It did not try
+what one user can do to another. To run Enroot there took the `enroot+caps`
+package and `kernel.apparmor_restrict_unprivileged_userns=0`.
+
+The SingularityCE settings, the older releases and Apptainer's `conf.d`
+drop-ins were tried on example files only.
 
 ### What has run on a real Slurm
 
@@ -2552,6 +2592,11 @@ Slurm 25.11 added HTTP metrics on the slurmctld port (`GET /metrics/jobs`,
 user and account names). GPW-114 is medium: the data is read only and holds no
 job content, but it shows tenants each other's names and activity, and every
 request takes locks inside slurmctld.
+
+If you collect these metrics, `gpuwarden correlate --slurm-metrics` can use
+them to notice jobs that are missing from the `sacct` output
+([Slurm metrics](CORRELATE.md#slurm-metrics)). It does not need the endpoint to
+be open to more users, and you should not open it for that.
 
 The rule reads `scontrol show config` only. The first row that matches decides.
 "set" for `PrivateData` means any value other than `none`, including `events`
@@ -3670,7 +3715,10 @@ A check that does not apply to the node is `not_applicable`. The overall state
 is the worst one, with UNKNOWN above OK and below WARNING. A usage error is
 also 3. An input that is there but can't be read is never OK. A missing one can
 mean that the thing is not there: a kernel without System V IPC has no
-`/proc/sysvipc/shm`, and a node without IPv6 has no `/proc/net/tcp6`.
+`/proc/sysvipc/shm`, and a node without IPv6 has no `/proc/net/tcp6`. In a
+container without the node's IPC namespace (`hostIPC`), that file lists the
+container's own segments, so `leftover-shm` is UNKNOWN there unless it finds
+something.
 
 `--format npd` and `--format nhc` use what those tools understand, which has no
 warning level. `--fail-on` picks what counts as a problem there: `critical`
@@ -3708,8 +3756,9 @@ and `--timeout` (default 2s).
 - Tested on made up `/proc`, `/sys` and `/dev` trees, and run once on a Linux
   host without Slurm or a GPU, and as a normal user on one with an NVIDIA GPU.
   The leftover checks had nothing to do there. The Slurm hooks and the NHC
-  check have run in a [Slurm lab](#what-has-run-on-a-real-slurm). It has not
-  run inside NPD. Inside GCM it has run only in a
+  check have run in a [Slurm lab](#what-has-run-on-a-real-slurm). It ran inside
+  [NPD on a kind node](INTEGRATIONS.md#node-problem-detector) without a GPU.
+  Inside GCM it has run only in a
   [container with made-up data](INTEGRATIONS.md#inside-meta-gcm).
 - The `cc-` checks were tested on made up trees and run on two Linux servers
   without SEV-SNP or TDX in use. They have not run on a host with SEV-SNP or TDX,
@@ -3775,7 +3824,8 @@ All of them only report. Nothing is rejected until you change that.
 
 The first two forms judge a new object, and an update that changes its pod
 spec, ephemeral containers and images included. An update that leaves the pod
-spec as it was is let through without a warning.
+spec as it was is let through without a warning. GPW-009 also judges an update
+that adds or changes a CDI annotation, on a running pod or in a template.
 
 Expect warnings from node agents. Anything that mounts `/`, `/dev`, `/run` or
 `/var/lib/kubelet` from the host is reported under GPW-008, monitoring, log and
@@ -3914,6 +3964,9 @@ after a restart or an eviction too.
     more than 64 mounts in one container (the service account token
     that a pod gets counts), more than 4 whose path holds
     `nvidia-container-devices`, or one of those over 128 characters.
+  - GPW-009: more than 256 annotations on a pod or template, more than 16
+    that start with `cdi.k8s.io/` or name `nvidia.cdi.k8s.io`, or a value of
+    one of those over 2048 characters.
   - A request is not counted in a container with more than 16 limits or more
     than 4 `nvidia.com/` names, and for GPW-047 in a list of more than 64
     containers.
@@ -3934,8 +3987,17 @@ after a restart or an eviction too.
 - Without a counted request, GPW-009 reports `NVIDIA_VISIBLE_DEVICES` with any
   `valueFrom`, because the value can't be read here. The scan resolves
   ConfigMaps and fields of the pod. A variable that comes from `envFrom` or
-  from the image is not seen. Neither is a host path behind a
-  PersistentVolume, or a CDI annotation. The scan reports both.
+  from the image is not seen.
+- GPW-009 does not see a host path behind a PersistentVolume. The pod only
+  names a claim, and admission can't look up the claim or its volume. The scan
+  does, so keep running it, and don't let tenants create PersistentVolumes.
+- GPW-009 reports a pod annotation that names an NVIDIA GPU or IMEX channel
+  under `cdi.k8s.io/` or `nvidia.cdi.k8s.io`, with a GPU request too, as the
+  scan does. It also reports a device named `none` or `void`, which the scan
+  leaves out. Like the scan, it says nothing about devices of other kinds.
+  An `nvidia.cdi.k8s.io` value that names a `management.nvidia.com/gpu` device
+  gets no warning. NVIDIA's plugin injects nothing for it outside the
+  namespaces you allow, and the scan lists it as not judged.
 - GPW-009 reports a host path mounted under
   `/var/run/nvidia-container-devices` with a GPU request too. A mount with a
   `subPath` is left alone. A mount path with `..` that names that directory is
@@ -3979,13 +4041,19 @@ Run only the lines for what you installed.
 ### What has been tried
 
 On Kubernetes 1.35.8 in kind, with ValidatingAdmissionPolicy and with Kyverno
-1.20.0:
+1.20.0, as shipped and with `Deny` and `Fail`:
 
 - The fixtures in `test/fixtures/policies` got the same answers as the scan,
   apart from the DRA case above and the ReplicaSet that Kyverno skips at
-  admission.
-- Under `Deny` a new object and a changed pod spec were rejected, and objects
-  made before could be scaled and deleted, with their namespace.
+  admission. Kyverno's background reports listed that one too.
+- Under `Deny` the bad objects were rejected and the good ones created. An
+  object made before could be scaled, labeled and given other annotations, and
+  a device annotation could be removed, but not added or changed.
+
+Tried before the annotation check was added:
+
+- Under `Deny` a changed pod spec was rejected, and objects made before could
+  be deleted, with their namespace.
 - Pods built to be as expensive as possible, up to about 1.2 MB, were reported
   by both, except for the memory case above under Kyverno.
 - With Kyverno's processes stopped, a matched create took about 2 seconds.
@@ -4003,7 +4071,9 @@ expressions were evaluated with the CEL library that release uses
 ([compliance-sdk](https://github.com/ComplianceAsCode/compliance-sdk)) against
 the `caught` and `pass` fixtures, read back from a kind cluster one object at a
 time. Each got the answer the scan gives. ReplicaSets and
-ReplicationControllers were left out, since these rules don't read them.
+ReplicationControllers were left out, since these rules don't read them. The
+annotation check was added to GPW-009 after that run. The CRD still accepts the
+rule, and it has been evaluated with cel-go only.
 
 ## Roadmap
 

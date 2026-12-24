@@ -8,8 +8,9 @@ GPUWarden has no collector that writes this format. It is a small format of
 our own, defined so that the cross-layer rules have a network layer to read.
 `gpuwarden flows` converts exports of the Network Observability operator into
 it, see [NetObserv input](#netobserv-input). For any other source (conntrack
-accounting, switch flow export) you have to convert it yourself. No conversion
-has run on real flow data yet.
+accounting, switch flow export) you have to convert it yourself. The NetObserv
+conversion has run on exports of a lab cluster
+([what ran](#what-has-run)). No other source was tried.
 
 A record says that a source exchanged bytes with a peer during an interval.
 The source is a pod (`node`, `namespace`, `pod`) or, without a pod, the node
@@ -77,9 +78,112 @@ gpuwarden flows --from netobserv --in export.jsonl --out flows.jsonl \
 gpuwarden correlate --telemetry agent.jsonl --flows flows.jsonl
 ```
 
-The command is offline and read only. **It has not run on a live NetObserv
-export.** It was written from the sources below (read on 2026-12-23) and
-tested on invented records.
+The command is offline and read only. It was written from the sources below
+(read on 2026-12-23), and has run on exports of NetObserv 2.0.3 in a lab
+([what ran](#what-has-run)).
+
+### Getting an export
+
+Two ways give JSON the converter reads. Both need `sampling: 1` for byte
+counts you can trust, set before the period you want to look at:
+
+```yaml
+spec:
+  agent:
+    ebpf:
+      sampling: 1        # the default is 50
+  processor:
+    logTypes: Flows      # the default
+```
+
+**Kafka exporter.** Works with or without Loki (`spec.loki.enable: false`,
+though the lab had both on). Add to the FlowCollector:
+
+```yaml
+spec:
+  exporters:
+  - type: Kafka
+    kafka:
+      address: kafka.example.svc:9092
+      topic: netobserv-flows-export
+```
+
+Create the topic first. In the lab the pipeline logged `Unknown Topic Or
+Partition` and dropped every record until the topic existed, although the
+broker creates topics on request. Read it to a file with the broker's console
+consumer, up to the last offset. On a running cluster the topic never goes
+quiet, so `--timeout-ms` alone does not end the read:
+
+```
+kafka-get-offsets.sh --bootstrap-server kafka.example.svc:9092 --topic netobserv-flows-export
+kafka-console-consumer.sh --bootstrap-server kafka.example.svc:9092 \
+  --topic netobserv-flows-export --partition 0 --offset earliest --max-messages <last offset> > export.jsonl
+```
+
+With more than one partition, read each, and pass every file with its own
+`--in`. The consumer only returns what the topic's retention still holds.
+
+**Loki.** If NetObserv already writes to Loki:
+
+```
+logcli --addr=<loki> --org-id=netobserv query '{app="netobserv-flowcollector"}' \
+  --since=1h --limit=2000000 --batch=5000 --output=jsonl --include-common-labels --quiet > export.jsonl
+```
+
+### Converting and correlating
+
+```
+gpuwarden flows --from netobserv --in export.jsonl --out flows.jsonl \
+  --cluster-cidr <pod range>,<service range>,<every range a node has an address in> \
+  --external-cidr 0.0.0.0/0,::/0 --node-traffic ignore
+gpuwarden correlate --telemetry node-a.jsonl --telemetry node-b.jsonl --flows flows.jsonl \
+  --platform-tenants kube-system,netobserv
+```
+
+- The telemetry files are the output of `gpuwarden agent`, which records the
+  pods. XLR-004 needs them.
+- `--platform-tenants`: a DNS lookup is traffic with another namespace.
+  Without the option XLR-004 reports every tenant pod that talks to CoreDNS in
+  `kube-system`. Name the namespaces your platform runs in, and only ones that
+  tenants cannot create pods in.
+- `--cluster-cidr`: NetObserv names a node by one address. Other addresses of
+  the node have no Kubernetes object, and count as outside unless a range
+  holds them. In the lab a second network of the nodes, left out of the
+  option, gave a false XLR-002 finding.
+
+### What has run
+
+A lab of two virtual machines (Ubuntu 24.04, kernel 6.8, QEMU without
+hardware virtualization), k3s 1.37.4 with flannel, NetObserv 2.0.3 community
+from its Helm chart, eBPF agent sampling 1, one flowlogs-pipeline replica,
+with both a Kafka 4.2.0 export and Loki read with logcli 3.6.24. Test pods in
+two namespaces requested a made-up `nvidia.com/gpu` resource. The outside was
+a network namespace on one node with addresses of 198.51.100.0/24. No GPU was
+involved.
+
+| Sent by the test pods | Converted (`bytesOut`) | `correlate` |
+|---|---|---|
+| 6 GiB (6442450944 bytes) from one pod to the outside | 6455340829 (Loki), 6455292559 (Kafka), in two separate runs | XLR-003 |
+| three downloads of 200 KiB between two namespaces, across nodes | 623451, 621669 | XLR-004, one finding |
+| 512 MiB to the outside, below the limit | 537946798 | nothing |
+| traffic inside one namespace, DNS, small downloads | | nothing, with `--platform-tenants` |
+
+- Both exports loaded as they were. Every copy that the two nodes and the
+  several interfaces of one node saw was merged.
+- After source NAT the upload appears again under the node address.
+  `--node-traffic include` reports it a second time, under the node. The
+  default and `ignore` do not.
+- The runs still ended with exit 3. A few records had no pod or node at either
+  end (traffic of the nodes' second network), and in a few stretches the two
+  nodes' records could not be reconciled.
+- With the agent's default sampling of 50 the same 6 GiB arrived as 132 MB.
+  XLR-003 did not report it, and the run said that its input was sampled.
+- With the agent features `DNSTracking`, `FlowRTT` and `PacketTranslation` on
+  (Kafka), the records loaded too.
+
+Not tried: OpenShift and OVN-Kubernetes, LokiStack, the Kafka deployment
+model, TLS to Kafka, conversation tracking, IPv6, load balancers, host network
+workloads, and a cluster of real size.
 
 ### What it reads
 
@@ -261,7 +365,7 @@ Other reasons listed in the summary, such as multicast peers, still give exit 3.
 
 ### Limits
 
-- Never run on a live export.
+- Run only on a small lab cluster ([what ran](#what-has-run)).
 - Addresses are attributed by NetObserv at the time it saw them. A reused pod
   IP can be attributed to the wrong pod.
 - A load balancer or ingress address has no Kubernetes object in the record. If

@@ -1,0 +1,4 @@
+JobID|User|Account|Partition|State|Start|End|NodeList|AllocTRES|Cluster
+1|bob|blue|batch|RUNNING|2026-12-24T13:19:35|Unknown|c1|billing=1,cpu=1,mem=100M,node=1|gwlab
+2|blue||batch|RUNNING|2026-12-24T13:19:35|Unknown|c1|billing=1,cpu=1,mem=100M,node=1|gwlab
+3|blue||batch|RUNNING|2026-12-24T13:19:35|Unknown|c1|billing=1,cpu=1,mem=100M,node=1|gwlab

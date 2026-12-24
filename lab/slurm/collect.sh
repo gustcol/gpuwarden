@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Collect the five files that `gpuwarden scan --slurm-dir` reads, on a Slurm login node or controller.
+# Collect the files that `gpuwarden scan --slurm-dir` reads, on a Slurm login node or controller.
 #
 # usage: lab/slurm/collect.sh [--force] <output-dir>
 #        lab/slurm/collect.sh -h|--help
@@ -7,16 +7,20 @@
 #   --force       overwrite files that are already there
 #
 # Read only: it runs `scontrol show config`, `scontrol show partition -a -o` and `scontrol show node -a -o`,
-# and copies cgroup.conf and gres.conf if it can read them. It submits no job and writes nothing outside
-# <output-dir>. The files hold host names: keep them out of git and out of tickets unless you cleaned them.
+# and copies config files it can read. It submits no job and writes nothing outside <output-dir>.
+# The files hold host names: keep them out of git and out of tickets unless you cleaned them.
 #
 # Files written (the names the scanner expects):
 #   scontrol-show-config.txt  scontrol-show-partition.txt  scontrol-show-node.txt  cgroup.conf  gres.conf
+#   and, where this host has them: plugstack.conf, plugstack.conf.d/, apptainer.conf, conf.d/,
+#   singularity.conf, enroot.conf, enroot.conf.d/
+# The container tool files are those of this host. Run it on a GPU node, or on a host with the same
+# files as the GPU nodes.
 # Then, on your own machine: bin/gpuwarden scan --slurm-dir <output-dir>
-# Exit codes: 0 all five collected, 1 usage error, 3 some files missing (the scan will skip those rules).
+# Exit codes: 0 collected, 1 usage error, 3 some files missing or unreadable (the scan will skip rules).
 set -euo pipefail
 
-usage() { sed -n '2,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 FORCE=0
 OUT=""
@@ -50,6 +54,7 @@ TMO=""
 if command -v timeout >/dev/null 2>&1; then TMO="timeout 30"; fi
 
 MISSING=0
+TOOL_MISSING=0
 SCONTROL_FAILED=0
 FIRST_ERR=""
 say() { printf '%s\n' "$*"; }
@@ -116,15 +121,84 @@ copy_conf() {
 copy_conf cgroup.conf
 copy_conf gres.conf
 
+# Config files of the container tools and of the plugin stack. A host without a tool has no file, which
+# is not an error. A file that is there and cannot be read is.
+copy_file() {
+  local src="$1" name="$2" dest="$OUT/$2"
+  if [ -e "$dest" ] && [ "$FORCE" != 1 ]; then
+    say "skip   $name (exists, use --force to overwrite)"
+  elif [ -r "$src" ] && [ -f "$src" ]; then
+    cp "$src" "$dest"
+    say "copied $name from $src"
+  else
+    say "MISSING $name: $src is not readable here"
+    MISSING=$((MISSING + 1))
+    TOOL_MISSING=$((TOOL_MISSING + 1))
+  fi
+}
+# copy_dir SRC NAME PATTERN: the files of a .d directory that match PATTERN.
+copy_dir() {
+  local src="$1" name="$2" pattern="$3" f
+  [ -d "$src" ] || return 0
+  if [ ! -r "$src" ] || [ ! -x "$src" ]; then
+    say "MISSING $name/: $src cannot be listed here"
+    MISSING=$((MISSING + 1))
+    TOOL_MISSING=$((TOOL_MISSING + 1))
+    return 0
+  fi
+  # shellcheck disable=SC2231  # the pattern has to expand
+  for f in "$src"/$pattern; do
+    [ -e "$f" ] || [ -L "$f" ] || continue
+    mkdir -p "$OUT/$name"
+    copy_file "$f" "$name/${f##*/}"
+  done
+}
+# first_dir FILE DIR...: the first directory that has FILE or FILE's drop-in directory.
+first_dir() {
+  local file="$1" sub="$2" d
+  shift 2
+  for d in "$@"; do
+    if [ -e "$d/$file" ] || { [ -n "$sub" ] && [ -d "$d/$sub" ]; }; then
+      printf '%s' "$d"
+      return 0
+    fi
+  done
+}
+# tool_conf FILE SUB DIR...: copy FILE and the *.conf files of SUB from the first DIR that has them.
+tool_conf() {
+  local file="$1" sub="$2" d
+  shift 2
+  d="$(first_dir "$file" "$sub" "$@")"
+  [ -n "$d" ] || return 0
+  if [ -e "$d/$file" ] || [ -L "$d/$file" ]; then copy_file "$d/$file" "$file"; fi
+  if [ -n "$sub" ]; then copy_dir "$d/$sub" "$sub" '*.conf'; fi
+}
+
+STACK=""
+if [ -s "$OUT/scontrol-show-config.txt" ]; then
+  STACK="$(awk -F'=' '$1 ~ /^[[:space:]]*PlugStackConfig[[:space:]]*$/ {sub(/^[[:space:]]+/, "", $2); sub(/[[:space:]]+$/, "", $2); print $2; exit}' "$OUT/scontrol-show-config.txt")"
+fi
+if [ -z "$STACK" ] || [ "$STACK" = "(null)" ]; then STACK="$CONFDIR/plugstack.conf"; fi
+if [ -e "$STACK" ] || [ -L "$STACK" ]; then
+  copy_file "$STACK" plugstack.conf
+  copy_dir "$(dirname "$STACK")/plugstack.conf.d" plugstack.conf.d '*'
+fi
+tool_conf apptainer.conf conf.d /etc/apptainer /usr/local/etc/apptainer
+tool_conf singularity.conf "" /etc/singularity /usr/local/etc/singularity
+tool_conf enroot.conf enroot.conf.d /etc/enroot /usr/local/etc/enroot
+
 say
 if [ "$MISSING" -eq 0 ]; then
-  say "all five files are in $OUT"
+  say "the files are in $OUT"
 elif [ "$SCONTROL_FAILED" -ge 3 ]; then
   say "error: none of the three scontrol calls worked, so there is nothing useful to scan. First error: $FIRST_ERR"
   say "Check that this host is a Slurm login node or controller, that slurmctld is reachable, and that SLURM_CONF is right."
 elif [ "$SCONTROL_FAILED" -gt 0 ]; then
   say "$MISSING file(s) missing, $SCONTROL_FAILED of them from scontrol (first error: $FIRST_ERR)."
   say "The scan skips the rules that need a missing scontrol file and exits 3."
+elif [ "$TOOL_MISSING" -gt 0 ]; then
+  say "$MISSING file(s) missing, $TOOL_MISSING of them of the plugin stack or a container tool."
+  say "Do not read a scan without them as clean: copy them by hand, or run this as a user who can read them."
 else
   say "$MISSING file(s) missing: the scontrol files are there, only $CONFDIR/cgroup.conf or gres.conf could not be read."
   say "The scanner copes with that: cgroup.conf falls back to the cgroup section of the config,"

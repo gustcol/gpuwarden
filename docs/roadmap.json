@@ -18,7 +18,7 @@
         {
           "id": "scan-gpu-live",
           "title": "GPU rules on a real GPU cluster",
-          "summary": "A few GPU rules have fired on a node with an A100, on time slicing, MIG and GPU metrics. Most have still only fired on fixtures.",
+          "summary": "22 GPU rules for Kubernetes ran on a cluster of two nodes with an A100 each. Each reported the bad example and was quiet on the good one. Still to do: the rules for GPUs passed to virtual machines, confidential GPUs and Kata, which need other machines.",
           "status": "active",
           "scenarios": [],
           "needs": [
@@ -193,8 +193,8 @@
         {
           "id": "rule-secondary-net",
           "title": "Secondary networks between tenants",
-          "summary": "Rules for Multus, macvlan and SR-IOV networks that one tenant can attach to or share with another. The four rules are in; a run on a default OpenShift cluster is still to come.",
-          "status": "active",
+          "summary": "Rules for Multus, macvlan and SR-IOV networks that one tenant can attach to or share with another. Checked on OKD 4.20: quiet on the default network setup, and firing on bad examples. SR-IOV was checked on the definition only, without such a card.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "Each rule fires on its fixture and stays quiet on a default OpenShift network setup."
@@ -220,8 +220,8 @@
         {
           "id": "tenant-map",
           "title": "Several namespaces, one tenant",
-          "summary": "Capsule, Rancher, Kubeflow, vCluster and Run:ai give one tenant several namespaces. The operator says how namespaces group, with a label or a map, so that a team is not reported for reaching itself. A label counts only when tenants cannot change it. It works on a live k3s cluster since users and groups of the platform can be declared, which 0.3.0 added. Still to do: a cluster with Capsule.",
-          "status": "active",
+          "summary": "Capsule, Rancher, Kubeflow, vCluster and Run:ai give one tenant several namespaces. The operator says how namespaces group, with a label or a map, so that a team is not reported for reaching itself. A label counts only when tenants cannot change it. Tried with Capsule 0.16.1; the others have not been run.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "Two namespaces of one tenant stay quiet, a third tenant is still reported, and a tenant cannot join another by changing a label."
@@ -303,8 +303,8 @@
         {
           "id": "rule-hpc-containers",
           "title": "Apptainer and Enroot settings",
-          "summary": "Five new rules (GPW-115 to GPW-119) read the settings of Apptainer, Enroot and Pyxis and report the ones that weaken the separation between users. They are in 0.3.0. The Apptainer finding was confirmed on a lab machine, and so was one Enroot setting that let a test user read another user's container. Still to do: a Slurm lab with both tools.",
-          "status": "active",
+          "summary": "GPW-115 to GPW-119 report Apptainer, Enroot and Pyxis settings that weaken the separation between users. All five were tried on a one node Slurm lab with these tools. SingularityCE and older releases were tried on example files only.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "Each rule has a failing and a passing example, and has been tried on a Slurm lab with both tools."
@@ -406,8 +406,8 @@
         {
           "id": "agent-cluster",
           "title": "Agent on GPU nodes in a cluster",
-          "summary": "The agent ran next to the device plugin on one node with an A100. More nodes are still to come, and its thresholds are not tuned on real work.",
-          "status": "active",
+          "summary": "The agent ran on both nodes of a lab cluster with an A100 each. Its records matched the four jobs that ran there, busy and idle. Its thresholds are not tuned on real work.",
+          "status": "done",
           "scenarios": [
             "S3",
             "S7"
@@ -432,8 +432,8 @@
         {
           "id": "node-check",
           "title": "Node check for existing health tools",
-          "summary": "A quick, read-only check of one node with the exit codes that Meta GCM, Node Health Check, Slurm and Node Problem Detector expect. It ran in the Slurm hooks and Node Health Check of a lab, and in GCM in a container. Node Problem Detector is still to come.",
-          "status": "active",
+          "summary": "A quick, read-only check of one node for Meta GCM, Node Health Check, Slurm and Node Problem Detector. It ran in Slurm and Node Health Check in a lab, in Node Problem Detector on a kind node, and in GCM in a container.",
+          "status": "done",
           "scenarios": [
             "S3"
           ],
@@ -647,8 +647,8 @@
         {
           "id": "waste-share",
           "title": "Tenants over their agreed share",
-          "summary": "A tenant's GPU-hours over a day compared with its agreed share. Reported as overuse, not as an attack. The rule is in, and an agreed margin is still to come.",
-          "status": "active",
+          "summary": "A tenant's GPU-hours over a day compared with its agreed share and an optional margin. Reported as overuse, not as an attack.",
+          "status": "done",
           "scenarios": [
             "S2"
           ],
@@ -861,8 +861,8 @@
         {
           "id": "int-prometheus",
           "title": "Prometheus metrics and alerts",
-          "summary": "Export scan results and anomaly findings as metrics, with example alerts. On OpenShift this uses monitoring for user projects. An alert fired and cleared on an OKD lab. A Grafana dashboard is done. It was tried with Grafana 13.3.4 and Prometheus 3.17.0 on a lab cluster without GPUs, the stale case with an edited result file.",
-          "status": "active",
+          "summary": "Export scan results and anomaly findings as metrics, with example alerts and a Grafana dashboard. On OpenShift this uses monitoring for user projects. An alert fired and cleared on an OKD lab. The dashboard was tried on a lab cluster without GPUs.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "A finding on a CPU-only lab cluster raises a Prometheus alert and clears after the fix."
@@ -870,8 +870,8 @@
         {
           "id": "int-netobserv",
           "title": "Network flows from NetObserv",
-          "summary": "Read flow records from the Network Observability operator, which runs on Kubernetes and OpenShift. They carry bytes per pod, which the data theft and tenant contact rules need. The converter is in and works on synthetic records; real exports are still to be tried.",
-          "status": "active",
+          "summary": "Read flow records from the Network Observability operator. Kafka and Loki exports of a lab cluster load as they are, and the data theft and tenant contact rules run on them. It needs sampling 1. Not yet tried on OpenShift.",
+          "status": "done",
           "scenarios": [
             "S2",
             "S4",
@@ -907,8 +907,8 @@
         {
           "id": "int-slurm-metrics",
           "title": "Slurm metrics and accounting",
-          "summary": "Read job records from Slurm accounting and queue metrics from its own metrics endpoint in version 25.11 and newer. A daily export of the job records works and ran on a real Slurm; the metrics are still to come.",
-          "status": "active",
+          "summary": "Job records from Slurm accounting, checked for missing running jobs against the metrics of version 25.11 and newer. Older versions work with accounting alone.",
+          "status": "done",
           "scenarios": [
             "S1",
             "S3",
@@ -947,11 +947,20 @@
         {
           "id": "int-policy-pack",
           "title": "Policies for admission",
-          "summary": "Five checks that need only one object, for Kubernetes admission policies, Kyverno and the OpenShift Compliance Operator. They only report by default. The first two caught the bad examples on a lab cluster without GPUs. Nothing has run on OpenShift yet.",
-          "status": "active",
+          "summary": "Five checks that need only one object, as Kubernetes admission policies and Kyverno policies. They only report by default. Both caught the bad examples and let the good ones pass, reporting and enforcing, on a lab cluster without GPUs.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "Each policy catches the bad examples and lets the good ones pass on a real cluster."
+        },
+        {
+          "id": "int-policy-pack-openshift",
+          "title": "Policies for the OpenShift Compliance Operator",
+          "summary": "The same five checks for the OpenShift Compliance Operator. The rules load, but the operator has not run them yet.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The operator runs the five rules on OpenShift. Each fails on the bad examples and passes on the good ones."
         },
         {
           "id": "int-controls",
@@ -1013,8 +1022,8 @@
         {
           "id": "int-ocsf",
           "title": "OCSF export",
-          "summary": "gpuwarden can write its findings in OCSF, the open format that security data lakes and SIEM tools read. An earlier output passed the official 1.3.0 validator. The export is in 0.3.0. Still to do: show the findings in a tool that reads OCSF.",
-          "status": "active",
+          "summary": "gpuwarden writes its findings in OCSF 1.3.0, the open format that security data lakes and SIEM tools read. The files pass the official validator, say what was not judged, and were read in Tenzir 7.0.0. No SIEM or data lake has ingested them.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "The file is valid OCSF 1.3.0, says what was not judged, and a tool that reads OCSF shows the findings."
@@ -1058,8 +1067,8 @@
         {
           "id": "int-aicr",
           "title": "NVIDIA AI Cluster Runtime",
-          "summary": "Run the checks as an external validator during cluster validation. The command and catalog entry are in; they have not run inside AI Cluster Runtime yet.",
-          "status": "active",
+          "summary": "Runs as an external validator. It ran in AI Cluster Runtime v1.5.0 on a kind cluster without GPUs, and an incomplete scan did not pass.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "A validation run on a lab cluster shows the result, and an incomplete scan never counts as passed."

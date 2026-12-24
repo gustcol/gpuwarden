@@ -581,6 +581,23 @@ func (h *host) leftoverProcesses() Result {
 	return r
 }
 
+// otherIPCNamespace says whether this process may see other System V segments
+// than the node's, as in a container without hostIPC. The table it reads is that
+// of its own IPC namespace, whichever /proc it is read from. A node without the
+// namespace link has no such namespaces.
+func (h *host) otherIPCNamespace() bool {
+	dir, err := h.resolve("proc/1")
+	if err != nil {
+		return !missing(err)
+	}
+	first, err := os.Readlink(filepath.Join(dir, "ns/ipc"))
+	if err != nil {
+		return !missing(err)
+	}
+	own, err := os.Readlink("/proc/self/ns/ipc")
+	return err != nil || own != first
+}
+
 // leftoverShm looks at the owners of POSIX shared memory files and System V
 // segments. It never opens them or follows a link.
 func (h *host) leftoverShm() Result {
@@ -620,6 +637,9 @@ func (h *host) leftoverShm() Result {
 	segments, _, err := h.read("proc/sysvipc/shm")
 	if err != nil && !missing(err) { // missing: the kernel has no System V IPC
 		unread = "/proc/sysvipc/shm could not be read"
+	}
+	if h.otherIPCNamespace() {
+		unread = "cannot tell that the System V segments seen here are the node's (no hostIPC?)"
 	}
 	column := -1
 	for i, line := range strings.Split(string(segments), "\n") {

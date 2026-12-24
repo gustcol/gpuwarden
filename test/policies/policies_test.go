@@ -753,6 +753,34 @@ func worstCases() map[string]struct {
 		"many containers": {pod(object{"runtimeClassName": "nvidia",
 			"containers": append(repeat(10_000, gpu), object{"name": "bad", "env": []any{visible}})}),
 			[]string{"GPW-009", "GPW-047"}},
+		"as many annotations as are read": {func() object {
+			a := object{}
+			for i := range 240 {
+				a[fmt.Sprintf("example.com/%d", i)] = "x"
+			}
+			for i := range 16 {
+				a[fmt.Sprintf("nvidia.cdi.k8s.io/container.z%d", i)] = strings.Repeat("v", 2048)
+			}
+			o := pod(object{"containers": repeat(64, func(int) any { return object{"name": "c"} }),
+				"initContainers":      repeat(64, func(int) any { return object{"name": "c"} }),
+				"ephemeralContainers": repeat(64, func(int) any { return object{"name": "c"} })})
+			o["metadata"].(object)["annotations"] = a
+			return o
+		}(), nil},
+		"the largest device values": {func() object {
+			a := object{}
+			for i := range 16 {
+				a[fmt.Sprintf("cdi.k8s.io/%d", i)] = strings.Repeat("v", 2048)
+			}
+			return annotated(a)
+		}(), nil},
+		"very many annotations": {func() object {
+			a := object{}
+			for i := range 20_000 {
+				a[fmt.Sprint(i)] = ""
+			}
+			return annotated(a)
+		}(), []string{"GPW-009"}},
 		"many containers without env": {pod(object{"runtimeClassName": "nvidia",
 			"containers": repeat(50_000, func(int) any { return object{"name": "c"} })}), []string{"GPW-047"}},
 	}
@@ -1006,6 +1034,98 @@ func TestDeviceListMountsAgreeWithTheScanner(t *testing.T) {
 	}
 	// GPW-007 and 008 report a host path among that many volumes too.
 	p.expect(t, "over 64 volumes", crowded, forms, []string{"GPW-007", "GPW-008", "GPW-009"})
+}
+
+// annotated is a pod with one container, c, and the given annotations.
+func annotated(annotations object) object {
+	o := pod(object{"containers": []any{object{"name": "c"}}})
+	o["metadata"].(object)["annotations"] = annotations
+	return o
+}
+
+func TestDeviceAnnotationsAgreeWithTheScanner(t *testing.T) {
+	p := load(t)
+	keys := []string{"cdi.k8s.io/x", "cdi.k8s.io", "x.cdi.k8s.io/y", "nvidia.cdi.k8s.io", "nvidia.cdi.k8s.io/pod",
+		"nvidia.cdi.k8s.io/container.c", "nvidia.cdi.k8s.io/container.z", "nvidia.cdi.k8s.io/other"}
+	values := []string{"all", "0", "1:0", "GPU-0f1", "MIG-0f1", "0a", "GPU-", "", ",", "nvidia.com/gpu=all", "nvidia.com/gpu=0",
+		"nvidia.com/gpu=", "nvidia.com/gpu", "vendor.example/dev=a", "vendor.example/dev=a,nvidia.com/gpu=1",
+		"nvidia.com/gpu=1,vendor.example/dev=a", " nvidia.com/gpu=1", "xnvidia.com/gpu=1", "nvidia.com/imex-channel=0",
+		"runtime.nvidia.com/gpu=0", "management.nvidia.com/gpu=all", "k8s.device-plugin.nvidia.com/gpu=GPU-1",
+		"k8s.device-plugin.nvidia.com/imex-channel=1", "k8s.gpu.nvidia.com/device=gpu-0", "k8s.gpu.nvidia.com/claim=a",
+		"nvidia.com/pgpu=1"}
+	var pods []object
+	var names []string
+	for _, k := range keys {
+		for _, v := range values {
+			names = append(names, k+": "+strconv.Quote(v))
+			o := annotated(object{k: v})
+			o["metadata"].(object)["name"] = fmt.Sprint("p", len(pods))
+			pods = append(pods, o)
+		}
+	}
+	// The NRI plugin reads the most specific key of a container and no other.
+	for _, a := range []object{
+		{"nvidia.cdi.k8s.io/container.c": "vendor.example/dev=a", "nvidia.cdi.k8s.io/pod": "nvidia.com/gpu=all"},
+		{"nvidia.cdi.k8s.io/pod": "vendor.example/dev=a", "nvidia.cdi.k8s.io": "nvidia.com/gpu=all"},
+		{"nvidia.cdi.k8s.io/container.z": "vendor.example/dev=a", "nvidia.cdi.k8s.io": "nvidia.com/gpu=all"},
+	} {
+		names = append(names, fmt.Sprint(a))
+		o := annotated(a)
+		o["metadata"].(object)["name"] = fmt.Sprint("p", len(pods))
+		pods = append(pods, o)
+	}
+	found := scanAll(t, pods)
+	for i, o := range pods {
+		p.expect(t, names[i], o, forms, found[fmt.Sprint("p", i)])
+	}
+
+	// Over a bound nothing is read.
+	want := []string{"GPW-009"}
+	many := object{}
+	for i := range 17 {
+		many[fmt.Sprint("cdi.k8s.io/", i)] = "vendor.example/dev=a"
+	}
+	p.expect(t, "17 device annotations", annotated(many), forms, want)
+	delete(many, "cdi.k8s.io/0")
+	p.expect(t, "16 device annotations", annotated(many), forms, nil)
+	p.expect(t, "a long value", annotated(object{"cdi.k8s.io/x": strings.Repeat("v", 2049)}), forms, want)
+	other := object{}
+	for i := range 257 {
+		other[fmt.Sprint("example.com/", i)] = "x"
+	}
+	p.expect(t, "257 annotations", annotated(other), forms, want)
+	delete(other, "example.com/0")
+	p.expect(t, "256 annotations", annotated(other), forms, nil)
+}
+
+// An annotation can be added to a pod that runs.
+func TestAnAddedDeviceAnnotationIsJudged(t *testing.T) {
+	p := load(t)
+	device := object{"cdi.k8s.io/x": "nvidia.com/gpu=all"}
+	plain := annotated(object{"example.com/a": "1"})
+	added := annotated(object{"example.com/a": "1", "cdi.k8s.io/x": "nvidia.com/gpu=all"})
+	changed := annotated(object{"cdi.k8s.io/x": "nvidia.com/gpu=0"})
+	for _, form := range []string{"vap", "kyverno"} {
+		for name, c := range map[string]struct {
+			new, old object
+			want     []string
+		}{
+			"added":              {added, plain, []string{"GPW-009"}},
+			"changed":            {changed, annotated(device), []string{"GPW-009"}},
+			"another annotation": {added, annotated(device), nil},
+			"removed":            {plain, added, nil},
+		} {
+			if got, _ := p.admit(t, form, c.new, c.old, ""); !slices.Equal(got, c.want) {
+				t.Errorf("%s, %s: %v, want %v", form, name, got, c.want)
+			}
+		}
+		d := wrap("Deployment", object{"containers": []any{object{"name": "c"}}})
+		with := clone(d)
+		with["spec"].(object)["template"].(object)["metadata"] = object{"annotations": clone(device)}
+		if got, _ := p.admit(t, form, with, d, ""); !slices.Equal(got, []string{"GPW-009"}) {
+			t.Errorf("%s, added to a template: %v", form, got)
+		}
+	}
 }
 
 // More than four nvidia.com/ limits in one container are not read, so none of

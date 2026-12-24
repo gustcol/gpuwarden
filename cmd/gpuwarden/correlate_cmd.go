@@ -30,7 +30,7 @@ func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]... [--sacct <sacct.txt>]... [--flows <flows.jsonl>]...
                            [--scontrol-jobs <jobs.txt>]... [--scontrol-pids node=<pids.txt>]... [--gpu-index-nodes list]
                            [--gpu-constrained-nodes list]
-                           [--skew 30s] [--sacct-tz UTC] [--sacct-span S/E] [--platform-tenants a,b] [--slurm-nodes list] [--host-allow /path,name]
+                           [--skew 30s] [--sacct-tz UTC] [--sacct-span S/E] [--slurm-metrics <file>]... [--platform-tenants a,b] [--slurm-nodes list] [--host-allow /path,name]
                            [--platform-namespaces a,b]
                            [--known-peers addr,addr:port] [--min-rounds 3] [--outflow-gib 5]
                            [--lists <lists.yaml>]...
@@ -52,6 +52,9 @@ required. Every input flag may be repeated.
                time is before end is refused. A sacct file cannot show which jobs it leaves
                out, so without this no job is named from sacct alone and no tenant is judged
                to be within its GPU share from sacct.
+  --slurm-metrics file with a header line and the saved answer of /metrics/jobs and
+               /metrics/jobs-users-accts of slurmctld (Slurm 25.11 or newer). Checks that
+               the sacct output does not lack running jobs (docs/CORRELATE.md#slurm-metrics).
   --flows      flow records, JSON lines (docs/flows-schema.md). gpuwarden flows converts NetObserv exports.
   --scontrol-jobs saved output of: scontrol -d show job --json (Slurm 24.11 or later; the
                text form is refused). With --sacct, XLR-001 then judges GPU use per job on Slurm.
@@ -102,6 +105,8 @@ func runCorrelate(args []string) (code int) {
 	var sacct, flows multiFlag
 	fs.Var(&sacct, "sacct", "")
 	fs.Var(&flows, "flows", "")
+	var slurmMetrics multiFlag
+	fs.Var(&slurmMetrics, "slurm-metrics", "")
 	var sacctSpans multiFlag
 	fs.Var(&sacctSpans, "sacct-span", "")
 	known := fs.String("known-peers", "", "")
@@ -198,6 +203,10 @@ func runCorrelate(args []string) (code int) {
 		fmt.Fprintln(os.Stderr, "error: --scontrol-jobs needs --sacct, and --scontrol-pids needs --scontrol-jobs")
 		return 2
 	}
+	if len(slurmMetrics) > 0 && len(sacct) == 0 {
+		fmt.Fprintln(os.Stderr, "error: --slurm-metrics needs --sacct: it is a check of the sacct output")
+		return 2
+	}
 	for _, v := range scontrolPids {
 		if node, path, ok := strings.Cut(v, "="); !ok || node == "" || path == "" {
 			fmt.Fprintln(os.Stderr, "error: --scontrol-pids wants node=file")
@@ -209,7 +218,7 @@ func runCorrelate(args []string) (code int) {
 		return 2
 	}
 
-	inputs := slices.Concat(telem, sacct, flows, scontrolJobs, listFiles, multiFlag{*jsonPath, *metrics.path})
+	inputs := slices.Concat(telem, sacct, slurmMetrics, flows, scontrolJobs, listFiles, multiFlag{*jsonPath, *metrics.path})
 	for _, v := range scontrolPids {
 		_, file, _ := strings.Cut(v, "=")
 		inputs = append(inputs, file)
@@ -291,6 +300,9 @@ func runCorrelate(args []string) (code int) {
 	if len(spans) > 0 && !perFile && !unread && handMade != len(spans) {
 		fmt.Fprintln(os.Stderr, "error: --sacct-span:", spanCount(len(sacct), len(spans)))
 		return 2
+	}
+	for _, p := range slurmMetrics {
+		warn(ds.LoadSlurmMetrics(p))
 	}
 	for _, p := range flows {
 		warn(ds.LoadFlows(p))
