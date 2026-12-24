@@ -14,7 +14,11 @@ Output of dcgm-exporter 4.8.4 and 4.10.0 was recorded separately, see
 - `gpuwarden agent`: a read-only process for one node, meant to run as a
   DaemonSet. Every `--interval` (15s) it writes JSON lines
   ([schema](telemetry-schema.md)) to stdout or `--out`, and serves `/metrics`
-  (its own counters) on `--listen` (`:9402`).
+  (its own counters) on `--listen` (`:9402`). The node name comes from
+  `--node` (default `$NODE_NAME`, then the host name). `--once` collects one
+  round and exits. `--kube auto|on|off` says whether to read the pod inventory
+  from the API server, by default only inside a cluster. `--proc-root` is the
+  proc mount that `--host-pid` scans (default `/proc`).
 - `gpuwarden anomaly --in telemetry.jsonl`: runs the anomaly model over a
   recording and prints findings (`--format text|json`, `--fail-on low|medium|high`).
   Exit codes: 0 done (also with high findings, unless `--fail-on` is set: the
