@@ -6,6 +6,19 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Added
+
+- `scan --platform-subjects User:name,Group:name` (`platformSubjects` in the
+  config file, `PlatformSubjects` in `pkg/scan`) declares users and groups that
+  belong to the platform. Without it `--tenant-label` could not be used on k3s,
+  where parts of the control plane sign in as users of their own. Only the
+  tenant label check reads it.
+
+### Changed
+
+- When a tenant label is refused, the reason writes out the
+  `--platform-namespaces` and `--platform-subjects` values that would be needed.
+
 ## 0.2.0 - 2026-12-24
 
 This release fixes ways in which 0.1.0 could miss a tenant that uses a GPU it

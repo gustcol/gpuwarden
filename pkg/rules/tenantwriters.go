@@ -5,8 +5,10 @@ package rules
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
 )
@@ -222,6 +224,28 @@ type labelSubject struct {
 	// group. A user or group has none that the scan knows.
 	home   string
 	person bool // a user or group the scan cannot place
+	// declare is what --platform-subjects takes for a person.
+	declare string
+}
+
+// ValidPlatformSubject says why s cannot be declared a platform user or group,
+// or nil. Names are exact. A name that stands for everyone, or for every
+// account of a namespace, is refused: a tenant is in it.
+func ValidPlatformSubject(s string) error {
+	kind, name, _ := strings.Cut(s, ":")
+	switch {
+	case (kind != "User" && kind != "Group") || name == "":
+		return fmt.Errorf("%q is not User:<name> or Group:<name>", s)
+	case name != strings.TrimSpace(name) || strings.ContainsFunc(name, unicode.IsControl):
+		return fmt.Errorf("%q: the name has space around it or a control character", s)
+	case strings.Contains(name, "*"):
+		return fmt.Errorf("%q: names are exact, wildcards are not allowed", s)
+	case isBroadSubject(kind, name):
+		return fmt.Errorf("%q stands for every user, so a tenant is in it", s)
+	case strings.HasPrefix(name, "system:serviceaccount"):
+		return fmt.Errorf("%q: declare the namespace of a service account with --platform-namespaces", s)
+	}
+	return nil
 }
 
 // tenantSideSubjects lists the subjects of a binding that are not known to be
@@ -252,8 +276,9 @@ func (s *scope) tenantSideSubjects(b model.Resource, admins map[string]bool) []l
 			// Everyone: no namespace is its own.
 			out = append(out, labelSubject{who: kind + " " + name, home: "*"})
 		case strings.HasPrefix(name, "system:") || admins[kind+" "+name]:
+		case (kind == "User" || kind == "Group") && s.declaredSubjects[kind+":"+name]:
 		default:
-			out = append(out, labelSubject{who: kind + " " + plain(name), person: true})
+			out = append(out, labelSubject{who: kind + " " + plain(name), person: true, declare: kind + ":" + name})
 		}
 	}
 	return out
@@ -310,9 +335,16 @@ func (s *scope) namespaceWriters(resources []model.Resource, o Options) (string,
 	admins := administrators(ix)
 	cluster := map[string]string{} // subject -> what it may do, and by which binding
 	local := map[string]string{}
-	// --platform-namespaces can only help with a service account, or the
-	// group of a namespace's accounts.
-	accounts, others := false, false
+	// What the operator could declare, if it belongs to the platform. Nothing
+	// that carries the label is suggested: that is a tenant.
+	labelled := map[string]bool{}
+	for _, r := range resources {
+		if k := r.Kind(); (k == "Namespace" || k == "Project") && model.Map(r, "metadata", "labels")[o.TenantLabel] != nil {
+			labelled[r.Name()] = true
+		}
+	}
+	namespaces, subjects := map[string]bool{}, map[string]bool{}
+	mapOnly, unprintable := false, false
 	for _, b := range slices.Concat(ix.byKind["ClusterRoleBinding"], ix.byKind["RoleBinding"]) {
 		ns := b.Namespace()
 		platform := ns != "" && (s.system(ns) || s.declared[ns])
@@ -337,10 +369,15 @@ func (s *scope) namespaceWriters(resources []model.Resource, o Options) (string,
 					local[ns] = text + ", which may lead to writing the label; use --tenant-map if this namespace belongs to a tenant with others"
 				}
 			default:
-				if sub.home == "" || sub.home == "*" {
-					others = true
-				} else {
-					accounts = true
+				switch {
+				case sub.person && shellSafe.MatchString(sub.declare):
+					subjects[sub.declare] = true
+				case sub.person:
+					unprintable = true
+				case sub.home == "*" || labelled[sub.home] || noPlatformAccounts(sub.home) || !shellSafe.MatchString(sub.home):
+					mapOnly = true
+				default:
+					namespaces[sub.home] = true
 				}
 				if cluster[sub.who] == "" {
 					cluster[sub.who] = text
@@ -358,14 +395,42 @@ func (s *scope) namespaceWriters(resources []model.Resource, o Options) (string,
 	if more := len(all) - maxWriters; more > 0 {
 		all = append(all[:maxWriters], fmt.Sprintf("and %d more", more))
 	}
-	advice := "Declare what belongs to the platform with --platform-namespaces, or group the namespaces with --tenant-map"
-	switch {
-	case others && accounts:
-		advice = "Group the namespaces with --tenant-map: --platform-namespaces covers service accounts, not the users and groups named here"
-	case others:
-		advice = "Group the namespaces with --tenant-map"
+	return "a tenant may be able to write the label: " + strings.Join(all, "; ") + ". " + advice(namespaces, subjects, mapOnly, unprintable), nil
+}
+
+// shellSafe is a name that can go into a command line as it is.
+var shellSafe = regexp.MustCompile(`^[A-Za-z0-9._:@/=+-]+$`)
+
+// maxDeclared is how many names the advice writes out.
+const maxDeclared = 30
+
+// advice is one sentence that says what would make the label usable. mapOnly
+// is set when a grant belongs to no name that can be declared.
+func advice(namespaces, subjects map[string]bool, mapOnly, unprintable bool) string {
+	const useMap = "group the namespaces with --tenant-map"
+	var options []string
+	for _, o := range []struct {
+		flag  string
+		names []string
+	}{{"--platform-namespaces", sortedKeys(namespaces)}, {"--platform-subjects", sortedKeys(subjects)}} {
+		if len(o.names) == 0 {
+			continue
+		}
+		more := ""
+		if n := len(o.names) - maxDeclared; n > 0 {
+			o.names, more = o.names[:maxDeclared], fmt.Sprintf(" (and %d more)", n)
+		}
+		options = append(options, o.flag+" "+strings.Join(o.names, ",")+more)
 	}
-	return "a tenant may be able to write the label: " + strings.Join(all, "; ") + ". " + advice, nil
+	if unprintable {
+		options = append(options, "platformSubjects in the config file for the names not written out here")
+	}
+	switch {
+	case mapOnly || len(options) == 0:
+		return "Group the namespaces with --tenant-map: declaring a namespace or a user cannot cover everything named here"
+	default:
+		return "If all of these belong to the platform and to no tenant, declare them with " + strings.Join(options, " and ") + ", otherwise " + useMap
+	}
 }
 
 func presentIn(m map[string]string) map[string]bool {

@@ -469,11 +469,30 @@ wildcard or a role it can't read.
   webhooks, and only cluster wide and platform grants are judged.
 
 The reason in the report names the subjects, up to ten, and what each may do.
-There are two ways out. Declare what belongs to the platform with
-`--platform-namespaces`; operators such as cert-manager, the GPU operator or
-the Prometheus operator need this. It only helps with service accounts. A grant
-to every user needs the other way out: group the namespaces with
-`--tenant-map`, which does not depend on RBAC.
+There are two ways out. The first is to declare what belongs to the platform.
+`--platform-namespaces` covers service accounts; operators such as
+cert-manager, the GPU operator or the Prometheus operator need it.
+`--platform-subjects` covers users and groups, as `User:name` or `Group:name`
+(`platformSubjects` in a config file). k3s needs it, because parts of its
+control plane sign in as `kube-apiserver` and
+`k3s-cloud-controller-manager`:
+
+```
+gpuwarden scan --live --tenant-label example.com/tenant \
+  --platform-namespaces gpu-operator,cert-manager \
+  --platform-subjects User:kube-apiserver,User:k3s-cloud-controller-manager
+```
+
+The refusal writes out the values to use. Check each one first. A declared name
+is trusted wherever a binding names it, so declare it only if no tenant can sign
+in with it, and keep your identity provider from handing it out. Names are
+exact. Wildcards, `system:authenticated` and the other names that stand for
+everyone or for all service accounts are refused. The flag splits at commas, so
+put a name with a comma in the config file. The declaration changes no other
+rule.
+
+A grant to every user can't be declared away. The second way out covers it:
+group the namespaces with `--tenant-map`, which does not depend on RBAC.
 
 What to expect with a key of your own and `admin` or `edit` bound in the tenant
 namespaces, once the operator's namespace is declared. This comes from the
