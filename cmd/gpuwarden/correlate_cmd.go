@@ -11,12 +11,14 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/anomaly"
 	"github.com/gustcol/gpuwarden/pkg/correlate"
 	"github.com/gustcol/gpuwarden/pkg/lists"
+	"github.com/gustcol/gpuwarden/pkg/ocsf"
 )
 
 // multiFlag collects a flag that may be given more than once.
@@ -32,7 +34,7 @@ const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]..
                            [--platform-namespaces a,b]
                            [--known-peers addr,addr:port] [--min-rounds 3] [--outflow-gib 5]
                            [--lists <lists.yaml>]...
-                           [--format text|json] [--json <file>] [--fail-on low|medium|high] [--allow-skipped]
+                           [--format text|json] [--json <file>] [--ocsf <file>] [--fail-on low|medium|high] [--allow-skipped]
                            [--metrics <file> [--metrics-namespaces]]
 
 Joins saved records from four layers and runs the cross-layer rules XLR-001 to
@@ -64,6 +66,8 @@ required. Every input flag may be repeated.
                list (gpu[01-04],login1). Checks that need the inventory are reported as not
                applicable for them and no longer make the run incomplete. Nothing is inferred
                from missing data: an undeclared node without inventory keeps the run at exit 3.
+  --ocsf       also write OCSF 1.3.0 events, one JSON object per line: a Detection Finding
+               for each finding and for each rule or layer that was not judged in full.
   --metrics    also write rule ids, severities and counts in the Prometheus text format. A rule
                that was not evaluated is listed as such and reports no count, and the run is
                marked incomplete, also with --allow-skipped. --metrics-namespaces adds counts
@@ -119,6 +123,7 @@ func runCorrelate(args []string) (code int) {
 	hostAllow := fs.String("host-allow", "", "")
 	format := fs.String("format", "text", "")
 	jsonPath := fs.String("json", "", "")
+	ocsfPath := fs.String("ocsf", "", "")
 	failOn := fs.String("fail-on", "", "")
 	allowSkipped := fs.Bool("allow-skipped", false, "")
 	outflowGiB := fs.Float64("outflow-gib", float64(d.OutflowBytes)/(1<<30), "")
@@ -200,6 +205,16 @@ func runCorrelate(args []string) (code int) {
 		}
 	}
 	if err := cfg.Validate(); err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
+	}
+
+	inputs := slices.Concat(telem, sacct, flows, scontrolJobs, listFiles, multiFlag{*jsonPath, *metrics.path})
+	for _, v := range scontrolPids {
+		_, file, _ := strings.Cut(v, "=")
+		inputs = append(inputs, file)
+	}
+	if err := prepareOCSF(*ocsfPath, inputs...); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
@@ -302,6 +317,28 @@ func runCorrelate(args []string) (code int) {
 			err = cerr
 		}
 		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 2
+		}
+	}
+	if *ocsfPath != "" {
+		var declared []ocsf.Gap
+		for _, d := range []struct {
+			option string
+			values []string
+			effect string
+		}{
+			{"host-allow", cfg.HostAllow, "these host processes may hold a GPU outside a job"},
+			{"platform-tenants", cfg.PlatformTenants, "these tenants may talk to every tenant (XLR-004), and XLR-006 leaves them out"},
+			{"known-peers", cfg.KnownPeers, "XLR-002 leaves these peers out, and XLR-004 does not count them as ends it could not resolve"},
+			{"platform-namespaces", cfg.PlatformNamespaces, "XLR-001 does not take the process of a DaemonSet pod there as use without an allocation"},
+		} {
+			if len(d.values) > 0 {
+				declared = append(declared, ocsf.Declared(d.option, d.values, d.effect))
+			}
+		}
+		data, err := ocsf.Correlate(rep, ocsf.Run{Version: version, At: time.Now()}, declared...)
+		if err := writeOCSF(*ocsfPath, data, err); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			return 2
 		}

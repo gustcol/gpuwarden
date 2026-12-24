@@ -384,9 +384,11 @@ func unscopedQuotaLimits(ns string, ix *resIndex) map[string]float64 {
 
 // hasGPUQuota reports whether a ResourceQuota of the namespace caps a GPU
 // resource, by a requests.<gpu resource> key, the sole form Kubernetes
-// enforces for extended resources. See unscopedQuotaLimits.
+// enforces for extended resources. See unscopedQuotaLimits. A quota silences a
+// finding, so only the platform's sharing configs add names here: a tenant
+// could rename GPUs to cpu and turn any CPU quota into a GPU quota.
 func hasGPUQuota(ns string, all []model.Resource, sc *scope) bool {
-	names := sc.gpuResources(all)
+	names := sc.trustedResources(all)
 	for key := range unscopedQuotaLimits(ns, sc.index(all)) {
 		resource, ok := strings.CutPrefix(key, "requests.")
 		if ok && isGPUResource(resource, names) && quotaCovers(key, resource) {

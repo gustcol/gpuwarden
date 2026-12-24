@@ -11,12 +11,9 @@ import (
 	"io"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
-
-	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
 // The OpenReports export is a YAML stream of openreports.io/v1alpha1 objects
@@ -209,81 +206,14 @@ func (format reportFormat) render(r Report, o OpenReportsOptions) ([]byte, error
 		})
 	}
 
-	// What each rule did. A rule is "passed" only when nothing about it, or
-	// about the input, was left unjudged.
-	// One status for each rule, result and namespace, so that result ids stay
-	// unique when a rule says several things.
-	type key struct{ ns, rule, result string }
-	var order []key
-	messages := map[key][]string{}
-	status := func(ns, rule, result, message string) {
-		if only != "" {
-			ns = only // there is no cluster object to hold it
+	for _, s := range RuleStates(r, only, outside, failed) {
+		id := "gpuwarden/" + s.Result + "/" + s.Rule
+		if s.Namespace != "" {
+			id += "/" + s.Namespace
 		}
-		k := key{ns, rule, result}
-		if messages[k] == nil {
-			order = append(order, k)
-		}
-		if !slices.Contains(messages[k], message) {
-			messages[k] = append(messages[k], message)
-		}
-	}
-	unjudged := map[string]bool{}
-	for _, s := range r.SkippedRules {
-		unjudged[s.RuleID] = true
-		if s.Reason == rules.SkipPlatform || s.Reason == rules.SkipNoClaim {
-			status("", s.RuleID, "skip", "not applicable: "+s.Detail)
-		} else {
-			status("", s.RuleID, "error", "not judged, input not readable: "+s.Detail)
-		}
-	}
-	for _, n := range r.Notes {
-		unjudged[n.RuleID] = true
-		said := "not fully judged: "
-		if n.Reason == rules.SkipNotCovered {
-			said = "does not cover: "
-		}
-		status("", n.RuleID, "skip", said+n.Detail)
-		for _, ns := range n.Namespaces {
-			if namespaceName.MatchString(ns) && (only == "" || ns == only) {
-				status(ns, n.RuleID, "skip", "not judged in this namespace ("+n.Reason+")")
-			}
-		}
-	}
-	if len(r.SkippedInputs) > 0 {
-		var paths []string
-		for _, s := range r.SkippedInputs[:min(len(r.SkippedInputs), maxInputsListed)] {
-			paths = append(paths, s.Path)
-		}
-		status("", "input-files", "error", fmt.Sprintf("%d inputs were not read, so no rule is reported as passed: %s",
-			len(r.SkippedInputs), strings.Join(paths, ", ")))
-	}
-	if outside > 0 {
-		status("", "outside-namespace", "skip", fmt.Sprintf("%d findings this scan reported on cluster scoped objects or in other namespaces are not in this file; a full scan may find more", outside))
-	}
-	if s := r.SkippedNamespaces; s != nil && s.Resources > 0 {
-		status("", "system-namespaces", "skip", fmt.Sprintf("%d resources in system namespaces were not checked: %s",
-			s.Resources, strings.Join(s.Namespaces, ", ")))
-	}
-	if r.Summary.Resources == 0 {
-		status("", "input-objects", "error", "no objects were read, so nothing was checked")
-	}
-	if o.Namespace == "" && len(r.SkippedInputs) == 0 && r.Summary.Resources > 0 {
-		for _, rule := range r.Catalogue.Rules {
-			if !failed[rule.ID] && !unjudged[rule.ID] {
-				status("", rule.ID, "pass", "no finding in the objects this scan judged")
-			}
-		}
-	}
-
-	for _, k := range order {
-		id := "gpuwarden/" + k.result + "/" + k.rule
-		if k.ns != "" {
-			id += "/" + k.ns
-		}
-		add(k.ns, orResult{
-			Policy: clean(k.rule, maxName), Category: "rule-status", Result: k.result,
-			Message:    clean(strings.Join(messages[k], "; "), maxText),
+		add(s.Namespace, orResult{
+			Policy: clean(s.Rule, maxName), Category: "rule-status", Result: s.Result,
+			Message:    clean(s.Message, maxText),
 			Properties: map[string]string{"resultID": clean(id, maxName)},
 		})
 	}

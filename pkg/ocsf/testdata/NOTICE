@@ -1,0 +1,16 @@
+ocsf-1.3.0.json is a shortened form of the class and object definitions of the
+Open Cybersecurity Schema Framework (OCSF), release 1.3.0, as served by
+https://schema.ocsf.io/1.3.0/api/classes and /api/objects. Only the two classes
+and the objects GPUWarden writes are kept. Descriptions, captions of
+attributes and other fields were removed. It is only used by the tests and is
+not part of the binary.
+
+Source: https://github.com/ocsf/ocsf-schema/tree/1.3.0
+License: Apache License 2.0, the same text as in LICENSE at the root of this
+repository.
+
+The following is the NOTICE file of that release:
+
+Open Cybersecurity Schema Framework
+
+This project includes the ICD Schema developed by Symantec, a division of Broadcom.

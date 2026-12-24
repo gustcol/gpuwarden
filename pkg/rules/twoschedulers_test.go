@@ -135,6 +135,8 @@ func TestTwoSchedulers(t *testing.T) {
 		{"unprivileged worker sees nothing", open + twoWorker(""), "", ""},
 		{"variable without a request", open + twoWorker(seesEnv), "NVIDIA_VISIBLE_DEVICES", ""},
 		{"variable next to a request", open + twoWorker(seesEnv+holdsOne), "", "NVIDIA_VISIBLE_DEVICES"},
+		{"CDI annotation", open + strings.Replace(twoWorker(""), "namespace: slurm}",
+			`namespace: slurm, annotations: {cdi.k8s.io/gpu: "nvidia.com/gpu=all"}}`, 1), "", "CDI annotation"},
 		{"variable set to void", open + twoWorker(strings.Replace(seesEnv, "all", "void", 1)), "", ""},
 		{"device mount", open + twoWorker("      volumeMounts: [{name: d, mountPath: /dev/nvidia0}]\n  volumes: [{name: d, hostPath: {path: /dev/nvidia0}}]\n"), "", "device cgroup"},
 		{"unreadable quantity does not hold", open + twoWorker(privSC+"      resources: {limits: {nvidia.com/gpu: lots}}\n"), "2 of 2", ""},

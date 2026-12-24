@@ -68,10 +68,10 @@ podman run --rm --network none --read-only --cap-drop all \
 | Command | What you get |
 |---|---|
 | `scan` | Checks Kubernetes, OpenShift, Slurm, InfiniBand and NFS export settings against 119 rules. Read only. Writes text, JSON or a single HTML page. |
-| `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network, a GPU it never asked for or the GPU metrics exporter. Lab only. |
+| `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network, a GPU it never asked for or the GPU metrics exporter. `verify b7`, run by name, tries it on a shared GPU. Lab only. |
 | `collect-ufm` | Saves InfiniBand partitions, ports, switches and subnet manager settings from NVIDIA UFM with GET requests, for `scan`. |
 | `agent` | Records which pod uses each GPU on a node. Read only. |
-| `anomaly` | Looks through those records for GPU use that nobody requested. |
+| `anomaly` | Looks through those records for GPU use that nobody requested, GPUs held and left idle, and GPU driver faults. |
 | `correlate` | Joins scheduler, GPU, network and host records to look for hidden mining, data theft and silenced monitoring. Experimental. |
 | `node-check` | Checks the isolation settings of one GPU node, and its GPU memory protection, for the health check of Slurm, Node Health Check or Node Problem Detector. Read only. |
 | `controls` | Shows which published controls a saved scan or probe result is evidence toward, and what was not judged. |
@@ -84,6 +84,7 @@ podman run --rm --network none --read-only --cap-drop all \
 | GitHub code scanning | An [example workflow](docs/examples/gpuwarden-code-scanning.yml) shows findings on the lines of your manifests in a pull request |
 | DefectDojo | `scan --defectdojo` writes an import file, and a reimport updates findings instead of adding copies |
 | OpenReports and PolicyReport | `scan --openreports` or `--policyreport` writes Kubernetes report objects that you apply yourself |
+| OCSF | `scan`, `anomaly` and `correlate --ocsf` write OCSF 1.3.0 events as JSON lines, for data lakes and SIEMs. No product has ingested them yet |
 | Prometheus | `scan --metrics` and a small exporter, with example alerts and a [Grafana dashboard](docs/INTEGRATIONS.md#grafana-dashboard) |
 | NVIDIA AI Cluster Runtime | GPUWarden as a validator |
 | NVIDIA AI Cloud Validation Suite | GPUWarden as a step in the suite |
