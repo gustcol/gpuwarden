@@ -47,6 +47,13 @@ the text of the GitHub release. The version rules are in
   rule still runs for it, so you no longer need `--ignore-namespaces` for these
   pods. Nothing is recognized without the declaration. Without it the finding
   stays, and its text now names the option.
+- `gpuwarden controls --framework` takes three more names
+  ([controls](docs/CONTROLS.md)). `secnumcloud` maps requirements of ANSSI
+  SecNumCloud 3.2. `dora` maps provisions of Articles 28 and 30 of Regulation
+  (EU) 2022/2554 and points of Delegated Regulation (EU) 2024/1774, and never
+  says who is in scope. `fedramp20x` shows, under each SP 800-53 control, the
+  FedRAMP 20x Key Security Indicators that FedRAMP relates to it. `all` now
+  includes them.
 
 ### Changed
 
