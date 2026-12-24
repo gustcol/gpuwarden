@@ -806,10 +806,10 @@ controls:
     entries:
       - *gpu_memory
       - *left_files
-      - &encryption
-        ids: [GPW-130, GPW-320, GPW-321, GPW-322]
-        why: These report secrets, volumes or cluster traffic that the settings leave unencrypted.
-        not: It reads settings, not disks or traffic, and does not see encryption done by hardware, the storage system or the application.
+      - &stored_encryption
+        ids: [GPW-320, GPW-321]
+        why: These report secrets or tenant volumes that the settings leave unencrypted where they are stored.
+        not: It reads settings, not disks, and does not see encryption done by hardware or the storage system.
 
   - source: secnumcloud
     id: "12.11"
@@ -830,11 +830,14 @@ controls:
       - *network_policy
       - *secondary_network
       - *fabric
-      - *encryption
+      - &traffic_encryption
+        ids: [GPW-130, GPW-322]
+        why: These report Slurm or pod network traffic that the settings leave unencrypted.
+        not: It reads settings, not traffic, does not see encryption done by hardware or the application, and says nothing about how administration is reached.
 
   - source: dora
     id: "28(5)"
-    title: Security standards of a provider that a financial entity contracts with (no standard is named or checked)
+    title: Which providers a financial entity may sign with, on security (no standard is named or checked)
     entries:
       - *gpu_memory
       - *left_files
@@ -867,10 +870,14 @@ controls:
         ids: [GPW-030, GPW-031, GPW-032, GPW-033, GPW-039, GPW-040, GPW-041]
         why: An admission webhook that fails open, can be skipped or runs at an address nobody can vouch for may not enforce its settings.
         not: It does not read the webhook's policy.
-      - &other_settings
-        ids: [GPW-069, GPW-071, GPW-111]
-        why: Inline CSI volumes, an unchecked certificate of a storage management API and a Slurm limit are insecure settings.
-        not: It reads each setting alone, not the systems behind it.
+      - &storage_driver
+        ids: [GPW-069, GPW-071]
+        why: Inline CSI volumes and an unchecked certificate of a storage management API are insecure settings of shared storage.
+        not: It reads each setting alone, not the storage system behind it.
+      - &slurm_limit
+        ids: [GPW-111]
+        why: This Slurm limit is a setting that keeps a job inside what it was given.
+        not: It reads the configuration, not running jobs.
       - &export_settings
         ids: [GPW-070, GPW-073, GPW-074, GPW-075, GPW-076, GPW-077]
         why: These report exports of shared storage that trust the client or limit it too little.
@@ -892,7 +899,8 @@ controls:
         ids: [GPW-011, GPW-019, GPW-045, GPW-050, GPW-052, GPW-104, GPW-106]
         why: These report GPU, CPU or memory use that no quota or limit holds, so one tenant can take what others need.
         not: It reads configuration, not use. This is about capacity, not about reading data.
-      - *encryption
+      - *stored_encryption
+      - *traffic_encryption
       - &confidential
         ids: [GPW-300, GPW-301, GPW-302, GPW-303, GPW-304, GPW-305, GPW-306, GPW-307, GPW-308, GPW-309, GPW-323]
         why: Where confidential computing is claimed, these report where the configuration does not back the claim.
@@ -900,7 +908,7 @@ controls:
 
   - source: dora
     id: "30(2)(c)"
-    title: Contract provisions on protecting data, its confidentiality included
+    title: What the contract says about protecting data
     entries:
       - *gpu_memory
       - *left_files
@@ -925,11 +933,14 @@ controls:
       - *written_volume
       - *scc
       - *tenant_webhook
-      - *encryption
+      - *stored_encryption
+      - *traffic_encryption
+      - *storage_driver
+      - *export_settings
 
   - source: dora
     id: "30(3)(c)"
-    title: Security measures of a provider of critical or important functions
+    title: What a provider behind a key function has in place to protect the service
     entries:
       - *gpu_memory
       - *left_files
@@ -956,79 +967,51 @@ controls:
       - *tenant_webhook
       - *pod_settings
       - *webhooks
-      - *other_settings
+      - *storage_driver
+      - *slurm_limit
       - *export_settings
       - *root_user
       - *open_access
       - *known_flaws
       - *pod_identity
       - *quotas
-      - *encryption
-      - *confidential
-
-  - source: dora
-    id: "30(3)(e)(ii)"
-    title: Alternative assurance levels where other clients' rights are affected (material for it)
-    entries:
-      - *gpu_memory
-      - *left_files
-      - *host_memory
-      - *host_paths
-      - *shared_gpu
-      - *slurm_shared
-      - *shared_volume
-      - *host_escape
-      - *job_isolation
-      - *probe_network
-      - *open_metrics
-      - *host_network
-      - *network_policy
-      - *secondary_network
-      - *fabric
-      - *devices
-      - *open_services
-      - *tenant_rights
-      - *slurm_private
-      - *gpu_sharing
-      - *written_volume
-      - *scc
-      - *tenant_webhook
-      - *pod_settings
-      - *webhooks
-      - *other_settings
-      - *export_settings
-      - *root_user
-      - *open_access
-      - *known_flaws
-      - *pod_identity
-      - *quotas
-      - *encryption
+      - *stored_encryption
+      - *traffic_encryption
       - *confidential
 
   - source: dora-rts
+    id: "6(2)"
+    title: What the rules on encryption have to cover, only where stored data and cluster traffic are concerned
+    entries:
+      - *stored_encryption
+      - *traffic_encryption
+
+  - source: dora-rts
     id: "10(2)"
-    title: Vulnerability management procedures
+    title: Finding and fixing known weaknesses
     entries:
       - *known_flaws
 
   - source: dora-rts
     id: "11(2)(b)"
-    title: A secure configuration baseline, and checking that it is in place
+    title: Hardened settings, and a check that they are in use
     entries:
       - *job_isolation
       - *slurm_private
       - *pod_settings
       - *webhooks
       - *tenant_webhook
-      - *other_settings
+      - *storage_driver
+      - *slurm_limit
       - *export_settings
       - *scc
-      - *encryption
+      - *stored_encryption
+      - *traffic_encryption
       - *quotas
 
   - source: dora-rts
     id: "13(a)"
-    title: Segregation and segmentation of systems and networks
+    title: Keeping parts of the network away from each other
     entries:
       - *probe_network
       - *open_metrics
@@ -1039,7 +1022,7 @@ controls:
 
   - source: dora-rts
     id: "13(c)"
-    title: A separate network for administration
+    title: Administration on a network of its own
     entries:
       - *admin_host_network
       - *admin_egress
@@ -1047,7 +1030,7 @@ controls:
 
   - source: dora-rts
     id: "21(a)"
-    title: Access rights by need and least privilege
+    title: No more access than a task needs
     entries:
       - *devices
       - *open_services

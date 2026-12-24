@@ -125,8 +125,9 @@ The system namespaces that a live scan skips by default are only noted.
   tenants share files, are on SC-4 and C5 OPS-31. GPW-069 to 071 and the NFS
   export rules GPW-073 to 077 are settings, so they are on CM-6, NIS2 6.3 and
   C5 OPS-26. An export list names no tenants, so it is not evidence on SC-4.
-- The SecNumCloud points and DORA 30(2)(c) that are about keeping customers
-  or their data apart leave out the NFS export rules too, for the same reason.
+- The SecNumCloud points about keeping customers apart leave out the NFS export
+  rules too, for the same reason. DORA 30(2)(c) is about protecting data, so it
+  takes them.
 - AC-6 maps GPW-073, which reads an NFS export list. A Kubernetes scan does
   not run it, so for AC-6 such a scan can at best end in
   `nothing found in the part that ran`.
@@ -142,7 +143,7 @@ The system namespaces that a live scan skips by default are only noted.
 | [NIST OLIR 155](https://csrc.nist.gov/projects/olir/informative-reference-catalog/details?referenceId=155), 800-53-Rev5-to-ISO 27001-2022, version 1.0.0, posted 2023-11-13 | The [crosswalk file](https://csrc.nist.gov/csrc/media/Projects/olir/documents/submissions/sp800-53r5-to-iso-27001-mapping-2022-OLIR-2023-10-12-UPDATED.xlsx), read 2026-12-23 |
 | [ANSSI SecNumCloud 3.2](https://cyber.gouv.fr/sites/default/files/document/secnumcloud-referentiel-exigences-v3.2.pdf), 8 March 2022 | The French PDF, read 2026-12-24 |
 | [Regulation (EU) 2022/2554](http://data.europa.eu/eli/reg/2022/2554/oj), 14 December 2022, OJ L 333, 27.12.2022 | Articles 2, 28 and 30, [from the Publications Office](http://publications.europa.eu/resource/celex/32022R2554), read 2026-12-24 |
-| [Delegated Regulation (EU) 2024/1774](http://data.europa.eu/eli/reg_del/2024/1774/oj), 13 March 2024, OJ L 25.6.2024 | Articles 10, 11, 13 and 21, [from the Publications Office](http://publications.europa.eu/resource/celex/32024R1774), read 2026-12-24 |
+| [Delegated Regulation (EU) 2024/1774](http://data.europa.eu/eli/reg_del/2024/1774/oj), 13 March 2024, OJ L 25.6.2024 | Articles 6, 9, 10, 11, 13 and 21, [from the Publications Office](http://publications.europa.eu/resource/celex/32024R1774), read 2026-12-24 |
 | [FedRAMP Consolidated Rules for 2026](https://github.com/FedRAMP/rules/blob/43e916b3ad2c2a82b1bc682df894ec10de25f195/fedramp-consolidated-rules.json), version 33, updated 2026-12-03 | The rules file at commit `43e916b3`, read 2026-12-24 |
 | [Kubernetes AI Conformance 1.37](https://github.com/kubernetes-sigs/ai-conformance/blob/c36274a921e73a8f7cef968703fc1a779fafc937/conformance-versions/KubernetesAIConformance-1.37.yaml) | Requirement list, KARs and test code |
 
@@ -227,6 +228,9 @@ Not mapped, although they are near:
 
 - 9.6, on administration interfaces. No rule checks that they cannot be
   reached from a public network.
+- 10.2, on how network flows are encrypted where the provider encrypts them.
+  The rules see whether encryption is set, not which algorithms, protocol
+  versions or keys are used.
 - 13.2 c), on encrypted tunnels for administration flows. GPW-322 and GPW-130
   read whether cluster traffic is encrypted, not how administration is reached.
 - Quotas and limits (GPW-011, 019, 045, 050, 052, 104 and 106) and the
@@ -253,15 +257,21 @@ customers need under Article 30. The points of Delegated Regulation (EU)
 scope, and nothing here is legal advice.
 
 A scan of a provider's cluster can be dated material that a financial customer
-asks for. Article 30(3)(e)(ii) lets the parties agree on other assurance levels
-where the rights of other clients would be affected, which is the usual case on
-a shared cluster: one customer cannot inspect it freely. A `scan` and `verify`
-run can be part of such material. It does not replace the access, inspection
-and audit rights, and whether it is enough is for the parties to agree.
+asks for. On a shared cluster, an audit by one customer may affect other
+clients. Article 30(3)(e)(i) still requires unrestricted rights of access,
+inspection and audit. Point (ii) of the same letter adds a right for the parties
+to agree on other levels of assurance where the rights of other clients are
+affected.
 
-- 28(5), 30(3)(c) and 30(3)(e)(ii) ask about security in general. They take
-  every built-in rule and probe, so that none was picked for a better result.
-  A scan never runs all of them, so these three do not end in
+That right is something to write into a contract, not a question about how
+secure the cluster is, so no finding can speak against it and nothing is mapped
+to it. If the parties agree on such assurance, a `scan` and `verify` run can be
+part of the material. It does not replace the access, inspection and audit
+rights, and whether it is enough is for the parties to agree.
+
+- 28(5) and 30(3)(c) ask about security in general. They take every built-in
+  rule and probe, so that none was picked for a better result. A scan never
+  runs all of them, so these two do not end in
   `nothing found by the mapped rules and probes`. Much of what they ask about
   is still outside any rule.
 - Article 28(5) is about information security standards. A scan does not name
@@ -270,6 +280,17 @@ and audit rights, and whether it is enough is for the parties to agree.
   27), so nothing is mapped to it.
 - Not mapped: availability, locations, incidents, exit plans, subcontracting
   and concentration risk (Article 29). A scan sees none of them.
+- Article 6(2) of the Delegated Regulation says what the rules of an entity on
+  encryption have to cover. GPW-320 and 321 read stored data, GPW-322 and 130
+  cluster traffic. No rule looks at the rules themselves, at data in use or at
+  key management.
+- Article 9 of the Delegated Regulation, on capacity and performance, is not
+  mapped. The quota rules see whether a limit is set, not how capacity is
+  planned or watched. They are under 28(5), 30(3)(c) and 11(2)(b).
+- Article 13(e) of the Delegated Regulation is not mapped. It is about
+  encrypting connections that cross corporate, public, home, third-party or
+  wireless networks, and a scan does not know which networks traffic crosses.
+  GPW-322 and 130 are under 6(2).
 - We did not read the technical standards on subcontracting, or the simplified
   framework of the Delegated Regulation for the entities of Article 16(1) of
   DORA. The points here are from its main framework.
@@ -342,13 +363,13 @@ control and what it leaves open. The data is
 | SecNumCloud 3.2 5.3 c) | B1, B2, B3, B4, B5, B6, GPW-001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 014, 015, 018, 020, 025, 026, 027, 029, 035, 036, 037, 038, 043, 044, 046, 047, 048, 049, 057, 058, 059, 060, 061, 062, 063, 065, 067, 068, 072, 100, 101, 102, 103, 105, 107, 110, 201, 202 |
 | SecNumCloud 3.2 9.7 a) | B1, B2, B3, B4, B5, B6, GPW-001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 014, 015, 018, 020, 021, 025, 026, 027, 029, 034, 035, 036, 037, 038, 042, 043, 044, 046, 047, 048, 049, 051, 053, 054, 057, 058, 059, 060, 061, 062, 063, 064, 065, 066, 067, 068, 072, 100, 101, 102, 103, 105, 107, 109, 110, 114, 201, 202 |
 | SecNumCloud 3.2 9.7 c) | GPW-003, 010, 044, 202 |
-| SecNumCloud 3.2 10.1 a) | B1, B2, B3, GPW-130, 320, 321, 322 |
+| SecNumCloud 3.2 10.1 a) | B1, B2, B3, GPW-320, 321 |
 | SecNumCloud 3.2 12.11 | GPW-056, 113 |
-| SecNumCloud 3.2 13.2 a) | B4, B6, GPW-003, 010, 014, 043, 044, 058, 059, 060, 061, 067, 130, 201, 202, 320, 321, 322 |
+| SecNumCloud 3.2 13.2 a) | B4, B6, GPW-003, 010, 014, 043, 044, 058, 059, 060, 061, 067, 130, 201, 202, 322 |
 | DORA Article 28(5) | B1, B2, B3, B4, B5, B6, GPW-001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 011, 012, 013, 014, 015, 016, 017, 018, 019, 020, 021, 022, 023, 024, 025, 026, 027, 028, 029, 030, 031, 032, 033, 034, 035, 036, 037, 038, 039, 040, 041, 042, 043, 044, 045, 046, 047, 048, 049, 050, 051, 052, 053, 054, 055, 056, 057, 058, 059, 060, 061, 062, 063, 064, 065, 066, 067, 068, 069, 070, 071, 072, 073, 074, 075, 076, 077, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 130, 201, 202, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 320, 321, 322, 323 |
-| DORA Article 30(2)(c) | B1, B2, B3, B4, B5, B6, GPW-001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 014, 015, 018, 020, 021, 025, 026, 027, 029, 034, 035, 036, 037, 038, 042, 043, 044, 046, 047, 048, 049, 051, 053, 054, 057, 058, 059, 060, 061, 062, 063, 064, 065, 066, 067, 068, 072, 100, 101, 102, 103, 105, 107, 109, 110, 114, 130, 201, 202, 320, 321, 322 |
+| DORA Article 30(2)(c) | B1, B2, B3, B4, B5, B6, GPW-001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 014, 015, 018, 020, 021, 025, 026, 027, 029, 034, 035, 036, 037, 038, 042, 043, 044, 046, 047, 048, 049, 051, 053, 054, 057, 058, 059, 060, 061, 062, 063, 064, 065, 066, 067, 068, 069, 070, 071, 072, 073, 074, 075, 076, 077, 100, 101, 102, 103, 105, 107, 109, 110, 114, 130, 201, 202, 320, 321, 322 |
 | DORA Article 30(3)(c) | B1, B2, B3, B4, B5, B6, GPW-001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 011, 012, 013, 014, 015, 016, 017, 018, 019, 020, 021, 022, 023, 024, 025, 026, 027, 028, 029, 030, 031, 032, 033, 034, 035, 036, 037, 038, 039, 040, 041, 042, 043, 044, 045, 046, 047, 048, 049, 050, 051, 052, 053, 054, 055, 056, 057, 058, 059, 060, 061, 062, 063, 064, 065, 066, 067, 068, 069, 070, 071, 072, 073, 074, 075, 076, 077, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 130, 201, 202, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 320, 321, 322, 323 |
-| DORA Article 30(3)(e)(ii) | B1, B2, B3, B4, B5, B6, GPW-001, 002, 003, 004, 005, 006, 007, 008, 009, 010, 011, 012, 013, 014, 015, 016, 017, 018, 019, 020, 021, 022, 023, 024, 025, 026, 027, 028, 029, 030, 031, 032, 033, 034, 035, 036, 037, 038, 039, 040, 041, 042, 043, 044, 045, 046, 047, 048, 049, 050, 051, 052, 053, 054, 055, 056, 057, 058, 059, 060, 061, 062, 063, 064, 065, 066, 067, 068, 069, 070, 071, 072, 073, 074, 075, 076, 077, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 130, 201, 202, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309, 320, 321, 322, 323 |
+| DORA RTS 2024/1774 Article 6(2) | GPW-130, 320, 321, 322 |
 | DORA RTS 2024/1774 Article 10(2) | GPW-056, 113 |
 | DORA RTS 2024/1774 Article 11(2)(b) | GPW-011, 015, 016, 019, 022, 023, 024, 025, 026, 027, 028, 029, 030, 031, 032, 033, 034, 039, 040, 041, 045, 050, 052, 069, 070, 071, 073, 074, 075, 076, 077, 101, 102, 104, 106, 109, 111, 130, 320, 321, 322 |
 | DORA RTS 2024/1774 Article 13(a) | B4, B6, GPW-003, 010, 014, 043, 044, 058, 059, 060, 061, 067, 201, 202 |

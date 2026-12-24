@@ -54,8 +54,8 @@ var (
 		"BSI C5:2026 OPS-35", "BSI C5:2026 OPS-26", "BSI C5:2026 IAM-06"}
 	sncNames = []string{"SecNumCloud 3.2 5.3 c)", "SecNumCloud 3.2 9.7 a)", "SecNumCloud 3.2 9.7 c)",
 		"SecNumCloud 3.2 10.1 a)", "SecNumCloud 3.2 12.11", "SecNumCloud 3.2 13.2 a)"}
-	doraNames = []string{doraAct + "28(5)", doraAct + "30(2)(c)", doraAct + "30(3)(c)", doraAct + "30(3)(e)(ii)",
-		doraRTS + "10(2)", doraRTS + "11(2)(b)", doraRTS + "13(a)", doraRTS + "13(c)", doraRTS + "21(a)"}
+	doraNames = []string{doraAct + "28(5)", doraAct + "30(2)(c)", doraAct + "30(3)(c)",
+		doraRTS + "6(2)", doraRTS + "10(2)", doraRTS + "11(2)(b)", doraRTS + "13(a)", doraRTS + "13(c)", doraRTS + "21(a)"}
 )
 
 const (
@@ -287,7 +287,7 @@ func TestGeneralClausesTakeEveryRuleAndProbe(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	general := []string{doraAct + "28(5)", doraAct + "30(3)(c)", doraAct + "30(3)(e)(ii)"}
+	general := []string{doraAct + "28(5)", doraAct + "30(3)(c)"}
 	seen := 0
 	for _, c := range pick(t, "dora").Controls {
 		if slices.Contains(general, c.Name()) {
@@ -300,6 +300,56 @@ func TestGeneralClausesTakeEveryRuleAndProbe(t *testing.T) {
 	if seen != len(general) {
 		t.Errorf("%d of %d", seen, len(general))
 	}
+}
+
+// An item about stored data takes no rule or probe about network traffic, and
+// an item about the network none about storage.
+func TestStorageAndNetworkAreNotMixed(t *testing.T) {
+	network := []string{"B4", "B6", "GPW-003", "GPW-010", "GPW-014", "GPW-043", "GPW-044", "GPW-058", "GPW-059",
+		"GPW-060", "GPW-061", "GPW-067", "GPW-130", "GPW-201", "GPW-202", "GPW-322"}
+	storage := []string{"B1", "B2", "B3", "GPW-006", "GPW-063", "GPW-068", "GPW-069", "GPW-070", "GPW-071",
+		"GPW-072", "GPW-073", "GPW-074", "GPW-075", "GPW-076", "GPW-077", "GPW-320", "GPW-321"}
+	never := map[string][]string{}
+	for _, name := range []string{"SecNumCloud 3.2 10.1 a)", "BSI C5:2026 OPS-31", "SP 800-53 SC-4"} {
+		never[name] = network
+	}
+	for _, name := range []string{"SecNumCloud 3.2 13.2 a)", "SecNumCloud 3.2 9.7 c)", doraRTS + "13(a)", doraRTS + "13(c)",
+		"BSI C5:2026 COS-06", "BSI C5:2026 COS-05", "SP 800-53 AC-4(21)", "SP 800-53 SC-7(21)",
+		"NIS2 (EU) 2024/2690 Annex 6.8.1", "NIS2 (EU) 2024/2690 Annex 6.8.2(e)", "NIS2 (EU) 2024/2690 Annex 6.7.2"} {
+		never[name] = storage
+	}
+	seen := 0
+	for _, c := range load(t).Controls {
+		if never[c.Name()] == nil {
+			continue
+		}
+		seen++
+		for _, id := range c.IDs() {
+			if slices.Contains(never[c.Name()], id) {
+				t.Errorf("%s takes %s", c.Name(), id)
+			}
+		}
+	}
+	if seen != len(never) {
+		t.Errorf("%d of %d controls", seen, len(never))
+	}
+}
+
+// A provision on protecting data takes the weak exports of shared storage and
+// an unchecked storage certificate.
+func TestDataProtectionTakesTheStorageSettings(t *testing.T) {
+	for _, c := range load(t).Controls {
+		if c.Name() != doraAct+"30(2)(c)" {
+			continue
+		}
+		for _, id := range []string{"GPW-069", "GPW-070", "GPW-071", "GPW-073", "GPW-074", "GPW-075", "GPW-076", "GPW-077"} {
+			if !slices.Contains(c.IDs(), id) {
+				t.Errorf("%s is missing", id)
+			}
+		}
+		return
+	}
+	t.Fatal("no such control")
 }
 
 func TestOtherFrameworksDoNotOverclaim(t *testing.T) {
