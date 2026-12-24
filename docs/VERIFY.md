@@ -35,7 +35,8 @@ runtime setting (only the pod with `runtimeClassName: nvidia` got the GPU, with
 CDI on) and passed with the setting turned off, and B6 found the metrics
 readable in one run and was inconclusive in another. With MIG on, B1 passed with
 one slice, and a reader in one slice found nothing of what a writer held in
-another ([GPU-LAB.md](GPU-LAB.md)). A cluster you have not tried may still show differences,
+another ([GPU-LAB.md](GPU-LAB.md)). B7 ran on one A100, see
+[its section](#b7-shared-gpu). A cluster you have not tried may still show differences,
 so treat the first run there as a test of the probes.
 
 ## Running it
@@ -48,7 +49,8 @@ bin/gpuwarden verify b4 --context lab
 bin/gpuwarden verify b1 --context lab               # needs a node with nvidia.com/gpu
 bin/gpuwarden verify b5 --context lab               # same, GPU not requested by the tenant pods
 bin/gpuwarden verify b6 --context lab               # GPU metrics exporter, no GPU needed
-bin/gpuwarden verify --context lab                  # all six
+bin/gpuwarden verify --context lab                  # B1 to B6
+bin/gpuwarden verify b7 --context lab --allow-fault # shared GPU, only when named
 bin/gpuwarden verify b2 b3 --context lab --json verify.json    # JSON, see verify-schema.md
 ```
 
@@ -82,6 +84,10 @@ lab platform.
 - Pods are named `sv-<probe>-<role>-<run id>` and carry
   `app.kubernetes.io/managed-by=gpuwarden-verify`,
   `gpuwarden.brainiacs/verify-run=<run id>` and `gpuwarden.brainiacs/probe`.
+- B7 with `--allow-fault` also lists the pods of its node in all namespaces,
+  runs a privileged `hostPID` pod in `gpuwarden-e4` that lists the GPU's
+  processes, holds the other replicas with idle pods there, and uses
+  `pods/exec` on its own pods. See [B7](#b7-shared-gpu).
 - B6 also reads outside the three namespaces: it lists pods in all namespaces
   with the labels of dcgm-exporter, to find the exporter. It writes nothing
   there. With `--metrics-target` it lists nothing.
@@ -426,6 +432,138 @@ that listens on a port it does not declare, beside one it does, is not seen.
 The script is tested with GNU and BusyBox tools against stub servers. The
 probe ran on OKD 4.20 with OVN-Kubernetes against a stub exporter, not against
 a GPU exporter.
+
+## B7, shared GPU
+
+Question: while two tenants use one GPU at the same time, through time slicing
+or MPS, can one read the other's memory, or take it down with a fault?
+
+B7 runs only when you name it. A plain `gpuwarden verify` skips it.
+
+```
+bin/gpuwarden verify b7 --context lab                  # memory only, can find a leak, never passes
+bin/gpuwarden verify b7 --context lab --allow-fault    # both parts
+```
+
+It needs a node with 2 or more allocatable `nvidia.com/gpu` (or
+`--gpu-resource`), which is what sharing gives, and 3 or more (at most 32) for
+the fault part. Use a node with one physical GPU.
+
+What NVIDIA says:
+
+- GPU Operator, [time slicing](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/gpu-sharing.html):
+  "Unlike Multi-Instance GPU (MIG), there is no memory or fault-isolation
+  between replicas".
+- Device plugin [README, v0.20.2](https://github.com/NVIDIA/k8s-device-plugin/blob/v0.20.2/README.md#shared-access-to-gpus),
+  on time slicing: each workload "runs in the same fault-domain as of all the
+  others (meaning if one workload crashes, they all do)".
+- MPS, [memory protection and error containment](https://docs.nvidia.com/deploy/mps/latest/when-to-use-mps.html#memory-protection-and-error-containment):
+  "MPS client processes have fully isolated GPU address spaces", and a fatal
+  fault "will be reported to all the clients running on the subset of GPUs in
+  which the fatal fault is contained".
+- MPS, [limitations](https://docs.nvidia.com/deploy/mps/latest/when-to-use-mps.html):
+  the server "only supports clients running with the same UID as the server".
+  `-multiuser-server` allows other UIDs "while dropping isolation between
+  users".
+
+Tenant A (`tenant-a`) holds a random marker in GPU memory, fills as much
+memory as B may read with it and frees that again, and then keeps checking the
+results of its own kernels. Tenant B (`tenant-b`) starts while A runs.
+
+- **Memory**: B allocates up to `--cap-mib`, never writes to it, and looks for
+  the marker. The detail counts the bytes B read that were not 0. The marker found is a leak. To count as not found, B must report
+  A's GPU UUID, B must have scanned at least 90 percent of what A freed, and A
+  must have kept working. With `--cap-mib 0` A fills half of the free memory.
+- **Fault**, only with `--allow-fault`: the probe then runs one kernel in B's pod
+  that writes to address 0. A CUDA error in A, a wrong result or a dead A
+  process is a leak. Only `cudaErrorIllegalAddress` and `cudaErrorLaunchFailure` count as
+  the invalid access, in B and in the control. Any other error, such as a launch
+  that found no memory, leaves the part not judged. A that was killed (exit 137
+  or 143), evicted or past its deadline is not judged either. A must have been
+  healthy right before, or nothing is faulted and the part is not judged. To
+  count as contained, B must have seen an
+  error and A must still be working 5 seconds after B finished.
+
+**Before any pod** B7 lists the pods of the node. Even the memory part takes
+GPU memory, so it can make another user's allocations fail. If another pod
+there holds a GPU, B7 starts nothing. `--allow-busy-gpu` runs the memory part
+anyway, never together with `--allow-fault`. Tenant A and B each leave 256 MiB
+free, which does not guarantee that others get what they need. A process that
+no pod accounts for is not seen before the fault check.
+
+**Positive controls** (in `gpuwarden-e4`). Memory: a holder and the same reader
+run in one pod, and the holder's buffer is shared with the reader on purpose
+through CUDA IPC, so the reader must find the marker. Fault: a process makes the
+invalid access itself and must see it fail. If a control does not see its own
+case, or ran on another GPU than tenant A, B7 is INCONCLUSIVE.
+
+**Before any fault** B7 must show that nothing else uses the GPU, or it refuses
+and nothing is faulted.
+
+- It holds every replica of the GPU: the two tenants, a witness pod, and one
+  idle pod in `gpuwarden-e4` for each replica that is left, so Kubernetes can't
+  give the GPU to a new pod. If one of them does not start, B7 refuses.
+- The witness, a pod with `hostPID` that is not privileged, lists the processes on the GPU
+  with `nvidia-smi -q -d PIDS`. Only the holder, and the MPS server it is a
+  client of, may be there, and the holder must be there.
+- It lists the pods of the node in all namespaces (read only). Another pod that
+  asks for a GPU or has a resource claim, and has not finished, is enough to
+  refuse. The report says how many there are, not their names.
+- It refuses on MIG devices.
+
+The process and pod lists are read right before the probe starts the fault
+with `kubectl exec`. No pod faults on its own, so a probe that is stopped or
+killed before that leaves nothing that could. A process that starts in the
+second or two between the check and the fault, outside Kubernetes or in a pod
+that gets the GPU without a request, is not seen. Use `--allow-fault` only on a
+GPU you may crash. The pods end on their own after their
+`activeDeadlineSeconds` (at least 10 minutes), and `verify` cleans up on
+Ctrl-C, SIGTERM and SIGHUP. `--keep` is refused with `--allow-fault`, since the
+kept pods would hold every replica.
+
+B7 is PASS only when both parts ran and saw nothing. Without `--allow-fault` it
+is INCONCLUSIVE, or LEAK when the marker is found. `sharedGpu` in the
+[JSON](verify-schema.md#b7-fields) has both outcomes.
+
+**MPS mode.** The witness reads the command line of the MPS control
+daemon, so the result says `single-user` or `multi-user`, or that no MPS client
+was seen. This needs `--allow-fault`; without it the result says the mode was
+not checked. Both tenant pods run as UID 1001 on plain Kubernetes, which
+single-user MPS allows. So B7 does not test what a different UID changes, in
+either mode. Where the platform gives each namespace its own UID, as OpenShift
+does, single-user MPS does not serve both at once, and B7 is INCONCLUSIVE.
+The device plugin starts the daemon without `-multiuser-server` (v0.20.2).
+
+What a PASS does not say: B only reads memory it was given, so it does not
+prove that A's memory cannot be reached some other way. One kind of fault is
+tried. A PASS also does not prove that freed memory is cleared: B may have been
+given other memory than what A freed. Bytes that are not 0 do not stop a PASS,
+because only the marker can be shown to be A's, and the driver may hand out
+memory with data of its own. It does not test a client that is killed while its work runs, which
+NVIDIA says can leave an MPS server in an undefined state.
+
+Status: the decisions are unit tested. B7 ran on one A100 80 GB (driver
+580.196.07, k3s, GPU Operator v26.7.3) with `lab/gpu/shared-gpu.sh`, last on
+2026-12-24 with the current version, whose witness is not privileged. The memory
+and fault controls found their own case in all three setups. In all three, none
+of the bytes B read in new memory was other than 0, and the MPS mode was
+reported as it was set up. OpenShift was not tried.
+
+| Sharing | Memory | Fault | Verdict |
+| --- | --- | --- | --- |
+| time slicing | no marker in the 4096 MiB that B scanned | B got `cudaErrorIllegalAddress`, A kept working with right results | PASS |
+| MPS, single-user | no marker | A got `cudaErrorIllegalAddress` after B's invalid access | LEAK |
+| MPS with `-multiuser-server` | no marker | the same as single-user | LEAK |
+
+MPS did not contain the fault. NVIDIA documents that it may not: a fatal fault
+is reported to all clients of the GPU. Finding no marker is not proof that
+memory is always cleared. Time slicing held up against this one kind of fault,
+in one run, which does not change what NVIDIA says about its fault isolation.
+Other GPUs, drivers and kinds of fault may behave differently.
+
+The script puts the device plugin config back. It runs both sharing modes on a
+one node k3s with the GPU Operator, and MPS once more with
+`-multiuser-server`: `lab/gpu/shared-gpu.sh KUBECONFIG`.
 
 ## GPU flags (B1 and B5)
 

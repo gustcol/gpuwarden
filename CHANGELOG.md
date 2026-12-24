@@ -16,6 +16,14 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- `gpuwarden verify b7` checks whether one tenant of a time-sliced or MPS shared
+  GPU can read another's marker, and with `--allow-fault` whether its invalid
+  memory access reaches the other. It runs only when named, and faults nothing
+  unless it has seen that no other process or GPU pod uses the GPU. On a node
+  where another pod holds a GPU it starts nothing, unless `--allow-busy-gpu` asks
+  for the memory part alone. A PASS does not prove that freed memory is cleared.
+  In one run on one A100, no marker was found; the fault stayed in its own
+  tenant with time slicing and reached the other tenant with MPS.
 - `scan --platform-subjects User:name,Group:name` (`platformSubjects` in the
   config file, `PlatformSubjects` in `pkg/scan`) declares users and groups that
   belong to the platform. Without it `--tenant-label` could not be used on k3s,
@@ -75,6 +83,10 @@ the text of the GitHub release. The version rules are in
   tenant's.
 - A scan of GPU nodes that report no container runtime now lists it under
   "Versions not judged".
+
+### Fixed
+
+- `docs/verify.schema.json` rejected reports with a B6 result or a MIG device.
 
 ## 0.2.0 - 2026-12-24
 

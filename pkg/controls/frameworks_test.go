@@ -281,12 +281,15 @@ func TestFedRAMPLineIsFedRAMPsRules(t *testing.T) {
 }
 
 // Articles that ask for security in general take every built-in rule and
-// probe, so that none was left out to make them look better.
+// every probe of a default run, so that none was left out to make
+// them look better.
 func TestGeneralClausesTakeEveryRuleAndProbe(t *testing.T) {
 	all, err := KnownIDs()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// B7 runs only when named, so the map leaves it out.
+	all = slices.DeleteFunc(all, func(id string) bool { return id == "B7" })
 	general := []string{doraAct + "28(5)", doraAct + "30(3)(c)"}
 	seen := 0
 	for _, c := range pick(t, "dora").Controls {

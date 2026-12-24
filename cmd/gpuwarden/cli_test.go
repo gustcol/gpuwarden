@@ -50,7 +50,7 @@ func TestCaptureReadsBothStreams(t *testing.T) {
 func TestHelpAndVersionExitZeroOnStdout(t *testing.T) {
 	for _, a := range [][]string{{"--help"}, {"-h"}, {"help"}} {
 		code, out, _ := capture(t, func() int { return run(a) })
-		if code != 0 || !strings.Contains(out, "gpuwarden verify [b1|b2|b3|b4|b5|b6]") {
+		if code != 0 || !strings.Contains(out, "gpuwarden verify [b1|b2|b3|b4|b5|b6|b7]") {
 			t.Errorf("%v: exit %d, usage on stdout = %v", a, code, strings.Contains(out, "Usage:"))
 		}
 	}

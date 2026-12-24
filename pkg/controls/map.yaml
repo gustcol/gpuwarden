@@ -3,6 +3,9 @@
 # control and "not" says what it leaves open. A rule or probe that is not
 # listed here is shown as unmapped, never dropped. See docs/CONTROLS.md.
 #
+# The probe B7 is not listed: the map covers the probes of a default run, and B7
+# runs only when named, so every other report would show it as a gap.
+#
 # Control text was read in:
 # - NIST SP 800-234, final, May 2026 (the PDF at the address below).
 # - NIST SP 800-53 Rev 5.2.0, the OSCAL catalog in usnistgov/oscal-content at

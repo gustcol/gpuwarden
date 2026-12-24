@@ -68,7 +68,7 @@ podman run --rm --network none --read-only --cap-drop all \
 | Command | What you get |
 |---|---|
 | `scan` | Checks Kubernetes, OpenShift, Slurm, InfiniBand and NFS export settings against 109 rules. Read only. Writes text, JSON or a single HTML page. |
-| `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network, a GPU it never asked for or the GPU metrics exporter. Lab only. |
+| `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network, a GPU it never asked for or the GPU metrics exporter. `verify b7`, run by name, tries it on a shared GPU. Lab only. |
 | `collect-ufm` | Saves InfiniBand partitions, ports, switches and subnet manager settings from NVIDIA UFM with GET requests, for `scan`. |
 | `agent` | Records which pod uses each GPU on a node. Read only. |
 | `anomaly` | Looks through those records for GPU use that nobody requested. |
