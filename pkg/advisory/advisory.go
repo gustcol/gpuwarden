@@ -42,10 +42,21 @@ const (
 	YuniKorn         = "yunikorn"
 	Volcano          = "volcano"
 	ArgoWorkflows    = "argo-workflows"
+
+	Containerd        = "containerd"
+	CRIO              = "cri-o"
+	DCGM              = "dcgm"
+	DCGMExporter      = "dcgm-exporter"
+	Ray               = "ray"
+	KubeflowPipelines = "kubeflow-pipelines"
+	ModelRegistry     = "kubeflow-model-registry"
+	KubeVirt          = "kubevirt"
+	NVSentinel        = "nvsentinel"
 )
 
 var components = []string{ContainerToolkit, GPUOperator, GPUDriver, KAIScheduler, Slurm,
-	VLLM, SGLang, Triton, Dynamo, YuniKorn, Volcano, ArgoWorkflows}
+	VLLM, SGLang, Triton, Dynamo, YuniKorn, Volcano, ArgoWorkflows,
+	Containerd, CRIO, DCGM, DCGMExporter, Ray, KubeflowPipelines, ModelRegistry, KubeVirt, NVSentinel}
 
 // Advisory is one fix: the versions older than Fixed (on Branch, when set, or
 // not older than From) have the flaws in CVEs. An id is a CVE id, or the
@@ -71,8 +82,11 @@ type Branches struct {
 
 // DB is the loaded advisory list.
 type DB struct {
-	Branches   map[string]Branches `yaml:"branches"`
-	Advisories []Advisory          `yaml:"advisories"`
+	Branches map[string]Branches `yaml:"branches"`
+	// JudgedFrom is the oldest release of a component the list can speak
+	// about. An older one that no entry matches is not judged.
+	JudgedFrom map[string]string `yaml:"judged-from"`
+	Advisories []Advisory        `yaml:"advisories"`
 }
 
 // Default returns the list built into the binary.
@@ -110,6 +124,11 @@ func Load(data []byte) (*DB, error) {
 			if !validBranch(c, b.Parts) {
 				return nil, fmt.Errorf("advisories: %s: bad current branch %q", name, c)
 			}
+		}
+	}
+	for name, v := range db.JudgedFrom {
+		if !slices.Contains(components, name) || !releaseFormat.MatchString(v) {
+			return nil, fmt.Errorf("advisories: bad judged-from entry %q", name)
 		}
 	}
 	seen := map[string]bool{}
@@ -316,9 +335,12 @@ func (db *DB) Match(component, raw string) Result {
 			ambiguous = true // "1.19" or "1.19.1-rc.1" against 1.19.1
 		}
 	}
+	floor := db.JudgedFrom[component]
 	switch {
 	case len(matches) > 0:
 		return Result{Status: Vulnerable, Matches: matches}
+	case floor != "" && compareParts(v.Parts, parts(floor)) < 0:
+		return Result{Reason: "older than " + floor + ", which the list does not judge"}
 	case ambiguous:
 		return Result{Reason: "too imprecise or a pre-release: it cannot be told apart from the fixed version"}
 	case branched && !judged(v.Parts[:b.Parts], b.Current):

@@ -6,6 +6,7 @@ package rules
 import (
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"sort"
 	"strings"
@@ -48,10 +49,21 @@ var componentNames = map[string]string{
 	advisory.YuniKorn:         "Apache YuniKorn",
 	advisory.Volcano:          "Volcano",
 	advisory.ArgoWorkflows:    "Argo Workflows",
+
+	advisory.Containerd:        "containerd",
+	advisory.CRIO:              "CRI-O",
+	advisory.DCGM:              "NVIDIA DCGM",
+	advisory.DCGMExporter:      "NVIDIA DCGM Exporter",
+	advisory.Ray:               "Ray",
+	advisory.KubeflowPipelines: "Kubeflow Pipelines",
+	advisory.ModelRegistry:     "Kubeflow Model Registry",
+	advisory.KubeVirt:          "KubeVirt",
+	advisory.NVSentinel:        "NVSentinel",
+	otherRuntime:               "Container runtime",
 }
 
-// officialImages are the image repositories of the schedulers and inference
-// servers, under any registry mirror. Their tag is the version. They are read
+// officialImages are the image repositories of schedulers, inference servers
+// and platform services, under any registry mirror. Their tag is the version. They are read
 // in every namespace, since these run outside platform namespaces; a tenant
 // that names its own image after one of them only adds a finding about itself.
 // Sources: each project's install manifests and docs; confirm on lab cluster.
@@ -80,29 +92,64 @@ var officialImages = map[string]string{
 	"ai-dynamo/dynamo-frontend":     advisory.Dynamo,
 	"ai-dynamo/kubernetes-operator": advisory.Dynamo,
 	// The enterprise builds of the same releases.
-	"ai-dynamo/vllm-runtime-enterprise":        advisory.Dynamo,
-	"ai-dynamo/sglang-runtime-enterprise":      advisory.Dynamo,
-	"ai-dynamo/tensorrtllm-runtime-enterprise": advisory.Dynamo,
-	"ai-dynamo/dynamo-frontend-enterprise":     advisory.Dynamo,
-	"ai-dynamo/kubernetes-operator-enterprise": advisory.Dynamo,
-	"apache/yunikorn":                          advisory.YuniKorn,
-	"volcanosh/vc-scheduler":                   advisory.Volcano,
-	"volcanosh/vc-controller-manager":          advisory.Volcano,
-	"volcanosh/vc-webhook-manager":             advisory.Volcano,
-	"argoproj/workflow-controller":             advisory.ArgoWorkflows,
-	"argoproj/argocli":                         advisory.ArgoWorkflows,
+	"ai-dynamo/vllm-runtime-enterprise":          advisory.Dynamo,
+	"ai-dynamo/sglang-runtime-enterprise":        advisory.Dynamo,
+	"ai-dynamo/tensorrtllm-runtime-enterprise":   advisory.Dynamo,
+	"ai-dynamo/dynamo-frontend-enterprise":       advisory.Dynamo,
+	"ai-dynamo/kubernetes-operator-enterprise":   advisory.Dynamo,
+	"apache/yunikorn":                            advisory.YuniKorn,
+	"volcanosh/vc-scheduler":                     advisory.Volcano,
+	"volcanosh/vc-controller-manager":            advisory.Volcano,
+	"volcanosh/vc-webhook-manager":               advisory.Volcano,
+	"argoproj/workflow-controller":               advisory.ArgoWorkflows,
+	"argoproj/argocli":                           advisory.ArgoWorkflows,
+	"rayproject/ray":                             advisory.Ray,
+	"rayproject/ray-ml":                          advisory.Ray,
+	"rayproject/ray-llm":                         advisory.Ray,
+	"nvidia/k8s/dcgm-exporter":                   advisory.DCGMExporter,
+	"nvidia/dcgm-exporter":                       advisory.DCGMExporter,
+	"nvidia/cloud-native/dcgm":                   advisory.DCGM,
+	"kubeflow/hub/server":                        advisory.ModelRegistry,
+	"kubeflow/model-registry/server":             advisory.ModelRegistry,
+	"nvidia/nvsentinel/platform-connectors":      advisory.NVSentinel,
+	"kubeflow/kfp-api-server":                    advisory.KubeflowPipelines,
+	"kubeflow/kfp-frontend":                      advisory.KubeflowPipelines,
+	"kubeflow/kfp-persistence-agent":             advisory.KubeflowPipelines,
+	"kubeflow/kfp-scheduled-workflow-controller": advisory.KubeflowPipelines,
+	"kubeflow/kfp-viewer-crd-controller":         advisory.KubeflowPipelines,
+	"kubeflow/kfp-visualization-server":          advisory.KubeflowPipelines,
+	"kubeflow/kfp-cache-server":                  advisory.KubeflowPipelines,
+	"ml-pipeline/api-server":                     advisory.KubeflowPipelines,
+	"ml-pipeline/frontend":                       advisory.KubeflowPipelines,
+	"ml-pipeline/persistenceagent":               advisory.KubeflowPipelines,
+	"ml-pipeline/scheduledworkflow":              advisory.KubeflowPipelines,
+	"ml-pipeline/viewer-crd-controller":          advisory.KubeflowPipelines,
+	"ml-pipeline/visualization-server":           advisory.KubeflowPipelines,
+	"ml-pipeline/cache-server":                   advisory.KubeflowPipelines,
+	"kubevirt/virt-operator":                     advisory.KubeVirt,
+	"kubevirt/virt-api":                          advisory.KubeVirt,
+	"kubevirt/virt-controller":                   advisory.KubeVirt,
+	"kubevirt/virt-handler":                      advisory.KubeVirt,
 }
 
 // inferenceServers are the components a tenant runs for itself: they are
 // reported per namespace.
 var inferenceServers = map[string]bool{
 	advisory.VLLM: true, advisory.SGLang: true, advisory.Triton: true, advisory.Dynamo: true,
+	advisory.Ray: true,
 }
 
 // schedulers decide for the whole cluster when the platform runs them.
 var schedulers = map[string]bool{advisory.YuniKorn: true, advisory.Volcano: true, advisory.ArgoWorkflows: true}
 
-// officialImage says which scheduler or inference server an image is, and its
+// platformServices are like schedulers: they serve the whole cluster when the
+// platform runs them.
+var platformServices = map[string]bool{
+	advisory.DCGM: true, advisory.DCGMExporter: true, advisory.KubeflowPipelines: true,
+	advisory.ModelRegistry: true, advisory.KubeVirt: true, advisory.NVSentinel: true,
+}
+
+// officialImage says which of these components an image is, and its
 // version tag. YuniKorn publishes every part under one repository and names it
 // in the tag (scheduler-1.10.0); its web UI is not judged.
 func officialImage(repo, tag string) (component, version string) {
@@ -120,9 +167,65 @@ func officialImage(repo, tag string) (component, version string) {
 				}
 			}
 		}
+		// DCGM Exporter tags are "<DCGM>-<exporter>[-distro]" or the
+		// exporter version alone.
+		if c == advisory.DCGMExporter {
+			if _, rest, ok := strings.Cut(tag, "-"); ok {
+				second, _, _ := strings.Cut(rest, "-")
+				if v, ok := advisory.ParseVersion(second); ok && len(v.Parts) == 3 {
+					return c, rest
+				}
+			}
+		}
 		return c, tag
 	}
 	return "", ""
+}
+
+// otherRuntime stands for a runtime the advisory list does not know.
+const otherRuntime = "container-runtime"
+
+var (
+	// distroMark is a version written by a distribution's packaging.
+	distroMark = regexp.MustCompile(`(?i)ubuntu|[+~]deb\d|[+~]ds|dfsg|rhaos|\.el\d|amzn|\.fc\d|-\d+$`)
+	// distroContainerd is a system that ships containerd builds of its own,
+	// which report the bare upstream number. Ubuntu and Debian packaging sets
+	// exactly that and adds fixes as patches.
+	distroContainerd = regexp.MustCompile(`(?i)ubuntu|debian|amazon linux|azure linux|mariner|container-optimized|bottlerocket|suse`)
+)
+
+// distroBuild reports whether a runtime version may carry fixes that its
+// number does not show. A "v" prefix is how upstream's own build writes it,
+// and k3s and RKE2 follow upstream releases.
+func distroBuild(component, version, osImage string) bool {
+	switch {
+	case distroMark.MatchString(version):
+		return true
+	case strings.HasPrefix(version, "v") || strings.Contains(version, "-k3s") || strings.Contains(version, "+k3s"):
+		return false
+	}
+	return component == advisory.Containerd && distroContainerd.MatchString(osImage)
+}
+
+// runtimeSighting reads the container runtime of a node, which the kubelet
+// writes into its status.
+func runtimeSighting(n model.Resource) sighting {
+	info := model.Map(n, "status", "nodeInfo")
+	raw := model.Str(info, "containerRuntimeVersion")
+	s := sighting{component: otherRuntime, res: n}
+	scheme, version, ok := strings.Cut(raw, "://")
+	switch {
+	case raw == "":
+		s.why = "no containerRuntimeVersion in the node status"
+	case !ok || scheme != advisory.Containerd && scheme != advisory.CRIO:
+		s.why = fmt.Sprintf("runtime %q is not containerd or CRI-O", raw)
+	case version == "":
+		s.component, s.why = scheme, "version \"\": not a readable version"
+	default:
+		s.component, s.version = scheme, version
+		s.distro = distroBuild(scheme, version, model.Str(info, "osImage"))
+	}
+	return s
 }
 
 // The list is embedded and validated by its tests, so a failure to load it is
@@ -151,6 +254,8 @@ type sighting struct {
 	version   string // as written; "" when the place does not say
 	why       string // why there is no version
 	res       model.Resource
+	// distro marks a version that may hide backported fixes.
+	distro bool
 }
 
 func (s sighting) where() string {
@@ -190,7 +295,7 @@ func imageComponent(repo string) string {
 // read from platform namespaces only: a tenant can name an image anything.
 func gpuSightings(all []model.Resource, system func(string) bool, declared map[string]bool) []sighting {
 	var out []sighting
-	var policies, gpuNodes []model.Resource
+	var policies, gpuNodes, runtimeNodes []model.Resource
 	seen := map[string]bool{}
 	add := func(component, version, why string, res model.Resource) {
 		seen[component] = true
@@ -203,6 +308,9 @@ func gpuSightings(all []model.Resource, system func(string) bool, declared map[s
 		case "Node":
 			if nvidiaNode(r) {
 				gpuNodes = append(gpuNodes, r)
+			}
+			if nvidiaNode(r) || isGPUNode(r, nil) {
+				runtimeNodes = append(runtimeNodes, r)
 			}
 		}
 		spec, ok := model.PodSpec(r)
@@ -231,6 +339,10 @@ func gpuSightings(all []model.Resource, system func(string) bool, declared map[s
 			version, why := imageVersion(tag, digest)
 			add(component, version, why, r)
 		}
+	}
+
+	for _, n := range runtimeNodes {
+		out = append(out, runtimeSighting(n))
 	}
 
 	driverOnNodes := false
@@ -343,6 +455,7 @@ type versionMessage struct {
 	// one about a scheduler; namespace is where it runs.
 	server    bool
 	scheduler bool
+	service   bool // a platform service, see platformServices
 	namespace string
 }
 
@@ -427,6 +540,11 @@ func buildVersionReport(all []model.Resource, system func(string) bool, declared
 			case advisory.NoKnownFlaw:
 				continue
 			case advisory.Vulnerable:
+				if s.distro {
+					why = fmt.Sprintf("version %q may be fixed by your distribution, which can patch without a new upstream number; upstream releases before %s have %s; check the package changelog",
+						s.version, result.Fixed(), strings.Join(result.CVEs(), ", "))
+					break
+				}
 				shown, _, _ := strings.Cut(strings.TrimPrefix(s.version, "v"), "-")
 				if !ok || v.Pre {
 					shown = s.version
@@ -434,7 +552,7 @@ func buildVersionReport(all []model.Resource, system func(string) bool, declared
 				// Servers and schedulers are read in every namespace, so they are
 				// grouped per namespace and never merged across them.
 				ns := ""
-				if inferenceServers[s.component] || schedulers[s.component] {
+				if inferenceServers[s.component] || schedulers[s.component] || platformServices[s.component] {
 					ns = s.res.Namespace()
 				}
 				numbers := v.Numbers()
@@ -451,7 +569,9 @@ func buildVersionReport(all []model.Resource, system func(string) bool, declared
 				g.places = append(g.places, s.where())
 				continue
 			}
-			why = fmt.Sprintf("version %q: %s", s.version, result.Reason)
+			if result.Status == advisory.Unknown {
+				why = fmt.Sprintf("version %q: %s", s.version, result.Reason)
+			}
 		}
 		key := s.component + "|" + why
 		unread[key] = append(unread[key], s.where())
@@ -464,6 +584,7 @@ func buildVersionReport(all []model.Resource, system func(string) bool, declared
 		}
 		m := flawMessage(g.component, g.version, " ("+shortList(g.places)+")", g.result)
 		m.server, m.scheduler, m.namespace = inferenceServers[g.component], schedulers[g.component], g.namespace
+		m.service = platformServices[g.component]
 		rep.messages[id] = append(rep.messages[id], m)
 	}
 	for key, places := range unread {
@@ -485,9 +606,13 @@ func checkGPUVersions(res model.Resource, _ []model.Resource, sc *scope) []strin
 		sev := m.severity
 		// Anyone can run a scheduler's image. It is the cluster's scheduler
 		// only where the platform or the user says so.
-		elsewhere := m.scheduler && !sc.system(m.namespace) && !sc.declared[m.namespace]
+		elsewhere := (m.scheduler || m.service) && !sc.system(m.namespace) && !sc.declared[m.namespace]
 		if elsewhere {
-			m.text += ". If this is the cluster's own scheduler, name its namespace with --platform-namespaces"
+			what := "scheduler"
+			if m.service {
+				what = "installation"
+			}
+			m.text += ". If this is the cluster's own " + what + ", name its namespace with --platform-namespaces"
 		}
 		if m.server || elsewhere {
 			// A flaw in one tenant's own server stays with that server and its

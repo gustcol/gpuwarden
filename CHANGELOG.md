@@ -6,6 +6,21 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Added
+
+- GPW-056 judges the containerd and CRI-O versions of GPU nodes. A build that
+  may carry a distribution's own fixes is listed as not judged, not reported.
+- GPW-056 also judges DCGM, DCGM Exporter, Ray, Kubeflow Pipelines, Kubeflow
+  Model Registry, KubeVirt and NVSentinel by their image tags, and the advisory
+  list has new SGLang and Triton entries.
+- `node-check` has a `checkpoint-restore` check: it warns when containerd is set
+  to restore containers from checkpoint images.
+
+### Changed
+
+- A scan of GPU nodes that report no container runtime now lists it under
+  "Versions not judged".
+
 ## 0.2.0 - 2026-12-24
 
 This release fixes ways in which 0.1.0 could miss a tenant that uses a GPU it
