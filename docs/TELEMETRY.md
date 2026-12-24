@@ -343,6 +343,30 @@ Things to know:
   a bare namespace name is not trustworthy. On a cluster where tenants can
   create namespaces and DaemonSets, one could still copy that namespace and
   name, so reserve those namespaces (admission policy) as well.
+- Platform pods that hold the device. A device plugin and a metrics exporter
+  hold `/dev/nvidia*` as part of their work and request no GPU, so ANM-002
+  reports them. This was seen with `nvidia-device-plugin-daemonset-*` and
+  `nvidia-dcgm-exporter-*` of GPU Operator v26.7.3. A recording cannot prove
+  which pods are yours: whoever creates a pod chooses its namespace (if allowed
+  to create one), name and owner. So nothing is recognized by itself. Declare
+  the namespace, with the same meaning as for `scan`:
+
+  ```
+  gpuwarden anomaly --in telemetry.jsonl --platform-namespaces gpu-operator
+  ```
+
+  A pod in a declared namespace is then named in a note and gets no ANM-002,
+  but only when every record of it says that a DaemonSet owns it. The JSON
+  output has all of them: `declaredPlatformPods` at the top for `anomaly`, and
+  in the XLR-001 entry of `rules` for `correlate`. ANM-001 (with its exemption
+  above), ANM-005, ANM-006, ANM-007 and the baselines run as before. Other pods
+  in that namespace are still reported, and so is a pod with a record that has
+  no `ownerKind`.
+  Name only namespaces that tenants cannot create pods in: whoever can create a
+  DaemonSet there can hold a GPU without this finding. Without the option, the
+  text of an ANM-002 finding for a pod that looks like one of these names the
+  option. `gpuwarden correlate` takes the same option for XLR-001. It is not
+  read from a scan config file or profile.
 - `--ignore-namespaces` is empty by default. Anything listed is skipped by
   every rule, so a tenant who can create a namespace with that name can hide
   its GPU use from the model. Use it only for namespaces tenants cannot create.

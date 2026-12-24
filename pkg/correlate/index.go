@@ -185,6 +185,9 @@ func newIndex(ds *Dataset, cfg Config, has func(Layer) bool) *index {
 		if r.OwnerKind != "" {
 			j.OwnerKind = r.OwnerKind
 		}
+		if r.OwnerKind != "DaemonSet" && !j.notDaemonSet {
+			j.notDaemonSet, j.otherOwner = true, r.OwnerKind
+		}
 	}
 
 	// A round dated far from the node's other rounds (a broken clock, or a
