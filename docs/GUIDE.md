@@ -86,9 +86,9 @@ The exit codes are those of `scan`. The example writes no report file, because
 both the mount and the image's file system are read only.
 
 A Podman container sees a GPU only when you pass it, here with a CDI file from
-`nvidia-ctk cdi generate` and `--device nvidia.com/gpu=all`; setting
-`NVIDIA_VISIBLE_DEVICES=all` alone gave none, as root and rootless on a host
-with an A100. Podman 4.9.3 on Ubuntu 24.04 refused the CDI 0.7.0 file of toolkit
+`nvidia-ctk cdi generate` and `--device nvidia.com/gpu=all`. That worked as root
+and rootless on a host with an A100. In a rootless container,
+`NVIDIA_VISIBLE_DEVICES=all` alone gave no GPU. Podman 4.9.3 on Ubuntu 24.04 refused the CDI 0.7.0 file of toolkit
 1.20.3 (`unresolvable CDI devices`) until it was rewritten as version 0.5.0
 without `additionalGids`.
 
@@ -2352,6 +2352,9 @@ What was run and what was only read:
 - Run: Slinky slurm-operator, slurm and slurm-bridge charts 1.3.1 (Slurm
   26.05.6) in a `kind` cluster without GPUs, with GPU capacity written into the
   node status. The settings judged matched `scontrol show config`.
+- Run: slurm-operator and slurm charts 1.3.1 on a k3s node with an A100. With
+  `ConstrainDevices=no` a job without a GPU request opened the GPU and GPW-100
+  reported it. With `yes` the job was refused and GPW-100 was silent.
 - Read only, not run: Soperator 5.0.0, from its source.
 - CoreWeave SUNK is not public, and its configuration is not read.
 

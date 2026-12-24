@@ -130,7 +130,7 @@ list of what is in it.
 | Shared memory, scratch and network probes | k3s and OKD 4.20 | Managed GPU clouds |
 | Unrequested GPU probe | k3s with one A100: a `nvidia` RuntimeClass pod got the GPU with the default runtime setting, none with it off | Other platforms |
 | `agent` | One GPU host, and as a DaemonSet on one k3s node with an A100 | Several GPU nodes |
-| Slurm on Kubernetes | Slinky 1.3.1 in a `kind` cluster without GPUs. Soperator from its source only | A real cluster with GPU workers |
+| Slurm on Kubernetes | Slinky 1.3.1 in a `kind` cluster without GPUs, and with one worker on an A100. Soperator from its source only | A real cluster with GPU workers |
 | `correlate` | Synthetic records, and `sacct` and `scontrol` output of the Slurm lab | Real GPU and network records |
 | InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |
 | NFS export rules | Saved files, and `exportfs -v` of a Linux NFS server in a test VM | A production server, older nfs-utils releases, other NFS servers |
