@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gustcol/gpuwarden/internal/costtest"
 	"github.com/gustcol/gpuwarden/pkg/model"
 )
 
@@ -156,11 +157,7 @@ func TestCommandSegmentsIsLinear(t *testing.T) {
 	for i := range args {
 		args[i] = strings.Repeat("-a ", 200)
 	}
-	start := time.Now()
-	commandSegments(map[string]any{"args": args})
-	if d := time.Since(start); d > 30*time.Second {
-		t.Errorf("took %s", d)
-	}
+	costtest.Within(t, "split", 30*time.Second, func() { commandSegments(map[string]any{"args": args}) })
 }
 
 // The work of one namespace is bounded, and no other namespace pays for it.
