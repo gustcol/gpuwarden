@@ -1,5 +1,5 @@
-# Known isolation flaws in the GPU stack, in Slurm, and in schedulers and
-# inference servers that run on GPU clusters, used by GPW-056 and GPW-113. This is a dated snapshot, not a feed: a version with no entry here
+# Known isolation flaws in the GPU stack, in Slurm, in container runtimes and
+# in software that runs on GPU clusters, used by GPW-056 and GPW-113. This is a dated snapshot, not a feed: a version with no entry here
 # is not known to be safe. See "Known-vulnerable versions" in README.md for how
 # to update it. Add an entry only after reading the primary source.
 #
@@ -17,10 +17,24 @@
 # Workflows publish many more, some of them serious, that are not listed. Entries
 # whose source disagrees with itself are left out. "No known flaw" therefore
 # says little for these components.
+#
+# containerd, CRI-O, Ray, Kubeflow and KubeVirt are selections too: flaws that
+# let one tenant reach another or the node, and few denial of service ones.
+# CVE-2026-156993 is left out: containerd says Kubernetes is not affected. runc,
+# crun, CRIU, MUNGE, Apptainer and jupyter-server have no entry because no scan
+# reads their version.
+#
+# Bulletin 5857 gives 4.8.2 as both the last affected and the updated version of
+# DCGM Exporter. 4.8.2 is used: its release notes turn the flawed endpoints off.
+# The text of GHSA-mw35-8rx3-xf9r starts the Ray range at 2.49.0, its version
+# field names only 2.54.0. The text is used.
 
 # Components with release branches. "parts" is how many leading numbers name a
 # branch. "current" lists the branches the newest advisories cover: a version on
 # any other older branch that no entry matches is reported as not judged.
+judged-from:
+  containerd: "1.7.0"
+
 branches:
   gpu-driver:
     parts: 1
@@ -968,3 +982,572 @@ advisories:
     severity: high
     source: https://github.com/advisories/GHSA-xrqc-7xgx-c9vh
     checked: 2026-12-23
+  - component: containerd
+    cves: [CVE-2026-53492]
+    from: "2.1.0"
+    fixed: "2.1.9"
+    affected: ">= 2.1.0, < 2.1.9, >= 2.2.0, < 2.2.5, >= 2.3.0, < 2.3.2"
+    severity: critical
+    condition: "CVE-2026-53492 needs CDI enabled and a CDI specification on the node"
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-33vj-92qq-66hc
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-53492]
+    from: "2.2.0"
+    fixed: "2.2.5"
+    affected: ">= 2.1.0, < 2.1.9, >= 2.2.0, < 2.2.5, >= 2.3.0, < 2.3.2"
+    severity: critical
+    condition: "CVE-2026-53492 needs CDI enabled and a CDI specification on the node"
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-33vj-92qq-66hc
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-53492]
+    from: "2.3.0"
+    fixed: "2.3.2"
+    affected: ">= 2.1.0, < 2.1.9, >= 2.2.0, < 2.2.5, >= 2.3.0, < 2.3.2"
+    severity: critical
+    condition: "CVE-2026-53492 needs CDI enabled and a CDI specification on the node"
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-33vj-92qq-66hc
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-50195]
+    from: "2.1.0"
+    fixed: "2.1.9"
+    affected: ">= 2.1.0, < 2.1.9, >= 2.2.0, < 2.2.5, >= 2.3.0, < 2.3.2"
+    severity: critical
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-cvxm-645q-p574
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-50195]
+    from: "2.2.0"
+    fixed: "2.2.5"
+    affected: ">= 2.1.0, < 2.1.9, >= 2.2.0, < 2.2.5, >= 2.3.0, < 2.3.2"
+    severity: critical
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-cvxm-645q-p574
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-50195]
+    from: "2.3.0"
+    fixed: "2.3.2"
+    affected: ">= 2.1.0, < 2.1.9, >= 2.2.0, < 2.2.5, >= 2.3.0, < 2.3.2"
+    severity: critical
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-cvxm-645q-p574
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-53489]
+    from: "2.1.0"
+    fixed: "2.1.9"
+    affected: ">= 2.1.0, < 2.1.9, >= 2.2.0, < 2.2.5, >= 2.3.0, < 2.3.2"
+    severity: high
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-rgh6-rfwx-v388
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-53489]
+    from: "2.2.0"
+    fixed: "2.2.5"
+    affected: ">= 2.1.0, < 2.1.9, >= 2.2.0, < 2.2.5, >= 2.3.0, < 2.3.2"
+    severity: high
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-rgh6-rfwx-v388
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-53489]
+    from: "2.3.0"
+    fixed: "2.3.2"
+    affected: ">= 2.1.0, < 2.1.9, >= 2.2.0, < 2.2.5, >= 2.3.0, < 2.3.2"
+    severity: high
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-rgh6-rfwx-v388
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-95837]
+    from: "2.1.0"
+    fixed: "2.2.7"
+    affected: ">= 2.1.0 < 2.2.7, >= 2.3.0 < 2.3.4"
+    severity: critical
+    condition: "CVE-2026-95837 needs checkpoint restore, which needs CRIU on the node"
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-p7v4-vr35-mj6f
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-95837]
+    from: "2.3.0"
+    fixed: "2.3.4"
+    affected: ">= 2.1.0 < 2.2.7, >= 2.3.0 < 2.3.4"
+    severity: critical
+    condition: "CVE-2026-95837 needs checkpoint restore, which needs CRIU on the node"
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-p7v4-vr35-mj6f
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-53488]
+    from: "1.7.0"
+    fixed: "1.7.33"
+    affected: ">= 1.7.0, < 1.7.33, >= 2.0.0, < 2.0.10, >= 2.1.0, < 2.1.9, >= 2.2.0, < 2.2.5, >= 2.3.0, < 2.3.2"
+    severity: critical
+    condition: "CVE-2026-53488 needs a plugin that acts on container labels"
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-xhf5-7wjv-pqxp
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-53488]
+    from: "2.0.0"
+    fixed: "2.0.10"
+    affected: ">= 1.7.0, < 1.7.33, >= 2.0.0, < 2.0.10, >= 2.1.0, < 2.1.9, >= 2.2.0, < 2.2.5, >= 2.3.0, < 2.3.2"
+    severity: critical
+    condition: "CVE-2026-53488 needs a plugin that acts on container labels"
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-xhf5-7wjv-pqxp
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-53488]
+    from: "2.1.0"
+    fixed: "2.1.9"
+    affected: ">= 1.7.0, < 1.7.33, >= 2.0.0, < 2.0.10, >= 2.1.0, < 2.1.9, >= 2.2.0, < 2.2.5, >= 2.3.0, < 2.3.2"
+    severity: critical
+    condition: "CVE-2026-53488 needs a plugin that acts on container labels"
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-xhf5-7wjv-pqxp
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-53488]
+    from: "2.2.0"
+    fixed: "2.2.5"
+    affected: ">= 1.7.0, < 1.7.33, >= 2.0.0, < 2.0.10, >= 2.1.0, < 2.1.9, >= 2.2.0, < 2.2.5, >= 2.3.0, < 2.3.2"
+    severity: critical
+    condition: "CVE-2026-53488 needs a plugin that acts on container labels"
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-xhf5-7wjv-pqxp
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-53488]
+    from: "2.3.0"
+    fixed: "2.3.2"
+    affected: ">= 1.7.0, < 1.7.33, >= 2.0.0, < 2.0.10, >= 2.1.0, < 2.1.9, >= 2.2.0, < 2.2.5, >= 2.3.0, < 2.3.2"
+    severity: critical
+    condition: "CVE-2026-53488 needs a plugin that acts on container labels"
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-xhf5-7wjv-pqxp
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-46680]
+    from: "1.7.27"
+    fixed: "1.7.32"
+    affected: ">= 1.7.27, >= 2.0.4; patched 1.7.32, 2.0.9, 2.2.4, 2.3.1"
+    severity: medium
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-fqw6-gf59-qr4w
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-46680]
+    from: "2.0.4"
+    fixed: "2.0.9"
+    affected: ">= 1.7.27, >= 2.0.4; patched 1.7.32, 2.0.9, 2.2.4, 2.3.1"
+    severity: medium
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-fqw6-gf59-qr4w
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-46680]
+    from: "2.1.0"
+    fixed: "2.2.4"
+    affected: ">= 1.7.27, >= 2.0.4; patched 1.7.32, 2.0.9, 2.2.4, 2.3.1"
+    severity: medium
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-fqw6-gf59-qr4w
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2026-46680]
+    from: "2.3.0"
+    fixed: "2.3.1"
+    affected: ">= 1.7.27, >= 2.0.4; patched 1.7.32, 2.0.9, 2.2.4, 2.3.1"
+    severity: medium
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-fqw6-gf59-qr4w
+    checked: 2026-12-24
+  - component: containerd
+    cves: [CVE-2025-47290]
+    from: "2.1.0"
+    fixed: "2.1.1"
+    affected: "v2.1.0, patched v2.1.1"
+    severity: critical
+    source: https://github.com/containerd/containerd/security/advisories/GHSA-cm76-qm8v-3j95
+    checked: 2026-12-24
+  - component: cri-o
+    cves: [CVE-2026-92574]
+    fixed: "1.34.14"
+    affected: "<=1.36.5, <=1.35.8, <=1.34.13"
+    severity: critical
+    condition: "CVE-2026-92574 needs checkpoint restore, which needs CRIU on the node"
+    source: https://github.com/cri-o/cri-o/security/advisories/GHSA-pgj4-7h26-2r47
+    checked: 2026-12-24
+  - component: cri-o
+    cves: [CVE-2026-92574]
+    from: "1.35.0"
+    fixed: "1.35.9"
+    affected: "<=1.36.5, <=1.35.8, <=1.34.13"
+    severity: critical
+    condition: "CVE-2026-92574 needs checkpoint restore, which needs CRIU on the node"
+    source: https://github.com/cri-o/cri-o/security/advisories/GHSA-pgj4-7h26-2r47
+    checked: 2026-12-24
+  - component: cri-o
+    cves: [CVE-2026-92574]
+    from: "1.36.0"
+    fixed: "1.36.6"
+    affected: "<=1.36.5, <=1.35.8, <=1.34.13"
+    severity: critical
+    condition: "CVE-2026-92574 needs checkpoint restore, which needs CRIU on the node"
+    source: https://github.com/cri-o/cri-o/security/advisories/GHSA-pgj4-7h26-2r47
+    checked: 2026-12-24
+  - component: cri-o
+    cves: [CVE-2026-15801]
+    fixed: "1.34.14"
+    affected: "<=1.37.0, <=1.36.5, <=1.35.8, <=1.34.13"
+    severity: critical
+    condition: "CVE-2026-15801 needs checkpoint restore, which needs CRIU on the node"
+    source: https://github.com/cri-o/cri-o/security/advisories/GHSA-399r-2whw-f7gg
+    checked: 2026-12-24
+  - component: cri-o
+    cves: [CVE-2026-15801]
+    from: "1.35.0"
+    fixed: "1.35.9"
+    affected: "<=1.37.0, <=1.36.5, <=1.35.8, <=1.34.13"
+    severity: critical
+    condition: "CVE-2026-15801 needs checkpoint restore, which needs CRIU on the node"
+    source: https://github.com/cri-o/cri-o/security/advisories/GHSA-399r-2whw-f7gg
+    checked: 2026-12-24
+  - component: cri-o
+    cves: [CVE-2026-15801]
+    from: "1.36.0"
+    fixed: "1.36.6"
+    affected: "<=1.37.0, <=1.36.5, <=1.35.8, <=1.34.13"
+    severity: critical
+    condition: "CVE-2026-15801 needs checkpoint restore, which needs CRIU on the node"
+    source: https://github.com/cri-o/cri-o/security/advisories/GHSA-399r-2whw-f7gg
+    checked: 2026-12-24
+  - component: cri-o
+    cves: [CVE-2026-15801]
+    from: "1.37.0"
+    fixed: "1.37.1"
+    affected: "<=1.37.0, <=1.36.5, <=1.35.8, <=1.34.13"
+    severity: critical
+    condition: "CVE-2026-15801 needs checkpoint restore, which needs CRIU on the node"
+    source: https://github.com/cri-o/cri-o/security/advisories/GHSA-399r-2whw-f7gg
+    checked: 2026-12-24
+  - component: cri-o
+    cves: [CVE-2026-62146]
+    fixed: "1.34.12"
+    affected: "< 1.34, <= 1.34.11, <= 1.35.6, <= 1.36.3"
+    severity: critical
+    source: https://github.com/cri-o/cri-o/security/advisories/GHSA-6wmc-5877-hgc9
+    checked: 2026-12-24
+  - component: cri-o
+    cves: [CVE-2026-62146]
+    from: "1.35.0"
+    fixed: "1.35.7"
+    affected: "< 1.34, <= 1.34.11, <= 1.35.6, <= 1.36.3"
+    severity: critical
+    source: https://github.com/cri-o/cri-o/security/advisories/GHSA-6wmc-5877-hgc9
+    checked: 2026-12-24
+  - component: cri-o
+    cves: [CVE-2026-62146]
+    from: "1.36.0"
+    fixed: "1.36.4"
+    affected: "< 1.34, <= 1.34.11, <= 1.35.6, <= 1.36.3"
+    severity: critical
+    source: https://github.com/cri-o/cri-o/security/advisories/GHSA-6wmc-5877-hgc9
+    checked: 2026-12-24
+  - component: cri-o
+    cves: [CVE-2026-106096]
+    fixed: "1.35.12"
+    affected: "<= 1.34, < v1.35.12, < v1.36.9, < v1.37.4"
+    severity: high
+    condition: "CVE-2026-106096 needs the link-logs.crio.io annotation to be allowed"
+    source: https://github.com/cri-o/cri-o/security/advisories/GHSA-pw8r-75cr-c993
+    checked: 2026-12-24
+  - component: cri-o
+    cves: [CVE-2026-106096]
+    from: "1.36.0"
+    fixed: "1.36.9"
+    affected: "<= 1.34, < v1.35.12, < v1.36.9, < v1.37.4"
+    severity: high
+    condition: "CVE-2026-106096 needs the link-logs.crio.io annotation to be allowed"
+    source: https://github.com/cri-o/cri-o/security/advisories/GHSA-pw8r-75cr-c993
+    checked: 2026-12-24
+  - component: cri-o
+    cves: [CVE-2026-106096]
+    from: "1.37.0"
+    fixed: "1.37.4"
+    affected: "<= 1.34, < v1.35.12, < v1.36.9, < v1.37.4"
+    severity: high
+    condition: "CVE-2026-106096 needs the link-logs.crio.io annotation to be allowed"
+    source: https://github.com/cri-o/cri-o/security/advisories/GHSA-pw8r-75cr-c993
+    checked: 2026-12-24
+  - component: dcgm
+    cves: [CVE-2026-47483]
+    fixed: "4.5.3"
+    affected: "0.0 to 4.5.2"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5857/5857.md
+    checked: 2026-12-24
+  - component: dcgm-exporter
+    cves: [CVE-2026-47483]
+    fixed: "4.8.2"
+    affected: "0.0 to 4.8.2"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5857/5857.md
+    checked: 2026-12-24
+  - component: ray
+    cves: [CVE-2025-62593]
+    fixed: "2.52.0"
+    affected: "< 2.52.0"
+    severity: critical
+    condition: "CVE-2025-62593 is an attack on a developer through a Firefox or Safari browser"
+    source: https://github.com/ray-project/ray/security/advisories/GHSA-q279-jhrf-cc6v
+    checked: 2026-12-24
+  - component: ray
+    cves: [CVE-2026-27482]
+    fixed: "2.54.0"
+    affected: "< 2.54.0"
+    severity: medium
+    source: https://github.com/ray-project/ray/security/advisories/GHSA-q5fh-2hc8-f6rq
+    checked: 2026-12-24
+  - component: ray
+    cves: [CVE-2026-41486]
+    from: "2.49.0"
+    fixed: "2.55.0"
+    affected: "Ray 2.49.0 through 2.54.0"
+    severity: high
+    condition: "CVE-2026-41486 needs Ray Data reading Parquet files"
+    source: https://github.com/ray-project/ray/security/advisories/GHSA-mw35-8rx3-xf9r
+    checked: 2026-12-24
+  - component: ray
+    cves: [CVE-2026-57516]
+    fixed: "2.56.0"
+    affected: "< 2.56.0"
+    severity: high
+    condition: "CVE-2026-57516 needs ray.data.read_webdataset"
+    source: https://github.com/ray-project/ray/security/advisories/GHSA-hhrp-gw25-jr43
+    checked: 2026-12-24
+  - component: ray
+    cves: [CVE-2026-126195]
+    fixed: "2.57.0"
+    affected: "< 2.57.0"
+    severity: high
+    condition: "CVE-2026-126195 needs ray.data.read_numpy"
+    source: https://github.com/ray-project/ray/security/advisories/GHSA-3pfc-79r8-p8r7
+    checked: 2026-12-24
+  - component: sglang
+    cves: [CVE-2026-5760]
+    from: "0.5.8"
+    fixed: "0.5.11"
+    affected: ">= 0.5.8, < 0.5.11"
+    severity: high
+    source: https://github.com/sgl-project/sglang/security/advisories/GHSA-vc5r-g848-c7rr
+    checked: 2026-12-24
+  - component: sglang
+    cves: [CVE-2026-111392]
+    from: "0.5.13"
+    fixed: "1.0.0"
+    affected: ">= 0.5.13, < 1.0.0"
+    severity: medium
+    source: https://github.com/sgl-project/sglang/security/advisories/GHSA-5jxr-6mc9-56hw
+    checked: 2026-12-24
+  - component: sglang
+    cves: [GHSA-q2qw-8xmh-cvvp]
+    from: "0.5.10"
+    fixed: "0.5.22"
+    affected: ">= 0.5.10rc0, < 0.5.22"
+    severity: medium
+    source: https://github.com/sgl-project/sglang/security/advisories/GHSA-q2qw-8xmh-cvvp
+    checked: 2026-12-24
+  - component: sglang
+    cves: [GHSA-7rjx-jh4w-pgw6]
+    from: "0.4.5"
+    fixed: "1.0.0"
+    affected: ">= 0.4.5.post1, < 1.0.0"
+    severity: medium
+    source: https://github.com/sgl-project/sglang/security/advisories/GHSA-7rjx-jh4w-pgw6
+    checked: 2026-12-24
+  - component: triton
+    cves: [CVE-2026-47487]
+    fixed: "26.03"
+    affected: "0.0 - 26.02"
+    severity: medium
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5860/5860.md
+    checked: 2026-12-24
+  - component: kubeflow-pipelines
+    cves: [GHSA-w9j6-6675-75m4]
+    fixed: "2.18.1"
+    affected: "<= 2.18.0"
+    severity: critical
+    source: https://github.com/kubeflow/pipelines/security/advisories/GHSA-w9j6-6675-75m4
+    checked: 2026-12-24
+  - component: kubeflow-pipelines
+    cves: [GHSA-27gq-2g5m-42r8]
+    fixed: "2.18.1"
+    affected: "<= 2.18.0"
+    severity: high
+    source: https://github.com/kubeflow/pipelines/security/advisories/GHSA-27gq-2g5m-42r8
+    checked: 2026-12-24
+  - component: kubeflow-pipelines
+    cves: [GHSA-j53r-x5f5-j4hr]
+    from: "2.18.0"
+    fixed: "2.18.1"
+    affected: "= 2.18.0"
+    severity: high
+    condition: "GHSA-j53r-x5f5-j4hr matters in multi-user mode"
+    source: https://github.com/kubeflow/pipelines/security/advisories/GHSA-j53r-x5f5-j4hr
+    checked: 2026-12-24
+  - component: kubeflow-pipelines
+    cves: [CVE-2026-77596]
+    fixed: "2.18.0"
+    affected: "<= 2.17.3"
+    severity: critical
+    source: https://github.com/kubeflow/pipelines/security/advisories/GHSA-rjr3-43j3-4q8g
+    checked: 2026-12-24
+  - component: kubeflow-pipelines
+    cves: [GHSA-c53j-pv7w-x95q]
+    from: "2.15.0"
+    fixed: "2.18.0"
+    affected: ">= 2.15.0, <= 2.17.3"
+    severity: high
+    condition: "GHSA-c53j-pv7w-x95q matters in multi-user mode"
+    source: https://github.com/kubeflow/pipelines/security/advisories/GHSA-c53j-pv7w-x95q
+    checked: 2026-12-24
+  - component: kubeflow-pipelines
+    cves: [GHSA-w95g-prjh-32jh]
+    fixed: "2.18.0"
+    affected: "<= 2.17.3"
+    severity: high
+    condition: "GHSA-w95g-prjh-32jh matters in multi-user mode"
+    source: https://github.com/kubeflow/pipelines/security/advisories/GHSA-w95g-prjh-32jh
+    checked: 2026-12-24
+  - component: kubeflow-pipelines
+    cves: [CVE-2026-88981]
+    fixed: "2.18.0"
+    affected: "<= 2.17.3"
+    severity: high
+    source: https://github.com/kubeflow/pipelines/security/advisories/GHSA-3pcj-8j5w-jmxq
+    checked: 2026-12-24
+  - component: kubeflow-pipelines
+    cves: [CVE-2026-88980]
+    fixed: "2.18.0"
+    affected: "<= 2.17.3"
+    severity: high
+    source: https://github.com/kubeflow/pipelines/security/advisories/GHSA-v3vh-xv5f-p4p4
+    checked: 2026-12-24
+  - component: kubeflow-pipelines
+    cves: [CVE-2026-118758]
+    fixed: "2.18.0"
+    affected: "<= 2.17.3"
+    severity: high
+    source: https://github.com/kubeflow/pipelines/security/advisories/GHSA-2fg9-fx2f-439r
+    checked: 2026-12-24
+  - component: kubeflow-pipelines
+    cves: [CVE-2026-118759]
+    fixed: "2.18.0"
+    affected: "<= 2.17.3"
+    severity: high
+    source: https://github.com/kubeflow/pipelines/security/advisories/GHSA-wg5q-x4j9-qm54
+    checked: 2026-12-24
+  - component: kubeflow-pipelines
+    cves: [CVE-2026-88982]
+    fixed: "2.18.0"
+    affected: "<= 2.17.3"
+    severity: medium
+    condition: "CVE-2026-88982 matters in multi-user mode"
+    source: https://github.com/kubeflow/pipelines/security/advisories/GHSA-2xwh-426q-42c5
+    checked: 2026-12-24
+  - component: kubeflow-pipelines
+    cves: [CVE-2026-54745]
+    fixed: "2.17.0"
+    affected: "<= 2.16.0"
+    severity: critical
+    source: https://github.com/kubeflow/pipelines/security/advisories/GHSA-gqww-5pj5-8fq7
+    checked: 2026-12-24
+  - component: kubeflow-pipelines
+    cves: [CVE-2026-118760]
+    from: "0.5.1"
+    fixed: "2.17.0"
+    affected: ">= 0.5.1, < 2.17.0"
+    severity: medium
+    condition: "CVE-2026-118760 matters in multi-user mode"
+    source: https://github.com/kubeflow/pipelines/security/advisories/GHSA-vjhf-6c8f-qhwj
+    checked: 2026-12-24
+  - component: kubeflow-pipelines
+    cves: [CVE-2026-88984]
+    fixed: "2.16.1"
+    affected: "< 2.16.1"
+    severity: high
+    source: https://github.com/kubeflow/pipelines/security/advisories/GHSA-ghgh-57qv-h687
+    checked: 2026-12-24
+  - component: kubeflow-model-registry
+    cves: [CVE-2026-63631]
+    fixed: "0.3.11"
+    affected: "<= 10b66f6 (all through master HEAD), patched v0.3.11"
+    severity: critical
+    source: https://github.com/kubeflow/model-registry/security/advisories/GHSA-r7g8-78wq-m666
+    checked: 2026-12-24
+  - component: kubeflow-model-registry
+    cves: [GHSA-f88h-rcrv-66j9]
+    from: "0.3.16"
+    fixed: "0.3.18"
+    affected: "0.3.16, 0.3.17"
+    severity: medium
+    source: https://github.com/kubeflow/model-registry/security/advisories/GHSA-f88h-rcrv-66j9
+    checked: 2026-12-24
+  - component: kubevirt
+    cves: [CVE-2025-64324]
+    fixed: "1.6.1"
+    affected: "<= 1.5.3, 1.6.0"
+    severity: high
+    source: https://github.com/kubevirt/kubevirt/security/advisories/GHSA-46xp-26xh-hpqh
+    checked: 2026-12-24
+  - component: kubevirt
+    cves: [CVE-2025-64432]
+    fixed: "1.5.3"
+    affected: "<= 1.5.2, 1.6.0"
+    severity: medium
+    source: https://github.com/kubevirt/kubevirt/security/advisories/GHSA-38jw-g2qx-4286
+    checked: 2026-12-24
+  - component: kubevirt
+    cves: [CVE-2025-64432]
+    from: "1.6.0"
+    fixed: "1.6.1"
+    affected: "<= 1.5.2, 1.6.0"
+    severity: medium
+    source: https://github.com/kubevirt/kubevirt/security/advisories/GHSA-38jw-g2qx-4286
+    checked: 2026-12-24
+  - component: kubevirt
+    cves: [CVE-2025-64433]
+    fixed: "1.5.3"
+    affected: "<= 1.5.2, 1.6.0"
+    severity: medium
+    source: https://github.com/kubevirt/kubevirt/security/advisories/GHSA-qw6q-3pgr-5cwq
+    checked: 2026-12-24
+  - component: kubevirt
+    cves: [CVE-2025-64433]
+    from: "1.6.0"
+    fixed: "1.6.1"
+    affected: "<= 1.5.2, 1.6.0"
+    severity: medium
+    source: https://github.com/kubevirt/kubevirt/security/advisories/GHSA-qw6q-3pgr-5cwq
+    checked: 2026-12-24
+  - component: kubevirt
+    cves: [CVE-2025-64437]
+    fixed: "1.5.3"
+    affected: "<= 1.5.2, 1.6.0"
+    severity: medium
+    source: https://github.com/kubevirt/kubevirt/security/advisories/GHSA-2r4r-5x78-mvqf
+    checked: 2026-12-24
+  - component: kubevirt
+    cves: [CVE-2025-64437]
+    from: "1.6.0"
+    fixed: "1.6.1"
+    affected: "<= 1.5.2, 1.6.0"
+    severity: medium
+    source: https://github.com/kubevirt/kubevirt/security/advisories/GHSA-2r4r-5x78-mvqf
+    checked: 2026-12-24
+  - component: kubevirt
+    cves: [CVE-2025-64436]
+    fixed: "1.7.0"
+    affected: "<= 1.5.3, <= 1.6.1"
+    severity: medium
+    source: https://github.com/kubevirt/kubevirt/security/advisories/GHSA-7xgm-5prm-v5gc
+    checked: 2026-12-24
+  - component: nvsentinel
+    cves: [CVE-2026-65131]
+    from: "1.19.0"
+    fixed: "1.20.0"
+    affected: "1.19.0"
+    severity: medium
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5890/5890.md
+    checked: 2026-12-24

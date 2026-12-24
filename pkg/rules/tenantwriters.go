@@ -5,8 +5,11 @@ package rules
 
 import (
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
 )
@@ -222,6 +225,28 @@ type labelSubject struct {
 	// group. A user or group has none that the scan knows.
 	home   string
 	person bool // a user or group the scan cannot place
+	// declare is what --platform-subjects takes for a person.
+	declare string
+}
+
+// ValidPlatformSubject says why s cannot be declared a platform user or group,
+// or nil. Names are exact. A name that stands for everyone, or for every
+// account of a namespace, is refused: a tenant is in it.
+func ValidPlatformSubject(s string) error {
+	kind, name, _ := strings.Cut(s, ":")
+	switch {
+	case (kind != "User" && kind != "Group") || name == "":
+		return fmt.Errorf("%q is not User:<name> or Group:<name>", s)
+	case name != strings.TrimSpace(name) || strings.ContainsFunc(name, unicode.IsControl):
+		return fmt.Errorf("%q: the name has space around it or a control character", s)
+	case strings.Contains(name, "*"):
+		return fmt.Errorf("%q: names are exact, wildcards are not allowed", s)
+	case isBroadSubject(kind, name):
+		return fmt.Errorf("%q stands for every user, so a tenant is in it", s)
+	case strings.HasPrefix(name, "system:serviceaccount"):
+		return fmt.Errorf("%q: declare the namespace of a service account with --platform-namespaces", s)
+	}
+	return nil
 }
 
 // tenantSideSubjects lists the subjects of a binding that are not known to be
@@ -252,8 +277,9 @@ func (s *scope) tenantSideSubjects(b model.Resource, admins map[string]bool) []l
 			// Everyone: no namespace is its own.
 			out = append(out, labelSubject{who: kind + " " + name, home: "*"})
 		case strings.HasPrefix(name, "system:") || admins[kind+" "+name]:
+		case (kind == "User" || kind == "Group") && s.declaredSubjects[kind+":"+name]:
 		default:
-			out = append(out, labelSubject{who: kind + " " + plain(name), person: true})
+			out = append(out, labelSubject{who: kind + " " + plain(name), person: true, declare: kind + ":" + name})
 		}
 	}
 	return out
@@ -308,11 +334,10 @@ func (s *scope) namespaceWriters(resources []model.Resource, o Options) (string,
 		return "the input holds no ClusterRoleBinding, so it does not show who can write the label", nil
 	}
 	admins := administrators(ix)
-	cluster := map[string]string{} // subject -> what it may do, and by which binding
+	tenant := s.tenantEvidence(resources, o, ix)
+	cluster := map[string]offence{} // by subject
 	local := map[string]string{}
-	// --platform-namespaces can only help with a service account, or the
-	// group of a namespace's accounts.
-	accounts, others := false, false
+	mapOnly := false
 	for _, b := range slices.Concat(ix.byKind["ClusterRoleBinding"], ix.byKind["RoleBinding"]) {
 		ns := b.Namespace()
 		platform := ns != "" && (s.system(ns) || s.declared[ns])
@@ -331,47 +356,139 @@ func (s *scope) namespaceWriters(resources []model.Resource, o Options) (string,
 			if sub.person {
 				text += ", and the scan cannot tell whether that is a tenant"
 			}
-			switch {
-			case ns != "" && !platform && s.workload(ns):
+			if ns != "" && !platform && s.workload(ns) {
 				if local[ns] == "" {
 					local[ns] = text + ", which may lead to writing the label; use --tenant-map if this namespace belongs to a tenant with others"
 				}
+				continue
+			}
+			c := offence{text: text}
+			switch {
+			case sub.person && !tenant.subjects[sub.declare] && ValidPlatformSubject(sub.declare) == nil:
+				c.subject = sub.declare
+			case !sub.person && sub.home != "*" && !tenant.namespace(sub.home) && !noPlatformAccounts(sub.home) && shellSafe.MatchString(sub.home):
+				c.namespace = sub.home
 			default:
-				if sub.home == "" || sub.home == "*" {
-					others = true
-				} else {
-					accounts = true
-				}
-				if cluster[sub.who] == "" {
-					cluster[sub.who] = text
-				}
+				mapOnly = true
+			}
+			if _, seen := cluster[sub.who]; !seen {
+				cluster[sub.who] = c
 			}
 		}
 	}
 	if len(cluster) == 0 {
 		return "", local
 	}
+	shown, more := shownOffences(cluster)
 	all := []string{}
-	for _, who := range sortedKeys(presentIn(cluster)) {
-		all = append(all, cluster[who])
+	namespaces, subjects := map[string]bool{}, map[string]bool{}
+	unprintable := false
+	for _, c := range shown {
+		all = append(all, c.text)
+		switch {
+		case c.namespace != "":
+			namespaces[c.namespace] = true
+		case shellSafe.MatchString(c.subject):
+			subjects[c.subject] = true
+		case c.subject != "":
+			unprintable = true
+		}
 	}
-	if more := len(all) - maxWriters; more > 0 {
-		all = append(all[:maxWriters], fmt.Sprintf("and %d more", more))
+	if more > 0 {
+		all = append(all, fmt.Sprintf("and %d more", more))
 	}
-	advice := "Declare what belongs to the platform with --platform-namespaces, or group the namespaces with --tenant-map"
-	switch {
-	case others && accounts:
-		advice = "Group the namespaces with --tenant-map: --platform-namespaces covers service accounts, not the users and groups named here"
-	case others:
-		advice = "Group the namespaces with --tenant-map"
-	}
-	return "a tenant may be able to write the label: " + strings.Join(all, "; ") + ". " + advice, nil
+	return "a tenant may be able to write the label: " + strings.Join(all, "; ") + ". " + advice(namespaces, subjects, mapOnly, unprintable, more > 0), nil
 }
 
-func presentIn(m map[string]string) map[string]bool {
-	out := map[string]bool{}
-	for k := range m {
-		out[k] = true
+// offence is what one subject may do, and what would declare it: a namespace
+// or a user or group, neither when only the tenant map helps.
+type offence struct{ text, namespace, subject string }
+
+// shownOffences picks the offences that a refusal writes out, and counts the
+// rest. One of each thing to declare comes first, so that many accounts of one
+// namespace don't push the others out of sight.
+func shownOffences(all map[string]offence) ([]offence, int) {
+	var first, rest []offence
+	seen := map[offence]bool{}
+	for _, who := range slices.Sorted(maps.Keys(all)) {
+		c := all[who]
+		target := offence{namespace: c.namespace, subject: c.subject}
+		if seen[target] {
+			rest = append(rest, c)
+			continue
+		}
+		seen[target] = true
+		first = append(first, c)
 	}
-	return out
+	first = append(first, rest...)
+	n := min(len(first), maxWriters)
+	return first[:n], len(first) - n
+}
+
+// tenants are the namespaces, users and groups that the input shows to be a
+// tenant's.
+type tenants struct {
+	namespaces, subjects map[string]bool
+	// listed says that tenantNamespaces holds a namespace.
+	listed func(ns string) bool
+}
+
+func (t tenants) namespace(ns string) bool { return t.namespaces[ns] || t.listed(ns) }
+
+// tenantEvidence finds what must never be suggested for declaring: a namespace
+// that carries the label, is in the tenant map or in tenantNamespaces, and a
+// user or group that a RoleBinding names in one of those.
+func (s *scope) tenantEvidence(resources []model.Resource, o Options, ix *resIndex) tenants {
+	t := tenants{namespaces: map[string]bool{}, subjects: map[string]bool{},
+		listed: func(ns string) bool { return len(s.tenantPatterns) > 0 && s.tenant(ns) }}
+	for ns := range o.TenantMap {
+		t.namespaces[ns] = true
+	}
+	for _, r := range resources {
+		if k := r.Kind(); (k == "Namespace" || k == "Project") && model.Map(r, "metadata", "labels")[o.TenantLabel] != nil {
+			t.namespaces[r.Name()] = true
+		}
+	}
+	for _, b := range ix.byKind["RoleBinding"] {
+		if !t.namespace(b.Namespace()) {
+			continue
+		}
+		for _, sub := range model.Slice(b, "subjects") {
+			t.subjects[model.Str(sub, "kind")+":"+model.Str(sub, "name")] = true
+		}
+	}
+	return t
+}
+
+// shellSafe is a name that can go into a command line as it is.
+var shellSafe = regexp.MustCompile(`^[A-Za-z0-9._:@/=+-]+$`)
+
+// advice is one sentence that says what would make the label usable. mapOnly
+// is set when a grant belongs to no name that may be declared, and hidden when
+// not every grant is written out.
+func advice(namespaces, subjects map[string]bool, mapOnly, unprintable, hidden bool) string {
+	const useMap = "group the namespaces with --tenant-map"
+	var options []string
+	for _, o := range []struct {
+		flag  string
+		names []string
+	}{{"--platform-namespaces", sortedKeys(namespaces)}, {"--platform-subjects", sortedKeys(subjects)}} {
+		if len(o.names) == 0 {
+			continue
+		}
+		options = append(options, o.flag+" "+strings.Join(o.names, ","))
+	}
+	if unprintable {
+		options = append(options, "platformSubjects in the config file for the names not written out here")
+	}
+	switch {
+	case mapOnly || len(options) == 0:
+		return "Group the namespaces with --tenant-map: declaring a namespace or a user cannot cover everything named here"
+	default:
+		next := ""
+		if hidden {
+			next = ", then scan again to see the rest"
+		}
+		return "If all of these belong to the platform and to no tenant, declare them with " + strings.Join(options, " and ") + next + ", otherwise " + useMap
+	}
 }

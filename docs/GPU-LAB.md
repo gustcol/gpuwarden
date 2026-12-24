@@ -238,6 +238,20 @@ Without a GPU or SEV-SNP, on an Ubuntu 24.04 VM under KVM:
 `lab/gpu/test/` holds the fake `nvidia-smi`. Point `NVIDIA_SMI` at it to walk
 through steps; its results mean nothing.
 
+## Memory protection readings
+
+`lab/gpu/memory-health.sh` is a short script of its own, apart from the
+sessions. Run it on any node with an NVIDIA driver:
+
+```bash
+sudo GPUWARDEN=$PWD/gpuwarden lab/gpu/memory-health.sh
+```
+
+It queries ECC, error counters and row remapping, saves the output without
+serial numbers or UUIDs to `memory-health-results/`, and runs `node-check` on
+it. It changes nothing on the GPU. It fails when `node-check` can't judge the
+output, or misses ECC off in an edited copy.
+
 ## Versions
 
 `lab/gpu/pins.sh` holds the versions, and a checksum for each file the kit

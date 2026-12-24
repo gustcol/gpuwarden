@@ -51,7 +51,7 @@ func workload(kind, ns, name, image string) string {
 }
 
 func gpuNode(name, labels string) string {
-	return fmt.Sprintf("apiVersion: v1\nkind: Node\nmetadata:\n  name: %s\n  labels: {nvidia.com/gpu.present: 'true'%s}\nstatus: {allocatable: {nvidia.com/gpu: '8'}}\n---\n", name, labels)
+	return fmt.Sprintf("apiVersion: v1\nkind: Node\nmetadata:\n  name: %s\n  labels: {nvidia.com/gpu.present: 'true'%s}\nstatus: {allocatable: {nvidia.com/gpu: '8'}, nodeInfo: {containerRuntimeVersion: 'containerd://v2.4.4'}}\n---\n", name, labels)
 }
 
 func driverLabel(v string) string { return ", nvidia.com/cuda.driver-version.full: '" + v + "'" }

@@ -45,7 +45,21 @@
         "reason": { "type": "string", "description": "Set when the status is not evaluated: every cause, separated by semicolons." },
         "findings": { "type": "integer", "minimum": 0 },
         "notes": { "type": "array", "items": { "type": "string" }, "description": "For information: what the rule let pass and why, for example records allowed by name or flows to known peers." },
-        "notApplicable": { "type": "array", "items": { "type": "string" }, "description": "Checks of the rule that cannot run on some nodes by design, as the operator declared (--slurm-nodes). Kept apart from what is missing: it does not make the rule degraded." }
+        "notApplicable": { "type": "array", "items": { "type": "string" }, "description": "Checks of the rule that cannot run on some nodes by design, as the operator declared (--slurm-nodes). Kept apart from what is missing: it does not make the rule degraded." },
+        "declaredPlatformPods": {
+          "type": "array",
+          "description": "XLR-001 only: every DaemonSet pod of a namespace declared with --platform-namespaces whose GPU process was not counted as use without an allocation. A note names only some of them.",
+          "items": {
+            "type": "object",
+            "required": ["node", "namespace", "pod"],
+            "properties": {
+              "node": { "type": "string" },
+              "namespace": { "type": "string" },
+              "pod": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        }
       },
       "additionalProperties": false
     },

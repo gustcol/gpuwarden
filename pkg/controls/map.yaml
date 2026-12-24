@@ -326,7 +326,7 @@ controls:
     title: Flaw Remediation
     entries:
       - ids: [GPW-056]
-        why: It reports a GPU stack, scheduler or inference server still on a version with a known isolation flaw.
+        why: It reports a GPU stack, container runtime, scheduler or inference server still on a version with a known isolation flaw.
         not: It does not know the time your organization allows for an update, the list is dated and partial, and a rebuilt image can keep an old tag.
       - ids: [GPW-113]
         why: It reports a Slurm release with a known security flaw that is still in use.

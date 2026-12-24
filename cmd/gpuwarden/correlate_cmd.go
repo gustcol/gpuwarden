@@ -29,6 +29,7 @@ const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]..
                            [--scontrol-jobs <jobs.txt>]... [--scontrol-pids node=<pids.txt>]... [--gpu-index-nodes list]
                            [--gpu-constrained-nodes list]
                            [--skew 30s] [--sacct-tz UTC] [--sacct-span S/E] [--platform-tenants a,b] [--slurm-nodes list] [--host-allow /path,name]
+                           [--platform-namespaces a,b]
                            [--known-peers addr,addr:port] [--min-rounds 3] [--outflow-gib 5]
                            [--lists <lists.yaml>]...
                            [--format text|json] [--json <file>] [--fail-on low|medium|high] [--allow-skipped]
@@ -71,6 +72,11 @@ required. Every input flag may be repeated.
                (YAML, docs/GUIDE.md). A match only adds to the findings. Nothing is downloaded.
   --known-peers peers you expect, as address or address:port. XLR-002 leaves them out, and
                XLR-004 does not count one without a pod or node as an end it could not resolve.
+  --platform-namespaces namespaces you declare to be platform components, as for scan. XLR-001
+               then does not take the GPU process of a DaemonSet pod there, such as a device
+               plugin or exporter, as use without an allocation; a note names the pod. GPU usage
+               attributed to it and every other rule still count. Name only namespaces that
+               tenants cannot create pods in. Comma list, repeatable.
   --host-allow host processes that may hold a GPU outside a job. An absolute path matches the
                executable. A bare name matches comm only for records without exe, and is reported.
 
@@ -104,6 +110,8 @@ func runCorrelate(args []string) (code int) {
 	fs.Var(&scontrolPids, "scontrol-pids", "")
 	fs.Var(&indexNodes, "gpu-index-nodes", "")
 	fs.Var(&confinedNodes, "gpu-constrained-nodes", "")
+	var platformNS nameList
+	fs.Var(&platformNS, "platform-namespaces", "")
 	d := correlate.DefaultConfig()
 	skew := fs.Duration("skew", d.Skew, "")
 	tz := fs.String("sacct-tz", "UTC", "")
@@ -150,6 +158,7 @@ func runCorrelate(args []string) (code int) {
 	}
 	cfg := d
 	cfg.Skew, cfg.MinRounds = *skew, *minRounds
+	cfg.PlatformNamespaces = platformNS.list()
 	cfg.PlatformTenants, cfg.HostAllow, cfg.KnownPeers = splitList(*platform), splitList(*hostAllow), splitList(*known)
 	if !(*outflowGiB > 0) || *outflowGiB > 1<<20 {
 		fmt.Fprintln(os.Stderr, "error: --outflow-gib must be greater than 0")

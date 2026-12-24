@@ -67,6 +67,9 @@ type Options struct {
 	// ConfComputeFile holds saved output of nvidia-smi conf-compute. It is a
 	// path as given, not below Root.
 	ConfComputeFile string
+	// GPUMemoryFile holds saved output of nvidia-smi --query-gpu, and turns
+	// on the gpu-memory and gpu-iommu checks. It is a path as given.
+	GPUMemoryFile string
 
 	// statFD follows the link of an open file and statEntry does not follow
 	// one. Tests replace them, to stall or to give files to other users.
@@ -89,9 +92,9 @@ type check struct {
 
 var checkIDs = []string{
 	"gpu-fencing", "bmc-device", "dpu-device", "ib-management-device", "imex-channel",
-	"driver-params", "monitoring-ports", "leftover-processes", "leftover-gpu", "leftover-shm",
+	"checkpoint-restore", "driver-params", "monitoring-ports", "leftover-processes", "leftover-gpu", "leftover-shm",
 	"cc-cpu-host", "cc-cpu-guest", "cc-host-memory", "cc-iommu-mode", "cc-kata-config",
-	"cc-gpu-binding", "cc-gpu-state", "cc-swap", "cc-disk",
+	"cc-gpu-binding", "cc-gpu-state", "cc-swap", "cc-disk", "gpu-memory", "gpu-iommu",
 }
 
 // IDs lists the checks in the order they are reported.
@@ -107,6 +110,7 @@ func Run(opt Options) Report {
 		"dpu-device":           h.dpuDevice,
 		"ib-management-device": h.ibDevice,
 		"imex-channel":         h.imexChannel,
+		"checkpoint-restore":   h.checkpointRestore,
 		"driver-params":        h.driverParams,
 		"monitoring-ports":     h.monitoringPorts,
 		"leftover-processes":   h.leftoverProcesses,
@@ -121,6 +125,8 @@ func Run(opt Options) Report {
 		"cc-gpu-state":         h.ccGPUState,
 		"cc-swap":              h.ccSwap,
 		"cc-disk":              h.ccDisk,
+		"gpu-memory":           h.gpuMemory,
+		"gpu-iommu":            h.gpuIOMMU,
 	}
 	checks := make([]check, 0, len(checkIDs))
 	for _, id := range checkIDs {
