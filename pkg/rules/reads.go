@@ -46,6 +46,9 @@ var extraReads = []struct {
 	{[]string{"dra-no-quota"}, [][]string{workloadKinds, gpuNameKinds, draKinds}},
 	{[]string{"gpu-time-slicing", "gpu-mps", "gpu-share-not-renamed"}, [][]string{workloadKinds, draKinds, {"Node"}}},
 	{[]string{"gpu-node-shared", "gpu-node-replicas", "gpu-node-mig-state"}, [][]string{gpuNameKinds, draKinds}},
+	// It reads the variable of a worker, the claims of the pods on a node and
+	// the DRA devices of the node.
+	{[]string{checkTwoSchedulers}, [][]string{gpuNameKinds, draKinds}},
 	{[]string{"dra-admin-access"}, [][]string{{"ResourceClaim", "ResourceClaimTemplate"}}},
 	{[]string{"psa-missing", "psa-privileged", "psa-baseline"}, [][]string{{"Namespace"}}},
 }

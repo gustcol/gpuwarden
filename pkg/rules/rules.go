@@ -320,7 +320,7 @@ func evaluate(ctx context.Context, rs []Rule, resources []model.Resource, opts O
 				out = append(out, Finding{
 					RuleID: rule.ID, Title: rule.Title, Severity: sev,
 					Kind: h.res.Kind(), APIVersion: h.res.APIVersion(), Namespace: h.res.Namespace(), Name: h.res.Name(),
-					AffectedNamespace: h.affected, ClusterWide: h.clusterWide, NoObject: h.noObject, Key: h.key,
+					AffectedNamespace: h.affected, ClusterWide: h.clusterWide, NoObject: h.noObject, Key: h.key, Absent: h.absent,
 					Message: h.message + evidenceSuffix(rule.Evidence), Evidence: rule.Evidence,
 					Controls: rule.Controls, Remediation: rule.Remediation, Subject: h.res,
 				})

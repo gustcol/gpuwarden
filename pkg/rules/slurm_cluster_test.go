@@ -127,7 +127,8 @@ func TestDefaultSlinkyInstall(t *testing.T) {
 		t.Error("the Slurm namespace has no NetworkPolicy and that is not reported")
 	}
 	// The same answers as scontrol gave on the cluster this is modeled on.
-	want := []string{"GPW-100", "GPW-102", "GPW-106", "GPW-107", "GPW-108", "GPW-109", "GPW-111", "GPW-130"}
+	// GPW-080: there is no NetworkPolicy.
+	want := []string{"GPW-080", "GPW-100", "GPW-102", "GPW-106", "GPW-107", "GPW-108", "GPW-109", "GPW-111", "GPW-130"}
 	if got := ids(out, "Controller/slurm/slurm"); !slices.Equal(got, want) {
 		t.Errorf("controller: %v, want %v", got, want)
 	}
@@ -143,7 +144,7 @@ func TestDefaultSlinkyInstall(t *testing.T) {
 
 func TestBadSlinkyInstall(t *testing.T) {
 	out := clusterScan(t, slinky(t, "bad"), operatorSays())
-	want := []string{"GPW-100", "GPW-101", "GPW-102", "GPW-106", "GPW-107", "GPW-108", "GPW-109", "GPW-110", "GPW-111", "GPW-114", "GPW-130"}
+	want := []string{"GPW-080", "GPW-100", "GPW-101", "GPW-102", "GPW-106", "GPW-107", "GPW-108", "GPW-109", "GPW-110", "GPW-111", "GPW-114", "GPW-130"}
 	if got := ids(out, "Controller/slurm/slurm"); !slices.Equal(got, want) {
 		t.Errorf("controller: %v, want %v", got, want)
 	}
@@ -154,7 +155,7 @@ func TestSlurmClusterSettingsThatAreSet(t *testing.T) {
 		"    CgroupPlugin=cgroup/v2\n", "    CgroupPlugin=cgroup/v2\n    ConstrainDevices=yes\n    ConstrainCores=yes\n    ConstrainRAMSpace=yes\n",
 		"    NodeSet=slinky", "    ProctrackType=proctrack/cgroup\n    TaskPlugin=task/cgroup,task/affinity\n    PrologFlags=Contain\n    PrivateData=jobs,usage,users\n"+
 			"    AccountingStorageEnforce=associations,limits\n    NamespaceType=namespace/linux\n    TLSType=tls/s2n\n    NodeSet=slinky"), operatorSays())
-	if got := ids(out, "Controller/slurm/slurm"); len(got) != 0 {
+	if got := ids(out, "Controller/slurm/slurm"); !slices.Equal(got, []string{"GPW-080"}) {
 		t.Errorf("a locked down config: %v", got)
 	}
 }
@@ -229,7 +230,8 @@ func TestSlurmClusterNotJudged(t *testing.T) {
 		out := clusterScan(t, slinky(t, "default", c.edit...), operatorSays())
 		// A doubt about slurm.conf alone leaves cgroup.conf judged.
 		rest := []string{"GPW-102", "GPW-109"}
-		got := ids(out, "Controller/slurm/slurm")
+		// GPW-080 does not read the configuration.
+		got := slices.DeleteFunc(ids(out, "Controller/slurm/slurm"), func(id string) bool { return id == "GPW-080" })
 		if strings.Contains(c.name, "include") || strings.Contains(c.name, "slurm.conf") || c.name == "not text" {
 			got = slices.DeleteFunc(got, func(id string) bool { return id == "GPW-100" || id == "GPW-111" })
 		} else {
@@ -329,7 +331,7 @@ data:
 	}
 	out := clusterScan(t, res, rules.Options{FromCluster: true, Platform: rules.PlatformKubernetes})
 	got := ids(out, "SlurmCluster/sop/s")
-	want := []string{"GPW-106", "GPW-107", "GPW-108", "GPW-109", "GPW-114", "GPW-130"}
+	want := []string{"GPW-080", "GPW-106", "GPW-107", "GPW-108", "GPW-109", "GPW-114", "GPW-130"}
 	if !slices.Equal(got, want) {
 		t.Errorf("%v, want %v", got, want)
 	}

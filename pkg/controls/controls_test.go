@@ -465,8 +465,11 @@ func ac6(t *testing.T, f func(*report.Report)) (Assessment, string) {
 	t.Helper()
 	r := scanReport(t, nil)
 	// AC-6 maps a rule on NFS export lists, which a Kubernetes scan does not
-	// run. It is added here so that each case shows its own gap.
-	r.Catalogue.Rules = append(r.Catalogue.Rules, report.RuleInfo{ID: "GPW-073", Check: "nfs-root-squash", Applied: true})
+	// run, and two that run only where there is a Slurm cluster. They are added
+	// here so that each case shows its own gap.
+	r.Catalogue.Rules = append(r.Catalogue.Rules, report.RuleInfo{ID: "GPW-073", Check: "nfs-root-squash", Applied: true},
+		report.RuleInfo{ID: "GPW-078", Check: "slurm-key-read", Applied: true},
+		report.RuleInfo{ID: "GPW-079", Check: "slurm-pod-access", Applied: true})
 	f(&r)
 	res := Assess(load(t), r, nil)
 	return find(t, res, "SP 800-53 AC-6"), text(t, res)
@@ -604,8 +607,8 @@ func TestPlatformNamespacesLeaveOnlyTheirRulesOpen(t *testing.T) {
 	r.Scope.PlatformNamespaces = []string{"cert-manager"}
 	res := Assess(load(t), r, allProbes(verify.Pass, verify.NotFound))
 	for control, want := range map[string][]string{
-		aiAccess:          {"GPW-009"},
-		"SP 800-53 AC-3":  {"GPW-009", "GPW-047", "GPW-053", "GPW-066"},
+		aiAccess:          {"GPW-009", "GPW-081"},
+		"SP 800-53 AC-3":  {"GPW-009", "GPW-047", "GPW-053", "GPW-066", "GPW-082"},
 		"SP 800-53 AC-6":  {"GPW-042", "GPW-051", "GPW-054"},
 		"SP 800-53 SC-39": nil,
 		// Volumes and pods of a declared namespace are no tenant's.
@@ -635,12 +638,13 @@ func TestPlatformRulesMatchTheSchema(t *testing.T) {
 	if !strings.Contains(string(doc), "not judged as tenants by "+platformRules+".") {
 		t.Error("docs/report.schema.json names other rules than " + platformRules)
 	}
-	if !strings.Contains(string(doc), "count for GPW-009, 045 and 047") {
+	if !strings.Contains(string(doc), "count for GPW-009, 045, 047 and 081") {
 		t.Error("docs/report.schema.json leaves out the rules a sharing config changes")
 	}
 	for id, want := range map[string]bool{"GPW-033": false, "GPW-034": true, "GPW-039": true, "GPW-040": false,
 		"GPW-042": true, "GPW-047": false, "GPW-055": false, "GPW-056": true, "GPW-066": true, "GPW-067": false,
-		"GPW-068": true, "GPW-069": false, "GPW-070": false, "GPW-071": false, "GPW-072": true} {
+		"GPW-068": true, "GPW-069": false, "GPW-070": false, "GPW-071": false, "GPW-072": true,
+		"GPW-078": true, "GPW-079": true, "GPW-080": false} {
 		if skipsPlatformNamespaces(id) != want {
 			t.Errorf("%s: %v", id, !want)
 		}

@@ -21,12 +21,24 @@ import (
 var notPodAnnotations = []string{
 	// The prefix of the extended resources of DeviceClasses.
 	"deviceclass.resource.kubernetes.io/",
+	// The taint key slurm-bridge puts on a node (GPW-081).
+	bridgeTaint,
+	// Labels of slurm-bridge (GPW-081).
+	bridgeExternalNode, bridgeJobLabel,
+	// Resource names of the Intel device plugin (GPW-081).
+	"gpu.intel.com/i915", "gpu.intel.com/xe", "gpu.intel.com/dxg",
+	// The API group of the KubeVirt object.
+	"kubevirt.io/",
 	// Annotations of NetworkAttachmentDefinitions, policies, StorageClasses,
 	// claims, nodes and namespaces.
 	annPolicyFor, annResourceName, annIBPartitionKey, claimClassAnnotation, hamiNodeAnnotation,
 	"storageclass.beta.kubernetes.io/is-default-class", "storageclass.kubernetes.io/is-default-class",
 	"openshift.io/sa.scc.uid-range", "openshift.io/sa.scc.mcs", "openshift.io/sa.scc.supplemental-groups", "nvidia.com/cc.mode.state", "nvidia.com/cc.ready.state",
 	// Labels, all of which count.
+	"app.kubernetes.io/name", "app.kubernetes.io/instance", "app.kubernetes.io/component", "app.kubernetes.io/managed-by",
+	"slurm.nebius.ai/controller-type",
+	// API groups of the Slurm operators.
+	"slinky.slurm.net/", "slurm.nebius.ai/",
 	"app.kubernetes.io/part-of", "apps.kubernetes.io/pod-index", "batch.kubernetes.io/controller-uid",
 	completionIndexKey, "batch.kubernetes.io/job-name", "statefulset.kubernetes.io/pod-name",
 	"io.cilium.k8s.namespace.labels.", "kubernetes.io/metadata.name", "node-role.kubernetes.io/",

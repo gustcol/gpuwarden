@@ -115,3 +115,8 @@ GPW-074 nfs-wide-export
 GPW-075 nfs-insecure-port
 GPW-076 nfs-sec-sys
 GPW-077 nfs-nested
+GPW-078 slurm-key-read
+GPW-079 slurm-pod-access
+GPW-080 slurm-open-ports
+GPW-081 gpu-two-schedulers
+GPW-082 kubevirt-passthrough

@@ -104,7 +104,12 @@ func quietedBySlurm(ctx context.Context, rs []Rule, resources []model.Resource, 
 		return nil, err
 	}
 	key := func(f Finding) string {
-		return strings.Join([]string{f.RuleID, f.Kind, f.Namespace, f.Name, f.Message}, "\x00")
+		// The message may change with the declaration while the finding stays.
+		about := f.Message
+		if f.Key != "" {
+			about = f.Key
+		}
+		return strings.Join([]string{f.RuleID, f.Kind, f.Namespace, f.Name, about}, "\x00")
 	}
 	have := map[string]bool{}
 	for _, f := range findings {
@@ -123,7 +128,8 @@ func quietedBySlurm(ctx context.Context, rs []Rule, resources []model.Resource, 
 // input has a Slurm cluster, or when the clusters could not be listed. Without
 // one the catalogue, and with it the rule count, stays as it was.
 func WithSlurmClusters(rs []Rule, o Options) ([]Rule, error) {
-	refused := o.NotCollected["Controller"] || o.NotCollected["SlurmCluster"] || o.NotCollected["NodeSet"]
+	refused := slices.ContainsFunc([]string{"Controller", "SlurmCluster", "NodeSet", "Accounting", "RestApi"},
+		func(kind string) bool { return o.NotCollected[kind] })
 	if len(o.SlurmClusters) == 0 && !refused {
 		return rs, nil
 	}
@@ -131,7 +137,11 @@ func WithSlurmClusters(rs []Rule, o Options) ([]Rule, error) {
 	if err != nil {
 		return nil, err
 	}
-	rs = slices.Clone(rs)
+	keys, err := DefaultSlurmKeys()
+	if err != nil {
+		return nil, err
+	}
+	rs = append(slices.Clone(rs), keys...)
 	for _, r := range slurm {
 		// Files on the nodes, which nothing in a cluster shows.
 		if _, ok := containerFiles[r.Check]; ok {

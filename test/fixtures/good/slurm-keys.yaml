@@ -1,0 +1,84 @@
+# A Slurm cluster closed to tenants: nothing for GPW-078, 079 or 080. Only the
+# pods of the namespace reach it, and only its own account is bound in it.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: slurm-closed
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: same-namespace, namespace: slurm-closed}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{podSelector: {}}]
+  egress:
+    - to: [{podSelector: {}}]
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata: {name: quota, namespace: slurm-closed}
+spec:
+  hard:
+    requests.nvidia.com/gpu: "1"
+    count/resourceclaims.resource.k8s.io: "2"
+    limits.cpu: "16"
+    limits.memory: 64Gi
+---
+apiVersion: slinky.slurm.net/v1beta1
+kind: Controller
+metadata: {name: slurm, namespace: slurm-closed}
+spec:
+  slurmKeyRef: {name: slurm-auth-slurm, key: slurm.key}
+  jwtKeyRef: {name: slurm-auth-jwt, key: jwt.key}
+  accountingRef: {name: slurm}
+---
+apiVersion: slinky.slurm.net/v1beta1
+kind: Accounting
+metadata: {name: slurm, namespace: slurm-closed}
+spec:
+  slurmKeyRef: {name: slurm-auth-slurm, key: slurm.key}
+  jwtKeyRef: {name: slurm-auth-jwt, key: jwt.key}
+---
+apiVersion: slinky.slurm.net/v1beta1
+kind: RestApi
+metadata: {name: slurm, namespace: slurm-closed}
+spec:
+  controllerRef: {name: slurm}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: slurm-config, namespace: slurm-closed}
+data:
+  slurm.conf: |
+    ClusterName=slurm-closed
+    ProctrackType=proctrack/cgroup
+    TaskPlugin=task/cgroup,task/affinity
+    PrologFlags=Contain
+    PrivateData=jobs,usage,users
+    AccountingStorageEnforce=associations,limits
+    NamespaceType=namespace/linux
+    TLSType=tls/s2n
+    NodeName=w1 Gres=gpu:1
+  cgroup.conf: |
+    ConstrainDevices=yes
+    ConstrainCores=yes
+    ConstrainRAMSpace=yes
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: slurm-own, namespace: slurm-closed}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets", "pods", "pods/exec"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: slurm-own, namespace: slurm-closed}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: slurm-own}
+subjects:
+  - {kind: ServiceAccount, name: slurm}

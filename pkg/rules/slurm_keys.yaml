@@ -1,0 +1,27 @@
+# GPUWarden rules on who reaches the keys and the daemons of a Slurm cluster
+# that an operator runs in Kubernetes. They are added to a Kubernetes scan only
+# when the input has such a cluster. Same format as catalogue.yaml.
+rules:
+  - id: GPW-078
+    title: Tenants can read the keys of a Slurm cluster
+    severity: high
+    check: slurm-key-read
+    platforms: [kubernetes, openshift]
+    controls: ["tenant-isolation/rbac"]
+    remediation: Take get, list, watch, patch, delete and deletecollection on the Secrets with the Slurm auth key and the JWT key away from everyone but the operator and the people who run Slurm. Whoever holds these keys can act as any Slurm user. Change the keys if a tenant could have read them.
+
+  - id: GPW-079
+    title: Tenants can get into the namespace of a Slurm cluster
+    severity: high
+    check: slurm-pod-access
+    platforms: [kubernetes, openshift]
+    controls: ["tenant-isolation/rbac"]
+    remediation: Keep the Slurm cluster in a namespace of its own, and take exec, attach, debug containers, pod changes, pod creation and workload writes there away from tenants, and nodes/proxy everywhere. The control, database, login, worker and REST pods hold keys, and a new pod can mount them.
+
+  - id: GPW-080
+    title: Slurm daemons can be reached from other namespaces
+    severity: medium
+    check: slurm-open-ports
+    platforms: [kubernetes, openshift]
+    controls: ["tenant-isolation/network"]
+    remediation: Add a NetworkPolicy that lets only the pods of the Slurm namespace and the namespaces that need it, such as that of the operator and of monitoring, reach slurmctld, slurmdbd and slurmrestd.

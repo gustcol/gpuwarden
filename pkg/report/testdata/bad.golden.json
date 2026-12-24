@@ -14,10 +14,10 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 86,
+    "ruleCount": 88,
     "bySeverity": {
       "critical": 10,
-      "high": 38,
+      "high": 40,
       "low": 7,
       "medium": 31
     },
@@ -601,7 +601,7 @@
       },
       {
         "id": "GPW-054",
-        "title": "Tenant identity can write DRA driver status, ResourceSlices or DeviceClasses",
+        "title": "Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses",
         "severity": "high",
         "platforms": [
           "kubernetes",
@@ -809,6 +809,28 @@
         "check": "kubelet-volumes"
       },
       {
+        "id": "GPW-081",
+        "title": "Slurm jobs can use GPUs that Kubernetes gives to other pods",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "gpu-two-schedulers"
+      },
+      {
+        "id": "GPW-082",
+        "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "kubevirt-passthrough"
+      },
+      {
         "id": "GPW-300",
         "title": "Pod in a confidential namespace does not use a confidential runtime class",
         "severity": "high",
@@ -965,13 +987,13 @@
     ]
   },
   "summary": {
-    "resources": 117,
-    "findings": 332,
+    "resources": 130,
+    "findings": 342,
     "bySeverity": {
-      "critical": 22,
-      "high": 86,
+      "critical": 23,
+      "high": 91,
       "low": 43,
-      "medium": 181
+      "medium": 185
     }
   },
   "findings": [
@@ -1010,6 +1032,24 @@
         "tenant-isolation/privilege"
       ],
       "fingerprint": "v1:07eb5dd8c3333cd0589909c3d2350db5679b8f764b0f343714f12e0ffaad372b"
+    },
+    {
+      "ruleId": "GPW-004",
+      "severity": "critical",
+      "title": "Privileged container",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "gpu-worker-0",
+        "apiVersion": "v1"
+      },
+      "message": "container slurmd runs privileged",
+      "remediation": "Drop privileged. A privileged container can reach every device on the node, GPUs included.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:c486d67d7d82faac7e023f84630826fd7f289cbbc657bd89356f86e2d676e4ab"
     },
     {
       "ruleId": "GPW-007",
@@ -1514,6 +1554,24 @@
         "tenant-isolation/network"
       ],
       "fingerprint": "v1:3a92e0173fc3a5cfcab872c4fff2abc0398b1c24903155229ae5af0af83b2d8d"
+    },
+    {
+      "ruleId": "GPW-010",
+      "severity": "high",
+      "title": "Tenant namespace without NetworkPolicy",
+      "namespace": "slurm-open",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "slurm-open",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no NetworkPolicy",
+      "remediation": "Add a default-deny NetworkPolicy and allow only the flows the tenant needs.",
+      "controls": [
+        "tenant-isolation/network"
+      ],
+      "fingerprint": "v1:c90b4c52ee8c9a193aab093dcadcfa7cec7ef938aa5efca49d90f097c99fd435"
     },
     {
       "ruleId": "GPW-010",
@@ -2290,6 +2348,24 @@
       "fingerprint": "v1:a2704b0be16d1ab691b7a0e69f46f5f485a1ee97e8e40c906691b5c22e42e59c"
     },
     {
+      "ruleId": "GPW-042",
+      "severity": "high",
+      "title": "Binding gives a tenant service account power over the cluster or another namespace",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "RoleBinding",
+        "namespace": "slurm-open",
+        "name": "slurm-debug",
+        "apiVersion": "rbac.authorization.k8s.io/v1"
+      },
+      "message": "grants Role slurm-debug in namespace slurm-open to ServiceAccount tenant-platform/ci: it can read secrets (resourceNames slurm-auth-slurm, slurm-auth-jwt, valid in every namespace), exec into pods",
+      "remediation": "Bind tenant service accounts to namespaced Roles in their own namespace. Take away wildcards, cluster-admin, secrets, pod creation, exec, attach and port-forward, writes on workload controllers, service account tokens, persistent volume creation, certificate approval, node writes, nodes/proxy, escalate, bind and impersonate (also when limited by resourceNames, since the names apply in every namespace), and writes on webhook configurations, the GPU operator ClusterPolicy and DRA device classes, NetworkPolicy writes, namespace update or patch (it can strip Pod Security labels), ResourceQuota and LimitRange changes, pods/ephemeralcontainers and admission policies. Also remove writes on CustomResourceDefinitions and APIServices, reading OAuth tokens and user identities, and all verbs on any resource (a wildcard verb always includes writes, so it is reported even when nothing else matches). Delete and deletecollection count wherever delete does. A grant to cluster-admin, or to a wildcard resource with a write or wildcard verb in every API group, the core group or a privilege-bearing group (rbac, admissionregistration, certificates, authentication, authorization, apiextensions, apiregistration, oauth.openshift.io, user.openshift.io, security.openshift.io), or an unscoped escalate, bind or impersonate on a wildcard resource, through a ClusterRoleBinding is reported as critical; a wildcard resource in other named API groups is high when it can write and is not reported when read-only (read-only access to secrets, OAuth tokens and identities is still high). A RoleBinding that gives a tenant service account a role in another namespace, or a broad group (system:authenticated, system:serviceaccounts) a role in any namespace, is reported too, as high, or as critical when that namespace is kube-system, an OpenShift, operator or declared platform namespace. RoleBindings in the account's own namespace are its own power and are not reported. A role that was not collected is reported as unreadable; collect Roles and ClusterRoles so it can be judged.",
+      "controls": [
+        "tenant-isolation/rbac"
+      ],
+      "fingerprint": "v1:dd559c9b08c6cef100449676bfab56409af91f2757a6d1938816e9088cd6ad8a"
+    },
+    {
       "ruleId": "GPW-043",
       "severity": "high",
       "title": "Tenant namespace has NetworkPolicies but no default-deny ingress, or one that allows all",
@@ -2652,7 +2728,25 @@
     {
       "ruleId": "GPW-054",
       "severity": "high",
-      "title": "Tenant identity can write DRA driver status, ResourceSlices or DeviceClasses",
+      "title": "Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "ClusterRoleBinding",
+        "namespace": "",
+        "name": "tenant-claim-binder",
+        "apiVersion": "rbac.authorization.k8s.io/v1"
+      },
+      "message": "grants ClusterRole tenant-claim-binder to ServiceAccount tenant-platform/trainer: it can change the allocation and reservation of any ResourceClaim (resourceclaims/binding, with resourceclaims/status)",
+      "remediation": "Leave these writes to DRA drivers, the scheduler and the platform. Only what binds claims needs resourceclaims/binding. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces.",
+      "controls": [
+        "tenant-isolation/gpu-dra"
+      ],
+      "fingerprint": "v1:114564c4789e41948271903e4dcc0420d960324deb3ce53979654127f4536e4a"
+    },
+    {
+      "ruleId": "GPW-054",
+      "severity": "high",
+      "title": "Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses",
       "namespace": "tenant-platform",
       "resource": {
         "kind": "ClusterRoleBinding",
@@ -2661,7 +2755,7 @@
         "apiVersion": "rbac.authorization.k8s.io/v1"
       },
       "message": "grants ClusterRole tenant-slice-writer to ServiceAccount tenant-platform/trainer: it can write ResourceSlices",
-      "remediation": "Leave these writes to DRA drivers and the platform. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces.",
+      "remediation": "Leave these writes to DRA drivers, the scheduler and the platform. Only what binds claims needs resourceclaims/binding. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces.",
       "controls": [
         "tenant-isolation/gpu-dra"
       ],
@@ -2882,6 +2976,42 @@
         "tenant-isolation/storage"
       ],
       "fingerprint": "v1:1ba030d63ec2c67132dac96f244147e2f54ab9391d2e36c2b6f28faceacf4964"
+    },
+    {
+      "ruleId": "GPW-081",
+      "severity": "high",
+      "title": "Slurm jobs can use GPUs that Kubernetes gives to other pods",
+      "namespace": "",
+      "resource": {
+        "kind": "Node",
+        "namespace": "",
+        "name": "slurm-gpu-node",
+        "apiVersion": "v1"
+      },
+      "message": "Slurm jobs and Kubernetes pods can end up on the same GPUs of this node: Slurm worker pod tenant-bad/gpu-worker-0 (privileged) can open GPUs it does not hold (whether Slurm is configured to hand them out, with a GPU GRES, is not known from this input), and the node has 4 of 4 nvidia.com/gpu that such a worker does not request, which Kubernetes can give to other pods; no taint keeps them off",
+      "remediation": "Keep the node for one scheduler. Either let the Slurm NodeSet request every GPU of the node (nvidia.com/gpu) or stop the device plugin from offering them there, or keep Slurm workers off the node. A taint counts only when an admission policy also stops tenants from tolerating it. If the pod named on a tainted node is your own Slurm worker, declare its namespace with --slurm-namespaces; that counts where the namespace holds the Controller or SlurmCluster. Configure the GPU GRES in Slurm only on nodes that are Slurm's alone. With slurm-bridge, restrict the toleration of slinky.slurm.net/managed-node with an admission policy.",
+      "controls": [
+        "tenant-isolation/gpu"
+      ],
+      "fingerprint": "v1:5cd905003a2c8fbe5b8f0daa635902c28042db0a1b2b12bb61a97ab4aa5193b4"
+    },
+    {
+      "ruleId": "GPW-082",
+      "severity": "high",
+      "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+      "namespace": "kubevirt",
+      "resource": {
+        "kind": "KubeVirt",
+        "namespace": "kubevirt",
+        "name": "kubevirt",
+        "apiVersion": "kubevirt.io/v1"
+      },
+      "message": "pods in 12 tenant namespaces (gpu-operator, slurm-open, tenant-bad, tenant-cc, tenant-dra and 7 more) can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod",
+      "remediation": "Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.\u003cresource\u003e to \"0\" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace.",
+      "controls": [
+        "tenant-isolation/gpu-access"
+      ],
+      "fingerprint": "v1:228c893c0a322bb178289080d53c173f1e79c5da85ec0c99b76d082a8f517fe7"
     },
     {
       "ruleId": "GPW-302",
@@ -3190,6 +3320,24 @@
         "tenant-isolation/resources"
       ],
       "fingerprint": "v1:091ced7a95f76ed1cdd341550d7b6291d08637bd90b29c09daa075d003f2114b"
+    },
+    {
+      "ruleId": "GPW-011",
+      "severity": "medium",
+      "title": "Tenant namespace without ResourceQuota",
+      "namespace": "slurm-open",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "slurm-open",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no ResourceQuota",
+      "remediation": "Add a ResourceQuota that caps GPU, CPU and memory for the tenant.",
+      "controls": [
+        "tenant-isolation/resources"
+      ],
+      "fingerprint": "v1:b8d049772daa86f30b4d67a125598c7793d24dc2ef4cfd3e57a5f0f0e032127e"
     },
     {
       "ruleId": "GPW-011",
@@ -3622,6 +3770,24 @@
         "tenant-isolation/privilege"
       ],
       "fingerprint": "v1:987c84a1ee25ccd455a1aa0fe0c154c9c917a300efe4d63fbf4ed010d616c2d6"
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "gpu-worker-0",
+        "apiVersion": "v1"
+      },
+      "message": "container slurmd does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:e257831350b3605cba046a28c7600e4d73587ae08abfee13b3b8f7c326a4d653"
     },
     {
       "ruleId": "GPW-012",
@@ -4351,6 +4517,24 @@
       "resource": {
         "kind": "Pod",
         "namespace": "tenant-bad",
+        "name": "gpu-worker-0",
+        "apiVersion": "v1"
+      },
+      "message": "container slurmd does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:937cbed64e2ba60f33e98f45f694b7990eb374f80c594f9c3a3b608e8ef34930"
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
         "name": "hardening-gaps",
         "apiVersion": "v1"
       },
@@ -4828,6 +5012,24 @@
         "tenant-isolation/pod-security"
       ],
       "fingerprint": "v1:22f9b5282b73f3cee8f382ccf13bef219da5067b7d94fb3a26bc96d853f7b6ad"
+    },
+    {
+      "ruleId": "GPW-022",
+      "severity": "medium",
+      "title": "Namespace without Pod Security Admission enforce label",
+      "namespace": "slurm-open",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "slurm-open",
+        "apiVersion": "v1"
+      },
+      "message": "namespace has no pod-security.kubernetes.io/enforce label",
+      "remediation": "Label the namespace pod-security.kubernetes.io/enforce=restricted (or baseline at the least). On OpenShift, SCC admission is the main control and this rule does not run when the platform is known.",
+      "controls": [
+        "tenant-isolation/pod-security"
+      ],
+      "fingerprint": "v1:c45ec5cb8aad1cfad4022e5b3355549332922f4bc75f1dd5d57ed782c5c3d700"
     },
     {
       "ruleId": "GPW-022",

@@ -217,13 +217,14 @@ func TestNamespaceFlagScopesTheGets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// ConfigMaps and the key broker objects are read everywhere: the device
-	// plugin config and the broker live outside the tenant namespace.
+	// ConfigMaps, the key broker objects and KubeVirt's are read everywhere:
+	// the device plugin config, the broker and KubeVirt live outside the
+	// tenant namespace.
 	// Everything else stays scoped.
 	for _, c := range f.calls {
 		line := strings.Join(c, " ")
 		if strings.Contains(line, "--all-namespaces") && !strings.Contains(line, "get configmaps ") &&
-			!strings.Contains(line, "get kbsconfigs.") && !strings.Contains(line, "get trusteeconfigs.") {
+			!strings.Contains(line, "get kbsconfigs.") && !strings.Contains(line, "get kubevirts.") && !strings.Contains(line, "get trusteeconfigs.") {
 			t.Errorf("--all-namespaces used with a namespace set: %s", line)
 		}
 	}

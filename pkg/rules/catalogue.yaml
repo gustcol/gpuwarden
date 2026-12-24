@@ -338,6 +338,13 @@ rules:
     controls: ["tenant-isolation/gpu"]
     remediation: Remove runtimeClassName from the workload, or request a GPU resource so the scheduler accounts for it. Enforce this with an admission policy that rejects the NVIDIA RuntimeClass on pods without a GPU request. Under that runtime NVIDIA_VISIBLE_DEVICES decides which GPUs the container sees, not the device plugin. In a pod where one container requests a GPU, set NVIDIA_VISIBLE_DEVICES=void on the others that do not need one.
 
+  - id: GPW-081
+    title: Slurm jobs can use GPUs that Kubernetes gives to other pods
+    severity: high
+    check: gpu-two-schedulers
+    controls: ["tenant-isolation/gpu"]
+    remediation: Keep the node for one scheduler. Either let the Slurm NodeSet request every GPU of the node (nvidia.com/gpu) or stop the device plugin from offering them there, or keep Slurm workers off the node. A taint counts only when an admission policy also stops tenants from tolerating it. If the pod named on a tainted node is your own Slurm worker, declare its namespace with --slurm-namespaces; that counts where the namespace holds the Controller or SlurmCluster. Configure the GPU GRES in Slurm only on nodes that are Slurm's alone. With slurm-bridge, restrict the toleration of slinky.slurm.net/managed-node with an admission policy.
+
   - id: GPW-052
     title: GPU workload outside the Kueue or Volcano queue and without a GPU quota
     severity: high
@@ -381,11 +388,11 @@ rules:
     remediation: Set spec.authOptions.mode to token (KubeRay 1.6 and later, Ray 2.52 or later), or set RAY_AUTH_MODE=token with a RAY_AUTH_TOKEN from a Secret on every Ray container, and keep the head Service as ClusterIP. Anyone who reaches the Ray head can run code with the cluster's GPUs. A finding that depends on a version the scanner cannot read is reported one severity step lower.
 
   - id: GPW-054
-    title: Tenant identity can write DRA driver status, ResourceSlices or DeviceClasses
+    title: Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses
     severity: high
     check: dra-write
     controls: ["tenant-isolation/gpu-dra"]
-    remediation: Leave these writes to DRA drivers and the platform. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces.
+    remediation: Leave these writes to DRA drivers, the scheduler and the platform. Only what binds claims needs resourceclaims/binding. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces.
 
   - id: GPW-055
     title: Every user can create or change batch workloads cluster wide
@@ -512,6 +519,13 @@ rules:
     check: kubelet-volumes
     controls: ["tenant-isolation/storage"]
     remediation: Remove the host path and use a PersistentVolumeClaim, or remove the PersistentVolume that names it. These directories hold the mounted volumes and tokens of every pod on the node. A CSI node plugin in its own namespace needs --platform-namespaces. A kubelet with another root directory is not recognized.
+
+  - id: GPW-082
+    title: Any pod can request a GPU that is permitted for KubeVirt passthrough
+    severity: high
+    check: kubevirt-passthrough
+    controls: ["tenant-isolation/gpu-access"]
+    remediation: Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.<resource> to "0" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace.
 
   - id: GPW-300
     title: Pod in a confidential namespace does not use a confidential runtime class
