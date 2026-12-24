@@ -24,6 +24,12 @@ var notPodAnnotations = []string{
 	"k8s.gpu.nvidia.com/claim", "nvidia.com/imex-channel", "k8s.device-plugin.nvidia.com/imex-channel",
 	// The prefix of the extended resources of DeviceClasses.
 	"deviceclass.resource.kubernetes.io/",
+	// The taint key slurm-bridge puts on a node (GPW-081).
+	bridgeTaint,
+	// Labels of slurm-bridge (GPW-081).
+	bridgeExternalNode, bridgeJobLabel,
+	// Resource names of the Intel device plugin (GPW-081).
+	"gpu.intel.com/i915", "gpu.intel.com/xe", "gpu.intel.com/dxg",
 	// The API group of the KubeVirt object.
 	"kubevirt.io/",
 	// Annotations of NetworkAttachmentDefinitions, policies, StorageClasses,

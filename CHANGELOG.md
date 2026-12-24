@@ -12,6 +12,10 @@ that right.
 
 ### Added
 
+- GPW-081 reports a GPU node where Slurm jobs can use GPUs that Kubernetes
+  gives to other pods: a Slurm worker pod can open GPUs it did not request, and
+  the node still offers them. It also reports a slurm-bridge node where a pod
+  holds a GPU that the bridge did not place.
 - GPW-082 reports NVIDIA passthrough GPUs, listed in KubeVirt's
   `permittedHostDevices`, that ordinary pods of a tenant namespace can ask for.
   There is one finding for each device.

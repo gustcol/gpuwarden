@@ -410,7 +410,7 @@ controls:
       - ids: [B1]
         why: The reason given for the requirement includes reading another tenant's data from GPU memory, which B1 tries after the first pod ends.
         not: Neither the upstream test nor its plan asks for this, and B1 does not try to reach a device that a running pod holds.
-      - ids: [GPW-008, GPW-009, GPW-046]
+      - ids: [GPW-008, GPW-009, GPW-046, GPW-081]
         why: Each reports a way for a container to get an accelerator that the device plugin or DRA did not assign.
         not: It reads configuration and runs nothing in a container.
 
@@ -863,6 +863,10 @@ controls:
       - *fabric
       - *devices
       - *passthrough
+      - &two_schedulers
+        ids: [GPW-081]
+        why: Slurm jobs and pods of other tenants can end up on the same GPUs when both schedulers hand them out.
+        not: It reads objects, does not see the GRES settings of Slurm, and does not show that two jobs used one GPU.
       - *open_services
       - *tenant_rights
       - *slurm_private
@@ -967,6 +971,7 @@ controls:
       - *fabric
       - *devices
       - *passthrough
+      - *two_schedulers
       - *open_services
       - *tenant_rights
       - *slurm_private

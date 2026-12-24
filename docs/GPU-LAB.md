@@ -208,6 +208,18 @@ The NVIDIA trust anchor is taken from NVIDIA's key set during the run, which is
 trust in that TLS connection and no more. Set `NVIDIA_ROOT=<pem>` to use a
 certificate you kept. See [Attestation evidence](GUIDE.md#attestation-evidence).
 
+## Two schedulers on one GPU
+
+`lab/gpu/two-schedulers.sh KUBECONFIG GPUWARDEN` checks GPW-081 on a k3s node
+that offers one `nvidia.com/gpu`, in a few minutes. It installs no Slurm: a
+stand-in `NodeSet` definition and a `slurmd` pod are what the rule reads. Its
+positive control runs that pod privileged, without a request, next to a tenant
+pod that holds the GPU. It removes what it made.
+
+On 2026-12-24 all six cases passed on a k3s node with one NVIDIA A100 and GPU
+Operator v26.7.3. Both pods ran on the one GPU, and the script left no taint
+behind. Changes to the rule after that run are covered by unit tests only.
+
 ## CDI annotations
 
 `lab/gpu/cdi-annotation.sh KUBECONFIG` is not one of the sessions. It takes a

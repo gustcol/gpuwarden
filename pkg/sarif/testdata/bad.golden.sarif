@@ -1615,6 +1615,28 @@
               }
             },
             {
+              "id": "GPW-081",
+              "shortDescription": {
+                "text": "Slurm jobs can use GPUs that Kubernetes gives to other pods"
+              },
+              "fullDescription": {
+                "text": "Keep the node for one scheduler. Either let the Slurm NodeSet request every GPU of the node (nvidia.com/gpu) or stop the device plugin from offering them there, or keep Slurm workers off the node. A taint counts only when an admission policy also stops tenants from tolerating it. If the pod named on a tainted node is your own Slurm worker, declare its namespace with --slurm-namespaces; that counts where the namespace holds the Controller or SlurmCluster. Configure the GPU GRES in Slurm only on nodes that are Slurm's alone. With slurm-bridge, restrict the toleration of slinky.slurm.net/managed-node with an admission policy."
+              },
+              "help": {
+                "text": "Keep the node for one scheduler. Either let the Slurm NodeSet request every GPU of the node (nvidia.com/gpu) or stop the device plugin from offering them there, or keep Slurm workers off the node. A taint counts only when an admission policy also stops tenants from tolerating it. If the pod named on a tainted node is your own Slurm worker, declare its namespace with --slurm-namespaces; that counts where the namespace holds the Controller or SlurmCluster. Configure the GPU GRES in Slurm only on nodes that are Slurm's alone. With slurm-bridge, restrict the toleration of slinky.slurm.net/managed-node with an admission policy."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "tenant-isolation/gpu"
+                ],
+                "security-severity": "8.0"
+              }
+            },
+            {
               "id": "GPW-082",
               "shortDescription": {
                 "text": "Any pod can request a GPU that is permitted for KubeVirt passthrough"
@@ -2009,6 +2031,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "07eb5dd8c3333cd0589909c3d2350db5679b8f764b0f343714f12e0ffaad372b",
             "primaryLocationLineHash": "46f1fdd6b3d00170754b8a654847abd6:1"
+          }
+        },
+        {
+          "ruleId": "GPW-004",
+          "ruleIndex": 4,
+          "level": "error",
+          "message": {
+            "text": "Pod tenant-bad/gpu-worker-0: container slurmd runs privileged"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/two-schedulers.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 23
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "c486d67d7d82faac7e023f84630826fd7f289cbbc657bd89356f86e2d676e4ab",
+            "primaryLocationLineHash": "476aeba6cc4354ae337d95c7b5a56d09:1"
           }
         },
         {
@@ -4637,8 +4684,33 @@
           }
         },
         {
-          "ruleId": "GPW-082",
+          "ruleId": "GPW-081",
           "ruleIndex": 73,
+          "level": "error",
+          "message": {
+            "text": "Node slurm-gpu-node: Slurm jobs and Kubernetes pods can end up on the same GPUs of this node: Slurm worker pod tenant-bad/gpu-worker-0 (privileged) can open GPUs it does not hold (whether Slurm is configured to hand them out, with a GPU GRES, is not known from this input), and the node has 4 of 4 nvidia.com/gpu that such a worker does not request, which Kubernetes can give to other pods; no taint keeps them off"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/two-schedulers.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "5cd905003a2c8fbe5b8f0daa635902c28042db0a1b2b12bb61a97ab4aa5193b4",
+            "primaryLocationLineHash": "a20206f1eacf3a52fe7746d8da33a7df:1"
+          }
+        },
+        {
+          "ruleId": "GPW-082",
+          "ruleIndex": 74,
           "level": "error",
           "message": {
             "text": "KubeVirt kubevirt/kubevirt: pods in 11 tenant namespaces (gpu-operator, tenant-bad, tenant-cc, tenant-dra, tenant-dra-admin and 6 more) can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod"
@@ -4663,7 +4735,7 @@
         },
         {
           "ruleId": "GPW-302",
-          "ruleIndex": 76,
+          "ruleIndex": 77,
           "level": "error",
           "message": {
             "text": "Pod tenant-cc/cc-override: confidential pod sets these Kata options by annotation: kernel; whether the node accepts them depends on its Kata configuration, which was not read (evidence: configured)"
@@ -4688,7 +4760,7 @@
         },
         {
           "ruleId": "GPW-305",
-          "ruleIndex": 79,
+          "ruleIndex": 80,
           "level": "error",
           "message": {
             "text": "Pod tenant-cc/cc-gpu: confidential GPU pod runs on node \"cc-node-off\", which reports the confidential computing state \"off\" (evidence: reported by the node)"
@@ -6312,6 +6384,31 @@
           }
         },
         {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-bad/gpu-worker-0: container slurmd does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/two-schedulers.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 23
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "e257831350b3605cba046a28c7600e4d73587ae08abfee13b3b8f7c326a4d653",
+            "primaryLocationLineHash": "353ecfe9094da248c9899816ee78b7ec:1"
+          }
+        },
+        {
           "ruleId": "GPW-013",
           "ruleIndex": 13,
           "level": "warning",
@@ -7284,6 +7381,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "e62d75a106def85a5cb6769f5cc73fe700d53c439df8c4d315f4bd90357b2ccf",
             "primaryLocationLineHash": "acc0d0ab7b4d80b445a59c69b8a364d6:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-bad/gpu-worker-0: container slurmd does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/two-schedulers.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 23
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "937cbed64e2ba60f33e98f45f694b7990eb374f80c594f9c3a3b608e8ef34930",
+            "primaryLocationLineHash": "7cf8fc23cd3b63f06d503e7968814639:1"
           }
         },
         {
@@ -8988,7 +9110,7 @@
         },
         {
           "ruleId": "GPW-301",
-          "ruleIndex": 75,
+          "ruleIndex": 76,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-dev: runtime class \"kata-qemu-coco-dev\" uses handler \"kata-qemu-coco-dev\", a development class that runs without a trusted execution environment (evidence: configured)"
@@ -9013,7 +9135,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 77,
+          "ruleIndex": 78,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-dev: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -9038,7 +9160,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 77,
+          "ruleIndex": 78,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-override: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -9063,7 +9185,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 77,
+          "ruleIndex": 78,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-gpu: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -9088,7 +9210,7 @@
         },
         {
           "ruleId": "GPW-304",
-          "ruleIndex": 78,
+          "ruleIndex": 79,
           "level": "warning",
           "message": {
             "text": "Node cc-node-failed: GPU node reports a failed confidential computing mode change (evidence: reported by the node)"
@@ -9113,7 +9235,7 @@
         },
         {
           "ruleId": "GPW-306",
-          "ruleIndex": 80,
+          "ruleIndex": 81,
           "level": "warning",
           "message": {
             "text": "ClusterPolicy cc-cluster-policy: Kata sandbox workloads are on and ccManager is not enabled, so the operator does not set the GPU confidential computing mode (evidence: configured)"
@@ -9138,7 +9260,7 @@
         },
         {
           "ruleId": "GPW-307",
-          "ruleIndex": 81,
+          "ruleIndex": 82,
           "level": "warning",
           "message": {
             "text": "Node cc-node-shared: GPU node reports confidential computing mode on together with 4 replicas per GPU (evidence: reported by the node)"
@@ -9163,7 +9285,7 @@
         },
         {
           "ruleId": "GPW-308",
-          "ruleIndex": 82,
+          "ruleIndex": 83,
           "level": "warning",
           "message": {
             "text": "KbsConfig trustee-operator-system/kbsconfig: a key broker runs in the cluster that also runs confidential workloads, so whoever administers this cluster controls which keys are released (evidence: configured)"
@@ -9188,7 +9310,7 @@
         },
         {
           "ruleId": "GPW-309",
-          "ruleIndex": 83,
+          "ruleIndex": 84,
           "level": "warning",
           "message": {
             "text": "Node cc-node-shared: node in confidential computing mode offers both nvidia.com/pgpu and nvidia.com/gpu (evidence: reported by the node)"
@@ -9213,7 +9335,7 @@
         },
         {
           "ruleId": "GPW-320",
-          "ruleIndex": 84,
+          "ruleIndex": 85,
           "level": "warning",
           "message": {
             "text": "APIServer cluster: the cluster stores Secrets in etcd without encryption (spec.encryption.type is not set or identity) (evidence: configured)"
@@ -10263,7 +10385,7 @@
         },
         {
           "ruleId": "GPW-321",
-          "ruleIndex": 85,
+          "ruleIndex": 86,
           "level": "note",
           "message": {
             "text": "StorageClass longhorn-plain: tenant volumes use a StorageClass of provisioner \"driver.longhorn.io\" that does not turn on volume encryption; used by namespaces tenant-bad (evidence: configured)"
@@ -10288,7 +10410,7 @@
         },
         {
           "ruleId": "GPW-322",
-          "ruleIndex": 86,
+          "ruleIndex": 87,
           "level": "note",
           "message": {
             "text": "ConfigMap kube-system/cilium-config: Cilium transparent encryption is off (neither WireGuard nor IPsec is enabled), so pod traffic between nodes is not encrypted by the network plugin (evidence: configured)"

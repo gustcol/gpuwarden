@@ -1606,7 +1606,7 @@ Things worth knowing about these rules:
   scanned like any other one, and unlike system namespaces they are not
   skipped. What changes for them:
   - They are not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056
-    to 066, 068, 072 and 082: they are not counted among the tenants that use GPUs or share a
+    to 066, 068, 072, 081 and 082: they are not counted among the tenants that use GPUs or share a
     network, their workloads and service accounts do not get the tenant
     findings, and a flawed component in them is ranked as part of the platform.
   - GPU sharing configs and the Multus config in them are read as the
@@ -1624,12 +1624,12 @@ Things worth knowing about these rules:
   force, and `<name>.shared`. GPW-009 and GPW-047 are stricter, see above. A node is a
   GPU node when one of them is allocatable with a positive quantity, and a pod
   asks for a GPU when it requests or limits one.
-- GPW-035 to GPW-038 see pods across namespaces. With `--namespace` a live scan
+- GPW-035 to GPW-038 and GPW-081 see pods across namespaces. With `--namespace` a live scan
   also reads pods and DaemonSets from every namespace (nodes, ConfigMaps and
   ClusterPolicy were cluster wide already), evaluates on all of it, and keeps
   the findings that name the requested namespace. The extra objects are not
   counted in `summary.resources`. If that cluster-wide read is refused, the
-  four rules are listed as not collected and the scan exits 3.
+  rules are listed as not collected and the scan exits 3.
 - GPW-048 is the per node counterpart of GPW-035 and GPW-036. Those read the
   device plugin config and report on the ClusterPolicy once per tenant; GPW-048
   reads the labels GPU Feature Discovery puts on each node and reports on the
@@ -2525,6 +2525,123 @@ What was run and what was only read:
   reported it. With `yes` the job was refused and GPW-100 was silent.
 - Read only, not run: Soperator 5.0.0, from its source.
 - CoreWeave SUNK is not public, and its configuration is not read.
+
+### One GPU, two schedulers (GPW-081)
+
+Kubernetes counts the GPUs that pods request. A Slurm worker pod that can open a
+GPU without requesting it is not in that count, so the kubelet can give the same
+GPU to another pod while Slurm runs a job on it. GPW-081 reports the node, once,
+with severity high. It runs on a `--live` or `--dir` Kubernetes scan.
+
+A Slurm worker is a pod with a `slurmd` container in a namespace that holds a
+`Controller` or `NodeSet` of Slinky, or a `SlurmCluster` of Soperator. Both
+operators make `slurmd` privileged
+([Slinky 1.3.1](https://github.com/SlinkyProject/slurm-operator/blob/v1.3.1/internal/builder/workerbuilder/worker_app.go),
+[Soperator 5.0.0](https://github.com/nebius/soperator/blob/5.0.0/internal/render/worker/container.go)).
+
+The node is reported when all of these hold:
+
+- A worker on it can open GPUs it does not hold: it is privileged, or it asks
+  for devices as mounts under `/var/run/nvidia-container-devices`, or it sets
+  `NVIDIA_VISIBLE_DEVICES` and requests no GPU.
+- The node's `status.allocatable` has a GPU that this worker does not request.
+  Each worker is compared on its own. What another pod on the node requests, a
+  worker or not, is still open to it.
+- No taint keeps other pods off.
+
+A worker that requests every GPU of its node is fine, privileged or not: there
+is nothing left for Kubernetes to give. The privileged pod is still GPW-004, and
+it can still open every device of the node.
+
+Slurm only hands out GPUs for which a
+[GRES](https://slurm.schedmd.com/gres.html) is configured. The finding says that
+both can hand the GPUs out when the worker requests one, or when the Slurm
+configuration in the scan names a GPU. When a Slinky configuration was read in
+full and names none, the node is listed as not judged: CPU jobs on a privileged
+worker can still open the devices, which is GPW-004. When the configuration is
+not known, the finding stays and says that the two can end up on the same GPUs.
+For Soperator a GPU is often not known this way, because the scanner reads its
+ConfigMap and not the `Gres` of its node sets. It is also not known when the
+`NodeSet` that owns the worker is not in the input.
+
+What counts as a GPU is narrower here than in the quota rules. A renamed or
+shared resource counts when the sharing config that names it is in a platform
+namespace, because a tenant can write a config of its own that renames anything.
+Of `gpu.intel.com/` only `i915`, `xe` and `dxg` count: the other names are
+memory, shares of a GPU, or the monitoring resources.
+
+A taint counts as keeping pods off when its effect is `NoSchedule` or
+`NoExecute` and its key is not `nvidia.com/gpu`, `node.kubernetes.io/*` or
+`node-role.kubernetes.io/*`. Any pod author can add the toleration, unless an
+admission rule stops them, and the scanner does not read admission rules. So:
+
+- a tainted node where a pod that is not Slurm's already holds a GPU is reported
+- a tainted node without one is listed as not judged, not as clean
+
+Which pods are Slurm's is your call, not the pod's. A tenant can make a pod with
+a container named `slurmd`, and a Slurm custom resource in its own namespace. So
+neither takes a finding away. Only a `slurmd` pod in a namespace that you name
+with `--slurm-namespaces`, and that holds a `Controller` or `SlurmCluster`,
+counts as Slurm's. If your own worker requests some GPUs of a tainted or
+bridged node, declare its namespace. The finding suggests it only where that
+would change something.
+
+[slurm-bridge 1.3.1](https://github.com/SlinkyProject/slurm-bridge/tree/v1.3.1)
+taints the nodes Slurm also knows with `slinky.slurm.net/managed-node`, and Slurm
+counts only the pods its scheduler places
+([limitations](https://github.com/SlinkyProject/slurm-bridge/blob/v1.3.1/docs/usermanagement.md#limitations)).
+A pod that holds a GPU on such a node is reported, with or without a worker pod,
+unless it names the bridge's scheduler and has the label
+`scheduler.slinky.slurm.net/slurm-jobid`, as the bridge leaves the pods it
+places. The bridge's webhooks
+([configuration](https://github.com/SlinkyProject/slurm-bridge/blob/v1.3.1/helm/slurm-bridge/templates/admission/webhook.yaml))
+clear a preset node name on a new pod that names its scheduler and reject one
+that sets the label, outside `kube-system` and the bridge's own namespace. The
+scanner does not check that they run, so such pods are listed in a note.
+
+A node with the label `scheduler.slinky.slurm.net/external-node` is one the
+bridge registers in Slurm itself. It starts no `slurmd` there
+([hybrid nodes](https://github.com/SlinkyProject/slurm-bridge/blob/v1.3.1/docs/native-hybrid-nodes.md)),
+so the bridge taint alone reports nothing on it. This relies on tenants having
+no right to change node labels, which is the normal setup. A worker pod on such
+a node is still judged.
+
+Also not judged, and listed as such:
+
+- a worker that requests GPUs and also sets `NVIDIA_VISIBLE_DEVICES`
+- a worker that sets the variable where the ClusterPolicy turns it off for
+  unprivileged containers
+- a variable that comes from a Secret, or from a ConfigMap that was not read
+- an unprivileged worker that mounts GPU device paths and requests no GPU
+- a node that was not read or has no `status.allocatable`, and an allocatable
+  quantity that cannot be read
+- GPUs that are handed out through DRA only, and a ResourceClaim that was not
+  read
+- ConfigMaps or DRA objects that the API refused
+- a resource on the node that may be a GPU and is not counted: a name from a
+  sharing config outside a platform namespace, an `amd.com/` name other than
+  `amd.com/gpu`, or another name next to a plain GPU resource that offers none
+- a pod that requests an Intel `_monitoring` resource, which opens every Intel
+  GPU of the node
+  ([plugin options](https://github.com/intel/intel-device-plugins-for-kubernetes/blob/v0.34.0/cmd/gpu_plugin/README.md))
+- a ResourceSlice of a GPU driver that names no single node
+- outside a live scan, Slurm objects with no worker that can be tied to a Node
+  in the input. A manifest has no `nodeName` before its pod is scheduled
+- a `slurmd` container in a namespace where no Slurm custom resource was read,
+  owned by a Slinky `NodeSet`, or anywhere outside `--namespace`
+
+Limits:
+
+- A worker that runs outside Kubernetes, as in a hybrid setup, is seen only
+  through the slurm-bridge taint.
+- A worker whose container has another name is not seen.
+- A variable that is set in the image is not seen, and whether the NVIDIA
+  runtime runs the worker is not checked for the variable.
+- Not run against a real Slinky or Soperator cluster. CoreWeave SUNK is not
+  public and is not recognized.
+
+GPW-081 is about the node. On the same worker, GPW-004 reports the privileged
+container and GPW-009 the variable or mount without a request.
 
 ## InfiniBand
 
