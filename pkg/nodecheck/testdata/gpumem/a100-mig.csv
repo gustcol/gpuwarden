@@ -1,0 +1,2 @@
+index, name, pci.bus_id, driver_version, mig.mode.current, ecc.mode.current, ecc.mode.pending, ecc.errors.uncorrected.volatile.total, ecc.errors.uncorrected.aggregate.total, remapped_rows.pending, remapped_rows.failure, retired_pages.pending
+0, NVIDIA A100-SXM4-40GB, 00000000:07:00.0, 620.70.10, Enabled, Enabled, Enabled, 0, 0, No, No, [N/A]
