@@ -1173,6 +1173,10 @@ Notes on GPW-046, GPW-047 and GPW-052:
   is not warned about. Their presence is judged by the objects read, so an
   installed Kueue with no queue defined looks like none. A list that is refused
   makes GPW-052 run on what it has and the scan incomplete.
+- A quota on a renamed GPU resource counts for GPW-052 when the rename comes
+  from the platform: the config a ClusterPolicy points at, or a device plugin
+  in a platform namespace. Name other plugin namespaces with
+  `--platform-namespaces`. A tenant's config cannot make a quota count.
 - The field names these rules rely on are written from vendor documentation
   and are kept in `pkg/rules/checks_gpuaccess.go`, marked "confirm on lab
   cluster".

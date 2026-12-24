@@ -6,6 +6,14 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Security
+
+- A sharing config in a tenant namespace could rename GPUs to `cpu`, so that an
+  ordinary CPU quota counted as a GPU quota and GPW-052 reported nothing. Only
+  the platform's sharing configs now decide which quota is a GPU quota. If your
+  device plugin runs outside those namespaces, name its namespace with
+  `--platform-namespaces`.
+
 ### Added
 
 - `scan --platform-subjects User:name,Group:name` (`platformSubjects` in the
