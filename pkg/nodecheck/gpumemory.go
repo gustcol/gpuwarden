@@ -1,0 +1,339 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package nodecheck
+
+// The GPU memory checks report how the memory of each GPU is protected against
+// errors, and whether the IOMMU limits what a GPU can reach. node-check runs no
+// command, so the GPU side comes from saved nvidia-smi output.
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// The columns that are judged, by the names nvidia-smi --help-query-gpu gives
+// them. A file may have more.
+const (
+	colIndex     = "index"
+	colECC       = "ecc.mode.current"
+	colECCNext   = "ecc.mode.pending"
+	colVolatile  = "ecc.errors.uncorrected.volatile.total"
+	colAggregate = "ecc.errors.uncorrected.aggregate.total"
+	colRemap     = "remapped_rows.pending"
+	colFailure   = "remapped_rows.failure"
+	colRetire    = "retired_pages.pending"
+)
+
+// What is found on a GPU, in the order it is reported.
+const (
+	eccOff       = "ECC is off"
+	eccToOff     = "ECC is on now and set to be off after the next reboot"
+	eccToOn      = "ECC is off now and set to be on after the next reboot"
+	remapFailed  = "row remapping failed"
+	remapWaits   = "row remapping waits for a GPU reset"
+	retireWaits  = "page retirement waits for a reboot"
+	newErrors    = "uncorrectable ECC errors since the driver was loaded"
+	gpuMemoryHow = "nvidia-smi --query-gpu CSV output with the columns the guide lists"
+)
+
+var memoryProblems = []string{eccOff, eccToOff, eccToOn, remapFailed, remapWaits, retireWaits, newErrors}
+
+type memoryReport struct {
+	found       map[string][]string // problem to GPU indexes
+	unsupported []string            // GPUs without ECC
+	past        []string            // GPUs with errors before the driver was loaded
+	unread      []string            // GPUs with a value that is not judged
+	broken      int                 // rows that are no rows
+	gpus        map[string]bool
+}
+
+func add(list []string, v string) []string {
+	if slices.Contains(list, v) {
+		return list
+	}
+	return append(list, v)
+}
+
+// notAvailable is how nvidia-smi says that a GPU has no such value.
+func notAvailable(v string) bool {
+	return v == "[N/A]" || v == "N/A" || v == "[Not Supported]"
+}
+
+// parseGPUMemory reads the CSV output, or gives nil when it is not that.
+func parseGPUMemory(data []byte) *memoryReport {
+	m := &memoryReport{found: map[string][]string{}, gpus: map[string]bool{}}
+	var header string
+	col := map[string]int{}
+	width := 0
+	for _, line := range strings.Split(strings.TrimPrefix(string(data), "\ufeff"), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || line == header && header != "" {
+			continue
+		}
+		fields := strings.Split(line, ",")
+		for i := range fields {
+			fields[i] = strings.TrimSpace(fields[i])
+		}
+		if header == "" {
+			header, width = line, len(fields)
+			for i, f := range fields {
+				col[f] = i
+			}
+			for _, c := range []string{colIndex, colECC, colECCNext, colVolatile, colAggregate, colRemap, colFailure, colRetire} {
+				if _, ok := col[c]; !ok {
+					return nil
+				}
+			}
+			continue
+		}
+		if len(fields) != width {
+			m.broken++
+			continue
+		}
+		index, err := strconv.ParseUint(fields[col[colIndex]], 10, 16)
+		if err != nil {
+			m.broken++
+			continue
+		}
+		m.row(strconv.FormatUint(index, 10), func(c string) string { return fields[col[c]] })
+	}
+	if len(m.gpus) == 0 {
+		return nil
+	}
+	return m
+}
+
+func (m *memoryReport) row(gpu string, value func(string) string) {
+	m.gpus[gpu] = true
+	bad := func(problem string) { m.found[problem] = add(m.found[problem], gpu) }
+	unread := func() { m.unread = add(m.unread, gpu) }
+
+	mode, next := value(colECC), value(colECCNext)
+	switch {
+	case mode == "Enabled":
+		if next == "Disabled" {
+			bad(eccToOff)
+		} else if next != "Enabled" {
+			unread()
+		}
+	case mode == "Disabled":
+		bad(eccOff)
+		if next == "Enabled" {
+			bad(eccToOn)
+		} else if next != "Disabled" {
+			unread()
+		}
+	case notAvailable(mode) && notAvailable(next):
+		m.unsupported = add(m.unsupported, gpu)
+	default:
+		unread()
+	}
+	count := func(c string) uint64 {
+		v := value(c)
+		n, err := strconv.ParseUint(v, 10, 64)
+		// Without ECC there is nothing to count.
+		if err != nil && (mode == "Enabled" || !notAvailable(v)) {
+			unread()
+		}
+		if err != nil {
+			return 0
+		}
+		return n
+	}
+	now, ever := count(colVolatile), count(colAggregate)
+	switch {
+	case now > 0:
+		bad(newErrors)
+	case ever > 0:
+		m.past = add(m.past, gpu)
+	}
+	// A model without row remapping or page retirement says N/A.
+	for _, p := range []struct{ column, problem string }{
+		{colFailure, remapFailed}, {colRemap, remapWaits}, {colRetire, retireWaits},
+	} {
+		switch v := value(p.column); {
+		case v == "Yes":
+			bad(p.problem)
+		case v != "No" && !notAvailable(v):
+			unread()
+		}
+	}
+}
+
+func gpuList(gpus []string) string { return "GPU " + strings.Join(gpus, ", ") }
+
+// judgeGPUMemory judges saved query output on a node with so many GPU devices.
+func judgeGPUMemory(data []byte, devices int) Result {
+	m := parseGPUMemory(data)
+	if m == nil {
+		return unknown("the file does not read as " + gpuMemoryHow)
+	}
+	var bad, notes, unjudged []string
+	for _, p := range memoryProblems {
+		if gpus := m.found[p]; len(gpus) > 0 {
+			bad = append(bad, p+" on "+gpuList(gpus))
+		}
+	}
+	if len(m.unread) > 0 {
+		unjudged = append(unjudged, "a value of "+gpuList(m.unread)+" can't be read and is not judged")
+	}
+	if m.broken > 0 {
+		unjudged = append(unjudged, fmt.Sprintf("%d lines of the file can't be read and are not judged", m.broken))
+	}
+	if len(m.gpus) < devices {
+		unjudged = append(unjudged, fmt.Sprintf("the file lists %d of %d GPUs", len(m.gpus), devices))
+	}
+	if len(m.unsupported) > 0 {
+		notes = append(notes, "no ECC support on "+gpuList(m.unsupported)+", so this is not a clean result")
+	}
+	if len(m.past) > 0 {
+		notes = append(notes, "uncorrectable ECC errors earlier in the life of "+gpuList(m.past))
+	}
+	message := func(parts ...[]string) string { return strings.Join(slices.Concat(parts...), "; ") }
+	switch {
+	case len(bad) > 0:
+		return Result{State: Warning, Message: message(bad, unjudged, notes)}
+	case len(unjudged) > 0:
+		return unknown(message(unjudged, notes))
+	case len(m.unsupported) > 0:
+		return Result{State: NotApplicable, Message: message(notes)}
+	}
+	return Result{State: OK, Message: message([]string{"node reports ECC on, with no change or repair waiting"}, notes)}
+}
+
+// hasGPU says whether the node has an NVIDIA GPU, by its device files or else
+// on the PCI bus, and how many device files there are.
+func (h *host) hasGPU() (there bool, devices int, early *Result) {
+	gpus, err := h.gpuDevices()
+	if err != nil {
+		r := unknown("/dev could not be read")
+		return false, 0, &r
+	}
+	if len(gpus) > 0 {
+		return true, len(gpus), nil
+	}
+	there, err = h.nvidiaPCI()
+	if err != nil {
+		r := unknown("a PCI device could not be read")
+		return false, 0, &r
+	}
+	return there, 0, nil
+}
+
+func (h *host) gpuMemory() Result {
+	file := h.opt.GPUMemoryFile
+	if file == "" {
+		return Result{State: NotApplicable, Message: "not looked at: no --gpu-memory-file"}
+	}
+	there, devices, early := h.hasGPU()
+	switch {
+	case early != nil:
+		return *early
+	case !there:
+		return Result{State: NotApplicable}
+	}
+	return h.judgeSaved(file, func(data []byte) Result { return judgeGPUMemory(data, devices) })
+}
+
+// gpuIOMMU looks at the IOMMU group of every NVIDIA GPU on the PCI bus. It is
+// asked for with --gpu-memory-file, like gpu-memory, so that a node does not
+// change its state without being asked: many GPU hosts run with iommu=pt.
+func (h *host) gpuIOMMU() Result {
+	if h.opt.GPUMemoryFile == "" {
+		return Result{State: NotApplicable}
+	}
+	const dir = "sys/bus/pci/devices"
+	names, err := h.names(dir)
+	if missing(err) {
+		return Result{State: NotApplicable}
+	}
+	if err != nil {
+		return unknown("/" + dir + " could not be read")
+	}
+	var gpus, off, through, unread int
+	for _, name := range names {
+		at := dir + "/" + name
+		read := func(file string) (string, error) {
+			data, _, err := h.read(at + "/" + file)
+			return strings.TrimSpace(string(data)), err
+		}
+		vendor, err := read("vendor")
+		if err == nil && vendor != "0x10de" {
+			continue
+		}
+		var class string
+		if err == nil {
+			class, err = read("class")
+		}
+		if err != nil {
+			unread++
+			continue
+		}
+		if !strings.HasPrefix(class, "0x03") { // display controllers
+			continue
+		}
+		gpus++
+		if _, err := h.stat(at + "/iommu_group"); missing(err) {
+			off++
+			continue
+		} else if err != nil {
+			unread++
+			continue
+		}
+		// VFIO without an IOMMU makes a group too, and names it so.
+		if group, err := read("iommu_group/name"); err == nil && group == "vfio-noiommu" {
+			off++
+			continue
+		}
+		// VFIO puts its own translation in place of the default one.
+		if h.boundToVFIO(at) {
+			continue
+		}
+		switch kind, err := read("iommu_group/type"); {
+		case err != nil:
+			unread++
+		case kind == "identity":
+			through++
+		case kind != "DMA" && kind != "DMA-FQ" && kind != "blocked":
+			unread++
+		}
+	}
+	if gpus == 0 && unread == 0 {
+		return Result{State: NotApplicable}
+	}
+	f, early := h.ccState()
+	switch {
+	case early != nil:
+		return *early
+	case f.flags["hypervisor"]:
+		return Result{State: NotApplicable, Message: "not judged: in a virtual machine the IOMMU that limits the GPU is the host's and can't be seen"}
+	}
+	var bad []string
+	if off > 0 {
+		bad = append(bad, fmt.Sprintf("%d of %d NVIDIA GPUs have no IOMMU group, so the IOMMU is off for them", off, gpus))
+	}
+	if through > 0 {
+		bad = append(bad, fmt.Sprintf("%d of %d NVIDIA GPUs are in IOMMU pass-through, so their DMA is not limited", through, gpus))
+	}
+	switch {
+	case len(bad) > 0:
+		return Result{State: Warning, Message: strings.Join(bad, "; ")}
+	case unread > 0:
+		return unknown("the IOMMU setting of a PCI device can't be read and is not judged")
+	}
+	return Result{State: OK, Message: "node reports the IOMMU on for every NVIDIA GPU"}
+}
+
+func (h *host) boundToVFIO(device string) bool {
+	full, err := h.resolve(device)
+	if err != nil {
+		return false
+	}
+	driver, err := os.Readlink(filepath.Join(full, "driver"))
+	return err == nil && strings.HasSuffix(filepath.Base(driver), "vfio-pci")
+}

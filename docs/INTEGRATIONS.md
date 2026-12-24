@@ -855,8 +855,8 @@ follows a symlink that someone else put there.
 
 It runs `/usr/local/bin/gpuwarden`, or the program you name with `--gpuwarden`,
 which has to be an absolute path. It passes on `--root`, `--slurm-conf-dir`,
-`--min-uid`, `--allow-uid`, `--skip`, `--conf-compute-file` and
-`--expect-confidential` from [node-check](GUIDE.md#node-check). In an `epilog`
+`--min-uid`, `--allow-uid`, `--skip`, `--conf-compute-file`,
+`--gpu-memory-file` and `--expect-confidential` from [node-check](GUIDE.md#node-check). In an `epilog`
 it passes `SLURM_JOB_ID` as `--ending-job`.
 
 There are two time limits. `--node-timeout` is node-check's own `--timeout`: 2s

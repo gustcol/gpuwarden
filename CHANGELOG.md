@@ -6,6 +6,21 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Added
+
+- `node-check --gpu-memory-file` reads saved `nvidia-smi --query-gpu` output and
+  adds two checks. `gpu-memory` warns when ECC is off on a GPU that has it, when
+  the mode is about to change, when row remapping failed or waits for a reset,
+  when page retirement waits, and on uncorrectable errors since the driver was
+  loaded. `gpu-iommu` warns when a GPU has no IOMMU group or is in pass-through.
+  ECC does not stop every published Rowhammer attack, and an OK does not say so.
+- Without the new option no node changes its state or exit code. The two checks
+  show as `not_applicable`, so the count in the one line output grows by two.
+  With the option, expect new warnings: on GPUs that have ECC turned off, as
+  workstation cards can, and on hosts that run with `iommu=pt`. Try it on a few
+  nodes before you let `--fail-on warning` act on it. The GCM check has the same
+  option.
+
 ## 0.2.0 - 2026-12-24
 
 This release fixes ways in which 0.1.0 could miss a tenant that uses a GPU it

@@ -62,7 +62,7 @@ sharing with itself. See
 | `agent` | Records which pod uses each GPU on a node. Read only. |
 | `anomaly` | Looks through those records for GPU use that nobody requested. |
 | `correlate` | Joins scheduler, GPU, network and host records to look for hidden mining, data theft and silenced monitoring. Experimental. |
-| `node-check` | Checks the isolation settings of one GPU node, for the health check of Slurm, Node Health Check or Node Problem Detector. Read only. |
+| `node-check` | Checks the isolation settings of one GPU node, and its GPU memory protection, for the health check of Slurm, Node Health Check or Node Problem Detector. Read only. |
 | `controls` | Shows which published controls a saved scan or probe result is evidence toward, and what was not judged. |
 | `attest` | Checks an AMD SEV-SNP report and an NVIDIA attestation token offline against your own nonce, and says what they do not show. |
 
