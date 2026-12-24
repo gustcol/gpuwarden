@@ -1,8 +1,8 @@
 # External validator catalog for NVIDIA AI Cluster Runtime (read at v1.5.0).
 # Usage is in docs/INTEGRATIONS.md.
 #
-# The image is a placeholder: no release carries `gpuwarden aicr` yet. Build it
-# (deploy/prometheus/Dockerfile.scanner), push it and pin it by digest. Do not
+# The image is a placeholder: releases publish no image with kubectl in it. Build
+# one (deploy/prometheus/Dockerfile.scanner), push it and pin it by digest. Do not
 # point this at an older gpuwarden image: it does not know the command and
 # exits 2, which AI Cluster Runtime records as skipped.
 apiVersion: validator.nvidia.com/v1alpha1
