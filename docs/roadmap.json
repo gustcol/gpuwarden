@@ -76,6 +76,15 @@
           "done_when": "The rule fires on a broad grant fixture and stays quiet on a narrow one."
         },
         {
+          "id": "rule-dra-136",
+          "title": "Device claim permissions of Kubernetes 1.36",
+          "summary": "Kubernetes 1.36 split the right to change the status of a device claim into finer permissions. The rule for broad grants (GPW-054) learns them and still judges older clusters.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "A tenant that holds the new permissions is reported on 1.36, and a device driver's own account is not."
+        },
+        {
           "id": "rule-batch-roles",
           "title": "Batch roles bound to every user",
           "summary": "A rule that flags batch and queue roles granted to all authenticated users (GPW-055).",
@@ -92,6 +101,15 @@
           "scenarios": [],
           "needs": [],
           "done_when": "The rule flags a fixture with an affected version and names the advisory."
+        },
+        {
+          "id": "rule-runtime-versions",
+          "title": "Known flaws in container runtimes and GPU platforms",
+          "summary": "The version rule (GPW-056) now also judges containerd and CRI-O on GPU nodes, and the image tags of DCGM, Ray, Kubeflow, KubeVirt and NVSentinel. SGLang and Triton have new entries. Every new entry was compared with its official source. A build that may carry a distribution's own fixes is listed as not judged. It ships with the next version.",
+          "status": "done",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "An affected version is reported with its advisory, and a patched distribution package is not."
         },
         {
           "id": "rule-mig-caps",
@@ -267,16 +285,25 @@
         {
           "id": "rule-two-schedulers",
           "title": "One GPU, two schedulers",
-          "summary": "Slurm and Kubernetes can both hand out the GPUs of one node without knowing of each other. Report nodes where that is possible.",
+          "summary": "Slurm and Kubernetes can both hand out the GPUs of one node without knowing of each other. Report nodes where that is possible. A first version told the open and the closed setups apart on a node with an A100. It is being hardened after review.",
           "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "A node open to both schedulers is reported, and a node kept for one of them is not."
         },
         {
+          "id": "rule-kubevirt-gpu",
+          "title": "GPUs set aside for virtual machines",
+          "summary": "KubeVirt can keep GPUs for virtual machines. Report clusters where an ordinary pod could request one of them.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "An open setup is reported, one closed by a quota is not, and both follow KubeVirt's own source."
+        },
+        {
           "id": "rule-hpc-containers",
           "title": "Apptainer and Enroot settings",
-          "summary": "Read the settings of the container tools that Slurm sites use, Apptainer and Enroot with Pyxis, and report the ones that weaken the separation between users.",
+          "summary": "Read the settings of the container tools that Slurm sites use, Apptainer and Enroot with Pyxis, and report the ones that weaken the separation between users. On a lab machine, one Enroot setting let a test user read another user's container, and the safe setting did not.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -329,7 +356,7 @@
         {
           "id": "probe-shared-gpu",
           "title": "Fault and memory isolation on a shared GPU",
-          "summary": "A probe that checks whether one client of a time-sliced or MPS GPU can read another's memory or take it down with a fault.",
+          "summary": "A probe that checks whether one client of a time-sliced or MPS GPU can read another's memory or take it down with a fault. On one lab A100 it found no memory of the other client in any mode. A fault stayed with its owner under time slicing and took the neighbor down under MPS, a limit that NVIDIA documents. Review and release are still to come.",
           "status": "active",
           "scenarios": [],
           "needs": [
@@ -394,7 +421,7 @@
         {
           "id": "xid",
           "title": "Driver faults tied to a pod",
-          "summary": "Record GPU driver faults and name the pods that were on that GPU at the time.",
+          "summary": "Record GPU driver faults and name the pods that were on that GPU at the time. A first version named the right pod for a fault caused on purpose on a lab A100. GPUs split with MIG are still to be tried.",
           "status": "active",
           "scenarios": [],
           "needs": [
@@ -412,6 +439,15 @@
           ],
           "needs": [],
           "done_when": "The check gives the right code in each tool, and a value it cannot read is never reported as healthy."
+        },
+        {
+          "id": "node-gpu-memory",
+          "title": "GPU memory health on a node",
+          "summary": "The node check learns to warn when a GPU has ECC off, a memory repair waiting or failed, or no IOMMU protection. ECC matters because researchers have shown bit flips in GPU memory caused by another program. It ran on an A100 and an RTX A6000.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Each state is reported from saved nvidia-smi output, and a value that is missing is never reported as healthy."
         }
       ]
     },
@@ -936,6 +972,15 @@
           "done_when": "Each result names its point or criterion and what it does not show, and someone who audits against these texts has reviewed the map."
         },
         {
+          "id": "int-controls-more",
+          "title": "SecNumCloud, DORA and FedRAMP 20x",
+          "summary": "Three more frameworks for gpuwarden controls: SecNumCloud 3.2 from France, the EU's DORA for the financial sector, and the FedRAMP 20x indicators from the US. A result is evidence, not a statement of compliance.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Each result names its item and what it does not show, and every item was checked against the official text."
+        },
+        {
           "id": "int-controls-iso",
           "title": "ISO/IEC 27001 and 27017",
           "summary": "A map of our own to ISO/IEC 27001:2022 and ISO/IEC 27017. It needs the standards, a license for this use and a review by someone who knows them. Today the tool only repeats the ISO/IEC 27001:2022 identifiers that NIST's crosswalk lists.",
@@ -964,6 +1009,15 @@
           "scenarios": [],
           "needs": [],
           "done_when": "GitHub code scanning shows a finding on the right line of a bad manifest."
+        },
+        {
+          "id": "int-ocsf",
+          "title": "OCSF export",
+          "summary": "Write findings in OCSF, the open format that security data lakes and SIEM tools read. The output passed the official 1.3.0 validator. No SIEM has read it yet.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The file is valid OCSF 1.3.0, says what was not judged, and a tool that reads OCSF shows the findings."
         },
         {
           "id": "int-helm",
