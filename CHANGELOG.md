@@ -6,6 +6,15 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Added
+
+- GPW-056 judges the containerd and CRI-O versions of GPU nodes. A build that
+  may carry a distribution's own fixes is listed as not judged, not reported.
+- GPW-056 also judges DCGM, DCGM Exporter, Ray, Kubeflow Pipelines, Kubeflow
+  Model Registry, KubeVirt and NVSentinel by their image tags, and the advisory
+  list has new SGLang and Triton entries.
+- `node-check` has a `checkpoint-restore` check: it warns when containerd is set
+  to restore containers from checkpoint images.
 - `gpuwarden anomaly` and `gpuwarden correlate` take `--platform-namespaces`. A
   DaemonSet pod in a declared namespace that holds a GPU device and requests no
   GPU, such as the NVIDIA device plugin or DCGM exporter, is named in a note
@@ -13,6 +22,11 @@ the text of the GitHub release. The version rules are in
   rule still runs for it, so you no longer need `--ignore-namespaces` for these
   pods. Nothing is recognized without the declaration. Without it the finding
   stays, and its text now names the option.
+
+### Changed
+
+- A scan of GPU nodes that report no container runtime now lists it under
+  "Versions not judged".
 
 ## 0.2.0 - 2026-12-24
 

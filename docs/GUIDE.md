@@ -1222,7 +1222,7 @@ GPW-056 checks the versions of the GPU stack (see
 
 | Rule | Severity | What it reports |
 | --- | --- | --- |
-| GPW-056 | high, critical when a matched flaw is rated critical | Container Toolkit, GPU Operator, GPU driver, KAI Scheduler, YuniKorn, Volcano, Argo Workflows, vLLM, SGLang, Triton or Dynamo at a version with a published isolation flaw. One finding per component and version; inference servers, and schedulers outside system and `--platform-namespaces` namespaces, get one per namespace and never more than high in a tenant namespace |
+| GPW-056 | high, critical when a matched flaw is rated critical | Container Toolkit, GPU Operator, GPU driver, KAI Scheduler, containerd, CRI-O, DCGM, DCGM Exporter, Ray, Kubeflow Pipelines, Kubeflow Model Registry, KubeVirt, NVSentinel, YuniKorn, Volcano, Argo Workflows, vLLM, SGLang, Triton or Dynamo at a version with a published isolation flaw. One finding per component and version; inference servers (Ray included), and schedulers and platform services outside system and `--platform-namespaces` namespaces, get one per namespace and never more than high in a tenant namespace |
 
 Rules GPW-062 to GPW-066 cover GPU sharing layers, network volumes and inference
 servers. They judge tenant namespaces only, not platform ones:
@@ -2721,7 +2721,7 @@ client formats and options are those of
 GPW-056 and GPW-113 compare versions with a list built into the binary,
 `pkg/advisory/advisories.yaml`. The scan makes no network call for it.
 
-The list is a snapshot, checked on 2026-12-22 and 2026-12-23. It does not follow new
+The list is a snapshot, checked from 2026-12-22 to 2026-12-24. It does not follow new
 bulletins, it does not cover every product or every old flaw, and an empty
 result does not mean a version is safe.
 
@@ -2742,6 +2742,16 @@ Where versions come from:
   A scheduler counts for the whole cluster only in a system namespace or one
   named with `--platform-namespaces`. Anywhere else the finding stays with that
   namespace, so declare the namespace of your own scheduler.
+- containerd and CRI-O: `status.nodeInfo.containerRuntimeVersion` of GPU
+  nodes. Another runtime, or none, is not judged. containerd before 1.7 is not
+  judged either.
+- DCGM, DCGM Exporter, Ray, Kubeflow Pipelines, Kubeflow Model Registry,
+  KubeVirt and NVSentinel: the tag of an official image, under any registry, in
+  every namespace. Ray is reported per namespace. The others count for the
+  whole cluster only in a system or platform namespace, like schedulers. For
+  DCGM Exporter the tag `<DCGM>-<exporter>` is read as the exporter version.
+  A commit in a Ray tag (`2.56.0.9679a5-py313`) is left out.
+  Red Hat's builds under other image names are not seen.
 - Slurm: `SLURM_VERSION` of `scontrol show config`, which is the controller.
   The versions of the slurmd nodes are not checked.
 
@@ -2752,13 +2762,33 @@ that the newest bulletins do not mention, such as driver R535 or R570 and Slurm
 24.11 at their last fixed release. None of these is a finding, and none makes
 the scan incomplete.
 
-Some limits worth knowing. A version number cannot show a fix that a
-distribution backported. Some flaws only apply in one configuration (CDI mode,
+A distribution can add a fix to its own containerd or CRI-O build and keep the
+old number. Ubuntu's packaging reports the bare upstream version, for example
+`2.2.1`, with security patches added on top. So an affected number is listed as
+not judged, with "may be fixed by your distribution" and the CVE ids, when:
+
+- it carries a packaging mark (`ubuntu`, `+deb`, `~ds`, `rhaos`, `.el9`,
+  `amzn` or a package revision such as `-1`), or
+- it is a bare containerd number on a node whose `osImage` is Ubuntu, Debian,
+  Amazon Linux, Azure Linux, Container-Optimized OS, Bottlerocket or SUSE.
+  That includes nodes there that run the upstream project's or Docker's
+  packages, which cannot be told apart. Check the package changelog. On SUSE a
+  version with `v` is listed this way too, because SUSE's package writes it.
+
+Elsewhere a version that starts with `v` is judged, and so is a k3s or RKE2
+build (`-k3s1`) on any system.
+Other vendor builds that keep the bare number are judged as upstream and can be
+reported although they are patched.
+
+Some limits worth knowing. For other components, a version number cannot show a
+fix that was backported. Some flaws only apply in one configuration (CDI mode,
 say), and the finding says so instead of checking it. Driver entries follow the
 Linux Tesla rows of NVIDIA's bulletins; vGPU Manager hosts are not checked.
 The vLLM and Argo Workflows entries are a selection: both projects have
 published more advisories than are listed, and serious ones may be missing.
-Ollama is not in the list.
+containerd, CRI-O, Ray, Kubeflow and KubeVirt are selections too. runc, crun,
+CRIU, MUNGE, Apptainer and jupyter-server are not in the list, because the scan
+does not see their version. Ollama is not in the list.
 
 To update the list:
 
@@ -2788,8 +2818,8 @@ sudo gpuwarden node-check
 # GPUWARDEN CRITICAL - bmc-device: /dev/ipmi0 (mode 0666) is open to every user: any tenant can talk to the BMC
 ```
 
-It reads local files under `/proc`, `/sys`, `/dev`, the Slurm and Kata
-configuration folders, and a saved file you name with `--conf-compute-file`. It
+It reads local files under `/proc`, `/sys`, `/dev`, the Slurm, containerd and
+Kata configuration folders, and a saved file you name with `--conf-compute-file`. It
 opens no network connection, runs no command and reads no process
 environment. It never drains, kills, resets or deletes anything. Run it as
 root, because another user's open files can't be read otherwise.
@@ -2803,11 +2833,26 @@ root, because another user's open files can't be read otherwise.
 | `dpu-device` | An RShim device file every user can read or write | CRITICAL | A tenant can reflash or take over the BlueField DPU |
 | `ib-management-device` | `/dev/infiniband/umad*` or `issm*` open to every user | CRITICAL | With `umad` a tenant can send fabric management datagrams; opening `issm` marks the port as running a subnet manager |
 | `imex-channel` | An IMEX channel open to every user | WARNING | Jobs that share a channel can share GPU memory across nodes |
+| `checkpoint-restore` | containerd configured with `enable_experimental_restore_via_create = true`. Never OK, see below | WARNING | Whoever can create pods can skip the pod's security settings with a checkpoint image |
 | `driver-params` | NVIDIA driver with profiling open to all users, or with system memory clearing turned off | WARNING | Performance counters leak what others run; memory may keep old data |
 | `monitoring-ports` | Port 9400 (DCGM exporter), 5555 (DCGM host engine) or 1778 (dynolog) listening on every address | WARNING | These are not known to ask for a login unless one is set up |
 | `leftover-processes` | Processes of users with no job on the node, or a cgroup of an ended job that still has processes | WARNING | Left over from a job, or started outside the scheduler |
 | `leftover-gpu` | Such a process holds an NVIDIA device | CRITICAL | The next tenant shares the GPU with it |
 | `leftover-shm` | POSIX or System V shared memory of users with no job | WARNING | Data a later process may read |
+
+`checkpoint-restore` reads `/etc/containerd/config.toml`, the files under
+`/var/lib/rancher/k3s` and `/var/lib/rancher/rke2` of the same name, and what
+they import. containerd added the setting in 2.2.7 and 2.3.4, turned it off by
+default
+([advisory](https://github.com/containerd/containerd/security/advisories/GHSA-p7v4-vr35-mj6f))
+and removed the feature in 2.4.0. containerd 2.1.0 to 2.2.6 and 2.3.0 to 2.3.3
+restore checkpoint images through `CreateContainer` whatever the file says, and
+node-check doesn't know the version. So the check is `not_applicable`, never OK,
+when the setting is off or absent; GPW-056 judges the version. Files are applied
+in the order containerd imports them. In a `version = 3` file the older
+`io.containerd.grpc.v1.cri` table can turn the setting on but not off, since 2.2
+ignores it and 2.3 reads it. A configuration passed with `--config` from
+another place is not seen. CRI-O's own setting is not read.
 
 A job counts as running only while a `slurmstepd` owned by root is in the
 place Slurm gives it: the `job_N/step_X/slurm` cgroup with cgroup v2, or the
