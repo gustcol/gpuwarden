@@ -1123,7 +1123,7 @@ full scan may find more, and only a scan without `--namespace` updates them.
 | Result | Meaning |
 | --- | --- |
 | `fail` | A finding. `policy` is the rule id, `resources` the object |
-| `pass` | The rule ran on everything it reads and found nothing. Not written with `--namespace`, when manifest files were skipped, when no objects were read or when objects in system namespaces were left out (a `--live` scan without `--include-system` leaves them out) |
+| `pass` | The rule ran on everything it reads and found nothing. Not written with `--namespace`, when manifest files were skipped, when no objects were read, when objects in system namespaces were left out (a `--live` scan without `--include-system` leaves them out) or under a [declaration](#when-no-rule-passes) |
 | `skip` | The rule does not apply (another platform, or no claim), did not judge everything, or says what a passing setting does not cover. Also `system-namespaces` when some were left out (then no rule passes), and `outside-namespace` with `--namespace` |
 | `error` | The rule could not run, or files or objects were not read |
 
@@ -1284,15 +1284,39 @@ In a scan, `compliance.status_id` says what happened:
 No rule is reported as passed when an input was not read, when no object was
 read, with `--namespace`, or when objects in system namespaces were left out. A
 `--live` scan leaves those out unless you add `--include-system`, so it usually
-reports no pass at all. A rule with a finding kept out by
-`--slurm-namespaces` does not pass either. The rules for a pass are the same as
-for [OpenReports](#openreports).
+reports no pass at all. OpenReports and PolicyReport follow the same rules for
+a pass.
+
+#### When no rule passes
+
+Some options make rules look away, and GPUWarden has no list of which rules.
+Under any of these, no rule is reported as passed. Each rule without a finding
+is `not_judged` (`skip` in OpenReports) and names the option, and a
+`declarations` line says the same once:
+
+- `--platform-namespaces`, also when a `--profile`, a config file or a tenant
+  map fills it
+- `tenantNamespaces`, `confidentialHandlers` or `ordinaryHandlers` in a config
+- `--system-namespaces`
+- `--tenant-label` or a tenant map, when what the grouping took out could not be
+  counted
+
+Where the scan does have the list, only the rules on it lose their pass: those
+with a finding kept out by `--slurm-namespaces`, and those where the tenant
+grouping removed one.
+
+Each scan file also has a line `gpuwarden/run/scan` with the number of rules,
+findings and objects, so a scan with a small catalogue of your own does not look
+like a full one. It is `status_id` 99 and `status_code` `run`.
 
 A Detection Finding has no pass. A gap is a line with `status_code`
 `not_judged`, `not_evaluated`, `degraded`, `not_applicable`, `unreadable`,
 `absent`, `empty` or `note`, and the reason in `status_detail`. `anomaly`
 writes one `degraded` or `not_evaluated` line for each rule that lacked some or
-all of an input. Each file also has a line with `status_code` `run` that lists
+all of an input. An option that takes something out of what is reported, such
+as `--host-allow`, `--known-peers`, `--platform-tenants`,
+`--platform-namespaces` or `--ignore-namespaces`, gets a line too. Each file
+also has a line with `status_code` `run` that lists
 what was evaluated, so a run with no finding is not an empty file.
 
 ### Finding uid
@@ -1309,6 +1333,10 @@ what was evaluated, so a run with no finding is not an empty file.
 - What a rule did is `gpuwarden/<pass|skip|error>/<rule>`, a gap is
   `gpuwarden/<status_code>/<what it is about>`, and the run line is
   `gpuwarden/run/<command>`.
+
+A time before 2000, or more than a day after the run, is replaced with the time
+of the run. The recorded one is in `unmapped.original_time`, or
+`original_start_time` and `original_end_time`.
 
 The uid does not name the cluster. If you collect from several, add that in your
 pipeline, or use `unmapped.cluster_context` of a live scan.

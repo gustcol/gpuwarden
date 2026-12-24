@@ -129,6 +129,27 @@ func millis(t time.Time) int64 {
 	return t.UnixMilli()
 }
 
+// times sets the times of a finding. A recording can hold any time, such as
+// the year 1 or 9999. One before 2000 or more than a day after the run is
+// replaced with the run's and kept in unmapped. A zero start or end that was
+// never given is left out.
+func (e *event) times(run Run, when, start, end time.Time) {
+	fix := func(key string, t time.Time) int64 {
+		if t.Year() >= 2000 && !t.After(run.At.Add(24*time.Hour)) {
+			return millis(t)
+		}
+		if e.Unmapped == nil {
+			e.Unmapped = object{}
+		}
+		e.Unmapped[key] = t.Format(time.RFC3339Nano)
+		return millis(run.At)
+	}
+	e.Time = fix("original_time", when)
+	e.StartTime = fix("original_start_time", start)
+	e.EndTime = fix("original_end_time", end)
+	e.FindingInfo["first_seen_time"], e.FindingInfo["last_seen_time"] = e.StartTime, e.EndTime
+}
+
 func nameOf(s string) string { return report.CleanText(s, maxName) }
 func text(s string) string   { return report.CleanText(s, maxText) }
 
@@ -243,31 +264,13 @@ func Scan(r report.Report, namespace string) ([]byte, error) {
 		out = append(out, e)
 	}
 
-	quieted := map[string]int{}
-	for _, q := range r.SlurmQuieted {
-		quieted[q.RuleID]++
-		failed[q.RuleID] = true
-	}
 	states := report.RuleStates(r, "", 0, failed)
-	for rule, n := range quieted {
-		states = append(states, report.RuleState{Rule: rule, Result: "skip",
-			Message: fmt.Sprintf("%d findings are kept out by --slurm-namespaces", n)})
-	}
 	if namespace != "" {
 		states = slices.DeleteFunc(states, func(s report.RuleState) bool { return s.Result == "pass" })
 		states = append(states, report.RuleState{Rule: "outside-namespace", Result: "skip",
 			Message: "the scan was limited to namespace " + namespace + ", so no rule is reported as passed"})
 	}
-	// Quieted rules come from a map, and one rule may then have two skips.
-	slices.SortStableFunc(states, func(a, b report.RuleState) int {
-		return strings.Compare(a.Rule+"\x00"+a.Namespace+"\x00"+a.Result, b.Rule+"\x00"+b.Namespace+"\x00"+b.Result)
-	})
-	for i := 0; i < len(states); i++ {
-		s := states[i]
-		for i+1 < len(states) && states[i+1].Rule == s.Rule && states[i+1].Namespace == s.Namespace && states[i+1].Result == s.Result {
-			i++
-			s.Message += "; " + states[i].Message
-		}
+	for _, s := range states {
 		statusID, status, code := 2, "Warning", "not_judged"
 		switch {
 		case s.Result == "pass":
@@ -293,6 +296,13 @@ func Scan(r report.Report, namespace string) ([]byte, error) {
 		}
 		out = append(out, e)
 	}
+	// A run line, so that a scan with few rules does not look like a full one.
+	said := fmt.Sprintf("%d rules in the catalogue, %d findings, %d objects read.", len(r.Catalogue.Rules), len(r.Findings), r.Summary.Resources)
+	e := newScan(1)
+	e.Message = said
+	e.FindingInfo = object{"uid": "gpuwarden/run/scan", "title": "gpuwarden scan ran", "desc": said}
+	e.Compliance = object{"control": "gpuwarden", "standards": []string{standard}, "status_id": 99, "status": "Run", "status_code": "run"}
+	out = append(out, e)
 	return marshal(out)
 }
 
@@ -312,6 +322,13 @@ func identity(parts ...string) string {
 		h.Write([]byte(strconv.Itoa(len(s)) + ":" + s))
 	}
 	return "v1:" + hex.EncodeToString(h.Sum(nil))
+}
+
+// Declared is the record of an option that takes something out of what the
+// rules report.
+func Declared(option string, values []string, effect string) Gap {
+	return Gap{Code: "note", About: option, Title: "--" + option + " was given",
+		Detail: "--" + option + " " + strings.Join(slices.Sorted(slices.Values(values)), ",") + ": " + effect}
 }
 
 // Gap is something a run did not judge.
@@ -355,7 +372,7 @@ func Anomaly(findings []anomaly.Finding, coverage anomaly.Coverage, gaps []Gap, 
 	var out []event
 	for _, f := range findings {
 		e := newEvent(detectionClass, "anomaly", run.Version, f.LastSeen, severity(string(f.Severity)))
-		e.StartTime, e.EndTime, e.Count = millis(f.FirstSeen), millis(f.LastSeen), f.Count
+		e.Count = f.Count
 		score := int(math.Round(f.Score))
 		e.RiskScore = &score
 		e.Message = text(f.Reason)
@@ -370,7 +387,7 @@ func Anomaly(findings []anomaly.Finding, coverage anomaly.Coverage, gaps []Gap, 
 		if f.ID == anomaly.IDSpike || f.ID == anomaly.IDRise {
 			analytic["type_id"], analytic["type"] = 3, "Statistical"
 		}
-		e.FindingInfo = set(object{"uid": uid, "analytic": analytic, "first_seen_time": e.StartTime, "last_seen_time": e.EndTime},
+		e.FindingInfo = set(object{"uid": uid, "analytic": analytic},
 			"title", title, "desc", f.Reason)
 		if f.Pod != "" {
 			e.Resources = append(e.Resources, set(object{}, "name", f.Pod, "namespace", f.Namespace, "type", "Pod"))
@@ -382,6 +399,7 @@ func Anomaly(findings []anomaly.Finding, coverage anomaly.Coverage, gaps []Gap, 
 		if f.Metric != "" {
 			e.Unmapped["value"] = f.Value
 		}
+		e.times(run, f.LastSeen, f.FirstSeen, f.LastSeen)
 		out = append(out, e)
 	}
 	for _, id := range coverage.Partial {
@@ -401,7 +419,7 @@ func Anomaly(findings []anomaly.Finding, coverage anomaly.Coverage, gaps []Gap, 
 
 // Correlate renders a correlate report: its findings, then one record for each
 // rule and layer that was not judged in full, and one that says it ran.
-func Correlate(rep correlate.Report, run Run) ([]byte, error) {
+func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
 	var out []event
 	// Findings about the same entities share an identity. The earliest keeps
 	// it and the others add their start, so that no two share a uid.
@@ -431,7 +449,6 @@ func Correlate(rep correlate.Report, run Run) ([]byte, error) {
 	}
 	for i, f := range rep.Findings {
 		e := newEvent(detectionClass, "correlate", run.Version, f.DetectableAt, severity(string(f.Severity)))
-		e.StartTime, e.EndTime = millis(f.Window.Start), millis(f.Window.End)
 		score := int(math.Round(f.Confidence * 100))
 		e.Score = &score
 		switch {
@@ -451,8 +468,8 @@ func Correlate(rep correlate.Report, run Run) ([]byte, error) {
 		if e.Message == "" {
 			e.Message = text(f.Title)
 		}
-		e.FindingInfo = set(object{"uid": uids[i], "analytic": set(object{"type_id": 1, "type": "Rule"}, "uid", f.ID, "name", f.Title),
-			"first_seen_time": e.StartTime, "last_seen_time": e.EndTime}, "title", f.Title, "desc", said)
+		e.FindingInfo = set(object{"uid": uids[i], "analytic": set(object{"type_id": 1, "type": "Rule"}, "uid", f.ID, "name", f.Title)},
+			"title", f.Title, "desc", said)
 		x := f.Entities
 		for _, r := range [][3]string{{"Pod", x.Pod, x.Namespace}, {"Node", x.Node, ""}, {"Job", x.Job, ""}, {"GPU", x.GPU, ""}} {
 			if r[1] != "" {
@@ -474,6 +491,7 @@ func Correlate(rep correlate.Report, run Run) ([]byte, error) {
 			}
 			e.Evidences = append(e.Evidences, object{"data": data})
 		}
+		e.times(run, f.DetectableAt, f.Window.Start, f.Window.End)
 		out = append(out, e)
 	}
 
@@ -524,6 +542,9 @@ func Correlate(rep correlate.Report, run Run) ([]byte, error) {
 		case len(said) > 0:
 			add("note", about, name+" has notes", said)
 		}
+	}
+	for _, g := range declared {
+		out = append(out, record("correlate", run, g))
 	}
 	out = append(out, ran("correlate", run, len(rep.Findings), evaluated, partial, notEvaluated))
 	return marshal(out)

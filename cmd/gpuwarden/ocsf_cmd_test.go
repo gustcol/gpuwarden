@@ -69,7 +69,7 @@ func TestScanOCSFEmptyInputAndOwnFile(t *testing.T) {
 	if code := scan([]string{"--dir", t.TempDir(), "--ocsf", path}); code != 3 {
 		t.Fatalf("empty: exit %d, want 3", code)
 	}
-	if uids := ocsfUIDs(ocsfLines(t, path)); uids != "gpuwarden/error/input-objects\n" {
+	if uids := ocsfUIDs(ocsfLines(t, path)); uids != "gpuwarden/error/input-objects\ngpuwarden/run/scan\n" {
 		t.Errorf("empty input: %q", uids)
 	}
 	// Another file is never replaced, and one path takes one output.
@@ -212,7 +212,81 @@ func TestAnomalyOCSFListsDeclaredPlatformPods(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "gpu/plugin-x on n1") {
 		t.Fatalf("exit %d, %s%s", code, out, errOut)
 	}
-	if uids := ocsfUIDs(ocsfLines(t, path)); !strings.Contains(uids, "gpuwarden/not_applicable/platform-pods\n") {
+	if uids := ocsfUIDs(ocsfLines(t, path)); !strings.Contains(uids, "gpuwarden/note/platform-namespaces\n") {
 		t.Errorf("uids:\n%s", uids)
+	}
+}
+
+// Declarations on the command line or in a config file leave no pass behind.
+func TestScanOCSFNoPassUnderDeclarations(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "c.yaml")
+	if err := os.WriteFile(config, []byte("tenantNamespaces: [tennant-*]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for name, args := range map[string][]string{
+		"platform": {"--platform-namespaces", "tenant-a"},
+		"tenant":   {"--config", config},
+		"profile":  {"--profile", "openshift"},
+	} {
+		path := filepath.Join(dir, name+".jsonl")
+		scan(append([]string{"--dir", "../../test/fixtures/good", "--ocsf", path}, args...))
+		if uids := ocsfUIDs(ocsfLines(t, path)); !strings.Contains(uids, "gpuwarden/skip/GPW-034\n") || strings.Contains(uids, "gpuwarden/pass/") {
+			t.Errorf("%s:\n%s", name, uids)
+		}
+	}
+}
+
+func TestDeclarationsLeaveARecordInOCSF(t *testing.T) {
+	telem, sacct, flows := writeScenarioFiles(t, "benign-idle")
+	path := filepath.Join(t.TempDir(), "o.jsonl")
+	check := func(run string, names ...string) {
+		t.Helper()
+		uids := ocsfUIDs(ocsfLines(t, path))
+		for _, n := range names {
+			if !strings.Contains(uids, "gpuwarden/note/"+n+"\n") {
+				t.Errorf("%s: no record for --%s:\n%s", run, n, uids)
+			}
+		}
+	}
+	capture(t, func() int {
+		return runAnomaly([]string{"--in", telem, "--host-allow", "x", "--platform-namespaces", "p", "--ignore-namespaces", "i", "--ocsf", path})
+	})
+	check("anomaly", "host-allow", "platform-namespaces")
+	for _, e := range ocsfLines(t, path) {
+		if said, _ := e["message"].(string); strings.Contains(said, "--ignore-namespaces") &&
+			(!strings.Contains(said, "ANM-001, ANM-002, ANM-005 and ANM-007") || !strings.Contains(said, "ANM-003, ANM-004 and ANM-006")) {
+			t.Errorf("ignore text: %s", said)
+		}
+	}
+	correlateCode(t, "--telemetry", telem, "--sacct", sacct, "--flows", flows, "--platform-tenants", "monitoring",
+		"--host-allow", "x", "--known-peers", "10.0.0.1", "--platform-namespaces", "p", "--ocsf", path)
+	check("correlate", "host-allow", "platform-tenants", "known-peers", "platform-namespaces")
+}
+
+// Every file a run reads is safe from --ocsf, an empty one too.
+func TestCorrelateOCSFDoesNotTakeAnInput(t *testing.T) {
+	telem, sacct, _ := writeScenarioFiles(t, "benign-idle")
+	dir := t.TempDir()
+	pids, jobs := filepath.Join(dir, "pids.txt"), filepath.Join(dir, "jobs.json")
+	for _, p := range []string{pids, jobs} {
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, _, _ := correlateCode(t, "--telemetry", telem, "--sacct", sacct, "--scontrol-jobs", jobs, "--scontrol-pids", "n1="+pids, "--ocsf", pids)
+	if _, err := os.Stat(pids); code != 2 || err != nil {
+		t.Errorf("exit %d, %v", code, err)
+	}
+}
+
+func TestScanOCSFDoesNotTakeItsConfig(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "c.yaml")
+	if err := os.WriteFile(config, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code := scan([]string{"--dir", "../../test/fixtures/good", "--config", config, "--ocsf", config})
+	if _, err := os.Stat(config); code != 2 || err != nil {
+		t.Errorf("exit %d, %v", code, err)
 	}
 }

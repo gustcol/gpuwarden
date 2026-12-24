@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -288,7 +289,7 @@ func TestHostileText(t *testing.T) {
 		t.Fatal(err)
 	}
 	es := events(t, data)
-	if len(es) != bytes.Count(data, []byte("\n")) || len(es) != 2 {
+	if len(es) != bytes.Count(data, []byte("\n")) || len(es) != 3 {
 		t.Fatalf("%d events", len(es))
 	}
 	for _, bad := range []string{"\u2028", "\u202e", "\u0000", "src_url", "url_string", "references", "observables"} {
@@ -435,6 +436,113 @@ func TestNoPassWhenSystemNamespacesAreLeftOut(t *testing.T) {
 		}
 		if bytes.Contains(data, []byte(`result: "pass"`)) || !bytes.Contains(data, []byte("system-namespaces")) {
 			t.Errorf("%s:\n%s", name, data)
+		}
+	}
+}
+
+// A declaration makes rules look away, and there is no list of which. So no
+// rule passes under one, in any of the three exports, and each says why.
+func TestNoPassUnderADeclaration(t *testing.T) {
+	for name, in := range map[string]report.Input{
+		"--platform-namespaces":  {PlatformNamespaces: []string{"tenant-a"}},
+		"tenantNamespaces":       {TenantNamespaces: []string{"tennant-*"}},
+		"--system-namespaces":    {SystemNamespaces: []string{"gone"}},
+		"confidentialHandlers":   {ConfidentialHandlers: []string{"runc"}},
+		"ordinaryHandlers":       {OrdinaryHandlers: []string{"kata-x"}},
+		"--tenant-label":         {TenantGrouping: &rules.Grouping{JoinedNamespaces: 1}},
+		"--tenant-label removed": {TenantGrouping: &rules.Grouping{JoinedNamespaces: 1, Removed: map[string]int{"R-2": 1}}},
+	} {
+		in.Resources, in.Findings = 1, []rules.Finding{finding("R-1", "high", "a")}
+		r := scanReport(in)
+		es := render(t, r, "")
+		listed := in.TenantGrouping != nil && in.TenantGrouping.Removed != nil
+		e := find(es, "gpuwarden/skip/R-2")
+		said, _ := e["message"].(string)
+		if e == nil || at(e, "compliance", "status_id") != 2.0 || !strings.Contains(said, strings.Fields(name)[0]) {
+			t.Errorf("%s: R-2: %v", name, e)
+		}
+		// With a list of what was taken out, the other rules still pass.
+		if passed := find(es, "gpuwarden/pass/R-3") != nil; passed != listed {
+			t.Errorf("%s: R-3 passed: %v", name, passed)
+		}
+		if find(es, "gpuwarden/pass/R-2") != nil || find(es, "gpuwarden/skip/R-1") != nil {
+			t.Errorf("%s: R-2 passed, or the failed R-1 was skipped", name)
+		}
+		for format, export := range map[string]func(report.Report, report.OpenReportsOptions) ([]byte, error){
+			"openreports": report.OpenReports, "policyreport": report.PolicyReports,
+		} {
+			data, err := export(r, report.OpenReportsOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n := bytes.Count(data, []byte(`result: "pass"`)); (n > 0) != listed {
+				t.Errorf("%s %s: %d passes", name, format, n)
+			}
+		}
+	}
+}
+
+// A finding that --slurm-namespaces keeps out takes the pass of its rule, in
+// OpenReports too.
+func TestQuietedRuleDoesNotPassInOpenReports(t *testing.T) {
+	r := scanReport(report.Input{Resources: 1, SlurmNamespaces: []string{"slurm"}, SlurmQuieted: []rules.Finding{finding("R-2", "high", "q")}})
+	data, err := report.OpenReports(r, report.OpenReportsOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, block := range strings.Split(string(data), "\n  - ") {
+		if strings.Contains(block, `"R-2"`) && strings.Contains(block, `result: "pass"`) {
+			t.Errorf("R-2 passes:\n%s", block)
+		}
+	}
+}
+
+// A field added to the scope of a report has to be sorted here: does it make
+// rules look away? Then report.RuleStates has to know it.
+func TestEveryScopeFieldIsSorted(t *testing.T) {
+	known := []string{
+		"Namespace", "PlatformNamespaces", "SlurmNamespaces", "SystemNamespaces", "TenantNamespaces", "TenantGrouping",
+		"ConfidentialHandlers", "OrdinaryHandlers",
+		// These add to what is judged, or say nothing about it.
+		"ConfidentialNamespaces", "GPUDrivers", "FailOn", "Profile", "Cluster",
+	}
+	typ := reflect.TypeOf(report.Scope{})
+	for i := range typ.NumField() {
+		if name := typ.Field(i).Name; !slices.Contains(known, name) {
+			t.Errorf("Scope.%s: does it narrow what the rules judge? Handle it in report.RuleStates and list it here", name)
+		}
+	}
+}
+
+func TestScanRunRecord(t *testing.T) {
+	e := find(render(t, scanReport(report.Input{Resources: 3}), ""), "gpuwarden/run/scan")
+	if e == nil || at(e, "compliance", "status_id") != 99.0 || e["status_code"] != nil || at(e, "compliance", "status_code") != "run" ||
+		!strings.Contains(e["message"].(string), "6 rules") {
+		t.Errorf("run record: %v", e)
+	}
+}
+
+func TestImplausibleTimes(t *testing.T) {
+	run := ocsf.Run{Version: "1", At: start}
+	for _, bad := range []time.Time{{}, time.Date(1960, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)} {
+		a, err := ocsf.Anomaly([]anomaly.Finding{{ID: "ANM-001", Severity: anomaly.High, FirstSeen: bad, LastSeen: bad}}, anomaly.Coverage{}, nil, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := ocsf.Correlate(correlate.Report{Findings: []correlate.Finding{{ID: "XLR-001", Title: "t", Severity: anomaly.High,
+			Window: correlate.Window{Start: bad, End: bad}, DetectableAt: bad}}}, run)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range []map[string]any{events(t, a)[0], events(t, c)[0]} {
+			for _, v := range []any{e["time"], e["start_time"], e["end_time"], at(e, "finding_info", "first_seen_time"), at(e, "finding_info", "last_seen_time")} {
+				if v != float64(start.UnixMilli()) {
+					t.Errorf("%v: time %v", bad, v)
+				}
+			}
+			if said, _ := at(e, "unmapped", "original_time").(string); said != bad.Format(time.RFC3339Nano) {
+				t.Errorf("%v: original_time %q", bad, said)
+			}
 		}
 	}
 }

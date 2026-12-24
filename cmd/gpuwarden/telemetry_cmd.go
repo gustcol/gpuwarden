@@ -184,7 +184,6 @@ func runAnomaly(args []string) (code int) {
 	}
 	if note := anomaly.PlatformNote(declared); note != "" {
 		notes = append(notes, note)
-		unjudged = append(unjudged, ocsf.Gap{Code: "not_applicable", About: "platform-pods", Title: "Declared platform pods are not reported", Detail: note})
 	}
 	if note := telemetry.NoStateNote(recs); note != "" {
 		notes = append(notes, note)
@@ -193,7 +192,18 @@ func runAnomaly(args []string) (code int) {
 	if len(cfg.IgnoreNamespaces) > 0 {
 		names := strings.Join(slices.Sorted(slices.Values(cfg.IgnoreNamespaces)), ",")
 		unjudged = append(unjudged, ocsf.Gap{Code: "not_judged", About: "ignored-namespaces/" + names, Title: "Namespaces were left out",
-			Detail: "no rule judged the namespaces left out with --ignore-namespaces: " + names})
+			Detail: "ANM-001, ANM-002, ANM-005 and ANM-007 skipped the namespaces of --ignore-namespaces: " + names +
+				". ANM-003, ANM-004 and ANM-006 do not apply the list."})
+	}
+	if len(cfg.HostAllow) > 0 {
+		unjudged = append(unjudged, ocsf.Declared("host-allow", cfg.HostAllow, "ANM-006 does not report these host processes"))
+	}
+	if len(cfg.PlatformNamespaces) > 0 {
+		effect := "ANM-002 does not report a DaemonSet pod there that holds a device and requests no GPU"
+		if note := anomaly.PlatformNote(declared); note != "" {
+			effect += ". " + note
+		}
+		unjudged = append(unjudged, ocsf.Declared("platform-namespaces", cfg.PlatformNamespaces, effect))
 	}
 	if err := anomalyOCSF(*ocsfPath, findings, anomaly.Assess(recs, cfg), unjudged); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)

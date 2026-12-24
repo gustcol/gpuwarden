@@ -6,6 +6,19 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Security
+
+- `--openreports` and `--policyreport` could report a rule as passed although
+  the scan had not judged everything it covers. This happened when objects in
+  system namespaces were left out, and under a declaration that makes rules
+  look away: `--platform-namespaces`, a `--profile` or tenant map that declares
+  platform namespaces, `tenantNamespaces`, `--system-namespaces`,
+  `--slurm-namespaces`, `--tenant-label`, `--tenant-map`,
+  `confidentialHandlers` or `ordinaryHandlers`. With a mistyped
+  `tenantNamespaces` pattern a failing rule turned into a pass. Such rules are
+  now reported as skipped, with the reason. Read your reports again if you
+  relied on a `pass` from 0.2.0 or earlier.
+
 ### Added
 
 - `--ocsf <file>` for `scan`, `anomaly` and `correlate` writes OCSF 1.3.0
@@ -19,12 +32,6 @@ the text of the GitHub release. The version rules are in
   rule still runs for it, so you no longer need `--ignore-namespaces` for these
   pods. Nothing is recognized without the declaration. Without it the finding
   stays, and its text now names the option.
-
-### Fixed
-
-- `--openreports` and `--policyreport` no longer report a rule as passed when
-  objects in system namespaces were left out, by a `--live` scan without
-  `--include-system` or by `--system-namespaces`.
 
 ## 0.2.0 - 2026-12-24
 

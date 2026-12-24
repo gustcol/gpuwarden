@@ -210,6 +210,10 @@ func runCorrelate(args []string) (code int) {
 	}
 
 	inputs := slices.Concat(telem, sacct, flows, scontrolJobs, listFiles, multiFlag{*jsonPath, *metrics.path})
+	for _, v := range scontrolPids {
+		_, file, _ := strings.Cut(v, "=")
+		inputs = append(inputs, file)
+	}
 	if err := prepareOCSF(*ocsfPath, inputs...); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
@@ -318,7 +322,22 @@ func runCorrelate(args []string) (code int) {
 		}
 	}
 	if *ocsfPath != "" {
-		data, err := ocsf.Correlate(rep, ocsf.Run{Version: version, At: time.Now()})
+		var declared []ocsf.Gap
+		for _, d := range []struct {
+			option string
+			values []string
+			effect string
+		}{
+			{"host-allow", cfg.HostAllow, "these host processes may hold a GPU outside a job"},
+			{"platform-tenants", cfg.PlatformTenants, "these tenants may talk to every tenant (XLR-004), and XLR-006 leaves them out"},
+			{"known-peers", cfg.KnownPeers, "XLR-002 leaves these peers out, and XLR-004 does not count them as ends it could not resolve"},
+			{"platform-namespaces", cfg.PlatformNamespaces, "XLR-001 does not take the process of a DaemonSet pod there as use without an allocation"},
+		} {
+			if len(d.values) > 0 {
+				declared = append(declared, ocsf.Declared(d.option, d.values, d.effect))
+			}
+		}
+		data, err := ocsf.Correlate(rep, ocsf.Run{Version: version, At: time.Now()}, declared...)
 		if err := writeOCSF(*ocsfPath, data, err); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			return 2

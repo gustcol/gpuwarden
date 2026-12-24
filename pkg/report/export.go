@@ -8,6 +8,7 @@ package report
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"unicode"
@@ -84,8 +85,8 @@ type RuleState struct {
 
 // RuleStates says what each rule did. A rule is "pass" only when nothing about
 // it, or about the input, was left unjudged (a system namespace that was left
-// out counts), it is not in failed and the scan
-// was not narrowed to the namespace only. outside counts the findings a
+// out counts), no declaration made it look away (see declarations), it is not
+// in failed and the scan was not narrowed to the namespace only. outside counts the findings a
 // narrowed export leaves out. The exports share it, so that none of them can
 // report as passed what another reports as not judged.
 func RuleStates(r Report, only string, outside int, failed map[string]bool) []RuleState {
@@ -148,10 +149,35 @@ func RuleStates(r Report, only string, outside int, failed map[string]bool) []Ru
 	if r.Summary.Resources == 0 {
 		status("", "input-objects", "error", "no objects were read, so nothing was checked")
 	}
+	// What a declaration took out of the findings is listed for these two, so
+	// only the rules concerned lose their pass.
+	quieted := map[string]int{}
+	for _, q := range r.SlurmQuieted {
+		quieted[q.RuleID]++
+	}
+	for _, rule := range slices.Sorted(maps.Keys(quieted)) {
+		unjudged[rule] = true
+		status("", rule, "skip", fmt.Sprintf("%d findings are kept out by --slurm-namespaces", quieted[rule]))
+	}
+	if s := r.Scope; s != nil && s.TenantGrouping != nil {
+		for _, rule := range slices.Sorted(maps.Keys(s.TenantGrouping.Removed)) {
+			unjudged[rule] = true
+			status("", rule, "skip", fmt.Sprintf("%d findings are not reported because --tenant-label or a tenant map puts namespaces together", s.TenantGrouping.Removed[rule]))
+		}
+	}
+	// For the others there is no list of the rules they reach.
+	declared := strings.Join(declarations(r.Scope), "; ")
+	if declared != "" {
+		status("", "declarations", "skip", "rules may have looked away, so no rule is reported as passed: "+declared)
+	}
 	leftOut := r.SkippedNamespaces != nil && r.SkippedNamespaces.Resources > 0
-	if only == "" && !leftOut && len(r.SkippedInputs) == 0 && r.Summary.Resources > 0 {
+	if only == "" && len(r.SkippedInputs) == 0 && r.Summary.Resources > 0 {
 		for _, rule := range r.Catalogue.Rules {
-			if !failed[rule.ID] && !unjudged[rule.ID] {
+			switch {
+			case failed[rule.ID] || unjudged[rule.ID]:
+			case declared != "":
+				status("", rule.ID, "skip", "no finding, but not reported as passed: "+declared)
+			case !leftOut:
 				status("", rule.ID, "pass", "no finding in the objects this scan judged")
 			}
 		}
@@ -160,6 +186,30 @@ func RuleStates(r Report, only string, outside int, failed map[string]bool) []Ru
 	out := make([]RuleState, len(order))
 	for i, k := range order {
 		out[i] = RuleState{k.ns, k.rule, k.result, strings.Join(messages[k], "; ")}
+	}
+	return out
+}
+
+// declarations says what the operator declared that makes rules look away
+// without a list of which. Every field of Scope is either here, handled in
+// RuleStates, or narrows nothing.
+func declarations(s *Scope) []string {
+	if s == nil {
+		return nil
+	}
+	var out []string
+	add := func(what string, values []string) {
+		if len(values) > 0 {
+			out = append(out, what+": "+strings.Join(values, ", "))
+		}
+	}
+	add("--platform-namespaces, a profile, a config or a tenant map declare platform namespaces", s.PlatformNamespaces)
+	add("tenantNamespaces of the config limits who is a tenant", s.TenantNamespaces)
+	add("--system-namespaces declares namespaces the platform's", s.SystemNamespaces)
+	add("confidentialHandlers of the config are taken as confidential", s.ConfidentialHandlers)
+	add("ordinaryHandlers of the config are taken as not confidential", s.OrdinaryHandlers)
+	if g := s.TenantGrouping; g != nil && g.Removed == nil {
+		out = append(out, "--tenant-label or a tenant map puts namespaces together, and what that takes out is not known")
 	}
 	return out
 }

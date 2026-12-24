@@ -361,7 +361,7 @@ func scan(args []string) (code int) {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
-	if err := exp.prepare(*rulesPath, *jsonPath, *htmlPath, *sarifPath, *metrics.path); err != nil {
+	if err := exp.prepare(*rulesPath, *jsonPath, *htmlPath, *sarifPath, *metrics.path, *rulesPath, *configPath, *tenantMapFile); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
