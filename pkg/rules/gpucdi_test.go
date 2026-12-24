@@ -197,3 +197,76 @@ func TestDeviceListMountThroughAStatefulSetClaim(t *testing.T) {
 		t.Errorf("want a note, got %q", got)
 	}
 }
+
+// A manifest often names no namespace. What cannot be judged in it is said
+// all the same, as its findings are reported all the same.
+func TestNotJudgedWithoutANamespace(t *testing.T) {
+	bare := func(m string) string {
+		return strings.NewReplacer(", namespace: tenant-a", "", "namespace: tenant-a, ", "").Replace(m)
+	}
+	for name, m := range map[string]string{
+		"annotation": annotated(`{"cdi.k8s.io/x": "example.com/gpu=all"}`, ""),
+		"claim":      claimPod("persistentVolumeClaim: {claimName: c1}"),
+		"variable": "apiVersion: v1\nkind: Pod\nmetadata: {name: a, namespace: tenant-a}\nspec:\n  containers: [{name: c, env: [" +
+			"{name: NVIDIA_VISIBLE_DEVICES, valueFrom: {secretKeyRef: {name: s, key: k}}}]}]\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			m = bare(m)
+			if strings.Contains(m, "tenant-a") {
+				t.Fatalf("still in a namespace: %s", m)
+			}
+			if note := gpuNotes(t, "GPW-009", m, rules.Options{}); !strings.Contains(note, "Pod/a") {
+				t.Errorf("want a note, got %q", note)
+			}
+		})
+	}
+}
+
+// "all" is in the message however long the list is.
+func TestCDIAnnotationNamesEveryGPUFirst(t *testing.T) {
+	var names []string
+	for i := range 8 {
+		names = append(names, fmt.Sprintf("nvidia.com/gpu=%d", i))
+	}
+	for _, all := range []string{"nvidia.com/gpu=all", "all"} {
+		value := strings.Join(append(names, all), ",")
+		got := run(t, "GPW-009", annotated(fmt.Sprintf(`{"cdi.k8s.io/x": %q}`, value), ""), rules.Options{})
+		if len(got) != 1 || !strings.Contains(got[0].Message, "asks for every GPU on the node") {
+			t.Errorf("%s: %+v", all, got)
+		}
+	}
+}
+
+// The controller keeps the last of two claim templates of one name, so every
+// one of them is judged.
+func TestDeviceListMountThroughClaimTemplatesOfOneName(t *testing.T) {
+	m := "apiVersion: apps/v1\nkind: StatefulSet\nmetadata: {name: s, namespace: tenant-a}\nspec:\n" +
+		"  volumeClaimTemplates: [{metadata: {name: d}, spec: {volumeName: nfs}}, {metadata: {name: d}, spec: {volumeName: v1}}]\n" +
+		"  template: {spec: {containers: [{name: c, volumeMounts: [{name: d, mountPath: /var/run/nvidia-container-devices/all}]}]}}\n---\n" +
+		volume("nfs", "{nfs: {server: s, path: /x}}") + volume("v1", "{hostPath: {path: /dev/null}}")
+	if got := run(t, "GPW-009", m, rules.Options{}); len(got) != 1 {
+		t.Errorf("%+v", got)
+	}
+}
+
+func TestGPUsPastTheSchedulerCatalogueText(t *testing.T) {
+	rs, err := rules.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rs {
+		if r.ID != "GPW-009" {
+			continue
+		}
+		if !strings.Contains(r.Title, "CDI annotation") {
+			t.Errorf("title: %s", r.Title)
+		}
+		for _, want := range []string{"cdi.k8s.io", "nvidia.cdi.k8s.io", "PersistentVolume"} {
+			if !strings.Contains(r.Remediation, want) {
+				t.Errorf("remediation does not name %s: %s", want, r.Remediation)
+			}
+		}
+		return
+	}
+	t.Error("no GPW-009")
+}

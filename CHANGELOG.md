@@ -15,6 +15,9 @@ the text of the GitHub release. The version rules are in
 - GPW-009 now follows a claim on the device list path to its PersistentVolume,
   so a volume that points at `/dev/null` is seen. Grant the scan
   PersistentVolumes and claims, or the rule is reported as partial.
+- GPW-009 and GPW-047 now say what they could not judge in a manifest that
+  names no namespace. Before, such a pod looked clean, for example one that
+  takes `NVIDIA_VISIBLE_DEVICES` from a Secret.
 
 ## 0.2.0 - 2026-12-24
 

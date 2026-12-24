@@ -255,16 +255,23 @@ func gpuRequestNotes(ctx context.Context, rs []Rule, resources []model.Resource,
 		sc := newScope(resources, o)
 		sc.ctx = ctx
 		places := map[string][]string{}
-		o.tenantPods(resources, func(res model.Resource, _ map[string]any, place string) {
+		for _, res := range resources {
+			// Not tenantPods: it leaves out a manifest that names no
+			// namespace, and these two rules report on one.
+			ns := res.Namespace()
+			if _, ok := model.PodSpec(res); !ok || ns != "" && !sc.workload(ns) ||
+				len(o.Namespaces) > 0 && !slices.Contains(o.Namespaces, ns) {
+				continue
+			}
 			if sc.stopped() {
-				return
+				break
 			}
 			sc.unjudged, sc.keys, sc.gone, sc.sevs = nil, nil, nil, nil
 			checks[check](res, resources, sc)
 			for _, why := range sc.unjudged {
-				places[why] = append(places[why], place)
+				places[why] = append(places[why], strings.TrimPrefix(ns+"/"+res.Kind()+"/"+res.Name(), "/"))
 			}
-		})
+		}
 		for _, why := range []string{unreadNode, unreadVariable, unreadCDI, unreadClaim} {
 			if len(places[why]) > 0 {
 				out = append(out, Skip{RuleID: id, Reason: SkipNotJudged, Partial: true,

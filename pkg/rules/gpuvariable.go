@@ -216,5 +216,7 @@ func (sc *scope) deviceListMounts(res model.Resource, spec, container map[string
 				name, from, target, what))
 		}
 	}
+	// Claim templates of one name can give the same message twice.
+	slices.Sort(out)
 	return slices.Compact(out)
 }

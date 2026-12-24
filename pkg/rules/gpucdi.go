@@ -8,6 +8,7 @@
 package rules
 
 import (
+	"cmp"
 	"fmt"
 	"path"
 	"regexp"
@@ -48,6 +49,30 @@ var cdiIMEXKinds = map[string]bool{
 // mode it puts its default kind, nvidia.com/gpu, in front (cdi.go, v1.20.3).
 var bareDevice = regexp.MustCompile(`^(all|[0-9]+(:[0-9]+)?|(GPU|MIG)-.+)$`)
 
+// everyGPU starts the name of a device that stands for all of them.
+const everyGPU = "every GPU on the node"
+
+// deviceList is shortList with every GPU first, so that a long list cannot
+// push it out of the message.
+func deviceList(devices []string) string {
+	slices.Sort(devices)
+	devices = slices.Compact(devices)
+	slices.SortStableFunc(devices, func(a, b string) int {
+		return cmp.Compare(boolToInt(strings.HasPrefix(b, everyGPU)), boolToInt(strings.HasPrefix(a, everyGPU)))
+	})
+	if len(devices) > maxPlaces {
+		return fmt.Sprintf("%s and %d more", strings.Join(devices[:maxPlaces], ", "), len(devices)-maxPlaces)
+	}
+	return strings.Join(devices, ", ")
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // cdiDevices sorts the device names of an annotation value into what they are.
 // unknown says that a name is not one of an NVIDIA GPU or IMEX channel. bare
 // says that NVIDIA's runtime reads the value, so a name without a kind counts.
@@ -57,14 +82,19 @@ func cdiDevices(value string, bare bool) (devices []string, unknown bool) {
 		kind, name, _ := strings.Cut(d, "=")
 		switch {
 		case bare && bareDevice.MatchString(d):
-			devices = append(devices, "CDI device "+printable(d)+" (read as nvidia.com/gpu="+printable(d)+" in cdi mode)")
+			read := " (read as nvidia.com/gpu=" + printable(d) + " in cdi mode)"
+			if d == "all" {
+				devices = append(devices, everyGPU+" (CDI device all, read as nvidia.com/gpu=all in cdi mode)")
+				continue
+			}
+			devices = append(devices, "CDI device "+printable(d)+read)
 		case name == "" || !cdiGPUKinds[kind] && !cdiIMEXKinds[kind]:
 			unknown = true
 		case !model.VisibleDevicesGPU(name):
 		case cdiIMEXKinds[kind]:
 			devices = append(devices, "IMEX channel "+printable(name))
 		case name == "all":
-			devices = append(devices, "every GPU on the node (CDI device "+printable(d)+")")
+			devices = append(devices, everyGPU+" (CDI device "+printable(d)+")")
 		default:
 			devices = append(devices, "CDI device "+printable(d))
 		}
@@ -126,7 +156,7 @@ func (sc *scope) cdiAnnotations(res model.Resource, spec map[string]any) []strin
 			who = "the NRI plugin of NVIDIA's container toolkit injects it where it runs (cdi.nriPluginEnabled, off by default)"
 		}
 		msg := fmt.Sprintf("pod annotation %s asks for %s past the scheduler and the GPU quota: %s",
-			printable(key), shortList(devices), who)
+			printable(key), deviceList(devices), who)
 		out = append(out, sc.severity(msg, "medium"))
 	}
 	return out
@@ -141,16 +171,23 @@ type mountSource struct{ path, through string }
 func (sc *scope) mountSources(res model.Resource, spec map[string]any, volume string, all []model.Resource) []mountSource {
 	// The claims of a StatefulSet template are named <template>-<set>-<ordinal>,
 	// and take the place of a volume of the same name.
+	// Every template of the name is followed: the controller keeps the last one.
 	if res.Kind() == "StatefulSet" {
+		var out []mountSource
+		templated := false
 		for _, t := range model.Slice(res, "spec", "volumeClaimTemplates") {
 			if model.Str(t, "metadata", "name") != volume {
 				continue
 			}
 			prefix := volume + "-" + res.Name() + "-"
-			return sc.templateSources(res, model.Str(t, "spec", "volumeName"), func(claim string) bool {
+			templated = true
+			out = append(out, sc.templateSources(res, model.Str(t, "spec", "volumeName"), func(claim string) bool {
 				ordinal, ok := strings.CutPrefix(claim, prefix)
 				return ok && ordinal != "" && strings.Trim(ordinal, "0123456789") == ""
-			}, all)
+			}, all)...)
+		}
+		if templated {
+			return out
 		}
 	}
 	var out []mountSource
