@@ -42,6 +42,9 @@ func init() {
 	namespacedKinds = slices.Insert(namespacedKinds, at,
 		kindSpec{arg: "controllers." + slinkyGroup, kind: "Controller", optionalAPI: true},
 		kindSpec{arg: "nodesets." + slinkyGroup, kind: "NodeSet", optionalAPI: true},
+		// GPW-078 and 080 read where slurmdbd and slurmrestd run.
+		kindSpec{arg: "accountings." + slinkyGroup, kind: "Accounting", optionalAPI: true},
+		kindSpec{arg: "restapis." + slinkyGroup, kind: "RestApi", optionalAPI: true},
 		kindSpec{arg: "slurmclusters." + soperatorGroup, kind: "SlurmCluster", optionalAPI: true},
 	)
 }

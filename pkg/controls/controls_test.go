@@ -638,7 +638,8 @@ func TestPlatformRulesMatchTheSchema(t *testing.T) {
 	}
 	for id, want := range map[string]bool{"GPW-033": false, "GPW-034": true, "GPW-039": true, "GPW-040": false,
 		"GPW-042": true, "GPW-047": false, "GPW-055": false, "GPW-056": true, "GPW-066": true, "GPW-067": false,
-		"GPW-068": true, "GPW-069": false, "GPW-070": false, "GPW-071": false, "GPW-072": true} {
+		"GPW-068": true, "GPW-069": false, "GPW-070": false, "GPW-071": false, "GPW-072": true,
+		"GPW-078": true, "GPW-079": true, "GPW-080": false} {
 		if skipsPlatformNamespaces(id) != want {
 			t.Errorf("%s: %v", id, !want)
 		}

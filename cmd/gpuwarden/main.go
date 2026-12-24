@@ -282,6 +282,11 @@ func listRules(args []string) int {
 			nfs, err = rules.DefaultNFS()
 			rs = append(rs, nfs...)
 		}
+		var keys []rules.Rule
+		if err == nil {
+			keys, err = rules.DefaultSlurmKeys()
+			rs = append(rs, keys...)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)

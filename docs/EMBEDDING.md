@@ -280,6 +280,8 @@ fingerprint:
 | GPW-070 | the container |
 | GPW-071 | the cluster ID |
 | GPW-072 | the message, with the host path |
+| GPW-078, GPW-079 | the subject, not the bindings or what they allow |
+| GPW-080 | the daemon and the object it belongs to, not the policy |
 | GPW-300 | the runtime class, or that there is none |
 | GPW-301 | the runtime class and its handler |
 | GPW-302 | the names of all the Kata annotations it reports, not their values |

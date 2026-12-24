@@ -110,7 +110,7 @@ rules:
   # Slurm on Kubernetes (optional): the Slinky and Soperator custom resources.
   # Their slurm.conf is read from ConfigMaps. Secrets are never granted.
   - apiGroups: ["slinky.slurm.net"]
-    resources: ["controllers", "nodesets"]
+    resources: ["controllers", "nodesets", "accountings", "restapis"]
     verbs: ["get", "list"]
   - apiGroups: ["slurm.nebius.ai"]
     resources: ["slurmclusters"]

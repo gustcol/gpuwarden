@@ -137,6 +137,12 @@ var privilegeGroups = []string{
 	"apiregistration.k8s.io", "oauth.openshift.io", "user.openshift.io", "security.openshift.io",
 }
 
+// workloadGroups and workloadResources are the controllers that make pods.
+var (
+	workloadGroups    = []string{"apps", "batch", ""}
+	workloadResources = []string{"deployments", "daemonsets", "statefulsets", "replicasets", "jobs", "cronjobs", "replicationcontrollers"}
+)
+
 var clusterPowers = []clusterPower{
 	{"read secrets", []string{""}, []string{"secrets"}, []string{"get", "list", "watch"}, true},
 	{"create pods", []string{""}, []string{"pods"}, []string{"create"}, true},
@@ -148,9 +154,7 @@ var clusterPowers = []clusterPower{
 	{"escalate, bind or impersonate", nil, nil, []string{"escalate", "bind", "impersonate"}, true},
 	// A controller makes pods under its own service account and node, so a
 	// write on one is a pod create.
-	{"create or change workload controllers", []string{"apps", "batch", ""},
-		[]string{"deployments", "daemonsets", "statefulsets", "replicasets", "jobs", "cronjobs", "replicationcontrollers"},
-		writeVerbs, true},
+	{"create or change workload controllers", workloadGroups, workloadResources, writeVerbs, true},
 	{"mint service account tokens", []string{""}, []string{"serviceaccounts/token"}, []string{"create"}, true},
 	{"create persistent volumes (hostPath)", []string{""}, []string{"persistentvolumes"}, writeVerbs, false},
 	{"approve certificate signing requests", []string{"certificates.k8s.io"},

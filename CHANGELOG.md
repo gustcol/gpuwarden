@@ -6,6 +6,21 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Before you upgrade
+
+- Apply `deploy/scanner-rbac.yaml` again, or upgrade the chart. A live scan now
+  also lists the `Accounting` and `RestApi` objects of the Slinky operator, where
+  it is installed. Without the right the scan is incomplete.
+
+### Added
+
+- Three rules for Slurm clusters that run in Kubernetes. GPW-078 reports who
+  outside the cluster's namespace can read the Secrets with the Slurm auth key
+  and the JWT key. GPW-079 reports who can exec or attach there, add debug
+  containers, or create pods or workloads. GPW-080 reports slurmctld, slurmdbd
+  and slurmrestd when pods of other namespaces can reach them. They also run for
+  namespaces declared with `--slurm-namespaces`. No Secret is read or listed.
+
 ## 0.2.0 - 2026-12-24
 
 This release fixes ways in which 0.1.0 could miss a tenant that uses a GPU it
