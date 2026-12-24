@@ -15,6 +15,13 @@ that right.
 - GPW-082 reports NVIDIA passthrough GPUs, listed in KubeVirt's
   `permittedHostDevices`, that ordinary pods of a tenant namespace can ask for.
   There is one finding for each device.
+- GPW-056 judges the containerd and CRI-O versions of GPU nodes. A build that
+  may carry a distribution's own fixes is listed as not judged, not reported.
+- GPW-056 also judges DCGM, DCGM Exporter, Ray, Kubeflow Pipelines, Kubeflow
+  Model Registry, KubeVirt and NVSentinel by their image tags, and the advisory
+  list has new SGLang and Triton entries.
+- `node-check` has a `checkpoint-restore` check: it warns when containerd is set
+  to restore containers from checkpoint images.
 - `gpuwarden anomaly` and `gpuwarden correlate` take `--platform-namespaces`. A
   DaemonSet pod in a declared namespace that holds a GPU device and requests no
   GPU, such as the NVIDIA device plugin or DCGM exporter, is named in a note
@@ -31,6 +38,8 @@ that right.
   with the feature gate off, it reports `resourceclaims/status` writes.
 - On a live cluster, GPW-054 no longer reports `resourceclaims/driver` grants
   that give nothing there: plain verbs from 1.36, any verb before.
+- A scan of GPU nodes that report no container runtime now lists it under
+  "Versions not judged".
 
 ## 0.2.0 - 2026-12-24
 

@@ -623,7 +623,7 @@
       },
       {
         "id": "GPW-056",
-        "title": "GPU stack, scheduler or inference server runs a version with a known isolation flaw",
+        "title": "GPU stack, container runtime, scheduler or inference server runs a version with a known isolation flaw",
         "severity": "high",
         "platforms": [
           "kubernetes",

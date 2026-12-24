@@ -623,7 +623,7 @@
       },
       {
         "id": "GPW-056",
-        "title": "GPU stack, scheduler or inference server runs a version with a known isolation flaw",
+        "title": "GPU stack, container runtime, scheduler or inference server runs a version with a known isolation flaw",
         "severity": "high",
         "platforms": [
           "kubernetes",
@@ -2717,7 +2717,7 @@
     {
       "ruleId": "GPW-056",
       "severity": "high",
-      "title": "GPU stack, scheduler or inference server runs a version with a known isolation flaw",
+      "title": "GPU stack, container runtime, scheduler or inference server runs a version with a known isolation flaw",
       "namespace": "",
       "resource": {
         "kind": "Node",
@@ -2726,7 +2726,7 @@
         "apiVersion": "v1"
       },
       "message": "NVIDIA GPU driver 580.105.08 (Node gpu-node-1) has known isolation flaws: CVE-2025-33219, CVE-2025-33220, CVE-2025-33221, CVE-2026-24182, CVE-2026-24187, CVE-2026-24190, CVE-2026-24192, CVE-2026-24193, CVE-2026-24194, CVE-2026-24196, CVE-2026-24197, CVE-2026-24198, CVE-2026-24199, CVE-2026-47489, CVE-2026-47491, CVE-2026-47492, CVE-2026-47494, CVE-2026-47500, CVE-2026-47501, CVE-2026-47502, CVE-2026-47504, CVE-2026-47507, CVE-2026-47508, CVE-2026-47509, CVE-2026-47510, CVE-2026-47511, CVE-2026-47512, CVE-2026-47513, CVE-2026-47514, CVE-2026-47515, CVE-2026-47516, CVE-2026-47517, CVE-2026-47518, CVE-2026-47522, CVE-2026-47523, CVE-2026-47524, CVE-2026-47525, CVE-2026-47526, CVE-2026-47527, CVE-2026-47528, CVE-2026-47529, CVE-2026-47530, CVE-2026-47531, CVE-2026-47532, CVE-2026-47533, CVE-2026-47534, CVE-2026-47537, CVE-2026-47538, CVE-2026-47540, CVE-2026-47542, CVE-2026-47543, CVE-2026-47545, CVE-2026-47546, CVE-2026-47547, CVE-2026-47548, CVE-2026-47551, CVE-2026-47552, CVE-2026-47553, CVE-2026-47554, CVE-2026-47555, CVE-2026-47556, CVE-2026-47557, CVE-2026-47558, CVE-2026-47559, CVE-2026-47560, CVE-2026-47561, CVE-2026-47562, CVE-2026-47563, CVE-2026-47565, CVE-2026-47566, CVE-2026-47567, CVE-2026-47568, CVE-2026-47569, CVE-2026-47572, CVE-2026-47587, CVE-2026-47588, CVE-2026-47589, CVE-2026-47590, CVE-2026-47591, CVE-2026-47592, CVE-2026-47594, CVE-2026-47595, CVE-2026-47596, CVE-2026-47597, CVE-2026-47598, CVE-2026-47599, CVE-2026-47600, CVE-2026-47601, CVE-2026-47602, CVE-2026-47603, CVE-2026-47604, CVE-2026-65152; fixed in 580.196.11. Source: github.com/NVIDIA/product-security/blob/main/2026/5747/5747.md, github.com/NVIDIA/product-security/blob/main/2026/5821/5821.md, github.com/NVIDIA/product-security/blob/main/2026/5861/5861.md, github.com/NVIDIA/product-security/blob/main/2026/5950/5950.md (checked 2026-12-22)",
-      "remediation": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
+      "remediation": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. containerd and CRI-O are read from the node status; a distribution build that may carry its own fixes is listed as not judged. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
       "controls": [
         "tenant-isolation/patching"
       ],
@@ -2735,7 +2735,7 @@
     {
       "ruleId": "GPW-056",
       "severity": "high",
-      "title": "GPU stack, scheduler or inference server runs a version with a known isolation flaw",
+      "title": "GPU stack, container runtime, scheduler or inference server runs a version with a known isolation flaw",
       "namespace": "gpu-operator",
       "resource": {
         "kind": "DaemonSet",
@@ -2744,7 +2744,7 @@
         "apiVersion": "apps/v1"
       },
       "message": "NVIDIA Container Toolkit 1.19.0 (DaemonSet gpu-operator/nvidia-container-toolkit-daemonset) has known isolation flaws: CVE-2026-24260; fixed in 1.19.1. Source: github.com/NVIDIA/product-security/blob/main/2026/5850/5850.md (checked 2026-12-22)",
-      "remediation": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
+      "remediation": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. containerd and CRI-O are read from the node status; a distribution build that may carry its own fixes is listed as not judged. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
       "controls": [
         "tenant-isolation/patching"
       ],
@@ -2753,7 +2753,7 @@
     {
       "ruleId": "GPW-056",
       "severity": "high",
-      "title": "GPU stack, scheduler or inference server runs a version with a known isolation flaw",
+      "title": "GPU stack, container runtime, scheduler or inference server runs a version with a known isolation flaw",
       "namespace": "gpu-operator",
       "resource": {
         "kind": "Deployment",
@@ -2762,7 +2762,7 @@
         "apiVersion": "apps/v1"
       },
       "message": "NVIDIA GPU Operator 26.3.1 (Deployment gpu-operator/gpu-operator) has known isolation flaws: CVE-2026-24260; fixed in 26.3.2. Source: github.com/NVIDIA/product-security/blob/main/2026/5850/5850.md (checked 2026-12-22)",
-      "remediation": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
+      "remediation": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. containerd and CRI-O are read from the node status; a distribution build that may carry its own fixes is listed as not judged. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
       "controls": [
         "tenant-isolation/patching"
       ],
@@ -2771,7 +2771,7 @@
     {
       "ruleId": "GPW-056",
       "severity": "high",
-      "title": "GPU stack, scheduler or inference server runs a version with a known isolation flaw",
+      "title": "GPU stack, container runtime, scheduler or inference server runs a version with a known isolation flaw",
       "namespace": "tenant-platform",
       "resource": {
         "kind": "Deployment",
@@ -2780,7 +2780,7 @@
         "apiVersion": "apps/v1"
       },
       "message": "vLLM 0.21.0 (Deployment tenant-platform/vllm-dev) has known isolation flaws: CVE-2026-105752, CVE-2026-114054, CVE-2026-116176, CVE-2026-137475, CVE-2026-48746, CVE-2026-53923, GHSA-gjxg-fg82-xghr, GHSA-mcj5-2fwq-8jq4; fixed in 0.35.0. Source: github.com/vllm-project/vllm/security/advisories/GHSA-5jv2-g5wq-cmr4, github.com/vllm-project/vllm/security/advisories/GHSA-935w-9g4m-p28p, github.com/vllm-project/vllm/security/advisories/GHSA-94f4-hr76-p5j6, github.com/vllm-project/vllm/security/advisories/GHSA-fpch-3xrf-7q96, github.com/vllm-project/vllm/security/advisories/GHSA-gjxg-fg82-xghr and 3 more (checked 2026-12-23). Note: CVE-2026-105752 matters where requests carry cache_salt; CVE-2026-116176 needs the P2pNcclConnector; CVE-2026-137475 needs the V1 model runner; CVE-2026-48746 does not affect a server behind an RFC-conforming web server such as nginx; CVE-2026-53923 needs a GGUF model; GHSA-gjxg-fg82-xghr needs an overlapping --root-path",
-      "remediation": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
+      "remediation": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. containerd and CRI-O are read from the node status; a distribution build that may carry its own fixes is listed as not judged. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.",
       "controls": [
         "tenant-isolation/patching"
       ],
