@@ -6,12 +6,36 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+Apply `deploy/scanner-rbac.yaml` again, or upgrade the chart. A live scan now
+lists KubeVirt objects where KubeVirt is installed, and is incomplete without
+that right.
+
 ### Added
 
 - GPW-081 reports a GPU node where Slurm jobs can use GPUs that Kubernetes
   gives to other pods: a Slurm worker pod can open GPUs it did not request, and
   the node still offers them. It also reports a slurm-bridge node where a pod
   holds a GPU that the bridge did not place.
+- GPW-082 reports NVIDIA passthrough GPUs, listed in KubeVirt's
+  `permittedHostDevices`, that ordinary pods of a tenant namespace can ask for.
+  There is one finding for each device.
+- `scan --platform-subjects User:name,Group:name` (`platformSubjects` in the
+  config file, `PlatformSubjects` in `pkg/scan`) declares users and groups that
+  belong to the platform. Without it `--tenant-label` could not be used on k3s,
+  where parts of the control plane sign in as users of their own. Only the
+  tenant label check reads it.
+- `node-check --gpu-memory-file` reads saved `nvidia-smi --query-gpu` output and
+  adds two checks. `gpu-memory` warns when ECC is off on a GPU that has it, when
+  the mode is about to change, when row remapping failed or waits for a reset,
+  when page retirement waits, and on uncorrectable errors since the driver was
+  loaded. `gpu-iommu` warns when a GPU has no IOMMU group or is in pass-through.
+  ECC does not stop every published Rowhammer attack, and an OK does not say so.
+- Without the new option no node changes its state or exit code. The two checks
+  show as `not_applicable`, so the count in the one line output grows by two.
+  With the option, expect new warnings: on GPUs that have ECC turned off, as
+  workstation cards can, and on hosts that run with `iommu=pt`. Try it on a few
+  nodes before you let `--fail-on warning` act on it. The GCM check has the same
+  option.
 - GPW-056 judges the containerd and CRI-O versions of GPU nodes. A build that
   may carry a distribution's own fixes is listed as not judged, not reported.
 - GPW-056 also judges DCGM, DCGM Exporter, Ray, Kubeflow Pipelines, Kubeflow
@@ -26,9 +50,26 @@ the text of the GitHub release. The version rules are in
   rule still runs for it, so you no longer need `--ignore-namespaces` for these
   pods. Nothing is recognized without the declaration. Without it the finding
   stays, and its text now names the option.
+- `gpuwarden controls --framework` takes three more names
+  ([controls](docs/CONTROLS.md)). `secnumcloud` maps requirements of ANSSI
+  SecNumCloud 3.2. `dora` maps provisions of Articles 28 and 30 of Regulation
+  (EU) 2022/2554 and points of Delegated Regulation (EU) 2024/1774, and never
+  says who is in scope. `fedramp20x` shows, under each SP 800-53 control, the
+  FedRAMP 20x Key Security Indicators that FedRAMP relates to it. `all` now
+  includes them.
 
 ### Changed
 
+- GPW-054 knows the ResourceClaim status permissions of Kubernetes 1.36. It now
+  reports a tenant that can write `resourceclaims/binding`, and a group with
+  node verbs on `resourceclaims/driver`. On a live cluster older than 1.36, or
+  with the feature gate off, it reports `resourceclaims/status` writes.
+- On a live cluster, GPW-054 no longer reports `resourceclaims/driver` grants
+  that give nothing there: plain verbs from 1.36, any verb before.
+- When a tenant label is refused, the reason writes out the
+  `--platform-namespaces` and `--platform-subjects` values that would be needed.
+  It never suggests a namespace, user or group that the scan can see is a
+  tenant's.
 - A scan of GPU nodes that report no container runtime now lists it under
   "Versions not judged".
 

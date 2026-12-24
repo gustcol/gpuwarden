@@ -334,7 +334,9 @@ func scan(args []string) (code int) {
 	platformFlag := fs.String("platform", "auto", "kubernetes, openshift or auto")
 	openshift := fs.Bool("openshift", false, "alias for --platform openshift")
 	var platformNS nameList
-	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072 and 081, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047, 052 and 081; comma list, repeatable")
+	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 081 and 082, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047, 052 and 081; comma list, repeatable")
+	var platformSubjects nameList
+	fs.Var(&platformSubjects, "platform-subjects", "users and groups you declare to belong to the platform, as User:name or Group:name, exact names: their grants don't stop --tenant-label from being used; comma list, repeatable")
 	var slurmNS nameList
 	fs.Var(&slurmNS, "slurm-namespaces", "namespaces you declare to hold a Slurm cluster and no Kubernetes tenant: GPW-011, 034, 039 and 045 do not judge them, nor GPW-012 and 013 their privileged containers; comma list, repeatable")
 	tenantLabel := fs.String("tenant-label", "", "namespace label key that names the tenant, such as capsule.clastix.io/tenant: the rules that compare tenants count tenants, not namespaces (--live only)")
@@ -387,8 +389,18 @@ func scan(args []string) (code int) {
 	platformNS = eff.PlatformNamespaces
 	slurmNS = uniqueSorted(append(slurmNS.list(), eff.SlurmNamespaces...))
 	*failOn = eff.FailOn
-	if (*tenantLabel != "" || *tenantMapFile != "") && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "") {
-		fmt.Fprintln(os.Stderr, "error: --tenant-label and --tenant-map group Kubernetes namespaces and do not apply to a Slurm or InfiniBand scan")
+	// Only the flag is refused for a Slurm or InfiniBand scan: a config file
+	// may be shared with the Kubernetes scans.
+	subjectFlag := len(platformSubjects) > 0
+	for _, s := range platformSubjects {
+		if err := rules.ValidPlatformSubject(s); err != nil {
+			fmt.Fprintln(os.Stderr, "error: --platform-subjects:", err)
+			return 2
+		}
+	}
+	platformSubjects = uniqueSorted(append(platformSubjects, eff.PlatformSubjects...))
+	if (*tenantLabel != "" || *tenantMapFile != "" || subjectFlag) && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "") {
+		fmt.Fprintln(os.Stderr, "error: --tenant-label, --tenant-map and --platform-subjects are about Kubernetes and do not apply to a Slurm or InfiniBand scan")
 		return 2
 	}
 	if *tenantLabel != "" {
@@ -537,6 +549,11 @@ func scan(args []string) (code int) {
 		OrdinaryHandlers: eff.OrdinaryHandlers,
 		TenantLabel:      eff.TenantLabel, TenantMap: tenantMap.Namespaces,
 		SlurmNamespaces: slurmNS.list()}
+	if len(platformSubjects) > 0 {
+		opts.PlatformSubjects = platformSubjects.list()
+		fmt.Fprintf(os.Stderr, "users and groups declared with --platform-subjects, trusted not to write the tenant label: %s\n",
+			collect.Escaped(strings.Join(opts.PlatformSubjects, ", ")))
+	}
 	opts.FromCluster = *live
 	opts.SystemNamespaces = systemNS.list()
 	if *namespace != "" {
@@ -546,7 +563,7 @@ func scan(args []string) (code int) {
 	var skippedInputs []collect.SkippedInput
 	var ignored *report.IgnoredFiles
 	if len(opts.PlatformNamespaces) > 0 {
-		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072 and 081: %s\n",
+		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 081 and 082: %s\n",
 			strings.Join(opts.PlatformNamespaces, ", "))
 	}
 	source, sourceType, sourceLoc := "dir:"+*dir, "dir", *dir
@@ -668,7 +685,8 @@ func scan(args []string) (code int) {
 			Started: started, Finished: time.Now(),
 			Rules: rs, Resources: scanned, Findings: findings,
 			PlatformNamespaces: opts.PlatformNamespaces, SystemNamespaces: opts.SystemNamespaces,
-			SlurmNamespaces: opts.SlurmNamespaces, SlurmQuieted: ran.Quieted,
+			PlatformSubjects: opts.PlatformSubjects,
+			SlurmNamespaces:  opts.SlurmNamespaces, SlurmQuieted: ran.Quieted,
 			SkippedResources: ran.SkippedResources, SkippedNamespaces: ran.SkippedNamespaces,
 			TenantNamespaces: eff.TenantNamespaces, GPUDrivers: eff.GPUDrivers,
 			TenantGrouping:         ran.Grouping,
@@ -732,6 +750,7 @@ func scan(args []string) (code int) {
 func collectedOptions(o *rules.Options, res *collect.Result, platformFlag string) (platformSource string) {
 	o.FromCluster = true
 	o.NotCollected, o.PartlyRead, o.Details = res.NotCollected, res.PartlyRead, res.Details
+	o.ServerVersion = res.ServerVersion
 	o.Platform, platformSource = rules.ResolvePlatform(platformFlag, true, res.OpenShift, res.Resources)
 	if res.OpenShiftUnknown && platformSource == "no-scc-api" {
 		o.Platform, platformSource = "", "undetermined" // every rule applies

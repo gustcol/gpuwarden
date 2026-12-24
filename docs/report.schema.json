@@ -43,7 +43,12 @@
         "platformNamespaces": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Sorted namespaces the operator declared to be platform components (--platform-namespaces, --config, --profile). They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072 and 081. GPU sharing configs in them count for GPW-009, 045, 047 and 081."
+          "description": "Sorted namespaces the operator declared to be platform components (--platform-namespaces, --config, --profile). They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 081 and 082. GPU sharing configs in them count for GPW-009, 045, 047 and 081."
+        },
+        "platformSubjects": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Sorted users and groups the operator declared to belong to the platform (--platform-subjects, --config), as User:name or Group:name. Only the tenant label check reads them."
         },
         "slurmNamespaces": {
           "type": "array",

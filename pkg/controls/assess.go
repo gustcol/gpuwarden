@@ -180,11 +180,11 @@ func otherPlatform(scan, probes string) bool {
 
 // platformRules are the rules that do not judge a declared platform namespace
 // as a tenant, in the words of docs/report.schema.json.
-const platformRules = "GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072 and 081"
+const platformRules = "GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 081 and 082"
 
 func skipsPlatformNamespaces(id string) bool {
 	n, err := strconv.Atoi(strings.TrimPrefix(id, "GPW-"))
-	return err == nil && (n >= 34 && n <= 39 || n == 42 || n >= 48 && n <= 54 || n >= 56 && n <= 66 || n == 68 || n == 72 || n == 81)
+	return err == nil && (n >= 34 && n <= 39 || n == 42 || n >= 48 && n <= 54 || n >= 56 && n <= 66 || n == 68 || n == 72 || n == 81 || n == 82)
 }
 
 // slurmRules are the rules that do not judge a declared Slurm namespace as a
@@ -377,6 +377,9 @@ func notes(r report.Report, v *verify.Report) []string {
 	if n := len(s.PlatformNamespaces); n > 0 {
 		out = append(out, fmt.Sprintf("%d namespaces were declared as platform namespaces, which some rules do not judge as tenants.", n))
 	}
+	if n := len(s.PlatformSubjects); n > 0 {
+		out = append(out, fmt.Sprintf("%d users or groups were declared as the platform's, which the tenant label check trusts not to write the label.", n))
+	}
 	if n := len(s.SlurmNamespaces); n > 0 {
 		out = append(out, fmt.Sprintf("%d namespaces were declared as Slurm namespaces, which some rules do not judge as tenants.", n))
 	}
@@ -478,8 +481,8 @@ func WriteResult(w io.Writer, res Result) {
 			}
 			return safe(id)
 		}
-		if a.Control.Crosswalk != "" {
-			fmt.Fprintf(w, "  %s\n", a.Control.Crosswalk)
+		for _, line := range a.Control.Crosswalks {
+			fmt.Fprintf(w, "  %s\n", line)
 		}
 		if len(a.Against) > 0 {
 			var l []string

@@ -27,6 +27,8 @@ var notPodAnnotations = []string{
 	bridgeExternalNode, bridgeJobLabel,
 	// Resource names of the Intel device plugin (GPW-081).
 	"gpu.intel.com/i915", "gpu.intel.com/xe", "gpu.intel.com/dxg",
+	// The API group of the KubeVirt object.
+	"kubevirt.io/",
 	// Annotations of NetworkAttachmentDefinitions, policies, StorageClasses,
 	// claims, nodes and namespaces.
 	annPolicyFor, annResourceName, annIBPartitionKey, claimClassAnnotation, hamiNodeAnnotation,

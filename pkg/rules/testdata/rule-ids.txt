@@ -111,3 +111,4 @@ GPW-075 nfs-insecure-port
 GPW-076 nfs-sec-sys
 GPW-077 nfs-nested
 GPW-081 gpu-two-schedulers
+GPW-082 kubevirt-passthrough

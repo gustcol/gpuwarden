@@ -4,10 +4,17 @@
 # --profile and --platform-namespaces.
 
 # Namespaces that hold platform components (policy engine, cert-manager).
-# They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072 and 081.
+# They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 081 and 082.
 platformNamespaces:
   - cert-manager
   - kyverno
+
+# Users and groups that belong to the platform, such as the control plane users
+# of a distribution. Exact names, as User:name or Group:name. Only the
+# tenantLabel check reads them. Declare a name only if no tenant can sign in
+# with it.
+# platformSubjects:
+#   - User:kube-apiserver
 
 # Namespaces that hold a Slurm cluster and no Kubernetes tenant. GPW-011, 034,
 # 039 and 045 do not judge them, nor GPW-012 and 013 their privileged containers.

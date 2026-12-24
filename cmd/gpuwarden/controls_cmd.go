@@ -21,10 +21,11 @@ verify --json, it says for each control which findings speak against it, what
 ran and found nothing, and what was skipped, partial or not run. It reads files
 only. Exit 0 when it could read them, whatever they hold, else 2.
 
---framework <list>  nist, ai-conformance, nis2, c5, iso27001 or all; comma list,
-                    repeatable. Without it: nist,ai-conformance. iso27001 adds no
-                    result: it shows the identifiers NIST's crosswalk lists for
-                    the SP 800-53 controls.`
+--framework <list>  nist, ai-conformance, nis2, c5, secnumcloud, dora, iso27001,
+                    fedramp20x or all; comma list, repeatable. Without it:
+                    nist,ai-conformance. iso27001 and fedramp20x add no result:
+                    they show, under the SP 800-53 controls, the identifiers
+                    NIST's crosswalk and FedRAMP's rules file relate to them.`
 
 func runControls(args []string) int {
 	fs := flag.NewFlagSet(prog+" controls", flag.ContinueOnError)

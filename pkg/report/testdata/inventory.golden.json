@@ -14,10 +14,10 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 87,
+    "ruleCount": 88,
     "bySeverity": {
       "critical": 10,
-      "high": 39,
+      "high": 40,
       "low": 7,
       "medium": 31
     },
@@ -601,7 +601,7 @@
       },
       {
         "id": "GPW-054",
-        "title": "Tenant identity can write DRA driver status, ResourceSlices or DeviceClasses",
+        "title": "Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses",
         "severity": "high",
         "platforms": [
           "kubernetes",
@@ -818,6 +818,17 @@
         ],
         "applied": true,
         "check": "gpu-two-schedulers"
+      },
+      {
+        "id": "GPW-082",
+        "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "kubevirt-passthrough"
       },
       {
         "id": "GPW-300",

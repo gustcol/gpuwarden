@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gustcol/gpuwarden/pkg/collect"
+	"github.com/gustcol/gpuwarden/pkg/report"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
@@ -163,6 +165,13 @@ func TestRayAuthMalformed(t *testing.T) {
 
 // ---- GPW-054 and GPW-055 ----
 
+// draGrant binds appSA cluster wide to one DRA rule and returns what GPW-054
+// says on a cluster of the given version.
+func draGrant(t *testing.T, version, rule, kind, ns, subject string) []rules.Finding {
+	t.Helper()
+	return run(t, "GPW-054", crole("r", rule)+bind(kind, ns, "r", subject), rules.Options{ServerVersion: version})
+}
+
 func crole(name, rule string) string {
 	return "apiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata: {name: " + name + "}\nrules: [" + rule + "]\n---\n"
 }
@@ -235,6 +244,177 @@ func TestDRAWriteClean(t *testing.T) {
 	for name, m := range cases {
 		if got := run(t, "GPW-054", m, rules.Options{}); len(got) != 0 {
 			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+// Kubernetes 1.36 split the writes on claim status. What a grant is worth
+// follows the version of the API server.
+func TestDRAStatusByVersion(t *testing.T) {
+	const (
+		split, old, unknown = "v1.36.0", "v1.35.4+k3s1", ""
+		crb, rb             = "ClusterRoleBinding", "RoleBinding"
+	)
+	binding := draRule("resourceclaims/binding", "patch", "")
+	status := draRule("resourceclaims/status", "update", "")
+	named := ", resourceNames: [gpu.nvidia.com]"
+	node := draRule("resourceclaims/driver", "'associated-node:patch'", named)
+	cases := map[string]struct{ version, rule, kind, ns, subject, say string }{
+		"binding":                  {split, binding, crb, "", appSA, "allocation"},
+		"binding, version unread":  {unknown, binding, crb, "", appSA, "allocation"},
+		"binding before the split": {old, binding, crb, "", appSA, ""},
+		"binding in a RoleBinding": {split, binding, rb, "tenant-a", appSA, ""},
+		"binding by name":          {split, draRule("resourceclaims/binding", "patch", ", resourceNames: [c]"), crb, "", appSA, ""},
+		// The API server asks about binding with an empty name.
+		"binding by the empty name": {split, draRule("resourceclaims/binding", "patch", ", resourceNames: ['']"), crb, "", appSA, "allocation"},
+		"binding read":              {split, draRule("resourceclaims/binding", "get", ""), crb, "", appSA, ""},
+		"binding create":            {split, draRule("resourceclaims/binding", "create", ""), crb, "", appSA, ""},
+		"any binding subresource":   {split, draRule("'*/binding'", "update", ""), crb, "", appSA, "allocation"},
+		"status before the split":   {old, status, crb, "", appSA, "older than 1.36"},
+		"status at home, old":       {old, status, rb, "tenant-a", appSA, "older than 1.36"},
+		"status by name, old":       {old, draRule("resourceclaims/status", "patch", ", resourceNames: [c]"), rb, "tenant-a", appSA, "resourceNames c"},
+		"status after the split":    {split, status, crb, "", appSA, ""},
+		"status, version unread":    {unknown, status, crb, "", appSA, ""},
+		"status, odd version":       {"banana", status, crb, "", appSA, ""},
+		"plain driver patch, split": {split, draRule("resourceclaims/driver", "patch", ""), crb, "", appSA, ""},
+		"plain driver patch, old":   {old, draRule("resourceclaims/driver", "patch", ""), crb, "", appSA, ""},
+		"driver verbs, old":         {old, draRule("resourceclaims/driver", "'arbitrary-node:patch'", ""), crb, "", appSA, ""},
+		"driver wildcard verb":      {split, draRule("resourceclaims/driver", "'*'", named), rb, "tenant-a", appSA, "from any node"},
+		"arbitrary node, split":     {split, draRule("resourceclaims/driver", "'arbitrary-node:patch'", named), crb, "", appSA, "from any node"},
+		"node driver account":       {split, node, crb, "", appSA, ""},
+		"node verbs for everyone":   {split, node, crb, "", allUsers, "associated-node"},
+		"node verbs for a group":    {unknown, node, crb, "", "{kind: Group, name: 'system:serviceaccounts:tenant-a'}", "associated-node"},
+		"node verbs, old":           {old, node, crb, "", allUsers, ""},
+		"status, platform account":  {old, status, crb, "", driverSA, ""},
+	}
+	for name, c := range cases {
+		got := draGrant(t, c.version, c.rule, c.kind, c.ns, c.subject)
+		switch {
+		case c.say == "" && len(got) != 0:
+			t.Errorf("%s: %+v", name, got)
+		case c.say != "" && (len(got) != 1 || !strings.Contains(got[0].Message, c.say)):
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+// The fingerprints that 0.2.0 gave these grants, on every version that still
+// has something to report. Accepted findings must not come back.
+func TestDRAWriteKeepsFingerprints(t *testing.T) {
+	const crb, rb = "ClusterRoleBinding", "RoleBinding"
+	named := ", resourceNames: [gpu.nvidia.com]"
+	plain := draRule("resourceclaims/driver", "patch", "")
+	slices := draRule("resourceslices", "create", "")
+	// Versions on which the grant gives nothing are not listed.
+	all, newer := []string{"", "v1.35.0", "v1.36.0"}, []string{"", "v1.36.0"}
+	cases := map[string]struct {
+		rule, kind, ns, want string
+		versions, quiet      []string
+	}{
+		"plain":            {plain, crb, "", "v1:d77cf5acafdccf3e0fc34563f146a64ae6ea852b338c8b05ec844d5755565284", []string{""}, []string{"v1.35.0", "v1.36.0"}},
+		"plain and slices": {plain + ", " + slices, crb, "", "v1:0c4042e6fecbee4a9b799569baf508e5aa5cbf55d28617d8335c40f109845d0c", all, nil},
+		"associated and slices": {draRule("resourceclaims/driver", "'associated-node:patch'", "") + ", " + slices, crb, "",
+			"v1:0c4042e6fecbee4a9b799569baf508e5aa5cbf55d28617d8335c40f109845d0c", all, nil},
+		"arbitrary": {draRule("resourceclaims/driver", "'arbitrary-node:patch'", ""), crb, "",
+			"v1:82c3b2bf4b8678ac29904fb2447510766694a6600219ff4bc0a3edc88c28aa5d", newer, []string{"v1.35.0"}},
+		"plain and arbitrary": {plain + ", " + draRule("resourceclaims/driver", "'arbitrary-node:patch'", named), crb, "",
+			"v1:02f05b847cd7b4e78e378c3a382eaf04aceec8aafabebf3ca0742dc22d2b3694", newer, []string{"v1.35.0"}},
+		"own namespace": {draRule("resourceclaims/driver", "'*'", ""), rb, "tenant-a",
+			"v1:53443c05d9c5e89a46b3bb10cd85aa95e82e8d98dee9bf582212843a8195fd10", newer, []string{"v1.35.0"}},
+	}
+	for name, c := range cases {
+		for _, version := range c.versions {
+			got := draGrant(t, version, c.rule, c.kind, c.ns, appSA)
+			if len(got) != 1 || report.Fingerprint(got[0]) != c.want {
+				t.Errorf("%s on %q: %+v", name, version, got)
+			}
+		}
+		for _, version := range c.quiet {
+			if got := draGrant(t, version, c.rule, c.kind, c.ns, appSA); len(got) != 0 {
+				t.Errorf("%s on %q: %+v", name, version, got)
+			}
+		}
+	}
+}
+
+func apiServerPod(flags string) string {
+	return "apiVersion: v1\nkind: Pod\nmetadata: {name: kube-apiserver-a, namespace: kube-system, labels: {component: kube-apiserver}}\nspec: {containers: [{name: kube-apiserver, command: [kube-apiserver" + flags + "]}]}\n---\n"
+}
+
+// With the feature gate off, resourceclaims/status is enough again. The flag
+// of kube-apiserver says so.
+func TestDRAStatusFeatureGate(t *testing.T) {
+	const gate = "DRAResourceClaimGranularStatusAuthorization"
+	grant := crole("r", draRule("resourceclaims/status", "patch", "")) + bind("ClusterRoleBinding", "", "r", appSA)
+	cases := map[string]struct {
+		version, pods   string
+		findings, notes int
+	}{
+		"off":                 {"v1.36.0", apiServerPod(", '--feature-gates=A=true," + gate + "=false'"), 1, 0},
+		"off, two words":      {"v1.36.0", apiServerPod(", --feature-gates, " + gate + "=false"), 1, 0},
+		"all beta off":        {"v1.36.0", apiServerPod(", '--feature-gates=AllBeta=false'"), 1, 0},
+		"all beta off, on":    {"v1.36.0", apiServerPod(", '--feature-gates=AllBeta=false," + gate + "=true'"), 0, 0},
+		"off, then on":        {"v1.36.0", apiServerPod(", '--feature-gates=" + gate + "=false', '--feature-gates=" + gate + "=true'"), 0, 0},
+		"default":             {"v1.36.0", apiServerPod(""), 0, 0},
+		"no pod to read":      {"v1.36.0", "", 0, 1},
+		"off, version unread": {"", apiServerPod(", '--feature-gates=" + gate + "=false'"), 1, 0},
+		"before 1.36":         {"v1.35.0", "", 1, 0},
+	}
+	rs, err := rules.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range cases {
+		opts := rules.Options{ServerVersion: c.version}
+		got := run(t, "GPW-054", c.pods+grant, opts)
+		res, err := collect.Decode([]byte(c.pods + grant))
+		if err != nil {
+			t.Fatal(err)
+		}
+		notes := 0
+		for _, s := range rules.VersionNotes(rs, res, opts) {
+			if s.RuleID == "GPW-054" {
+				notes++
+			}
+		}
+		if len(got) != c.findings || notes != c.notes {
+			t.Errorf("%s: %d notes, %+v", name, notes, got)
+		}
+	}
+}
+
+// The new grants are findings of their own: what was reported before keeps its
+// message, and so its fingerprint.
+func TestDRAStatusKeepsOldMessages(t *testing.T) {
+	slices := draRule("resourceslices", "create", "")
+	before := draGrant(t, "", slices, "ClusterRoleBinding", "", appSA)
+	after := draGrant(t, "v1.36.0", slices+", "+draRule("resourceclaims/binding", "patch", ""), "ClusterRoleBinding", "", appSA)
+	if len(before) != 1 || len(after) != 2 || (after[0].Message != before[0].Message && after[1].Message != before[0].Message) {
+		t.Errorf("before %+v\nafter %+v", before, after)
+	}
+}
+
+// A status grant that cannot be judged is said, not passed over.
+func TestDRAStatusNotJudgedIsSaid(t *testing.T) {
+	m := crole("r", draRule("resourceclaims/status", "patch", "")) + bind("ClusterRoleBinding", "", "r", appSA)
+	for version, want := range map[string]int{"": 1, "v1.36.0": 1, "v1.34.0": 0} {
+		rs, err := rules.Default()
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := collect.Decode([]byte(m))
+		if err != nil {
+			t.Fatal(err)
+		}
+		notes := rules.VersionNotes(rs, res, rules.Options{ServerVersion: version})
+		n := 0
+		for _, s := range notes {
+			if s.RuleID == "GPW-054" && s.Partial {
+				n++
+			}
+		}
+		if n != want {
+			t.Errorf("version %q: %+v", version, notes)
 		}
 	}
 }

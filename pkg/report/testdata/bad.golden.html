@@ -64,7 +64,7 @@ thead{display:table-header-group}
 <dt>Platform</dt><dd>unknown <span class="muted">(decided by undetermined)</span></dd>
 <dt>Scan started</dt><dd><time>2026-01-02T03:04:05Z</time></dd>
 <dt>Scan finished</dt><dd><time>2026-01-02T03:04:07Z</time></dd>
-<dt>Scanned</dt><dd>120 resources, 87 rules, 336 findings</dd>
+<dt>Scanned</dt><dd>123 resources, 88 rules, 338 findings</dd>
 <dt>Exit codes</dt><dd>
 <table aria-label="Exit code meaning" style="width:auto">
 <thead><tr><th scope="col">Code</th><th scope="col">Meaning</th></tr></thead>
@@ -80,27 +80,27 @@ thead{display:table-header-group}
 <h2 id="summary">Summary</h2>
 <div class="cards">
 <div class="cardbox sev-critical"><div class="n">23</div><div class="l">critical</div></div>
-<div class="cardbox sev-high"><div class="n">87</div><div class="l">high</div></div>
+<div class="cardbox sev-high"><div class="n">89</div><div class="l">high</div></div>
 <div class="cardbox sev-medium"><div class="n">183</div><div class="l">medium</div></div>
 <div class="cardbox sev-low"><div class="n">43</div><div class="l">low</div></div>
 </div>
 <div class="charts">
 <figure>
 <figcaption>Findings by severity</figcaption>
-<svg role="img" aria-label="Findings by severity: critical 23, high 87, medium 183, low 43" viewBox="0 0 570 112" width="570" height="112">
-<title>Findings by severity: critical 23, high 87, medium 183, low 43</title>
+<svg role="img" aria-label="Findings by severity: critical 23, high 89, medium 183, low 43" viewBox="0 0 570 112" width="570" height="112">
+<title>Findings by severity: critical 23, high 89, medium 183, low 43</title>
 <g class="sev-critical"><text x="0" y="20">critical</text><rect class="bar" x="150" y="4" width="45" height="18"></rect><text x="201" y="20">23</text></g>
-<g class="sev-high"><text x="0" y="46">high</text><rect class="bar" x="150" y="30" width="171" height="18"></rect><text x="327" y="46">87</text></g>
+<g class="sev-high"><text x="0" y="46">high</text><rect class="bar" x="150" y="30" width="175" height="18"></rect><text x="331" y="46">89</text></g>
 <g class="sev-medium"><text x="0" y="72">medium</text><rect class="bar" x="150" y="56" width="360" height="18"></rect><text x="516" y="72">183</text></g>
 <g class="sev-low"><text x="0" y="98">low</text><rect class="bar" x="150" y="82" width="84" height="18"></rect><text x="240" y="98">43</text></g>
 </svg>
 </figure>
 <figure>
 <figcaption>Findings by namespace (top 15)</figcaption>
-<svg role="img" aria-label="Findings by namespace (top 15): tenant-bad 111, tenant-platform 31, tenant-gpu-b 26, (cluster scoped) 25, tenant-cc 21, gpu-operator 20, tenant-dra 16, tenant-fabric-a 15, tenant-platform-b 14, tenant-queue 13, tenant-access 7, tenant-serving 7, csi-wekafs 4, kube-system 4, tenant-dra-admin 4" viewBox="0 0 570 398" width="570" height="398">
-<title>Findings by namespace (top 15): tenant-bad 111, tenant-platform 31, tenant-gpu-b 26, (cluster scoped) 25, tenant-cc 21, gpu-operator 20, tenant-dra 16, tenant-fabric-a 15, tenant-platform-b 14, tenant-queue 13, tenant-access 7, tenant-serving 7, csi-wekafs 4, kube-system 4, tenant-dra-admin 4</title>
+<svg role="img" aria-label="Findings by namespace (top 15): tenant-bad 111, tenant-platform 32, tenant-gpu-b 26, (cluster scoped) 25, tenant-cc 21, gpu-operator 20, tenant-dra 16, tenant-fabric-a 15, tenant-platform-b 14, tenant-queue 13, tenant-access 7, tenant-serving 7, csi-wekafs 4, kube-system 4, tenant-dra-admin 4" viewBox="0 0 570 398" width="570" height="398">
+<title>Findings by namespace (top 15): tenant-bad 111, tenant-platform 32, tenant-gpu-b 26, (cluster scoped) 25, tenant-cc 21, gpu-operator 20, tenant-dra 16, tenant-fabric-a 15, tenant-platform-b 14, tenant-queue 13, tenant-access 7, tenant-serving 7, csi-wekafs 4, kube-system 4, tenant-dra-admin 4</title>
 <g><text x="0" y="20">tenant-bad</text><rect class="bar-ns" x="150" y="4" width="360" height="18"></rect><text x="516" y="20">111</text></g>
-<g><text x="0" y="46">tenant-platform</text><rect class="bar-ns" x="150" y="30" width="100" height="18"></rect><text x="256" y="46">31</text></g>
+<g><text x="0" y="46">tenant-platform</text><rect class="bar-ns" x="150" y="30" width="103" height="18"></rect><text x="259" y="46">32</text></g>
 <g><text x="0" y="72">tenant-gpu-b</text><rect class="bar-ns" x="150" y="56" width="84" height="18"></rect><text x="240" y="72">26</text></g>
 <g><text x="0" y="98">(cluster scoped)</text><rect class="bar-ns" x="150" y="82" width="81" height="18"></rect><text x="237" y="98">25</text></g>
 <g><text x="0" y="124">tenant-cc</text><rect class="bar-ns" x="150" y="108" width="68" height="18"></rect><text x="224" y="124">21</text></g>
@@ -231,6 +231,16 @@ thead{display:table-header-group}
 <tbody>
 <tr class="f"><th scope="row" class="mono">GPW-017</th><td>Service account token mounted into a tenant pod</td><td>DaemonSet</td><td class="mono wrap">kube-system</td><td class="mono wrap">nvdp-nvidia-device-plugin</td><td class="wrap">neither the pod nor ServiceAccount default sets automountServiceAccountToken to false</td><td class="wrap">Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-322</th><td>Pod network encryption is off</td><td>ConfigMap</td><td class="mono wrap">kube-system</td><td class="mono wrap">cilium-config</td><td class="wrap">Cilium transparent encryption is off (neither WireGuard nor IPsec is enabled), so pod traffic between nodes is not encrypted by the network plugin (evidence: configured)</td><td class="wrap">Turn on WireGuard or IPsec in Cilium, WireGuard in Calico or IPsec in OVN-Kubernetes if the network between nodes is not trusted. The severity is medium when confidential namespaces are declared.</td></tr>
+</tbody>
+</table>
+</section>
+<section class="nsgroup">
+<h3>Namespace: <span class="mono">kubevirt</span> <span class="muted">(1)</span></h3>
+<h4 class="sev-high"><span class="sev">high</span></h4>
+<table>
+<thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
+<tbody>
+<tr class="f"><th scope="row" class="mono">GPW-082</th><td>Any pod can request a GPU that is permitted for KubeVirt passthrough</td><td>KubeVirt</td><td class="mono wrap">kubevirt</td><td class="mono wrap">kubevirt</td><td class="wrap">pods in 11 tenant namespaces (gpu-operator, tenant-bad, tenant-cc, tenant-dra, tenant-dra-admin and 6 more) can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod</td><td class="wrap">Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.&lt;resource&gt; to &#34;0&#34; in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace.</td></tr>
 </tbody>
 </table>
 </section>
@@ -658,7 +668,7 @@ thead{display:table-header-group}
 </table>
 </section>
 <section class="nsgroup">
-<h3>Namespace: <span class="mono">tenant-platform</span> <span class="muted">(31)</span></h3>
+<h3>Namespace: <span class="mono">tenant-platform</span> <span class="muted">(32)</span></h3>
 <h4 class="sev-critical"><span class="sev">critical</span></h4>
 <table>
 <thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
@@ -674,7 +684,8 @@ thead{display:table-header-group}
 <tr class="f"><th scope="row" class="mono">GPW-035</th><td>GPUs are time-sliced between tenants</td><td>DaemonSet</td><td class="mono wrap">kube-system</td><td class="mono wrap">nvdp-nvidia-device-plugin</td><td class="wrap">ConfigMap kube-system/standalone-plugin-config key broken (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force: sharing config could not be parsed; assumed shared (GPU time-slicing), and 6 tenant namespaces use GPUs</td><td class="wrap">Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-035</th><td>GPUs are time-sliced between tenants</td><td>DaemonSet</td><td class="mono wrap">kube-system</td><td class="mono wrap">nvdp-nvidia-device-plugin</td><td class="wrap">ConfigMap kube-system/standalone-plugin-config key same-name (DaemonSet nvdp-nvidia-device-plugin); no default key or node label picks one, so every key is assumed in force configures GPU time-slicing for nvidia.com/gpu with 2 replicas per GPU, and 6 tenant namespaces use GPUs</td><td class="wrap">Time-slicing gives no memory or fault isolation between the pods on a GPU. Give each tenant its own GPUs or MIG partitions, and keep time-sliced GPUs for workloads of one tenant on dedicated nodes.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-052</th><td>GPU workload outside the Kueue or Volcano queue and without a GPU quota</td><td>Pod</td><td class="mono wrap">tenant-platform</td><td class="mono wrap">vgpu-limits-off</td><td class="wrap">GPU workload has no valid label kueue.x-k8s.io/queue-name, and namespace tenant-platform has no GPU ResourceQuota: nothing in the queueing system limits its GPUs. Require the queue with an admission policy or add a GPU ResourceQuota</td><td class="wrap">Make every GPU workload go through the queue. For Kueue, require the kueue.x-k8s.io/queue-name label with an admission policy; for Volcano, require schedulerName volcano. Add a GPU ResourceQuota (requests.nvidia.com/gpu) to each tenant namespace as a second limit. A ClusterQueue needs a namespaceSelector that names the tenant namespaces; an empty selector ({}) matches every namespace.</td></tr>
-<tr class="f"><th scope="row" class="mono">GPW-054</th><td>Tenant identity can write DRA driver status, ResourceSlices or DeviceClasses</td><td>ClusterRoleBinding</td><td class="mono wrap"></td><td class="mono wrap">tenant-slice-writer</td><td class="wrap">grants ClusterRole tenant-slice-writer to ServiceAccount tenant-platform/trainer: it can write ResourceSlices</td><td class="wrap">Leave these writes to DRA drivers and the platform. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-054</th><td>Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses</td><td>ClusterRoleBinding</td><td class="mono wrap"></td><td class="mono wrap">tenant-claim-binder</td><td class="wrap">grants ClusterRole tenant-claim-binder to ServiceAccount tenant-platform/trainer: it can change the allocation and reservation of any ResourceClaim (resourceclaims/binding, with resourceclaims/status)</td><td class="wrap">Leave these writes to DRA drivers, the scheduler and the platform. Only what binds claims needs resourceclaims/binding. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-054</th><td>Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses</td><td>ClusterRoleBinding</td><td class="mono wrap"></td><td class="mono wrap">tenant-slice-writer</td><td class="wrap">grants ClusterRole tenant-slice-writer to ServiceAccount tenant-platform/trainer: it can write ResourceSlices</td><td class="wrap">Leave these writes to DRA drivers, the scheduler and the platform. Only what binds claims needs resourceclaims/binding. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-056</th><td>GPU stack, container runtime, scheduler or inference server runs a version with a known isolation flaw</td><td>Deployment</td><td class="mono wrap">tenant-platform</td><td class="mono wrap">vllm-dev</td><td class="wrap">vLLM 0.21.0 (Deployment tenant-platform/vllm-dev) has known isolation flaws: CVE-2026-105752, CVE-2026-114054, CVE-2026-116176, CVE-2026-137475, CVE-2026-48746, CVE-2026-53923, GHSA-gjxg-fg82-xghr, GHSA-mcj5-2fwq-8jq4; fixed in 0.35.0. Source: github.com/vllm-project/vllm/security/advisories/GHSA-5jv2-g5wq-cmr4, github.com/vllm-project/vllm/security/advisories/GHSA-935w-9g4m-p28p, github.com/vllm-project/vllm/security/advisories/GHSA-94f4-hr76-p5j6, github.com/vllm-project/vllm/security/advisories/GHSA-fpch-3xrf-7q96, github.com/vllm-project/vllm/security/advisories/GHSA-gjxg-fg82-xghr and 3 more (checked 2026-12-23). Note: CVE-2026-105752 matters where requests carry cache_salt; CVE-2026-116176 needs the P2pNcclConnector; CVE-2026-137475 needs the V1 model runner; CVE-2026-48746 does not affect a server behind an RFC-conforming web server such as nginx; CVE-2026-53923 needs a GGUF model; GHSA-gjxg-fg82-xghr needs an overlapping --root-path</td><td class="wrap">Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. containerd and CRI-O are read from the node status; a distribution build that may carry its own fixes is listed as not judged. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-057</th><td>Tenant pod can reach MIG capabilities</td><td>Pod</td><td class="mono wrap">tenant-platform</td><td class="mono wrap">mig-peeker</td><td class="wrap">mounts host path /proc, which reaches the MIG capability files, on MIG node mig-node</td><td class="wrap">Remove privileged, the host /proc mount or the NVIDIA_MIG_CONFIG_DEVICES and NVIDIA_MIG_MONITOR_DEVICES settings. MIG capabilities let a container manage or watch the instances other tenants use.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-062</th><td>Tenant pod turns off the GPU memory or core limits of HAMi or Volcano vGPU</td><td>Pod</td><td class="mono wrap">tenant-platform</td><td class="mono wrap">vgpu-limits-off</td><td class="wrap">container c sets CUDA_DISABLE_CONTROL to true: HAMi then does not load HAMi-core, so the GPU memory and core limits are off</td><td class="wrap">Remove CUDA_DISABLE_CONTROL, GPU_CORE_UTILIZATION_POLICY, the CUDA_DEVICE_MEMORY_LIMIT and CUDA_DEVICE_SM_LIMIT variables and any mount over /etc/ld.so.preload or /overrideEnv from tenant workloads, and deny them, with the hami.io/limit-delivery annotation, by an admission policy in tenant namespaces. The limits are cooperative even when on, so put tenants that do not trust each other on separate GPUs or MIG instances.</td></tr>
@@ -921,7 +932,7 @@ thead{display:table-header-group}
 
 <section aria-labelledby="catalogue">
 <h2 id="catalogue">Appendix: rule catalogue</h2>
-<p class="muted">87 rules. </p>
+<p class="muted">88 rules. </p>
 <table>
 <thead><tr><th scope="col">Rule</th><th scope="col">Severity</th><th scope="col">Platforms</th><th scope="col">Ran</th><th scope="col">Findings</th><th scope="col">Title</th></tr></thead>
 <tbody>
@@ -978,7 +989,7 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-051</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>2</td><td>Tenant namespace can use DRA adminAccess</td></tr>
 <tr><th scope="row" class="mono">GPW-052</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>9</td><td>GPU workload outside the Kueue or Volcano queue and without a GPU quota</td></tr>
 <tr><th scope="row" class="mono">GPW-053</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>RayCluster runs without token authentication</td></tr>
-<tr><th scope="row" class="mono">GPW-054</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Tenant identity can write DRA driver status, ResourceSlices or DeviceClasses</td></tr>
+<tr><th scope="row" class="mono">GPW-054</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>2</td><td>Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses</td></tr>
 <tr><th scope="row" class="mono">GPW-055</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Every user can create or change batch workloads cluster wide</td></tr>
 <tr><th scope="row" class="mono">GPW-056</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>4</td><td>GPU stack, container runtime, scheduler or inference server runs a version with a known isolation flaw</td></tr>
 <tr><th scope="row" class="mono">GPW-057</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Tenant pod can reach MIG capabilities</td></tr>
@@ -998,6 +1009,7 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-071</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Storage Scale CSI driver does not verify the management API certificate</td></tr>
 <tr><th scope="row" class="mono">GPW-072</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Tenant pod or volume reaches the host directories that hold other pods&#39; volumes</td></tr>
 <tr><th scope="row" class="mono">GPW-081</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Slurm jobs can use GPUs that Kubernetes gives to other pods</td></tr>
+<tr><th scope="row" class="mono">GPW-082</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Any pod can request a GPU that is permitted for KubeVirt passthrough</td></tr>
 <tr><th scope="row" class="mono">GPW-300</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Pod in a confidential namespace does not use a confidential runtime class</td></tr>
 <tr><th scope="row" class="mono">GPW-301</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Pod uses a development or debug confidential runtime class</td></tr>
 <tr><th scope="row" class="mono">GPW-302</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Confidential pod overrides the guest by annotation</td></tr>

@@ -65,6 +65,15 @@ type Options struct {
 	// are still scanned like any other namespace. The list comes from the
 	// scanner's own input, which tenants cannot write.
 	PlatformNamespaces []string
+	// ServerVersion is the API server gitVersion, such as v1.36.0, from a live
+	// scan. It says what a grant on ResourceClaim status is worth (GPW-054).
+	// Leave it empty when it was not read from the cluster.
+	ServerVersion string
+	// PlatformSubjects are users and groups the operator declared
+	// (--platform-subjects) to belong to the platform, as "User:name" or
+	// "Group:name", see ValidPlatformSubject. Only the tenant label check reads
+	// them: their grants don't count as a tenant's way to write the label.
+	PlatformSubjects []string
 	// SlurmNamespaces are namespaces the operator declared (--slurm-namespaces)
 	// to hold a Slurm cluster and no Kubernetes tenant. A webhook served from
 	// one is not a tenant's (GPW-034), policy webhooks need not cover it
@@ -337,8 +346,10 @@ type scope struct {
 	// system tells platform namespaces apart. It ignores --include-system
 	// and --namespace: those choose what to report on, not who is a tenant.
 	system func(ns string) bool
-	// declared holds Options.PlatformNamespaces.
-	declared map[string]bool
+	// declared holds Options.PlatformNamespaces, declaredSubjects
+	// Options.PlatformSubjects.
+	declared         map[string]bool
+	declaredSubjects map[string]bool
 	// slurm holds Options.SlurmNamespaces, clusters Options.SlurmClusters.
 	slurm    map[string]bool
 	clusters []model.SlurmCluster
@@ -375,6 +386,10 @@ type scope struct {
 	includeSystem        bool
 	// namespaces holds Options.Namespaces.
 	namespaces []string
+	// draStatus is what Options.ServerVersion says about claim status.
+	draStatus draStatusModel
+	// draGateSeen caches draGateFlag.
+	draGateSeen *[2]bool
 	// ordinaryHandlers holds Options.OrdinaryHandlers.
 	ordinaryHandlers []string
 	// unchecked says that a namespace is not checked, see systemFilter.
@@ -431,9 +446,14 @@ func newScope(resources []model.Resource, o Options) *scope {
 	sc := &scope{system: system, looksPlatform: looks, unchecked: systemFilter(resources, o), platform: o.Platform,
 		fromCluster: o.FromCluster, notCollected: o.NotCollected, tenantPatterns: o.TenantNamespaces, gpuDrivers: o.GPUDrivers,
 		confidentialPatterns: o.ConfidentialNamespaces, confidentialHandlers: o.ConfidentialHandlers,
-		ordinaryHandlers: o.OrdinaryHandlers, includeSystem: o.IncludeSystem, namespaces: o.Namespaces, declared: map[string]bool{}}
+		ordinaryHandlers: o.OrdinaryHandlers, includeSystem: o.IncludeSystem, namespaces: o.Namespaces, declared: map[string]bool{},
+		draStatus: draModel(o.ServerVersion)}
 	for _, ns := range o.PlatformNamespaces {
 		sc.declared[ns] = true
+	}
+	sc.declaredSubjects = map[string]bool{}
+	for _, s := range o.PlatformSubjects {
+		sc.declaredSubjects[s] = true
 	}
 	sc.clusters, sc.slurm = o.SlurmClusters, map[string]bool{}
 	for _, ns := range o.SlurmNamespaces {

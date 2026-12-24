@@ -82,6 +82,7 @@ func TestScannerRBACIsReadOnlyAndCoversCollector(t *testing.T) {
 		"clusterqueues", "localqueues", "queues", "rayclusters",
 		"adminnetworkpolicies", "baselineadminnetworkpolicies", "clusternetworkpolicies",
 		"apiservers", "networks", "felixconfigurations", "kbsconfigs", "trusteeconfigs",
+		"kubevirts",
 	} {
 		if !granted[res] {
 			t.Errorf("missing optional grant %s", res)
