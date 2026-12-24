@@ -78,8 +78,8 @@ func (ix *ownerIndex) compare(owner, x model.Resource) difference {
 var (
 	readAnnotationKeys = []string{annNetworks, annDefaultNetwork, kueueQueueLabel,
 		hami.modeAnnotation, volcanoVGPU.modeAnnotation, hamiLimitDelivery,
-		"gpu-fraction", "gpu-memory", "gpu-fraction-container-name"}
-	readAnnotationPrefixes = []string{"nvidia.com/container.", kataConfig}
+		"gpu-fraction", "gpu-memory", "gpu-fraction-container-name", nriDomain}
+	readAnnotationPrefixes = []string{"nvidia.com/container.", kataConfig, cdiPrefix, nriDomain + "/"}
 )
 
 // runtimeAnnotationPrefixes start the annotations that a container runtime or

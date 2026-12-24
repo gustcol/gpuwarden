@@ -48,7 +48,8 @@ type Volume struct {
 type PodSpec struct {
 	Name, Namespace, Probe, RunID string
 	Node                          string // empty lets the scheduler choose
-	Privileged                    bool   // broken mode only
+	Privileged                    bool   // lab namespace only
+	HostPID                       bool   // lab namespace only, B7's witness
 	OpenShift                     bool
 	Init                          []Container
 	Main                          Container
@@ -59,7 +60,9 @@ type PodSpec struct {
 	Schedule     bool
 	Tolerations  []Toleration
 	RuntimeClass string // runtimeClassName, empty for the cluster default
-	GPUResource  string // resource key for Container.GPU, default nvidia.com/gpu
+	// DeadlineSeconds ends the pod even when nobody deletes it. 0 sets none.
+	DeadlineSeconds int
+	GPUResource     string // resource key for Container.GPU, default nvidia.com/gpu
 }
 
 // Toleration lets a pod onto a tainted node.
@@ -205,6 +208,12 @@ func (p PodSpec) Object() map[string]any {
 			ic = append(ic, p.container(c))
 		}
 		spec["initContainers"] = ic
+	}
+	if p.DeadlineSeconds > 0 {
+		spec["activeDeadlineSeconds"] = p.DeadlineSeconds
+	}
+	if p.HostPID {
+		spec["hostPID"] = true
 	}
 	switch {
 	case p.Node != "" && p.Schedule:

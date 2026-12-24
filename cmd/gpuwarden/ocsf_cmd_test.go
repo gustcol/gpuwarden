@@ -182,6 +182,40 @@ func TestAnomalyOCSFSaysWhichRulesDidNotRun(t *testing.T) {
 	}
 }
 
+// The file gives the same reasons as the text for what the idle GPU and driver
+// fault rules did not judge, and does not blame missing records.
+func TestAnomalyOCSFSaysWhyIdleAndFaultsWereNotJudged(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "o.jsonl")
+	short := `{"schemaVersion":"1","type":"pod","source":"kube","time":"2026-03-01T00:00:00Z","node":"n1","namespace":"a","pod":"p","gpuRequest":1}
+{"schemaVersion":"1","type":"gpu_usage","source":"dcgm","time":"2026-03-01T00:00:00Z","node":"n1","namespace":"a","pod":"p","gpu":"0","gpuUtilPercent":50}
+`
+	var noSamples string
+	for _, at := range []string{"12:00", "12:02"} {
+		noSamples += `{"schemaVersion":"1","type":"pod","source":"kube","time":"2026-03-01T` + at + `:00Z","node":"n","namespace":"t","pod":"p","gpuRequest":1}` + "\n"
+	}
+	for name, c := range map[string]struct {
+		in   string
+		args []string
+		want []string
+	}{
+		"too short":  {short, nil, []string{"gpuwarden/not_evaluated/ANM-008", "A shorter recording cannot show an idle pod", "no Xid value"}},
+		"no samples": {noSamples, []string{"--idle-after", "1m"}, []string{"gpuwarden/not_judged/ANM-008/samples", "utilization samples are missing for 1 pod(s)"}},
+	} {
+		if code, _, errOut := anomalyOn(t, c.in, append(c.args, "--ocsf", path)...); code != 0 {
+			t.Fatalf("%s: exit %d, %s", name, code, errOut)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range c.want {
+			if !strings.Contains(string(data), want) {
+				t.Errorf("%s: no %q in:\n%s", name, want, data)
+			}
+		}
+	}
+}
+
 // Correlate says that it ran, and that the share rule needs --lists.
 func TestCorrelateOCSFRunRecord(t *testing.T) {
 	telem, sacct, flows := writeScenarioFiles(t, "benign-idle")

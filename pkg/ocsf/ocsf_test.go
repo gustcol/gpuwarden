@@ -313,7 +313,7 @@ func TestAnomaly(t *testing.T) {
 	run := ocsf.Run{Version: "1.2.3", At: start.Add(time.Hour)}
 	coverage := anomaly.Coverage{Evaluated: []string{"ANM-001"}, Partial: []string{"ANM-006"}, NotEvaluated: []string{"ANM-002"}}
 	host := ocsf.Gap{Code: "not_judged", About: "host-view", Title: "t", Detail: "the host view is incomplete"}
-	data, err := ocsf.Anomaly([]anomaly.Finding{f}, coverage, []ocsf.Gap{host}, run)
+	data, err := ocsf.Anomaly([]anomaly.Finding{f}, coverage, nil, []ocsf.Gap{host}, run)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +333,7 @@ func TestAnomaly(t *testing.T) {
 	g.Score, g.Count, g.Reason, g.LastSeen, g.Severity = 10, 9, "other", start.Add(time.Hour), anomaly.Low
 	other := f
 	other.Pod = "p2"
-	data, err = ocsf.Anomaly([]anomaly.Finding{g, other}, coverage, nil, run)
+	data, err = ocsf.Anomaly([]anomaly.Finding{g, other}, coverage, nil, nil, run)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,12 +344,12 @@ func TestAnomaly(t *testing.T) {
 		t.Errorf("uids %v %v %v", uid, at(again[0], "finding_info", "uid"), at(again[1], "finding_info", "uid"))
 	}
 	// A gap keeps its uid when another one appears before it.
-	data, err = ocsf.Anomaly(nil, anomaly.Coverage{}, []ocsf.Gap{{Code: "not_judged", About: "source-state", Title: "t", Detail: "d"}, host}, run)
+	data, err = ocsf.Anomaly(nil, anomaly.Coverage{}, nil, []ocsf.Gap{{Code: "not_judged", About: "source-state", Title: "t", Detail: "d"}, host}, run)
 	if err != nil || find(events(t, data), "gpuwarden/not_judged/host-view") == nil {
 		t.Errorf("gap uid moved: %s %v", data, err)
 	}
 	// A run with nothing to report is not an empty file.
-	data, err = ocsf.Anomaly(nil, anomaly.Coverage{}, nil, run)
+	data, err = ocsf.Anomaly(nil, anomaly.Coverage{}, nil, nil, run)
 	if err != nil || find(events(t, data), "gpuwarden/run/anomaly") == nil {
 		t.Errorf("nothing found: %q %v", data, err)
 	}
@@ -528,7 +528,7 @@ func TestScanRunRecord(t *testing.T) {
 func TestImplausibleTimes(t *testing.T) {
 	run := ocsf.Run{Version: "1", At: start}
 	for _, bad := range []time.Time{{}, time.Date(1960, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)} {
-		a, err := ocsf.Anomaly([]anomaly.Finding{{ID: "ANM-001", Severity: anomaly.High, FirstSeen: bad, LastSeen: bad}}, anomaly.Coverage{}, nil, run)
+		a, err := ocsf.Anomaly([]anomaly.Finding{{ID: "ANM-001", Severity: anomaly.High, FirstSeen: bad, LastSeen: bad}}, anomaly.Coverage{}, nil, nil, run)
 		if err != nil {
 			t.Fatal(err)
 		}

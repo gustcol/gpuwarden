@@ -367,8 +367,9 @@ func ran(command string, run Run, findings int, evaluated, partial, notEvaluated
 
 // Anomaly renders the findings of an anomaly run, then a record for each rule
 // that coverage says was not judged in full, for each other gap, and one that
-// says the command ran.
-func Anomaly(findings []anomaly.Finding, coverage anomaly.Coverage, gaps []Gap, run Run) ([]byte, error) {
+// says the command ran. reasons holds, by rule, why it was not judged in full,
+// where more is known than that records are missing.
+func Anomaly(findings []anomaly.Finding, coverage anomaly.Coverage, reasons map[string]string, gaps []Gap, run Run) ([]byte, error) {
 	var out []event
 	for _, f := range findings {
 		e := newEvent(detectionClass, "anomaly", run.Version, f.LastSeen, severity(string(f.Severity)))
@@ -402,13 +403,19 @@ func Anomaly(findings []anomaly.Finding, coverage anomaly.Coverage, gaps []Gap, 
 		e.times(run, f.LastSeen, f.FirstSeen, f.LastSeen)
 		out = append(out, e)
 	}
+	why := func(id, otherwise string) string {
+		if r := reasons[id]; r != "" {
+			return r
+		}
+		return otherwise
+	}
 	for _, id := range coverage.Partial {
 		out = append(out, record("anomaly", run, Gap{"degraded", id, id + " was degraded",
-			id + " ran over part of the data: some records it needs are missing"}))
+			id + " ran over part of the data: " + why(id, "some records it needs are missing")}))
 	}
 	for _, id := range coverage.NotEvaluated {
 		out = append(out, record("anomaly", run, Gap{"not_evaluated", id, id + " was not evaluated",
-			"an input of " + id + " is missing altogether"}))
+			id + " was not evaluated: " + why(id, "the recording lacks the records this rule needs.")}))
 	}
 	for _, g := range gaps {
 		out = append(out, record("anomaly", run, g))

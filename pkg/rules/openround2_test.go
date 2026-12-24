@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gustcol/gpuwarden/internal/costtest"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
@@ -128,11 +129,7 @@ func TestOpenServerWrongTypeNextToOpen(t *testing.T) {
 // The limit is generous: it is there for work that grows with a square.
 func within(t *testing.T, manifest string) {
 	t.Helper()
-	start := time.Now()
-	openNotes(t, manifest, rules.Options{})
-	if d := time.Since(start); d > 30*time.Second {
-		t.Errorf("took %s", d)
-	}
+	costtest.Within(t, "scan", 30*time.Second, func() { openNotes(t, manifest, rules.Options{}) })
 }
 
 func TestOpenServerManyPorts(t *testing.T) {

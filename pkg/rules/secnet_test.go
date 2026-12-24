@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gustcol/gpuwarden/internal/costtest"
 	"github.com/gustcol/gpuwarden/pkg/model"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
@@ -391,19 +392,17 @@ func TestSecondaryNetworkScale(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
 	n := 0
-	for _, f := range rules.Evaluate(rs, res) {
-		if f.RuleID == ruleSegment {
-			n++
-			if len(f.Message) > 600 {
-				t.Fatalf("message grows with the tenant count: %d bytes", len(f.Message))
+	costtest.Within(t, "evaluate", 20*time.Second, func() {
+		for _, f := range rules.Evaluate(rs, res) {
+			if f.RuleID == ruleSegment {
+				n++
+				if len(f.Message) > 600 {
+					t.Fatalf("message grows with the tenant count: %d bytes", len(f.Message))
+				}
 			}
 		}
-	}
-	if d := time.Since(start); d > 20*time.Second {
-		t.Errorf("took %s", d)
-	}
+	})
 	// One per tenant network, and one per tenant for the published one.
 	if n != 2*tenants {
 		t.Errorf("findings = %d, want %d", n, 2*tenants)

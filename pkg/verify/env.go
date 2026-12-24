@@ -76,6 +76,10 @@ type Options struct {
 	// MetricsTarget is the exporter B6 fetches, as host:port. Empty looks for
 	// dcgm-exporter pods.
 	MetricsTarget string
+	// AllowFault lets B7 make invalid memory accesses on the GPU.
+	AllowFault bool
+	// AllowBusy lets the memory part of B7 run while other pods hold a GPU.
+	AllowBusy bool
 	// Token returns random hex. Tests replace it to get fixed markers.
 	Token func() string
 }
@@ -102,6 +106,11 @@ type Env struct {
 	RuntimeClass string
 
 	MetricsTarget string
+	AllowFault    bool
+	AllowBusy     bool
+
+	b7Replicas int    // GPU replicas of the node B7 uses
+	b7Ctl      string // GPU UUID of B7's memory control
 
 	nodes      []NodeInfo
 	nodesTried bool
@@ -142,8 +151,8 @@ func NewEnv(ctx context.Context, c *Cluster, o Options) (*Env, error) {
 	e := &Env{
 		GPUResource: o.GPUResource, CapMiB: o.CapMiB, ReaderTries: o.ReaderTries,
 		Schedule: o.Schedule, Tolerations: o.Tolerations, RuntimeClass: o.RuntimeClass,
-		MetricsTarget: o.MetricsTarget,
-		C:             c, RunID: o.RunID, Node: o.Node, Keep: o.Keep, Images: o.Images,
+		MetricsTarget: o.MetricsTarget, AllowFault: o.AllowFault, AllowBusy: o.AllowBusy,
+		C: c, RunID: o.RunID, Node: o.Node, Keep: o.Keep, Images: o.Images,
 		Timeout: o.Timeout, FixedTimeout: o.FixedTimeout, Log: o.Log, Token: o.Token, used: map[string]bool{},
 	}
 	if e.RunID == "" {
@@ -402,6 +411,9 @@ type Probe struct {
 	Isolated func(ctx context.Context, e *Env) ModeResult
 	// LeakReason replaces the reason of a LEAK for a probe with no marker.
 	LeakReason string
+	// Explain, when set, may give the reason of a verdict from the isolated
+	// run. "" keeps the usual one.
+	Explain func(Verdict, ModeResult) string
 }
 
 // RunProbe runs the broken mode and then the isolated mode, cleans up, and
@@ -427,6 +439,11 @@ func (e *Env) RunProbe(ctx context.Context, p Probe) ProbeResult {
 	res.Verdict, res.Reason = Decide(res.Broken, res.Isolated)
 	if res.Verdict == Leak && p.LeakReason != "" {
 		res.Reason = p.LeakReason + i.Detail
+	}
+	if p.Explain != nil {
+		if why := p.Explain(res.Verdict, i); why != "" {
+			res.Reason = why
+		}
 	}
 	return res
 }
