@@ -219,7 +219,7 @@ control and what it leaves open. The data is
 |---|---|
 | SP 800-234 SC-4, accelerators | B1, GPW-105 |
 | SP 800-234 AC-2, assigned nodes | GPW-108, GPW-112 |
-| SP 800-53 AC-3, access enforcement | B5, GPW-008, 009, 046, 047, 053, 066, 100, 114, 074, 075, 076, 077 |
+| SP 800-53 AC-3, access enforcement | B5, GPW-008, 009, 046, 047, 053, 066, 082, 100, 114, 074, 075, 076, 077 |
 | SP 800-53 AC-4(21), separation of flows | B4, B6, GPW-003, 014, 058, 059, 060, 067, 201 |
 | SP 800-53 AC-6, least privilege | GPW-004, 005, 012, 013, 021, 042, 051, 054, 055, 070, 073 |
 | SP 800-53 CM-6, configuration settings | GPW-015, 016, 022, 023, 024, 028, 030, 031, 032, 039, 069, 070, 071, 073, 074, 075, 076, 077, 101, 102, 109, 111 |

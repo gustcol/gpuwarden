@@ -267,6 +267,7 @@ fingerprint:
 | GPW-053 | whether authentication was turned off on purpose, and whether the Ray head can be reached from outside the cluster |
 | GPW-058 | the network, and whether Multus refuses the pod |
 | GPW-059 | the network segment. Each tenant on it has a finding of its own |
+| GPW-054 | the grant, worded as in 0.2.0, which does not depend on the Kubernetes version |
 | GPW-060 | trust or spoof checking |
 | GPW-061 | nothing else, there is one per network and namespace |
 | GPW-062 | the container and the setting: a variable, a group of limit variables or a mount |

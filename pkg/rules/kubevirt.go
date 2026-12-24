@@ -5,13 +5,14 @@ package rules
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
 )
 
 // GPW-082. A device plugin has no notion of who asks: any pod that names the
-// resource gets the VFIO device. Up to KubeVirt 1.9 nothing in KubeVirt stops
+// resource gets the VFIO device. Up to KubeVirt 1.10 nothing in KubeVirt stops
 // that, for any entry of permittedHostDevices:
 // https://github.com/kubevirt/kubevirt/tree/v1.9.1/pkg/virt-operator/resource/generate/components/validatingadmissionpolicies
 //
@@ -20,6 +21,9 @@ import (
 // those with externalResourceProvider. It was in no release when this was
 // written, so which release gets it is not known:
 // https://github.com/kubevirt/kubevirt/blob/c39f3b690916174d1e7dedf0bf89e91ba59d326d/pkg/virt-operator/resource/generate/components/validatingadmissionpolicies/validatingadmissionpolicy_hostdevices.go
+//
+// 1.10.0 has no such policy either:
+// https://github.com/kubevirt/kubevirt/tree/v1.10.0/pkg/virt-operator/resource/generate/components/validatingadmissionpolicies
 //
 // Admission policies of others are not read.
 
@@ -51,8 +55,8 @@ func passthroughGPUs(kv model.Resource) []passthroughGPU {
 			nvidia := strings.HasPrefix(name, "nvidia.com/") || strings.HasPrefix(selector, "10DE:") ||
 				strings.HasPrefix(selector, "GRID ") || strings.HasPrefix(selector, "NVIDIA ")
 			// Only a name with a domain is an extended resource a pod can ask
-			// for. NVSwitches are NVIDIA devices but no GPUs.
-			if !nvidia || !strings.Contains(name, "/") || strings.Contains(strings.ToLower(name), "nvswitch") {
+			// for. 15b3 is the vendor of NVIDIA's network cards.
+			if !nvidia || !strings.Contains(name, "/") || strings.HasPrefix(selector, "15B3:") || notGPU(name) {
 				continue
 			}
 			external[name] = external[name] || model.Bool(d, "externalResourceProvider")
@@ -65,33 +69,75 @@ func passthroughGPUs(kv model.Resource) []passthroughGPU {
 	return out
 }
 
+// notGPU tells the NVIDIA devices that are no GPU by the names the PCI ID list
+// gives them, which device plugins take over: NVSwitches, and the audio, USB
+// and USB-C functions of a card.
+func notGPU(resource string) bool {
+	name := strings.ToLower(resource)
+	return slices.ContainsFunc([]string{"nvswitch", "audio", "usb", "ucsi", "serial_bus"}, func(part string) bool {
+		return strings.Contains(name, part)
+	})
+}
+
 // kubevirtUnguarded says whether a version is known to have no admission check
 // on host devices.
 func kubevirtUnguarded(version string) bool {
 	var major, minor int
 	_, err := fmt.Sscanf(version, "v%d.%d", &major, &minor)
-	return err == nil && (major == 0 || major == 1 && minor <= 9)
+	return err == nil && (major == 0 || major == 1 && minor <= 10)
 }
 
-// checkKubeVirtPassthrough reports, for each tenant namespace, the passthrough
-// GPUs its pods can ask for. A ResourceQuota that sets the resource to 0 and
-// has no scope closes it for that namespace. Without any Namespace object it
-// reports the resource once, for no namespace.
-func checkKubeVirtPassthrough(c *scanInput) []hit {
-	namespaces := map[string]bool{}
-	seen := false
-	for _, kind := range []string{"Namespace", "Project"} {
-		for _, ns := range c.sc.ofKind(c.all, kind) {
-			seen = true
-			if c.sc.workload(ns.Name()) && !c.sc.outside(ns.Name()) {
-				namespaces[ns.Name()] = true
+// kubevirtOwn returns the namespaces of KubeVirt's and CDI's controllers, told
+// by their ClusterRoleBindings, which no tenant can write. In files anyone can,
+// so only a live scan counts.
+func kubevirtOwn(c *scanInput) map[string]bool {
+	own := map[string]bool{}
+	if !c.sc.fromCluster {
+		return own
+	}
+	for _, b := range c.sc.ofKind(c.all, "ClusterRoleBinding") {
+		// The binding and the service account have one name.
+		if name := b.Name(); name == "kubevirt-controller" || name == "cdi-sa" {
+			for _, s := range model.Slice(b, "subjects") {
+				if model.Str(s, "kind") == "ServiceAccount" && model.Str(s, "name") == name {
+					own[model.Str(s, "namespace")] = true
+				}
 			}
 		}
 	}
-	targets := sortedKeys(namespaces)
-	if !seen {
-		targets = []string{""}
+	return own
+}
+
+// passthroughTenants returns the tenant namespaces that have a Namespace
+// object, and whether the input also has objects in tenant namespaces without
+// one, as files often do. KubeVirt's object does not count as such an object.
+func passthroughTenants(c *scanInput) (tenants []string, undeclared bool) {
+	own := kubevirtOwn(c)
+	counts := func(ns string) bool { return c.sc.workload(ns) && !c.sc.outside(ns) && !own[ns] }
+	declared := map[string]bool{}
+	for _, kind := range []string{"Namespace", "Project"} {
+		for _, r := range c.sc.ofKind(c.all, kind) {
+			if counts(r.Name()) {
+				declared[r.Name()] = true
+			}
+		}
 	}
+	for _, r := range c.all {
+		if ns := r.Namespace(); r.Kind() != kindKubeVirt && !declared[ns] && counts(ns) {
+			undeclared = true
+			break
+		}
+	}
+	return sortedKeys(declared), undeclared
+}
+
+// checkKubeVirtPassthrough reports each passthrough GPU that pods of a tenant
+// namespace can ask for, once. A ResourceQuota that sets the resource to 0 and
+// has no scope closes it for its namespace. In files a namespace need not have
+// a Namespace object, so a resource is still reported, for no namespace in
+// particular, when none is declared or an object sits in one that is not.
+func checkKubeVirtPassthrough(c *scanInput) []hit {
+	tenants, undeclared := passthroughTenants(c)
 	ix := c.sc.index(c.all)
 	var out []hit
 	for _, kv := range c.sc.ofKind(c.all, kindKubeVirt) {
@@ -107,23 +153,29 @@ func checkKubeVirtPassthrough(c *scanInput) []hit {
 			case kubevirtUnguarded(version):
 				why = "KubeVirt " + plain(version) + " has no admission check on host devices"
 			default:
-				c.sc.unknown("who can request %s: KubeVirt newer than 1.9, or of an unread version, may deny it to pods", plain(gpu.resource))
+				c.sc.unknown("who can request %s: KubeVirt newer than 1.10, or of an unread version, may deny it to pods", plain(gpu.resource))
 				continue
 			}
-			for _, ns := range targets {
+			var open []string
+			for _, ns := range tenants {
 				if c.sc.stopped() {
 					return nil
 				}
-				who := "a pod"
-				if ns != "" {
-					if n, ok := unscopedQuotaLimits(ns, ix)["requests."+gpu.resource]; ok && n == 0 {
-						continue
-					}
-					who = "a pod in namespace " + ns
+				if n, ok := unscopedQuotaLimits(ns, ix)["requests."+gpu.resource]; !ok || n != 0 {
+					open = append(open, ns)
 				}
-				out = append(out, hit{res: kv, affected: ns, key: gpu.resource,
-					message: fmt.Sprintf("%s can request the passthrough GPU %s and get the device without a virtual machine: %s", who, plain(gpu.resource), why)})
 			}
+			who := "a pod"
+			switch {
+			case len(open) == 1:
+				who = "pods in 1 tenant namespace (" + open[0] + ")"
+			case len(open) > 1:
+				who = fmt.Sprintf("pods in %d tenant namespaces (%s)", len(open), shortList(open))
+			case c.sc.fromCluster || len(tenants) > 0 && !undeclared:
+				continue
+			}
+			out = append(out, hit{res: kv, clusterWide: true, key: gpu.resource,
+				message: fmt.Sprintf("%s can request the passthrough GPU %s and get the device without a virtual machine: %s", who, plain(gpu.resource), why)})
 		}
 	}
 	return out

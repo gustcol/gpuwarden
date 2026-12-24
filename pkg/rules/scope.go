@@ -381,6 +381,8 @@ type scope struct {
 	namespaces []string
 	// draStatus is what Options.ServerVersion says about claim status.
 	draStatus draStatusModel
+	// draGateSeen caches draGateFlag.
+	draGateSeen *[2]bool
 	// ordinaryHandlers holds Options.OrdinaryHandlers.
 	ordinaryHandlers []string
 	// unchecked says that a namespace is not checked, see systemFilter.

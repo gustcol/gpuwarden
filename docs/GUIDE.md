@@ -1124,7 +1124,7 @@ Notes on these four:
   | Grant | Before 1.36 | 1.36 and later | Version not read (files) |
   | --- | --- | --- | --- |
   | `update` or `patch` on `resourceclaims/status` | reported: it writes allocations, reservations and device status | quiet, it is no longer enough | not judged, and the report says so |
-  | `update` or `patch` on `resourceclaims/binding` in a ClusterRoleBinding, without `resourceNames` | nothing to grant | reported | reported |
+  | `update` or `patch` on `resourceclaims/binding` in a ClusterRoleBinding, without `resourceNames` or with the empty name | nothing to grant | reported | reported |
   | `associated-node:` or `arbitrary-node:` verbs on `resourceclaims/driver` without `resourceNames`, or `arbitrary-node:` with them | nothing to grant | reported | reported |
   | plain `update` or `patch` on `resourceclaims/driver` without `resourceNames` | nothing to grant | grants nothing | reported |
   | `associated-node:` verbs with `resourceNames`, to a group | nothing to grant | reported | reported |
@@ -1132,13 +1132,16 @@ Notes on these four:
   The last row is the shape a DRA node driver uses, so one service account
   holding it is not reported. A group is never a driver. A tenant that gets
   exactly that shape for its own service account is therefore missed.
-  The rule assumes that the feature gate
-  `DRAResourceClaimGranularStatusAuthorization` is on, which is the default
-  from 1.36. The gate can't be read. With it off, a `resourceclaims/status`
-  write is enough again and the rule does not report it.
-  A RoleBinding, or `resourceNames`, grants nothing on
+  From 1.36 the split hangs on the feature gate
+  `DRAResourceClaimGranularStatusAuthorization`, which is on by default. When
+  a `kube-apiserver` pod in `kube-system` starts with it off, by name or with
+  `AllBeta=false`, `resourceclaims/status` writes are reported again. Without
+  such a pod to read, as on a managed control plane or on OpenShift, a tenant
+  that holds one is listed as not judged. A gate set in any other way than
+  with `--feature-gates` is not seen.
+  A RoleBinding, or `resourceNames` without the empty name, grants nothing on
   `resourceclaims/binding`, because the API server checks that permission for
-  the whole cluster. The rule does not check that the same identity also holds
+  the whole cluster and with no name. The rule does not check that the same identity also holds
   `resourceclaims/status`. It was written from the Kubernetes 1.36.0 source and
   has not been tried on a 1.36 cluster.
   A DRA driver, or a scheduler that binds claims, installed outside the
@@ -1692,14 +1695,14 @@ volume nobody claims is not judged. In a live scan neither is a `Released` or
 
 | Rule | Severity | What it reports |
 | --- | --- | --- |
-| GPW-082 | high | NVIDIA GPU resource of `permittedHostDevices` in the KubeVirt object that pods of a tenant namespace can ask for. One finding per resource and namespace |
+| GPW-082 | high | NVIDIA GPU resource of `permittedHostDevices` in the KubeVirt object that pods of a tenant namespace can ask for. One finding per resource, with the number of namespaces |
 
 A device plugin does not know who asks. A pod that names the resource gets the
 VFIO device, with no virtual machine around it. A resource is reported when:
 
 - its entry has `externalResourceProvider: true`, so another device plugin
   serves it, such as the one of the GPU Operator, or
-- the KubeVirt object reports version 1.9 or older. Those releases have no
+- the KubeVirt object reports version 1.10 or older. Those releases have no
   admission check on host devices at all, with or without the field.
 
 A newer KubeVirt, or an unread version, may deny pods the entries it serves
@@ -1707,18 +1710,24 @@ itself. Those are listed as not judged. That check is a
 ValidatingAdmissionPolicy that was only on KubeVirt's main branch when this was
 written, and it leaves `externalResourceProvider` entries out.
 
-A namespace is quiet when a ResourceQuota without scopes sets
+A namespace is not counted when a ResourceQuota without scopes sets
 `requests.<resource>` to `"0"`. That also stops its virtual machines from using
-the GPU. Your own admission policies are not read, so a resource that one of
-them denies is still reported. Accept the finding there. The rule does not look
-at whether a node offers the resource now, and it reads the KubeVirt object
-only, not the HyperConverged object of OpenShift Virtualization. Without any
-Namespace object in the input it reports the resource once, for no namespace.
-USB devices and NVSwitches are left out. A vendor build of an older KubeVirt
-that carries the check is still reported.
+the GPU. When no tenant namespace is left the rule is quiet. Files often lack
+Namespace objects, so there the resource is still reported, for no namespace in
+particular, when none is declared or an object sits in one that is not. A live scan leaves out the namespaces of the `kubevirt-controller` and
+`cdi-sa` service accounts, when the ClusterRoleBinding of that name points at
+them.
 
-It was written from the KubeVirt 1.9.1 source and tried on made-up objects
-only, not on a cluster with passthrough GPUs.
+Your own admission policies are not read, so a resource that one of them denies
+is still reported. Accept the finding there. A vendor build of an older
+KubeVirt that carries the check is still reported. The rule does not look at
+whether a node offers the resource now, and it reads the KubeVirt object only,
+not the HyperConverged object of OpenShift Virtualization. NVIDIA devices that
+are not GPUs are left out by their names (NVSwitch, audio, USB) or their vendor
+id (network cards), and so are USB host devices.
+
+It was written from the KubeVirt 1.9.1 and 1.10.0 source and tried on made-up
+objects only, not on a cluster with passthrough GPUs.
 
 ## Confidential computing checks
 

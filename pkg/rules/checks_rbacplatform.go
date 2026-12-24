@@ -28,9 +28,9 @@ func tenantSideOfBinding(sc *scope, b model.Resource) (judged, own []tenantSubje
 
 // DRA resources for GPW-054. Kubernetes 1.36 split the writes on claim status,
 // behind the feature gate DRAResourceClaimGranularStatusAuthorization, which is
-// beta and on by default there. The rules assume the default, as the gate can't
-// be read. On top of update or patch on resourceclaims/status the API server
-// then asks for:
+// beta and on by default there. A gate turned off shows in the flags of a
+// kube-apiserver pod, see draGateFlag. With the gate on, the API server asks,
+// on top of update or patch on resourceclaims/status, for:
 //   - the same verb on resourceclaims/binding, cluster wide and for every name,
 //     to change status.allocation or status.reservedFor. So a RoleBinding or
 //     resourceNames grant nothing.
@@ -115,21 +115,73 @@ func draWrite(version draStatusModel, target string, verbs, names []string) stri
 	return "write ResourceClaim device status " + strings.Join(how, " and ")
 }
 
+// draGate is the feature gate of the split.
+const draGate = "DRAResourceClaimGranularStatusAuthorization"
+
+// Why a status write is enough. draOldStatus is also the wording in the keys
+// of the findings, so that they don't change with the reason.
+const (
+	draOldStatus = "Kubernetes older than 1.36 has no further check"
+	draGateOff   = "the feature gate " + draGate + " is off, so there is no further check"
+)
+
+// draGateFlag says whether a kube-apiserver pod starts with the gate off, and
+// whether such a pod was seen at all. As in kube-apiserver, the last value of
+// a gate counts, and AllBeta covers the gates that are not named.
+func draGateFlag(sc *scope, all []model.Resource) (off, seen bool) {
+	if sc.draGateSeen != nil {
+		return sc.draGateSeen[0], sc.draGateSeen[1]
+	}
+	for _, p := range sc.ofKindIn(all, "Pod", "kube-system") {
+		if model.Str(p, "metadata", "labels", "component") != "kube-apiserver" {
+			continue
+		}
+		seen = true
+		gates := map[string]string{}
+		for _, ctr := range model.Containers(model.Map(p, "spec")) {
+			words := append(model.Strings(ctr, "command"), model.Strings(ctr, "args")...)
+			for i, word := range words {
+				value, ok := strings.CutPrefix(word, "--feature-gates=")
+				if !ok && word == "--feature-gates" && i+1 < len(words) {
+					value, ok = words[i+1], true
+				}
+				if !ok {
+					continue
+				}
+				for _, pair := range strings.Split(value, ",") {
+					name, set, _ := strings.Cut(pair, "=")
+					gates[strings.TrimSpace(name)] = strings.ToLower(strings.TrimSpace(set))
+				}
+			}
+		}
+		set, named := gates[draGate]
+		if !named {
+			set = gates["AllBeta"]
+		}
+		// One server with it off is enough to write through.
+		off = off || set == "false"
+	}
+	sc.draGateSeen = &[2]bool{off, seen}
+	return off, seen
+}
+
 // draSplitWrite is draWrite for what came with the 1.36 split: the binding
-// subresource and, before it, the status subresource that covered everything.
-// clusterWide is true for the rules of a ClusterRoleBinding. They are reported
-// apart from what draWrite says, so that the fingerprints of those findings
-// stay as they are.
-func draSplitWrite(version draStatusModel, clusterWide bool) func(target string, verbs, names []string) string {
+// subresource and, where the split does not apply, the status subresource that
+// covers everything. statusWhy says why a status write is enough, "" when it
+// is not. clusterWide is true for the rules of a ClusterRoleBinding. They are
+// reported apart from what draWrite says, so that the fingerprints of those
+// findings stay as they are.
+func draSplitWrite(version draStatusModel, clusterWide bool, statusWhy string) func(target string, verbs, names []string) string {
 	return func(target string, verbs, names []string) string {
 		if !hasString(verbs, "*") && !hasString(verbs, subresourceWrites...) {
 			return ""
 		}
 		switch {
-		case target == draBindingResource && version != draStatusOnly && clusterWide && len(names) == 0:
+		// The API server asks about binding with an empty name.
+		case target == draBindingResource && version != draStatusOnly && clusterWide && (len(names) == 0 || slices.Contains(names, "")):
 			return "change the allocation and reservation of any ResourceClaim (resourceclaims/binding, with resourceclaims/status)"
-		case target == draStatusResource && version == draStatusOnly:
-			what := "write ResourceClaim status, which holds the allocation, the reservation and the device status (Kubernetes older than 1.36 has no further check)"
+		case target == draStatusResource && statusWhy != "":
+			what := "write ResourceClaim status, which holds the allocation, the reservation and the device status (" + statusWhy + ")"
 			if len(names) > 0 {
 				what += " (resourceNames " + strings.Join(names, ", ") + ")"
 			}
@@ -249,41 +301,71 @@ func checkDRAWrite(res model.Resource, all []model.Resource, sc *scope) []string
 		return nil
 	}
 	var out []string
-	report := func(subjects []tenantSubject, powers []string) {
+	// keyed is what the key of the finding says: the powers in words that do
+	// not depend on the version of the cluster.
+	report := func(subjects []tenantSubject, powers, keyed []string) {
 		if len(subjects) == 0 || len(powers) == 0 {
 			return
 		}
 		out = append(out, perNamespace(sc, subjects, func(descs []string) string {
-			return fmt.Sprintf("grants %s %s %sto %s: it can %s", roleKind, role, where, strings.Join(descs, ", "), strings.Join(powers, ", "))
+			say := func(powers []string) string {
+				return fmt.Sprintf("grants %s %s %sto %s: it can %s", roleKind, role, where, strings.Join(descs, ", "), strings.Join(powers, ", "))
+			}
+			return sc.key(say(powers), say(keyed))
 		})...)
 	}
 	version, clusterWide := sc.draStatus, res.Kind() == "ClusterRoleBinding"
-	old := func(target string, verbs, names []string) string { return draWrite(version, target, verbs, names) }
-	added := []string{draBindingResource, draStatusResource}
-	split := draSplitWrite(version, clusterWide)
-	if _, everything := rolePowers(roles); role != "cluster-admin" && !everything {
-		report(judged, draPowers(roles, targets, true, old))
-		report(judged, draPowers(roles, added, true, split))
+	why, keyedWhy := "", ""
+	if version == draStatusOnly {
+		why = draOldStatus
+	} else if off, _ := draGateFlag(sc, all); off {
+		why = draGateOff
 	}
-	report(own, draPowers(roles, targets, false, old))
-	report(own, draPowers(roles, added, false, split))
+	if why != "" {
+		keyedWhy = draOldStatus
+	}
+	grants := func(subjects []tenantSubject, skip042 bool) {
+		report(subjects,
+			draPowers(roles, targets, skip042, func(t string, v, n []string) string { return draWrite(version, t, v, n) }),
+			// As 0.2.0 worded them, which did not look at the version.
+			draPowers(roles, targets, skip042, func(t string, v, n []string) string { return draWrite(draVersionUnknown, t, v, n) }))
+		for _, added := range []string{draBindingResource, draStatusResource} {
+			report(subjects,
+				draPowers(roles, []string{added}, skip042, draSplitWrite(version, clusterWide, why)),
+				draPowers(roles, []string{added}, skip042, draSplitWrite(version, clusterWide, keyedWhy)))
+		}
+	}
+	if _, everything := rolePowers(roles); role != "cluster-admin" && !everything {
+		grants(judged, true)
+	}
+	grants(own, false)
 	if version != draStatusOnly {
 		groups := slices.DeleteFunc(append(slices.Clone(judged), own...), func(s tenantSubject) bool {
 			return strings.HasPrefix(s.desc, "ServiceAccount ")
 		})
-		report(groups, draPowers(roles, []string{draDriverResource}, false, draNodeDriverWrite))
+		powers := draPowers(roles, []string{draDriverResource}, false, draNodeDriverWrite)
+		report(groups, powers, powers)
 	}
 	return out
 }
 
 // draStatusNote says that claim status grants were not judged, when a tenant
-// holds one and the Kubernetes version that gives them their meaning is not
-// known.
+// holds one and it is not known what it is worth: the Kubernetes version was
+// not read, or the feature gate of the split can't be seen.
 func draStatusNote(resources []model.Resource, o Options) []string {
-	if draModel(o.ServerVersion) != draVersionUnknown {
+	version := draModel(o.ServerVersion)
+	if version == draStatusOnly {
 		return nil
 	}
 	sc := newScope(resources, o)
+	off, seen := draGateFlag(sc, resources)
+	if off || version == draStatusSplit && seen {
+		return nil
+	}
+	why := "the Kubernetes version was not read. Before 1.36 they write allocations"
+	if version == draStatusSplit {
+		why = "no kube-apiserver pod is visible, so it is not known whether the feature gate " + draGate + " is on. With it off they write allocations"
+	}
 	ix := sc.index(resources)
 	for _, res := range resources {
 		if !isBinding(res) {
@@ -293,9 +375,9 @@ func draStatusNote(resources []model.Resource, o Options) []string {
 		if len(judged)+len(own) == 0 {
 			continue
 		}
-		status := draSplitWrite(draStatusOnly, res.Kind() == "ClusterRoleBinding")
+		status := draSplitWrite(version, res.Kind() == "ClusterRoleBinding", draOldStatus)
 		if len(draPowers(rolesFor(res, ix), []string{draStatusResource}, false, status)) > 0 {
-			return []string{"resourceclaims/status grants not judged: the Kubernetes version was not read. Before 1.36 they write allocations"}
+			return []string{"resourceclaims/status grants not judged: " + why}
 		}
 	}
 	return nil

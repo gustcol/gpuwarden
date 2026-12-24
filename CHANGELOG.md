@@ -14,6 +14,7 @@ that right.
 
 - GPW-082 reports NVIDIA passthrough GPUs, listed in KubeVirt's
   `permittedHostDevices`, that ordinary pods of a tenant namespace can ask for.
+  There is one finding for each device.
 - `gpuwarden anomaly` and `gpuwarden correlate` take `--platform-namespaces`. A
   DaemonSet pod in a declared namespace that holds a GPU device and requests no
   GPU, such as the NVIDIA device plugin or DCGM exporter, is named in a note

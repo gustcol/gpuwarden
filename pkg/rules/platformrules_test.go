@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/gustcol/gpuwarden/pkg/collect"
+	"github.com/gustcol/gpuwarden/pkg/report"
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
@@ -264,6 +265,8 @@ func TestDRAStatusByVersion(t *testing.T) {
 		"binding before the split":  {old, binding, crb, "", appSA, ""},
 		"binding in a RoleBinding":  {split, binding, rb, "tenant-a", appSA, ""},
 		"binding by name":           {split, draRule("resourceclaims/binding", "patch", ", resourceNames: [c]"), crb, "", appSA, ""},
+		// The API server asks about binding with an empty name.
+		"binding by the empty name": {split, draRule("resourceclaims/binding", "patch", ", resourceNames: ['']"), crb, "", appSA, "allocation"},
 		"binding read":              {split, draRule("resourceclaims/binding", "get", ""), crb, "", appSA, ""},
 		"binding create":            {split, draRule("resourceclaims/binding", "create", ""), crb, "", appSA, ""},
 		"any binding subresource":   {split, draRule("'*/binding'", "update", ""), crb, "", appSA, "allocation"},
@@ -295,6 +298,91 @@ func TestDRAStatusByVersion(t *testing.T) {
 	}
 }
 
+// The fingerprints that 0.2.0 gave these grants, on every version that still
+// has something to report. Accepted findings must not come back.
+func TestDRAWriteKeepsFingerprints(t *testing.T) {
+	const crb, rb = "ClusterRoleBinding", "RoleBinding"
+	named := ", resourceNames: [gpu.nvidia.com]"
+	plain := draRule("resourceclaims/driver", "patch", "")
+	slices := draRule("resourceslices", "create", "")
+	// Versions on which the grant gives nothing are not listed.
+	all, newer := []string{"", "v1.35.0", "v1.36.0"}, []string{"", "v1.36.0"}
+	cases := map[string]struct {
+		rule, kind, ns, want string
+		versions, quiet      []string
+	}{
+		"plain": {plain, crb, "", "v1:d77cf5acafdccf3e0fc34563f146a64ae6ea852b338c8b05ec844d5755565284", []string{""}, []string{"v1.35.0", "v1.36.0"}},
+		"plain and slices": {plain + ", " + slices, crb, "", "v1:0c4042e6fecbee4a9b799569baf508e5aa5cbf55d28617d8335c40f109845d0c", all, nil},
+		"associated and slices": {draRule("resourceclaims/driver", "'associated-node:patch'", "") + ", " + slices, crb, "",
+			"v1:0c4042e6fecbee4a9b799569baf508e5aa5cbf55d28617d8335c40f109845d0c", all, nil},
+		"arbitrary": {draRule("resourceclaims/driver", "'arbitrary-node:patch'", ""), crb, "",
+			"v1:82c3b2bf4b8678ac29904fb2447510766694a6600219ff4bc0a3edc88c28aa5d", newer, []string{"v1.35.0"}},
+		"plain and arbitrary": {plain + ", " + draRule("resourceclaims/driver", "'arbitrary-node:patch'", named), crb, "",
+			"v1:02f05b847cd7b4e78e378c3a382eaf04aceec8aafabebf3ca0742dc22d2b3694", newer, []string{"v1.35.0"}},
+		"own namespace": {draRule("resourceclaims/driver", "'*'", ""), rb, "tenant-a",
+			"v1:53443c05d9c5e89a46b3bb10cd85aa95e82e8d98dee9bf582212843a8195fd10", newer, []string{"v1.35.0"}},
+	}
+	for name, c := range cases {
+		for _, version := range c.versions {
+			got := draGrant(t, version, c.rule, c.kind, c.ns, appSA)
+			if len(got) != 1 || report.Fingerprint(got[0]) != c.want {
+				t.Errorf("%s on %q: %+v", name, version, got)
+			}
+		}
+		for _, version := range c.quiet {
+			if got := draGrant(t, version, c.rule, c.kind, c.ns, appSA); len(got) != 0 {
+				t.Errorf("%s on %q: %+v", name, version, got)
+			}
+		}
+	}
+}
+
+func apiServerPod(flags string) string {
+	return "apiVersion: v1\nkind: Pod\nmetadata: {name: kube-apiserver-a, namespace: kube-system, labels: {component: kube-apiserver}}\nspec: {containers: [{name: kube-apiserver, command: [kube-apiserver" + flags + "]}]}\n---\n"
+}
+
+// With the feature gate off, resourceclaims/status is enough again. The flag
+// of kube-apiserver says so.
+func TestDRAStatusFeatureGate(t *testing.T) {
+	const gate = "DRAResourceClaimGranularStatusAuthorization"
+	grant := crole("r", draRule("resourceclaims/status", "patch", "")) + bind("ClusterRoleBinding", "", "r", appSA)
+	cases := map[string]struct {
+		version, pods   string
+		findings, notes int
+	}{
+		"off":                {"v1.36.0", apiServerPod(", '--feature-gates=A=true," + gate + "=false'"), 1, 0},
+		"off, two words":     {"v1.36.0", apiServerPod(", --feature-gates, " + gate + "=false"), 1, 0},
+		"all beta off":       {"v1.36.0", apiServerPod(", '--feature-gates=AllBeta=false'"), 1, 0},
+		"all beta off, on":   {"v1.36.0", apiServerPod(", '--feature-gates=AllBeta=false," + gate + "=true'"), 0, 0},
+		"off, then on":       {"v1.36.0", apiServerPod(", '--feature-gates=" + gate + "=false', '--feature-gates=" + gate + "=true'"), 0, 0},
+		"default":            {"v1.36.0", apiServerPod(""), 0, 0},
+		"no pod to read":     {"v1.36.0", "", 0, 1},
+		"off, version unread": {"", apiServerPod(", '--feature-gates=" + gate + "=false'"), 1, 0},
+		"before 1.36":        {"v1.35.0", "", 1, 0},
+	}
+	rs, err := rules.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range cases {
+		opts := rules.Options{ServerVersion: c.version}
+		got := run(t, "GPW-054", c.pods+grant, opts)
+		res, err := collect.Decode([]byte(c.pods + grant))
+		if err != nil {
+			t.Fatal(err)
+		}
+		notes := 0
+		for _, s := range rules.VersionNotes(rs, res, opts) {
+			if s.RuleID == "GPW-054" {
+				notes++
+			}
+		}
+		if len(got) != c.findings || notes != c.notes {
+			t.Errorf("%s: %d notes, %+v", name, notes, got)
+		}
+	}
+}
+
 // The new grants are findings of their own: what was reported before keeps its
 // message, and so its fingerprint.
 func TestDRAStatusKeepsOldMessages(t *testing.T) {
@@ -309,7 +397,7 @@ func TestDRAStatusKeepsOldMessages(t *testing.T) {
 // A status grant that cannot be judged is said, not passed over.
 func TestDRAStatusNotJudgedIsSaid(t *testing.T) {
 	m := crole("r", draRule("resourceclaims/status", "patch", "")) + bind("ClusterRoleBinding", "", "r", appSA)
-	for version, want := range map[string]int{"": 1, "v1.36.0": 0, "v1.34.0": 0} {
+	for version, want := range map[string]int{"": 1, "v1.36.0": 1, "v1.34.0": 0} {
 		rs, err := rules.Default()
 		if err != nil {
 			t.Fatal(err)
