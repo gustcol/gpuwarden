@@ -67,7 +67,12 @@ func containerScanDir(t *testing.T, dir string) (ids []string, skips map[string]
 }
 
 const (
-	stockApptainer = "allow setuid = yes\nmax loop devices = 256\n# allow setuid-mount extfs = no\n"
+	// The comments of the packaged files show the release.
+	header         = "# ALLOW SETUID-MOUNT ${TYPE}: [see specific types below]\n# DEFAULT: iflimited\n"
+	stockApptainer = header + "allow setuid = yes\nmax loop devices = 256\n# allow setuid-mount extfs = no\n"
+	hardened       = stockApptainer + "allow setuid-mount encrypted = no\n"
+	header12       = "# ALLOW SETUID-MOUNT ${TYPE}: [BOOL]\n# DEFAULT: yes, except no for extfs\n"
+	kernelHeader   = "# ALLOW KERNEL SQUASHFS: [BOOL]\n"
 	stockSing      = "allow setuid = yes\nmax loop devices = 256\nallow kernel squashfs = yes\nallow kernel extfs = yes\n"
 	pyxisLine      = "required /usr/local/lib/slurm/spank_pyxis.so"
 )
@@ -77,25 +82,31 @@ func TestContainerSettings(t *testing.T) {
 		name, file, text string
 		want             string // finding ids joined
 	}{
-		{"apptainer defaults", "apptainer.conf", stockApptainer, ""},
-		{"extfs", "apptainer.conf", stockApptainer + "allow setuid-mount extfs = yes\n", "GPW-115"},
+		// The packaged file still lets the kernel mount an encrypted SIF.
+		{"apptainer defaults", "apptainer.conf", stockApptainer, "GPW-116"},
+		{"encrypted mounts off", "apptainer.conf", hardened, ""},
+		{"encrypted containers off", "apptainer.conf", stockApptainer + "allow container encrypted = no\n", ""},
+		{"encrypted SIF with squashfs off", "apptainer.conf", header + "allow setuid-mount squashfs = no\n", "GPW-116"},
+		{"extfs", "apptainer.conf", hardened + "allow setuid-mount extfs = yes\n", "GPW-115"},
 		{"extfs without setuid", "apptainer.conf", "allow setuid = no\nallow setuid-mount extfs = yes\nallow setuid-mount squashfs = yes\n", ""},
-		{"the first value wins", "apptainer.conf", "allow setuid-mount extfs = no\nallow setuid-mount extfs = yes\n", ""},
-		{"commented out", "apptainer.conf", stockApptainer + "  # allow setuid-mount extfs = yes\n", ""},
-		{"squashfs yes", "apptainer.conf", "allow setuid-mount squashfs = yes\r\n", "GPW-116"},
+		{"the first value wins", "apptainer.conf", hardened + "allow setuid-mount extfs = no\nallow setuid-mount extfs = yes\n", ""},
+		{"commented out", "apptainer.conf", hardened + "  # allow setuid-mount extfs = yes\n", ""},
+		{"squashfs yes", "apptainer.conf", "allow setuid-mount encrypted = no\r\nallow setuid-mount squashfs = yes\r\n", "GPW-116"},
 		{"squashfs yes with owners limited", "apptainer.conf", "allow setuid-mount squashfs = yes\nlimit container owners = root\n", ""},
-		{"iflimited with a root owned path", "apptainer.conf", stockApptainer + "limit container paths = /opt/images\n", ""},
-		{"iflimited with /tmp", "apptainer.conf", stockApptainer + "limit container paths = /opt/images, /tmp/\n", "GPW-116"},
-		{"iflimited with /home", "apptainer.conf", stockApptainer + "limit container paths = /home\n", "GPW-116"},
-		{"extfs with owners limited", "apptainer.conf", "allow setuid-mount extfs = yes\nlimit container owners = root\n", ""},
-		{"extfs with a root owned path", "apptainer.conf", "allow setuid-mount extfs = yes\nlimit container paths = /opt/images\n", ""},
-		{"extfs with a path the scan cannot judge", "apptainer.conf", "allow setuid-mount extfs = yes\nlimit container paths = /scratch\n", "GPW-115"},
-		{"singularity with owners limited", "singularity.conf", "limit container owners = root\n", ""},
-		{"no with /tmp", "apptainer.conf", "allow setuid-mount squashfs = no\nlimit container paths = /tmp\n", ""},
+		{"iflimited with a listed path", "apptainer.conf", hardened + "limit container paths = /opt/images\n", ""},
+		{"iflimited with /tmp", "apptainer.conf", hardened + "limit container paths = /opt/images, /tmp/\n", "GPW-116"},
+		{"iflimited with /home", "apptainer.conf", hardened + "limit container paths = /home\n", "GPW-116"},
+		{"extfs with owners limited", "apptainer.conf", hardened + "allow setuid-mount extfs = yes\nlimit container owners = root\n", ""},
+		{"extfs with the root group only", "apptainer.conf", hardened + "allow setuid-mount extfs = yes\nlimit container groups = root\n", ""},
+		{"extfs with a group of users", "apptainer.conf", hardened + "allow setuid-mount extfs = yes\nlimit container groups = users\n", "GPW-115"},
+		{"extfs with a shared path under /opt", "apptainer.conf", hardened + "allow setuid-mount extfs = yes\nlimit container paths = /opt/shared\n", "GPW-115"},
+		{"no with /tmp", "apptainer.conf", hardened + "allow setuid-mount squashfs = no\nlimit container paths = /tmp\n", ""},
+		{"1.1.8 to 1.2 default squashfs", "apptainer.conf", header12 + "allow setuid-mount encrypted = no\n", "GPW-116"},
 		{"singularity defaults", "singularity.conf", stockSing, "GPW-115,GPW-116"},
 		{"singularity unset is yes", "singularity.conf", "allow setuid = yes\nmax loop devices = 256\n", "GPW-115,GPW-116"},
-		{"singularity off", "singularity.conf", "allow kernel squashfs = no\nallow kernel extfs = no\n", ""},
+		{"singularity off", "singularity.conf", kernelHeader + "allow kernel squashfs = no\nallow kernel extfs = no\n", ""},
 		{"singularity without setuid", "singularity.conf", "allow setuid = no\n", ""},
+		{"singularity with owners limited", "singularity.conf", "max loop devices = 256\nlimit container owners = root\n", ""},
 
 		{"enroot stock", "enroot.conf", "#ENROOT_DATA_PATH ${XDG_DATA_HOME}/enroot\n", ""},
 		{"data shared", "enroot.conf", "ENROOT_DATA_PATH /raid/data\n", "GPW-117"},
@@ -104,7 +115,11 @@ func TestContainerSettings(t *testing.T) {
 		{"double quotes expand", "enroot.conf", "ENROOT_DATA_PATH \"/raid/$(id -u)\"\n", ""},
 		{"user variable", "enroot.conf", "ENROOT_DATA_PATH /raid/${USER}\nENROOT_CACHE_PATH /raid/c/`id -un`\nENROOT_CONFIG_PATH ~/.enroot\n", ""},
 		{"group cache", "enroot.conf", "ENROOT_CACHE_PATH /raid/c/group-$(id -g)\n", ""},
-		{"cache and config shared", "enroot.conf", "ENROOT_CACHE_PATH /raid/c\nENROOT_CONFIG_PATH /etc/site/enroot\n", "GPW-118,GPW-118"},
+		{"cache and config shared", "enroot.conf", "ENROOT_CACHE_PATH /raid/c\nENROOT_CONFIG_PATH /dev/shm/enroot\n", "GPW-118,GPW-118"},
+		{"root owned config", "enroot.conf", "ENROOT_CONFIG_PATH /etc/enroot\n", ""},
+		{"config under /usr", "enroot.conf", "ENROOT_CONFIG_PATH /usr/share/enroot\n", ""},
+		{"escaped variable is literal", "enroot.conf", "ENROOT_DATA_PATH /raid/\\$USER\n", "GPW-117"},
+		{"a last line without a newline is not read", "enroot.conf", "ENROOT_DATA_PATH /raid/shared", ""},
 		{"runtime and temp are not judged", "enroot.conf", "ENROOT_RUNTIME_PATH /run/enroot\nENROOT_TEMP_PATH /tmp\n", ""},
 		{"empty value is the default", "enroot.conf", "ENROOT_DATA_PATH \"\"\n", ""},
 
@@ -113,7 +128,6 @@ func TestContainerSettings(t *testing.T) {
 		{"pyxis in tmp itself", "plugstack.conf", pyxisLine + " runtime_path=/tmp\n", "GPW-119"},
 		{"commented pyxis line", "plugstack.conf", "# " + pyxisLine + " runtime_path=/tmp/p\n", ""},
 		{"another plugin", "plugstack.conf", "required /usr/lib/other.so runtime_path=/tmp/p\n", ""},
-		{"pyxis in a drop-in", "plugstack.conf.d/pyxis.conf", pyxisLine + " runtime_path=/var/tmp/p\n", "GPW-119"},
 	}
 	for _, c := range cases {
 		files := map[string]string{c.file: c.text}
@@ -121,6 +135,7 @@ func TestContainerSettings(t *testing.T) {
 			files["enroot.conf"] = "#ENROOT_DATA_PATH x\n"
 		}
 		ids, _, _ := containerScan(t, files)
+		slices.Sort(ids)
 		if got := strings.Join(ids, ","); got != c.want {
 			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
 		}
@@ -155,7 +170,11 @@ func TestContainerGaps(t *testing.T) {
 		{"error text", map[string]string{"apptainer.conf": "cat: permission denied\n"}, "GPW-115", "does not look like"},
 		{"refused value", map[string]string{"apptainer.conf": "allow setuid-mount extfs = yes # why\n"}, "GPW-115", "refuses"},
 		{"too large", map[string]string{"enroot.conf": long}, "GPW-117", "larger than"},
-		{"limit path nobody can judge", map[string]string{"apptainer.conf": stockApptainer + "limit container paths = /scratch\n"}, "GPW-116", "who can write"},
+		{"no release, extfs unset", map[string]string{"apptainer.conf": "allow setuid = yes\nallow setuid-mount squashfs = no\nallow container encrypted = no\n"}, "GPW-115", "1.1.7"},
+		{"no release, encrypted no", map[string]string{"apptainer.conf": "max loop devices = 256\nallow setuid-mount encrypted = no\nallow setuid-mount squashfs = no\n"}, "GPW-116", "1.1.7"},
+		{"old singularity, extfs no", map[string]string{"singularity.conf": "allow kernel extfs = no\nallow kernel squashfs = no\n"}, "GPW-115", "3.11.2"},
+		{"apptainer drop-ins", map[string]string{"apptainer.conf": hardened, "conf.d/x.conf": "allow setuid-mount extfs = yes\n"}, "GPW-115", "1.7"},
+		{"drop-ins without plugstack.conf", map[string]string{"enroot.conf": "#\n", "plugstack.conf.d/pyxis.conf": pyxisLine + "\n"}, "GPW-119", "is not in the input"},
 		{"per user under tmp", map[string]string{"enroot.conf": "ENROOT_DATA_PATH /tmp/enroot-data/user-$(id -u)\n"}, "GPW-117", "can create it first"},
 		{"per group cache under tmp", map[string]string{"enroot.conf": "ENROOT_CACHE_PATH /tmp/c/group-$(id -g)\n"}, "GPW-118", "can create it first"},
 		{"quoted tilde", map[string]string{"enroot.conf": "ENROOT_DATA_PATH \"~/enroot\"\n"}, "GPW-117", "not known"},
@@ -169,13 +188,38 @@ func TestContainerGaps(t *testing.T) {
 	for _, c := range cases {
 		ids, skips, _ := containerScan(t, c.files)
 		s := skips[c.rule]
-		if len(ids) != 0 || s.Reason != rules.SkipSetting || !strings.Contains(s.Detail, c.want) {
+		if slices.Contains(ids, c.rule) || s.Reason != rules.SkipSetting || !strings.Contains(s.Detail, c.want) {
 			t.Errorf("%s: findings %v, skip %+v", c.name, ids, s)
 		}
 		if !rules.Incomplete([]rules.Skip{s}) {
 			t.Errorf("%s: the scan counts as complete", c.name)
 		}
 	}
+}
+
+// containerFindings returns the findings of the container rules for a folder.
+func containerFindings(t *testing.T, dir string) []rules.Finding {
+	t.Helper()
+	rs, err := rules.DefaultSlurm()
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := collect.SlurmFromDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run, err := rules.Run(context.Background(), rs, res.Resources,
+		rules.Options{Platform: rules.PlatformSlurm, NotCollected: res.NotCollected})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []rules.Finding
+	for _, f := range run.Findings {
+		if slices.Contains(containerRuleIDs, f.RuleID) {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // Without any file, and no sign of a tool, the rules do not apply and say so.
@@ -216,6 +260,141 @@ func TestContainerFixtures(t *testing.T) {
 		ids, skips, _ := containerScanDir(t, slurmFixtures+dir)
 		if got := strings.Join(ids, ","); got != want || len(skips) != 0 {
 			t.Errorf("%s: findings %q, skips %v", dir, got, skips)
+		}
+	}
+}
+
+// Permissions are in no config file, and ecl.toml is not read: both are noted
+// without failing the scan.
+func TestContainerNotesOnly(t *testing.T) {
+	enroot := func(text string) map[string]string { return map[string]string{"enroot.conf": text} }
+	pyxis := func(path string) map[string]string {
+		return map[string]string{"enroot.conf": "#\n", "plugstack.conf": pyxisLine + " runtime_path=" + path + "\n"}
+	}
+	app := func(text string) map[string]string { return map[string]string{"apptainer.conf": hardened + text} }
+	cases := []struct {
+		name  string
+		files map[string]string
+		rule  string
+		want  string
+	}{
+		{"limit path", app("limit container paths = /scratch/ro\n"), "GPW-116", ""},
+		{"listed path, squashfs yes", app("allow setuid-mount squashfs = yes\nlimit container paths = /scratch\n"), "GPW-116", "who can write"},
+		{"limit group, squashfs yes", app("allow setuid-mount squashfs = yes\nlimit container groups = users\n"), "GPW-116", "who is in them"},
+		{"ecl", app(""), "GPW-116", "ecl.toml"},
+		{"per group", enroot("ENROOT_DATA_PATH /raid/$(id -g)\n"), "GPW-117", "members of a group"},
+		{"per user under scratch", enroot("ENROOT_DATA_PATH /scratch/$(id -u)\n"), "GPW-117", "who can create"},
+		{"fixed config path", enroot("ENROOT_CONFIG_PATH /raid/config\n"), "GPW-118", "who can write hooks"},
+		{"pyxis scratch", pyxis("/scratch/pyxis"), "GPW-119", "can create it first"},
+	}
+	for _, c := range cases {
+		_, skips, _ := containerScan(t, c.files)
+		s := skips[c.rule]
+		if c.want == "" {
+			continue
+		}
+		if !s.Partial || !strings.Contains(s.Detail, c.want) || rules.Incomplete([]rules.Skip{s}) {
+			t.Errorf("%s: skip %+v", c.name, s)
+		}
+	}
+}
+
+// Enroot takes the first value that does not come out empty, so the worst of
+// those that can take effect is judged.
+func TestEnrootFirstValue(t *testing.T) {
+	later := "ENROOT_DATA_PATH /raid/shared\n"
+	for name, first := range map[string]string{
+		"empty quotes":       "ENROOT_DATA_PATH \"\"\n",
+		"unset at load time": "ENROOT_DATA_PATH ${XDG_DATA_HOME}/enroot\n",
+		"no final newline":   "ENROOT_DATA_PATH /raid/$(id -u)",
+	} {
+		ids, _, _ := containerScan(t, map[string]string{"enroot.conf": first, "enroot.conf.d/a.conf": later})
+		if strings.Join(ids, ",") != "GPW-117" {
+			t.Errorf("%s: findings %v", name, ids)
+		}
+	}
+}
+
+// Forms that can give every user the same value are not taken as per user.
+func TestEnrootOnlyExactForms(t *testing.T) {
+	for _, v := range []string{"${XDG_DATA_HOME:-/raid/shared}/enroot", "/raid/$(id -u root)", "/raid/${USER:-all}"} {
+		ids, skips, _ := containerScan(t, map[string]string{"enroot.conf": "ENROOT_DATA_PATH " + v + "\n"})
+		if len(ids) != 0 || skips["GPW-117"].Reason != rules.SkipSetting {
+			t.Errorf("%s: findings %v, skip %+v", v, ids, skips["GPW-117"])
+		}
+	}
+}
+
+// Slurm loads an include where it stands, whatever the name of the files.
+func TestPlugstackIncludes(t *testing.T) {
+	tmp, run := pyxisLine+" runtime_path=/tmp/p\n", pyxisLine+"\n"
+	all := "include /etc/slurm/plugstack.conf.d/*\n"
+	for name, c := range map[string]struct {
+		main, file, text string
+		found            bool
+	}{
+		"a name without .conf":     {all, "pyxis", tmp, true},
+		"not matched":              {"include plugstack.conf.d/*.conf\n", "pyxis", tmp, false},
+		"included before the line": {all + run, "x.conf", tmp, true},
+		"included after the line":  {run + all, "x.conf", tmp, false},
+		"not included":             {run, "x.conf", tmp, false},
+	} {
+		ids, _, _ := containerScan(t, map[string]string{"enroot.conf": "#\n", "plugstack.conf": c.main, "plugstack.conf.d/" + c.file: c.text})
+		if slices.Contains(ids, "GPW-119") != c.found {
+			t.Errorf("%s: findings %v", name, ids)
+		}
+	}
+}
+
+func TestContainerDanglingLinks(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"apptainer.conf", "enroot.conf"} {
+		if err := os.Symlink(filepath.Join(dir, "gone"), filepath.Join(dir, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, skips, _ := containerScanDir(t, dir)
+	for _, id := range []string{"GPW-115", "GPW-117"} {
+		if s := skips[id]; s.Reason != rules.SkipSetting || !strings.Contains(s.Detail, "could not be read") {
+			t.Errorf("%s: skip %+v", id, s)
+		}
+	}
+}
+
+// An accepted finding with no usable limit must not hide one where users can
+// write, so the limit state is part of the fingerprint.
+func TestExtfsKeyHasLimitState(t *testing.T) {
+	seen := map[string]string{}
+	for _, limit := range []string{"", "limit container paths = /scratch/ro\n", "limit container paths = /tmp\n"} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "apptainer.conf"), []byte(hardened+"allow setuid-mount extfs = yes\n"+limit), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, f := range containerFindings(t, dir) {
+			if f.RuleID != "GPW-115" {
+				continue
+			}
+			if other, ok := seen[f.Key]; ok {
+				t.Errorf("%q and %q share the key %q", other, limit, f.Key)
+			}
+			seen[f.Key] = limit
+		}
+	}
+	if len(seen) != 3 {
+		t.Errorf("keys %v", seen)
+	}
+}
+
+// The packaged default takes the starter, which the files do not show.
+func TestEncryptedDefaultIsLow(t *testing.T) {
+	for text, want := range map[string]string{stockApptainer: "low", stockApptainer + "allow setuid-mount squashfs = yes\n": "medium"} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "apptainer.conf"), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		fs := containerFindings(t, dir)
+		if len(fs) != 1 || fs[0].Severity != want || !strings.Contains(fs[0].Message, "setuid starter is installed") {
+			t.Errorf("want %s, got %+v", want, fs)
 		}
 	}
 }

@@ -50,7 +50,7 @@ fetch "$ENROOT_URL" "$ENROOT_SHA" "$DL/enroot_$ENROOT_VERSION.deb"
 fetch "$APPTAINER_BASE/apptainer_${APPTAINER_VERSION}_amd64.deb" "$APPTAINER_SHA" "$DL/apptainer_$APPTAINER_VERSION.deb"
 fetch "$APPTAINER_BASE/apptainer-suid_${APPTAINER_VERSION}_amd64.deb" "$APPTAINER_SUID_SHA" "$DL/apptainer-suid_$APPTAINER_VERSION.deb"
 apt-get install -y -q "$DL/enroot_$ENROOT_VERSION.deb" "$DL/apptainer_$APPTAINER_VERSION.deb" \
-  "$DL/apptainer-suid_$APPTAINER_VERSION.deb" squashfs-tools e2fsprogs fuse2fs busybox-static python3
+  "$DL/apptainer-suid_$APPTAINER_VERSION.deb" squashfs-tools e2fsprogs fuse2fs busybox-static cryptsetup-bin python3
 cp /etc/enroot/enroot.conf /etc/enroot/enroot.conf.gpuwarden
 cp /etc/apptainer/apptainer.conf /etc/apptainer/apptainer.conf.gpuwarden
 
@@ -76,7 +76,7 @@ scan() {
   local d="$WORK/scan-$1"
   mkdir -p "$d"
   cp /etc/enroot/enroot.conf /etc/apptainer/apptainer.conf "$d/"
-  if [ -d /etc/enroot/enroot.conf.d ]; then cp -r /etc/enroot/enroot.conf.d "$d/"; fi
+  if [ -d /etc/enroot/enroot.conf.d ]; then cp -R /etc/enroot/enroot.conf.d "$d/"; fi
   log "-- scan: $1"
   # The scontrol files are not here, so the scan is incomplete by design.
   "$GPUWARDEN_BIN" scan --slurm-dir "$d" --json "$d.json" >"$d.txt" 2>&1 || true
@@ -156,5 +156,47 @@ elif printf '%s' "$out" | grep 'disallows users from mounting extfs' >/dev/null;
 else
   die "with the packaged config the run shows neither a FUSE mount nor the refusal"
 fi
+
+log "== Apptainer: an encrypted SIF with allow setuid-mount squashfs = no"
+pass=not-a-real-secret
+sif="/home/$A/encrypted.sif"
+# Root builds it with the packaged config, which gives the device-mapper format.
+# This stands for a user who builds the image on a machine of their own.
+APPTAINER_ENCRYPTION_PASSPHRASE="$pass" apptainer build --encrypt "$sif" "$box"
+chown "$A:$A" "$sif"
+apptainer sif list "$sif"
+apptainer sif list "$sif" | grep -i 'encrypted squashfs' >/dev/null || die "the image is not in the device-mapper format, so this shows nothing"
+
+# encrypted_conf LINE...: the packaged config with kernel squashfs mounts off.
+# Without the overlay the mounted image shows as the root of the container.
+encrypted_conf() {
+  local conf=/etc/apptainer/apptainer.conf
+  cp "$conf.gpuwarden" "$conf"
+  sed -i 's/^enable overlay *=.*/enable overlay = no/' "$conf"
+  printf '\n%s\n' "allow setuid-mount squashfs = no" "$@" >>"$conf"
+}
+# The mounts of the container, or the tool's error.
+sif_mounts() {
+  as_user "$A" env APPTAINER_ENCRYPTION_PASSPHRASE="$pass" apptainer exec "$sif" \
+    /bin/busybox awk '{ print "type=" $3 " at=" $2 " from=" $1 }' /proc/mounts 2>&1 || true
+}
+shown() { printf '%s\n' "$1" | grep -E 'squashfs|fuse|at=/ |at=/bin |ERROR|FATAL' || printf '%s\n' "$1"; }
+
+encrypted_conf
+out="$(sif_mounts)"
+shown "$out"
+printf '%s\n' "$out" | grep '^type=squashfs ' >/dev/null || die "expected a kernel squashfs mount with allow setuid-mount encrypted unset"
+log "EXPOSED: the kernel squashfs driver mounted the user's encrypted image"
+scan unsafe-encrypted
+found unsafe-encrypted GPW-116 || die "GPW-116 did not fire"
+
+encrypted_conf "allow setuid-mount encrypted = no"
+out="$(sif_mounts)"
+shown "$out"
+! printf '%s\n' "$out" | grep '^type=squashfs ' >/dev/null || die "a kernel squashfs mount with allow setuid-mount encrypted = no"
+printf '%s\n' "$out" | grep 'disallows users from mounting device-mapper encrypted' >/dev/null || die "expected Apptainer to refuse the image"
+log "not exposed: Apptainer refuses the encrypted image"
+scan safe-encrypted
+! found safe-encrypted GPW-116 || die "GPW-116 fired with allow setuid-mount encrypted = no"
 
 log "PASS"

@@ -242,7 +242,9 @@ controls:
       - ids: [GPW-077]
         why: An outer export that gives more than the export inside it undoes the stricter setting.
         not: The export list does not show file systems, and no access is tried.
-
+      - ids: [GPW-115, GPW-116]
+        why: Letting the kernel mount images that users wrote is a setting that leaves more open than a job needs.
+        not: It does not see whether the setuid starter is installed, and reports no known flaw.
   - source: nist-800-53
     id: SC-4
     title: Information in Shared System Resources
@@ -277,7 +279,9 @@ controls:
       - ids: [GPW-072]
         why: A host path to the kubelet's volume directories reaches the mounted volumes and tokens of other pods on the node.
         not: It does not show that any data was read, and a kubelet with another root directory is not recognized.
-
+      - ids: [GPW-117, GPW-118, GPW-119]
+        why: A directory for containers, caches or image files that other users can reach is a shared resource where one user's files can reach another.
+        not: It reads the configuration, not the directories or their permissions.
   - source: nist-800-53
     id: SC-7(21)
     title: Boundary Protection, Isolation of System Components

@@ -23,6 +23,7 @@ import (
 // directory, under the names they have in /etc.
 const (
 	SlurmFileApptainer   = "apptainer.conf"
+	SlurmDirApptainer    = "conf.d"
 	SlurmFileSingularity = "singularity.conf"
 	SlurmFileEnroot      = "enroot.conf"
 	SlurmDirEnroot       = "enroot.conf.d"
@@ -43,12 +44,15 @@ type savedFile struct {
 }
 
 // readSaved reads an optional file. present is false only when there is no
-// such file: a file that is there and cannot be used gives a problem.
+// such entry: one that is there and cannot be used, a dangling link included,
+// gives a problem.
 func readSaved(dir, name string) (f savedFile, present bool, problem string) {
-	data, err := readLimited(filepath.Join(dir, name), slurmMaxFile)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	p := filepath.Join(dir, name)
+	if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
 		return f, false, ""
+	}
+	data, err := readLimited(p, slurmMaxFile)
+	switch {
 	case errors.Is(err, errTooLarge):
 		return f, true, fmt.Sprintf("%s is larger than %d MiB and was not parsed", name, slurmMaxFile>>20)
 	case err != nil:
@@ -57,20 +61,21 @@ func readSaved(dir, name string) (f savedFile, present bool, problem string) {
 	return savedFile{name, bytes.TrimPrefix(data, []byte("\ufeff"))}, true, ""
 }
 
-// readDropIns reads the *.conf files of a directory in name order, leaving out
-// hidden ones, as the shell and Slurm globs do.
-func readDropIns(dir, sub string) (files []savedFile, problems []string) {
-	entries, err := os.ReadDir(filepath.Join(dir, sub))
-	if errors.Is(err, fs.ErrNotExist) {
+// readDir reads the files of a directory whose names match keeps, in name
+// order.
+func readDir(dir, sub string, match func(string) bool) (files []savedFile, problems []string) {
+	p := filepath.Join(dir, sub)
+	if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
+	entries, err := os.ReadDir(p)
 	if err != nil {
 		return nil, []string{sub + " could not be listed"}
 	}
 	var names []string
 	for _, e := range entries {
-		if n := e.Name(); strings.HasSuffix(n, ".conf") && !strings.HasPrefix(n, ".") {
-			names = append(names, n)
+		if match(e.Name()) {
+			names = append(names, e.Name())
 		}
 	}
 	sort.Strings(names)
@@ -88,6 +93,31 @@ func readDropIns(dir, sub string) (files []savedFile, problems []string) {
 		}
 	}
 	return files, problems
+}
+
+// isConf matches what the glob *.conf of a shell matches.
+func isConf(n string) bool { return strings.HasSuffix(n, ".conf") && !strings.HasPrefix(n, ".") }
+
+// apptainerDropIns says that the saved conf.d, which Apptainer 1.7 reads after
+// apptainer.conf, sets something. The rules do not read it.
+func apptainerDropIns(dir string) []string {
+	files, problems := readDir(dir, SlurmDirApptainer, isConf)
+	for _, f := range files {
+		if apptainerLine.Match(uncommented(f.data)) {
+			return append(problems, SlurmDirApptainer+" holds settings, which Apptainer 1.7 reads after apptainer.conf and the scan does not read")
+		}
+	}
+	return problems
+}
+
+func uncommented(data []byte) []byte {
+	var out [][]byte
+	for _, line := range bytes.Split(data, []byte("\n")) {
+		if !bytes.HasPrefix(bytes.TrimSpace(line), []byte("#")) {
+			out = append(out, line)
+		}
+	}
+	return bytes.Join(out, []byte("\n"))
 }
 
 // containerConfigs returns one resource for every container tool the saved
@@ -108,24 +138,30 @@ func containerConfigs(dir string) []model.Resource {
 
 	for _, name := range []string{SlurmFileApptainer, SlurmFileSingularity} {
 		f, present, problem := readSaved(dir, name)
-		if !present {
+		var unread []string
+		if name == SlurmFileApptainer {
+			unread = apptainerDropIns(dir)
+		}
+		if !present && len(unread) == 0 {
 			continue
 		}
 		spec := map[string]any{}
-		if problem == "" {
+		switch {
+		case !present:
+			spec, unread = map[string]any{"unparsed": "yes"}, append(unread, name+" is not in the input")
+		case problem == "":
 			spec, problem = parseApptainerConf(name, f.data)
 		}
 		if problem != "" {
-			add(name, map[string]any{}, []string{problem})
-			continue
+			spec, unread = map[string]any{"unparsed": "yes"}, append(unread, problem)
 		}
-		add(name, spec, nil)
+		add(name, spec, unread)
 	}
 
-	plugstack, includes, pyxisUnread, pyxisSeen := readPlugstack(dir)
+	plugstack, pyxisUnread, pyxisSeen := readPlugstack(dir)
 	enroot := enrootConf{spec: map[string]any{}}
 	main, present, problem := readSaved(dir, SlurmFileEnroot)
-	dropIns, dropInProblems := readDropIns(dir, SlurmDirEnroot)
+	dropIns, dropInProblems := readDir(dir, SlurmDirEnroot, isConf)
 	inUse := present || len(dropIns) > 0 || len(dropInProblems) > 0 || plugstack != nil
 	if inUse {
 		var unread []string
@@ -153,43 +189,58 @@ func containerConfigs(dir string) []model.Resource {
 		add(SlurmFilePlugstack, plugstack, pyxisUnread)
 	case len(pyxisUnread) > 0:
 		add(SlurmFilePlugstack, map[string]any{}, pyxisUnread)
-	case pyxisSeen && includes:
-		add(SlurmFilePlugstack, map[string]any{}, []string{"plugstack.conf includes files that are not in " + SlurmDirPlugstack + ", so whether Pyxis is loaded is not known"})
 	case pyxisSeen:
 		add(SlurmFilePlugstack, map[string]any{}, nil)
 	}
 	return out
 }
 
-// readPlugstack looks for the Pyxis line. conf is nil when there is none.
-// seen says that a plugstack file is in the input, includes that it includes
-// files of which none were saved.
-func readPlugstack(dir string) (conf map[string]any, includes bool, unread []string, seen bool) {
-	var files []savedFile
-	f, present, problem := readSaved(dir, SlurmFilePlugstack)
-	if problem != "" {
-		unread = append(unread, problem)
-	} else if present {
-		files = append(files, f)
+// maxIncludeDepth bounds includes inside included files.
+const maxIncludeDepth = 8
+
+// readPlugstack looks for the Pyxis line as Slurm reads the stack: line by
+// line, with an include loaded where it stands. Of the included files only
+// those of plugstack.conf.d are part of the input. conf is nil when there is
+// no Pyxis line, seen says that a plugstack file is in the input.
+func readPlugstack(dir string) (conf map[string]any, unread []string, seen bool) {
+	main, present, problem := readSaved(dir, SlurmFilePlugstack)
+	files, problems := readDir(dir, SlurmDirPlugstack, func(string) bool { return true })
+	unread = problems
+	switch {
+	case problem != "":
+		return nil, append(unread, problem), true
+	case !present && len(files)+len(problems) > 0:
+		return nil, append(unread, SlurmFilePlugstack+" is not in the input, although "+SlurmDirPlugstack+" is"), true
+	case !present:
+		return nil, nil, false
 	}
-	dropIns, problems := readDropIns(dir, SlurmDirPlugstack)
-	files = append(files, dropIns...)
-	unread = append(unread, problems...)
-	for _, f := range files {
-		seen = true
+	missing, loads := false, 0
+	var walk func(savedFile, int)
+	walk = func(f savedFile, depth int) {
 		for _, line := range strings.Split(string(f.data), "\n") {
 			line, _, _ = strings.Cut(line, "#")
 			words := strings.Fields(line)
-			if len(words) < 2 {
-				continue
+			if len(words) < 2 || conf != nil {
+				continue // Slurm loads a plugin once, the first time it is named
 			}
 			if words[0] == "include" {
-				// Only the .d directory is part of the input.
-				includes = includes || len(dropIns) == 0 || path.Base(path.Dir(words[1])) != SlurmDirPlugstack
+				sub, pattern := path.Split(words[1])
+				found := false
+				if path.Base(sub) == SlurmDirPlugstack && depth < maxIncludeDepth {
+					for _, in := range files {
+						n := path.Base(in.name)
+						ok, err := path.Match(pattern, n)
+						if err == nil && ok && (!strings.HasPrefix(n, ".") || strings.HasPrefix(pattern, ".")) && loads < maxDropIns {
+							found, loads = true, loads+1
+							walk(in, depth+1)
+						}
+					}
+				}
+				missing = missing || !found
 				continue
 			}
-			if path.Base(words[1]) != "spank_pyxis.so" || conf != nil {
-				continue // Slurm loads a plugin once, the first time it is named
+			if (words[0] != "required" && words[0] != "optional") || path.Base(words[1]) != "spank_pyxis.so" {
+				continue
 			}
 			runtime := pyxisDefaultRuntime
 			for _, arg := range words[2:] {
@@ -200,7 +251,11 @@ func readPlugstack(dir string) (conf map[string]any, includes bool, unread []str
 			conf = map[string]any{"runtime_path": runtime, "file": f.name}
 		}
 	}
-	return conf, includes && conf == nil, unread, seen
+	walk(main, 0)
+	if missing {
+		unread = append(unread, "plugstack.conf includes files that are not in the input, so whether Pyxis is loaded, and with which runtime_path, is not known")
+	}
+	return conf, unread, true
 }
 
 // apptainerLine is the expression Apptainer and SingularityCE read their
@@ -210,11 +265,13 @@ var apptainerLine = regexp.MustCompile(`(?m)^\s*([a-zA-Z _-]+)[[:blank:]]*=[[:bl
 // apptainerValues are the directives the rules read and what the tools accept
 // for them. Any other value stops the tool, so the file says nothing.
 var apptainerValues = map[string][]string{
-	"allow setuid":                {"yes", "no"},
-	"allow setuid-mount extfs":    {"yes", "no"},
-	"allow setuid-mount squashfs": {"yes", "no", "iflimited"},
-	"allow kernel extfs":          {"yes", "no"},
-	"allow kernel squashfs":       {"yes", "no"},
+	"allow setuid":                 {"yes", "no"},
+	"allow setuid-mount extfs":     {"yes", "no"},
+	"allow setuid-mount squashfs":  {"yes", "no", "iflimited"},
+	"allow setuid-mount encrypted": {"yes", "no"},
+	"allow container encrypted":    {"yes", "no"},
+	"allow kernel extfs":           {"yes", "no"},
+	"allow kernel squashfs":        {"yes", "no"},
 }
 
 var apptainerLists = []string{"limit container owners", "limit container groups", "limit container paths"}
@@ -260,18 +317,39 @@ func parseApptainerConf(name string, data []byte) (spec map[string]any, problem 
 	for k, v := range lists {
 		spec[k] = strings.Join(v, ",")
 	}
+	// The comments of the packaged file are what shows its release: a setting
+	// an older release does not read changes nothing there.
+	text := string(data)
+	switch {
+	case name == SlurmFileSingularity:
+		if strings.Contains(text, "ALLOW KERNEL") {
+			spec["reads kernel"] = "yes"
+		}
+	case strings.Contains(text, "ALLOW SETUID-MOUNT"):
+		spec["reads setuid-mount"] = "yes"
+	}
+	if strings.Contains(text, "iflimited") {
+		spec["squashfs default"] = "iflimited"
+	} else if strings.Contains(text, "DEFAULT: yes, except no for extfs") {
+		spec["squashfs default"] = "yes"
+	}
 	return spec, ""
 }
 
-// enrootConf merges enroot.conf and its drop-ins as Enroot does: the first
-// value of a setting that is not empty wins.
+// maxValues bounds the values kept for one Enroot setting.
+const maxValues = 64
+
+// enrootConf collects the values of enroot.conf and its drop-ins in the order
+// Enroot reads them. Which of them takes effect depends on whether a value
+// comes out empty, which the rules judge.
 type enrootConf struct{ spec map[string]any }
 
 // read adds the settings of one file and reports whether it looks like an
 // enroot.conf at all.
 func (c enrootConf) read(f savedFile) bool {
 	looks := false
-	for _, line := range strings.Split(strings.ReplaceAll(string(f.data), "\r", ""), "\n") {
+	lines := strings.Split(strings.ReplaceAll(string(f.data), "\r", ""), "\n")
+	for n, line := range lines {
 		line = strings.TrimLeft(line, " \t")
 		if strings.HasPrefix(line, "#") {
 			looks = true
@@ -286,10 +364,12 @@ func (c enrootConf) read(f savedFile) bool {
 			continue
 		}
 		looks = true
-		if _, set := c.spec[key]; !set && val != "" {
-			c.spec[key] = val
-			c.spec["from "+key] = f.name
+		// Enroot reads with "read", which drops a last line with no newline.
+		values, _ := c.spec[key].([]any)
+		if n == len(lines)-1 || val == "" || len(values) >= maxValues {
+			continue
 		}
+		c.spec[key] = append(values, map[string]any{"value": val, "file": f.name})
 	}
 	return looks
 }

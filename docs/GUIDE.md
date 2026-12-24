@@ -2094,7 +2094,7 @@ The Slurm rules live in `pkg/rules/slurm.yaml` and are numbered from GPW-100:
 | GPW-113 | high | the `SLURM_VERSION` of `scontrol show config` has published security flaws (see [Known-vulnerable versions](#known-vulnerable-versions)) |
 | GPW-114 | medium | Slurm metrics are on and can be read without a login (see [Metrics without a login](#metrics-without-a-login)) |
 | GPW-115 | high | Apptainer or SingularityCE lets the kernel mount ext file system images that users wrote |
-| GPW-116 | medium | the same for squashfs images |
+| GPW-116 | medium, low for the encrypted image path alone | the same for squashfs images |
 | GPW-117 | high | `ENROOT_DATA_PATH` is one directory for every user |
 | GPW-118 | high | `ENROOT_CACHE_PATH` or `ENROOT_CONFIG_PATH` is one directory for every user |
 | GPW-119 | medium | Pyxis has its `runtime_path` under a directory every user can write |
@@ -2211,58 +2211,101 @@ The settings and defaults were read in the source of
 [Apptainer 1.6.1](https://github.com/apptainer/apptainer/blob/v1.6.1/pkg/util/apptainerconf/config.go),
 [SingularityCE 4.6.0](https://github.com/sylabs/singularity/blob/v4.6.0/pkg/util/singularityconf/config.go),
 [Enroot 4.2.1](https://github.com/NVIDIA/enroot/tree/v4.2.1) and
-[Pyxis 0.24.0](https://github.com/NVIDIA/pyxis/tree/v0.24.0).
+[Pyxis 0.24.0](https://github.com/NVIDIA/pyxis/tree/v0.24.0), and older
+releases where they differ.
 
 | Rule | Unsafe | Default | Safe |
 | --- | --- | --- | --- |
-| GPW-115 | `allow setuid-mount extfs = yes` (Apptainer), `allow kernel extfs = yes` (SingularityCE) | safe in Apptainer (`no`), unsafe in SingularityCE (`yes`) | `no` |
-| GPW-116 | `allow setuid-mount squashfs = yes`, or `iflimited` with a limit that lets users write images; `allow kernel squashfs = yes` | safe in Apptainer (`iflimited`, with no limit set), unsafe in SingularityCE (`yes`) | `no`, or `iflimited` with no limit |
-| GPW-117 | `ENROOT_DATA_PATH` without the user in it | safe: under the home directory | the user (or group) in the path |
-| GPW-118 | the same for `ENROOT_CACHE_PATH` and `ENROOT_CONFIG_PATH` | safe: under the home directory | the same |
+| GPW-115 | `allow setuid-mount extfs = yes` (Apptainer), `allow kernel extfs` not `no` (SingularityCE) | safe in Apptainer (`no`), unsafe in SingularityCE (`yes`) | `no` |
+| GPW-116 | a kernel squashfs mount of a user's image: `allow setuid-mount encrypted` not `no`, `allow setuid-mount squashfs = yes` (or `iflimited` with a limit), `allow kernel squashfs` not `no` | unsafe in both: Apptainer has `encrypted = yes`, SingularityCE `squashfs = yes` | Apptainer: `encrypted = no`, and `squashfs` at `iflimited` or `no` |
+| GPW-117 | `ENROOT_DATA_PATH` without the user in it | safe: under the home directory | a directory per user that others cannot create first |
+| GPW-118 | the same for `ENROOT_CACHE_PATH`, and an `ENROOT_CONFIG_PATH` that users can write | safe: under the home directory | the same |
 | GPW-119 | Pyxis `runtime_path=` under `/tmp`, `/var/tmp` or `/dev/shm` | safe: `/run/pyxis` | the default |
 
-**Kernel mounts (GPW-115, GPW-116).** In setuid mode the tools mount images
+**Kernel mounts (GPW-115, GPW-116).** In setuid mode the tools can mount images
 with the kernel's file system drivers. A user who writes the image chooses what
 those drivers parse, and the
 [Apptainer config](https://github.com/apptainer/apptainer/blob/v1.6.1/pkg/util/apptainerconf/config.go)
-warns that this opens the kernel to attack. A flaw there gives root on a node
-that other tenants share. This is exposure, not a known flaw on your nodes.
-`allow setuid = no` closes both rules. The setuid starter is a separate package
-(`apptainer-suid`), and the scan does not see whether it is installed.
+names that risk next to these options. This is exposure, not a known flaw on
+your nodes. It only matters where the setuid starter is installed (in
+Apptainer's packages that is `apptainer-suid`), and no config file shows that.
+`allow setuid = no` closes both rules.
+
+Encrypted SIF images have an option of their own. With
+`allow setuid-mount encrypted` at its default, `yes`, Apptainer opens such an
+image with device-mapper and mounts the squashfs inside with the kernel, also
+when `allow setuid-mount squashfs = no`
+([source](https://github.com/apptainer/apptainer/blob/v1.6.1/internal/pkg/runtime/engine/apptainer/container_linux.go)).
+That is what the option is documented to do. A user can build the image on a
+machine of their own, where they are root. So a packaged Apptainer config is
+reported, as `low` because it takes the starter. `allow container encrypted =
+no` closes it too.
 
 The `limit container owners`, `groups` and `paths` settings apply to every
 image the tool loads
 ([source](https://github.com/apptainer/apptainer/blob/v1.6.1/internal/pkg/runtime/engine/apptainer/prepare_linux.go)).
-With owners or groups set, or paths under `/opt` or `/usr` only, both rules are
-quiet. A path under `/tmp`, `/var/tmp`, `/dev/shm`, or `/` or `/home`
-themselves, limits nothing. For any other path the scan does not know who can
-write there: GPW-116 says it did not judge, and GPW-115 still reports the
-option, which is off by default for a reason. Owners and groups are taken as
-people you trust. `ecl.toml` is not read.
+Owners, or the group `root` alone, keep both rules quiet. A path under `/tmp`,
+`/var/tmp`, `/dev/shm`, or `/` or `/home` themselves, limits nothing. For any
+other group or path the scan does not know who gets through: GPW-116 notes
+that, and GPW-115 still reports the option, which is off by default for a
+reason. The limit state is part of the GPW-115 fingerprint, so accepting one
+finding does not hide a later, worse one. `ecl.toml` is not read, and the scan
+says so where it would matter.
+
+An older release does not read a newer option, and setting it changes nothing
+there. The scan takes the release from the comments of the packaged file:
+
+- Apptainer up to 1.1.7 has no `setuid-mount` options and always mounts with the
+  kernel. From 1.1.8 to 1.2 squashfs defaults to `yes`, and `iflimited` came in
+  1.3. On 1.1.8 to 1.2 an ext image is refused, not mounted through FUSE.
+- SingularityCE reads `allow kernel squashfs` and `extfs` from 3.11.2.
+
+A file without those comments is not judged where the release decides. Apptainer
+1.7 also reads `conf.d/*.conf`. Those drop-ins are not read, and a saved
+`conf.d` with settings makes the scan incomplete.
 
 **Enroot paths (GPW-117, GPW-118).** Enroot unpacks containers into the data
 path, takes a layer that is already in the cache
 [without checking it again](https://github.com/NVIDIA/enroot/blob/v4.2.1/src/docker.sh),
 and [runs the hooks](https://github.com/NVIDIA/enroot/blob/v4.2.1/src/runtime.sh)
-it finds under the config path. A path counts as per user when it holds the
-user, the home directory, the group, the account or the job (`$(id -u)`,
-`${USER}`, `$(id -g)` and the like), or when the line is left out. The group is
-taken to be the tenant. If all your users share one primary group, a per group
-path protects nobody, and the scan cannot tell. A per user path under `/tmp`,
-`/var/tmp` or `/dev/shm` is not judged: another user can create it first unless
-a prolog does, or each job has its own `/tmp`. A value the scan cannot expand
-is not judged either. The first value of a setting wins, across
-`enroot.conf.d`, as in Enroot. Users can override these settings for
-themselves with environment variables. A fixed path that other users cannot
-write makes Enroot fail for them rather than leak; the scan reports it anyway,
-because it does not see permissions.
+it finds under the config path. Only `$VAR`, `${VAR}`, `$(id -u)`, `$(id -un)`,
+`$(id -g)`, `$(id -gn)` and `$(whoami)` are read as the user, group or job.
+Other forms, such as `${USER:-all}`, are not judged.
+
+A per user path is clean under the home directory, `/run`, `/var/lib`, `/opt`,
+`/usr` or `/etc`. Elsewhere the scan notes that it does not see who can create
+the directories above the user's own. It also notes a per group path: the group
+may well be the tenant, but its members are not in these files. A per user
+path under `/tmp`, `/var/tmp` or `/dev/shm` is not judged and makes the scan
+incomplete: another user can create it first unless a prolog does, or each job
+has its own `/tmp`.
+
+As in Enroot, the first value that does not come out empty wins, across
+`enroot.conf.d`. A value that depends on a variable which may be unset leaves
+the next one in play, and a last line without a newline is not read
+([source](https://github.com/NVIDIA/enroot/blob/v4.2.1/enroot.in)). The worst
+value that can take effect is judged. Users can change these settings for
+themselves with environment variables. Jobs started through Pyxis cannot
+change the cache, data and runtime paths that way, but can change the config
+path
+([source](https://github.com/NVIDIA/pyxis/blob/v0.24.0/pyxis_slurmstepd.c)).
+
+A fixed data or cache path that other users cannot write makes Enroot fail for
+them rather than leak. The scan reports it anyway, because it does not see
+permissions. The config path is only read, so a fixed one is reported only
+under `/tmp`, `/var/tmp` or `/dev/shm`, is clean under `/etc`, `/usr` and
+`/opt`, and is noted elsewhere.
 
 **Pyxis (GPW-119).** Pyxis puts temporary image files in
 `<runtime_path>/<uid>` and
 [accepts a directory that already exists](https://github.com/NVIDIA/pyxis/blob/v0.24.0/pyxis_slurmstepd.c),
 whoever owns it. `slurmd` creates `runtime_path` itself when it starts, so for
 a subdirectory such as `/tmp/pyxis` a user has to get there first, for example
-after a cleanup of `/tmp`.
+after a cleanup of `/tmp`. A path outside `/run`, `/var/lib`, `/opt`, `/usr`
+and `/etc` is noted. The `include` lines of `plugstack.conf` are followed as
+[Slurm does](https://github.com/SchedMD/slurm/blob/slurm-25-11-9-1/src/common/spank.c)
+for files in `plugstack.conf.d`. An include of anything else makes the scan
+incomplete.
 
 **Left alone on purpose.** `user bind control`, `mount dev`, `mount home`,
 `ENROOT_RESTRICT_DEV` and the like decide what a user sees of the host inside
@@ -2270,14 +2313,20 @@ their own container. File permissions and the job's device limits still apply
 there, so they do not separate one user from another. `ENROOT_RUNTIME_PATH`
 and `ENROOT_TEMP_PATH` are not judged.
 
-GPW-115 and GPW-117 were tried on an Ubuntu 24.04 VM with Apptainer 1.6.1,
-Enroot 4.2.1 and two test users, without Slurm
-(`lab/gpu/hpc-containers.sh`). With one data path for every user, one user read
-a file in the other's unpacked container, and with the user in the path was
-refused. With `allow setuid-mount extfs = yes` the kernel mounted a user's ext3
-image, and with the packaged config it went through FUSE. The findings followed
-both. GPW-116, GPW-118, GPW-119 and the SingularityCE settings were tried on
-example files only.
+Two rules were tried on an Ubuntu 24.04 VM with Apptainer 1.6.1, Enroot 4.2.1
+and two test users, without Slurm (`lab/gpu/hpc-containers.sh`):
+
+- With one data path for every user, one user read a file in the other's
+  unpacked container. With the user in the path it was refused.
+- With `allow setuid-mount extfs = yes` the kernel mounted a user's ext3 image.
+  With the packaged config it went through FUSE.
+- With `allow setuid-mount squashfs = no` and `encrypted` unset, the kernel
+  mounted the squashfs of an encrypted SIF from a device-mapper device. With
+  `encrypted = no`, Apptainer refused the image. The image was built by root,
+  standing for a user's own machine.
+
+The findings followed each. GPW-118, GPW-119, the SingularityCE settings and
+the older releases were tried on example files only.
 
 ### What has run on a real Slurm
 

@@ -21,7 +21,8 @@ the text of the GitHub release. The version rules are in
   `plugstack.conf`, all optional. New rules report kernel mounts of images that
   users wrote (GPW-115, GPW-116), Enroot directories that all users share
   (GPW-117, GPW-118) and a Pyxis runtime path under a shared directory
-  (GPW-119). See
+  (GPW-119). A packaged `apptainer.conf` gets a `low` GPW-116: by default the
+  kernel still mounts the file system inside an encrypted SIF image. See
   [Container tools on the nodes](docs/GUIDE.md#container-tools-on-the-nodes).
 
 ## 0.2.0 - 2026-12-24
