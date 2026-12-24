@@ -505,6 +505,9 @@ func TestEveryScopeFieldIsSorted(t *testing.T) {
 		"ConfidentialHandlers", "OrdinaryHandlers",
 		// These add to what is judged, or say nothing about it.
 		"ConfidentialNamespaces", "GPUDrivers", "FailOn", "Profile", "Cluster",
+		// Only decides whether the tenant label is used. What the grouping
+		// then takes out is in TenantGrouping.Removed.
+		"PlatformSubjects",
 	}
 	typ := reflect.TypeOf(report.Scope{})
 	for i := range typ.NumField() {
