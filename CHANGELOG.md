@@ -25,6 +25,25 @@ the text of the GitHub release. The version rules are in
   events, one JSON object per line: Compliance Findings for a scan, Detection
   Findings for the other two. What was not judged is listed as such. No SIEM or
   data lake has ingested the files yet.
+- `node-check --gpu-memory-file` reads saved `nvidia-smi --query-gpu` output and
+  adds two checks. `gpu-memory` warns when ECC is off on a GPU that has it, when
+  the mode is about to change, when row remapping failed or waits for a reset,
+  when page retirement waits, and on uncorrectable errors since the driver was
+  loaded. `gpu-iommu` warns when a GPU has no IOMMU group or is in pass-through.
+  ECC does not stop every published Rowhammer attack, and an OK does not say so.
+- Without the new option no node changes its state or exit code. The two checks
+  show as `not_applicable`, so the count in the one line output grows by two.
+  With the option, expect new warnings: on GPUs that have ECC turned off, as
+  workstation cards can, and on hosts that run with `iommu=pt`. Try it on a few
+  nodes before you let `--fail-on warning` act on it. The GCM check has the same
+  option.
+- GPW-056 judges the containerd and CRI-O versions of GPU nodes. A build that
+  may carry a distribution's own fixes is listed as not judged, not reported.
+- GPW-056 also judges DCGM, DCGM Exporter, Ray, Kubeflow Pipelines, Kubeflow
+  Model Registry, KubeVirt and NVSentinel by their image tags, and the advisory
+  list has new SGLang and Triton entries.
+- `node-check` has a `checkpoint-restore` check: it warns when containerd is set
+  to restore containers from checkpoint images.
 - `gpuwarden anomaly` and `gpuwarden correlate` take `--platform-namespaces`. A
   DaemonSet pod in a declared namespace that holds a GPU device and requests no
   GPU, such as the NVIDIA device plugin or DCGM exporter, is named in a note
@@ -32,6 +51,11 @@ the text of the GitHub release. The version rules are in
   rule still runs for it, so you no longer need `--ignore-namespaces` for these
   pods. Nothing is recognized without the declaration. Without it the finding
   stays, and its text now names the option.
+
+### Changed
+
+- A scan of GPU nodes that report no container runtime now lists it under
+  "Versions not judged".
 
 ## 0.2.0 - 2026-12-24
 

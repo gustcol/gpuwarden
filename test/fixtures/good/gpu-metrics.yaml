@@ -47,7 +47,7 @@ spec:
         seccompProfile: {type: RuntimeDefault}
       containers:
         - name: exporter
-          image: registry.example.com/nvidia/dcgm-exporter@sha256:2222222222222222222222222222222222222222222222222222222222222222
+          image: registry.example.com/nvidia/dcgm-exporter:4.6.0-4.8.3@sha256:2222222222222222222222222222222222222222222222222222222222222222
           env:
             # Only the node itself can scrape it.
             - {name: DCGM_EXPORTER_LISTEN, value: "127.0.0.1:9400"}
