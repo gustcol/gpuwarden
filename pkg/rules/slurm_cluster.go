@@ -128,7 +128,8 @@ func quietedBySlurm(ctx context.Context, rs []Rule, resources []model.Resource, 
 // input has a Slurm cluster, or when the clusters could not be listed. Without
 // one the catalogue, and with it the rule count, stays as it was.
 func WithSlurmClusters(rs []Rule, o Options) ([]Rule, error) {
-	refused := o.NotCollected["Controller"] || o.NotCollected["SlurmCluster"] || o.NotCollected["NodeSet"]
+	refused := slices.ContainsFunc([]string{"Controller", "SlurmCluster", "NodeSet", "Accounting", "RestApi"},
+		func(kind string) bool { return o.NotCollected[kind] })
 	if len(o.SlurmClusters) == 0 && !refused {
 		return rs, nil
 	}
@@ -136,7 +137,11 @@ func WithSlurmClusters(rs []Rule, o Options) ([]Rule, error) {
 	if err != nil {
 		return nil, err
 	}
-	rs = slices.Clone(rs)
+	keys, err := DefaultSlurmKeys()
+	if err != nil {
+		return nil, err
+	}
+	rs = append(slices.Clone(rs), keys...)
 	for _, r := range slurm {
 		r.Check, r.Platforms = clusterCheck+r.Check, []string{PlatformKubernetes, PlatformOpenShift}
 		rs = append(rs, r)

@@ -1606,7 +1606,7 @@ Things worth knowing about these rules:
   scanned like any other one, and unlike system namespaces they are not
   skipped. What changes for them:
   - They are not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056
-    to 066, 068, 072, 081 and 082: they are not counted among the tenants that use GPUs or share a
+    to 066, 068, 072, 078, 079, 081 and 082: they are not counted among the tenants that use GPUs or share a
     network, their workloads and service accounts do not get the tenant
     findings, and a flawed component in them is ranked as part of the platform.
   - GPU sharing configs and the Multus config in them are read as the
@@ -2423,7 +2423,7 @@ label makes a Slurm cluster.
 
 | Operator | Resource | What is read |
 | --- | --- | --- |
-| [Slinky slurm-operator](https://github.com/SlinkyProject/slurm-operator/tree/v1.3.1) | `Controller`, `NodeSet` (`slinky.slurm.net`) | the ConfigMap `<name>-config`, the ConfigMaps of `configFileRefs`, the GPU requests and `extraConf` of the NodeSets |
+| [Slinky slurm-operator](https://github.com/SlinkyProject/slurm-operator/tree/v1.3.1) | `Controller`, `NodeSet`, `Accounting`, `RestApi` (`slinky.slurm.net`) | the ConfigMap `<name>-config`, the ConfigMaps of `configFileRefs`, the GPU requests and `extraConf` of the NodeSets |
 | [Soperator](https://github.com/nebius/soperator/tree/5.0.0) | `SlurmCluster` (`slurm.nebius.ai`) | the ConfigMap `<name>-slurm-configs` |
 
 The findings carry the ids of the [Slurm rules](#slurm) and are reported on the
@@ -2500,7 +2500,9 @@ capability rules still report. The shared storage rules (GPW-068 to 072)
 judge it too, since a volume of Slurm can reach another tenant's directory as
 any other can. The scanner does not check with RBAC that no
 Kubernetes user can create objects there: that is your statement, and the text
-output says so and lists every finding it quieted. The JSON report lists them
+output says so and lists every finding it quieted. GPW-079 does look for who can
+create pods there, and GPW-078 to 080 run in declared namespaces like anywhere
+else. The JSON report lists them
 in `slurmQuieted`, and `gpuwarden controls` counts the rules that skip these
 namespaces as gaps. A declared name that matches
 no namespace is warned about. A declared namespace that holds no Slurm cluster
@@ -2515,7 +2517,95 @@ by GPW-039 for validating webhooks and by GPW-041 for mutating ones. The pairs
 that slurm-bridge 1.3.1 installs select different namespaces, so they are
 reported.
 
-What was run and what was only read:
+### Keys and daemons (GPW-078 to GPW-080)
+
+The auth key and the JWT key of a cluster are enough to act as any Slurm user.
+These rules look at who gets to them.
+
+| Rule | Severity | Reports |
+| --- | --- | --- |
+| GPW-078 | high, critical for a group that holds every user | `get`, `list`, `watch`, `patch`, `delete` or `deletecollection` on a Secret with one of the keys |
+| GPW-079 | high, critical for a group that holds every user | exec, attach, debug containers, pod changes, pod creation or workload writes in the namespace of the cluster, changes to the ConfigMaps Slinky loads, or `nodes/proxy` |
+| GPW-080 | medium | slurmctld, slurmdbd or slurmrestd that pods of other namespaces can reach |
+
+Slinky names the Secrets in `slurmKeyRef`, `jwtKeyRef` or `jwtHs256KeyRef` of
+the `Controller` and its `Accounting`. A `SlurmCluster` names neither, so the
+names Soperator 5.0.0 makes are used: `<name>-munge` and `<name>-rest-jwt-key`.
+No Secret is read or listed. A reference that is missing, and an `Accounting`
+that is not in the input, are listed as not judged.
+
+GPW-078 and 079 read RoleBindings of the namespace and ClusterRoleBindings, and
+report:
+
+- service accounts and service account groups of other namespaces that are not
+  platform namespaces
+- the groups that hold every user, and `system:anonymous`
+- users and groups that a RoleBinding in the namespace names, except `system:`
+  names. This includes the people who run Slurm, if they are bound that way
+
+Accounts of the cluster's own namespace are not reported, and neither are users
+and groups of a ClusterRoleBinding, who run the whole cluster. Both are left out
+on trust. When a role of theirs would match, a note names them, the accounts only
+if you have not declared the namespace with `--slurm-namespaces`. The operators
+read Secrets in every namespace, so declare theirs with `--platform-namespaces`.
+GPW-021 and GPW-042 may report the same binding. These two rules add what it
+means for one cluster.
+
+The last two verbs on Secrets change things, and also read them.
+`deletecollection` answers with what it deleted. `delete` answers with the
+Secret when the caller asks to orphan its dependents or to delete them first.
+A rule with `resourceNames` grants no `deletecollection`, since that request has
+no name. This is read from the Kubernetes 1.36.0 source and was not tried on a
+cluster.
+
+Slinky 1.3.1 puts the ConfigMaps of `configFileRefs` and of the prolog and epilog
+script references into `/etc/slurm` of the controller. `update` or `patch` on one
+of them changes what Slurm runs, so GPW-079 reports it.
+
+GPW-079 counts a rule limited by `resourceNames` when it names a pod that holds
+a key. A pod of the input holds one when it mounts one of the Secrets or takes a
+variable from it, or when it is a controller, database, REST, login or worker pod
+by its labels. Soperator's REST pods mount none. Of the pods that are not in the
+input, the Slinky controller, database and `NodeSet` pods are known by name.
+Other names are listed as not judged. `nodes/proxy` reaches the kubelet, which
+runs exec in any pod of its node. Only a ClusterRoleBinding grants it, and
+GPW-042 reports the same grant for the whole cluster.
+
+In a scan of files, an aggregated ClusterRole may not hold all of its rules, and
+a note says so. A cluster in a system namespace is left out, with a note.
+
+GPW-080 evaluates NetworkPolicies as [GPW-066](#open-inference-servers-gpw-066)
+does, with the labels the operators set. The ports are 6817, 6819 and 6820, or
+for Soperator those of `spec.slurmNodes.*.port`. A port that cannot be read is
+listed as not judged.
+A policy that names the namespaces it admits, such as that of the operator, is
+not reported. A note names the tenant namespaces among them. Cilium and admin
+policies are not evaluated, and the finding or the note says so.
+
+What these rules do not cover, so a quiet result does not rule it out:
+
+- `escalate`, `bind` and `impersonate`, which can lead to any of these rights
+- `update` and `create` on Secrets, which replace a key and do not read it
+- the Secrets that Slinky `Token` objects write, and the database password of
+  `slurmdbd`
+- minting service account tokens (`serviceaccounts/token`), such as one of an
+  account that may read the keys
+- writes to the objects of the operators (`Controller`, `LoginSet`,
+  `SlurmCluster` and the like), which change what the pods run
+- writes to OpenKruise StatefulSets (`apps.kruise.io`), which Soperator uses
+  for the controller
+- `pods/portforward` and `pods/proxy`, which reach the ports of a pod and no
+  file in it
+- ports of a Slinky cluster that you have changed. Only 6817, 6819 and 6820
+  are judged there
+- SSH to the login pods from outside the cluster
+
+GPW-042 covers part of this list. For tenant service accounts and groups it
+reports `escalate`, `bind`, `impersonate`, minting service account tokens,
+port-forward, writes to every resource of an API group such as
+`slinky.slurm.net`, and changes to NetworkPolicies.
+
+### What was tested
 
 - Run: Slinky slurm-operator, slurm and slurm-bridge charts 1.3.1 (Slurm
   26.05.6) in a `kind` cluster without GPUs, with GPU capacity written into the
@@ -2524,6 +2614,11 @@ What was run and what was only read:
   `ConstrainDevices=no` a job without a GPU request opened the GPU and GPW-100
   reported it. With `yes` the job was refused and GPW-100 was silent.
 - Read only, not run: Soperator 5.0.0, from its source.
+- Run: GPW-078 to 080 against Slinky slurm-operator 1.3.1 on a k3s cluster. A
+  default install gave GPW-080 for slurmctld and slurmrestd, and a pod of another
+  namespace connected to slurmctld. With a NetworkPolicy the finding was gone and
+  the connection failed. A RoleBinding on Secrets gave GPW-078, and one on
+  `pods/exec` gave GPW-079. The other cases ran on manifests in tests only.
 - CoreWeave SUNK is not public, and its configuration is not read.
 
 ### One GPU, two schedulers (GPW-081)

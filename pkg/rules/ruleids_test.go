@@ -54,8 +54,12 @@ func TestRuleIDsAreNeverReused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	keys, err := rules.DefaultSlurmKeys()
+	if err != nil {
+		t.Fatal(err)
+	}
 	active := map[string]bool{}
-	for _, r := range slices.Concat(rs, slurm, fabric, nfs) {
+	for _, r := range slices.Concat(rs, slurm, fabric, nfs, keys) {
 		active[r.ID] = true
 		switch e, ok := known[r.ID]; {
 		case !ok:

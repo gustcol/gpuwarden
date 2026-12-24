@@ -260,6 +260,10 @@ controls:
       - ids: [GPW-042]
         why: A tenant service account with power over the cluster or another namespace goes beyond the tenant's own work.
         not: It judges the bindings it read, not access that another authorizer grants.
+      - &slurm_keys
+        ids: [GPW-078, GPW-079]
+        why: Whoever reads the keys of a Slurm cluster or gets into its namespace can act as other users of it.
+        not: It judges only Slurm clusters an operator runs in Kubernetes, from the bindings it read, not access that another authorizer grants.
       - ids: [GPW-051]
         why: DRA adminAccess lets a claim reach devices that other workloads hold.
         not: It does not show that any claim has used it.
@@ -362,6 +366,10 @@ controls:
       - ids: [GPW-010, GPW-043, GPW-044]
         why: NetworkPolicy is the boundary between tenant namespaces on the pod network.
         not: It reads policy objects, does not test that the network plugin enforces them, and does not evaluate Cilium policies.
+      - &slurm_ports
+        ids: [GPW-080]
+        why: The daemons that run a Slurm cluster should not be open to the pods of other namespaces.
+        not: It reads policy objects for the default ports, does not connect, and does not evaluate Cilium policies.
       - ids: [GPW-061]
         why: A secondary network without a MultiNetworkPolicy has no boundary at that interface inside the cluster.
         not: This is a gap in coverage and not proof of a leak, since the network itself may filter.
@@ -467,6 +475,9 @@ controls:
       - ids: [GPW-010, GPW-043, GPW-044]
         why: They report namespaces where connections that are not required are left possible.
         not: It cannot tell which connections are required, and most parts of this point concern things a scan does not see.
+      - ids: [GPW-080]
+        why: Slurm daemons that any namespace can connect to leave connections possible that are not required.
+        not: It reads policy objects for the default ports, does not connect, and does not evaluate Cilium policies.
       - ids: [GPW-061]
         why: A secondary network without a MultiNetworkPolicy has no filter at that interface inside the cluster.
         not: The network outside the cluster may filter, which the scan cannot see.
@@ -528,6 +539,9 @@ controls:
       - ids: [GPW-042, GPW-054]
         why: A tenant identity with power beyond its own work goes against least privilege.
         not: It judges the grants it read, not access that another authorizer grants.
+      - ids: [GPW-078, GPW-079]
+        why: Whoever reads the keys of a Slurm cluster or gets into its namespace can act as other users of it.
+        not: It judges only Slurm clusters an operator runs in Kubernetes, from the bindings it read, not access that another authorizer grants.
       - ids: [GPW-112]
         why: A shared GPU partition that is open to every account is access that was not limited.
         not: It does not look at node logins or at whether an account list is the right one.
@@ -611,6 +625,9 @@ controls:
       - ids: [GPW-010, GPW-044]
         why: Without a NetworkPolicy or a default-deny egress, nothing in the cluster policy stops a tenant pod from connecting toward management endpoints.
         not: It never tries to reach them, a firewall outside may stop it, and multi-factor authentication is not looked at.
+      - ids: [GPW-080]
+        why: The Slurm daemons manage jobs, and here nothing in the cluster policy keeps tenant pods from connecting to them.
+        not: It reads policy objects for the default ports, does not connect, and does not evaluate Cilium policies.
       - ids: [GPW-202]
         why: A weakly protected subnet manager leaves the administration of the fabric open to change.
         not: It reads opensm.conf or saved UFM settings, not which hosts can reach the manager.
@@ -862,6 +879,8 @@ controls:
       - *secondary_network
       - *fabric
       - *devices
+      - *slurm_keys
+      - *slurm_ports
       - *passthrough
       - &two_schedulers
         ids: [GPW-081]
@@ -970,6 +989,8 @@ controls:
       - *secondary_network
       - *fabric
       - *devices
+      - *slurm_keys
+      - *slurm_ports
       - *passthrough
       - *two_schedulers
       - *open_services

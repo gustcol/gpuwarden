@@ -284,6 +284,11 @@ func listRules(args []string) int {
 			nfs, err = rules.DefaultNFS()
 			rs = append(rs, nfs...)
 		}
+		var keys []rules.Rule
+		if err == nil {
+			keys, err = rules.DefaultSlurmKeys()
+			rs = append(rs, keys...)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -335,7 +340,7 @@ func scan(args []string) (code int) {
 	platformFlag := fs.String("platform", "auto", "kubernetes, openshift or auto")
 	openshift := fs.Bool("openshift", false, "alias for --platform openshift")
 	var platformNS nameList
-	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 081 and 082, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047, 052 and 081; comma list, repeatable")
+	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081 and 082, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047, 052 and 081; comma list, repeatable")
 	var platformSubjects nameList
 	fs.Var(&platformSubjects, "platform-subjects", "users and groups you declare to belong to the platform, as User:name or Group:name, exact names: their grants don't stop --tenant-label from being used; comma list, repeatable")
 	var slurmNS nameList
@@ -564,7 +569,7 @@ func scan(args []string) (code int) {
 	var skippedInputs []collect.SkippedInput
 	var ignored *report.IgnoredFiles
 	if len(opts.PlatformNamespaces) > 0 {
-		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 081 and 082: %s\n",
+		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081 and 082: %s\n",
 			strings.Join(opts.PlatformNamespaces, ", "))
 	}
 	source, sourceType, sourceLoc := "dir:"+*dir, "dir", *dir

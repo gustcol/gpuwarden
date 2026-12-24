@@ -74,6 +74,8 @@ type hit struct {
 	// key: messages end with the evidence level.
 	key      string
 	noObject bool
+	// absent goes to Finding.Absent.
+	absent []string
 }
 
 // note is something a scan check could not judge or does not cover.

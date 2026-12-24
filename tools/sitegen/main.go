@@ -104,6 +104,10 @@ func ruleRows() ([][4]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	keys, err := rules.DefaultSlurmKeys()
+	if err != nil {
+		return nil, err
+	}
 	var rows [][4]string
 	listed := map[string]bool{} // rules that share an id are listed once
 	add := func(rs []rules.Rule, fallback string) {
@@ -120,6 +124,8 @@ func ruleRows() ([][4]string, error) {
 		}
 	}
 	add(base, "both")
+	// Kubernetes and OpenShift rules that a scan adds for a Slurm cluster.
+	add(keys, "both")
 	add(slurm, "slurm")
 	add(fabric, "fabric")
 	add(ufm, "fabric")
