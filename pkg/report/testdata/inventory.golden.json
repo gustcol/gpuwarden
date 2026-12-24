@@ -810,7 +810,7 @@
       },
       {
         "id": "GPW-081",
-        "title": "Slurm and Kubernetes can both hand out the GPUs of a node",
+        "title": "Slurm jobs can use GPUs that Kubernetes gives to other pods",
         "severity": "high",
         "platforms": [
           "kubernetes",

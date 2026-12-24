@@ -1617,13 +1617,13 @@
             {
               "id": "GPW-081",
               "shortDescription": {
-                "text": "Slurm and Kubernetes can both hand out the GPUs of a node"
+                "text": "Slurm jobs can use GPUs that Kubernetes gives to other pods"
               },
               "fullDescription": {
-                "text": "Keep the node for one scheduler. Either let the Slurm NodeSet request every GPU of the node (nvidia.com/gpu) or stop the device plugin from offering them there, or keep Slurm workers off the node. A taint counts only when an admission policy also stops tenants from tolerating it. With slurm-bridge, restrict the toleration of slinky.slurm.net/managed-node with an admission policy."
+                "text": "Keep the node for one scheduler. Either let the Slurm NodeSet request every GPU of the node (nvidia.com/gpu) or stop the device plugin from offering them there, or keep Slurm workers off the node. A taint counts only when an admission policy also stops tenants from tolerating it. If the pod named on a tainted node is your own Slurm worker, declare its namespace with --slurm-namespaces. Configure the GPU GRES in Slurm only on nodes that are Slurm's alone. With slurm-bridge, restrict the toleration of slinky.slurm.net/managed-node with an admission policy."
               },
               "help": {
-                "text": "Keep the node for one scheduler. Either let the Slurm NodeSet request every GPU of the node (nvidia.com/gpu) or stop the device plugin from offering them there, or keep Slurm workers off the node. A taint counts only when an admission policy also stops tenants from tolerating it. With slurm-bridge, restrict the toleration of slinky.slurm.net/managed-node with an admission policy."
+                "text": "Keep the node for one scheduler. Either let the Slurm NodeSet request every GPU of the node (nvidia.com/gpu) or stop the device plugin from offering them there, or keep Slurm workers off the node. A taint counts only when an admission policy also stops tenants from tolerating it. If the pod named on a tainted node is your own Slurm worker, declare its namespace with --slurm-namespaces. Configure the GPU GRES in Slurm only on nodes that are Slurm's alone. With slurm-bridge, restrict the toleration of slinky.slurm.net/managed-node with an admission policy."
               },
               "defaultConfiguration": {
                 "level": "error"
@@ -4641,7 +4641,7 @@
           "ruleIndex": 73,
           "level": "error",
           "message": {
-            "text": "Node slurm-gpu-node: Slurm and Kubernetes can both hand out the GPUs of this node: Slurm worker pod tenant-bad/gpu-worker-0 (privileged) can open GPUs it does not hold, and the node offers 4 of 4 nvidia.com/gpu to other pods; no taint keeps them off"
+            "text": "Node slurm-gpu-node: Slurm jobs and Kubernetes pods can end up on the same GPUs of this node: Slurm worker pod tenant-bad/gpu-worker-0 (privileged) can open GPUs it does not hold (whether Slurm is configured to hand them out, with a GPU GRES, is not known from this input), and the node has 4 of 4 nvidia.com/gpu that such a worker does not request, which Kubernetes can give to other pods; no taint keeps them off"
           },
           "locations": [
             {

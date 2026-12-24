@@ -34,16 +34,33 @@ GPUS="$(kc get node "$NODE" -o 'jsonpath={.status.allocatable.nvidia\.com/gpu}')
 for have in "crd/$CRD" "namespace/$NS" "namespace/$TENANT"; do
   if kc get "$have" >/dev/null 2>&1; then echo "$have is there already, not touching this cluster" >&2; exit 2; fi
 done
+# Cleanup removes both taints, so one that is there already is someone else's.
+taints() { kc get node "$NODE" -o 'jsonpath={range .spec.taints[*]}{.key}{"\n"}{end}'; }
+HAVE="$(taints)"
+for t in "$TAINT" "$BRIDGE"; do
+  if grep -qxF "$t" <<<"$HAVE"; then echo "node $NODE has the taint $t already, not touching this cluster" >&2; exit 2; fi
+done
 # The device nodes reach a pod through the NVIDIA runtime.
 RUNTIME=""
 if kc get runtimeclass nvidia >/dev/null 2>&1; then RUNTIME="runtimeClassName: nvidia"; fi
 
 cleanup() {
+  local rc=$? left t
   set +e
   kc delete namespace "$NS" "$TENANT" --ignore-not-found --wait=true
   kc delete crd "$CRD" --ignore-not-found
-  kc taint node "$NODE" "$TAINT-" "$BRIDGE-" >/dev/null 2>&1
+  # One at a time: kubectl removes none when one of them is not there.
+  for t in "$TAINT" "$BRIDGE"; do kc taint node "$NODE" "$t-" >/dev/null 2>&1; done
+  if ! left="$(taints)"; then left="$TAINT"$'\n'"$BRIDGE"; fi
+  for t in "$TAINT" "$BRIDGE"; do
+    if grep -qxF "$t" <<<"$left"; then
+      echo "WARNING: the taint $t may still be on node $NODE and block new pods. Remove it with:" >&2
+      echo "  kubectl --kubeconfig $KUBE --context $CTX taint node $NODE $t-" >&2
+      rc=1
+    fi
+  done
   echo "reports are in $OUT"
+  exit "$rc"
 }
 trap cleanup EXIT
 
