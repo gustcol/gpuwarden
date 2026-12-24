@@ -5,6 +5,7 @@ package main
 
 import (
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -14,6 +15,33 @@ import (
 func TestSiteIsUpToDate(t *testing.T) {
 	if err := run("../..", true); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Every page names the newest released version, and no other one.
+func TestPagesNameTheReleasedVersion(t *testing.T) {
+	changelog, err := os.ReadFile("../../CHANGELOG.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newest := regexp.MustCompile(`(?m)^## (\d+\.\d+\.\d+) - `).FindSubmatch(changelog)
+	if newest == nil {
+		t.Fatal("no released version in CHANGELOG.md")
+	}
+	for _, name := range []string{"index.html", "roadmap.html"} {
+		page, err := os.ReadFile("../../site/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		links := regexp.MustCompile(`releases/latest">version ([^<]+)<`).FindAllSubmatch(page, -1)
+		if len(links) == 0 {
+			t.Errorf("%s names no version", name)
+		}
+		for _, l := range links {
+			if string(l[1]) != string(newest[1]) {
+				t.Errorf("%s says version %s, the newest release is %s", name, l[1], newest[1])
+			}
+		}
 	}
 }
 

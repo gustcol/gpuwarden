@@ -12,6 +12,13 @@ the text of the GitHub release. The version rules are in
   events, one JSON object per line: Compliance Findings for a scan, Detection
   Findings for the other two. What was not judged is listed as such. No SIEM or
   data lake has ingested the files yet.
+- `gpuwarden anomaly` and `gpuwarden correlate` take `--platform-namespaces`. A
+  DaemonSet pod in a declared namespace that holds a GPU device and requests no
+  GPU, such as the NVIDIA device plugin or DCGM exporter, is named in a note
+  instead of a high finding (ANM-002, or the host part of XLR-001). Every other
+  rule still runs for it, so you no longer need `--ignore-namespaces` for these
+  pods. Nothing is recognized without the declaration. Without it the finding
+  stays, and its text now names the option.
 
 ### Fixed
 

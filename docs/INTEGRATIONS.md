@@ -1,17 +1,18 @@
 # Integrations
 
-This is mostly a plan. The agent's own `/metrics` endpoint, its DCGM exporter
-input, the UFM collector below, the [Prometheus output](#prometheus-output),
-the [SARIF output](#sarif-output), the NetObserv converter, the
-[node check](#node-check), its
+What is built today: the agent's own `/metrics` endpoint and its DCGM exporter
+input, the UFM collector below, the [Prometheus output](#prometheus-output) with
+a [Grafana dashboard](#grafana-dashboard), the [SARIF output](#sarif-output),
+the NetObserv converter, the [node check](#node-check) with its
 [Meta GCM health check](#inside-meta-gcm), the
-[AI Cluster Runtime validator](#nvidia-ai-cluster-runtime-validator), the
-step for the [AI Cloud Validation Suite](#nvidia-ai-cloud-validation-suite) and
-the [DefectDojo](#defectdojo), [OpenReports](#openreports) and
-[PolicyReport](#policyreport-wgpolicyk8sio) files are built, and so are the
-[OCSF events](#ocsf-output) and a [Helm chart](#helm-chart).
-The validator has not run inside AI Cluster Runtime yet. The rest is not built.
-The
+[AI Cluster Runtime validator](#nvidia-ai-cluster-runtime-validator), the step
+for the [AI Cloud Validation Suite](#nvidia-ai-cloud-validation-suite), the
+[DefectDojo](#defectdojo), [OpenReports](#openreports) and
+[PolicyReport](#policyreport-wgpolicyk8sio) files, the [OCSF events](#ocsf-output), the
+[admission and compliance policies](GUIDE.md#admission-and-compliance-policies)
+and a [Helm chart](#helm-chart). Each section says how far it was tested. The
+validator, for one, has not run inside AI Cluster Runtime yet. OpenTelemetry,
+Hubble and Tetragon are not built. The
 [roadmap](https://www.gpuwarden.com/roadmap) shows the status of each item.
 
 ## Why connect to other tools
@@ -64,7 +65,8 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
    plain Kubernetes in a lab, not on a production cluster.
 4. **Slurm sources and SARIF.** SARIF is built and was tried on GitHub, see
    below. The Slurm sources are not in it.
-5. **OpenTelemetry, OpenReports, Hubble and Tetragon**, when a user asks for one.
+5. **OpenTelemetry, Hubble and Tetragon**, when a user asks for one.
+   [OpenReports](#openreports) is built.
 
 ## Rules every integration follows
 
@@ -512,7 +514,8 @@ NVIDIA has not reviewed or endorsed it.
    If your nodes are different, add `--platform linux/amd64` or
    `linux/arm64` to both.
 2. Put the image digest into `deploy/aicr/validators/catalog.yaml`. The value
-   there now is a placeholder, because no release has this command yet.
+   there now is a placeholder, because releases publish no image with `kubectl`
+   in it.
 3. Add the check to your recipe, next to the checks it already lists. Having
    the entry in the catalog is not enough: a check the recipe doesn't name never
    runs, AICR marks a phase with no checks as skipped, and the run still exits

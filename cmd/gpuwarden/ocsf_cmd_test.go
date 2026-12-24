@@ -194,3 +194,25 @@ func TestCorrelateOCSFRunRecord(t *testing.T) {
 		}
 	}
 }
+
+// A platform pod the operator declared is not reported by ANM-002. The file
+// says so, as the text output does.
+func TestAnomalyOCSFListsDeclaredPlatformPods(t *testing.T) {
+	dir := t.TempDir()
+	in, path := filepath.Join(dir, "t.jsonl"), filepath.Join(dir, "o.jsonl")
+	rec := `{"schemaVersion":"1","type":"pod","source":"kube","time":"2026-03-01T00:00:00Z","node":"n1","namespace":"gpu","pod":"plugin-x","gpuRequest":0,"ownerKind":"DaemonSet"}
+{"schemaVersion":"1","type":"gpu_process","source":"proc","time":"2026-03-01T00:00:00Z","node":"n1","namespace":"gpu","pod":"plugin-x","pid":7,"devices":["/dev/nvidia0"],"comm":"plugin"}
+`
+	if err := os.WriteFile(in, []byte(rec), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := capture(t, func() int {
+		return runAnomaly([]string{"--in", in, "--platform-namespaces", "gpu", "--ocsf", path})
+	})
+	if code != 0 || !strings.Contains(out, "gpu/plugin-x on n1") {
+		t.Fatalf("exit %d, %s%s", code, out, errOut)
+	}
+	if uids := ocsfUIDs(ocsfLines(t, path)); !strings.Contains(uids, "gpuwarden/not_applicable/platform-pods\n") {
+		t.Errorf("uids:\n%s", uids)
+	}
+}
