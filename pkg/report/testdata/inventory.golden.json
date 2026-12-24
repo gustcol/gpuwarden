@@ -14,10 +14,10 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 86,
+    "ruleCount": 87,
     "bySeverity": {
       "critical": 10,
-      "high": 38,
+      "high": 39,
       "low": 7,
       "medium": 31
     },
@@ -807,6 +807,17 @@
         ],
         "applied": true,
         "check": "kubelet-volumes"
+      },
+      {
+        "id": "GPW-081",
+        "title": "Slurm and Kubernetes can both hand out the GPUs of a node",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "gpu-two-schedulers"
       },
       {
         "id": "GPW-300",

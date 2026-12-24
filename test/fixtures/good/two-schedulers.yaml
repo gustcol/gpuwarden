@@ -1,0 +1,42 @@
+# The Slurm worker requests every GPU of its node, so Kubernetes has none of
+# them left to give to another pod.
+apiVersion: v1
+kind: Node
+metadata:
+  name: slurm-gpu-node
+  labels:
+    nvidia.com/cuda.driver-version.full: "580.196.11"
+status:
+  allocatable:
+    nvidia.com/gpu: "4"
+---
+apiVersion: slinky.slurm.net/v1beta1
+kind: NodeSet
+metadata:
+  name: gpu-worker
+  namespace: tenant-good
+spec:
+  controllerRef:
+    name: slurm
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-worker-0
+  namespace: tenant-good
+spec:
+  nodeName: slurm-gpu-node
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile: {type: RuntimeDefault}
+  containers:
+    - name: slurmd
+      image: ghcr.io/slinkyproject/slurmd:26.05-ubuntu26.04
+      resources:
+        limits:
+          nvidia.com/gpu: 4
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]

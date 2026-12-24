@@ -21,6 +21,8 @@ import (
 var notPodAnnotations = []string{
 	// The prefix of the extended resources of DeviceClasses.
 	"deviceclass.resource.kubernetes.io/",
+	// The taint key slurm-bridge puts on a node (GPW-081).
+	bridgeTaint,
 	// Annotations of NetworkAttachmentDefinitions, policies, StorageClasses,
 	// claims, nodes and namespaces.
 	annPolicyFor, annResourceName, annIBPartitionKey, claimClassAnnotation, hamiNodeAnnotation,

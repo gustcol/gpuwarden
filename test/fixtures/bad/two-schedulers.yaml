@@ -1,0 +1,36 @@
+# A Slurm cluster whose worker is privileged and requests no GPU, on a node
+# that still offers its GPUs to other pods.
+apiVersion: v1
+kind: Node
+metadata:
+  name: slurm-gpu-node       # GPW-081
+  labels:
+    nvidia.com/cuda.driver-version.full: "580.196.11"
+status:
+  allocatable:
+    nvidia.com/gpu: "4"
+---
+apiVersion: slinky.slurm.net/v1beta1
+kind: NodeSet
+metadata:
+  name: gpu-worker
+  namespace: tenant-bad
+spec:
+  controllerRef:
+    name: slurm
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-worker-0
+  namespace: tenant-bad
+  ownerReferences:
+    - {apiVersion: slinky.slurm.net/v1beta1, kind: NodeSet, name: gpu-worker, controller: true}
+spec:
+  nodeName: slurm-gpu-node
+  automountServiceAccountToken: false
+  containers:
+    - name: slurmd
+      image: ghcr.io/slinkyproject/slurmd:26.05-ubuntu26.04
+      securityContext:
+        privileged: true

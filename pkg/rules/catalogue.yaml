@@ -338,6 +338,13 @@ rules:
     controls: ["tenant-isolation/gpu"]
     remediation: Remove runtimeClassName from the workload, or request a GPU resource so the scheduler accounts for it. Enforce this with an admission policy that rejects the NVIDIA RuntimeClass on pods without a GPU request. Under that runtime NVIDIA_VISIBLE_DEVICES decides which GPUs the container sees, not the device plugin. In a pod where one container requests a GPU, set NVIDIA_VISIBLE_DEVICES=void on the others that do not need one.
 
+  - id: GPW-081
+    title: Slurm and Kubernetes can both hand out the GPUs of a node
+    severity: high
+    check: gpu-two-schedulers
+    controls: ["tenant-isolation/gpu"]
+    remediation: Keep the node for one scheduler. Either let the Slurm NodeSet request every GPU of the node (nvidia.com/gpu) or stop the device plugin from offering them there, or keep Slurm workers off the node. A taint counts only when an admission policy also stops tenants from tolerating it. With slurm-bridge, restrict the toleration of slinky.slurm.net/managed-node with an admission policy.
+
   - id: GPW-052
     title: GPU workload outside the Kueue or Volcano queue and without a GPU quota
     severity: high

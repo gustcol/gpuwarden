@@ -64,7 +64,7 @@ thead{display:table-header-group}
 <dt>Platform</dt><dd>unknown <span class="muted">(decided by undetermined)</span></dd>
 <dt>Scan started</dt><dd><time>2026-01-02T03:04:05Z</time></dd>
 <dt>Scan finished</dt><dd><time>2026-01-02T03:04:07Z</time></dd>
-<dt>Scanned</dt><dd>117 resources, 86 rules, 332 findings</dd>
+<dt>Scanned</dt><dd>120 resources, 87 rules, 336 findings</dd>
 <dt>Exit codes</dt><dd>
 <table aria-label="Exit code meaning" style="width:auto">
 <thead><tr><th scope="col">Code</th><th scope="col">Meaning</th></tr></thead>
@@ -79,41 +79,41 @@ thead{display:table-header-group}
 <section aria-labelledby="summary">
 <h2 id="summary">Summary</h2>
 <div class="cards">
-<div class="cardbox sev-critical"><div class="n">22</div><div class="l">critical</div></div>
-<div class="cardbox sev-high"><div class="n">86</div><div class="l">high</div></div>
-<div class="cardbox sev-medium"><div class="n">181</div><div class="l">medium</div></div>
+<div class="cardbox sev-critical"><div class="n">23</div><div class="l">critical</div></div>
+<div class="cardbox sev-high"><div class="n">87</div><div class="l">high</div></div>
+<div class="cardbox sev-medium"><div class="n">183</div><div class="l">medium</div></div>
 <div class="cardbox sev-low"><div class="n">43</div><div class="l">low</div></div>
 </div>
 <div class="charts">
 <figure>
 <figcaption>Findings by severity</figcaption>
-<svg role="img" aria-label="Findings by severity: critical 22, high 86, medium 181, low 43" viewBox="0 0 570 112" width="570" height="112">
-<title>Findings by severity: critical 22, high 86, medium 181, low 43</title>
-<g class="sev-critical"><text x="0" y="20">critical</text><rect class="bar" x="150" y="4" width="43" height="18"></rect><text x="199" y="20">22</text></g>
-<g class="sev-high"><text x="0" y="46">high</text><rect class="bar" x="150" y="30" width="171" height="18"></rect><text x="327" y="46">86</text></g>
-<g class="sev-medium"><text x="0" y="72">medium</text><rect class="bar" x="150" y="56" width="360" height="18"></rect><text x="516" y="72">181</text></g>
-<g class="sev-low"><text x="0" y="98">low</text><rect class="bar" x="150" y="82" width="85" height="18"></rect><text x="241" y="98">43</text></g>
+<svg role="img" aria-label="Findings by severity: critical 23, high 87, medium 183, low 43" viewBox="0 0 570 112" width="570" height="112">
+<title>Findings by severity: critical 23, high 87, medium 183, low 43</title>
+<g class="sev-critical"><text x="0" y="20">critical</text><rect class="bar" x="150" y="4" width="45" height="18"></rect><text x="201" y="20">23</text></g>
+<g class="sev-high"><text x="0" y="46">high</text><rect class="bar" x="150" y="30" width="171" height="18"></rect><text x="327" y="46">87</text></g>
+<g class="sev-medium"><text x="0" y="72">medium</text><rect class="bar" x="150" y="56" width="360" height="18"></rect><text x="516" y="72">183</text></g>
+<g class="sev-low"><text x="0" y="98">low</text><rect class="bar" x="150" y="82" width="84" height="18"></rect><text x="240" y="98">43</text></g>
 </svg>
 </figure>
 <figure>
 <figcaption>Findings by namespace (top 15)</figcaption>
-<svg role="img" aria-label="Findings by namespace (top 15): tenant-bad 108, tenant-platform 31, tenant-gpu-b 26, (cluster scoped) 24, tenant-cc 21, gpu-operator 20, tenant-dra 16, tenant-fabric-a 15, tenant-platform-b 14, tenant-queue 13, tenant-access 7, tenant-serving 7, csi-wekafs 4, kube-system 4, tenant-dra-admin 4" viewBox="0 0 570 398" width="570" height="398">
-<title>Findings by namespace (top 15): tenant-bad 108, tenant-platform 31, tenant-gpu-b 26, (cluster scoped) 24, tenant-cc 21, gpu-operator 20, tenant-dra 16, tenant-fabric-a 15, tenant-platform-b 14, tenant-queue 13, tenant-access 7, tenant-serving 7, csi-wekafs 4, kube-system 4, tenant-dra-admin 4</title>
-<g><text x="0" y="20">tenant-bad</text><rect class="bar-ns" x="150" y="4" width="360" height="18"></rect><text x="516" y="20">108</text></g>
-<g><text x="0" y="46">tenant-platform</text><rect class="bar-ns" x="150" y="30" width="103" height="18"></rect><text x="259" y="46">31</text></g>
-<g><text x="0" y="72">tenant-gpu-b</text><rect class="bar-ns" x="150" y="56" width="86" height="18"></rect><text x="242" y="72">26</text></g>
-<g><text x="0" y="98">(cluster scoped)</text><rect class="bar-ns" x="150" y="82" width="80" height="18"></rect><text x="236" y="98">24</text></g>
-<g><text x="0" y="124">tenant-cc</text><rect class="bar-ns" x="150" y="108" width="70" height="18"></rect><text x="226" y="124">21</text></g>
-<g><text x="0" y="150">gpu-operator</text><rect class="bar-ns" x="150" y="134" width="66" height="18"></rect><text x="222" y="150">20</text></g>
-<g><text x="0" y="176">tenant-dra</text><rect class="bar-ns" x="150" y="160" width="53" height="18"></rect><text x="209" y="176">16</text></g>
-<g><text x="0" y="202">tenant-fabric-a</text><rect class="bar-ns" x="150" y="186" width="50" height="18"></rect><text x="206" y="202">15</text></g>
-<g><text x="0" y="228">tenant-platform-b</text><rect class="bar-ns" x="150" y="212" width="46" height="18"></rect><text x="202" y="228">14</text></g>
-<g><text x="0" y="254">tenant-queue</text><rect class="bar-ns" x="150" y="238" width="43" height="18"></rect><text x="199" y="254">13</text></g>
-<g><text x="0" y="280">tenant-access</text><rect class="bar-ns" x="150" y="264" width="23" height="18"></rect><text x="179" y="280">7</text></g>
-<g><text x="0" y="306">tenant-serving</text><rect class="bar-ns" x="150" y="290" width="23" height="18"></rect><text x="179" y="306">7</text></g>
-<g><text x="0" y="332">csi-wekafs</text><rect class="bar-ns" x="150" y="316" width="13" height="18"></rect><text x="169" y="332">4</text></g>
-<g><text x="0" y="358">kube-system</text><rect class="bar-ns" x="150" y="342" width="13" height="18"></rect><text x="169" y="358">4</text></g>
-<g><text x="0" y="384">tenant-dra-admin</text><rect class="bar-ns" x="150" y="368" width="13" height="18"></rect><text x="169" y="384">4</text></g>
+<svg role="img" aria-label="Findings by namespace (top 15): tenant-bad 111, tenant-platform 31, tenant-gpu-b 26, (cluster scoped) 25, tenant-cc 21, gpu-operator 20, tenant-dra 16, tenant-fabric-a 15, tenant-platform-b 14, tenant-queue 13, tenant-access 7, tenant-serving 7, csi-wekafs 4, kube-system 4, tenant-dra-admin 4" viewBox="0 0 570 398" width="570" height="398">
+<title>Findings by namespace (top 15): tenant-bad 111, tenant-platform 31, tenant-gpu-b 26, (cluster scoped) 25, tenant-cc 21, gpu-operator 20, tenant-dra 16, tenant-fabric-a 15, tenant-platform-b 14, tenant-queue 13, tenant-access 7, tenant-serving 7, csi-wekafs 4, kube-system 4, tenant-dra-admin 4</title>
+<g><text x="0" y="20">tenant-bad</text><rect class="bar-ns" x="150" y="4" width="360" height="18"></rect><text x="516" y="20">111</text></g>
+<g><text x="0" y="46">tenant-platform</text><rect class="bar-ns" x="150" y="30" width="100" height="18"></rect><text x="256" y="46">31</text></g>
+<g><text x="0" y="72">tenant-gpu-b</text><rect class="bar-ns" x="150" y="56" width="84" height="18"></rect><text x="240" y="72">26</text></g>
+<g><text x="0" y="98">(cluster scoped)</text><rect class="bar-ns" x="150" y="82" width="81" height="18"></rect><text x="237" y="98">25</text></g>
+<g><text x="0" y="124">tenant-cc</text><rect class="bar-ns" x="150" y="108" width="68" height="18"></rect><text x="224" y="124">21</text></g>
+<g><text x="0" y="150">gpu-operator</text><rect class="bar-ns" x="150" y="134" width="64" height="18"></rect><text x="220" y="150">20</text></g>
+<g><text x="0" y="176">tenant-dra</text><rect class="bar-ns" x="150" y="160" width="51" height="18"></rect><text x="207" y="176">16</text></g>
+<g><text x="0" y="202">tenant-fabric-a</text><rect class="bar-ns" x="150" y="186" width="48" height="18"></rect><text x="204" y="202">15</text></g>
+<g><text x="0" y="228">tenant-platform-b</text><rect class="bar-ns" x="150" y="212" width="45" height="18"></rect><text x="201" y="228">14</text></g>
+<g><text x="0" y="254">tenant-queue</text><rect class="bar-ns" x="150" y="238" width="42" height="18"></rect><text x="198" y="254">13</text></g>
+<g><text x="0" y="280">tenant-access</text><rect class="bar-ns" x="150" y="264" width="22" height="18"></rect><text x="178" y="280">7</text></g>
+<g><text x="0" y="306">tenant-serving</text><rect class="bar-ns" x="150" y="290" width="22" height="18"></rect><text x="178" y="306">7</text></g>
+<g><text x="0" y="332">csi-wekafs</text><rect class="bar-ns" x="150" y="316" width="12" height="18"></rect><text x="168" y="332">4</text></g>
+<g><text x="0" y="358">kube-system</text><rect class="bar-ns" x="150" y="342" width="12" height="18"></rect><text x="168" y="358">4</text></g>
+<g><text x="0" y="384">tenant-dra-admin</text><rect class="bar-ns" x="150" y="368" width="12" height="18"></rect><text x="168" y="384">4</text></g>
 </svg>
 </figure>
 </div>
@@ -263,13 +263,14 @@ thead{display:table-header-group}
 </table>
 </section>
 <section class="nsgroup">
-<h3>Namespace: <span class="mono">tenant-bad</span> <span class="muted">(108)</span></h3>
+<h3>Namespace: <span class="mono">tenant-bad</span> <span class="muted">(111)</span></h3>
 <h4 class="sev-critical"><span class="sev">critical</span></h4>
 <table>
 <thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
 <tbody>
 <tr class="f"><th scope="row" class="mono">GPW-001</th><td>Pod shares the host IPC namespace</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">host-namespaces</td><td class="wrap">pod shares the host IPC namespace</td><td class="wrap">Remove hostIPC. Tenants that share host IPC can read each other&#39;s shared memory segments.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-004</th><td>Privileged container</td><td>Deployment</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">privileged</td><td class="wrap">container c runs privileged</td><td class="wrap">Drop privileged. A privileged container can reach every device on the node, GPUs included.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-004</th><td>Privileged container</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">gpu-worker-0</td><td class="wrap">container slurmd runs privileged</td><td class="wrap">Drop privileged. A privileged container can reach every device on the node, GPUs included.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-007</th><td>Host shared memory mounted into the pod</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">caps-and-gpu-dirs</td><td class="wrap">mounts host shared memory /dev//shm</td><td class="wrap">Use an emptyDir with medium Memory for /dev/shm instead of the host&#39;s.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-007</th><td>Host shared memory mounted into the pod</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">host-shm</td><td class="wrap">mounts host shared memory /dev/shm</td><td class="wrap">Use an emptyDir with medium Memory for /dev/shm instead of the host&#39;s.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-008</th><td>GPU, InfiniBand or IPMI device path mounted directly</td><td>CronJob</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">gpu-device</td><td class="wrap">mounts GPU device path /dev/nvidia0 directly</td><td class="wrap">Request GPUs through the device plugin resource (nvidia.com/gpu) instead of mounting /dev, the kubelet device-plugins and pod-resources directories, or the NVIDIA driver paths (/run/nvidia, /var/run/nvidia-container-devices, /proc/driver/nvidia). Get RDMA devices through a device plugin resource and IMEX channels through a ComputeDomain claim, not through /dev/infiniband or /dev/nvidia-caps-imex-channels. A tenant pod needs no IPMI device; leave BMC access to platform components.</td></tr>
@@ -339,6 +340,7 @@ thead{display:table-header-group}
 <tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">gpu-env</td><td class="wrap">container c does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">gpu-job-bad</td><td class="wrap">container c does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">gpu-shared-env</td><td class="wrap">container c does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">gpu-worker-0</td><td class="wrap">container slurmd does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">hardening-gaps</td><td class="wrap">container c does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">host-namespaces</td><td class="wrap">container c does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">host-shm</td><td class="wrap">container c does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
@@ -355,6 +357,7 @@ thead{display:table-header-group}
 <tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">gpu-env</td><td class="wrap">container c does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">gpu-job-bad</td><td class="wrap">container c does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">gpu-shared-env</td><td class="wrap">container c does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">gpu-worker-0</td><td class="wrap">container slurmd does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">hardening-gaps</td><td class="wrap">container c does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">host-namespaces</td><td class="wrap">container c does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Pod</td><td class="mono wrap">tenant-bad</td><td class="mono wrap">host-shm</td><td class="wrap">container c does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
@@ -862,7 +865,7 @@ thead{display:table-header-group}
 </table>
 </section>
 <section class="nsgroup">
-<h3>Namespace: <span class="mono">(cluster scoped)</span> <span class="muted">(24)</span></h3>
+<h3>Namespace: <span class="mono">(cluster scoped)</span> <span class="muted">(25)</span></h3>
 <h4 class="sev-critical"><span class="sev">critical</span></h4>
 <table>
 <thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
@@ -885,6 +888,7 @@ thead{display:table-header-group}
 <tr class="f"><th scope="row" class="mono">GPW-046</th><td>GPU container toolkit accepts NVIDIA_VISIBLE_DEVICES from unprivileged pods</td><td>ClusterPolicy</td><td class="mono wrap"></td><td class="mono wrap">gpu-policy-toolkit</td><td class="wrap">container toolkit is enabled with toolkit env DEVICE_LIST_STRATEGY=volume-mounts and does not set ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false: an unprivileged pod with NVIDIA_VISIBLE_DEVICES=all (set in the pod or baked into the image) gets every GPU on the node without requesting one, past the device plugin and the GPU quota. Set toolkit.env ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false</td><td class="wrap">In the ClusterPolicy set toolkit.env ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED=false while the device list strategy is volume-mounts or CDI. Otherwise an unprivileged pod with NVIDIA_VISIBLE_DEVICES=all, set in the pod or baked into the image (nvidia/cuda images do this), gets every GPU without requesting one and skips the device plugin and the GPU quota. An image that sets the variable cannot be seen in the manifest, so confirm the fix with an active probe (a pod with no GPU request that runs nvidia-smi -L). Without a ClusterPolicy (drivers installed on the host) this rule reports nothing and the probe is the only check. Where volume mounts are accepted, also keep tenants from using hostPath volumes, since a mount of /dev/null asks for GPUs the same way (GPW-009).</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-055</th><td>Every user can create or change batch workloads cluster wide</td><td>ClusterRoleBinding</td><td class="mono wrap"></td><td class="mono wrap">batch-user-ray</td><td class="wrap">grants ClusterRole batch-user-ray to Group system:authenticated: everyone can create or change rayjobs.ray.io in every namespace</td><td class="wrap">Replace the ClusterRoleBinding to system:authenticated (or another group that holds every user) with RoleBindings in the namespaces of the teams that run batch work. This is the shape of CVE-2025-10725.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-056</th><td>GPU stack, scheduler or inference server runs a version with a known isolation flaw</td><td>Node</td><td class="mono wrap"></td><td class="mono wrap">gpu-node-1</td><td class="wrap">NVIDIA GPU driver 580.105.08 (Node gpu-node-1) has known isolation flaws: CVE-2025-33219, CVE-2025-33220, CVE-2025-33221, CVE-2026-24182, CVE-2026-24187, CVE-2026-24190, CVE-2026-24192, CVE-2026-24193, CVE-2026-24194, CVE-2026-24196, CVE-2026-24197, CVE-2026-24198, CVE-2026-24199, CVE-2026-47489, CVE-2026-47491, CVE-2026-47492, CVE-2026-47494, CVE-2026-47500, CVE-2026-47501, CVE-2026-47502, CVE-2026-47504, CVE-2026-47507, CVE-2026-47508, CVE-2026-47509, CVE-2026-47510, CVE-2026-47511, CVE-2026-47512, CVE-2026-47513, CVE-2026-47514, CVE-2026-47515, CVE-2026-47516, CVE-2026-47517, CVE-2026-47518, CVE-2026-47522, CVE-2026-47523, CVE-2026-47524, CVE-2026-47525, CVE-2026-47526, CVE-2026-47527, CVE-2026-47528, CVE-2026-47529, CVE-2026-47530, CVE-2026-47531, CVE-2026-47532, CVE-2026-47533, CVE-2026-47534, CVE-2026-47537, CVE-2026-47538, CVE-2026-47540, CVE-2026-47542, CVE-2026-47543, CVE-2026-47545, CVE-2026-47546, CVE-2026-47547, CVE-2026-47548, CVE-2026-47551, CVE-2026-47552, CVE-2026-47553, CVE-2026-47554, CVE-2026-47555, CVE-2026-47556, CVE-2026-47557, CVE-2026-47558, CVE-2026-47559, CVE-2026-47560, CVE-2026-47561, CVE-2026-47562, CVE-2026-47563, CVE-2026-47565, CVE-2026-47566, CVE-2026-47567, CVE-2026-47568, CVE-2026-47569, CVE-2026-47572, CVE-2026-47587, CVE-2026-47588, CVE-2026-47589, CVE-2026-47590, CVE-2026-47591, CVE-2026-47592, CVE-2026-47594, CVE-2026-47595, CVE-2026-47596, CVE-2026-47597, CVE-2026-47598, CVE-2026-47599, CVE-2026-47600, CVE-2026-47601, CVE-2026-47602, CVE-2026-47603, CVE-2026-47604, CVE-2026-65152; fixed in 580.196.11. Source: github.com/NVIDIA/product-security/blob/main/2026/5747/5747.md, github.com/NVIDIA/product-security/blob/main/2026/5821/5821.md, github.com/NVIDIA/product-security/blob/main/2026/5861/5861.md, github.com/NVIDIA/product-security/blob/main/2026/5950/5950.md (checked 2026-12-22)</td><td class="wrap">Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-081</th><td>Slurm and Kubernetes can both hand out the GPUs of a node</td><td>Node</td><td class="mono wrap"></td><td class="mono wrap">slurm-gpu-node</td><td class="wrap">Slurm and Kubernetes can both hand out the GPUs of this node: Slurm worker pod tenant-bad/gpu-worker-0 (privileged) can open GPUs it does not hold, and the node offers 4 of 4 nvidia.com/gpu to other pods; no taint keeps them off</td><td class="wrap">Keep the node for one scheduler. Either let the Slurm NodeSet request every GPU of the node (nvidia.com/gpu) or stop the device plugin from offering them there, or keep Slurm workers off the node. A taint counts only when an admission policy also stops tenants from tolerating it. With slurm-bridge, restrict the toleration of slinky.slurm.net/managed-node with an admission policy.</td></tr>
 </tbody>
 </table>
 <h4 class="sev-medium"><span class="sev">medium</span></h4>
@@ -917,14 +921,14 @@ thead{display:table-header-group}
 
 <section aria-labelledby="catalogue">
 <h2 id="catalogue">Appendix: rule catalogue</h2>
-<p class="muted">86 rules. </p>
+<p class="muted">87 rules. </p>
 <table>
 <thead><tr><th scope="col">Rule</th><th scope="col">Severity</th><th scope="col">Platforms</th><th scope="col">Ran</th><th scope="col">Findings</th><th scope="col">Title</th></tr></thead>
 <tbody>
 <tr><th scope="row" class="mono">GPW-001</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Pod shares the host IPC namespace</td></tr>
 <tr><th scope="row" class="mono">GPW-002</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Pod shares the host PID namespace</td></tr>
 <tr><th scope="row" class="mono">GPW-003</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Pod uses the host network</td></tr>
-<tr><th scope="row" class="mono">GPW-004</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Privileged container</td></tr>
+<tr><th scope="row" class="mono">GPW-004</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>2</td><td>Privileged container</td></tr>
 <tr><th scope="row" class="mono">GPW-005</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>3</td><td>Container adds SYS_ADMIN, ALL or another powerful capability</td></tr>
 <tr><th scope="row" class="mono">GPW-006</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>12</td><td>Host path volume</td></tr>
 <tr><th scope="row" class="mono">GPW-007</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>2</td><td>Host shared memory mounted into the pod</td></tr>
@@ -932,8 +936,8 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-009</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>3</td><td>GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES or a device mount</td></tr>
 <tr><th scope="row" class="mono">GPW-010</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>9</td><td>Tenant namespace without NetworkPolicy</td></tr>
 <tr><th scope="row" class="mono">GPW-011</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>10</td><td>Tenant namespace without ResourceQuota</td></tr>
-<tr><th scope="row" class="mono">GPW-012</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>40</td><td>Container can run as root</td></tr>
-<tr><th scope="row" class="mono">GPW-013</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>39</td><td>Container allows privilege escalation</td></tr>
+<tr><th scope="row" class="mono">GPW-012</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>41</td><td>Container can run as root</td></tr>
+<tr><th scope="row" class="mono">GPW-013</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>40</td><td>Container allows privilege escalation</td></tr>
 <tr><th scope="row" class="mono">GPW-014</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Container uses a hostPort</td></tr>
 <tr><th scope="row" class="mono">GPW-015</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Container sets procMount Unmasked</td></tr>
 <tr><th scope="row" class="mono">GPW-016</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Seccomp profile is Unconfined</td></tr>
@@ -993,6 +997,7 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-070</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>WEKA CSI plugin mounts over NFS</td></tr>
 <tr><th scope="row" class="mono">GPW-071</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Storage Scale CSI driver does not verify the management API certificate</td></tr>
 <tr><th scope="row" class="mono">GPW-072</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Tenant pod or volume reaches the host directories that hold other pods&#39; volumes</td></tr>
+<tr><th scope="row" class="mono">GPW-081</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Slurm and Kubernetes can both hand out the GPUs of a node</td></tr>
 <tr><th scope="row" class="mono">GPW-300</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Pod in a confidential namespace does not use a confidential runtime class</td></tr>
 <tr><th scope="row" class="mono">GPW-301</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Pod uses a development or debug confidential runtime class</td></tr>
 <tr><th scope="row" class="mono">GPW-302</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Confidential pod overrides the guest by annotation</td></tr>

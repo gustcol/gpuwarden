@@ -14,10 +14,10 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 86,
+    "ruleCount": 87,
     "bySeverity": {
       "critical": 10,
-      "high": 38,
+      "high": 39,
       "low": 7,
       "medium": 31
     },
@@ -809,6 +809,17 @@
         "check": "kubelet-volumes"
       },
       {
+        "id": "GPW-081",
+        "title": "Slurm and Kubernetes can both hand out the GPUs of a node",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "gpu-two-schedulers"
+      },
+      {
         "id": "GPW-300",
         "title": "Pod in a confidential namespace does not use a confidential runtime class",
         "severity": "high",
@@ -965,13 +976,13 @@
     ]
   },
   "summary": {
-    "resources": 117,
-    "findings": 332,
+    "resources": 120,
+    "findings": 336,
     "bySeverity": {
-      "critical": 22,
-      "high": 86,
+      "critical": 23,
+      "high": 87,
       "low": 43,
-      "medium": 181
+      "medium": 183
     }
   },
   "findings": [
@@ -1010,6 +1021,24 @@
         "tenant-isolation/privilege"
       ],
       "fingerprint": "v1:07eb5dd8c3333cd0589909c3d2350db5679b8f764b0f343714f12e0ffaad372b"
+    },
+    {
+      "ruleId": "GPW-004",
+      "severity": "critical",
+      "title": "Privileged container",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "gpu-worker-0",
+        "apiVersion": "v1"
+      },
+      "message": "container slurmd runs privileged",
+      "remediation": "Drop privileged. A privileged container can reach every device on the node, GPUs included.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:c486d67d7d82faac7e023f84630826fd7f289cbbc657bd89356f86e2d676e4ab"
     },
     {
       "ruleId": "GPW-007",
@@ -2884,6 +2913,24 @@
       "fingerprint": "v1:1ba030d63ec2c67132dac96f244147e2f54ab9391d2e36c2b6f28faceacf4964"
     },
     {
+      "ruleId": "GPW-081",
+      "severity": "high",
+      "title": "Slurm and Kubernetes can both hand out the GPUs of a node",
+      "namespace": "",
+      "resource": {
+        "kind": "Node",
+        "namespace": "",
+        "name": "slurm-gpu-node",
+        "apiVersion": "v1"
+      },
+      "message": "Slurm and Kubernetes can both hand out the GPUs of this node: Slurm worker pod tenant-bad/gpu-worker-0 (privileged) can open GPUs it does not hold, and the node offers 4 of 4 nvidia.com/gpu to other pods; no taint keeps them off",
+      "remediation": "Keep the node for one scheduler. Either let the Slurm NodeSet request every GPU of the node (nvidia.com/gpu) or stop the device plugin from offering them there, or keep Slurm workers off the node. A taint counts only when an admission policy also stops tenants from tolerating it. With slurm-bridge, restrict the toleration of slinky.slurm.net/managed-node with an admission policy.",
+      "controls": [
+        "tenant-isolation/gpu"
+      ],
+      "fingerprint": "v1:5cd905003a2c8fbe5b8f0daa635902c28042db0a1b2b12bb61a97ab4aa5193b4"
+    },
+    {
       "ruleId": "GPW-302",
       "severity": "high",
       "title": "Confidential pod overrides the guest by annotation",
@@ -3631,6 +3678,24 @@
       "resource": {
         "kind": "Pod",
         "namespace": "tenant-bad",
+        "name": "gpu-worker-0",
+        "apiVersion": "v1"
+      },
+      "message": "container slurmd does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:e257831350b3605cba046a28c7600e4d73587ae08abfee13b3b8f7c326a4d653"
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
         "name": "hardening-gaps",
         "apiVersion": "v1"
       },
@@ -4342,6 +4407,24 @@
         "tenant-isolation/privilege"
       ],
       "fingerprint": "v1:44b77fe4e90eae899e89f5de9ffe24cfd54c792c966a1e1ac7c55d2efbae3ccc"
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-bad",
+        "name": "gpu-worker-0",
+        "apiVersion": "v1"
+      },
+      "message": "container slurmd does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:937cbed64e2ba60f33e98f45f694b7990eb374f80c594f9c3a3b608e8ef34930"
     },
     {
       "ruleId": "GPW-013",

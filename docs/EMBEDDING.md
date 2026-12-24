@@ -258,6 +258,7 @@ fingerprint:
 | GPW-017 | the ServiceAccount |
 | GPW-035, GPW-036, GPW-037 | the ConfigMap, its key and the shared resource |
 | GPW-038 | nothing else, there is one per node and tenant |
+| GPW-081 | nothing else, there is one per node |
 | GPW-043, GPW-044 (no default deny) | the direction |
 | GPW-045 | the GPU resource |
 | GPW-048 | the sharing strategy |

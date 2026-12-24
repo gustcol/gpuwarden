@@ -171,7 +171,7 @@ func NeedsClusterView(rs []Rule) bool {
 		if sharingChecks[r.Check] || r.Check == "gpu-node-shared" || r.Check == "gpu-node-replicas" ||
 			r.Check == "gpu-node-mig-state" || r.Check == "dra-no-quota" || r.Check == "gpu-vulnerable-version" ||
 			secnetChecks[r.Check] ||
-			r.Check == "gpu-share-tenants" {
+			r.Check == "gpu-share-tenants" || r.Check == checkTwoSchedulers {
 			return true
 		}
 	}
