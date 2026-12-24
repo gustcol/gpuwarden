@@ -35,6 +35,8 @@ scan:
   extraArgs: []
   resources:
     requests: {cpu: 100m, memory: 128Mi}
+    # gpuwarden aims for three quarters of the memory, the rest is for kubectl.
+    # Raise it for clusters with tens of thousands of pods.
     limits: {cpu: "1", memory: 1Gi}
   exporter:
     resources:

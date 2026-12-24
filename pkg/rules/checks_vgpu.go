@@ -111,12 +111,7 @@ func (p vgpuProduct) migMode(res model.Resource) bool {
 }
 
 func hamiInstalled(all []model.Resource, sc *scope) bool {
-	for _, n := range sc.ofKind(all, "Node") {
-		if _, ok := model.Map(n, "metadata", "annotations")[hamiNodeAnnotation]; ok {
-			return true
-		}
-	}
-	return false
+	return sc.index(all).hami
 }
 
 // checkVGPULimitsOff (GPW-062) flags a tenant container that switches off the
