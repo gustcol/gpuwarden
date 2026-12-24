@@ -233,6 +233,8 @@ func (sc *scope) rejectedRequest(msg string, names []string) string {
 const (
 	unreadNode     = "a GPU request was not judged, the node the pod names was not read"
 	unreadVariable = "NVIDIA_VISIBLE_DEVICES was not judged, it comes from a Secret, from a ConfigMap that is not in the input or from a field that is not known here"
+	unreadCDI      = "a CDI device annotation was not judged, it cannot be read or names a device that is not known here as an NVIDIA GPU"
+	unreadClaim    = "a mount on the device list path was not judged, its claim or PersistentVolume is not in the input or not bound"
 )
 
 // notJudged records that the running check could not judge the object.
@@ -263,7 +265,7 @@ func gpuRequestNotes(ctx context.Context, rs []Rule, resources []model.Resource,
 				places[why] = append(places[why], place)
 			}
 		})
-		for _, why := range []string{unreadNode, unreadVariable} {
+		for _, why := range []string{unreadNode, unreadVariable, unreadCDI, unreadClaim} {
 			if len(places[why]) > 0 {
 				out = append(out, Skip{RuleID: id, Reason: SkipNotJudged, Partial: true,
 					Detail: fmt.Sprintf("%s (%s)", why, shortList(places[why]))})

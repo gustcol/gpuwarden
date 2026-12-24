@@ -6,6 +6,16 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Security
+
+- GPW-009 now reports, as medium, a pod annotation that asks for an NVIDIA GPU
+  (`cdi.k8s.io/` and `nvidia.cdi.k8s.io`). Only nodes set up to act on it give
+  the GPU. On the one setup tried, k3s with the GPU Operator and its NRI plugin
+  not running, it gave none. Earlier versions did not read it.
+- GPW-009 now follows a claim on the device list path to its PersistentVolume,
+  so a volume that points at `/dev/null` is seen. Grant the scan
+  PersistentVolumes and claims, or the rule is reported as partial.
+
 ## 0.2.0 - 2026-12-24
 
 This release fixes ways in which 0.1.0 could miss a tenant that uses a GPU it
