@@ -68,6 +68,7 @@ status:
   allocatable:
     cpu: "32"
     nvidia.com/gpu: "4"
+  nodeInfo: {containerRuntimeVersion: "containerd://v2.4.4"}
 ---
 # DRA: a GPU DeviceClass exists, and tenant-good caps DRA claims in its quota.
 apiVersion: resource.k8s.io/v1

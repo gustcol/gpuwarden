@@ -92,7 +92,7 @@ type check struct {
 
 var checkIDs = []string{
 	"gpu-fencing", "bmc-device", "dpu-device", "ib-management-device", "imex-channel",
-	"driver-params", "monitoring-ports", "leftover-processes", "leftover-gpu", "leftover-shm",
+	"checkpoint-restore", "driver-params", "monitoring-ports", "leftover-processes", "leftover-gpu", "leftover-shm",
 	"cc-cpu-host", "cc-cpu-guest", "cc-host-memory", "cc-iommu-mode", "cc-kata-config",
 	"cc-gpu-binding", "cc-gpu-state", "cc-swap", "cc-disk", "gpu-memory", "gpu-iommu",
 }
@@ -110,6 +110,7 @@ func Run(opt Options) Report {
 		"dpu-device":           h.dpuDevice,
 		"ib-management-device": h.ibDevice,
 		"imex-channel":         h.imexChannel,
+		"checkpoint-restore":   h.checkpointRestore,
 		"driver-params":        h.driverParams,
 		"monitoring-ports":     h.monitoringPorts,
 		"leftover-processes":   h.leftoverProcesses,
