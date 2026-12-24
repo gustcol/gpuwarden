@@ -41,7 +41,10 @@ rule details and known limits.
   `deploy/agent/`) that records GPU use per pod as JSON lines, and
   `gpuwarden anomaly` runs a rule and median/MAD model over a recording. See
   [docs/TELEMETRY.md](TELEMETRY.md); tried on one GPU host and on one
-  Kubernetes node with a GPU so far.
+  Kubernetes node with a GPU so far. A device plugin or exporter holds the
+  device and requests no GPU. To have such DaemonSet pods listed and not
+  reported, declare their namespace with `--platform-namespaces`
+  ([what it trusts](TELEMETRY.md#anomaly-model)).
 - `gpuwarden correlate` joins saved scheduler, GPU, network and host records
   offline and runs six cross-layer rules (XLR-001 to XLR-006). A finding
   lists its evidence per layer, and a rule that lacks a layer is reported as
@@ -49,7 +52,8 @@ rule details and known limits.
   real Slurm. GPUWarden has no flow collector of its own (see `flows` below). On Slurm, saved `scontrol -d show job --json` output
   (`--scontrol-jobs`) lets XLR-001 tell which job was given which GPU. That
   has run on a real Slurm with made-up GPU devices. See
-  [docs/CORRELATE.md](CORRELATE.md). With your own lists it also matches
+  [docs/CORRELATE.md](CORRELATE.md). It takes `--platform-namespaces` too, with
+  the same meaning as for `anomaly`. With your own lists it also matches
   mining pools and process names and compares each tenant's GPU allocation
   with the agreed share, see [Operator lists](#operator-lists).
 - `gpuwarden attest` checks an AMD SEV-SNP report and an NVIDIA attestation

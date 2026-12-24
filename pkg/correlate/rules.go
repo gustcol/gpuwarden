@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gustcol/gpuwarden/pkg/anomaly"
 	"github.com/gustcol/gpuwarden/pkg/telemetry"
 )
 
@@ -78,6 +79,7 @@ type outsideAcc struct {
 	schedRefs   []Ref
 	schedFound  bool // the scheduler evidence is a record, not a missing one
 	names       []string
+	hint        string // what a platform pod looks like, or why a declared one is reported
 	pid         *int
 	gpu         string
 	missing     string // a statement that a job missing from sacct would undo
@@ -89,6 +91,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 	var order []outsideSubject
 	var noSched, noInventory, claims, noCount, conflict, byName int
 	var byNameRefs []Ref
+	var declared []anomaly.PlatformPod
 	get := func(s outsideSubject) *outsideAcc {
 		a := accs[s]
 		if a == nil {
@@ -160,13 +163,20 @@ func ruleOutsideJob(ix *index) ruleOut {
 			found := false
 			// What a missing job would undo, and whether the reason is only
 			// what is left without it.
-			missing, weak := "", false
+			missing, weak, hint := "", false, ""
 			s := outsideSubject{wkey: k}
 			switch {
 			case inPod:
 				var ok bool
 				if reason, refs, found, ok = judgePod(k, r.Time); !ok {
 					continue
+				}
+				if j := ix.podAt(k, r.Time); j != nil {
+					if anomaly.DeclaredPlatformPod(ix.cfg.PlatformNamespaces, k.Namespace, j.platformOwner()) {
+						declared = append(declared, anomaly.PlatformPod{Node: k.Node, Namespace: k.Namespace, Pod: k.Pod})
+						continue
+					}
+					hint = anomaly.PlatformHint(ix.cfg.PlatformNamespaces, k.Namespace, k.Pod, j.platformOwner())
 				}
 			case r.PodUID != "":
 				switch {
@@ -248,6 +258,9 @@ func ruleOutsideJob(ix *index) ruleOut {
 			if reason != "" && (a.schedReason == "" || (a.weak && !weak)) {
 				a.schedReason, a.schedRefs, a.schedFound, a.weak = reason, refs, found, weak
 			}
+			if hint != "" {
+				a.hint = hint
+			}
 			if a.missing == "" {
 				a.missing = missing
 			}
@@ -271,6 +284,9 @@ func ruleOutsideJob(ix *index) ruleOut {
 			Entities:     Entities{Node: s.Node, Namespace: s.Namespace, Pod: s.Pod, Tenant: s.Namespace, GPU: a.gpu},
 			Window:       Window{ts[0], ts[len(ts)-1]},
 			DetectableAt: ts[ix.cfg.MinRounds-1],
+		}
+		if a.hint != "" {
+			f.Notes = append(f.Notes, a.hint)
 		}
 		if len(a.names) == 1 {
 			f.Entities.Process, f.Entities.PID = a.names[0], a.pid
@@ -309,6 +325,10 @@ func ruleOutsideJob(ix *index) ruleOut {
 		out.notes, out.unjudged = append(out.notes, notes...), append(out.unjudged, unjudged...)
 	} else if ix.ds.scontrol.given {
 		out.unjudged = append(out.unjudged, "the scontrol input was not used: it needs the sacct output to say which job held which node")
+	}
+	out.platformPods = anomaly.SortPlatformPods(declared)
+	if note := anomaly.PlatformNote(declared); note != "" {
+		out.notes = append(out.notes, note)
 	}
 	if byName > 0 {
 		out.notes = append(out.notes, fmt.Sprintf("%d record(s) of host processes were allowed by name only, because they carry no exe; a process can set its own name (for example %s)",

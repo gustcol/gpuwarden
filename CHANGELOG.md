@@ -14,6 +14,13 @@ the text of the GitHub release. The version rules are in
   unless it has seen that no other process or GPU pod uses the GPU. In one run on
   one A100, no marker was found; the fault stayed in its own tenant with time
   slicing and reached the other tenant with MPS.
+- `gpuwarden anomaly` and `gpuwarden correlate` take `--platform-namespaces`. A
+  DaemonSet pod in a declared namespace that holds a GPU device and requests no
+  GPU, such as the NVIDIA device plugin or DCGM exporter, is named in a note
+  instead of a high finding (ANM-002, or the host part of XLR-001). Every other
+  rule still runs for it, so you no longer need `--ignore-namespaces` for these
+  pods. Nothing is recognized without the declaration. Without it the finding
+  stays, and its text now names the option.
 
 ### Fixed
 
