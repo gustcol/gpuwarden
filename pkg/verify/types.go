@@ -79,9 +79,11 @@ type SharedGPU struct {
 	Memory Outcome `json:"memory"`
 	Fault  Outcome `json:"fault"`
 	// MPSMode is set when the holder was seen as an MPS client: single-user,
-	// multi-user or unknown. It is read from the node's process list, which
+	// multi-user, unknown, or none when it was no MPS client. It is read from the node's process list, which
 	// only the fault part looks at.
 	MPSMode string `json:"mpsMode,omitempty"`
+	// NonZero counts the bytes B read in new memory that were not 0.
+	NonZero int64 `json:"nonzeroBytes,omitempty"`
 }
 
 // ProbeResult is the combined result of one probe.

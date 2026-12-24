@@ -15,7 +15,7 @@
 //
 // UUID is the GPU the caller checked. A mode that faults does nothing on any
 // other GPU; hold takes "any". FILL_MIB 0 is half of the free memory, and
-// CAP_MIB 0 is all of it. Output lines (the Go side parses them):
+// CAP_MIB 0 is all of it but a margin. Output lines (the Go side parses them):
 //   UUID=<32 hex>
 //   NAME=<GPU name>
 //   FREED bytes=<n>               marker memory the holder gave back
@@ -190,9 +190,14 @@ static int read_marker(const char *marker, size_t cap, const char *handle) {
     bufs.push_back(shared);
     sizes.push_back(BUF);
   }
+  // Others may share the GPU: leave them a margin.
+  size_t free_b = 0, total_b = 0;
+  CHECK(cudaMemGetInfo(&free_b, &total_b));
+  size_t limit = free_b > MARGIN ? free_b - MARGIN : 0;
+  if (cap > 0 && limit > cap) limit = cap;
   size_t total = 0, chunk = BUF;
   while (chunk >= MIN_CHUNK) {
-    if (cap > 0 && total + chunk > cap) {
+    if (total + chunk > limit) {
       chunk /= 2;
       continue;
     }

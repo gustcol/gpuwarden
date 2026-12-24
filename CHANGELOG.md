@@ -11,7 +11,9 @@ the text of the GitHub release. The version rules are in
 - `gpuwarden verify b7` checks whether one tenant of a time-sliced or MPS shared
   GPU can read another's marker, and with `--allow-fault` whether its invalid
   memory access reaches the other. It runs only when named, and faults nothing
-  unless it has seen that no other process or GPU pod uses the GPU. In one run on
+  unless it has seen that no other process or GPU pod uses the GPU. On a node
+  where another pod holds a GPU it starts nothing, unless `--allow-busy-gpu` asks
+  for the memory part alone. A PASS does not prove that freed memory is cleared. In one run on
   one A100, no marker was found; the fault stayed in its own tenant with time
   slicing and reached the other tenant with MPS.
 - `gpuwarden anomaly` and `gpuwarden correlate` take `--platform-namespaces`. A

@@ -75,8 +75,18 @@ else
   PATCH_TYPE=json BEFORE="[{\"op\":\"add\",\"path\":\"/spec/devicePlugin/config\",\"value\":$OLD}]"
 fi
 printf '%s %s\n' "$PATCH_TYPE" "$BEFORE" >"$OUT/config-restore.json"
-had_lab_ns=0
-kc get namespace gpuwarden-e4 >/dev/null 2>&1 && had_lab_ns=1
+# A failed lookup must not read as "not there": cleanup deletes what was not.
+exists() { kc get namespace "$1" --ignore-not-found -o name; }
+lab_ns="$(exists gpuwarden-e4)" || die "cannot tell whether namespace gpuwarden-e4 exists"
+tenant_a="$(exists tenant-a)" || die "cannot tell whether namespace tenant-a exists"
+tenant_b="$(exists tenant-b)" || die "cannot tell whether namespace tenant-b exists"
+if [ -n "$tenant_a$tenant_b" ] && { [ -z "$tenant_a" ] || [ -z "$tenant_b" ]; }; then
+  die "only one of tenant-a and tenant-b exists: remove it, or apply lab/e2-tenants.yaml yourself"
+fi
+PROBE_PID=""
+# The run ids of this run's probes, from what they logged.
+run_ids() { cat "$OUT"/time-slicing.txt "$OUT"/mps.txt "$OUT"/mps-multiuser.txt 2>/dev/null |
+  grep -oE 'sv-b7-[a-z0-9-]+-[0-9a-f]{6}' | sed 's/.*-//' | sort -u; }
 CHANGED=0
 
 # A Ctrl-C or a closed terminal often takes the output with it, for example the
@@ -89,6 +99,8 @@ cleanup() {
   set +e
   exec 3>&1 4>&2 >>"$OUT/cleanup.log" 2>&1
   say "cleanup"
+  # The probe runs in a group of its own, which a Ctrl-C does not reach.
+  [ -z "$PROBE_PID" ] || kill -TERM "$PROBE_PID"
   if [ "$CHANGED" = 1 ]; then
     if restore; then
       kc -n "$GPU_NS" delete configmap "$CM" --ignore-not-found
@@ -97,11 +109,15 @@ cleanup() {
       rc=2
     fi
   fi
-  local ns
-  for ns in tenant-a tenant-b gpuwarden-e4; do
-    kc delete pod -n "$ns" -l app.kubernetes.io/managed-by=gpuwarden-verify --ignore-not-found --wait=false
+  [ -z "$PROBE_PID" ] || wait "$PROBE_PID"
+  local ns id ids
+  ids="$(run_ids)"
+  for id in $ids; do
+    for ns in tenant-a tenant-b gpuwarden-e4; do
+      kc delete pod -n "$ns" -l "gpuwarden.brainiacs/verify-run=$id" --ignore-not-found --wait=false
+    done
   done
-  if [ "$had_lab_ns" = 0 ]; then kc delete namespace gpuwarden-e4 --ignore-not-found --wait=false; fi
+  if [ -z "$lab_ns" ] && [ -n "$ids" ]; then kc delete namespace gpuwarden-e4 --ignore-not-found --wait=false; fi
   if [ "$CHANGED" = 1 ]; then
     wait_for 300 not_shared || echo "warning: the node still advertises $(allocatable) nvidia.com/gpu"
   fi
@@ -172,14 +188,24 @@ RESULT=0
 probe() { # NAME
   local rc=0
   say "verify b7, $1"
-  timeout 1200 "$GPUWARDEN" verify b7 --allow-fault --cap-mib 4096 --cli kubectl \
+  # In the background and waited for, so that a signal reaches the traps at
+  # once. timeout passes the TERM of cleanup on to the probe.
+  timeout --kill-after=60 1200 "$GPUWARDEN" verify b7 --allow-fault --cap-mib 4096 --cli kubectl \
     --kubeconfig "$KUBE" --context "$CONTEXT" --node "$NODE" --image-cuda "$IMAGE_CUDA_PINNED" \
-    --json "$OUT/$1.json" 2>&1 | tee "$OUT/$1.txt" || rc=$?
+    --json "$OUT/$1.json" >"$OUT/$1.txt" 2>&1 &
+  PROBE_PID=$!
+  wait "$PROBE_PID" || rc=$?
+  PROBE_PID=""
+  cat "$OUT/$1.txt"
   echo "exit $rc" | tee -a "$OUT/$1.txt"
   case "$rc" in 0 | 1) ;; *) RESULT=4 ;; esac
 }
 
-kc apply -f "$REPO_ROOT/lab/e2-tenants.yaml"
+if [ -z "$tenant_a" ]; then
+  kc apply -f "$REPO_ROOT/lab/e2-tenants.yaml"
+else
+  echo "warning: tenant-a and tenant-b exist already. They are used as they are: lab/e2-tenants.yaml, with its quota, is not applied"
+fi
 
 say "time slicing"
 if share timeSlicing time-slicing; then probe time-slicing; else RESULT=4; fi

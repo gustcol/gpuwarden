@@ -44,7 +44,8 @@ of its two parts. It is absent when a run stopped before both were judged.
 | --- | --- | --- |
 | `sharedGpu.memory` | string | `FOUND`, `NOT_FOUND` or `ERROR` |
 | `sharedGpu.fault` | string | `FOUND`, `NOT_FOUND`, `ERROR`, or `NOT_RUN` without `--allow-fault` |
-| `sharedGpu.mpsMode` | string | `single-user`, `multi-user` or `unknown`. Only when the fault part saw the holder as an MPS client |
+| `sharedGpu.mpsMode` | string | `single-user`, `multi-user`, `unknown`, or `none` when the holder was no MPS client. Absent when the processes were not listed |
+| `sharedGpu.nonzeroBytes` | integer | Bytes tenant B read in newly allocated memory that were not 0 |
 
 In `broken`, `FOUND` means the probe can see that kind of leak. In `isolated`,
 `FOUND` is the leak. B7 also sets `gpu` and `writerGpuUuid` as B1 does.

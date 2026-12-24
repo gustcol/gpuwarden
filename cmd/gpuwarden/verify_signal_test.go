@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"os/signal"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -30,5 +31,14 @@ func TestVerifyStopsCleanlyOnSignals(t *testing.T) {
 	// A closed output must not end the process before it cleaned up.
 	if !signal.Ignored(syscall.SIGPIPE) {
 		t.Error("SIGPIPE is not ignored")
+	}
+}
+
+func TestVerifyRejectsKeepWithAllowFault(t *testing.T) {
+	code, _, errOut := capture(t, func() int {
+		return run([]string{"verify", "b7", "--allow-fault", "--keep", "--context", "x", "--cli", "gpuwarden-no-such-cli"})
+	})
+	if code != 2 || !strings.Contains(errOut, "--keep") {
+		t.Errorf("exit %d %s", code, errOut)
 	}
 }

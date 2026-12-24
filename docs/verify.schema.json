@@ -69,7 +69,8 @@
       "properties": {
         "memory": { "enum": ["FOUND", "NOT_FOUND", "ERROR"] },
         "fault": { "enum": ["FOUND", "NOT_FOUND", "ERROR", "NOT_RUN"] },
-        "mpsMode": { "enum": ["single-user", "multi-user", "unknown"] }
+        "mpsMode": { "enum": ["single-user", "multi-user", "unknown", "none"] },
+        "nonzeroBytes": { "type": "integer", "minimum": 0 }
       }
     },
     "probe": {

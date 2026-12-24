@@ -471,14 +471,25 @@ memory as B may read with it and frees that again, and then keeps checking the
 results of its own kernels. Tenant B (`tenant-b`) starts while A runs.
 
 - **Memory**: B allocates up to `--cap-mib`, never writes to it, and looks for
-  the marker. The marker found is a leak. To count as not found, B must report
+  the marker. The detail counts the bytes B read that were not 0. The marker found is a leak. To count as not found, B must report
   A's GPU UUID, B must have scanned at least 90 percent of what A freed, and A
   must have kept working. With `--cap-mib 0` A fills half of the free memory.
 - **Fault**, only with `--allow-fault`: the probe then runs one kernel in B's pod
   that writes to address 0. A CUDA error in A, a wrong result or a dead A
-  process is a leak. A must have been healthy right before, or nothing is
-  faulted and the part is not judged. To count as contained, B must have seen an
+  process is a leak. Only `cudaErrorIllegalAddress` and `cudaErrorLaunchFailure` count as
+  the invalid access, in B and in the control. Any other error, such as a launch
+  that found no memory, leaves the part not judged. A that was killed (exit 137
+  or 143), evicted or past its deadline is not judged either. A must have been
+  healthy right before, or nothing is faulted and the part is not judged. To
+  count as contained, B must have seen an
   error and A must still be working 5 seconds after B finished.
+
+**Before any pod** B7 lists the pods of the node. Even the memory part takes
+GPU memory, so it can make another user's allocations fail. If another pod
+there holds a GPU, B7 starts nothing. `--allow-busy-gpu` runs the memory part
+anyway, never together with `--allow-fault`. Tenant A and B each leave 256 MiB
+free, which does not guarantee that others get what they need. A process that
+no pod accounts for is not seen before the fault check.
 
 **Positive controls** (in `gpuwarden-e4`). Memory: a holder and the same reader
 run in one pod, and the holder's buffer is shared with the reader on purpose
@@ -492,7 +503,7 @@ and nothing is faulted.
 - It holds every replica of the GPU: the two tenants, a witness pod, and one
   idle pod in `gpuwarden-e4` for each replica that is left, so Kubernetes can't
   give the GPU to a new pod. If one of them does not start, B7 refuses.
-- The witness, a privileged pod with `hostPID`, lists the processes on the GPU
+- The witness, a pod with `hostPID` that is not privileged, lists the processes on the GPU
   with `nvidia-smi -q -d PIDS`. Only the holder, and the MPS server it is a
   client of, may be there, and the holder must be there.
 - It lists the pods of the node in all namespaces (read only). Another pod that
@@ -507,15 +518,17 @@ second or two between the check and the fault, outside Kubernetes or in a pod
 that gets the GPU without a request, is not seen. Use `--allow-fault` only on a
 GPU you may crash. The pods end on their own after their
 `activeDeadlineSeconds` (at least 10 minutes), and `verify` cleans up on
-Ctrl-C, SIGTERM and SIGHUP.
+Ctrl-C, SIGTERM and SIGHUP. `--keep` is refused with `--allow-fault`, since the
+kept pods would hold every replica.
 
 B7 is PASS only when both parts ran and saw nothing. Without `--allow-fault` it
 is INCONCLUSIVE, or LEAK when the marker is found. `sharedGpu` in the
 [JSON](verify-schema.md#b7-fields) has both outcomes.
 
-**MPS mode.** The same privileged pod reads the command line of the MPS control
-daemon, so the result says `single-user` or `multi-user`. This needs
-`--allow-fault`. Both tenant pods run as UID 1001 on plain Kubernetes, which
+**MPS mode.** The witness reads the command line of the MPS control
+daemon, so the result says `single-user` or `multi-user`, or that no MPS client
+was seen. This needs `--allow-fault`; without it the result says the mode was
+not checked. Both tenant pods run as UID 1001 on plain Kubernetes, which
 single-user MPS allows. So B7 does not test what a different UID changes, in
 either mode. Where the platform gives each namespace its own UID, as OpenShift
 does, single-user MPS does not serve both at once, and B7 is INCONCLUSIVE.
@@ -523,10 +536,14 @@ The device plugin starts the daemon without `-multiuser-server` (v0.20.2).
 
 What a PASS does not say: B only reads memory it was given, so it does not
 prove that A's memory cannot be reached some other way. One kind of fault is
-tried. It does not test a client that is killed while its work runs, which
+tried. A PASS also does not prove that freed memory is cleared: B may have been
+given other memory than what A freed. Bytes that are not 0 do not stop a PASS,
+because only the marker can be shown to be A's, and the driver may hand out
+memory with data of its own. It does not test a client that is killed while its work runs, which
 NVIDIA says can leave an MPS server in an undefined state.
 
-Status: the decisions are unit tested. B7 ran once, on 2026-12-24, on one A100
+Status: the decisions are unit tested. The run below used an earlier version,
+with a privileged witness. B7 ran once, on 2026-12-24, on one A100
 80 GB (driver 580.196.07, k3s, GPU Operator v26.7.3), with
 `lab/gpu/shared-gpu.sh`. The memory and fault controls found their own case in
 all three setups.

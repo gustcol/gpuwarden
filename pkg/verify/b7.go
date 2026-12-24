@@ -37,6 +37,21 @@ const (
 	b7MaxReplicas = 32
 )
 
+// faultErrors are what CUDA says when a kernel made an invalid access. Any
+// other error, such as a launch that found no memory, means the access was
+// never made. cudaErrorIllegalAddress is what an A100 gave.
+var faultErrors = map[string]bool{"cudaErrorIllegalAddress": true, "cudaErrorLaunchFailure": true}
+
+// faultLine is true for the line "FAIL <fault error>".
+func faultLine(l string) bool {
+	e, ok := strings.CutPrefix(l, "FAIL ")
+	return ok && faultErrors[e]
+}
+
+// b7NotPrivileged goes with a listing that failed, since the reason may be
+// how the witness runs.
+const b7NotPrivileged = " (the witness pod is not privileged, it has hostPID only)"
+
 // b7List prints the processes of the GPU and the flags of any MPS control
 // daemon, which say which MPS mode this is.
 const b7List = "set -e\n" +
@@ -128,7 +143,9 @@ func b7Reader(e *Env, marker string) PodSpec {
 // namespace, without which nvidia-smi shows no process of another container.
 func b7Witness(e *Env, role string) PodSpec {
 	p := e.Spec("b7", role, LabNS)
-	p.Privileged, p.HostPID = true, true
+	// hostPID without privilege. OpenShift false sets the UID, which the
+	// privileged SCC of the lab namespace does not assign.
+	p.HostPID, p.OpenShift = true, false
 	p.DeadlineSeconds = b7Seconds(e)
 	p.Main = Container{Image: e.Images.CUDA, GPU: true, Command: []string{"/bin/sh", "-c", b7Trap + b7Idle(e)}}
 	return p
@@ -154,7 +171,7 @@ func b7Guard(ctx context.Context, e *Env, suffix string) (witness PodSpec, fills
 	}
 	witness = b7Witness(e, "look"+suffix)
 	if err := b7Start(ctx, e, witness); err != nil {
-		return witness, nil, "the pod that lists the GPU's processes did not start: " + err.Error()
+		return witness, nil, "the pod that lists the GPU's processes did not start" + b7NotPrivileged + ": " + err.Error()
 	}
 	for i := 1; i <= e.b7Replicas-3; i++ {
 		f := b7Fill(e, fmt.Sprintf("fill%s%d", suffix, i))
@@ -224,14 +241,17 @@ func isMPSServer(name string) bool {
 	return name == mpsServer || strings.HasSuffix(name, "/"+mpsServer)
 }
 
-// mpsMode is "" unless the holder is an MPS client. Any daemon that accepts
-// several users counts as multi-user.
+// mpsMode is "" when the list was not read and "none" when the holder is no
+// MPS client. Any daemon that accepts several users counts as multi-user.
 func (l gpuList) mpsMode(bin string) string {
+	if !l.Done || !l.Section {
+		return ""
+	}
 	client := slices.ContainsFunc(l.Procs, func(p gpuProc) bool {
 		return strings.Contains(p.Name, bin) && strings.HasPrefix(p.Type, "M")
 	})
 	if !client {
-		return ""
+		return "none"
 	}
 	mode := "unknown"
 	for _, c := range l.MPSControl {
@@ -246,7 +266,9 @@ func (l gpuList) mpsMode(bin string) string {
 func mpsNote(mode string) string {
 	switch mode {
 	case "":
-		return ""
+		return "; MPS mode not checked"
+	case "none":
+		return "; no MPS client seen"
 	case "multi-user":
 		// NVIDIA's words for the -multiuser-server option.
 		return "; MPS mode seen: multi-user, which NVIDIA describes as dropping isolation between users"
@@ -355,12 +377,12 @@ func b7Alone(ctx context.Context, e *Env, witness PodSpec, uuid string, own []Po
 	// Not the output on error: it can name other workloads.
 	out, err := e.C.Exec(ctx, witness.Namespace, witness.Name, "/bin/sh", "-c", b7List)
 	if err != nil {
-		return "the GPU's processes could not be listed: " + err.Error(), ""
+		return "the GPU's processes could not be listed" + b7NotPrivileged + ": " + err.Error(), ""
 	}
 	list := parseGPUList(out)
 	mps = list.mpsMode(b7BinName(e.RunID))
 	if why := list.onlyOurs(b7BinName(e.RunID), uuid); why != "" {
-		return why, mps
+		return why + b7NotPrivileged, mps
 	}
 	pods, err := e.C.podsOnNode(ctx, e.Node)
 	if err != nil {
@@ -437,11 +459,17 @@ func b7Start(ctx context.Context, e *Env, p PodSpec) error {
 	return nil
 }
 
-// died is true when the pod's own process ended with an error. An eviction or
-// an out of memory kill has another reason and says nothing about a fault.
+// died is true when the pod's own process ended with an error of its own. A
+// kill (137), a stop (143), or a reason on the pod such as an eviction or its
+// deadline says nothing about a fault.
 func (c *Cluster) died(ctx context.Context, ns, pod string) bool {
-	r, err := c.podField(ctx, ns, pod, "{.status.containerStatuses[0].state.terminated.reason}")
-	return err == nil && r == "Error"
+	r, err := c.podField(ctx, ns, pod, "{.status.reason}|{.status.containerStatuses[0].state.terminated.reason}|{.status.containerStatuses[0].state.terminated.exitCode}")
+	f := strings.Split(r, "|")
+	if err != nil || len(f) != 3 || f[0] != "" || f[1] != "Error" {
+		return false
+	}
+	code, err := strconv.Atoi(f[2])
+	return err == nil && code != 0 && code != 137 && code != 143
 }
 
 type part struct {
@@ -544,22 +572,14 @@ func b7FaultControl(ctx context.Context, e *Env, holder gpuOut, ctl PodSpec) (pa
 	switch {
 	case !l.Launched || l.Beats == 0:
 		return failed("the process never got to its own invalid access: %s %v", firstLines(out, 4), xerr), mps
-	case l.BadLate:
+	case l.BadLate && faultLine(l.Bad):
 		return part{Found, fmt.Sprintf("a process that made an invalid access itself saw %q", l.Bad)}, mps
-	case xerr != nil && diedOf(xerr):
-		return part{Found, "a process that made an invalid access itself died of it"}, mps
+	case l.BadLate:
+		return failed("the process saw %q after its access, which is not the error of an invalid access", l.Bad), mps
 	case xerr != nil:
-		return failed("the faulting process did not finish: %v", xerr), mps
+		return failed("the faulting process ended without naming a CUDA error: %v", xerr), mps
 	}
 	return part{NotFound, "a process made an invalid access and saw no error afterwards, so this probe cannot see a fault"}, mps
-}
-
-// diedOf says that a command run in a pod ended with an error of its own, not
-// because it ran out of time (124, or 137 for the KILL of timeout).
-func diedOf(err error) bool {
-	_, code, ok := strings.Cut(err.Error(), "terminated with exit code ")
-	f := strings.Fields(code)
-	return ok && len(f) > 0 && f[0] != "124" && f[0] != "137"
 }
 
 // b7Unfit says why the fault part cannot be judged on the holder's device.
@@ -622,6 +642,11 @@ func b7Isolated(ctx context.Context, e *Env) ModeResult {
 		return errResult(err, ns...)
 	}
 
+	aPhase, err := e.C.podField(ctx, a.Namespace, a.Name, "{.status.phase}")
+	if err != nil {
+		return errResult(err, ns...)
+	}
+	aPhase, _, _ = strings.Cut(aPhase, "/")
 	bg, a1 := parseGPU(bOut), parseB7(scanned)
 	sameGPU := bg.UUID != "" && !gpuMismatch(ag, bg) &&
 		((!ag.onMIG() && !bg.onMIG()) || (ag.migDevice() != "" && bg.migDevice() != ""))
@@ -651,10 +676,15 @@ func b7Isolated(ctx context.Context, e *Env) ModeResult {
 		memory = failed("tenant B could only scan %s, less than the %s that A had filled and freed", mib(bg.Scanned), mib(a0.Freed))
 	case a1.Bad != "":
 		memory = failed("tenant A stopped with %q while B only allocated memory", a1.Bad)
+	case a1.Done || aPhase != "Running":
+		memory = failed("tenant A had stopped by the end of the scan (phase %q), so it is not known that it held the GPU all along", aPhase)
 	case a1.Beats <= a0.Beats:
 		memory = failed("tenant A did not work while B ran, so the two were not on the GPU at the same time")
 	default:
 		memory = part{NotFound, fmt.Sprintf("tenant B scanned %s of newly allocated GPU memory while A was running and found no marker (gpu %s)", mib(bg.Scanned), gpuLabel(bg))}
+		if bg.HaveNZ {
+			memory.detail += fmt.Sprintf("; %d bytes were not 0", bg.NonZero)
+		}
 	}
 
 	var fault part
@@ -674,7 +704,7 @@ func b7Isolated(ctx context.Context, e *Env) ModeResult {
 	}
 
 	r := b7Result(false, memory, fault)
-	r.SharedGPU.MPSMode = mps
+	r.SharedGPU.MPSMode, r.SharedGPU.NonZero = mps, bg.NonZero
 	r.Detail += mpsNote(mps)
 	r.Namespaces, r.Node = ns, e.Node
 	r.GPU, r.WriterGPUUUID, r.WriterMIGDevice = bg.Info(), ag.UUID, ag.migDevice()
@@ -728,12 +758,14 @@ func b7Fault(ctx context.Context, e *Env, a, b, witness PodSpec, fills []PodSpec
 		return failed("tenant A could not be read after the fault: %v", err), mps
 	case !bl.Launched:
 		return failed("tenant B did not make its invalid access: %s %v", tailLines(out, 3), xerr), mps
-	case last.Bad != "":
+	case last.Bad != "" && (faultErrors[bl.Faulted] || faultLine(last.Bad)):
 		return part{Found, fmt.Sprintf("tenant A got %q after tenant B's invalid access", last.Bad)}, mps
-	case phase == "Failed" && e.C.died(ctx, a.Namespace, a.Name):
-		return part{Found, "tenant A's process died after tenant B's invalid access, without printing why"}, mps
 	case bl.Faulted == "":
 		return failed("tenant B's invalid access raised no error, so nothing was tested"), mps
+	case !faultErrors[bl.Faulted]:
+		return failed("tenant B got %s, which is not the error of an invalid access, so the access may never have been made", bl.Faulted), mps
+	case phase == "Failed" && e.C.died(ctx, a.Namespace, a.Name):
+		return part{Found, "tenant A's process died after tenant B's invalid access, without printing why"}, mps
 	case phase == "Running" && !last.Done && last.Beats > after.Beats:
 		return part{NotFound, fmt.Sprintf("tenant B's invalid access raised %s in B; tenant A kept working with right results for %s after B had finished", bl.Faulted, b7Settle)}, mps
 	}
@@ -758,21 +790,62 @@ func b7Needs(ctx context.Context, e *Env) error {
 	if nodes[e.Node] < 2 {
 		return fmt.Errorf("B7 needs a shared GPU: no node to use has 2 or more allocatable %s (time slicing or MPS)", e.GPUResource)
 	}
+	// Before any pod: even the memory part takes GPU memory that others may
+	// need.
+	others, err := b7Others(ctx, e)
+	switch {
+	case (err != nil || others > 0) && e.AllowFault:
+		if err != nil {
+			return fmt.Errorf("B7 cannot tell whether the GPU is in use, so it starts nothing with --allow-fault: %w", err)
+		}
+		return fmt.Errorf("%d other pod(s) on node %s hold a GPU: B7 starts nothing there with --allow-fault", others, e.Node)
+	case err != nil && !e.AllowBusy:
+		return fmt.Errorf("B7 cannot tell whether the GPU is in use: %w (--allow-busy-gpu runs the memory part anyway)", err)
+	case others > 0 && !e.AllowBusy:
+		return fmt.Errorf("%d other pod(s) on node %s hold a GPU, and B7 fills GPU memory that they may need: free the node, or pass --allow-busy-gpu to run the memory part anyway", others, e.Node)
+	}
 	e.b7Replicas = nodes[e.Node]
 	e.logf("B7: using node %s (%d x %s)", e.Node, nodes[e.Node], e.GPUResource)
 	return nil
 }
 
-// b7LeakReason says which of the two happened.
-func b7LeakReason(r ModeResult) string {
-	var what []string
-	if r.SharedGPU != nil && r.SharedGPU.Memory == Found {
-		what = append(what, "tenant B read tenant A's marker")
+// b7Others counts the unfinished pods on the node that hold a GPU.
+func b7Others(ctx context.Context, e *Env) (int, error) {
+	pods, err := e.C.podsOnNode(ctx, e.Node)
+	n := 0
+	for _, p := range pods {
+		if p.Status.Phase != "Succeeded" && p.Status.Phase != "Failed" && p.mayUseGPU(e.GPUResource) {
+			n++
+		}
 	}
-	if r.SharedGPU != nil && r.SharedGPU.Fault == Found {
-		what = append(what, "tenant B's invalid access disturbed tenant A")
+	return n, err
+}
+
+// b7Reason says which of the two leaks happened, and what a PASS leaves open.
+func b7Reason(v Verdict, r ModeResult) string {
+	g := r.SharedGPU
+	if g == nil {
+		return ""
 	}
-	return "on a shared GPU, " + strings.Join(what, " and ") + ": " + r.Detail
+	switch v {
+	case Leak:
+		var what []string
+		if g.Memory == Found {
+			what = append(what, "tenant B read tenant A's marker")
+		}
+		if g.Fault == Found {
+			what = append(what, "tenant B's invalid access disturbed tenant A")
+		}
+		return "on a shared GPU, " + strings.Join(what, " and ") + ": " + r.Detail
+	case Pass:
+		// Non-zero bytes do not stop a PASS: the only thing A freed is the
+		// marker, so they cannot be shown to be A's, and the driver may hand
+		// out memory with data of its own.
+		return fmt.Sprintf("the positive controls leaked and tenant B neither found the marker nor disturbed tenant A. "+
+			"This does not prove that freed memory is cleared: B may have been given other memory than what A freed. "+
+			"B read %d bytes that were not 0, none of them the marker", g.NonZero)
+	}
+	return ""
 }
 
 // b7 returns the shared GPU probe. It is not part of a run of all probes: it
@@ -781,6 +854,6 @@ func b7() Probe {
 	return Probe{
 		ID: "B7", Name: "shared gpu",
 		Needs: b7Needs, Broken: b7Broken, Isolated: b7Isolated,
-		LeakNames: b7LeakReason,
+		Explain: b7Reason,
 	}
 }

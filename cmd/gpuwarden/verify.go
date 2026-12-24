@@ -48,10 +48,12 @@ Options:
                      dcgm-exporter pods, found by their usual labels in any namespace)
   --allow-fault      B7: let tenant B make an invalid memory access on the shared GPU. It can
                      crash every program on that GPU. Refused unless nothing else uses it.
-                     Without it B7 can find a leak but never passes
+                     Without it B7 can find a leak but never passes. Not with --keep
+  --allow-busy-gpu   B7: run the memory part although other pods hold a GPU. It fills GPU
+                     memory, so their allocations can fail. Without it B7 starts nothing there
   --reader-tries <n> B1: reruns of the reader when it lands on another GPU than the writer (default 3)
   --docker           B1 only: use the local docker and GPU instead of a cluster
-  --cap-mib <n>      B1: GPU memory the probe may touch. Cluster default 8192, 0 is the whole GPU.
+  --cap-mib <n>      B1 and B7: GPU memory each process of the probe may touch. Cluster default 8192, 0 is the whole GPU.
                      With --docker: default 4096, 64 to 8192
   --apparmor-unconfined  with --docker: run the probe containers without AppArmor, for hosts
                      whose docker-default profile makes CUDA fail ("OS call failed")
@@ -91,7 +93,7 @@ func verifyCmd(args []string) int {
 	fs.StringVar(&img.CUDA, "image-cuda", img.CUDA, "image for B1")
 	docker := fs.Bool("docker", false, "B1 on this host with docker")
 	unconfined := fs.Bool("apparmor-unconfined", false, "with --docker: run without the AppArmor profile")
-	capMiB := fs.Int("cap-mib", -1, "B1 GPU memory cap in MiB (cluster default 8192, 0 is the whole GPU; docker default 4096)")
+	capMiB := fs.Int("cap-mib", -1, "B1 and B7 GPU memory cap in MiB (cluster default 8192, 0 is the whole GPU; docker default 4096)")
 	gpuRes := fs.String("gpu-resource", "nvidia.com/gpu", "extended resource that requests a GPU")
 	schedule := fs.Bool("schedule", false, "use nodeSelector and tolerations instead of nodeName")
 	var tols tolerationFlag
@@ -101,6 +103,7 @@ func verifyCmd(args []string) int {
 	gpu := fs.String("gpu", "0", "GPU index or UUID with --docker")
 	metricsTarget := fs.String("metrics-target", "", "B6: exporter to fetch, as host:port")
 	allowFault := fs.Bool("allow-fault", false, "B7: make an invalid memory access on the shared GPU")
+	allowBusy := fs.Bool("allow-busy-gpu", false, "B7: run the memory part while other pods hold a GPU")
 
 	// Probe names and flags may be mixed: parse, take one name, parse again.
 	var names []string
@@ -134,6 +137,14 @@ func verifyCmd(args []string) int {
 	}
 	if *allowFault && !slices.ContainsFunc(probes, func(p verify.Probe) bool { return p.ID == "B7" }) {
 		fmt.Fprintln(os.Stderr, "error: --allow-fault is only for b7")
+		return verify.ExitUsage
+	}
+	if *allowFault && *keep {
+		fmt.Fprintln(os.Stderr, "error: --allow-fault cannot be used with --keep: the pods hold every replica of the GPU")
+		return verify.ExitUsage
+	}
+	if *allowBusy && !slices.ContainsFunc(probes, func(p verify.Probe) bool { return p.ID == "B7" }) {
+		fmt.Fprintln(os.Stderr, "error: --allow-busy-gpu is only for b7")
 		return verify.ExitUsage
 	}
 	if *docker && (len(probes) != 1 || probes[0].ID != "B1") {
@@ -193,7 +204,7 @@ func verifyCmd(args []string) int {
 			Node:         *node, Keep: *keep, Timeout: *timeout, Images: img, Log: os.Stderr,
 			GPUResource: *gpuRes, CapMiB: *capMiB, ReaderTries: *readerTries,
 			Schedule: *schedule, Tolerations: tols.list, RuntimeClass: *runtimeClass,
-			MetricsTarget: *metricsTarget, AllowFault: *allowFault,
+			MetricsTarget: *metricsTarget, AllowFault: *allowFault, AllowBusy: *allowBusy,
 		})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
