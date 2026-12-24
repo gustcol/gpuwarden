@@ -9,12 +9,13 @@ import (
 	"strings"
 )
 
-// All returns the probes in order.
+// All returns the probes of a run that names none, in order.
 func All() []Probe { return []Probe{b1(), b2(), b3(), b4(), b5(), b6()} }
 
-// Lookup finds a probe by id, case insensitive.
+// Lookup finds a probe by id, case insensitive. It also finds B7, which only
+// runs when it is named.
 func Lookup(id string) (Probe, bool) {
-	for _, p := range All() {
+	for _, p := range append(All(), b7()) {
 		if strings.EqualFold(p.ID, id) {
 			return p, true
 		}

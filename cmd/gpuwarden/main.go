@@ -136,7 +136,7 @@ Usage:
   gpuwarden scan --ufm-dir <dir>            scan what collect-ufm saved, with your tenants.yaml
   gpuwarden scan --nfs-dir <saved>          scan the saved output of exportfs -v from an NFS server
   gpuwarden report --from <json> [--verify <json>] --html <file>  render a saved JSON report as HTML
-  gpuwarden verify [b1|b2|b3|b4|b5|b6] [--cli oc|kubectl] [--node n] [--keep] [--json f]
+  gpuwarden verify [b1|b2|b3|b4|b5|b6|b7] [--cli oc|kubectl] [--node n] [--keep] [--json f]
                                            active isolation probes (lab only, see gpuwarden verify -h)
   gpuwarden rules                           list the rule catalogue
   gpuwarden controls [--framework <list>] [--results <json> [--verify <json>]]

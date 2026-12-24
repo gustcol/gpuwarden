@@ -365,20 +365,20 @@ func behindProc(p string) (dir string, through bool) {
 // without requesting a GPU resource. Where the NVIDIA runtime is the default
 // runtime, that variable can expose GPUs the scheduler never assigned to the
 // pod, which bypasses the device plugin and any per-tenant GPU quota. It also
-// reports the other way of asking, see deviceListMounts.
+// reports the other ways of asking, see deviceListMounts and cdiAnnotations.
 func checkGPUEnvBypass(res model.Resource, all []model.Resource, sc *scope) []string {
 	spec, ok := model.PodSpec(res)
 	if !ok {
 		return nil
 	}
-	var out []string
+	out := sc.cdiAnnotations(res, spec)
 	// A container that holds a GPU through DRA has no GPU resource. It is
 	// exempt only when its own resources.claims names a pod claim that
 	// resolves to a GPU class: a GPU claim on the pod proves nothing for the
 	// other containers.
 	dra := sc.draIndex(all)
 	for _, c := range model.Containers(spec) {
-		out = append(out, deviceListMounts(spec, c)...)
+		out = append(out, sc.deviceListMounts(res, spec, c, all)...)
 		if dra.ContainerUsesGPU(res.Namespace(), spec, c) {
 			continue
 		}

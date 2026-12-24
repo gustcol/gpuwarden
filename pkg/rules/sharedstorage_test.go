@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gustcol/gpuwarden/internal/costtest"
 	"github.com/gustcol/gpuwarden/pkg/collect"
 	"github.com/gustcol/gpuwarden/pkg/model"
 	"github.com/gustcol/gpuwarden/pkg/rules"
@@ -241,11 +242,8 @@ func TestSharedVolumeDirectoryManyTenants(t *testing.T) {
 	}
 	rs, _ := rules.Default()
 	rs = slices.DeleteFunc(rs, func(r rules.Rule) bool { return r.ID != "GPW-068" })
-	start := time.Now()
-	f := rules.EvaluateWith(rs, res, rules.Options{})
-	if took := time.Since(start); took > time.Minute {
-		t.Errorf("took %s", took)
-	}
+	var f []rules.Finding
+	costtest.Within(t, "evaluate", time.Minute, func() { f = rules.EvaluateWith(rs, res, rules.Options{}) })
 	if len(f) != 20000 {
 		t.Fatalf("%d findings", len(f))
 	}

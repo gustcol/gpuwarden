@@ -262,6 +262,15 @@ func (c *Cluster) Logs(ctx context.Context, ns, pod string) (string, error) {
 	return c.run(ctx, nil, "logs", pod, "-n", ns, "-c", mainContainer)
 }
 
+// Exec runs a command in the pod's main container and returns what it printed,
+// also when the command failed.
+func (c *Cluster) Exec(ctx context.Context, ns, pod string, command ...string) (string, error) {
+	if err := guard(ns); err != nil {
+		return "", err
+	}
+	return c.run(ctx, nil, append([]string{"exec", pod, "-n", ns, "-c", mainContainer, "--"}, command...)...)
+}
+
 // Describe returns the tail of `describe pod`, where the events are.
 func (c *Cluster) Describe(ctx context.Context, ns, pod string) string {
 	if guard(ns) != nil {

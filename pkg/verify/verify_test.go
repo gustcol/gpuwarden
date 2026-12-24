@@ -40,6 +40,12 @@ type fake struct {
 	applied      []map[string]any
 	appliedNS    []string
 	deletedSel   []string
+	// terminated is the termination reason of a pod's main container.
+	terminated func(pod string) string
+	// exec answers a command run in a pod.
+	exec func(ns, pod, cmd string) (string, error)
+	// podsNow, when set, answers "get pods" instead of podList.
+	podsNow func() string
 }
 
 func newFake() *fake {
@@ -63,6 +69,14 @@ func (f *fake) run(_ context.Context, stdin []byte, name string, args ...string)
 		}
 	}
 	switch {
+	case args[0] == "exec":
+		if f.exec != nil {
+			out, err := f.exec(ns, args[1], j[strings.Index(j, " -- ")+4:])
+			if err != nil {
+				return []byte(out), []byte(err.Error()), err
+			}
+			return []byte(out), nil, nil
+		}
 	case args[0] == "api-resources":
 		if f.openshift {
 			return []byte("securitycontextconstraints scc security.openshift.io/v1 false SecurityContextConstraints\n"), nil, nil
@@ -84,6 +98,9 @@ func (f *fake) run(_ context.Context, stdin []byte, name string, args ...string)
 		if f.podListErr != nil {
 			return nil, []byte(f.podListErr.Error()), f.podListErr
 		}
+		if f.podsNow != nil {
+			return []byte(f.podsNow()), nil, nil
+		}
 		// The label selectors find the same pods twice.
 		if f.podListLater != "" && slices.ContainsFunc(f.calls, func(c call) bool { return c.args[0] == "logs" && c.args[3] == TenantB }) {
 			return []byte(f.podListLater), nil, nil
@@ -94,6 +111,11 @@ func (f *fake) run(_ context.Context, stdin []byte, name string, args ...string)
 		switch {
 		case strings.Contains(j, "status.podIP"):
 			return []byte("10.1.2.3"), nil, nil
+		case strings.Contains(j, "terminated.reason"):
+			if f.terminated != nil {
+				return []byte(f.terminated(pod)), nil, nil
+			}
+			return nil, nil, nil
 		case strings.Contains(j, "spec.nodeName"):
 			return []byte("node1"), nil, nil
 		}
