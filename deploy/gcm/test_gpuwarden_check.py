@@ -165,6 +165,7 @@ def test_options_reach_node_check(tmp_path):
         "--slurm-conf-dir=etc/slurm",
         "--expect-confidential",
         "--conf-compute-file=/run/cc.txt",
+        "--gpu-memory-file=/run/gpu.csv",
         "--node-timeout=20s",
     )
     assert (tmp_path / "args").read_text().split("\n")[:-1] == [
@@ -176,6 +177,7 @@ def test_options_reach_node_check(tmp_path):
         "--allow-uid=1001",
         "--skip=imex-channel,driver-params",
         "--conf-compute-file=/run/cc.txt",
+        "--gpu-memory-file=/run/gpu.csv",
         "--timeout=20s",
         "--expect-confidential",
     ]

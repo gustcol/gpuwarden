@@ -131,11 +131,13 @@ func TestNFSRulesAreDecided(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := []string{"SP 800-53 CM-6", "NIS2 (EU) 2024/2690 Annex 6.3", "BSI C5:2026 OPS-26"}
+	settings = append(settings, doraAct+"28(5)", doraAct+"30(2)(c)", doraAct+"30(3)(c)", doraRTS+"11(2)(b)")
+	access := append([]string{doraRTS + "21(a)"}, settings...)
 	want := map[string][]string{"GPW-069": settings, "GPW-071": settings,
-		"GPW-070": append([]string{"SP 800-53 AC-6"}, settings...),
-		"GPW-073": append([]string{"SP 800-53 AC-6"}, settings...)}
+		"GPW-070": append([]string{"SP 800-53 AC-6"}, access...),
+		"GPW-073": append([]string{"SP 800-53 AC-6"}, access...)}
 	for _, id := range []string{"GPW-074", "GPW-075", "GPW-076", "GPW-077"} {
-		want[id] = append([]string{"SP 800-53 AC-3"}, settings...)
+		want[id] = append([]string{"SP 800-53 AC-3"}, access...)
 	}
 	for id, controls := range want {
 		var in []string
