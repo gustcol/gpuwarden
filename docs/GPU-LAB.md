@@ -208,6 +208,109 @@ The NVIDIA trust anchor is taken from NVIDIA's key set during the run, which is
 trust in that TLS connection and no more. Set `NVIDIA_ROOT=<pem>` to use a
 certificate you kept. See [Attestation evidence](GUIDE.md#attestation-evidence).
 
+## Two nodes
+
+`lab/gpu/two-node.sh` takes two Ubuntu 22.04 or 24.04 x86_64 VMs with one GPU
+each. It has run on two A100 VMs, see the [end of this section](#what-ran-on-two-nodes).
+
+Run it as root on the first VM. That VM needs SSH access to the second one as
+root, or as a user with `sudo` without a password. `ssh -A` with your own key
+works, and so does a throwaway key made on the first VM.
+
+```
+tmux
+sudo env LAB_PEER=root@SECOND_VM GPUWARDEN_BIN=$PWD/gpuwarden \
+  lab/gpu/two-node.sh --deadline 4h
+```
+
+It joins the VMs with WireGuard and drops everything that comes in from outside
+except SSH, and the tunnel from the other VM. The rules are loaded before
+address translation, so node ports are closed too. They remove themselves after
+three minutes unless a new SSH connection still works, and they are not kept
+across a reboot. k3s, flannel and the two `kubelet`s use the tunnel. Traffic
+going out is not limited.
+
+For each rule it applies an object that should be reported and one that should
+not, scans the live cluster, and writes a line such as
+`GPW-038 bad=found good=quiet` to `results/two-node/rules.txt`. `quiet` is only
+written when nothing says the rule could not judge. The `tally` step puts a
+line for every GPU rule in `rules-final.txt`, also for those nothing ran.
+
+Where each GPU rule for Kubernetes stood before this script, from the one node
+A100 runs. "Reported" means a live scan showed the finding there.
+
+| Rule (GPW-) | On a real GPU node so far | What this script adds |
+| --- | --- | --- |
+| 008, 009, 020 | reported; no example that should stay quiet was recorded | both sides |
+| 019 | never | a request without a limit, which the API server rejects |
+| 035, 037 | reported with time slicing; no quiet example | both sides |
+| 036 | never in a scan (only `verify b7` ran with MPS) | both sides with MPS |
+| 038, 045, 047, 056 | reported; no quiet example | both sides |
+| 046, 049, 050, 051, 052, 054, 057, 062, 065 | never | both sides |
+| 048 | reported with two tenants, quiet with one | run again |
+| 067 | reported; a NetworkPolicy blocked the fetch, no scan after it | both sides |
+| 081 | six cases passed, before the last change to the rule | the six cases again |
+| 082 | never | nothing: needs KubeVirt with a GPU passed through |
+| 304, 305, 307, 309 | never | nothing: needs confidential computing |
+| 306 | never | nothing: needs Kata, so nested virtualization |
+
+Not counted here: GPW-100 is for Slurm and has run on an A100. GPW-053, 055,
+058 to 061, 064 and 066 are about inference servers and extra networks, and
+GPW-201 and 202 need InfiniBand.
+
+| Step | What it does | Took |
+| --- | --- | --- |
+| `preflight` to `gpu-operator` | both VMs, the tunnel and firewall, k3s, images, the GPU Operator | 4 min |
+| `cluster`, `spec-rules` | GPW-008, 009, 019, 020, 045, 047, 054, 056, 062, 065 from one scan | 1 min |
+| `node-share`, `metrics` | GPW-038, 067 | 1 min |
+| `agent`, `agent-match` | the agent on both nodes, one idle and one busy job on each, compared record by record, and `anomaly` | 9 min |
+| `sharing` | GPW-035, 036, 037, 048: time slicing on one node, MPS on the other, then renamed GPUs | 4 min |
+| `mig-state`, `mig` | GPW-049, 057 | 4 min |
+| `two-schedulers` | GPW-081 | 2 min |
+| `kueue` | GPW-052 | 1 min |
+| `dra` | GPW-050, 051 with the DRA driver on the second node in place of the device plugin | 5 min |
+| `toolkit-envvar` | GPW-046 on the ClusterPolicy. The toolkit DaemonSet is kept off the nodes, so this shows what the rule reads, not what the toolkit does | 1 min |
+| `volcano`, `hami` (extras) | GPW-052 with Volcano, GPW-062 and 065 with HAMi installed | 1 and 2 min |
+
+The whole session took 40 minutes on two A100 VMs that came with a driver. If
+time runs short, leave out `hami` first, then `volcano`, `dra`, `two-schedulers`
+and `toolkit-envvar`: `--skip hami,volcano,dra`. A step can be run again alone
+with `--only`.
+
+GPW-019 has no live example: the API server rejects a GPU request without a
+limit, so the rule matters for files only. GPW-304 to 307 and 309 need
+confidential computing or Kata, and GPW-082 needs KubeVirt with a GPU passed
+through. These VMs show none of them. Nothing here shows AMD or Intel GPUs,
+NVLink across nodes, or InfiniBand.
+
+Copy the results off before you delete the VMs:
+`scp -r root@FIRST_VM:gpuwarden/lab/gpu/results ./`
+
+### What ran on two nodes
+
+On 2026-12-24, two VMs with an A100 80 GB each: Ubuntu 24.04, driver 580.196.07,
+k3s v1.35.12, GPU Operator v26.7.3, container toolkit 1.20.3.
+
+- **Rules:** GPW-008, 009, 020, 035 to 038, 045 to 052, 054, 056, 057, 062, 065,
+  067 and 081 each reported the bad example and were quiet on the good one.
+  GPW-056 added a note to the good one that a version could not be read. GPW-019
+  could not be shown, as above. GPW-046 was judged from the object only.
+- **Agent:** four jobs, one idle and one busy on each node, 904 records, no
+  mismatch. Every job had records only from its own node, the right GPU
+  request, no usage outside its run, and 0% or 100% utilization as expected.
+  `anomaly` reported both idle jobs (ANM-008) and the start of GPU work in one
+  namespace (ANM-003). These were short test jobs, so this says nothing about the
+  thresholds on real work.
+- **HAMi:** the first run of that step failed. HAMi preloads a glibc library that
+  the busybox image can't start with, so the pods ended at once and the scan
+  leaves out pods that ended. With the CUDA image both rules passed.
+
+Not shown: GPW-082, 304 to 307 and 309, for the reasons above.
+
+`lab/gpu/test/two-node-kind.sh` runs the rule and agent steps without a GPU, on
+a two node kind cluster with made-up GPU capacity. It tests the scripts, and
+nothing about a GPU.
+
 ## Two schedulers on one GPU
 
 `lab/gpu/two-schedulers.sh KUBECONFIG GPUWARDEN` checks GPW-081 on a k3s node

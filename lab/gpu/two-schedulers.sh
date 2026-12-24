@@ -7,7 +7,8 @@
 # usage: two-schedulers.sh KUBECONFIG GPUWARDEN_BINARY
 #
 # It refuses a cluster with more than one node or with Slinky installed, and
-# removes what it made when it ends.
+# removes what it made when it ends. On a cluster with more nodes, GPW081_NODE
+# names the one to use; both pods are pinned to it.
 set -euo pipefail
 
 [ $# -eq 2 ] || { echo "usage: $0 KUBECONFIG GPUWARDEN_BINARY" >&2; exit 2; }
@@ -27,8 +28,11 @@ BRIDGE=slinky.slurm.net/managed-node
 IMAGE="${IMAGE:-docker.io/library/busybox:1.37}"
 OUT="$(mktemp -d)"
 
-[ "$(kc get nodes -o name | wc -l)" -eq 1 ] || { echo "this needs a cluster with one node" >&2; exit 2; }
-NODE="$(kc get nodes -o 'jsonpath={.items[0].metadata.name}')"
+NODE="${GPW081_NODE:-}"
+if [ -z "$NODE" ]; then
+  [ "$(kc get nodes -o name | wc -l)" -eq 1 ] || { echo "this needs a cluster with one node, or GPW081_NODE" >&2; exit 2; }
+  NODE="$(kc get nodes -o 'jsonpath={.items[0].metadata.name}')"
+fi
 GPUS="$(kc get node "$NODE" -o 'jsonpath={.status.allocatable.nvidia\.com/gpu}')"
 [ "$GPUS" = 1 ] || { echo "node $NODE offers '${GPUS}' nvidia.com/gpu, this needs exactly 1" >&2; exit 2; }
 for have in "crd/$CRD" "namespace/$NS" "namespace/$TENANT"; do
@@ -42,7 +46,7 @@ for t in "$TAINT" "$BRIDGE"; do
 done
 # The device nodes reach a pod through the NVIDIA runtime.
 RUNTIME=""
-if kc get runtimeclass nvidia >/dev/null 2>&1; then RUNTIME="runtimeClassName: nvidia"; fi
+if [ "${GPW081_FAKE:-0}" != 1 ] && kc get runtimeclass nvidia >/dev/null 2>&1; then RUNTIME="runtimeClassName: nvidia"; fi
 
 cleanup() {
   local rc=$? left t
@@ -105,6 +109,7 @@ kind: Pod
 metadata: {name: gpu-0, namespace: $NS}
 spec:
   $RUNTIME
+  nodeSelector: {kubernetes.io/hostname: $NODE}
   automountServiceAccountToken: false
   terminationGracePeriodSeconds: 1
   tolerations: [{key: $TAINT, operator: Exists}, {key: $BRIDGE, operator: Exists}]
@@ -124,6 +129,7 @@ kind: Pod
 metadata: {name: job, namespace: $TENANT}
 spec:
   $RUNTIME
+  nodeSelector: {kubernetes.io/hostname: $NODE}
   automountServiceAccountToken: false
   terminationGracePeriodSeconds: 1
   tolerations: [{key: $TAINT, operator: Exists}, {key: $BRIDGE, operator: Exists}]
@@ -156,7 +162,8 @@ else: print("quiet")' "$f")"
 # Kubernetes gives the same GPU to a tenant.
 worker 0
 tenant
-kc -n "$NS" exec gpu-0 -- ls /dev/nvidia0
+# GPW081_FAKE=1: a trial on a cluster without a GPU, so there is no device.
+[ "${GPW081_FAKE:-0}" = 1 ] || kc -n "$NS" exec gpu-0 -- ls /dev/nvidia0
 echo "both pods run on the one GPU"
 expect open finding
 drop_tenant

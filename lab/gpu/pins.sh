@@ -47,6 +47,21 @@ GPU_OPERATOR_VERSION=v26.7.3
 GPU_OPERATOR_URL="https://helm.ngc.nvidia.com/nvidia/charts/gpu-operator-$GPU_OPERATOR_VERSION.tgz"
 GPU_OPERATOR_SHA=506898724dc23aa55bbc9cbe6f3e28d413c20867e76715e726b6fff6ef13d4c7
 
+# For the two node session (two-node.sh). Sums of the files and the chart index
+# digests on 2026-12-24.
+KUEUE_VERSION=v0.21.2
+KUEUE_URL="https://github.com/kubernetes-sigs/kueue/releases/download/$KUEUE_VERSION/manifests.yaml"
+KUEUE_SHA=ae04f2b736de3dca279bcb34d15ef5109dfd45599f573975ca6d04bb2226e910
+VOLCANO_VERSION=v1.16.1
+VOLCANO_URL="https://raw.githubusercontent.com/volcano-sh/volcano/$VOLCANO_VERSION/installer/volcano-development.yaml"
+VOLCANO_SHA=af984f3f7fdf4e765fc928b6c3cdf565537d0d137d42a028ef61f42c20a4fafd
+DRA_DRIVER_VERSION=0.5.1
+DRA_DRIVER_URL="https://helm.ngc.nvidia.com/nvidia/charts/dra-driver-nvidia-gpu-$DRA_DRIVER_VERSION.tgz"
+DRA_DRIVER_SHA=e82bb938db682520799a86c940bc25a343b808a28beacbfe231c632673d65ea2
+HAMI_VERSION=2.11.1
+HAMI_URL="https://project-hami.github.io/HAMi/charts/hami-$HAMI_VERSION.tgz"
+HAMI_SHA=b1fb80428e9ed12d8d6f0ec5be93a4ab3fa82013137d05dc70c8fa44e44f5ce4
+
 SLURM_VERSION=25.11.9
 SLURM_URL="https://download.schedmd.com/slurm/slurm-$SLURM_VERSION.tar.bz2"
 SLURM_SHA=d238138c6c029045f3764b75f142171266992d07f47970e089fae386b1031cdb
