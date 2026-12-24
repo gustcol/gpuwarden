@@ -58,6 +58,7 @@ in every round in which the exporter serves a value for it. See
 |---|---|---|
 | `gpu`, `gpuUuid` | string | as in `gpu_usage` |
 | `gpuInstance` | string | MIG GPU instance (`GPU_I_ID`), absent for a whole GPU |
+| `gpuComputeInstance` | string | MIG compute instance (`GPU_CI_ID`), when the exporter writes it |
 | `xid` | integer | the code, 0 for none. From `DCGM_FI_DEV_XID_ERRORS` (exporter up to 4.8.4) or `DCGM_FI_DEV_XID_ERROR` (from 4.9.0). A held value, not an event |
 | `namespace`, `pod`, `podUid` | string | absent when the exporter labels the GPU with no pod |
 
@@ -87,10 +88,15 @@ device number (character device, major 195 or an NVIDIA major from
 
 Command lines, environment and file contents are never read.
 
-## `source_state` (source `proc`)
+## `source_state` (source `proc` or `dcgm`)
 
 Says whether `/proc` was read in full in a round. Since 0.2.0; a recording
-without any was made by an older agent or without `--host-pid`.
+without any for `proc` was made by an older agent or without `--host-pid`.
+
+With source `dcgm` there is only `ok`: the exporter was scraped and served GPU
+usage, so a GPU the round does not name had no pod and no Xid value then. It is
+written since `gpu_xid`, when the round has other records. The fields below and
+the rules on gaps are about `proc`.
 
 | Field | Type | Notes |
 |---|---|---|

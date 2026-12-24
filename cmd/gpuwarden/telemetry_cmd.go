@@ -178,9 +178,35 @@ func runAnomaly(args []string) (code int) {
 	if note := telemetry.NoStateNote(recs); note != "" {
 		notes = append(notes, note)
 	}
-	if pods := anomaly.Assess(recs, cfg).IdleNotJudged; len(pods) > 0 {
-		notes = append(notes, fmt.Sprintf("utilization samples are missing for %d pod(s) that held GPUs (%s), so ANM-008 did not judge all of their time. That is not a sign that they were busy or idle.",
-			len(pods), strings.Join(pods[:min(len(pods), 3)], ", ")))
+	cover := anomaly.Assess(recs, cfg)
+	for _, n := range []struct {
+		pods []string
+		text string
+	}{
+		{cover.IdleNotJudged, "utilization samples are missing for %d pod(s) that held GPUs (%s), so ANM-008 did not judge all of their time. That is not a sign that they were busy or idle."},
+		{cover.IdleSparse, "ANM-008 did not judge all of the time of %d pod(s) that held GPUs (%s): collection rounds are more than " + anomaly.IdleMaxStep.String() + " apart there, and time across such a step is not counted."},
+		{cover.IdleRecreated, "%d pod(s) (%s) were idle but were created again each time before one of them had held its GPUs for " + idleAfter.String() + ", so ANM-008 did not judge them."},
+	} {
+		if len(n.pods) > 0 {
+			notes = append(notes, fmt.Sprintf(n.text, len(n.pods), strings.Join(n.pods[:min(len(n.pods), 3)], ", ")))
+		}
+	}
+	type unjudged struct {
+		Rule   string `json:"rule"`
+		Reason string `json:"reason"`
+	}
+	var notEvaluated []unjudged
+	// Without any DCGM data ANM-009 is unjudged like the other usage rules,
+	// and there is nothing of its own to say.
+	hasUsage := slices.ContainsFunc(recs, func(r telemetry.Record) bool { return r.Type == telemetry.TypeGPUUsage })
+	if cover.XidReason != "" && hasUsage {
+		state := "not evaluated"
+		if slices.Contains(cover.NotEvaluated, anomaly.IDXid) {
+			notEvaluated = append(notEvaluated, unjudged{anomaly.IDXid, cover.XidReason})
+		} else {
+			state = "only partly evaluated"
+		}
+		notes = append(notes, anomaly.IDXid+" "+state+": "+cover.XidReason)
 	}
 	if *format == "json" {
 		enc := json.NewEncoder(os.Stdout)
@@ -194,6 +220,9 @@ func runAnomaly(args []string) (code int) {
 		}
 		if len(gaps.Pods) > 0 {
 			out["unreadPods"] = gaps.Pods
+		}
+		if notEvaluated != nil {
+			out["notEvaluated"] = notEvaluated
 		}
 		_ = enc.Encode(out)
 	} else {

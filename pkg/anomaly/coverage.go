@@ -53,6 +53,11 @@ func (g gap) lost() bool {
 // allocated but idle GPU can show a little memory with no process.
 const busyFBMiB = 100
 
+// noXid is why a GPU may show no Xid value. The records cannot tell the two
+// apart.
+const noXid = "Either no GPU there had a fault, as DCGM holds no value before the first one, or the Xid field is not enabled in the exporter. " +
+	"These cannot be told apart, and it does not mean that there was no fault."
+
 // Coverage says which rules the records allowed Analyze to judge.
 type Coverage struct {
 	Evaluated    []string // every record the rule needs was there
@@ -62,6 +67,14 @@ type Coverage struct {
 	// longer and lacked utilization samples, so ANM-008 did not judge them,
 	// or only in part.
 	IdleNotJudged []string
+	// IdleSparse are such pods whose rounds are too far apart for their time
+	// to be counted.
+	IdleSparse []string
+	// IdleRecreated are namespace/pod that were idle but were created again
+	// each time before one of them had been there for IdleAfter.
+	IdleRecreated []string
+	// XidReason says why ANM-009 did not judge everything, empty when it did.
+	XidReason string
 }
 
 type coverState int
@@ -262,14 +275,18 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 		claims = covPartial
 	}
 
-	fault := covNone
-	if len(faults) > 0 {
+	fault, why := covNone, ""
+	switch {
+	case len(faults) > 0 && !lostFaults:
 		fault = covFull
-		if lostFaults {
-			fault = covPartial
-		}
+	case len(faults) > 0:
+		fault, why = covPartial, "some nodes or rounds have no Xid value. "+noXid
+	case len(usage) > 0:
+		why = "the exporter served other DCGM fields and no Xid value. " + noXid
+	default:
+		why = "no DCGM records were read, so no Xid value either."
 	}
-	idle, notJudged := assessIdle(recs, cfg)
+	idle := assessIdle(recs, cfg)
 
 	// Processes the agent could not read: the host view has holes, however
 	// many processes it did list.
@@ -278,14 +295,14 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 		claims = min(claims, covPartial)
 	}
 
-	c := Coverage{IdleNotJudged: notJudged}
+	c := Coverage{IdleNotJudged: idle.notJudged, IdleSparse: idle.sparse, IdleRecreated: idle.recreated, XidReason: why}
 	for _, r := range []struct {
 		id    string
 		state coverState
 	}{
 		{IDUsageNoRequest, usageInv}, {IDProcessNoRequest, procInv}, {IDSpike, baseline}, {IDRise, baseline},
 		{IDOtherNode, usageInv}, {IDUnknownHolder, holder}, {IDUnresolvedClaims, claims},
-		{IDIdle, idle}, {IDXid, fault},
+		{IDIdle, idle.state}, {IDXid, fault},
 	} {
 		if stopped && r.state == covFull {
 			r.state = covPartial

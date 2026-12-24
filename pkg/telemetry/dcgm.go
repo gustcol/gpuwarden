@@ -35,6 +35,7 @@ const maxXid = 1 << 20
 // empty when the exporter labels it with no pod.
 type DCGMXid struct {
 	GPU, Instance, UUID string
+	ComputeInstance     string
 	Namespace, Pod      string
 	Code                int
 }
@@ -261,14 +262,14 @@ func UsageFromSamples(samples []Sample) DCGMScrape {
 	return sc
 }
 
-type xidKey struct{ gpu, instance, ns, pod string }
+type xidKey struct{ gpu, instance, compute, ns, pod string }
 
 type xidValue struct {
 	x     DCGMXid
 	isNew bool // from the new name
 }
 
-// xidSamples holds one value per GPU, instance and pod. Rows that differ only
+// xidSamples holds one value per GPU, instance, compute instance and pod. Rows that differ only
 // in the container or the vGPU are the same fault.
 type xidSamples map[xidKey]xidValue
 
@@ -283,12 +284,12 @@ func (m xidSamples) add(s Sample) bool {
 	if pod == "" || ns == "" {
 		ns, pod = "", ""
 	}
-	k := xidKey{s.Labels["gpu"], s.Labels["GPU_I_ID"], ns, pod}
+	k := xidKey{s.Labels["gpu"], s.Labels["GPU_I_ID"], s.Labels["GPU_CI_ID"], ns, pod}
 	isNew := s.Name == metricXidNew
 	if old, ok := m[k]; ok && old.isNew && !isNew {
 		return true
 	}
-	m[k] = xidValue{DCGMXid{GPU: k.gpu, Instance: k.instance, UUID: s.Labels["UUID"], Namespace: ns, Pod: pod, Code: int(s.Value)}, isNew}
+	m[k] = xidValue{DCGMXid{GPU: k.gpu, Instance: k.instance, ComputeInstance: k.compute, UUID: s.Labels["UUID"], Namespace: ns, Pod: pod, Code: int(s.Value)}, isNew}
 	return true
 }
 
@@ -298,7 +299,7 @@ func (m xidSamples) list() []DCGMXid {
 		out = append(out, v.x)
 	}
 	slices.SortFunc(out, func(a, b DCGMXid) int {
-		return cmp.Or(cmp.Compare(a.GPU, b.GPU), cmp.Compare(a.Instance, b.Instance), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Pod, b.Pod))
+		return cmp.Or(cmp.Compare(a.GPU, b.GPU), cmp.Compare(a.Instance, b.Instance), cmp.Compare(a.ComputeInstance, b.ComputeInstance), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Pod, b.Pod))
 	})
 	return out
 }

@@ -16,10 +16,12 @@ import (
 // security finding.
 const IDIdle = "ANM-008"
 
+// IdleMaxStep is the longest time between two rounds that counts as sampled.
+const IdleMaxStep = 5 * time.Minute
+
 const (
-	// maxStep is the longest time between two rounds that counts as sampled,
-	// and the longest a GPU's last holders are remembered.
-	maxStep = 5 * time.Minute
+	// maxStep is IdleMaxStep, also the longest a GPU's last holders count.
+	maxStep = IdleMaxStep
 	// idleTolerance is the part of the sampled time that may be busy, so that
 	// a short burst now and then does not hide an idle GPU.
 	idleTolerance = 0.05
@@ -47,7 +49,17 @@ type idlePod struct {
 	steps       []idleStep
 	total, busy time.Duration // over steps
 	covered     bool          // total reached IdleAfter once
+	stretch     idleStretch   // the idle time that goes on
 	missing     gap           // rounds without a judged sample
+	far         int           // steps longer than maxStep
+}
+
+// idleStretch starts when the last IdleAfter are idle and goes on while each
+// later IdleAfter is. on is false when there is none.
+type idleStretch struct {
+	on          bool
+	from        time.Time
+	total, busy time.Duration // sampled
 }
 
 // idleSample is one pod in one round.
@@ -134,7 +146,11 @@ func (it *idleTracker) round(t time.Time, node string, recs []telemetry.Record) 
 		}
 		p.missing.round(true, s.state == idleUnjudged)
 		if s.state != idleUnjudged {
-			if d := t.Sub(p.prev); p.prev.Equal(before) && d > 0 && d <= maxStep {
+			d := t.Sub(p.prev)
+			if p.prev.Equal(before) && d > maxStep {
+				p.far++
+			}
+			if p.prev.Equal(before) && d > 0 && d <= maxStep {
 				step := idleStep{at: t, dur: d}
 				if s.state == idleNo {
 					step.busy = d
@@ -159,12 +175,20 @@ func (it *idleTracker) push(p *idlePod, s idleStep) {
 		p.steps = p.steps[1:]
 	}
 	p.covered = p.covered || p.total >= it.cfg.IdleAfter
+	switch {
+	case p.total < it.cfg.IdleAfter || float64(p.busy) > idleTolerance*float64(p.total):
+		p.stretch = idleStretch{}
+	case !p.stretch.on:
+		p.stretch = idleStretch{true, p.steps[0].at.Add(-p.steps[0].dur), p.total, p.busy}
+	default:
+		p.stretch.total += s.dur
+		p.stretch.busy += s.busy
+	}
 }
 
 // idle reports whether the sample completes an idle IdleAfter.
 func (it *idleTracker) idle(s idleSample) bool {
-	p := s.p
-	return s.state == idleYes && p.total >= it.cfg.IdleAfter && float64(p.busy) <= idleTolerance*float64(p.total)
+	return s.state == idleYes && s.p.stretch.on
 }
 
 func (e *engine) idleRound(t time.Time, node string, recs []telemetry.Record) {
@@ -172,39 +196,86 @@ func (e *engine) idleRound(t time.Time, node string, recs []telemetry.Record) {
 		if !e.idle.idle(s) {
 			continue
 		}
-		from := s.p.steps[0].at.Add(-s.p.steps[0].dur)
-		e.add(Finding{
+		x := s.p.stretch
+		f := Finding{
 			ID: IDIdle, Severity: Low, Score: 20,
 			Reason: fmt.Sprintf("Pod %s/%s holds %d GPU(s) on node %s and leaves them idle: GPU utilization was below %g%% for %s of %s sampled between %s and %s. "+
 				"This is waste: capacity that is reserved and not used.",
-				s.key.ns, s.key.pod, s.gpus, node, e.cfg.IdleUtil, (s.p.total - s.p.busy).Round(time.Second), s.p.total.Round(time.Second),
-				from.UTC().Format(time.RFC3339), t.UTC().Format(time.RFC3339)),
+				s.key.ns, s.key.pod, s.gpus, node, e.cfg.IdleUtil, (x.total - x.busy).Round(time.Second), x.total.Round(time.Second),
+				x.from.UTC().Format(time.RFC3339), t.UTC().Format(time.RFC3339)),
 			Node: node, Namespace: s.key.ns, Pod: s.key.pod, Metric: "gpu_util_percent",
-		}, t)
+		}
+		cur := e.add(f, t)
+		// One finding per pod name, and it tells of the longest stretch.
+		if d := x.total - x.busy; d > e.longestIdle[cur] {
+			e.longestIdle[cur], cur.Reason = d, f.Reason
+		}
 	}
 }
 
-// assessIdle says how much of the idle rule the records allowed. notJudged are
-// the namespace/pod that held GPUs for IdleAfter or longer and lacked samples.
-func assessIdle(recs []telemetry.Record, cfg Config) (state coverState, notJudged []string) {
+type idleCoverage struct {
+	state coverState
+	// namespace/pod that held GPUs for IdleAfter or longer and were not
+	// judged: samples missing, or rounds too far apart.
+	notJudged, sparse []string
+	// namespace/pod created again each time before IdleAfter, and idle over
+	// all of them together.
+	recreated []string
+}
+
+func assessIdle(recs []telemetry.Record, cfg Config) idleCoverage {
 	it := newIdleTracker(cfg)
 	for _, r := range byRound(recs) {
 		it.round(r.t, r.node, r.recs)
 	}
+	type named struct {
+		pods        int
+		covered     bool
+		total, busy time.Duration
+	}
+	byName := map[string]*named{}
 	covered := false
-	names := map[string]bool{}
+	notJudged, sparse, recreated := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for k, p := range it.pods {
+		name := k.ns + "/" + k.pod
 		covered = covered || p.covered
-		if p.last.Sub(p.first) >= cfg.IdleAfter && (!p.covered || p.missing.lost()) {
-			names[k.ns+"/"+k.pod] = true
+		n := byName[name]
+		if n == nil {
+			n = &named{}
+			byName[name] = n
+		}
+		n.pods++
+		n.covered = n.covered || p.covered
+		n.total += p.total
+		n.busy += p.busy
+		if p.last.Sub(p.first) < cfg.IdleAfter {
+			continue
+		}
+		if !p.covered && p.far > 0 {
+			sparse[name] = true
+		}
+		if p.missing.lost() || (!p.covered && (p.missing.missing > 0 || p.far == 0)) {
+			notJudged[name] = true
 		}
 	}
-	notJudged = slices.Sorted(maps.Keys(names))
+	for name, n := range byName {
+		if n.pods > 1 && !n.covered && n.total >= cfg.IdleAfter && float64(n.busy) <= idleTolerance*float64(n.total) {
+			recreated[name] = true
+		}
+	}
+	c := idleCoverage{
+		notJudged: slices.Sorted(maps.Keys(notJudged)),
+		sparse:    slices.Sorted(maps.Keys(sparse)),
+		recreated: slices.Sorted(maps.Keys(recreated)),
+	}
+	whole := len(notJudged)+len(sparse)+len(recreated) == 0
 	switch {
 	case !covered:
-		return covNone, notJudged
-	case len(notJudged) > 0:
-		return covPartial, notJudged
+		c.state = covNone
+	case !whole:
+		c.state = covPartial
+	default:
+		c.state = covFull
 	}
-	return covFull, nil
+	return c
 }

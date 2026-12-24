@@ -22,6 +22,7 @@
     "fbUsedMiB": { "type": "number", "minimum": 0, "description": "gpu_usage: framebuffer memory in use, MiB." },
     "gpuUtilPercent": { "type": "number", "minimum": 0, "maximum": 100 },
     "gpuInstance": { "type": "string", "description": "gpu_xid: MIG GPU instance (GPU_I_ID). Omitted for a whole GPU." },
+    "gpuComputeInstance": { "type": "string", "description": "gpu_xid: MIG compute instance (GPU_CI_ID)." },
     "xid": { "type": "integer", "minimum": 0, "description": "gpu_xid: the last Xid code the exporter holds, 0 for none. A held value, not an event." },
     "pid": { "type": "integer", "description": "gpu_process: process ID in the namespace of the agent's /proc." },
     "devices": { "type": "array", "items": { "type": "string" }, "description": "gpu_process: paths of the NVIDIA device files the process holds open, as the fd link shows them. The name can be anything, the match is on the device number." },

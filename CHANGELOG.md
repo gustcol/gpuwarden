@@ -14,8 +14,11 @@ the text of the GitHub release. The version rules are in
 - The agent records the last GPU driver fault code (Xid) from dcgm-exporter in
   a new `gpu_xid` record, and `anomaly` reports a new fault with the pods that
   held the GPU (ANM-009). It does not say which of them caused it.
-- A recording without the data for these two, for example one shorter than an
-  hour, counts them as not evaluated in `--metrics`.
+- A recording shorter than an hour counts ANM-008 as not evaluated in
+  `--metrics`, so such a run is no longer complete.
+- DCGM has no Xid value before a GPU's first fault. ANM-009 then says so in the
+  notes, in the JSON field `notEvaluated` and in
+  `gpuwarden_rule_not_evaluated`, and does not make the run incomplete.
 - Both can make `anomaly --fail-on low` or `--fail-on medium` exit 1 where it
   did not before.
 

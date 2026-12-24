@@ -170,3 +170,103 @@ func TestXidOnlyTheRoundBefore(t *testing.T) {
 		t.Errorf("findings = %+v", fs)
 	}
 }
+
+func onInstance(r telemetry.Record, inst, ci string) telemetry.Record {
+	r.GPUInstance, r.GPUComputeInstance = inst, ci
+	return r
+}
+
+// gpu_usage records name no MIG instance. A pod that is gone when an instance
+// shows a fault may have held that instance.
+func TestXidMIGEarlierHolderOfUnknownInstance(t *testing.T) {
+	for name, c := range map[string]struct {
+		now  telemetry.Record
+		want string
+	}{
+		"another pod on the instance": {onInstance(xidRec(1, "0", "b", "victim", 31), "1", ""), "a/bad b/victim"},
+		"no pod after it":             {onInstance(xidRec(1, "0", "", "", 31), "1", ""), "a/bad"},
+	} {
+		fs := Analyze([]telemetry.Record{utilRec(idleStart, "a", "bad", "0", 5), c.now}, DefaultConfig())
+		if got := pods(fs); got != c.want {
+			t.Errorf("%s: pods = %q, want %q", name, got, c.want)
+			continue
+		}
+		if f := xids(fs)[0]; !strings.Contains(f.Reason, "instance is unknown") {
+			t.Errorf("%s: reason = %s", name, f.Reason)
+		}
+	}
+	// A pod that is still there, on no faulting instance, is not named.
+	fs := Analyze([]telemetry.Record{
+		utilRec(idleStart, "a", "other", "0", 5), utilRec(idleStart, "b", "victim", "0", 5),
+		utilRec(idleStart.Add(time.Minute), "a", "other", "0", 5), onInstance(xidRec(1, "0", "b", "victim", 31), "1", ""),
+	}, DefaultConfig())
+	if got := pods(fs); got != "b/victim" {
+		t.Errorf("pod that stayed: pods = %q", got)
+	}
+}
+
+func TestXidPerComputeInstance(t *testing.T) {
+	ci := func(minute int, id string, code int) telemetry.Record {
+		return onInstance(xidRec(minute, "0", "a", "p", code), "1", id)
+	}
+	fs := xids(Analyze([]telemetry.Record{ci(0, "0", 13), ci(0, "1", 13), ci(1, "0", 31), ci(1, "1", 13)}, DefaultConfig()))
+	found := false
+	for _, f := range fs {
+		found = found || f.Subject == "gpu:GPU-0/1/0:xid:31"
+	}
+	if !found {
+		t.Errorf("Xid 31 of compute instance 0 is not reported: %+v", fs)
+	}
+}
+
+// A value that was gone and is back with the same code may be the old fault.
+// The pod that holds the GPU by then is not blamed without saying so.
+func TestXidSameCodeAfterAGap(t *testing.T) {
+	fs := xids(Analyze([]telemetry.Record{
+		xidRec(0, "0", "a", "first", 0), xidRec(1, "0", "a", "first", 31),
+		utilRec(idleStart.Add(2*time.Minute), "b", "next", "0", 5),
+		xidRec(3, "0", "b", "next", 31),
+	}, DefaultConfig()))
+	for _, f := range fs {
+		if f.Pod == "next" && (f.Severity != Low || !strings.Contains(f.Reason, "came back")) {
+			t.Errorf("finding = %+v", f)
+		}
+	}
+	if got := pods(fs); got != "a/first b/next" {
+		t.Errorf("pods = %q", got)
+	}
+}
+
+// DCGM was read in the round before and the GPU was not in it: it was free and
+// had no code, so the fault is new.
+func TestXidOnAGPUSeenFree(t *testing.T) {
+	ok := telemetry.Record{Type: telemetry.TypeSourceState, Source: telemetry.SourceDCGM, Time: idleStart, Node: "n", State: telemetry.StateOK}
+	for name, before := range map[string]telemetry.Record{
+		"state":     ok,
+		"other GPU": utilRec(idleStart, "z", "other", "1", 5),
+	} {
+		fs := xids(Analyze([]telemetry.Record{before, xidRec(1, "0", "a", "p", 31)}, DefaultConfig()))
+		if len(fs) != 1 || fs[0].Severity != Medium {
+			t.Errorf("%s: %+v", name, fs)
+		}
+	}
+	// An inventory alone does not say that DCGM was read.
+	fs := xids(Analyze([]telemetry.Record{invRec(idleStart, "a", "web", 0), xidRec(1, "0", "a", "p", 31)}, DefaultConfig()))
+	if len(fs) != 1 || fs[0].Severity != Low {
+		t.Errorf("no DCGM before: %+v", fs)
+	}
+}
+
+func TestAssessXidReason(t *testing.T) {
+	c := Assess([]telemetry.Record{utilRec(idleStart, "a", "p", "0", 5)}, DefaultConfig())
+	if !slices.Contains(c.NotEvaluated, IDXid) || !strings.Contains(c.XidReason, "not enabled") || !strings.Contains(c.XidReason, "no fault") {
+		t.Errorf("other DCGM fields: %+v", c)
+	}
+	c = Assess([]telemetry.Record{invRec(idleStart, "a", "p", 1)}, DefaultConfig())
+	if !strings.Contains(c.XidReason, "no DCGM records") {
+		t.Errorf("no DCGM: %+v", c)
+	}
+	if c = Assess([]telemetry.Record{xidRec(0, "0", "a", "p", 0)}, DefaultConfig()); c.XidReason != "" {
+		t.Errorf("served: %+v", c)
+	}
+}

@@ -4,6 +4,8 @@
 package anomaly
 
 import (
+	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -180,5 +182,88 @@ func TestAssessIdle(t *testing.T) {
 	c = Assess(two, cfg)
 	if !slices.Contains(c.Partial, IDIdle) || !slices.Equal(c.IdleNotJudged, []string{"b/q"}) {
 		t.Errorf("one pod without samples: %+v", c)
+	}
+}
+
+// A pod that is created again under its name before an hour is up is never
+// judged. That must be said.
+func TestAssessIdleRecreatedPod(t *testing.T) {
+	recs := minutes(180, constant(0))
+	for i := range recs {
+		if recs[i].Type == telemetry.TypePod {
+			recs[i].PodUID = fmt.Sprintf("uid-%d", int(recs[i].Time.Sub(idleStart)/(50*time.Minute)))
+		}
+	}
+	c := Assess(recs, DefaultConfig())
+	if slices.Contains(c.Evaluated, IDIdle) || !slices.Equal(c.IdleRecreated, []string{"a/p"}) {
+		t.Errorf("coverage = %+v", c)
+	}
+	// Next to a pod that was judged, the rule ran over part of the data.
+	for i := 0; i < 180; i++ {
+		at := idleStart.Add(time.Duration(i) * time.Minute)
+		recs = append(recs, invRec(at, "b", "q", 1), utilRec(at, "b", "q", "1", 50))
+	}
+	if c = Assess(recs, DefaultConfig()); !slices.Contains(c.Partial, IDIdle) {
+		t.Errorf("coverage = %+v", c)
+	}
+}
+
+func TestAssessIdleRoundsTooFarApart(t *testing.T) {
+	var recs []telemetry.Record
+	for i := 0; i < 30; i++ {
+		at := idleStart.Add(time.Duration(i) * 6 * time.Minute)
+		recs = append(recs, invRec(at, "a", "p", 1), utilRec(at, "a", "p", "0", 0))
+	}
+	c := Assess(recs, DefaultConfig())
+	if !slices.Equal(c.IdleSparse, []string{"a/p"}) || c.IdleNotJudged != nil || !slices.Contains(c.NotEvaluated, IDIdle) {
+		t.Errorf("coverage = %+v", c)
+	}
+}
+
+// The finding says how long the pod has been idle, not when the threshold was
+// passed, and it stays one finding.
+func TestIdleReportsTheWholeStretch(t *testing.T) {
+	short := find(Analyze(minutes(70, constant(0)), DefaultConfig()), IDIdle, "a")
+	long := find(Analyze(minutes(200, constant(0)), DefaultConfig()), IDIdle, "a")
+	if short == nil || long == nil {
+		t.Fatal("no finding")
+	}
+	if !strings.Contains(long.Reason, "for 3h19m0s of 3h19m0s") || !long.FirstSeen.Equal(short.FirstSeen) || long.Subject != short.Subject || long.Metric != short.Metric {
+		t.Errorf("finding = %+v", long)
+	}
+	// Used for a while and idle again, for longer: one finding, the longer one.
+	again := find(Analyze(minutes(300, func(i int) float64 {
+		if i >= 90 && i < 120 {
+			return 90
+		}
+		return 0
+	}), DefaultConfig()), IDIdle, "a")
+	if again == nil || !strings.Contains(again.Reason, "for 3h0m0s of 3h3m0s") {
+		t.Errorf("finding = %+v", again)
+	}
+}
+
+// The recording of lab/gpu/idle-xid.sh on one A100, cut to its two pods, with
+// made-up node name and UUIDs.
+func TestRecordedIdleAndXid(t *testing.T) {
+	f, err := os.Open("testdata/idle-xid-a100.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	recs, err := telemetry.ReadAll(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := DefaultConfig()
+	cfg.IdleAfter = 2 * time.Minute
+	fs := Analyze(recs, cfg)
+	ns := "gpw-idle-xid"
+	idle := slices.DeleteFunc(slices.Clone(fs), func(f Finding) bool { return f.ID != IDIdle || f.Pod != "idle-holder" })
+	if len(idle) != 1 || !strings.Contains(idle[0].Reason, "for 3m49s of 3m49s") {
+		t.Errorf("idle = %+v", idle)
+	}
+	if x := xids(fs); len(x) != 1 || x[0].Pod != "xid-thrower" || x[0].Namespace != ns || x[0].Severity != Medium || !strings.Contains(x[0].Reason, "Xid 31") {
+		t.Errorf("xid = %+v", x)
 	}
 }

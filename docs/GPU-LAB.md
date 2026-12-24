@@ -246,8 +246,10 @@ on the node of a one-node k3s that already has the GPU Operator, with
 [ANM-008 and ANM-009](TELEMETRY.md#idle-gpus-anm-008) with a pod that holds a
 GPU and does nothing, and then a pod whose own CUDA kernel writes to an address
 it does not have. It takes about 10 minutes, refuses to run when another
-process or pod uses a GPU, and deletes its namespace at the end. It has not
-run on a GPU yet.
+process or pod uses a GPU, and deletes its namespace at the end. It has run
+once, on one A100 (k3s v1.35.12, GPU Operator v26.7.3, driver 580.196.07), and
+both checks passed. A cut of that recording is a test case in
+`pkg/anomaly/testdata`.
 
 ## Versions
 

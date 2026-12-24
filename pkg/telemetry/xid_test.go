@@ -87,3 +87,45 @@ func TestXidWithoutUsageMetrics(t *testing.T) {
 		t.Errorf("rejected scrape: records=%+v err=%v", recs, err)
 	}
 }
+
+// Exporter 4.8.4 writes one Xid row per compute instance.
+func TestXidPerComputeInstance(t *testing.T) {
+	row := func(ci, code string) string {
+		return `DCGM_FI_DEV_XID_ERRORS{gpu="0",GPU_I_ID="1",GPU_CI_ID="` + ci + `",namespace="a",pod="p"} ` + code + "\n"
+	}
+	run := collectDCGM(t, line("DCGM_FI_DEV_GPU_UTIL", "0")+row("0", "31")+row("1", "13"), 1)
+	var got []string
+	for _, r := range run.usage {
+		if r.Type == TypeGPUXid {
+			got = append(got, fmt.Sprintf("%s/%s=%d", r.GPUInstance, r.GPUComputeInstance, *r.Xid))
+		}
+	}
+	if want := "1/0=31 1/1=13"; strings.Join(got, " ") != want {
+		t.Errorf("records = %v, want %s", got, want)
+	}
+}
+
+// A successful scrape is recorded, so a free GPU without a code can be told
+// from one that was not read. A rejected scrape is not.
+func TestDCGMStateOnlyForAReadScrape(t *testing.T) {
+	body, status := line("DCGM_FI_DEV_GPU_UTIL", "0"), http.StatusOK
+	a, _ := swapAgent(t, &body, &status)
+	states := func() (n int) {
+		recs, _ := a.Collect(context.Background())
+		for _, r := range recs {
+			if r.Type == TypeSourceState && r.Source == SourceDCGM && r.State == StateOK {
+				n++
+			}
+		}
+		return n
+	}
+	if n := states(); n != 1 {
+		t.Errorf("read: %d states", n)
+	}
+	for _, s := range []int{http.StatusForbidden, http.StatusOK} {
+		status, body = s, ""
+		if n := states(); n != 0 {
+			t.Errorf("status %d, nothing usable: %d states", s, n)
+		}
+	}
+}

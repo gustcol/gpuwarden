@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -48,6 +49,7 @@ func collectDCGM(t *testing.T, body string, rounds int) dcgmRun {
 	for i := 0; i < rounds; i++ {
 		run.usage, run.err = a.Collect(context.Background())
 	}
+	run.usage = slices.DeleteFunc(run.usage, func(r Record) bool { return r.Type == TypeSourceState })
 	run.metrics = a.Metrics.Render()
 	return run
 }

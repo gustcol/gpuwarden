@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func anomalyOn(t *testing.T, content string, args ...string) (int, string, string) {
@@ -83,5 +84,55 @@ func TestAnomalyNotesPodsWithoutUtilization(t *testing.T) {
 	code, out, _ := anomalyOn(t, in, "--idle-after", "1m")
 	if code != 0 || !strings.Contains(out, "utilization samples are missing for 1 pod(s)") || strings.Contains(out, "ANM-008 score") || strings.ContainsRune(out, 0x1b) {
 		t.Errorf("exit %d, %q", code, out)
+	}
+}
+
+// healthy is two hours of one busy GPU pod with no Xid value, as dcgm-exporter
+// serves a GPU that never had a fault.
+func healthy(step time.Duration) string {
+	var b strings.Builder
+	start := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	for at := start; at.Before(start.Add(2 * time.Hour)); at = at.Add(step) {
+		pre := `{"schemaVersion":"1","time":"` + at.Format(time.RFC3339) + `","node":"n","namespace":"t","pod":"p",`
+		b.WriteString(pre + `"type":"pod","source":"kube","gpuRequest":1}` + "\n")
+		b.WriteString(pre + `"type":"gpu_usage","source":"dcgm","gpu":"0","fbUsedMiB":500,"gpuUtilPercent":50}` + "\n")
+		b.WriteString(pre + `"type":"gpu_process","source":"proc","pid":1,"devices":["/dev/nvidia0"]}` + "\n")
+	}
+	return b.String()
+}
+
+// No Xid value is the normal state before a first fault. It is reported as not
+// evaluated, and it does not make the run incomplete.
+func TestAnomalyWithoutXidValuesIsCompleteAndSaysSo(t *testing.T) {
+	prom := filepath.Join(t.TempDir(), "a.prom")
+	code, out, _ := anomalyOn(t, healthy(15*time.Second), "--metrics", prom)
+	if code != 0 || !strings.Contains(out, "note: ANM-009 not evaluated") || !strings.Contains(out, "not enabled") {
+		t.Errorf("exit %d, %q", code, out)
+	}
+	m, err := os.ReadFile(prom)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`gpuwarden_run_complete{command="anomaly"} 1`, `gpuwarden_rule_not_evaluated{command="anomaly",rule="ANM-009"} 1`} {
+		if !strings.Contains(string(m), want) {
+			t.Errorf("metrics miss %q:\n%s", want, m)
+		}
+	}
+	_, out, _ = anomalyOn(t, healthy(15*time.Second), "--format", "json")
+	var rep struct {
+		NotEvaluated []struct{ Rule, Reason string } `json:"notEvaluated"`
+	}
+	if err := json.Unmarshal([]byte(out), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.NotEvaluated) != 1 || rep.NotEvaluated[0].Rule != "ANM-009" || rep.NotEvaluated[0].Reason == "" {
+		t.Errorf("notEvaluated = %+v", rep.NotEvaluated)
+	}
+}
+
+func TestAnomalyNotesRoundsTooFarApart(t *testing.T) {
+	_, out, _ := anomalyOn(t, healthy(6*time.Minute))
+	if !strings.Contains(out, "more than 5m0s apart") || strings.Contains(out, "samples are missing") {
+		t.Errorf("%q", out)
 	}
 }

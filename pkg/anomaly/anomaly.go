@@ -174,7 +174,8 @@ func Analyze(recs []telemetry.Record, cfg Config) []Finding {
 	}
 	cfg = cfg.withIdleDefaults()
 	e := &engine{cfg: cfg, series: map[string]*series{}, found: map[string]*Finding{},
-		idle: newIdleTracker(cfg), xid: xidTracker{last: map[gpuKey]int{}, held: map[gpuKey]holders{}, rounds: map[string]time.Time{}}}
+		idle: newIdleTracker(cfg), longestIdle: map[*Finding]time.Duration{}, xid: xidTracker{last: map[gpuKey]int{}, held: map[gpuKey]holders{}, gone: map[gpuKey]bool{},
+			rounds: map[string]time.Time{}, read: map[string]time.Time{}}}
 	e.hostAllow = map[string]bool{}
 	for _, h := range cfg.HostAllow {
 		e.hostAllow[h] = true
@@ -253,7 +254,9 @@ type engine struct {
 	found     map[string]*Finding
 	order     []string
 	idle      *idleTracker
-	xid       xidTracker
+	// longestIdle is the idle time an ANM-008 finding tells of.
+	longestIdle map[*Finding]time.Duration
+	xid         xidTracker
 }
 
 func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {
@@ -498,7 +501,8 @@ func metricLabel(m string) string {
 	return m
 }
 
-func (e *engine) add(f Finding, t time.Time) {
+// add merges f into the finding of the same condition and returns that.
+func (e *engine) add(f Finding, t time.Time) *Finding {
 	k := strings.Join([]string{f.ID, f.Node, f.Namespace, f.Pod, f.Subject, f.Metric}, "\x00")
 	if cur, ok := e.found[k]; ok {
 		cur.Count++
@@ -509,11 +513,12 @@ func (e *engine) add(f Finding, t time.Time) {
 				cur.Severity = f.Severity
 			}
 		}
-		return
+		return cur
 	}
 	f.FirstSeen, f.LastSeen, f.Count = t, t, 1
 	e.found[k] = &f
 	e.order = append(e.order, k)
+	return &f
 }
 
 func (e *engine) results() []Finding {
