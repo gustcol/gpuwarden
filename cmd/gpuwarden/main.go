@@ -144,6 +144,7 @@ Usage:
                                            toward, and what saved results show for each
   gpuwarden agent [--dcgm-url <url>] [--out <file>]   node telemetry agent (read only), JSON lines
   gpuwarden anomaly --in <telemetry.jsonl> [--fail-on low|medium|high]
+                    [--platform-namespaces <list>]
                                            find anomalies in recorded telemetry (--fail-on default: never, exit 0)
   gpuwarden correlate [--telemetry <jsonl>] [--sacct <file>] [--flows <jsonl>]
                                            join saved scheduler, GPU, network and host records and run the

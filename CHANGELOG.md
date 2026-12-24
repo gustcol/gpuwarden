@@ -14,16 +14,22 @@ that right.
 
 - GPW-082 reports NVIDIA passthrough GPUs, listed in KubeVirt's
   `permittedHostDevices`, that ordinary pods of a tenant namespace can ask for.
+- `gpuwarden anomaly` and `gpuwarden correlate` take `--platform-namespaces`. A
+  DaemonSet pod in a declared namespace that holds a GPU device and requests no
+  GPU, such as the NVIDIA device plugin or DCGM exporter, is named in a note
+  instead of a high finding (ANM-002, or the host part of XLR-001). Every other
+  rule still runs for it, so you no longer need `--ignore-namespaces` for these
+  pods. Nothing is recognized without the declaration. Without it the finding
+  stays, and its text now names the option.
 
 ### Changed
 
 - GPW-054 knows the ResourceClaim status permissions of Kubernetes 1.36. It now
   reports a tenant that can write `resourceclaims/binding`, and a group with
-  node verbs on `resourceclaims/driver`. On a live cluster older than 1.36 it
-  reports `resourceclaims/status` writes.
+  node verbs on `resourceclaims/driver`. On a live cluster older than 1.36, or
+  with the feature gate off, it reports `resourceclaims/status` writes.
 - On a live cluster, GPW-054 no longer reports `resourceclaims/driver` grants
-  that give nothing there: plain verbs from 1.36, any verb before. A finding
-  that also named other writes changes its fingerprint.
+  that give nothing there: plain verbs from 1.36, any verb before.
 
 ## 0.2.0 - 2026-12-24
 
