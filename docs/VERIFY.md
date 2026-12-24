@@ -542,11 +542,12 @@ because only the marker can be shown to be A's, and the driver may hand out
 memory with data of its own. It does not test a client that is killed while its work runs, which
 NVIDIA says can leave an MPS server in an undefined state.
 
-Status: the decisions are unit tested. The run below used an earlier version,
-with a privileged witness. B7 ran once, on 2026-12-24, on one A100
-80 GB (driver 580.196.07, k3s, GPU Operator v26.7.3), with
-`lab/gpu/shared-gpu.sh`. The memory and fault controls found their own case in
-all three setups.
+Status: the decisions are unit tested. B7 ran on one A100 80 GB (driver
+580.196.07, k3s, GPU Operator v26.7.3) with `lab/gpu/shared-gpu.sh`, last on
+2026-12-24 with the current version, whose witness is not privileged. The memory
+and fault controls found their own case in all three setups. In all three, none
+of the bytes B read in new memory was other than 0, and the MPS mode was
+reported as it was set up. OpenShift was not tried.
 
 | Sharing | Memory | Fault | Verdict |
 | --- | --- | --- | --- |
