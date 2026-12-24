@@ -17,7 +17,7 @@ no language model and no response action in it.
 
 | Layer | Input | What it gives |
 |---|---|---|
-| scheduler | `--sacct`: saved `sacct` output. `--telemetry`: the `pod` records of `gpuwarden agent`. Optionally `--scontrol-jobs` and `--scontrol-pids` | which job or pod held which node, for which tenant, from when to when. With `scontrol`, which GPUs a Slurm job was given ([below](#slurm-which-job-holds-which-gpu)) |
+| scheduler | `--sacct`: saved `sacct` output. `--telemetry`: the `pod` records of `gpuwarden agent`. Optionally `--scontrol-jobs`, `--scontrol-pids` and `--slurm-metrics` ([a completeness check](#slurm-metrics)) | which job or pod held which node, for which tenant, from when to when. With `scontrol`, which GPUs a Slurm job was given ([below](#slurm-which-job-holds-which-gpu)) |
 | gpu | `--telemetry`: `gpu_usage` records (DCGM) | GPU memory and utilization per pod and GPU |
 | host | `--telemetry`: `gpu_process` records (`/proc`, needs `--host-pid`) | which process held an NVIDIA device, in which pod or on the host |
 | network | `--flows`: flow records, [flows-schema.md](flows-schema.md) | who exchanged how many bytes with whom |
@@ -563,6 +563,86 @@ Not checked, confirm on lab cluster:
 - The command reads everything into memory and works on a finished
   recording. It is not a streaming detector.
 
+## Slurm metrics
+
+Slurm 25.11 and newer can serve counts of jobs on the slurmctld port
+([metrics](https://slurm.schedmd.com/metrics.html), `MetricsType=metrics/openmetrics`
+in slurm.conf). The counts name no job and give no history, so no rule joins
+them with anything. They are used for one thing: to notice that the `sacct`
+output lacks jobs. An export can be short without saying so, for example when
+`slurmdbd` was behind, when the user who ran `sacct` may only see some jobs, or
+when it was filtered.
+
+Save one request per file, with a first line that states when it was made,
+because the answer holds no time:
+
+```
+{ date -u +'#gpuwarden-slurm-metrics time=%Y-%m-%dT%H:%M:%SZ'
+  curl -fsS --max-time 10 http://ctld.example.com:6817/metrics/jobs \
+    http://ctld.example.com:6817/metrics/jobs-users-accts
+} > slurm-metrics-2026-03-02T12.txt
+
+gpuwarden correlate --sacct sacct-2026-03-02.txt \
+  --slurm-metrics slurm-metrics-2026-03-02T12.txt --telemetry agent.jsonl
+```
+
+`--slurm-metrics` may be given more than once, one file for each time, for
+example from an hourly job. It needs `--sacct`. A request is compared when its
+time is inside the stated period of the `sacct` files with `--skew` to spare on
+both sides, so it can be checked once that day's export is there. Periods of
+several files that touch count as one.
+
+**What is compared.** `slurm_jobs_running`, and `slurm_account_jobs_running` for
+each account, against the number of runs `sacct` lists that may have been going
+at that time. Jobs that started or ended within `--skew` of it count, and so do
+suspended ones. So `sacct` may list more than the controller counted, and only
+the other direction is reported. Jobs without an account are compared too:
+slurmctld writes their series without the `account` label. Accounts are taken
+from the `Account` column, never from the user name. When that column is
+missing for one of the runs, or a file holds no account series, only the total
+is compared, and a note counts those requests.
+
+When jobs are missing, the scheduler layer is `degraded`, XLR-006 judges no
+tenant as within its share, and the run exits 3. Findings stay as they are. A
+rule may then report use without an allocation for a job that is missing from
+the export, so fix the export and run again.
+
+**What it does not show.** Counts that agree do not prove the export complete: a
+job that ran between two requests is not seen, and one missing job can be hidden
+by another that started or ended within `--skew`. The check never makes anything
+judged that was not judged before. GPU counts, pending jobs and the other
+metrics are ignored. The metrics name no cluster, so give those of the cluster
+the `sacct` output is from.
+
+A file is refused when it has no header line, no `slurm_jobs_running`, a count
+that is not a whole number, the same series twice, two requests in one file, or
+when it ends within a line or is over 64 MiB. The run is incomplete then. It is
+incomplete too when no period is stated, or when no file falls inside one.
+
+**Older Slurm.** Releases before 25.11 have no such endpoint. Leave the flag
+out: everything else works from `sacct` alone.
+
+**Who may ask.** Do not open the endpoint to tenants. It shows the names and
+job counts of all users and accounts, which is what GPW-114 reports
+([Metrics without a login](GUIDE.md#metrics-without-a-login)). Ask from a host
+that tenants do not use, keep the port closed to them, and where your release
+supports it set `MetricsAuthUsers` and send the token in the
+`X-SLURM-USER-TOKEN` header. Read the header from a file (`curl -H @file`), so
+the token does not show in the process list. A request with a token was not
+tried here. The saved file holds user and account names, so keep it as you keep
+the `sacct` export. Only account names are read from it.
+
+**Tried** on Slurm 25.11.9 and 26.11.1, built from SchedMD's source and run in
+containers, with made-up GPU device files. With account jobs, array tasks, a
+heterogeneous job, a suspended job and a requeued job, `sacct` listed at least
+as many running jobs as the metrics counted. An export filtered to one of two
+accounts was reported. On 25.11.9 without `AccountingStorageEnforce`, jobs of a
+user without an account gave a series without the label, and they were not
+counted for the account that has the user's name. An outage of `slurmdbd` was
+not staged. Slurm 24.11.5
+from Debian closed the connection without an answer, the saved file was
+refused, and its `sacct` output was read as before.
+
 ## Operator lists and XLR-006
 
 With `--lists`, XLR-002 also reports matches on your pool and process lists,
@@ -571,6 +651,8 @@ Both are described in the guide, [Operator lists](GUIDE.md#operator-lists).
 They rely on the period `sacct` was asked for, which the export script writes
 into its file and `--sacct-span` states for others
 ([why](GUIDE.md#the-sacct-file)).
+XLR-006 leaves out a tenant that is over its share but within the margin you
+state, if you state one.
 Without `--lists` the output is what it was before. The evaluation below runs
 without lists.
 

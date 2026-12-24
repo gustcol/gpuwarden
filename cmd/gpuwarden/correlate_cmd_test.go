@@ -437,3 +437,38 @@ func TestCorrelateReportsSkippedRowsAndCutValues(t *testing.T) {
 		t.Error("the over-long value was printed in full")
 	}
 }
+
+func TestCorrelateSlurmMetricsFlag(t *testing.T) {
+	data := filepath.Join("..", "..", "pkg", "correlate", "testdata", "slurm-metrics-26.11.1")
+	if code, _, stderr := correlateCode(t, "--slurm-metrics", data+".txt", "--flows", "x"); code != 2 || !strings.Contains(stderr, "needs --sacct") {
+		t.Errorf("without --sacct: %d %s", code, stderr)
+	}
+	// An export with the header of the hour, but no job of account blue.
+	raw, err := os.ReadFile(data + "-sacct.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keep []string
+	for _, l := range strings.Split(string(raw), "\n") {
+		if !strings.Contains(l, "|blue|") {
+			keep = append(keep, l)
+		}
+	}
+	sacct := filepath.Join(t.TempDir(), "sacct.txt")
+	if err := os.WriteFile(sacct, []byte(strings.Join(keep, "\n")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, stderr := correlateCode(t, "--sacct", sacct, "--sacct-span", "2026-12-24T11:45:00/2026-12-24T12:46:00",
+		"--slurm-metrics", data+".txt", "--format", "json")
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(out), &doc); err != nil {
+		t.Fatalf("%v %d %s", err, code, stderr)
+	}
+	schema := loadSchema(t, "correlate.schema.json")
+	for _, e := range validateSchema(schema, schema, doc, "report") {
+		t.Error(e)
+	}
+	if code != 3 || !strings.Contains(out, "slurmctld counted more running jobs") {
+		t.Errorf("%d %s", code, out)
+	}
+}

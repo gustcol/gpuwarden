@@ -678,6 +678,9 @@ gpuShares:
   tenants:
     tenant-a: 8              # a namespace or a Slurm account
     acct-b: 2.5
+  marginPercent: 10          # optional, 0 to 100, see GPU share
+  tenantMarginPercent:       # optional, per tenant, over the default
+    acct-b: 0
 ```
 
 The three keys are optional, but a file needs at least one, and a key that is
@@ -689,7 +692,9 @@ repeated key, a wrong type, a tenant listed twice, a share below 0 or above
 where there is one, and the command exits 2 without reading anything else. A
 message never quotes a line of a file that is not valid YAML. A share is a
 plain decimal such as `8` or `2.5`. Forms such as `010`, `0x10` or `1_000` are
-refused, because they are easy to read wrong.
+refused, because they are easy to read wrong. A margin is written the same way.
+A margin below 0 or above 100, or one for a tenant that has no share, is an
+error too.
 
 ### Pool entries
 
@@ -978,7 +983,17 @@ exports that reach past the last record, only the last window before that end
 is judged. A pod counts its GPU request for as long as
 the inventory lists it. A Slurm job counts the GPUs of `AllocTRES` from start
 to end. This is what was allocated, not what was computed on. A tenant is over
-its share when the average is above the number, with no margin.
+its share when the average is above the number.
+
+**The margin.** You can state how far over the share you accept, in percent of
+the share: `marginPercent` for every tenant and `tenantMarginPercent` for single
+tenants, which wins over the default. With a share of 8 and a margin of 10, an
+average of 8.8 GPUs is not reported and anything above it is. The finding states
+the share, the margin and the number it was held against, and a note names the
+tenants that are over their share but within the margin, each with its average.
+When records are missing the note says the average is at least that. Without either key
+there is no margin, and anything above the share is reported. A share of 0 stays
+0 with any margin.
 
 A namespace and a Slurm account with the same name are one tenant here: their
 GPUs are added, and the finding or a note says so.
@@ -986,7 +1001,7 @@ GPUs are added, and the finding or a note says so.
 **When a tenant is within its share.** Missing records can only make the sum
 smaller. So a tenant over its share in what was read is reported, whatever is
 missing, and the finding says the average is a lower bound. A tenant within its
-share is judged only when nothing is missing. Otherwise it is listed as not
+share, or within its margin, is judged only when nothing is missing. Otherwise it is listed as not
 judged, the rule is `degraded` and the run exits 3. It is not judged when:
 
 - a node with a pod inventory does not cover the window (up to 1% may be
@@ -1012,7 +1027,8 @@ above that no pod node ever covers the window.
 
 A tenant with an agreed share that has no job or pod in the window is named in
 a note, so that a spelling mistake shows. So are tenants that hold GPUs and
-have no agreed share. A MIG instance or a time-slicing replica counts as one
+have no agreed share. That note names up to 50 of them, the ones with the most
+GPU-hours first, and counts the rest. A MIG instance or a time-slicing replica counts as one
 GPU, so a share is in the units the pod requests. With `sacct` input alone,
 pods are not counted at all. Shards and MPS shares that
 `AllocTRES` does not count as `gres/gpu` are not counted. A node that sends
@@ -2563,6 +2579,11 @@ Slurm 25.11 added HTTP metrics on the slurmctld port (`GET /metrics/jobs`,
 user and account names). GPW-114 is medium: the data is read only and holds no
 job content, but it shows tenants each other's names and activity, and every
 request takes locks inside slurmctld.
+
+If you collect these metrics, `gpuwarden correlate --slurm-metrics` can use
+them to notice jobs that are missing from the `sacct` output
+([Slurm metrics](CORRELATE.md#slurm-metrics)). It does not need the endpoint to
+be open to more users, and you should not open it for that.
 
 The rule reads `scontrol show config` only. The first row that matches decides.
 "set" for `PrivateData` means any value other than `none`, including `events`

@@ -1,0 +1,12 @@
+JobID|User|Account|Partition|State|Start|End|NodeList|AllocTRES|Cluster|Restarts
+1|alice|red|batch|REQUEUED|2026-12-24T12:40:33|2026-12-24T12:40:58|c1|billing=1,cpu=1,gres/gpu:a100=2,gres/gpu=2,mem=100M,node=1|gwlab|0
+2|bob|blue|batch|RUNNING|2026-12-24T12:40:33|Unknown|c1|billing=1,cpu=1,gres/gpu:a100=1,gres/gpu=1,mem=100M,node=1|gwlab|0
+3|bob|blue|batch|RUNNING|2026-12-24T12:40:33|Unknown|c1|billing=1,cpu=1,mem=100M,node=1|gwlab|0
+5+0|ben|blue|batch|RUNNING|2026-12-24T12:40:44|Unknown|c1|billing=1,cpu=1,mem=100M,node=1|gwlab|0
+5+1|ben|blue|batch|RUNNING|2026-12-24T12:40:44|Unknown|c2|billing=1,cpu=1,mem=100M,node=1|gwlab|0
+7|ben|blue|batch|PENDING|Unknown|Unknown|None assigned||gwlab|0
+4_1|amy|red|batch|RUNNING|2026-12-24T12:40:33|Unknown|c1|billing=1,cpu=1,mem=100M,node=1|gwlab|0
+4_2|amy|red|batch|RUNNING|2026-12-24T12:40:33|Unknown|c1|billing=1,cpu=1,mem=100M,node=1|gwlab|0
+4_3|amy|red|batch|RUNNING|2026-12-24T12:40:33|Unknown|c1|billing=1,cpu=1,mem=100M,node=1|gwlab|0
+11|carl|ops|batch|CANCELLED by 0|None|2026-12-24T12:40:45|None assigned||gwlab|0
+1|alice|red|batch|RUNNING|2026-12-24T12:43:14|Unknown|c1|billing=1,cpu=1,gres/gpu:a100=2,gres/gpu=2,mem=100M,node=1|gwlab|1

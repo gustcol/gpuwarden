@@ -4,6 +4,7 @@
 package lists
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -106,4 +107,32 @@ func TestOnlySystemPathsAreInterpreters(t *testing.T) {
 			t.Errorf("%s: %+v %v %q", entry, e, ok, l.Warnings)
 		}
 	}
+}
+
+func TestShareMargins(t *testing.T) {
+	l := load(t, "gpuShares:\n  tenantMarginPercent: {b: 0}\n  tenants: {a: 8, b: 2, c: 1}\n  marginPercent: 12.5\n")
+	want := []Share{{"a", 8, 12.5, true}, {"b", 2, 0, true}, {"c", 1, 12.5, true}}
+	if got := l.Shares(); !slices.Equal(got, want) {
+		t.Errorf("%+v", got)
+	}
+	l = load(t, "gpuShares:\n  tenants: {a: 8, b: 2}\n  tenantMarginPercent: {b: 100}\n")
+	want = []Share{{"a", 8, 0, false}, {"b", 2, 100, true}}
+	if got := l.Shares(); !slices.Equal(got, want) {
+		t.Errorf("%+v", got)
+	}
+	for _, bad := range []string{
+		"marginPercent: -1", "marginPercent: .nan", "marginPercent: .inf", "marginPercent: 100.5",
+		"marginPercent: ten", "marginPercent: '10'", "marginPercent: 010", "marginPercent: 1e1",
+		"marginPercent:", "marginPercent: {a: 1}", "margin: 10", "marginpercent: 10",
+		"marginPercent: 1\n  marginPercent: 2",
+		"tenantMarginPercent: {b: 1}", "tenantMarginPercent: {A: 1}", "tenantMarginPercent: {a: -1}",
+		"tenantMarginPercent: {a: 101}", "tenantMarginPercent: {a: 1, a: 2}", "tenantMarginPercent: {}",
+		"tenantMarginPercent: 5",
+	} {
+		if msg := loadErr(t, "gpuShares:\n  tenants: {a: 8}\n  "+bad+"\n"); !strings.Contains(msg, "lists.yaml:") {
+			t.Errorf("%q: %s", bad, msg)
+		}
+	}
+	// A margin without any share is refused too.
+	loadErr(t, "gpuShares:\n  marginPercent: 10\n")
 }

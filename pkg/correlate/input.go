@@ -109,6 +109,11 @@ type Job struct {
 	Ref    Ref
 	// Cluster is the Cluster column of sacct.
 	Cluster string
+	// Account is the Account column of sacct, which may be empty. Tenant
+	// falls back to the user; this does not. hasAccount says that the file
+	// had the column.
+	Account    string
+	hasAccount bool
 	// Conflict is set when the sacct output holds rows for this JobID that
 	// contradict each other. Such a job proves nothing either way.
 	Conflict bool
@@ -161,7 +166,9 @@ type Dataset struct {
 	skippedAt    []string
 	truncated    int // gpu_process records with a comm, exe or device path that was cut
 	problems     map[Layer]string
-	scontrol     scontrolData    // only with scontrol input
+	scontrol     scontrolData // only with scontrol input
+	metrics      []metricsSnapshot
+	metricsGiven bool
 	given        map[string]bool // "telemetry", "sacct", "flows": an input was given
 	removed      map[Layer]bool
 }
@@ -467,6 +474,7 @@ func (d *Dataset) Without(l Layer) *Dataset {
 		drop[telemetry.TypeGPUProcess] = true
 	}
 	if l != Scheduler {
+		c.metrics, c.metricsGiven = d.metrics, d.metricsGiven
 		c.Jobs, c.spans, c.hidden, c.proven, c.exported = d.Jobs, d.spans, d.hidden, d.proven, d.exported
 		c.cluster, c.named, c.bare, c.refused = d.cluster, d.named, d.bare, d.refused
 	}
@@ -517,6 +525,9 @@ func (d *Dataset) Status(l Layer) LayerStatus {
 			given = true
 			st.Sources = append(st.Sources, in)
 		}
+	}
+	if l == Scheduler && d.metricsGiven {
+		st.Sources = append(st.Sources, "slurm-metrics")
 	}
 	switch {
 	case d.removed[l]:
@@ -995,6 +1006,8 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 			Kind: "slurm", ID: id, Name: strings.ToValidUTF8(name, "?"), User: get("user"), Tenant: get("account"),
 			Nodes: names, GPUs: tresGPUs(get("alloctres")), Start: start, End: end, State: state, Ref: Ref{src, n}, Cluster: get("cluster"),
 		}
+		j.Account = j.Tenant
+		_, j.hasAccount = col["account"]
 		if j.Tenant == "" {
 			j.Tenant = j.User
 		}

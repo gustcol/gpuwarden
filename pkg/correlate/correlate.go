@@ -455,12 +455,21 @@ func Rules() []RuleInfo {
 func Analyze(ds *Dataset, cfg Config) Report {
 	rep := Report{SchemaVersion: SchemaVersion, SkewSeconds: cfg.Skew.Seconds(), Findings: []Finding{}}
 	state := map[Layer]LayerStatus{}
+	var check metricsCheck
 	for _, l := range Layers {
-		state[l] = ds.Status(l)
-		rep.Layers = append(rep.Layers, state[l])
+		st := ds.Status(l)
+		if l == Scheduler && !ds.removed[l] {
+			check = ds.checkMetrics(cfg.Skew)
+			check.apply(&st)
+		}
+		state[l] = st
+		rep.Layers = append(rep.Layers, st)
 	}
 	has := func(l Layer) bool { return state[l].Status == LayerPresent || state[l].Status == LayerDegraded }
 	ix := newIndex(ds, cfg, has)
+	if check.missing {
+		ix.exportGap = check.gap
+	}
 	defs := ruleDefs
 	if cfg.Lists != nil && len(cfg.Lists.Shares()) > 0 {
 		defs = append(slices.Clip(defs), shareRule)

@@ -84,6 +84,9 @@ type index struct {
 	has         map[Layer]bool
 	hasSacct    bool
 	sacctHasGPU bool // some job in the sacct file names a GPU, so "no GPU" means none
+	// exportGap says that the metrics of slurmctld count jobs that sacct does
+	// not list, or is "".
+	exportGap string
 
 	nodes     map[string]*nodeIdx
 	names     []string // node names, sorted

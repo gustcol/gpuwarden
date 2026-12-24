@@ -38,6 +38,9 @@ const (
 	minWindow     = time.Hour
 	maxWindow     = 31 * 24 * time.Hour
 	maxShare      = 1_000_000 // GPUs
+	// maxMarginPercent is twice the share. A larger margin is more likely a
+	// mistake than an agreement.
+	maxMarginPercent = 100
 	// commLen is what the kernel keeps of a process name: TASK_COMM_LEN is
 	// 16, with the closing NUL.
 	commLen = 15
@@ -71,6 +74,11 @@ type Entry struct {
 type Share struct {
 	Tenant string
 	GPUs   float64
+	// MarginPercent is how far over GPUs, in percent of it, is accepted. It is
+	// meant only when HasMargin is set: the operator stated one for this
+	// tenant or a default for all, which may be 0.
+	MarginPercent float64
+	HasMargin     bool
 }
 
 // ports holds the entries of one address, block or name.
@@ -95,6 +103,8 @@ type Lists struct {
 	cut          map[string]Entry // the first 15 bytes of longer names
 	paths        map[string]Entry
 	shares       map[string]float64
+	margin       *float64           // the default margin in percent
+	margins      map[string]float64 // by tenant, over the default
 	pools, nproc int
 
 	probes atomic.Int64 // map lookups made, for the tests of the matching cost
@@ -119,7 +129,13 @@ func (l *Lists) NameEntries() int {
 func (l *Lists) Shares() []Share {
 	out := make([]Share, 0, len(l.shares))
 	for t, g := range l.shares {
-		out = append(out, Share{t, g})
+		s := Share{Tenant: t, GPUs: g}
+		if m, ok := l.margins[t]; ok {
+			s.MarginPercent, s.HasMargin = m, true
+		} else if l.margin != nil {
+			s.MarginPercent, s.HasMargin = *l.margin, true
+		}
+		out = append(out, s)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Tenant < out[j].Tenant })
 	return out
@@ -580,6 +596,7 @@ func (p parser) gpuShares(key, v *yaml.Node) error {
 		return err
 	}
 	p.l.Window = DefaultWindow
+	var own [][2]*yaml.Node // tenantMarginPercent, checked against the tenants at the end
 	for _, kv := range kvs {
 		switch k, v := kv[0], kv[1]; k.Value {
 		case "window":
@@ -599,19 +616,51 @@ func (p parser) gpuShares(key, v *yaml.Node) error {
 				if err := p.text(name, name.Value); err != nil {
 					return err
 				}
-				var gpus float64
-				if share.Kind != yaml.ScalarNode || !plainDecimal.MatchString(share.Value) || (share.Tag != "!!int" && share.Tag != "!!float") ||
-					share.Decode(&gpus) != nil || math.IsNaN(gpus) || gpus < 0 || gpus > maxShare {
+				gpus, ok := number(share, maxShare)
+				if !ok {
 					return p.errf(share, "gpuShares.tenants: a share is a plain decimal number of GPUs from 0 to %d, such as 8 or 2.5", maxShare)
 				}
 				p.l.shares[name.Value] = gpus
 			}
+		case "marginPercent":
+			m, ok := number(v, maxMarginPercent)
+			if !ok {
+				return p.errf(v, "gpuShares.marginPercent: a margin is a plain decimal number of percent from 0 to %d, such as 10 or 2.5", maxMarginPercent)
+			}
+			p.l.margin = &m
+		case "tenantMarginPercent":
+			var err error
+			if own, err = p.pairs(v, "gpuShares.tenantMarginPercent"); err != nil {
+				return err
+			}
 		default:
-			return p.errf(k, "gpuShares: unknown key (want window or tenants)")
+			return p.errf(k, "gpuShares: unknown key (want window, tenants, marginPercent or tenantMarginPercent)")
 		}
 	}
 	if p.l.shares == nil {
 		return p.errf(v, "gpuShares needs tenants")
 	}
+	for _, kv := range own {
+		name, margin := kv[0], kv[1]
+		if _, ok := p.l.shares[name.Value]; !ok {
+			return p.errf(name, "gpuShares.tenantMarginPercent: this tenant has no share under gpuShares.tenants")
+		}
+		m, ok := number(margin, maxMarginPercent)
+		if !ok {
+			return p.errf(margin, "gpuShares.tenantMarginPercent: a margin is a plain decimal number of percent from 0 to %d, such as 10 or 2.5", maxMarginPercent)
+		}
+		if p.l.margins == nil {
+			p.l.margins = map[string]float64{}
+		}
+		p.l.margins[name.Value] = m
+	}
 	return nil
+}
+
+// number reads a plain decimal from 0 to limit.
+func number(n *yaml.Node, limit float64) (float64, bool) {
+	var f float64
+	ok := n.Kind == yaml.ScalarNode && plainDecimal.MatchString(n.Value) && (n.Tag == "!!int" || n.Tag == "!!float") &&
+		n.Decode(&f) == nil && !math.IsNaN(f) && f >= 0 && f <= limit
+	return f, ok
 }

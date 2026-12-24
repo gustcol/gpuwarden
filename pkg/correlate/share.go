@@ -4,7 +4,9 @@
 package correlate
 
 import (
+	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -33,6 +35,38 @@ var shareRule = ruleDef{
 		return StatusEvaluated, ""
 	},
 	run: ruleOverShare,
+}
+
+// maxUnshared is how many tenants a note on the shares names.
+const maxUnshared = 50
+
+// named joins up to maxUnshared entries and counts the rest.
+func named(all []string) string {
+	s := strings.Join(all[:min(len(all), maxUnshared)], ", ")
+	if len(all) > maxUnshared {
+		s += fmt.Sprintf(" and %d more", len(all)-maxUnshared)
+	}
+	return s
+}
+
+// overPlainShare names a tenant that is above its share without the margin in
+// one of the windows, with its average, or returns "". A gap in the records
+// can only make the average smaller, so it is then a lower bound.
+func overPlainShare(tenant string, gpus float64, window time.Duration, ends []*allocation) string {
+	used, gap := 0.0, false
+	for _, e := range ends {
+		if u := e.use[tenant]; u != nil && u.gpuSeconds > used {
+			used, gap = u.gpuSeconds, len(e.gaps)+len(u.unknown) > 0
+		}
+	}
+	if used <= gpus*window.Seconds()*(1+1e-9) {
+		return ""
+	}
+	least := ""
+	if gap {
+		least = "at least "
+	}
+	return fmt.Sprintf("%s: %s%.2f against a share of %g", tenant, least, used/window.Seconds(), gpus)
 }
 
 // tenantUse is what one tenant was allocated within the window.
@@ -326,6 +360,9 @@ func (ix *index) addJobs(a *allocation, seen sacctSeen) {
 	if noTenant > 0 {
 		a.gaps = append(a.gaps, fmt.Sprintf("%d job(s) with GPUs have no account and no user, so their tenant is unknown", noTenant))
 	}
+	if ix.exportGap != "" {
+		a.gaps = append(a.gaps, ix.exportGap)
+	}
 	switch {
 	case len(seen.stated) == 0:
 		a.gaps = append(a.gaps, "the sacct output does not say which period it lists, so jobs may be missing from it; give the values of sacct -S and -E as --sacct-span <start>/<end>")
@@ -374,10 +411,15 @@ func ruleOverShare(ix *index) ruleOut {
 	}
 
 	agreed := map[string]bool{}
-	var unjudged, absent, doubts []string
+	var unjudged, absent, doubts, within []string
+	margins := false
 	for _, s := range ix.cfg.Lists.Shares() {
 		agreed[s.Tenant] = true
-		limit := s.GPUs * window.Seconds() * (1 + 1e-9)
+		margins = margins || s.HasMargin
+		// Without a margin MarginPercent is 0. The last factor keeps a sum of
+		// floats that is exactly at the limit from counting as over it.
+		accepted := s.GPUs * (1 + s.MarginPercent/100)
+		limit := accepted * window.Seconds() * (1 + 1e-9)
 		over := slices.IndexFunc(ends, func(a *allocation) bool {
 			u := a.use[s.Tenant]
 			return u != nil && u.gpuSeconds > limit
@@ -390,6 +432,9 @@ func ruleOverShare(ix *index) ruleOut {
 			if u == nil {
 				absent = append(absent, s.Tenant)
 				u = &tenantUse{}
+			}
+			if note := overPlainShare(s.Tenant, s.GPUs, window, ends); note != "" {
+				within = append(within, note)
 			}
 			if len(a.gaps)+len(u.unknown) > 0 {
 				unjudged = append(unjudged, s.Tenant)
@@ -410,6 +455,10 @@ func ruleOverShare(ix *index) ruleOut {
 			Evidence: []Evidence{ix.evidence(Scheduler, fmt.Sprintf("tenant %s was allocated %.1f GPU-hours between %s and %s, an average of %.2f GPUs over %s; the agreed share is %g",
 				s.Tenant, u.gpuSeconds/3600, stamp(in.t0), stamp(in.t1), u.gpuSeconds/window.Seconds(), dur(window), s.GPUs), u.refs)},
 			Notes: []string{"this is use above what was agreed, which is not a sign of an attack"},
+		}
+		if s.HasMargin {
+			f.Evidence[0].Reason += fmt.Sprintf("; the accepted margin is %g%%, so an average up to %g GPUs is not reported",
+				s.MarginPercent, math.Round(accepted*1e6)/1e6)
 		}
 		if u.runJobs > 0 {
 			f.Evidence[0].Reason += fmt.Sprintf("; %.1f GPU-hours of this rest on %d job(s) shown as running since %s (check with sacctmgr show runawayjobs that they are)",
@@ -432,10 +481,18 @@ func ruleOverShare(ix *index) ruleOut {
 	}
 	if len(unjudged) > 0 {
 		why := append(append([]string{}, a.gaps...), doubts...)
-		out.unjudged = append(out.unjudged, fmt.Sprintf("%d tenant(s) within their share in what was read are not judged (%s), because the records do not show all of the %s window: %s",
-			len(unjudged), some(unjudged), dur(window), strings.Join(why, "; ")))
+		limit := "share"
+		if margins {
+			limit = "share or margin"
+		}
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d tenant(s) within their %s in what was read are not judged (%s), because the records do not show all of the %s window: %s",
+			len(unjudged), limit, some(unjudged), dur(window), strings.Join(why, "; ")))
 	} else if stray != "" {
 		out.notes = append(out.notes, stray)
+	}
+	if len(within) > 0 {
+		// Only a stated margin lets a tenant be over its share unreported.
+		out.notes = append(out.notes, fmt.Sprintf("%d tenant(s) are over their share and within the accepted margin, so they are not reported (%s)", len(within), named(within)))
 	}
 	if len(absent) > 0 {
 		out.notes = append(out.notes, fmt.Sprintf("no job or pod of %d tenant(s) with an agreed share (%s) is in the window; check the spelling", len(absent), some(absent)))
@@ -447,8 +504,10 @@ func ruleOverShare(ix *index) ruleOut {
 		}
 	}
 	if len(none) > 0 {
-		sort.Strings(none)
-		out.notes = append(out.notes, fmt.Sprintf("%d tenant(s) were allocated GPUs and have no agreed share (%s)", len(none), some(none)))
+		slices.SortFunc(none, func(x, y string) int {
+			return cmp.Or(cmp.Compare(a.use[y].gpuSeconds, a.use[x].gpuSeconds), cmp.Compare(x, y))
+		})
+		out.notes = append(out.notes, fmt.Sprintf("%d tenant(s) were allocated GPUs and have no agreed share (%s)", len(none), named(none)))
 	}
 	return out
 }

@@ -1,0 +1,436 @@
+#gpuwarden-slurm-metrics time=2026-12-24T12:44:50Z
+# HELP slurm_jobs_bootfail Number of jobs in BootFail state
+# TYPE slurm_jobs_bootfail gauge
+slurm_jobs_bootfail 0
+# HELP slurm_jobs_cancelled Number of jobs in Cancelled state
+# TYPE slurm_jobs_cancelled gauge
+slurm_jobs_cancelled 2
+# HELP slurm_jobs_completed Number of jobs in Completed state
+# TYPE slurm_jobs_completed gauge
+slurm_jobs_completed 0
+# HELP slurm_jobs_completing Number of jobs in Completing state
+# TYPE slurm_jobs_completing gauge
+slurm_jobs_completing 0
+# HELP slurm_jobs_configuring Number of jobs in Configuring state
+# TYPE slurm_jobs_configuring gauge
+slurm_jobs_configuring 0
+# HELP slurm_jobs_cpus_alloc Total number of Cpus allocated by jobs
+# TYPE slurm_jobs_cpus_alloc gauge
+slurm_jobs_cpus_alloc 8
+# HELP slurm_jobs_deadline Number of jobs in Deadline state
+# TYPE slurm_jobs_deadline gauge
+slurm_jobs_deadline 0
+# HELP slurm_jobs_expediting Number of jobs in Expediting state
+# TYPE slurm_jobs_expediting gauge
+slurm_jobs_expediting 0
+# HELP slurm_jobs_failed Number of jobs in Failed state
+# TYPE slurm_jobs_failed gauge
+slurm_jobs_failed 0
+# HELP slurm_jobs_fed_requeued Number of jobs requeued in a federation
+# TYPE slurm_jobs_fed_requeued gauge
+slurm_jobs_fed_requeued 0
+# HELP slurm_jobs_finished Number of finished jobs
+# TYPE slurm_jobs_finished gauge
+slurm_jobs_finished 2
+# HELP slurm_jobs_hold Number of jobs in Hold state
+# TYPE slurm_jobs_hold gauge
+slurm_jobs_hold 0
+# HELP slurm_jobs Total number of jobs
+# TYPE slurm_jobs gauge
+slurm_jobs 11
+# HELP slurm_jobs_memory_alloc Total memory bytes allocated by jobs
+# TYPE slurm_jobs_memory_alloc gauge
+slurm_jobs_memory_alloc 800
+# HELP slurm_jobs_node_failed Number of jobs in Node Failed state
+# TYPE slurm_jobs_node_failed gauge
+slurm_jobs_node_failed 0
+# HELP slurm_jobs_nodes_alloc Total number of nodes allocated by jobs
+# TYPE slurm_jobs_nodes_alloc gauge
+slurm_jobs_nodes_alloc 8
+# HELP slurm_jobs_outofmemory Number of jobs in Out of Memory state
+# TYPE slurm_jobs_outofmemory gauge
+slurm_jobs_outofmemory 0
+# HELP slurm_jobs_pending Number of jobs in Pending state
+# TYPE slurm_jobs_pending gauge
+slurm_jobs_pending 1
+# HELP slurm_jobs_powerup_node Number of jobs in PowerUp Node state
+# TYPE slurm_jobs_powerup_node gauge
+slurm_jobs_powerup_node 0
+# HELP slurm_jobs_preempted Number of jobs in Preempted state
+# TYPE slurm_jobs_preempted gauge
+slurm_jobs_preempted 0
+# HELP slurm_jobs_requeued Number of jobs in Requeued state
+# TYPE slurm_jobs_requeued gauge
+slurm_jobs_requeued 0
+# HELP slurm_jobs_resizing Number of jobs in Resizing state
+# TYPE slurm_jobs_resizing gauge
+slurm_jobs_resizing 0
+# HELP slurm_jobs_revoked Number of jobs in Rvoked state
+# TYPE slurm_jobs_revoked gauge
+slurm_jobs_revoked 0
+# HELP slurm_jobs_running Number of jobs in Running state
+# TYPE slurm_jobs_running gauge
+slurm_jobs_running 8
+# HELP slurm_jobs_signaling Number of jobs being signaled
+# TYPE slurm_jobs_signaling gauge
+slurm_jobs_signaling 0
+# HELP slurm_jobs_stageout Number of jobs in StageOut state
+# TYPE slurm_jobs_stageout gauge
+slurm_jobs_stageout 0
+# HELP slurm_jobs_started Number of started jobs
+# TYPE slurm_jobs_started gauge
+slurm_jobs_started 10
+# HELP slurm_jobs_suspended Number of jobs in Suspended state
+# TYPE slurm_jobs_suspended gauge
+slurm_jobs_suspended 0
+# HELP slurm_jobs_timeout Number of jobs in Timeout state
+# TYPE slurm_jobs_timeout gauge
+slurm_jobs_timeout 0
+# HELP slurm_user_jobs_bootfail Number of jobs in BootFail state
+# TYPE slurm_user_jobs_bootfail gauge
+slurm_user_jobs_bootfail{username="alice"} 0
+slurm_user_jobs_bootfail{username="bob"} 0
+slurm_user_jobs_bootfail{username="amy"} 0
+slurm_user_jobs_bootfail{username="ben"} 0
+slurm_user_jobs_bootfail{username="carl"} 0
+# HELP slurm_user_jobs_cancelled Number of jobs in Cancelled state
+# TYPE slurm_user_jobs_cancelled gauge
+slurm_user_jobs_cancelled{username="alice"} 0
+slurm_user_jobs_cancelled{username="bob"} 0
+slurm_user_jobs_cancelled{username="amy"} 0
+slurm_user_jobs_cancelled{username="ben"} 0
+slurm_user_jobs_cancelled{username="carl"} 2
+# HELP slurm_user_jobs_completed Number of jobs in Completed state
+# TYPE slurm_user_jobs_completed gauge
+slurm_user_jobs_completed{username="alice"} 0
+slurm_user_jobs_completed{username="bob"} 0
+slurm_user_jobs_completed{username="amy"} 0
+slurm_user_jobs_completed{username="ben"} 0
+slurm_user_jobs_completed{username="carl"} 0
+# HELP slurm_user_jobs_completing Number of jobs in Completing state
+# TYPE slurm_user_jobs_completing gauge
+slurm_user_jobs_completing{username="alice"} 0
+slurm_user_jobs_completing{username="bob"} 0
+slurm_user_jobs_completing{username="amy"} 0
+slurm_user_jobs_completing{username="ben"} 0
+slurm_user_jobs_completing{username="carl"} 0
+# HELP slurm_user_jobs_configuring Number of jobs in Configuring state
+# TYPE slurm_user_jobs_configuring gauge
+slurm_user_jobs_configuring{username="alice"} 0
+slurm_user_jobs_configuring{username="bob"} 0
+slurm_user_jobs_configuring{username="amy"} 0
+slurm_user_jobs_configuring{username="ben"} 0
+slurm_user_jobs_configuring{username="carl"} 0
+# HELP slurm_user_jobs_cpus_alloc Total number of Cpus allocated by jobs
+# TYPE slurm_user_jobs_cpus_alloc gauge
+slurm_user_jobs_cpus_alloc{username="alice"} 1
+slurm_user_jobs_cpus_alloc{username="bob"} 2
+slurm_user_jobs_cpus_alloc{username="amy"} 3
+slurm_user_jobs_cpus_alloc{username="ben"} 2
+slurm_user_jobs_cpus_alloc{username="carl"} 0
+# HELP slurm_user_jobs_deadline Number of jobs in Deadline state
+# TYPE slurm_user_jobs_deadline gauge
+slurm_user_jobs_deadline{username="alice"} 0
+slurm_user_jobs_deadline{username="bob"} 0
+slurm_user_jobs_deadline{username="amy"} 0
+slurm_user_jobs_deadline{username="ben"} 0
+slurm_user_jobs_deadline{username="carl"} 0
+# HELP slurm_user_jobs_expediting Number of jobs in Expediting state
+# TYPE slurm_user_jobs_expediting gauge
+slurm_user_jobs_expediting{username="alice"} 0
+slurm_user_jobs_expediting{username="bob"} 0
+slurm_user_jobs_expediting{username="amy"} 0
+slurm_user_jobs_expediting{username="ben"} 0
+slurm_user_jobs_expediting{username="carl"} 0
+# HELP slurm_user_jobs_failed Number of jobs in Failed state
+# TYPE slurm_user_jobs_failed gauge
+slurm_user_jobs_failed{username="alice"} 0
+slurm_user_jobs_failed{username="bob"} 0
+slurm_user_jobs_failed{username="amy"} 0
+slurm_user_jobs_failed{username="ben"} 0
+slurm_user_jobs_failed{username="carl"} 0
+# HELP slurm_user_jobs_fed_requeued Number of jobs requeued in a federation
+# TYPE slurm_user_jobs_fed_requeued gauge
+slurm_user_jobs_fed_requeued{username="alice"} 0
+slurm_user_jobs_fed_requeued{username="bob"} 0
+slurm_user_jobs_fed_requeued{username="amy"} 0
+slurm_user_jobs_fed_requeued{username="ben"} 0
+slurm_user_jobs_fed_requeued{username="carl"} 0
+# HELP slurm_user_jobs_finished Number of finished jobs
+# TYPE slurm_user_jobs_finished gauge
+slurm_user_jobs_finished{username="alice"} 0
+slurm_user_jobs_finished{username="bob"} 0
+slurm_user_jobs_finished{username="amy"} 0
+slurm_user_jobs_finished{username="ben"} 0
+slurm_user_jobs_finished{username="carl"} 2
+# HELP slurm_user_jobs_hold Number of jobs in Hold state
+# TYPE slurm_user_jobs_hold gauge
+slurm_user_jobs_hold{username="alice"} 0
+slurm_user_jobs_hold{username="bob"} 0
+slurm_user_jobs_hold{username="amy"} 0
+slurm_user_jobs_hold{username="ben"} 0
+slurm_user_jobs_hold{username="carl"} 0
+# HELP slurm_user_jobs Total number of jobs
+# TYPE slurm_user_jobs gauge
+slurm_user_jobs{username="alice"} 1
+slurm_user_jobs{username="bob"} 2
+slurm_user_jobs{username="amy"} 3
+slurm_user_jobs{username="ben"} 3
+slurm_user_jobs{username="carl"} 2
+# HELP slurm_user_jobs_memory_alloc Total memory bytes allocated by jobs
+# TYPE slurm_user_jobs_memory_alloc gauge
+slurm_user_jobs_memory_alloc{username="alice"} 100
+slurm_user_jobs_memory_alloc{username="bob"} 200
+slurm_user_jobs_memory_alloc{username="amy"} 300
+slurm_user_jobs_memory_alloc{username="ben"} 200
+slurm_user_jobs_memory_alloc{username="carl"} 0
+# HELP slurm_user_jobs_node_failed Number of jobs in Node Failed state
+# TYPE slurm_user_jobs_node_failed gauge
+slurm_user_jobs_node_failed{username="alice"} 0
+slurm_user_jobs_node_failed{username="bob"} 0
+slurm_user_jobs_node_failed{username="amy"} 0
+slurm_user_jobs_node_failed{username="ben"} 0
+slurm_user_jobs_node_failed{username="carl"} 0
+# HELP slurm_user_jobs_nodes_alloc Total number of nodes allocated by jobs
+# TYPE slurm_user_jobs_nodes_alloc gauge
+slurm_user_jobs_nodes_alloc{username="alice"} 1
+slurm_user_jobs_nodes_alloc{username="bob"} 2
+slurm_user_jobs_nodes_alloc{username="amy"} 3
+slurm_user_jobs_nodes_alloc{username="ben"} 2
+slurm_user_jobs_nodes_alloc{username="carl"} 0
+# HELP slurm_user_jobs_outofmemory Number of jobs in Out of Memory state
+# TYPE slurm_user_jobs_outofmemory gauge
+slurm_user_jobs_outofmemory{username="alice"} 0
+slurm_user_jobs_outofmemory{username="bob"} 0
+slurm_user_jobs_outofmemory{username="amy"} 0
+slurm_user_jobs_outofmemory{username="ben"} 0
+slurm_user_jobs_outofmemory{username="carl"} 0
+# HELP slurm_user_jobs_pending Number of jobs in Pending state
+# TYPE slurm_user_jobs_pending gauge
+slurm_user_jobs_pending{username="alice"} 0
+slurm_user_jobs_pending{username="bob"} 0
+slurm_user_jobs_pending{username="amy"} 0
+slurm_user_jobs_pending{username="ben"} 1
+slurm_user_jobs_pending{username="carl"} 0
+# HELP slurm_user_jobs_powerup_node Number of jobs in PowerUp Node state
+# TYPE slurm_user_jobs_powerup_node gauge
+slurm_user_jobs_powerup_node{username="alice"} 0
+slurm_user_jobs_powerup_node{username="bob"} 0
+slurm_user_jobs_powerup_node{username="amy"} 0
+slurm_user_jobs_powerup_node{username="ben"} 0
+slurm_user_jobs_powerup_node{username="carl"} 0
+# HELP slurm_user_jobs_preempted Number of jobs in Preempted state
+# TYPE slurm_user_jobs_preempted gauge
+slurm_user_jobs_preempted{username="alice"} 0
+slurm_user_jobs_preempted{username="bob"} 0
+slurm_user_jobs_preempted{username="amy"} 0
+slurm_user_jobs_preempted{username="ben"} 0
+slurm_user_jobs_preempted{username="carl"} 0
+# HELP slurm_user_jobs_requeued Number of jobs in Requeued state
+# TYPE slurm_user_jobs_requeued gauge
+slurm_user_jobs_requeued{username="alice"} 0
+slurm_user_jobs_requeued{username="bob"} 0
+slurm_user_jobs_requeued{username="amy"} 0
+slurm_user_jobs_requeued{username="ben"} 0
+slurm_user_jobs_requeued{username="carl"} 0
+# HELP slurm_user_jobs_resizing Number of jobs in Resizing state
+# TYPE slurm_user_jobs_resizing gauge
+slurm_user_jobs_resizing{username="alice"} 0
+slurm_user_jobs_resizing{username="bob"} 0
+slurm_user_jobs_resizing{username="amy"} 0
+slurm_user_jobs_resizing{username="ben"} 0
+slurm_user_jobs_resizing{username="carl"} 0
+# HELP slurm_user_jobs_revoked Number of jobs revoked
+# TYPE slurm_user_jobs_revoked gauge
+slurm_user_jobs_revoked{username="alice"} 0
+slurm_user_jobs_revoked{username="bob"} 0
+slurm_user_jobs_revoked{username="amy"} 0
+slurm_user_jobs_revoked{username="ben"} 0
+slurm_user_jobs_revoked{username="carl"} 0
+# HELP slurm_user_jobs_running Number of jobs in Running state
+# TYPE slurm_user_jobs_running gauge
+slurm_user_jobs_running{username="alice"} 1
+slurm_user_jobs_running{username="bob"} 2
+slurm_user_jobs_running{username="amy"} 3
+slurm_user_jobs_running{username="ben"} 2
+slurm_user_jobs_running{username="carl"} 0
+# HELP slurm_user_jobs_signaling Number of jobs being signaled
+# TYPE slurm_user_jobs_signaling gauge
+slurm_user_jobs_signaling{username="alice"} 0
+slurm_user_jobs_signaling{username="bob"} 0
+slurm_user_jobs_signaling{username="amy"} 0
+slurm_user_jobs_signaling{username="ben"} 0
+slurm_user_jobs_signaling{username="carl"} 0
+# HELP slurm_user_jobs_stageout Number of jobs in StageOut state
+# TYPE slurm_user_jobs_stageout gauge
+slurm_user_jobs_stageout{username="alice"} 0
+slurm_user_jobs_stageout{username="bob"} 0
+slurm_user_jobs_stageout{username="amy"} 0
+slurm_user_jobs_stageout{username="ben"} 0
+slurm_user_jobs_stageout{username="carl"} 0
+# HELP slurm_user_jobs_started Number of started jobs
+# TYPE slurm_user_jobs_started gauge
+slurm_user_jobs_started{username="alice"} 1
+slurm_user_jobs_started{username="bob"} 2
+slurm_user_jobs_started{username="amy"} 3
+slurm_user_jobs_started{username="ben"} 2
+slurm_user_jobs_started{username="carl"} 2
+# HELP slurm_user_jobs_suspended Number of jobs in Suspended state
+# TYPE slurm_user_jobs_suspended gauge
+slurm_user_jobs_suspended{username="alice"} 0
+slurm_user_jobs_suspended{username="bob"} 0
+slurm_user_jobs_suspended{username="amy"} 0
+slurm_user_jobs_suspended{username="ben"} 0
+slurm_user_jobs_suspended{username="carl"} 0
+# HELP slurm_user_jobs_timeout Number of jobs in Timeout state
+# TYPE slurm_user_jobs_timeout gauge
+slurm_user_jobs_timeout{username="alice"} 0
+slurm_user_jobs_timeout{username="bob"} 0
+slurm_user_jobs_timeout{username="amy"} 0
+slurm_user_jobs_timeout{username="ben"} 0
+slurm_user_jobs_timeout{username="carl"} 0
+# HELP slurm_account_jobs_bootfail Number of jobs in BootFail state
+# TYPE slurm_account_jobs_bootfail gauge
+slurm_account_jobs_bootfail{account="red"} 0
+slurm_account_jobs_bootfail{account="blue"} 0
+slurm_account_jobs_bootfail{account="ops"} 0
+# HELP slurm_account_jobs_cancelled Number of jobs in Cancelled state
+# TYPE slurm_account_jobs_cancelled gauge
+slurm_account_jobs_cancelled{account="red"} 0
+slurm_account_jobs_cancelled{account="blue"} 0
+slurm_account_jobs_cancelled{account="ops"} 2
+# HELP slurm_account_jobs_completed Number of jobs in Completed state
+# TYPE slurm_account_jobs_completed gauge
+slurm_account_jobs_completed{account="red"} 0
+slurm_account_jobs_completed{account="blue"} 0
+slurm_account_jobs_completed{account="ops"} 0
+# HELP slurm_account_jobs_completing Number of jobs in Completing state
+# TYPE slurm_account_jobs_completing gauge
+slurm_account_jobs_completing{account="red"} 0
+slurm_account_jobs_completing{account="blue"} 0
+slurm_account_jobs_completing{account="ops"} 0
+# HELP slurm_account_jobs_configuring Number of jobs in Configuring state
+# TYPE slurm_account_jobs_configuring gauge
+slurm_account_jobs_configuring{account="red"} 0
+slurm_account_jobs_configuring{account="blue"} 0
+slurm_account_jobs_configuring{account="ops"} 0
+# HELP slurm_account_jobs_cpus_alloc Total number of Cpus allocated by jobs
+# TYPE slurm_account_jobs_cpus_alloc gauge
+slurm_account_jobs_cpus_alloc{account="red"} 4
+slurm_account_jobs_cpus_alloc{account="blue"} 4
+slurm_account_jobs_cpus_alloc{account="ops"} 0
+# HELP slurm_account_jobs_deadline Number of jobs in Deadline state
+# TYPE slurm_account_jobs_deadline gauge
+slurm_account_jobs_deadline{account="red"} 0
+slurm_account_jobs_deadline{account="blue"} 0
+slurm_account_jobs_deadline{account="ops"} 0
+# HELP slurm_account_jobs_expediting Number of jobs in Expediting state
+# TYPE slurm_account_jobs_expediting gauge
+slurm_account_jobs_expediting{account="red"} 0
+slurm_account_jobs_expediting{account="blue"} 0
+slurm_account_jobs_expediting{account="ops"} 0
+# HELP slurm_account_jobs_failed Number of jobs in Failed state
+# TYPE slurm_account_jobs_failed gauge
+slurm_account_jobs_failed{account="red"} 0
+slurm_account_jobs_failed{account="blue"} 0
+slurm_account_jobs_failed{account="ops"} 0
+# HELP slurm_account_jobs_fed_requeued Number of jobs requeued in a federation
+# TYPE slurm_account_jobs_fed_requeued gauge
+slurm_account_jobs_fed_requeued{account="red"} 0
+slurm_account_jobs_fed_requeued{account="blue"} 0
+slurm_account_jobs_fed_requeued{account="ops"} 0
+# HELP slurm_account_jobs_finished Number of finished jobs
+# TYPE slurm_account_jobs_finished gauge
+slurm_account_jobs_finished{account="red"} 0
+slurm_account_jobs_finished{account="blue"} 0
+slurm_account_jobs_finished{account="ops"} 2
+# HELP slurm_account_jobs_hold Number of jobs in Hold state
+# TYPE slurm_account_jobs_hold gauge
+slurm_account_jobs_hold{account="red"} 0
+slurm_account_jobs_hold{account="blue"} 0
+slurm_account_jobs_hold{account="ops"} 0
+# HELP slurm_account_jobs Total number of jobs
+# TYPE slurm_account_jobs gauge
+slurm_account_jobs{account="red"} 4
+slurm_account_jobs{account="blue"} 5
+slurm_account_jobs{account="ops"} 2
+# HELP slurm_account_jobs_memory_alloc Total memory bytes allocated by jobs
+# TYPE slurm_account_jobs_memory_alloc gauge
+slurm_account_jobs_memory_alloc{account="red"} 400
+slurm_account_jobs_memory_alloc{account="blue"} 400
+slurm_account_jobs_memory_alloc{account="ops"} 0
+# HELP slurm_account_jobs_node_failed Number of jobs in Node Failed state
+# TYPE slurm_account_jobs_node_failed gauge
+slurm_account_jobs_node_failed{account="red"} 0
+slurm_account_jobs_node_failed{account="blue"} 0
+slurm_account_jobs_node_failed{account="ops"} 0
+# HELP slurm_account_jobs_nodes_alloc Total number of nodes allocated by jobs
+# TYPE slurm_account_jobs_nodes_alloc gauge
+slurm_account_jobs_nodes_alloc{account="red"} 4
+slurm_account_jobs_nodes_alloc{account="blue"} 4
+slurm_account_jobs_nodes_alloc{account="ops"} 0
+# HELP slurm_account_jobs_outofmemory Number of jobs in Out of Memory state
+# TYPE slurm_account_jobs_outofmemory gauge
+slurm_account_jobs_outofmemory{account="red"} 0
+slurm_account_jobs_outofmemory{account="blue"} 0
+slurm_account_jobs_outofmemory{account="ops"} 0
+# HELP slurm_account_jobs_pending Number of jobs in Pending state
+# TYPE slurm_account_jobs_pending gauge
+slurm_account_jobs_pending{account="red"} 0
+slurm_account_jobs_pending{account="blue"} 1
+slurm_account_jobs_pending{account="ops"} 0
+# HELP slurm_account_jobs_powerup_node Number of jobs in PowerUp Node state
+# TYPE slurm_account_jobs_powerup_node gauge
+slurm_account_jobs_powerup_node{account="red"} 0
+slurm_account_jobs_powerup_node{account="blue"} 0
+slurm_account_jobs_powerup_node{account="ops"} 0
+# HELP slurm_account_jobs_preempted Number of jobs in Preempted state
+# TYPE slurm_account_jobs_preempted gauge
+slurm_account_jobs_preempted{account="red"} 0
+slurm_account_jobs_preempted{account="blue"} 0
+slurm_account_jobs_preempted{account="ops"} 0
+# HELP slurm_account_jobs_requeued Number of jobs in Requeued state
+# TYPE slurm_account_jobs_requeued gauge
+slurm_account_jobs_requeued{account="red"} 0
+slurm_account_jobs_requeued{account="blue"} 0
+slurm_account_jobs_requeued{account="ops"} 0
+# HELP slurm_account_jobs_resizing Number of jobs in Resizing state
+# TYPE slurm_account_jobs_resizing gauge
+slurm_account_jobs_resizing{account="red"} 0
+slurm_account_jobs_resizing{account="blue"} 0
+slurm_account_jobs_resizing{account="ops"} 0
+# HELP slurm_account_jobs_revoked Number of jobs revoked
+# TYPE slurm_account_jobs_revoked gauge
+slurm_account_jobs_revoked{account="red"} 0
+slurm_account_jobs_revoked{account="blue"} 0
+slurm_account_jobs_revoked{account="ops"} 0
+# HELP slurm_account_jobs_running Number of jobs in Running state
+# TYPE slurm_account_jobs_running gauge
+slurm_account_jobs_running{account="red"} 4
+slurm_account_jobs_running{account="blue"} 4
+slurm_account_jobs_running{account="ops"} 0
+# HELP slurm_account_jobs_signaling Number of jobs being signaled
+# TYPE slurm_account_jobs_signaling gauge
+slurm_account_jobs_signaling{account="red"} 0
+slurm_account_jobs_signaling{account="blue"} 0
+slurm_account_jobs_signaling{account="ops"} 0
+# HELP slurm_account_jobs_stageout Number of jobs in StageOut state
+# TYPE slurm_account_jobs_stageout gauge
+slurm_account_jobs_stageout{account="red"} 0
+slurm_account_jobs_stageout{account="blue"} 0
+slurm_account_jobs_stageout{account="ops"} 0
+# HELP slurm_account_jobs_started Number of started jobs
+# TYPE slurm_account_jobs_started gauge
+slurm_account_jobs_started{account="red"} 4
+slurm_account_jobs_started{account="blue"} 4
+slurm_account_jobs_started{account="ops"} 2
+# HELP slurm_account_jobs_suspended Number of jobs in Suspended state
+# TYPE slurm_account_jobs_suspended gauge
+slurm_account_jobs_suspended{account="red"} 0
+slurm_account_jobs_suspended{account="blue"} 0
+slurm_account_jobs_suspended{account="ops"} 0
+# HELP slurm_account_jobs_timeout Number of jobs in Timeout state
+# TYPE slurm_account_jobs_timeout gauge
+slurm_account_jobs_timeout{account="red"} 0
+slurm_account_jobs_timeout{account="blue"} 0
+slurm_account_jobs_timeout{account="ops"} 0
