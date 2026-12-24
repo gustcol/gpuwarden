@@ -8,10 +8,10 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
-- GPW-081 reports a GPU node that both Slurm and Kubernetes can hand out: a
-  Slurm worker pod can open GPUs it did not request, and the node still offers
-  them to other pods. It also reports a slurm-bridge node where a pod of
-  another scheduler holds a GPU.
+- GPW-081 reports a GPU node where Slurm jobs can use GPUs that Kubernetes
+  gives to other pods: a Slurm worker pod can open GPUs it did not request, and
+  the node still offers them. It also reports a slurm-bridge node where a pod
+  holds a GPU that the bridge did not place.
 
 ## 0.2.0 - 2026-12-24
 

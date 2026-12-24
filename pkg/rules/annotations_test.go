@@ -23,6 +23,8 @@ var notPodAnnotations = []string{
 	"deviceclass.resource.kubernetes.io/",
 	// The taint key slurm-bridge puts on a node (GPW-081).
 	bridgeTaint,
+	// Labels of slurm-bridge (GPW-081).
+	bridgeExternalNode, bridgeJobLabel,
 	// Annotations of NetworkAttachmentDefinitions, policies, StorageClasses,
 	// claims, nodes and namespaces.
 	annPolicyFor, annResourceName, annIBPartitionKey, claimClassAnnotation, hamiNodeAnnotation,

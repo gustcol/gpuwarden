@@ -2333,43 +2333,77 @@ operators make `slurmd` privileged
 ([Slinky 1.3.1](https://github.com/SlinkyProject/slurm-operator/blob/v1.3.1/internal/builder/workerbuilder/worker_app.go),
 [Soperator 5.0.0](https://github.com/nebius/soperator/blob/5.0.0/internal/render/worker/container.go)).
 
-The node is reported when both of these hold:
+The node is reported when all of these hold:
 
 - A worker on it can open GPUs it does not hold: it is privileged, or it asks
   for devices as mounts under `/var/run/nvidia-container-devices`, or it sets
   `NVIDIA_VISIBLE_DEVICES` and requests no GPU.
-- The node's `status.allocatable` still has a GPU that no worker on it
-  requests, and no taint keeps other pods off.
+- The node's `status.allocatable` has a GPU that this worker does not request.
+  Each worker is compared on its own. What another pod on the node requests, a
+  worker or not, is still open to it.
+- No taint keeps other pods off.
 
 A worker that requests every GPU of its node is fine, privileged or not: there
 is nothing left for Kubernetes to give. The privileged pod is still GPW-004, and
 it can still open every device of the node.
+
+Slurm only hands out GPUs for which a
+[GRES](https://slurm.schedmd.com/gres.html) is configured. The finding says that
+both can hand the GPUs out when the worker requests one, or when the Slurm
+configuration in the scan names a GPU. When a Slinky configuration was read in
+full and names none, the node is listed as not judged: CPU jobs on a privileged
+worker can still open the devices, which is GPW-004. When the configuration is
+not known, the finding stays and says that the two can end up on the same GPUs.
+For Soperator a GPU is often not known this way, because the scanner reads its
+ConfigMap and not the `Gres` of its node sets.
 
 A taint counts as keeping pods off when its effect is `NoSchedule` or
 `NoExecute` and its key is not `nvidia.com/gpu`, `node.kubernetes.io/*` or
 `node-role.kubernetes.io/*`. Any pod author can add the toleration, unless an
 admission rule stops them, and the scanner does not read admission rules. So:
 
-- a tainted node where a tenant pod already holds a GPU is reported
+- a tainted node where a pod that is not Slurm's already holds a GPU is reported
 - a tainted node without one is listed as not judged, not as clean
+
+Which pods are Slurm's is your call, not the pod's. A tenant can make a pod with
+a container named `slurmd`, and a Slurm custom resource in its own namespace. So
+neither takes a finding away. Only a `slurmd` pod in a namespace that you name
+with `--slurm-namespaces`, and that holds a `Controller` or `SlurmCluster`,
+counts as Slurm's. If your own worker requests some GPUs of a tainted or
+bridged node, declare its namespace.
 
 [slurm-bridge 1.3.1](https://github.com/SlinkyProject/slurm-bridge/tree/v1.3.1)
 taints the nodes Slurm also knows with `slinky.slurm.net/managed-node`, and Slurm
 counts only the pods its scheduler places
 ([limitations](https://github.com/SlinkyProject/slurm-bridge/blob/v1.3.1/docs/usermanagement.md#limitations)).
-A tenant pod of another scheduler that holds a GPU on such a node is reported,
-with or without a worker pod. Pods that name the bridge's scheduler are not. Who
-writes a pod can write that name, and the node too, so the scan says in a note
-that it did not check that the bridge placed them.
+A pod that holds a GPU on such a node is reported, with or without a worker pod,
+unless it names the bridge's scheduler and has the label
+`scheduler.slinky.slurm.net/slurm-jobid`, as the bridge leaves the pods it
+places. The bridge's webhooks
+([configuration](https://github.com/SlinkyProject/slurm-bridge/blob/v1.3.1/helm/slurm-bridge/templates/admission/webhook.yaml))
+clear a preset node name on a new pod that names its scheduler and reject one
+that sets the label, outside `kube-system` and the bridge's own namespace. The
+scanner does not check that they run, so such pods are listed in a note.
+
+A node with the label `scheduler.slinky.slurm.net/external-node` is one the
+bridge registers in Slurm itself. It starts no `slurmd` there
+([hybrid nodes](https://github.com/SlinkyProject/slurm-bridge/blob/v1.3.1/docs/native-hybrid-nodes.md)),
+so the bridge taint alone reports nothing on it. This relies on tenants having
+no right to change node labels, which is the normal setup. A worker pod on such
+a node is still judged.
 
 Also not judged, and listed as such:
 
 - a worker that requests GPUs and also sets `NVIDIA_VISIBLE_DEVICES`
 - a worker that sets the variable where the ClusterPolicy turns it off for
   unprivileged containers
+- a variable that comes from a Secret, or from a ConfigMap that was not read
 - an unprivileged worker that mounts GPU device paths and requests no GPU
-- a node that was not read, or has no `status.allocatable`
-- GPUs that are handed out through DRA only
+- a node that was not read or has no `status.allocatable`, and an allocatable
+  quantity that cannot be read
+- GPUs that are handed out through DRA only, and a ResourceClaim that was not
+  read
+- ConfigMaps or DRA objects that the API refused
 - a `slurmd` container in a namespace where no Slurm custom resource was read,
   owned by a Slinky `NodeSet`, or anywhere outside `--namespace`
 

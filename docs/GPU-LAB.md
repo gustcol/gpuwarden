@@ -214,7 +214,11 @@ certificate you kept. See [Attestation evidence](GUIDE.md#attestation-evidence).
 that offers one `nvidia.com/gpu`, in a few minutes. It installs no Slurm: a
 stand-in `NodeSet` definition and a `slurmd` pod are what the rule reads. Its
 positive control runs that pod privileged, without a request, next to a tenant
-pod that holds the GPU. It removes what it made. It has not been run yet.
+pod that holds the GPU. It removes what it made.
+
+On 2026-12-24 all six cases passed on a k3s node with one NVIDIA A100, and both
+pods ran on the one GPU. That was with an earlier build of the rule. The changes
+since then are covered by unit tests only.
 
 ## What has been tried
 
