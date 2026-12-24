@@ -6,7 +6,7 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
-## 0.2.0 - 2026-12-23
+## 0.2.0 - 2026-12-24
 
 This release fixes ways in which 0.1.0 could miss a tenant that uses a GPU it
 shouldn't have. It also reads more of a cluster: Slurm on Kubernetes, storage
@@ -44,6 +44,10 @@ If you use 0.1.0, upgrade and scan again.
   as a Secret, is now listed as not judged.
 - One container with a GPU kept GPW-047 quiet for the whole pod. Containers
   without a request that may still get the GPU are now reported as low.
+- GPW-018 didn't know the Podman socket, so a pod that mounts it was reported
+  only as a host path (GPW-006, medium). It is now critical, like the sockets of
+  Docker, containerd and CRI-O. This covers `/run/podman`, `/run/user` and the
+  rootless folder of each user in it.
 
 **The telemetry agent**
 

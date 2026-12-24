@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-23",
+  "updated": "2026-12-24",
   "phases": [
     {
       "id": "config",
@@ -272,6 +272,15 @@
           "scenarios": [],
           "needs": [],
           "done_when": "A node open to both schedulers is reported, and a node kept for one of them is not."
+        },
+        {
+          "id": "rule-hpc-containers",
+          "title": "Apptainer and Enroot settings",
+          "summary": "Read the settings of the container tools that Slurm sites use, Apptainer and Enroot with Pyxis, and report the ones that weaken the separation between users.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Each rule has a failing and a passing example, and has been tried on a Slurm lab with both tools."
         }
       ]
     },

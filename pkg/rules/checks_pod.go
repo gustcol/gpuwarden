@@ -6,6 +6,7 @@ package rules
 import (
 	"fmt"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
@@ -256,8 +257,12 @@ var runtimeSockets = []string{
 
 var runtimeDirs = []string{
 	"/var/run/docker", "/run/docker", "/var/run/containerd", "/run/containerd",
-	"/var/run/crio", "/run/crio", "/var/lib/containerd", "/var/lib/docker", "/var/lib/containers",
+	"/var/run/crio", "/run/crio", "/var/run/podman", "/run/podman", "/var/lib/containerd", "/var/lib/docker", "/var/lib/containers",
 }
+
+// userRuntimePath matches the folder where rootless Podman keeps its socket,
+// everything in it, and the parents that hold it.
+var userRuntimePath = regexp.MustCompile(`^(/var)?/run/user(/[0-9]+(/podman(/.*)?)?)?$`)
 
 // isRuntimeSocketPath is true for the runtime sockets, anything under a
 // runtime directory, and the parents (/, /var/run, /run) that contain them.
@@ -277,8 +282,9 @@ func isRuntimeSocketPath(p string) bool {
 			return true
 		}
 	}
-	return strings.HasSuffix(p, "/docker.sock") || strings.HasSuffix(p, "/containerd.sock") ||
-		strings.HasSuffix(p, "/crio.sock")
+	return userRuntimePath.MatchString(p) ||
+		strings.HasSuffix(p, "/docker.sock") || strings.HasSuffix(p, "/containerd.sock") ||
+		strings.HasSuffix(p, "/crio.sock") || strings.HasSuffix(p, "/podman.sock")
 }
 
 // checkGPUNoLimit flags GPU requests that have no matching limit. Extended
