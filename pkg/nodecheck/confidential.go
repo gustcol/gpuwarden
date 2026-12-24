@@ -1142,6 +1142,12 @@ func (h *host) ccGPUState() Result {
 		}
 		return unknown("the GPU mode was not looked at: no --conf-compute-file")
 	}
+	return h.judgeSaved(file, func(data []byte) Result { return judgeConfCompute(data, h.opt.ExpectConfidential) })
+}
+
+// judgeSaved judges the saved output of a command in a file the operator
+// named. One that is too old can still report a problem but is never OK.
+func (h *host) judgeSaved(file string, judge func([]byte) Result) Result {
 	// The file is the operator's, so it is not looked for below the root.
 	name := collect.Quoted(file)
 	data, info, err := h.readGiven(file)
@@ -1153,11 +1159,11 @@ func (h *host) ccGPUState() Result {
 	case err != nil:
 		return unknown(name + " could not be read")
 	}
-	r := judgeConfCompute(data, h.opt.ExpectConfidential)
+	r := judge(data)
 	old := h.staleness(info.ModTime())
 	switch {
 	case old == "":
-	case r.State == OK:
+	case r.State == OK || r.State == NotApplicable:
 		return unknown(name + " " + old)
 	default:
 		r.Message += "; the file " + old

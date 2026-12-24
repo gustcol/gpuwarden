@@ -85,6 +85,8 @@ type Scope struct {
 	// report without it can be told apart.
 	Namespace          *string  `json:"namespace,omitempty"`
 	PlatformNamespaces []string `json:"platformNamespaces,omitempty"`
+	// PlatformSubjects are the users and groups declared to be the platform's.
+	PlatformSubjects []string `json:"platformSubjects,omitempty"`
 	// SlurmNamespaces are those of --slurm-namespaces.
 	SlurmNamespaces []string `json:"slurmNamespaces,omitempty"`
 	// SystemNamespaces are the names and globs of --system-namespaces.
@@ -251,6 +253,8 @@ type Input struct {
 	Findings       []rules.Finding
 	// PlatformNamespaces are the namespaces declared with --platform-namespaces.
 	PlatformNamespaces []string
+	// PlatformSubjects are the users and groups of --platform-subjects.
+	PlatformSubjects []string
 	// SlurmQuieted are the findings that SlurmNamespaces keeps out of Findings.
 	SlurmQuieted []rules.Finding
 	// SlurmNamespaces are the namespaces declared with --slurm-namespaces.
@@ -414,6 +418,7 @@ func buildScope(in Input) *Scope {
 	s := Scope{
 		Namespace:          in.Namespace,
 		PlatformNamespaces: sorted(in.PlatformNamespaces),
+		PlatformSubjects:   sorted(in.PlatformSubjects),
 		SlurmNamespaces:    sorted(in.SlurmNamespaces),
 		SystemNamespaces:   sorted(in.SystemNamespaces),
 		TenantNamespaces:   sorted(in.TenantNamespaces),
@@ -429,7 +434,7 @@ func buildScope(in Input) *Scope {
 	if in.ClusterServer != "" || in.ClusterContext != "" {
 		s.Cluster = &ClusterScope{Server: in.ClusterServer, Context: in.ClusterContext}
 	}
-	if s.Namespace == nil && s.PlatformNamespaces == nil && s.SlurmNamespaces == nil && s.SystemNamespaces == nil && s.TenantNamespaces == nil && s.GPUDrivers == nil &&
+	if s.Namespace == nil && s.PlatformNamespaces == nil && s.PlatformSubjects == nil && s.SlurmNamespaces == nil && s.SystemNamespaces == nil && s.TenantNamespaces == nil && s.GPUDrivers == nil &&
 		s.TenantGrouping == nil &&
 		s.ConfidentialNamespaces == nil && s.ConfidentialHandlers == nil && s.OrdinaryHandlers == nil &&
 		s.FailOn == "" && s.Profile == "" && s.Cluster == nil {

@@ -377,6 +377,9 @@ func notes(r report.Report, v *verify.Report) []string {
 	if n := len(s.PlatformNamespaces); n > 0 {
 		out = append(out, fmt.Sprintf("%d namespaces were declared as platform namespaces, which some rules do not judge as tenants.", n))
 	}
+	if n := len(s.PlatformSubjects); n > 0 {
+		out = append(out, fmt.Sprintf("%d users or groups were declared as the platform's, which the tenant label check trusts not to write the label.", n))
+	}
 	if n := len(s.SlurmNamespaces); n > 0 {
 		out = append(out, fmt.Sprintf("%d namespaces were declared as Slurm namespaces, which some rules do not judge as tenants.", n))
 	}

@@ -511,11 +511,34 @@ wildcard or a role it can't read.
   webhooks, and only cluster wide and platform grants are judged.
 
 The reason in the report names the subjects, up to ten, and what each may do.
-There are two ways out. Declare what belongs to the platform with
-`--platform-namespaces`; operators such as cert-manager, the GPU operator or
-the Prometheus operator need this. It only helps with service accounts. A grant
-to every user needs the other way out: group the namespaces with
-`--tenant-map`, which does not depend on RBAC.
+There are two ways out. The first is to declare what belongs to the platform.
+`--platform-namespaces` covers service accounts; operators such as
+cert-manager, the GPU operator or the Prometheus operator need it.
+`--platform-subjects` covers users and groups, as `User:name` or `Group:name`
+(`platformSubjects` in a config file). k3s needs it, because parts of its
+control plane sign in as `kube-apiserver` and
+`k3s-cloud-controller-manager`:
+
+```
+gpuwarden scan --live --tenant-label example.com/tenant \
+  --platform-namespaces gpu-operator,cert-manager \
+  --platform-subjects User:kube-apiserver,User:k3s-cloud-controller-manager
+```
+
+The refusal names up to ten subjects with their grants and writes out the
+values for those. With more, declare them and scan again. It never suggests a
+namespace that carries the label, is in the tenant map or in
+`tenantNamespaces`, nor a user or group that a RoleBinding names in one of
+them. The scan can miss that a name is a tenant's, so check each one first. A declared name
+is trusted wherever a binding names it, so declare it only if no tenant can sign
+in with it, and keep your identity provider from handing it out. Names are
+exact. Wildcards, `system:authenticated` and the other names that stand for
+everyone or for all service accounts are refused. The flag splits at commas, so
+put a name with a comma in the config file. The declaration changes no other
+rule.
+
+A grant to every user can't be declared away. The second way out covers it:
+group the namespaces with `--tenant-map`, which does not depend on RBAC.
 
 What to expect with a key of your own and `admin` or `edit` bound in the tenant
 namespaces, once the operator's namespace is declared. This comes from the
@@ -547,7 +570,9 @@ node and read the tokens of platform pods on it, and the label with them. And a
 cert-manager `Certificate` can name a `ClusterIssuer`, which matters if the
 cluster accepts that CA for logins. Check both before you rely on a label.
 
-This feature has not run on a live cluster or against a real Capsule.
+The plain label has run on a live k3s v1.35.12 with the GPU Operator. Without
+the two users above it was refused, and with them two labeled namespaces were
+grouped into one tenant. It has not run against a real Capsule.
 
 The scan can't see everything that writes a label. Access outside RBAC (cloud
 IAM, an authorization webhook) is invisible to it, and so is who wrote the label
@@ -2822,7 +2847,8 @@ sudo gpuwarden node-check
 ```
 
 It reads local files under `/proc`, `/sys`, `/dev`, the Slurm, containerd and
-Kata configuration folders, and a saved file you name with `--conf-compute-file`. It
+Kata configuration folders, and saved files you name with
+`--conf-compute-file` and `--gpu-memory-file`. It
 opens no network connection, runs no command and reads no process
 environment. It never drains, kills, resets or deletes anything. Run it as
 root, because another user's open files can't be read otherwise.
@@ -2842,6 +2868,8 @@ root, because another user's open files can't be read otherwise.
 | `leftover-processes` | Processes of users with no job on the node, or a cgroup of an ended job that still has processes | WARNING | Left over from a job, or started outside the scheduler |
 | `leftover-gpu` | Such a process holds an NVIDIA device | CRITICAL | The next tenant shares the GPU with it |
 | `leftover-shm` | POSIX or System V shared memory of users with no job | WARNING | Data a later process may read |
+| `gpu-memory` | From `--gpu-memory-file`: ECC off or about to change, row remapping failed or waiting, page retirement waiting, new uncorrectable errors | WARNING | See [GPU memory](#gpu-memory) |
+| `gpu-iommu` | With `--gpu-memory-file`: an NVIDIA GPU with no IOMMU group or in pass-through | WARNING | The IOMMU does not limit what the GPU can reach |
 
 `checkpoint-restore` reads `/etc/containerd/config.toml`, the files under
 `/var/lib/rancher/k3s` and `/var/lib/rancher/rke2` of the same name, and what
@@ -2912,6 +2940,90 @@ told otherwise; dynolog listens on every address.
 Some things are left out on purpose because a healthy node has them: GPU and
 `uverbs` device files with mode 0666 (NVIDIA's and RDMA's defaults, fencing is
 done with device cgroups) and ports bound to loopback.
+
+### GPU memory
+
+Published Rowhammer attacks flip bits in the memory of some NVIDIA GPUs
+([GPUHammer](https://gpuhammer.com), 2025, and
+[GPUThor](https://gputhor.com), 2026), so a tenant that runs code on a GPU may
+change data it was never given. ECC is what NVIDIA GPUs have against bit flips.
+**It does not stop such attacks:** the authors of GPUThor report getting past it
+on RTX A4000, A4500, A5000 and A6000 cards. An OK here means that ECC is on and
+no repair is waiting. It does not mean the GPU is safe from Rowhammer.
+
+`node-check` runs no commands, so save the output of this query and name the
+file. A systemd timer or cron job can do that once a day and after each boot:
+
+```bash
+(umask 022; timeout 60 nvidia-smi --query-gpu=index,ecc.mode.current,ecc.mode.pending,ecc.errors.uncorrected.volatile.total,ecc.errors.uncorrected.aggregate.total,remapped_rows.pending,remapped_rows.failure,retired_pages.pending --format=csv > /run/gpuwarden-gpu-memory.csv)
+sudo gpuwarden node-check --gpu-memory-file /run/gpuwarden-gpu-memory.csv
+```
+
+Without `--gpu-memory-file` both checks are `not_applicable` and the node's
+state and exit code stay as they were. The column names are those of
+`nvidia-smi --help-query-gpu`
+([nvidia-smi documentation](https://docs.nvidia.com/deploy/nvidia-smi/index.html)).
+Keep the header line. More columns are fine. No serial number or UUID is needed.
+
+What `gpu-memory` says for each GPU:
+
+- **ECC off** on a model that has it is a WARNING. So is a mode that will change
+  at the next reboot, in either direction. Turn ECC on with `nvidia-smi -e 1`
+  and reboot. It costs some memory and some speed.
+- **No ECC on the model** (`[N/A]`) makes the check `not_applicable`, and the
+  message says that this is not a clean result.
+- **Row remapping failed**, **row remapping waiting for a GPU reset** and
+  **page retirement waiting for a reboot** are each a WARNING of their own.
+  NVIDIA describes the repair steps in its
+  [memory error management guide](https://docs.nvidia.com/deploy/a100-gpu-mem-error-mgmt/index.html).
+- **Uncorrectable errors since the driver was loaded** are a WARNING. Errors
+  from earlier in the life of the GPU are only named in the message. Without
+  persistence mode the driver can unload between jobs, which starts this count
+  again.
+- A value that can't be read and a line that is cut off are **not judged**:
+  UNKNOWN, unless something else already is a WARNING.
+- With ECC on, the repairs have to be readable: both `remapped_rows` columns,
+  or `retired_pages.pending` where neither is there. Otherwise they are not
+  judged.
+- The file has to list the GPUs the node shows: its NVIDIA GPUs on the PCI bus
+  that are not bound to VFIO, or its device files where the bus can't be seen,
+  as in some containers. Fewer lines, more lines or a GPU index the node does
+  not have are not judged. **A file from another node with as many GPUs can't
+  be told apart.**
+- With every GPU bound to VFIO, or with no GPU to be seen, as under WSL, the
+  check is `not_applicable` and the message says why.
+
+NVIDIA's flag for too many SRAM errors
+(`ecc.errors.uncorrected.aggregate.sram.thresholdExceeded`) is not judged, and
+neither are the other SRAM, corrected or per unit counters.
+
+The file is trusted on the same terms as the one for `--conf-compute-file`: it
+has to belong to root, a system account or the user who runs the check, nobody
+else may be able to write it or a folder on the way, and it has to be written
+since the node last started and at most 24 hours ago. An older one can still
+raise a WARNING but is never OK. The path is used as given, not below `--root`.
+
+`gpu-iommu` reads the IOMMU group of every NVIDIA GPU under `/sys`. No group, or
+the `vfio-noiommu` group, means the IOMMU is off for that GPU. A group type of
+`identity` is pass-through, as `iommu=pt` on the kernel command line gives it
+([kernel documentation](https://github.com/torvalds/linux/blob/v6.12/Documentation/ABI/testing/sysfs-kernel-iommu_groups)).
+Both are a WARNING. A GPU bound to `vfio-pci` in a group is taken as limited,
+whatever the type says. The IOMMU does not separate devices that share a group,
+and the message of an OK says when GPUs do. In an x86 virtual machine the check is
+`not_applicable`: the IOMMU that counts is the host's. Arm virtual machines are
+not told apart, so one without a virtual IOMMU gets the warning. Many GPU hosts
+run with `iommu=pt` for speed, so expect this warning there. Use
+`--skip gpu-iommu` if you have decided to keep it.
+
+Tested on two real cards. An RTX A6000 (driver 620.70.10) had ECC off and its
+host was in IOMMU pass-through, and both were reported. An A100 SXM4 80 GB in a
+virtual machine had ECC on and no repair waiting. The IOMMU was not judged
+there.
+
+Not tested: no card with a row remap waiting or failed has been seen. Output
+with MIG on, from cards without ECC and with errors or repairs has been made up
+after the real format and NVIDIA's documentation, and so have the test files for
+the A100.
 
 ### Confidential computing checks
 
@@ -3059,7 +3171,8 @@ command lines are never printed.
 
 Other options: `--root` for a container that has the node's `/` somewhere else,
 `--slurm-conf-dir` (relative to the root), `--skip` to turn checks off,
-`--ending-job` for the Epilog, `--expect-confidential`, `--conf-compute-file`
+`--ending-job` for the Epilog, `--expect-confidential`, `--conf-compute-file`,
+`--gpu-memory-file`
 and `--timeout` (default 2s).
 
 ### Limits
