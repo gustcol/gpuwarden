@@ -334,6 +334,30 @@ Services. With the old role the scan exits 3, and applying the current
 `deploy/scanner-rbac.yaml` again fixes it. The same goes for
 PersistentVolumes (GPW-068) and CSIDrivers (GPW-069). Both are cluster scoped
 and only listed. A PersistentVolume can name a Secret, which is never read.
+Since 0.3.0 the scan also lists the `Accounting` and `RestApi` objects of the
+Slinky operator and the objects of KubeVirt, where they are installed.
+
+### Large clusters
+
+The whole input is held in memory during a scan. In a container `gpuwarden`
+reads the memory limit (cgroup v2) and aims to stay under three quarters of it.
+This is a goal for Go's garbage collector, not a hard stop: a cluster that does
+not fit can still get the scan killed (exit code 137), and then there is no
+report. `GOMEMLIMIT` replaces the goal if you set it. With cgroup v1 nothing is
+read, so set `GOMEMLIMIT` yourself.
+
+Measured with the 0.3.1 image on saved files of made-up pods, with one CPU:
+
+| Pods | Memory limit | Time |
+|---|---|---|
+| 10,000 | 1 GiB | 19 s |
+| 40,000 | 1 GiB | 44 s |
+| 40,000 | 2 GiB | 29 s |
+
+Each is a single run on a busy machine, so take the times as a rough guide. Real
+pods can be larger. A live scan of this size was not tried, and there `kubectl`
+needs memory in the same container too. The chart gives a scan 1 GiB
+(`scan.resources`). Raise it when a scan ends with 137 or gets slow.
 
 ### SARIF for code scanning
 
