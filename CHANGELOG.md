@@ -6,6 +6,17 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-24
+
+This release closes two ways in which 0.2.0 could look better than it should: a
+tenant could hide a missing GPU quota, and two of the exports could report a
+rule as passed that had looked away. It also adds ten rules, 119 in all, a probe
+for shared GPUs, reports of idle GPUs and GPU driver faults, OCSF output and
+three more frameworks for `gpuwarden controls`. This is still early software,
+and nothing has been validated in production.
+
+If you use 0.2.0, upgrade and scan again.
+
 ### Before you upgrade
 
 - Apply `deploy/scanner-rbac.yaml` again, or upgrade the chart. A live scan now
