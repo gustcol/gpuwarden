@@ -6,6 +6,19 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Added
+
+- `anomaly` reports a pod that holds GPUs and leaves them idle for an hour as
+  waste, at low severity (ANM-008). `--idle-after` and `--idle-util` change the
+  thresholds. Time without utilization samples is not judged.
+- The agent records the last GPU driver fault code (Xid) from dcgm-exporter in
+  a new `gpu_xid` record, and `anomaly` reports a new fault with the pods that
+  held the GPU (ANM-009). It does not say which of them caused it.
+- A recording without the data for these two, for example one shorter than an
+  hour, counts them as not evaluated in `--metrics`.
+- Both can make `anomaly --fail-on low` or `--fail-on medium` exit 1 where it
+  did not before.
+
 ## 0.2.0 - 2026-12-24
 
 This release fixes ways in which 0.1.0 could miss a tenant that uses a GPU it

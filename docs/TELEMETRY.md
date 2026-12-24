@@ -21,7 +21,8 @@ Output of dcgm-exporter 4.8.4 and 4.10.0 was recorded separately, see
   default is never), 1 a finding at or above `--fail-on`, 2 usage error or
   unreadable input, 3 the file held no records, so nothing was checked.
   Tuning flags are validated: `--window` and `--min-samples` must be at least
-  1 and `--k` greater than 0, otherwise exit 2.
+  1, `--k` and `--idle-after` greater than 0, and `--idle-util` above 0 and at
+  most 100, otherwise exit 2.
 - `gpuwarden correlate`: joins a recording with saved `sacct` output and
   flow records and runs the cross-layer rules. See [CORRELATE.md](CORRELATE.md).
 
@@ -36,7 +37,7 @@ resource. See [RBAC scope](#rbac-scope).
 | Source | Needs | Gives |
 |---|---|---|
 | Pod inventory | in-cluster service account, or `--pods-file` | pods on the node and their GPU request (see below) |
-| DCGM exporter | `--dcgm-url` | GPU memory and utilization per pod, container and GPU |
+| DCGM exporter | `--dcgm-url` | GPU memory and utilization per pod, container and GPU, and the last driver fault code per GPU |
 | `/proc` | `--host-pid`, and `hostPID: true` on the pod | processes that hold an NVIDIA device open, mapped to a pod by cgroup path |
 
 A GPU request counts NVIDIA GPUs only, the kind the DCGM exporter reports use
@@ -220,6 +221,11 @@ The recordings have no pod labels, so nothing about Kubernetes labels was
 tested on real output. A non-zero utilization, the odd cases below and exporter
 4.9.0 itself are covered only by text written by hand.
 
+The last driver fault code was renamed in 4.9.0 as well, from
+`DCGM_FI_DEV_XID_ERRORS` to `DCGM_FI_DEV_XID_ERROR`
+([default-counters.csv at 4.10.0](https://github.com/NVIDIA/dcgm-exporter/blob/4.10.0/etc/default-counters.csv)).
+The agent reads both.
+
 The records keep MiB and percent whatever the source was. How odd input is
 treated:
 
@@ -291,6 +297,8 @@ not anonymized. Retention is up to whatever collects stdout or the file.
 ## Anomaly model
 
 No machine learning, no randomness. The same file gives the same findings.
+Two further IDs are not about misuse: [idle GPUs](#idle-gpus-anm-008) and
+[driver faults](#driver-faults-anm-009).
 
 Rules (severity high, score 90 to 100, except ANM-006 and ANM-007), ANM-001,
 ANM-002, ANM-005 and ANM-007 only evaluated when the round has a pod inventory for the node:
@@ -360,6 +368,87 @@ go test ./pkg/anomaly -run TestEachInjectedAnomalyIsDetected -v
 
 `telemetry.Synthetic` (pkg/telemetry/synth.go) builds clean or injected data,
 for use in tests.
+
+## Idle GPUs (ANM-008)
+
+A pod that requests a GPU and leaves it idle is reported as waste, at low
+severity. It is not a security finding.
+
+A round counts for a pod only when the node's inventory lists the pod with a
+GPU request and DCGM gives samples for it. The pod is busy in that round when
+any of its rows has a utilization of `--idle-util` percent (default 1) or
+more. It is idle when every row has a value below that, and the rows cover as
+many GPUs as the pod requests. Anything else is **not judged**: it is neither
+idle nor busy.
+
+The finding needs `--idle-after` (default 1h) of judged time, of which at most
+5 percent may be busy, so that a short burst now and then does not hide an idle
+GPU. Only the time between two judged rounds in a row, at most 5 minutes
+apart, is counted. Missing time is left out and does not start the hour again,
+so the hour can be spread over a longer period. The reason says which.
+
+Pods that held GPUs for `--idle-after` or longer without enough samples are
+named in a note, and ANM-008 is then reported as run over part of the data, or
+as not run, also in `--metrics`. A recording shorter than `--idle-after`
+cannot judge anything, so ANM-008 counts as not evaluated.
+
+Limits:
+
+- A pod that is deleted and created again is a new pod and starts from zero,
+  even under the same name.
+- A workload can keep a GPU looking busy with a small kernel. Utilization says
+  that a kernel ran, not that it did useful work. The DCGM value is a sample,
+  so very short work can be missed.
+- On a GPU shared by time slicing or MPS the value is that of the whole GPU,
+  and the exporter may name only one of the pods.
+- A pod with more GPU requests than GPUs DCGM shows, which is the case for
+  several replicas of one shared GPU or MIG instances of one GPU, is not
+  judged. DCGM does not serve utilization for MIG instances under the names
+  the agent reads, as far as we know; this was not tested.
+- Slurm jobs outside pods are not judged.
+
+## Driver faults (ANM-009)
+
+The agent records the last Xid code DCGM holds for each GPU
+([`gpu_xid`](telemetry-schema.md#gpu_xid-source-dcgm)). ANM-009 reports a
+code that changed to something other than 0, or that appeared for a GPU the
+recording had shown without one. It names the pods that held the GPU in the
+round that first showed the code or in the node's round before it (at most 5
+minutes earlier). With several pods it makes one finding for each, every one naming all
+of them. None of them is blamed: an Xid can come from a program, from the
+driver or from the hardware
+([Xid errors](https://docs.nvidia.com/deploy/xid-errors/)). Severity is medium,
+or low when the code was already there the first time the recording showed the
+GPU, because then its age is not known.
+
+What the value can't tell. DCGM writes the field only when the driver sends an
+Xid event
+([DcgmCacheManager.cpp at v4.5.3](https://github.com/NVIDIA/DCGM/blob/v4.5.3/dcgmlib/src/DcgmCacheManager.cpp),
+[field 230](https://github.com/NVIDIA/go-dcgm/blob/main/pkg/dcgm/dcgm_fields.h):
+"The value is the specific XID error"), and then keeps it:
+
+- The same code again looks like no new fault. A second Xid 31 is not seen.
+- Of several faults between two rounds only the last code is seen.
+- The time of the fault is not known, only the round that first showed it.
+- A pod that started and ended between two rounds is not named. One that ended
+  earlier than the round before is not either.
+- A restart of the exporter forgets the value.
+- The exporter asks DCGM to keep samples for 600 seconds
+  ([const.go at 4.8.4](https://github.com/NVIDIA/dcgm-exporter/blob/4.8.4/internal/pkg/devicewatcher/const.go)).
+  A value may go away after that. One that comes back counts as a new fault.
+- The exporter labels a shared GPU with one pod, unless it runs with
+  `KUBERNETES_VIRTUAL_GPUS=true`, where it writes one row per pod
+  ([kubernetes.go at 4.8.4](https://github.com/NVIDIA/dcgm-exporter/blob/4.8.4/internal/pkg/transformation/kubernetes.go)).
+
+From the same source, DCGM has no value for a GPU until its first fault, and
+the exporter then serves nothing for it. There is no `gpu_xid` record, so
+ANM-009 counts as not evaluated, which does not mean that there was no fault.
+Not confirmed on real hardware: that, how long a value stays, and on which MIG
+rows a fault of the whole GPU shows. An exporter with its own metric list serves the field
+only if the list has it. The optional `DCGM_EXP_XID_ERRORS_COUNT` and
+`_TOTAL` counters are not read.
+
+`--ignore-namespaces` also applies to ANM-008 and ANM-009.
 
 ## Running it
 

@@ -72,3 +72,16 @@ func TestAnomalyNotesARecordingWithoutStates(t *testing.T) {
 		t.Errorf("%q", out)
 	}
 }
+
+// A pod whose utilization is never there is named, not called idle. The name
+// comes from the recording, so it is escaped.
+func TestAnomalyNotesPodsWithoutUtilization(t *testing.T) {
+	var in string
+	for _, at := range []string{"12:00", "12:02"} {
+		in += `{"schemaVersion":"1","type":"pod","source":"kube","time":"2026-03-01T` + at + `:00Z","node":"n","namespace":"t","pod":"p\u001b[31m","gpuRequest":1}` + "\n"
+	}
+	code, out, _ := anomalyOn(t, in, "--idle-after", "1m")
+	if code != 0 || !strings.Contains(out, "utilization samples are missing for 1 pod(s)") || strings.Contains(out, "ANM-008 score") || strings.ContainsRune(out, 0x1b) {
+		t.Errorf("exit %d, %q", code, out)
+	}
+}

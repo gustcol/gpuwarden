@@ -4,12 +4,14 @@
 package telemetry
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"sort"
 )
 
@@ -20,7 +22,22 @@ const (
 	metricGPUUtil      = "DCGM_FI_DEV_GPU_UTIL"       // percent, up to 4.8.4
 	metricFBUsedBytes  = "DCGM_FI_DEV_FB_USED_BYTES"  // bytes, from 4.9.0
 	metricGPUUtilRatio = "DCGM_FI_DEV_GPU_UTIL_RATIO" // 0 to 1, from 4.9.0
+	// The last Xid code, 4.9.0 renamed it too.
+	metricXid    = "DCGM_FI_DEV_XID_ERRORS" // up to 4.8.4
+	metricXidNew = "DCGM_FI_DEV_XID_ERROR"  // from 4.9.0
 )
+
+// maxXid bounds a code. Real ones have three digits, and DCGM's markers for a
+// missing value are far above.
+const maxXid = 1 << 20
+
+// DCGMXid is the last Xid code of a GPU or MIG instance. Namespace and Pod are
+// empty when the exporter labels it with no pod.
+type DCGMXid struct {
+	GPU, Instance, UUID string
+	Namespace, Pod      string
+	Code                int
+}
 
 // ErrNoGPUMetrics means the exporter answered but served no usable value
 // under any metric name the agent reads. It is missing coverage, not an idle
@@ -46,6 +63,9 @@ type DCGMScrape struct {
 	// HasFB and HasUtil say whether any GPU had a usable value for memory and
 	// for utilization, attributed to a pod or not.
 	HasFB, HasUtil bool
+	// Xids are the fault codes, one per GPU, instance and pod. They are there
+	// also when the scrape holds no usage.
+	Xids []DCGMXid
 }
 
 // FetchDCGM scrapes the DCGM exporter and returns usage by pod. Samples with
@@ -177,7 +197,14 @@ func UsageFromSamples(samples []Sample) DCGMScrape {
 	m := map[key]*dcgmSlot{}
 	var slots []*dcgmSlot // in the order first seen
 	var sc DCGMScrape
+	xids := xidSamples{}
 	for _, s := range samples {
+		if s.Name == metricXid || s.Name == metricXidNew {
+			if !xids.add(s) {
+				sc.Invalid++
+			}
+			continue
+		}
 		v, isFB, known, ok := dcgmValue(s.Name, s.Value)
 		if !known {
 			continue
@@ -230,7 +257,50 @@ func UsageFromSamples(samples []Sample) DCGMScrape {
 		return a.GPU < b.GPU
 	})
 	sc.Usage = out
+	sc.Xids = xids.list()
 	return sc
+}
+
+type xidKey struct{ gpu, instance, ns, pod string }
+
+type xidValue struct {
+	x     DCGMXid
+	isNew bool // from the new name
+}
+
+// xidSamples holds one value per GPU, instance and pod. Rows that differ only
+// in the container or the vGPU are the same fault.
+type xidSamples map[xidKey]xidValue
+
+// add reports whether the value can be used.
+func (m xidSamples) add(s Sample) bool {
+	// NaN fails the first test.
+	if !(s.Value >= 0 && s.Value <= maxXid) || s.Value != math.Trunc(s.Value) {
+		return false
+	}
+	ns := firstLabel(s.Labels, "namespace", "exported_namespace")
+	pod := firstLabel(s.Labels, "pod", "exported_pod")
+	if pod == "" || ns == "" {
+		ns, pod = "", ""
+	}
+	k := xidKey{s.Labels["gpu"], s.Labels["GPU_I_ID"], ns, pod}
+	isNew := s.Name == metricXidNew
+	if old, ok := m[k]; ok && old.isNew && !isNew {
+		return true
+	}
+	m[k] = xidValue{DCGMXid{GPU: k.gpu, Instance: k.instance, UUID: s.Labels["UUID"], Namespace: ns, Pod: pod, Code: int(s.Value)}, isNew}
+	return true
+}
+
+func (m xidSamples) list() []DCGMXid {
+	var out []DCGMXid
+	for _, v := range m {
+		out = append(out, v.x)
+	}
+	slices.SortFunc(out, func(a, b DCGMXid) int {
+		return cmp.Or(cmp.Compare(a.GPU, b.GPU), cmp.Compare(a.Instance, b.Instance), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Pod, b.Pod))
+	})
+	return out
 }
 
 func firstLabel(l map[string]string, names ...string) string {

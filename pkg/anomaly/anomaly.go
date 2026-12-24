@@ -2,12 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package anomaly finds odd GPU use in recorded telemetry. It has no machine
-// learning in it. Two kinds of checks run:
+// learning in it. Three kinds of checks run:
 //
 //   - rules, which compare usage with what the pod asked for (a pod that
 //     requests no GPU should not use one);
 //   - a robust baseline per (node, namespace, metric): median and MAD over a
-//     sliding window, plus an EWMA to catch slow rises.
+//     sliding window, plus an EWMA to catch slow rises;
+//   - reports, which are not about misuse: GPUs held and left idle, and
+//     driver faults.
 //
 // Every finding carries a severity, a score from 0 to 100 and a reason in
 // plain language. The same input always gives the same output.
@@ -98,6 +100,11 @@ type Config struct {
 	// MinFBMiB and MinUtil are the smallest usage the rules count as use.
 	MinFBMiB float64
 	MinUtil  float64
+	// IdleAfter is how much sampled idle time makes a pod with a GPU request
+	// idle (ANM-008), and IdleUtil the utilization below which a sample is
+	// idle.
+	IdleAfter time.Duration
+	IdleUtil  float64
 }
 
 // DefaultConfig returns the defaults documented in docs/TELEMETRY.md.
@@ -111,6 +118,8 @@ func DefaultConfig() Config {
 		Exemptions: DefaultExemptions(),
 		MinFBMiB:   1,
 		MinUtil:    1,
+		IdleAfter:  time.Hour,
+		IdleUtil:   1,
 	}
 }
 
@@ -163,7 +172,9 @@ func Analyze(recs []telemetry.Record, cfg Config) []Finding {
 	if cfg.Sustain <= 0 {
 		cfg.Sustain = d.Sustain
 	}
-	e := &engine{cfg: cfg, series: map[string]*series{}, found: map[string]*Finding{}}
+	cfg = cfg.withIdleDefaults()
+	e := &engine{cfg: cfg, series: map[string]*series{}, found: map[string]*Finding{},
+		idle: newIdleTracker(cfg), xid: xidTracker{last: map[gpuKey]int{}, held: map[gpuKey]holders{}, rounds: map[string]time.Time{}}}
 	e.hostAllow = map[string]bool{}
 	for _, h := range cfg.HostAllow {
 		e.hostAllow[h] = true
@@ -173,29 +184,57 @@ func Analyze(recs []telemetry.Record, cfg Config) []Finding {
 		e.ignore[ns] = true
 	}
 
-	type tickKey struct {
+	for _, r := range byRound(recs) {
+		e.tick(r.t, r.node, r.recs)
+		e.idleRound(r.t, r.node, r.recs)
+		e.xidRound(r.t, r.node, r.recs)
+	}
+	return e.results()
+}
+
+func (cfg Config) withIdleDefaults() Config {
+	d := DefaultConfig()
+	if cfg.IdleAfter <= 0 {
+		cfg.IdleAfter = d.IdleAfter
+	}
+	if !(cfg.IdleUtil > 0) {
+		cfg.IdleUtil = d.IdleUtil
+	}
+	return cfg
+}
+
+// round is the records of one node at one time.
+type round struct {
+	t    time.Time
+	node string
+	recs []telemetry.Record
+}
+
+// byRound groups records into rounds, in time order.
+func byRound(recs []telemetry.Record) []round {
+	type key struct {
 		t    time.Time
 		node string
 	}
-	ticks := map[tickKey][]telemetry.Record{}
-	var keys []tickKey
+	at := map[key]int{}
+	var out []round
 	for _, r := range recs {
-		k := tickKey{r.Time, r.Node}
-		if _, ok := ticks[k]; !ok {
-			keys = append(keys, k)
+		k := key{r.Time, r.Node}
+		i, ok := at[k]
+		if !ok {
+			i = len(out)
+			at[k] = i
+			out = append(out, round{t: r.Time, node: r.Node})
 		}
-		ticks[k] = append(ticks[k], r)
+		out[i].recs = append(out[i].recs, r)
 	}
-	sort.SliceStable(keys, func(i, j int) bool {
-		if !keys[i].t.Equal(keys[j].t) {
-			return keys[i].t.Before(keys[j].t)
+	sort.SliceStable(out, func(i, j int) bool {
+		if !out[i].t.Equal(out[j].t) {
+			return out[i].t.Before(out[j].t)
 		}
-		return keys[i].node < keys[j].node
+		return out[i].node < out[j].node
 	})
-	for _, k := range keys {
-		e.tick(k.t, k.node, ticks[k])
-	}
-	return e.results()
+	return out
 }
 
 type podKey struct{ ns, pod string }
@@ -213,6 +252,8 @@ type engine struct {
 	series    map[string]*series
 	found     map[string]*Finding
 	order     []string
+	idle      *idleTracker
+	xid       xidTracker
 }
 
 func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {

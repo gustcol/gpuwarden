@@ -119,6 +119,17 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 		enabled++
 		sc, err := FetchDCGM(ctx, a.cfg.Client, a.cfg.DCGMURL)
 		a.dcgmCoverage(sc, err)
+		// A fault counts also when the scrape held no usage metric.
+		for _, x := range sc.Xids {
+			r := base
+			r.Type, r.Source = TypeGPUXid, SourceDCGM
+			r.Namespace, r.Pod = x.Namespace, x.Pod
+			r.GPU, r.GPUInstance, r.GPUUUID, r.Xid = x.GPU, x.Instance, x.UUID, ip(x.Code)
+			if p, ok := byName[[2]string{x.Namespace, x.Pod}]; ok {
+				r.PodUID = p.UID
+			}
+			recs = append(recs, r)
+		}
 		if err != nil {
 			failed++
 		} else {

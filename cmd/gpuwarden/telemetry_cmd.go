@@ -100,12 +100,14 @@ func runAnomaly(args []string) (code int) {
 	minSamples := fs.Int("min-samples", d.MinSamples, "samples needed before the baseline is used")
 	k := fs.Float64("k", d.K, "spike threshold in robust standard deviations (MAD based)")
 	ignore := fs.String("ignore-namespaces", "", "comma separated namespaces that every rule skips. Risky: a tenant who can create such a namespace hides its GPU use. Default: none")
+	idleAfter := fs.Duration("idle-after", d.IdleAfter, "report a pod that holds GPUs idle for this long (ANM-008)")
+	idleUtil := fs.Float64("idle-util", d.IdleUtil, "GPU utilization in percent below which a sample is idle (ANM-008)")
 	hostAllow := fs.String("host-allow", "", "comma separated comm names or exe paths of host processes that may hold a GPU device (ANM-006). Default: none")
 	metrics := metricsFlags(fs, "anomaly")
 	_ = fs.Parse(args)
 	defer func() { code = metrics.finish(code) }()
 	if *in == "" || (*format != "text" && *format != "json") {
-		fmt.Fprintln(os.Stderr, asProg("usage: gpuwarden anomaly --in <telemetry.jsonl> [--format text|json] [--fail-on low|medium|high] [--metrics <file> [--metrics-namespaces]]  (default fail-on: never)"))
+		fmt.Fprintln(os.Stderr, asProg("usage: gpuwarden anomaly --in <telemetry.jsonl> [--format text|json] [--fail-on low|medium|high] [--idle-after 1h] [--idle-util 1] [--metrics <file> [--metrics-namespaces]]  (default fail-on: never)"))
 		return 2
 	}
 	switch {
@@ -117,6 +119,12 @@ func runAnomaly(args []string) (code int) {
 		return 2
 	case !(*k > 0) || math.IsInf(*k, 0):
 		fmt.Fprintf(os.Stderr, "error: --k must be a number greater than 0 (got %v)\n", *k)
+		return 2
+	case *idleAfter <= 0:
+		fmt.Fprintf(os.Stderr, "error: --idle-after must be greater than 0 (got %v)\n", *idleAfter)
+		return 2
+	case !(*idleUtil > 0 && *idleUtil <= 100):
+		fmt.Fprintf(os.Stderr, "error: --idle-util must be above 0 and at most 100 (got %v)\n", *idleUtil)
 		return 2
 	}
 	var threshold anomaly.Severity
@@ -155,6 +163,7 @@ func runAnomaly(args []string) (code int) {
 	}
 	cfg := d
 	cfg.Window, cfg.MinSamples, cfg.K = *window, *minSamples, *k
+	cfg.IdleAfter, cfg.IdleUtil = *idleAfter, *idleUtil
 	cfg.IgnoreNamespaces = splitList(*ignore)
 	cfg.HostAllow = splitList(*hostAllow)
 	findings := anomaly.Analyze(recs, cfg)
@@ -168,6 +177,10 @@ func runAnomaly(args []string) (code int) {
 	}
 	if note := telemetry.NoStateNote(recs); note != "" {
 		notes = append(notes, note)
+	}
+	if pods := anomaly.Assess(recs, cfg).IdleNotJudged; len(pods) > 0 {
+		notes = append(notes, fmt.Sprintf("utilization samples are missing for %d pod(s) that held GPUs (%s), so ANM-008 did not judge all of their time. That is not a sign that they were busy or idle.",
+			len(pods), strings.Join(pods[:min(len(pods), 3)], ", ")))
 	}
 	if *format == "json" {
 		enc := json.NewEncoder(os.Stdout)

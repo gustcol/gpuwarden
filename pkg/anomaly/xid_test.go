@@ -1,0 +1,172 @@
+// Copyright 2026 Brainiacs B.V.
+// SPDX-License-Identifier: Apache-2.0
+
+package anomaly
+
+import (
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/telemetry"
+)
+
+func xidRec(minute int, gpu, ns, pod string, code int) telemetry.Record {
+	return telemetry.Record{Type: telemetry.TypeGPUXid, Time: idleStart.Add(time.Duration(minute) * time.Minute), Node: "n", GPU: gpu, GPUUUID: "GPU-" + gpu, Namespace: ns, Pod: pod, Xid: &code}
+}
+
+func xids(fs []Finding) []Finding {
+	return slices.DeleteFunc(slices.Clone(fs), func(f Finding) bool { return f.ID != IDXid })
+}
+
+func pods(fs []Finding) string {
+	var out []string
+	for _, f := range xids(fs) {
+		out = append(out, f.Namespace+"/"+f.Pod)
+	}
+	slices.Sort(out)
+	return strings.Join(out, " ")
+}
+
+// The pod that faulted is often gone by the round that shows the fault.
+func TestXidNamesThePodOfTheRoundBefore(t *testing.T) {
+	fs := xids(Analyze([]telemetry.Record{
+		xidRec(0, "0", "a", "p", 0),
+		xidRec(1, "0", "", "", 31),
+		xidRec(2, "0", "c", "later", 31),
+		xidRec(3, "0", "c", "later", 31),
+	}, DefaultConfig()))
+	if len(fs) != 1 || fs[0].Pod != "p" || fs[0].Namespace != "a" || fs[0].Severity != Medium || fs[0].Count != 1 {
+		t.Fatalf("findings = %+v", fs)
+	}
+	if !strings.Contains(fs[0].Reason, "Xid 31") || !strings.Contains(fs[0].Reason, "a/p") {
+		t.Errorf("reason = %s", fs[0].Reason)
+	}
+}
+
+func TestXidOnASharedGPUNamesAllAndBlamesNone(t *testing.T) {
+	recs := []telemetry.Record{
+		utilRec(idleStart, "a", "p", "0", 5), utilRec(idleStart, "b", "q", "0", 5), utilRec(idleStart, "z", "other", "1", 5),
+		xidRec(0, "0", "a", "p", 0),
+		xidRec(1, "0", "a", "p", 43), xidRec(1, "0", "b", "q", 43),
+	}
+	fs := Analyze(recs, DefaultConfig())
+	if got := pods(fs); got != "a/p b/q" {
+		t.Fatalf("pods = %q", got)
+	}
+	for _, f := range xids(fs) {
+		if !strings.Contains(f.Reason, "a/p") || !strings.Contains(f.Reason, "b/q") || !strings.Contains(f.Reason, "does not say which") {
+			t.Errorf("reason = %s", f.Reason)
+		}
+	}
+}
+
+func TestXidSameValueIsNotANewFault(t *testing.T) {
+	fs := xids(Analyze([]telemetry.Record{
+		xidRec(0, "0", "a", "p", 0), xidRec(1, "0", "a", "p", 13), xidRec(2, "0", "a", "p", 13), xidRec(3, "0", "a", "p", 13),
+		// Another code, then nothing, then the first code again.
+		xidRec(4, "0", "a", "p", 31), xidRec(5, "0", "a", "p", 0), xidRec(6, "0", "a", "p", 13),
+	}, DefaultConfig()))
+	got := map[string]int{}
+	for _, f := range fs {
+		got[f.Subject] = f.Count
+	}
+	if len(got) != 2 || got["gpu:GPU-0:xid:13"] != 2 || got["gpu:GPU-0:xid:31"] != 1 {
+		t.Errorf("faults = %v", got)
+	}
+}
+
+// What the GPU held before the recording started cannot be dated.
+func TestXidAlreadyThereAtTheStart(t *testing.T) {
+	fs := xids(Analyze([]telemetry.Record{xidRec(0, "0", "a", "p", 31), xidRec(1, "0", "a", "p", 31)}, DefaultConfig()))
+	if len(fs) != 1 || fs[0].Severity != Low || !strings.Contains(fs[0].Reason, "may be older") {
+		t.Errorf("findings = %+v", fs)
+	}
+}
+
+func TestXidWithoutPodZeroAndEmpty(t *testing.T) {
+	if fs := xids(Analyze([]telemetry.Record{xidRec(0, "0", "a", "p", 0), {Type: telemetry.TypeGPUXid, Node: "n", GPU: "1"}}, DefaultConfig())); len(fs) != 0 {
+		t.Errorf("findings = %+v", fs)
+	}
+	fs := xids(Analyze([]telemetry.Record{xidRec(0, "0", "", "", 0), xidRec(1, "0", "", "", 79)}, DefaultConfig()))
+	if len(fs) != 1 || fs[0].Pod != "" || fs[0].Node != "n" || !strings.Contains(fs[0].Reason, "no pod") {
+		t.Errorf("findings = %+v", fs)
+	}
+	// A holder from long ago is not "at the time".
+	fs = xids(Analyze([]telemetry.Record{xidRec(0, "0", "a", "old", 0), xidRec(60, "0", "", "", 79)}, DefaultConfig()))
+	if len(fs) != 1 || fs[0].Pod != "" {
+		t.Errorf("after an hour without records: %+v", fs)
+	}
+}
+
+// A MIG instance has its own value and its own pods.
+func TestXidPerMIGInstance(t *testing.T) {
+	mig := func(minute int, inst, pod string, code int) telemetry.Record {
+		r := xidRec(minute, "0", "a", pod, code)
+		r.GPUInstance = inst
+		return r
+	}
+	fs := Analyze([]telemetry.Record{
+		mig(0, "1", "one", 0), mig(0, "2", "two", 13),
+		mig(1, "1", "one", 31), mig(1, "2", "two", 13),
+		mig(2, "1", "one", 31), mig(2, "2", "two", 13),
+	}, DefaultConfig())
+	var got []string
+	for _, f := range xids(fs) {
+		got = append(got, f.Pod+":"+f.Subject+":"+string(f.Severity))
+	}
+	slices.Sort(got)
+	if want := "one:gpu:GPU-0/1:xid:31:medium two:gpu:GPU-0/2:xid:13:low"; strings.Join(got, " ") != want {
+		t.Errorf("findings = %v", got)
+	}
+}
+
+func TestAssessXid(t *testing.T) {
+	cfg := DefaultConfig()
+	usage := utilRec(idleStart, "a", "p", "0", 5)
+	if c := Assess([]telemetry.Record{usage}, cfg); !slices.Contains(c.NotEvaluated, IDXid) {
+		t.Errorf("no xid records: %+v", c)
+	}
+	if c := Assess([]telemetry.Record{usage, xidRec(0, "0", "a", "p", 0)}, cfg); !slices.Contains(c.Evaluated, IDXid) {
+		t.Errorf("served: %+v", c)
+	}
+	other := usage
+	other.Node = "m"
+	if c := Assess([]telemetry.Record{usage, other, xidRec(0, "0", "a", "p", 0)}, cfg); !slices.Contains(c.Partial, IDXid) {
+		t.Errorf("one node without: %+v", c)
+	}
+}
+
+// DCGM serves no value for a GPU until its first fault, and drops it again in
+// time. A value that appears for a GPU seen before without one is new.
+func TestXidAppearingValueIsNew(t *testing.T) {
+	fs := xids(Analyze([]telemetry.Record{
+		utilRec(idleStart, "a", "p", "0", 5),
+		xidRec(1, "0", "a", "p", 31),
+	}, DefaultConfig()))
+	if len(fs) != 1 || fs[0].Severity != Medium || fs[0].Pod != "p" {
+		t.Errorf("first fault: %+v", fs)
+	}
+	fs = xids(Analyze([]telemetry.Record{
+		xidRec(0, "0", "a", "p", 0), xidRec(1, "0", "a", "p", 31),
+		utilRec(idleStart.Add(2*time.Minute), "a", "p", "0", 5),
+		xidRec(3, "0", "a", "p", 31),
+	}, DefaultConfig()))
+	if len(fs) != 1 || fs[0].Count != 2 {
+		t.Errorf("gone and back: %+v", fs)
+	}
+}
+
+// A GPU with no pod and no value leaves no record. The pod of an older round
+// held it then, not in the round before.
+func TestXidOnlyTheRoundBefore(t *testing.T) {
+	fs := xids(Analyze([]telemetry.Record{
+		xidRec(0, "0", "a", "gone", 0),
+		invRec(idleStart.Add(time.Minute), "a", "web", 0),
+		xidRec(2, "0", "", "", 79),
+	}, DefaultConfig()))
+	if len(fs) != 1 || fs[0].Pod != "" {
+		t.Errorf("findings = %+v", fs)
+	}
+}
