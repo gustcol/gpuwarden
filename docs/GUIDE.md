@@ -518,7 +518,11 @@ gpuwarden scan --live --tenant-label example.com/tenant \
   --platform-subjects User:kube-apiserver,User:k3s-cloud-controller-manager
 ```
 
-The refusal writes out the values to use. Check each one first. A declared name
+The refusal names up to ten subjects with their grants and writes out the
+values for those. With more, declare them and scan again. It never suggests a
+namespace that carries the label, is in the tenant map or in
+`tenantNamespaces`, nor a user or group that a RoleBinding names in one of
+them. The scan can miss that a name is a tenant's, so check each one first. A declared name
 is trusted wherever a binding names it, so declare it only if no tenant can sign
 in with it, and keep your identity provider from handing it out. Names are
 exact. Wildcards, `system:authenticated` and the other names that stand for
@@ -559,7 +563,9 @@ node and read the tokens of platform pods on it, and the label with them. And a
 cert-manager `Certificate` can name a `ClusterIssuer`, which matters if the
 cluster accepts that CA for logins. Check both before you rely on a label.
 
-This feature has not run on a live cluster or against a real Capsule.
+The plain label has run on a live k3s v1.35.12 with the GPU Operator. Without
+the two users above it was refused, and with them two labeled namespaces were
+grouped into one tenant. It has not run against a real Capsule.
 
 The scan can't see everything that writes a label. Access outside RBAC (cloud
 IAM, an authorization webhook) is invisible to it, and so is who wrote the label

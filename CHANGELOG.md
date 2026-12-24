@@ -18,6 +18,8 @@ the text of the GitHub release. The version rules are in
 
 - When a tenant label is refused, the reason writes out the
   `--platform-namespaces` and `--platform-subjects` values that would be needed.
+  It never suggests a namespace, user or group that the scan can see is a
+  tenant's.
 
 ## 0.2.0 - 2026-12-24
 

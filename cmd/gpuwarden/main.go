@@ -388,6 +388,9 @@ func scan(args []string) (code int) {
 	platformNS = eff.PlatformNamespaces
 	slurmNS = uniqueSorted(append(slurmNS.list(), eff.SlurmNamespaces...))
 	*failOn = eff.FailOn
+	// Only the flag is refused for a Slurm or InfiniBand scan: a config file
+	// may be shared with the Kubernetes scans.
+	subjectFlag := len(platformSubjects) > 0
 	for _, s := range platformSubjects {
 		if err := rules.ValidPlatformSubject(s); err != nil {
 			fmt.Fprintln(os.Stderr, "error: --platform-subjects:", err)
@@ -395,7 +398,7 @@ func scan(args []string) (code int) {
 		}
 	}
 	platformSubjects = uniqueSorted(append(platformSubjects, eff.PlatformSubjects...))
-	if (*tenantLabel != "" || *tenantMapFile != "" || len(platformSubjects) > 0) && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "") {
+	if (*tenantLabel != "" || *tenantMapFile != "" || subjectFlag) && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "") {
 		fmt.Fprintln(os.Stderr, "error: --tenant-label, --tenant-map and --platform-subjects are about Kubernetes and do not apply to a Slurm or InfiniBand scan")
 		return 2
 	}

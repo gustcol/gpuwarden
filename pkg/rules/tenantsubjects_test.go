@@ -4,6 +4,7 @@
 package rules_test
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -143,6 +144,83 @@ func TestValidPlatformSubject(t *testing.T) {
 		"Group:system:serviceaccounts:blue", "User:system:serviceaccount:blue:ci", "User:system:anonymous", "User: alice", "User:alice ", "User:a\nb"} {
 		if rules.ValidPlatformSubject(bad) == nil {
 			t.Errorf("%q is accepted", bad)
+		}
+	}
+}
+
+// Where the scan has evidence that a user, group or namespace is a tenant's,
+// the refusal never suggests declaring it.
+func TestTenantLabelAdviceNeverNamesATenant(t *testing.T) {
+	patch := func(subject string) string {
+		return grant("ClusterRoleBinding", "", "", "namespaces", "patch", subject)
+	}
+	bound := func(ns, subject string) string { return grant("RoleBinding", ns, "", "pods", "get", subject) }
+	group := "{kind: Group, name: red-devs}"
+	inBlue := func(o *rules.Options) { o.TenantMap = map[string]string{"blue": "red"} }
+	listed := func(o *rules.Options) { o.TenantNamespaces = []string{"red-*", "blue"} }
+	for name, c := range map[string]struct {
+		extra  string
+		option func(*rules.Options)
+	}{
+		"group bound in a labelled namespace": {bound("red-1", group) + patch(group), nil},
+		"user bound in a mapped namespace":    {bound("blue", userLee) + patch(userLee), inBlue},
+		"user bound in a tenant namespace":    {bound("blue", userLee) + patch(userLee), listed},
+		"account of a labelled namespace":     {patch("{kind: ServiceAccount, name: ci, namespace: red-1}"), nil},
+		"account of a mapped namespace":       {patch(blueSA), inBlue},
+		"account of a tenant namespace":       {patch(blueSA), listed},
+		"group of a mapped namespace":         {patch("{kind: Group, name: 'system:serviceaccounts:blue'}"), inBlue},
+	} {
+		o := byLabel()
+		if c.option != nil {
+			c.option(&o)
+		}
+		reason := groupingOf(t, labelCluster()+c.extra, o).LabelNotUsed
+		if !strings.Contains(reason, "--tenant-map") || strings.Contains(reason, "--platform-") {
+			t.Errorf("%s: %s", name, reason)
+		}
+	}
+}
+
+// What the advice names has its grant in the same text, and a user is not
+// pushed out of sight by many accounts of one namespace.
+func TestTenantLabelAdviceNamesWhatIsShown(t *testing.T) {
+	m := labelCluster() + "---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata: {name: relabel}\nrules: [{apiGroups: [''], resources: [pods], verbs: [patch]}]\n"
+	bind := func(i int, subject string) {
+		m += bindTo("ClusterRoleBinding", "", "ClusterRole", "relabel", subject)
+		m = strings.Replace(m, "name: bound}", fmt.Sprintf("name: b%d}", i), 1)
+	}
+	for i := range 12 {
+		bind(i, fmt.Sprintf("{kind: ServiceAccount, name: sa%02d, namespace: ops}", i))
+	}
+	bind(12, "{kind: User, name: zed}")
+	reason := groupingOf(t, m, byLabel()).LabelNotUsed
+	if !strings.Contains(reason, "User zed may patch pods") || !strings.Contains(reason, "--platform-subjects User:zed") {
+		t.Errorf("one account a namespace and every user come first: %s", reason)
+	}
+	for i := range 12 {
+		bind(20+i, fmt.Sprintf("{kind: User, name: u%02d}", i))
+	}
+	reason = groupingOf(t, m, byLabel()).LabelNotUsed
+	shown, advice, _ := strings.Cut(reason, ". ")
+	_, names, _ := strings.Cut(advice, "--platform-subjects ")
+	names, _, _ = strings.Cut(names, ",")
+	for _, v := range strings.FieldsFunc(advice, func(r rune) bool { return r == ' ' || r == ',' }) {
+		if user, ok := strings.CutPrefix(v, "User:"); ok && !strings.Contains(shown, "User "+user+" may") {
+			t.Errorf("%s is suggested without its grant: %s", v, reason)
+		}
+	}
+	if names == "" || !strings.Contains(advice, "scan again") {
+		t.Errorf("advice: %s", advice)
+	}
+}
+
+// A name that neither the flag nor the config file takes leaves only the map.
+func TestTenantLabelAdviceForRefusedNames(t *testing.T) {
+	for _, name := range []string{"'*'", "a*b", "'eve '"} {
+		extra := grant("ClusterRoleBinding", "", "", "pods", "patch", "{kind: User, name: "+name+"}")
+		reason := groupingOf(t, labelCluster()+extra, byLabel()).LabelNotUsed
+		if strings.Contains(reason, "platformSubjects") || strings.Contains(reason, "--platform-subjects") || !strings.Contains(reason, "--tenant-map") {
+			t.Errorf("%s: %s", name, reason)
 		}
 	}
 }

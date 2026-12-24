@@ -34,3 +34,24 @@ func TestScanPlatformSubjects(t *testing.T) {
 		}
 	}
 }
+
+// A config file shared with the Kubernetes scans does not stop another scan,
+// and the controls reading says who was trusted.
+func TestPlatformSubjectsElsewhere(t *testing.T) {
+	dir, cfg := t.TempDir(), t.TempDir()
+	writeFile(t, dir, "m.yaml", twoNamespaces)
+	writeFile(t, cfg, "scan.yaml", "platformSubjects: ['User:kube-apiserver']\n")
+	config := filepath.Join(cfg, "scan.yaml")
+	_, _, errOut := capture(t, func() int {
+		return run([]string{"scan", "--slurm-dir", "../../test/fixtures/slurm/bad", "--config", config})
+	})
+	if strings.Contains(errOut, "--platform-subjects") {
+		t.Errorf("slurm: %s", errOut)
+	}
+	out := filepath.Join(cfg, "r.json")
+	capture(t, func() int { return run([]string{"scan", "--dir", dir, "--config", config, "--json", out}) })
+	_, text, _ := capture(t, func() int { return run([]string{"controls", "--results", out}) })
+	if !strings.Contains(text, "1 users or groups were declared") {
+		t.Errorf("controls:\n%s", text)
+	}
+}
