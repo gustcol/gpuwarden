@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gustcol/gpuwarden/internal/costtest"
 	"github.com/gustcol/gpuwarden/pkg/anomaly"
 	"github.com/gustcol/gpuwarden/pkg/telemetry"
 )
@@ -605,9 +606,5 @@ func TestManyShortJobsAndFlowsStayFast(t *testing.T) {
 	if err := d.AddSacct("s", s.String(), time.UTC); err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now()
-	Analyze(d, DefaultConfig())
-	if el := time.Since(start); el > 5*time.Second {
-		t.Errorf("took %s", el)
-	}
+	costtest.Within(t, "analyze", 5*time.Second, func() { Analyze(d, DefaultConfig()) })
 }

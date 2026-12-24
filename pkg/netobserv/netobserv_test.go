@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gustcol/gpuwarden/internal/costtest"
 	"github.com/gustcol/gpuwarden/pkg/correlate"
 )
 
@@ -470,18 +471,43 @@ func TestLimits(t *testing.T) {
 // Many records that all overlap must not make the work grow with the square
 // of their number.
 func TestOverlappingRecordsStayCheap(t *testing.T) {
-	var rs []any
+	var mixed, noAgent []any
 	for i := 0; i < 50_000; i++ {
-		rs = append(rs, flow(0, podA, ext, 1, srcA, m{"Packets": i}),
+		mixed = append(mixed, flow(0, podA, ext, 1, srcA, m{"Packets": i}),
 			flow(0, podA, ext, 1, srcA, m{"Packets": i, "AgentIP": nodeB}),
 			flow(0, podA, ext, 1, srcA, m{"Packets": i, "AgentIP": nil}))
 	}
-	start := time.Now()
-	out, _ := convert(t, defaults(), rs...)
-	// The records of one agent add up; the other observers saw the same.
-	if len(out) != 50_000 || time.Since(start) > time.Minute {
-		t.Fatalf("%d records in %s", len(out), time.Since(start))
+	// Without an agent address each of these starts a lane of its own.
+	for i := 0; i < 150_000; i++ {
+		noAgent = append(noAgent, flow(0, podA, ext, 1, srcA, m{"Packets": i, "AgentIP": nil}))
 	}
+	// The records of one agent add up; the other observers saw the same.
+	if out := cheaply(t, "three observers", 15*time.Second, mixed); len(out) != 50_000 {
+		t.Fatalf("%d records", len(out))
+	}
+	if out := cheaply(t, "no agent address", 15*time.Second, noAgent); len(out) == 0 {
+		t.Fatal("no records")
+	}
+}
+
+// cheaply converts the records within the limit. Only the converter is
+// measured, not the writing of its input.
+func cheaply(t *testing.T, what string, limit time.Duration, rs []any) (out []correlate.Flow) {
+	t.Helper()
+	in := strings.NewReader(lines(rs...))
+	var st Stats
+	var err error
+	costtest.Within(t, what, limit, func() {
+		c := New(defaults())
+		if err = c.Read(in); err == nil {
+			out, st = c.Finish()
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkTotals(t, st)
+	return out
 }
 
 func FuzzRead(f *testing.F) {

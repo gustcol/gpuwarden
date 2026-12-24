@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gustcol/gpuwarden/internal/costtest"
 	"github.com/gustcol/gpuwarden/pkg/scan"
 )
 
@@ -173,15 +174,12 @@ func TestManyObjectsOfEveryKind(t *testing.T) {
 				b.WriteString(shape(i))
 			}
 			in := text(b.String())
-			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+			// The deadline only ends a run that would not end by itself.
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
-			start := time.Now()
-			_, err := scan.Run(ctx, in, scan.Options{})
-			d := time.Since(start)
-			t.Logf("%d KiB took %s: %.80v", b.Len()>>10, d, err)
-			if d > 20*time.Second {
-				t.Errorf("Run needed %s", d)
-			}
+			var err error
+			costtest.Within(t, "Run", 20*time.Second, func() { _, err = scan.Run(ctx, in, scan.Options{}) })
+			t.Logf("%d KiB: %.80v", b.Len()>>10, err)
 			stopsInTime(t, in, scan.Options{})
 		})
 	}
