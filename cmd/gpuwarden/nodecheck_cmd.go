@@ -65,6 +65,7 @@ func nodeCheck(args []string) (code int) {
 	details := fs.Bool("details", false, "add process IDs, user IDs and file names (json format)")
 	expect := fs.Bool("expect-confidential", false, "this node should have a confidential computing setup, so a missing part is CRITICAL")
 	confCompute := fs.String("conf-compute-file", "", "file with saved output of nvidia-smi conf-compute -q and -d, at most 24 hours old")
+	gpuMemory := fs.String("gpu-memory-file", "", "file with saved output of nvidia-smi --query-gpu (columns in docs/GUIDE.md), at most 24 hours old; turns on gpu-memory and gpu-iommu")
 
 	usageError := func(msg string) int {
 		fmt.Fprintln(os.Stderr, "error:", msg)
@@ -103,7 +104,8 @@ func nodeCheck(args []string) (code int) {
 	}
 	opt := nodecheck.Options{Root: *root, Timeout: *timeout, SlurmConfDir: *confDir,
 		MinUID: uint32(*minUID), EndingJob: *ending, Details: *details,
-		ExpectConfidential: *expect, ConfComputeFile: *confCompute}
+		ExpectConfidential: *expect, ConfComputeFile: *confCompute,
+		GPUMemoryFile: *gpuMemory}
 	if strings.Trim(*ending, "0123456789") != "" {
 		return usageError("--ending-job must be a job ID")
 	}

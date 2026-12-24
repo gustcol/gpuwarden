@@ -65,6 +65,11 @@ type Options struct {
 	// are still scanned like any other namespace. The list comes from the
 	// scanner's own input, which tenants cannot write.
 	PlatformNamespaces []string
+	// PlatformSubjects are users and groups the operator declared
+	// (--platform-subjects) to belong to the platform, as "User:name" or
+	// "Group:name", see ValidPlatformSubject. Only the tenant label check reads
+	// them: their grants don't count as a tenant's way to write the label.
+	PlatformSubjects []string
 	// SlurmNamespaces are namespaces the operator declared (--slurm-namespaces)
 	// to hold a Slurm cluster and no Kubernetes tenant. A webhook served from
 	// one is not a tenant's (GPW-034), policy webhooks need not cover it
@@ -337,8 +342,10 @@ type scope struct {
 	// system tells platform namespaces apart. It ignores --include-system
 	// and --namespace: those choose what to report on, not who is a tenant.
 	system func(ns string) bool
-	// declared holds Options.PlatformNamespaces.
-	declared map[string]bool
+	// declared holds Options.PlatformNamespaces, declaredSubjects
+	// Options.PlatformSubjects.
+	declared         map[string]bool
+	declaredSubjects map[string]bool
 	// slurm holds Options.SlurmNamespaces, clusters Options.SlurmClusters.
 	slurm    map[string]bool
 	clusters []model.SlurmCluster
@@ -434,6 +441,10 @@ func newScope(resources []model.Resource, o Options) *scope {
 		ordinaryHandlers: o.OrdinaryHandlers, includeSystem: o.IncludeSystem, namespaces: o.Namespaces, declared: map[string]bool{}}
 	for _, ns := range o.PlatformNamespaces {
 		sc.declared[ns] = true
+	}
+	sc.declaredSubjects = map[string]bool{}
+	for _, s := range o.PlatformSubjects {
+		sc.declaredSubjects[s] = true
 	}
 	sc.clusters, sc.slurm = o.SlurmClusters, map[string]bool{}
 	for _, ns := range o.SlurmNamespaces {
