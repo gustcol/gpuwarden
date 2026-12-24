@@ -52,6 +52,17 @@ If one team has several namespaces, as with Capsule, say so with
 sharing with itself. See
 [Tenants with several namespaces](docs/GUIDE.md#tenants-with-several-namespaces).
 
+### Or run the container image
+
+With Docker or Podman you don't need Go. Run this in a folder of manifests:
+
+```bash
+podman run --rm --network none --read-only --cap-drop all \
+  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.2.0 scan --dir /w
+```
+
+[What works in the image and what doesn't](docs/GUIDE.md#run-the-container-image).
+
 ## What it does
 
 | Command | What you get |
