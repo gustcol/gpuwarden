@@ -1243,13 +1243,13 @@
             {
               "id": "GPW-056",
               "shortDescription": {
-                "text": "GPU stack, scheduler or inference server runs a version with a known isolation flaw"
+                "text": "GPU stack, container runtime, scheduler or inference server runs a version with a known isolation flaw"
               },
               "fullDescription": {
-                "text": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe."
+                "text": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. containerd and CRI-O are read from the node status; a distribution build that may carry its own fixes is listed as not judged. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe."
               },
               "help": {
-                "text": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe."
+                "text": "Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. containerd and CRI-O are read from the node status; a distribution build that may carry its own fixes is listed as not judged. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe."
               },
               "defaultConfiguration": {
                 "level": "error"
