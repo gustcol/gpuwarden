@@ -92,6 +92,7 @@ OWN_SETTINGS = {
     "allow_uid",
     "skip",
     "conf_compute_file",
+    "gpu_memory_file",
     "expect_confidential",
     "node_timeout",
 }
@@ -239,6 +240,7 @@ def reject_missing_config(args: List[str]) -> None:
 @click.option("--allow-uid", help="node-check --allow-uid.")
 @click.option("--skip", help="node-check --skip.")
 @click.option("--conf-compute-file", help="node-check --conf-compute-file.")
+@click.option("--gpu-memory-file", help="node-check --gpu-memory-file.")
 @click.option("--expect-confidential", is_flag=True, help="node-check --expect-confidential.")
 @click.option("--node-timeout", help="node-check --timeout: 2s unless set, at most 30s.")
 def check_gpuwarden(
@@ -258,6 +260,7 @@ def check_gpuwarden(
     allow_uid: Optional[str],
     skip: Optional[str],
     conf_compute_file: Optional[str],
+    gpu_memory_file: Optional[str],
     expect_confidential: bool,
     node_timeout: Optional[str],
 ) -> None:
@@ -275,6 +278,7 @@ def check_gpuwarden(
         ("--allow-uid", allow_uid),
         ("--skip", skip),
         ("--conf-compute-file", conf_compute_file),
+        ("--gpu-memory-file", gpu_memory_file),
         ("--timeout", node_timeout),
     ):
         if value is not None:
