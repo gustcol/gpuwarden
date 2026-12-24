@@ -29,6 +29,9 @@ import (
 //   - patch answers with the patched object
 //   - deletecollection answers with the list of what it deleted
 //     (apiserver/pkg/registry/generic/registry/store.go, DeleteCollection)
+//   - a rule with resourceNames grants no deletecollection, because such a
+//     request has no name (apiserver/pkg/endpoints/request/requestinfo.go
+//     takes one from a field selector for list and watch only)
 //   - delete answers with a Status, except when the object has finalizers
 //     left. The caller can see to that: propagationPolicy Orphan or
 //     Foreground adds one, and Delete then answers with the object (same file,
@@ -61,7 +64,7 @@ func init() {
 		"slurm-key-read":   {checkSlurmKeyRead, rbac, []string{"Accounting"}},
 		"slurm-pod-access": {checkSlurmPodAccess, rbac, []string{"Pod"}},
 		"slurm-open-ports": {checkSlurmPorts, []string{"Namespace", "NetworkPolicy", kindCiliumPolicy, kindCiliumClusterPol},
-			[]string{"Accounting", "RestApi"}},
+			[]string{"Accounting", "RestApi", "AdminNetworkPolicy", "BaselineAdminNetworkPolicy", "ClusterNetworkPolicy"}},
 	} {
 		scanChecks[name] = scanCheck{run: onSlurmClusters(c.run)}
 		checkNeeds[name] = c.needs
@@ -83,6 +86,9 @@ func onSlurmClusters(run func(*scanInput, model.SlurmCluster) []hit) func(*scanI
 		}
 		var out []hit
 		for _, cl := range c.sc.clusters {
+			if !targets[id(cl.Object)] && c.sc.system(cl.Object.Namespace()) {
+				c.sc.unknown("%s was left out: it is in a system namespace", clusterName(cl))
+			}
 			if !targets[id(cl.Object)] || c.sc.stopped() {
 				continue
 			}
@@ -166,9 +172,16 @@ type slurmSubject struct {
 // slurmOutsiders are the subjects of a binding that are not the cluster's own:
 // everyone, the service accounts of other tenant namespaces, and the people a
 // RoleBinding in the namespace names. The accounts of the Slurm namespace
-// belong to the cluster, and people named cluster wide run the platform.
-func slurmOutsiders(sc *scope, b model.Resource, ns string) []slurmSubject {
-	var out []slurmSubject
+// belong to the cluster, and people named cluster wide run the platform. Those
+// are left out on trust and returned to be named, the accounts only where the
+// operator has not declared the namespace.
+func slurmOutsiders(sc *scope, b model.Resource, ns string) (out []slurmSubject, trusted []string) {
+	_, declared := sc.slurm[ns]
+	own := func(desc string) {
+		if !declared {
+			trusted = append(trusted, desc)
+		}
+	}
 	for _, s := range model.Slice(b, "subjects") {
 		kind, name, sns := model.Str(s, "kind"), model.Str(s, "name"), model.Str(s, "namespace")
 		if user, ok := strings.CutPrefix(name, "system:serviceaccount:"); ok && kind == "User" {
@@ -181,21 +194,29 @@ func slurmOutsiders(sc *scope, b model.Resource, ns string) []slurmSubject {
 		case isBroadSubject(kind, name):
 			out = append(out, slurmSubject{subjectDesc(kind, name), "", true})
 		case kind == "Group" && isGroup:
-			if group != ns && sc.grantee(group) {
+			if group == ns {
+				own(subjectDesc(kind, name))
+			} else if sc.grantee(group) {
 				out = append(out, slurmSubject{subjectDesc(kind, name), group, false})
 			}
 		case kind == "ServiceAccount":
 			if sns == "" {
 				sns = b.Namespace()
 			}
-			if sns != ns && sc.grantee(sns) {
+			if sns == ns {
+				own("ServiceAccount " + sns + "/" + name)
+			} else if sc.grantee(sns) {
 				out = append(out, slurmSubject{"ServiceAccount " + sns + "/" + name, sns, false})
 			}
-		case (kind == "User" || kind == "Group") && b.Kind() == "RoleBinding" && !strings.HasPrefix(name, "system:"):
-			out = append(out, slurmSubject{subjectDesc(kind, name), "", false})
+		case (kind == "User" || kind == "Group") && !strings.HasPrefix(name, "system:"):
+			if b.Kind() == "RoleBinding" {
+				out = append(out, slurmSubject{subjectDesc(kind, name), "", false})
+			} else {
+				trusted = append(trusted, subjectDesc(kind, name))
+			}
 		}
 	}
-	return out
+	return out, trusted
 }
 
 // slurmGrants reports, for every outside subject, what the bindings that reach
@@ -210,9 +231,10 @@ func slurmGrants(c *scanInput, cl model.SlurmCluster, allows func(rule map[strin
 		what, via map[string]bool
 	}
 	grants := map[string]*grant{}
+	onTrust := map[string]bool{}
 	for _, b := range slices.Concat(ix.byKindNS["RoleBinding"][ns], ix.byKind["ClusterRoleBinding"]) {
-		subjects := slurmOutsiders(c.sc, b, ns)
-		if len(subjects) == 0 || c.sc.stopped() {
+		subjects, trusted := slurmOutsiders(c.sc, b, ns)
+		if len(subjects)+len(trusted) == 0 || c.sc.stopped() {
 			continue
 		}
 		roles := rolesFor(b, ix)
@@ -229,11 +251,20 @@ func slurmGrants(c *scanInput, cl model.SlurmCluster, allows func(rule map[strin
 				// A RoleBinding grants nothing on nodes.
 				what = slices.DeleteFunc(what, func(w string) bool { return w == slurmKubelet })
 			}
-		} else if !roleReadable(b, ix) {
+		} else if !roleReadable(b, ix) && len(subjects) > 0 {
 			c.sc.unknown("%s: the role of %s was not read, so what it allows is not judged", clusterName(cl), ref(b))
+		}
+		for _, r := range roles {
+			// A cluster fills in the rules of an aggregated role, a file may not.
+			if _, aggregated := r["aggregationRule"]; aggregated && !c.sc.fromCluster && len(subjects) > 0 && len(model.Slice(r, "rules")) > 0 {
+				c.sc.unknown("%s: ClusterRole %s aggregates others, and the file may not hold all of its rules", clusterName(cl), r.Name())
+			}
 		}
 		if len(what) == 0 {
 			continue
+		}
+		for _, desc := range trusted {
+			onTrust[desc] = true
 		}
 		for _, s := range subjects {
 			g := grants[s.desc]
@@ -246,6 +277,10 @@ func slurmGrants(c *scanInput, cl model.SlurmCluster, allows func(rule map[strin
 			}
 			g.via[ref(b)] = true
 		}
+	}
+	if len(onTrust) > 0 {
+		c.sc.unknown("%s: not reported on trust: %s. Accounts of its namespace are taken as its own, and users and groups bound cluster wide as running the platform",
+			clusterName(cl), strings.Join(sortedKeys(onTrust), ", "))
 	}
 	var out []hit
 	for desc, g := range grants {
@@ -284,10 +319,14 @@ func checkSlurmKeyRead(c *scanInput, cl model.SlurmCluster) []hit {
 		all = append(all, described[name])
 	}
 	allows := func(rule map[string]any, _ bool) []string {
-		if !coreRule(rule, "secrets", "get", "list", "watch", "patch", "delete", "deletecollection") {
+		names := model.Strings(rule, "resourceNames")
+		verbs := []string{"get", "list", "watch", "patch", "delete"}
+		if len(names) == 0 {
+			verbs = append(verbs, "deletecollection")
+		}
+		if !coreRule(rule, "secrets", verbs...) {
 			return nil
 		}
-		names := model.Strings(rule, "resourceNames")
 		var out []string
 		for name := range keys {
 			if len(names) == 0 || slices.Contains(names, name) {
@@ -417,9 +456,31 @@ func slurmKeyPods(c *scanInput, cl model.SlurmCluster) keyPods {
 	return out
 }
 
+// loadedConfigMaps are the ConfigMaps that Slinky projects into /etc/slurm of
+// the controller, scripts that Slurm runs among them
+// (internal/builder/controllerbuilder/controller_app.go in 1.3.1).
+func loadedConfigMaps(o model.Resource) (out []string) {
+	if !isSlinky(o) {
+		return nil
+	}
+	for _, field := range []string{"configFileRefs", "prologScriptRefs", "epilogScriptRefs", "prologSlurmctldScriptRefs", "epilogSlurmctldScriptRefs"} {
+		for _, ref := range model.Slice(o, "spec", field) {
+			if name := model.Str(ref, "name"); name != "" && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
+}
+
+func slurmChangeFiles(configMap string) string {
+	return "change ConfigMap " + configMap + " in /etc/slurm"
+}
+
 // checkSlurmPodAccess is GPW-079.
 func checkSlurmPodAccess(c *scanInput, cl model.SlurmCluster) []hit {
 	pods := slurmKeyPods(c, cl)
+	files := loadedConfigMaps(cl.Object)
 	allows := func(rule map[string]any, clusterWide bool) (out []string) {
 		names := model.Strings(rule, "resourceNames")
 		// A name limits what acts on an existing pod.
@@ -447,6 +508,13 @@ func checkSlurmPodAccess(c *scanInput, cl model.SlurmCluster) []hit {
 		onPod(slurmAttach, "pods/attach", "create", "get")
 		onPod(slurmDebug, "pods/ephemeralcontainers", "update", "patch")
 		onPod(slurmChange, "pods", "update", "patch")
+		if coreRule(rule, "configmaps", "update", "patch") {
+			for _, f := range files {
+				if len(names) == 0 || slices.Contains(names, f) {
+					out = append(out, slurmChangeFiles(f))
+				}
+			}
+		}
 		// RBAC cannot limit a create to a name.
 		if len(names) == 0 && coreRule(rule, "pods", "create") {
 			out = append(out, slurmCreate)
@@ -475,6 +543,9 @@ func checkSlurmPodAccess(c *scanInput, cl model.SlurmCluster) []hit {
 		return out
 	}
 	all := []string{slurmExec, slurmAttach, slurmDebug, slurmChange, slurmCreate, slurmWorkload, slurmKubelet}
+	for _, f := range files {
+		all = append(all, slurmChangeFiles(f))
+	}
 	return slurmGrants(c, cl, allows, all, func(subject string, what []string, via string) string {
 		return fmt.Sprintf("%s can %s in namespace %s of the Slurm cluster, through %s",
 			subject, strings.Join(what, ", "), cl.Object.Namespace(), via)
@@ -580,6 +651,65 @@ func slurmDaemons(c *scanInput, cl model.SlurmCluster) []slurmDaemon {
 	return out
 }
 
+// slurmAdmitted names the tenant namespaces that a NetworkPolicy lets in to a
+// daemon that is otherwise closed. Someone chose them, so it is no finding.
+func slurmAdmitted(c *scanInput, cl model.SlurmCluster, d slurmDaemon) {
+	ns := cl.Object.Namespace()
+	ix := c.sc.index(c.all)
+	for _, p := range netPolicies(ns, ix) {
+		if !kubernetesPolicy(p) || !selectorMatches(model.Map(p, "spec", "podSelector"), d.labels) {
+			continue
+		}
+		admitted := map[string]bool{}
+		for _, rule := range ingressRules(p) {
+			if !rulePortHolds(rule, d) {
+				continue
+			}
+			for _, peer := range model.Slice(rule, "from") {
+				sel, ok := peer["namespaceSelector"].(map[string]any)
+				if !ok {
+					continue
+				}
+				for name, obj := range ix.nsObject {
+					if name == ns || !c.sc.grantee(name) {
+						continue
+					}
+					labels := map[string]string{}
+					for k, v := range model.Map(obj, "metadata", "labels") {
+						labels[k] = fmt.Sprint(v)
+					}
+					labels[metadataNameLabel] = name
+					if selectorMatches(sel, labels) {
+						admitted["namespace "+name] = true
+					}
+				}
+			}
+		}
+		if len(admitted) > 0 {
+			c.sc.unknown("%s: NetworkPolicy %s lets %s reach %s, which is not reported", clusterName(cl), p.Name(), strings.Join(sortedKeys(admitted), ", "), d.name)
+		}
+	}
+}
+
+// rulePortHolds reports that an ingress rule covers the TCP port of a daemon.
+func rulePortHolds(rule map[string]any, d slurmDaemon) bool {
+	ports := model.Slice(rule, "ports")
+	return len(ports) == 0 || slices.ContainsFunc(ports, func(e map[string]any) bool {
+		if protocol := model.Str(e, "protocol"); protocol != "" && protocol != "TCP" {
+			return false
+		}
+		if e["port"] == nil || model.Str(e, "port") == d.name {
+			return true
+		}
+		from, ok := model.Num(e, "port")
+		to, ranged := model.Num(e, "endPort")
+		if !ranged {
+			to = from
+		}
+		return ok && float64(from) <= float64(d.port) && float64(d.port) <= float64(to)
+	})
+}
+
 // checkSlurmPorts is GPW-080. It evaluates NetworkPolicies as GPW-066 does.
 func checkSlurmPorts(c *scanInput, cl model.SlurmCluster) []hit {
 	ns := cl.Object.Namespace()
@@ -600,6 +730,7 @@ func checkSlurmPorts(c *scanInput, cl model.SlurmCluster) []hit {
 			c.sc.unknown("%s: who can reach %s is not judged: %s", clusterName(cl), d.name, r.notJudged)
 		}
 		if !r.open {
+			slurmAdmitted(c, cl, d)
 			continue
 		}
 		seen[key] = true

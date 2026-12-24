@@ -123,7 +123,9 @@ func TestSlurmKeysClosedSetupIsQuiet(t *testing.T) {
 		if got := messages(out, id); got != "" {
 			t.Errorf("%s: %s", id, got)
 		}
-		if got := notJudged(out, id); got != "" {
+		got := notJudged(out, id)
+		// The person is left out on trust, and named.
+		if trusted := id != "GPW-080"; trusted != strings.Contains(got, "on trust: User ops.") || (!trusted && got != "") {
 			t.Errorf("%s not judged: %s", id, got)
 		}
 	}
@@ -433,4 +435,117 @@ spec:
 	out := keysScan(t, manifest("7000")+worker+keyRole("Role", "r", `{apiGroups: [""], resources: [pods/exec], resourceNames: [sc-gpu-0], verbs: [create]}`)+
 		keyBinding("RoleBinding", "b", "Role", "r", teamSA), nil)
 	wantText(t, messages(out, "GPW-079"), "team/ci can exec into pods")
+}
+
+func TestSlurmPortsBesideAdminPolicies(t *testing.T) {
+	for _, kind := range []string{"AdminNetworkPolicy", "BaselineAdminNetworkPolicy", "ClusterNetworkPolicy"} {
+		out := keysScan(t, keysCluster+closedPolicy, func(o *rules.Options) { o.NotCollected = map[string]bool{kind: true} })
+		wantText(t, notJudged(out, "GPW-080"), "could not read "+kind)
+	}
+}
+
+// Subjects that are left out on trust are named where their role would match.
+func TestSlurmTrustedSubjectsAreNamed(t *testing.T) {
+	role := keyRole("ClusterRole", "all", `{apiGroups: [""], resources: [secrets, pods/exec], verbs: ["*"]}`)
+	own := keyBinding("RoleBinding", "own", "ClusterRole", "all", "{kind: ServiceAccount, name: jupyter, namespace: slurm}")
+	people := keyBinding("ClusterRoleBinding", "people", "ClusterRole", "all", "{kind: Group, name: 'oidc:researchers'}")
+	undeclared := func(o *rules.Options) { o.SlurmNamespaces = nil }
+	out := keysScan(t, keysCluster+closedPolicy+role+own+people, undeclared)
+	for _, id := range []string{"GPW-078", "GPW-079"} {
+		wantText(t, notJudged(out, id), "ServiceAccount slurm/jupyter", "Group oidc:researchers")
+		if n := strings.Count(notJudged(out, id), "on trust"); n != 1 {
+			t.Errorf("%s: %d notes: %s", id, n, notJudged(out, id))
+		}
+	}
+	out = keysScan(t, keysCluster+closedPolicy+role+own, nil)
+	if got := notJudged(out, "GPW-078"); got != "" {
+		t.Error("declared namespace:", got)
+	}
+	none := keyRole("ClusterRole", "all", `{apiGroups: [""], resources: [services], verbs: [get]}`)
+	out = keysScan(t, keysCluster+closedPolicy+none+own+people, undeclared)
+	if got := notJudged(out, "GPW-078") + notJudged(out, "GPW-079"); got != "" {
+		t.Error("a role that gives nothing:", got)
+	}
+}
+
+// Slinky projects these ConfigMaps into /etc/slurm, where Slurm runs scripts.
+func TestSlurmConfigMapWrites(t *testing.T) {
+	for field, ref := range map[string]string{"configFileRefs": "files", "prologScriptRefs": "prolog", "epilogScriptRefs": "epilog",
+		"prologSlurmctldScriptRefs": "cprolog", "epilogSlurmctldScriptRefs": "cepilog"} {
+		manifest := strings.Replace(keysCluster, "  accountingRef: {name: a1}\n", "  accountingRef: {name: a1}\n  "+field+": [{name: "+ref+"}]\n", 1) + closedPolicy
+		bound := func(rule string) string {
+			return messages(keysScan(t, manifest+keyRole("Role", "r", rule)+keyBinding("RoleBinding", "b", "Role", "r", teamSA), nil), "GPW-079")
+		}
+		for _, verb := range []string{"patch", "update"} {
+			wantText(t, bound(`{apiGroups: [""], resources: [configmaps], verbs: [`+verb+`]}`), "team/ci can change ConfigMap "+ref+" in /etc/slurm")
+		}
+		wantText(t, bound(`{apiGroups: [""], resources: [configmaps], resourceNames: [`+ref+`], verbs: [patch]}`), "ConfigMap "+ref)
+		for _, rule := range []string{
+			`{apiGroups: [""], resources: [configmaps], resourceNames: [other], verbs: [patch]}`,
+			`{apiGroups: [""], resources: [configmaps], verbs: [get, list]}`,
+		} {
+			if got := bound(rule); got != "" {
+				t.Errorf("%s: %s", rule, got)
+			}
+		}
+	}
+}
+
+// A policy that lets chosen tenant namespaces in is no finding, and is named.
+func TestSlurmPortsAdmittingTenants(t *testing.T) {
+	lab := strings.Replace(keysCluster, "metadata: {name: team}", "metadata: {name: team, labels: {tenant: 'yes'}}", 1) + closedPolicy
+	policy := func(peer, ports string) string {
+		return "\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: {name: letin, namespace: slurm}\nspec: {podSelector: {}, ingress: [{from: [" + peer + "]" + ports + "}]}\n"
+	}
+	for _, peer := range []string{
+		"{namespaceSelector: {matchLabels: {tenant: 'yes'}}}",
+		"{namespaceSelector: {matchExpressions: [{key: tenant, operator: Exists}]}}",
+		"{namespaceSelector: {matchExpressions: [{key: kubernetes.io/metadata.name, operator: In, values: [team]}]}}",
+		"{namespaceSelector: {matchLabels: {tenant: 'yes'}}, podSelector: {matchLabels: {a: b}}}",
+	} {
+		out := keysScan(t, lab+policy(peer, ""), nil)
+		if got := messages(out, "GPW-080"); got != "" {
+			t.Error(peer, got)
+		}
+		wantText(t, notJudged(out, "GPW-080"), "letin", "slurmctld", "namespace team")
+	}
+	for _, c := range [][2]string{
+		{"{namespaceSelector: {matchLabels: {tenant: 'no'}}}", ""},
+		{"{namespaceSelector: {matchLabels: {tenant: 'yes'}}}", ", ports: [{port: 9999}]"},
+		{"{podSelector: {}}", ""},
+	} {
+		if got := notJudged(keysScan(t, lab+policy(c[0], c[1]), nil), "GPW-080"); got != "" {
+			t.Error(c, got)
+		}
+	}
+}
+
+// RBAC has no name to hold a deletecollection against.
+func TestSlurmNamedDeleteCollection(t *testing.T) {
+	out := access(t, `{apiGroups: [""], resources: [secrets], resourceNames: [c1-jwt-key], verbs: [deletecollection]}`, "")
+	if got := messages(out, "GPW-078"); got != "" {
+		t.Error(got)
+	}
+}
+
+func TestSlurmAggregatedRoleInFiles(t *testing.T) {
+	role := "\n---\napiVersion: rbac.authorization.k8s.io/v1\nkind: ClusterRole\nmetadata: {name: agg}\naggregationRule: {clusterRoleSelectors: [{matchLabels: {a: b}}]}\nrules: [{apiGroups: [\"\"], resources: [services], verbs: [get]}]\n"
+	manifest := keysCluster + closedPolicy + role + keyBinding("RoleBinding", "x", "ClusterRole", "agg", teamSA)
+	out := keysScan(t, manifest, func(o *rules.Options) { o.FromCluster = false })
+	for _, id := range []string{"GPW-078", "GPW-079"} {
+		wantText(t, notJudged(out, id), "ClusterRole agg aggregates")
+	}
+	if got := notJudged(keysScan(t, manifest, nil), "GPW-078"); got != "" {
+		t.Error("a cluster fills the rules in:", got)
+	}
+}
+
+func TestSlurmClusterInSystemNamespace(t *testing.T) {
+	out := keysScan(t, keysCluster, func(o *rules.Options) { o.SystemNamespaces = []string{"slurm"} })
+	for _, id := range []string{"GPW-078", "GPW-079", "GPW-080"} {
+		wantText(t, notJudged(out, id), "slurm/c1 was left out")
+		if got := messages(out, id); got != "" {
+			t.Error(got)
+		}
+	}
 }

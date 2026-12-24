@@ -2386,7 +2386,7 @@ These rules look at who gets to them.
 | Rule | Severity | Reports |
 | --- | --- | --- |
 | GPW-078 | high, critical for a group that holds every user | `get`, `list`, `watch`, `patch`, `delete` or `deletecollection` on a Secret with one of the keys |
-| GPW-079 | high, critical for a group that holds every user | exec, attach, debug containers, pod changes, pod creation or workload writes in the namespace of the cluster, or `nodes/proxy` |
+| GPW-079 | high, critical for a group that holds every user | exec, attach, debug containers, pod changes, pod creation or workload writes in the namespace of the cluster, changes to the ConfigMaps Slinky loads, or `nodes/proxy` |
 | GPW-080 | medium | slurmctld, slurmdbd or slurmrestd that pods of other namespaces can reach |
 
 Slinky names the Secrets in `slurmKeyRef`, `jwtKeyRef` or `jwtHs256KeyRef` of
@@ -2405,7 +2405,9 @@ report:
   names. This includes the people who run Slurm, if they are bound that way
 
 Accounts of the cluster's own namespace are not reported, and neither are users
-and groups of a ClusterRoleBinding, who run the whole cluster. The operators
+and groups of a ClusterRoleBinding, who run the whole cluster. Both are left out
+on trust. When a role of theirs would match, a note names them, the accounts only
+if you have not declared the namespace with `--slurm-namespaces`. The operators
 read Secrets in every namespace, so declare theirs with `--platform-namespaces`.
 GPW-021 and GPW-042 may report the same binding. These two rules add what it
 means for one cluster.
@@ -2413,7 +2415,13 @@ means for one cluster.
 The last two verbs on Secrets change things, and also read them.
 `deletecollection` answers with what it deleted. `delete` answers with the
 Secret when the caller asks to orphan its dependents or to delete them first.
-This is read from the Kubernetes 1.36.0 source and was not tried on a cluster.
+A rule with `resourceNames` grants no `deletecollection`, since that request has
+no name. This is read from the Kubernetes 1.36.0 source and was not tried on a
+cluster.
+
+Slinky 1.3.1 puts the ConfigMaps of `configFileRefs` and of the prolog and epilog
+script references into `/etc/slurm` of the controller. `update` or `patch` on one
+of them changes what Slurm runs, so GPW-079 reports it.
 
 GPW-079 counts a rule limited by `resourceNames` when it names a pod that holds
 a key. A pod of the input holds one when it mounts one of the Secrets or takes a
@@ -2424,17 +2432,23 @@ Other names are listed as not judged. `nodes/proxy` reaches the kubelet, which
 runs exec in any pod of its node. Only a ClusterRoleBinding grants it, and
 GPW-042 reports the same grant for the whole cluster.
 
+In a scan of files, an aggregated ClusterRole may not hold all of its rules, and
+a note says so. A cluster in a system namespace is left out, with a note.
+
 GPW-080 evaluates NetworkPolicies as [GPW-066](#open-inference-servers-gpw-066)
 does, with the labels the operators set. The ports are 6817, 6819 and 6820, or
 for Soperator those of `spec.slurmNodes.*.port`. A port that cannot be read is
 listed as not judged.
 A policy that names the namespaces it admits, such as that of the operator, is
-not reported. Cilium and admin policies are not evaluated, and the finding or
-the note says so.
+not reported. A note names the tenant namespaces among them. Cilium and admin
+policies are not evaluated, and the finding or the note says so.
 
 What these rules do not cover, so a quiet result does not rule it out:
 
 - `escalate`, `bind` and `impersonate`, which can lead to any of these rights
+- `update` and `create` on Secrets, which replace a key and do not read it
+- the Secrets that Slinky `Token` objects write, and the database password of
+  `slurmdbd`
 - minting service account tokens (`serviceaccounts/token`), such as one of an
   account that may read the keys
 - writes to the objects of the operators (`Controller`, `LoginSet`,
@@ -2447,6 +2461,11 @@ What these rules do not cover, so a quiet result does not rule it out:
   are judged there
 - SSH to the login pods from outside the cluster
 
+GPW-042 covers part of this list. For tenant service accounts and groups it
+reports `escalate`, `bind`, `impersonate`, minting service account tokens,
+port-forward, writes to every resource of an API group such as
+`slinky.slurm.net`, and changes to NetworkPolicies.
+
 ### What was tested
 
 - Run: Slinky slurm-operator, slurm and slurm-bridge charts 1.3.1 (Slurm
@@ -2456,7 +2475,11 @@ What these rules do not cover, so a quiet result does not rule it out:
   `ConstrainDevices=no` a job without a GPU request opened the GPU and GPW-100
   reported it. With `yes` the job was refused and GPW-100 was silent.
 - Read only, not run: Soperator 5.0.0, from its source.
-- GPW-078 to 080 have run on manifests in tests only, not on a cluster.
+- Run: GPW-078 to 080 against Slinky slurm-operator 1.3.1 on a k3s cluster. A
+  default install gave GPW-080 for slurmctld and slurmrestd, and a pod of another
+  namespace connected to slurmctld. With a NetworkPolicy the finding was gone and
+  the connection failed. A RoleBinding on Secrets gave GPW-078, and one on
+  `pods/exec` gave GPW-079. The other cases ran on manifests in tests only.
 - CoreWeave SUNK is not public, and its configuration is not read.
 
 ## InfiniBand
