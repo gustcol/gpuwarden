@@ -44,7 +44,7 @@ rule details and known limits.
   offline and runs six cross-layer rules (XLR-001 to XLR-006). A finding
   lists its evidence per layer, and a rule that lacks a layer is reported as
   not evaluated. It has run on synthetic recordings and on job records of a
-  real Slurm, and there is no flow collector yet. On Slurm, saved `scontrol -d show job --json` output
+  real Slurm. GPUWarden has no flow collector of its own (see `flows` below). On Slurm, saved `scontrol -d show job --json` output
   (`--scontrol-jobs`) lets XLR-001 tell which job was given which GPU. That
   has run on a real Slurm with made-up GPU devices. See
   [docs/CORRELATE.md](CORRELATE.md). With your own lists it also matches
@@ -60,6 +60,41 @@ rule details and known limits.
   marked as such and never scaled. See
   [NetObserv input](flows-schema.md#netobserv-input).
 - `lab/` holds the manifests and the first probe script for the test bench.
+
+## Run the container image
+
+Each release publishes `ghcr.io/gustcol/gpuwarden`. Its entry point is
+`gpuwarden`, so the arguments are the command. To scan the manifests in the
+current folder:
+
+```bash
+podman run --rm --network none --read-only --cap-drop all \
+  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.2.0 scan --dir /w
+```
+
+`docker run` takes the same arguments. On Podman 5.4.2 as root and Podman 4.9.3
+rootless, the published image ran `version` and `scan --dir` with no network, a
+read-only file system and all capabilities dropped, and so did Docker 29.10.0.
+On a host with SELinux you
+will likely need `-v "$PWD:/w:ro,Z"`. That option relabels the folder on the
+host, and we haven't tested it.
+
+The image runs as user 65532, which has to be able to read the files you mount.
+If the scan says `permission denied`, make them readable, or with Docker add
+`--user "$(id -u):$(id -g)"`.
+The exit codes are those of `scan`. The example writes no report file, because
+both the mount and the image's file system are read only.
+
+A Podman container sees a GPU only when you pass it, here with a CDI file from
+`nvidia-ctk cdi generate` and `--device nvidia.com/gpu=all`. That worked as root
+and rootless on a host with an A100. In a rootless container,
+`NVIDIA_VISIBLE_DEVICES=all` alone gave no GPU. Podman 4.9.3 on Ubuntu 24.04 refused the CDI 0.7.0 file of toolkit
+1.20.3 (`unresolvable CDI devices`) until it was rewritten as version 0.5.0
+without `additionalGids`.
+
+The image holds no `kubectl`, `oc` or `scontrol`, so `scan --live` and
+`scan --slurm` don't work in it. See the [Helm chart](INTEGRATIONS.md#helm-chart)
+for the image that the scheduled scan needs.
 
 ## Quick start
 
@@ -2365,6 +2400,9 @@ ports you have changed. SSH to the login pods from outside is not judged either.
 - Run: Slinky slurm-operator, slurm and slurm-bridge charts 1.3.1 (Slurm
   26.05.6) in a `kind` cluster without GPUs, with GPU capacity written into the
   node status. The settings judged matched `scontrol show config`.
+- Run: slurm-operator and slurm charts 1.3.1 on a k3s node with an A100. With
+  `ConstrainDevices=no` a job without a GPU request opened the GPU and GPW-100
+  reported it. With `yes` the job was refused and GPW-100 was silent.
 - Read only, not run: Soperator 5.0.0, from its source.
 - GPW-078 to 080 have run on manifests in tests only, not on a cluster.
 - CoreWeave SUNK is not public, and its configuration is not read.
