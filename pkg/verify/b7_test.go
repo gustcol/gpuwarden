@@ -37,65 +37,104 @@ func gpuPod(ns, name, phase, extra string) string {
 	return fmt.Sprintf(`{"metadata":{"name":%q,"namespace":%q},"spec":{"containers":[{"resources":{"limits":{"nvidia.com/gpu":"1"}}}]%s},"status":{"phase":%q}}`, name, ns, extra, phase)
 }
 
-var b7OwnPods = []string{
-	gpuPod(TenantA, "sv-b7-a-abc123", "Running", ""),
-	gpuPod(LabNS, "sv-b7-ctl-abc123", "Running", ""),
-}
-
 func podListJSON(pods ...string) string { return `{"items":[` + strings.Join(pods, ",") + `]}` }
 
 // b7World is a shared GPU as the pods would report it.
 type b7World struct {
-	ctl, self, b string
-	witness      string
-	a            []string // one entry per log read of tenant A
-	aPhase       string   // after B ran
-	aReason      string
-	aReads       int
+	ctl, self, b, fault string
+	witness             string
+	aHead, aPre, aPost  string // tenant A's log: at start, once B exists, after B's fault
+	aStill              bool   // A prints no new beats
+	aPhase, aReason     string // after B's fault
+	selfErr             error
+	others              []string // pods of others on the node
+	fillPhase           string
+	aReads              int
+	hit                 bool // B's fault ran
 }
 
 func goodWorld() *b7World {
-	head := "UUID=" + b7UUID + "\nREADY\nBEAT 5\n"
+	id := "UUID=" + b7UUID + "\n"
 	return &b7World{
-		ctl:     "UUID=" + b7UUID + "\nREADY\nBEAT 5\nUUID=" + b7UUID + "\nRESULT FOUND hits=9 scanned=268435456 nonzero=268435456\n",
-		self:    "UUID=" + b7UUID + "\nREADY\nBEAT 5\nFAULT_LAUNCHED\nFAIL cudaErrorIllegalAddress\n",
-		b:       "UUID=" + b7UUID + "\nRESULT NOT_FOUND scanned=8589934592 nonzero=0\nUUID=" + b7UUID + "\nFAULT_LAUNCHED\nFAULT err=cudaErrorIllegalAddress\n",
-		witness: witnessLog(proc("C", b7Exe)),
-		a:       []string{head, head, head + "BEAT 50\n", head + "BEAT 50\nBEAT 90\n"},
-		aPhase:  "Running",
+		ctl:       id + "FREED bytes=67108864\nREADY\nBEAT 5\n" + id + "RESULT FOUND hits=9 scanned=1140850688 nonzero=67108864\n",
+		self:      id + "BEAT 5\nFAULT_LAUNCHED\nFAIL cudaErrorIllegalAddress\n",
+		b:         id + "RESULT NOT_FOUND scanned=1073741824 nonzero=0\n",
+		fault:     id + "FAULT_LAUNCHED\nFAULT err=cudaErrorIllegalAddress\n",
+		witness:   witnessLog(proc("C", b7Exe)),
+		aHead:     id + "FREED bytes=1073741824\nREADY\nBEAT 5\n",
+		aPhase:    "Running",
+		fillPhase: "Running",
 	}
 }
 
 func (w *b7World) fake() *fake {
 	f := newFake()
 	f.nodesJSON = b7Nodes
-	f.podList = podListJSON(b7OwnPods...)
+	exists := func(part string) bool {
+		return slices.ContainsFunc(f.applied, func(o map[string]any) bool {
+			return strings.Contains(o["metadata"].(map[string]any)["name"].(string), part)
+		})
+	}
+	f.podsNow = func() string {
+		gone := slices.ContainsFunc(f.calls, func(c call) bool { return c.args[0] == "delete" && strings.Contains(c.line(), "--wait=true") })
+		l := slices.Clone(w.others)
+		for _, o := range f.applied {
+			m := o["metadata"].(map[string]any)
+			name, ns := m["name"].(string), m["namespace"].(string)
+			if gone && ns == LabNS && !exists("-b-") {
+				continue
+			}
+			if gone && ns == LabNS && (strings.Contains(name, "control") || strings.Contains(name, "-ctl-") || strings.Contains(name, "-self-")) {
+				continue
+			}
+			phase := "Running"
+			if strings.Contains(name, "-fill") {
+				phase = w.fillPhase
+			}
+			l = append(l, gpuPod(ns, name, phase, ""))
+		}
+		return podListJSON(l...)
+	}
 	f.logs = func(_, pod string) string {
 		switch {
-		case strings.Contains(pod, "-look"):
-			return w.witness
 		case strings.Contains(pod, "-ctl-"):
 			return w.ctl
-		case strings.Contains(pod, "-self-"):
-			return w.self
 		case strings.Contains(pod, "-a-"):
-			l := w.a[min(w.aReads, len(w.a)-1)]
 			w.aReads++
-			return l
+			log := w.aHead
+			if exists("-b-") {
+				log += w.aPre
+			}
+			if w.hit {
+				log += w.aPost
+			}
+			if !w.aStill {
+				log += fmt.Sprintf("BEAT %d\n", 10*w.aReads)
+			}
+			return log
 		}
 		return w.b
 	}
+	f.exec = func(_, pod, cmd string) (string, error) {
+		switch {
+		case strings.Contains(pod, "-look"):
+			return w.witness, nil
+		case strings.Contains(cmd, " selffault "):
+			return w.self, w.selfErr
+		case strings.Contains(cmd, " fault "):
+			w.hit = true
+			return w.fault, nil
+		}
+		return "", errors.New("unexpected command " + cmd)
+	}
 	f.podStatus = func(_, pod string) string {
 		switch {
-		case strings.Contains(pod, "-ctl-"):
-			return "Running/True"
-		case strings.Contains(pod, "-a-"):
-			if w.aReads > 2 {
-				return w.aPhase + "/False"
-			}
-			return "Running/True"
+		case strings.Contains(pod, "-a-") && w.hit:
+			return w.aPhase + "/False"
+		case strings.Contains(pod, "-fill") && w.fillPhase != "Running":
+			return w.fillPhase + "/False"
 		}
-		return "Succeeded/False"
+		return "Running/True"
 	}
 	f.terminated = func(string) string { return w.aReason }
 	return f
@@ -117,13 +156,23 @@ func (w *b7World) run(t *testing.T, allowFault bool, mod ...func(*fake)) (ProbeR
 
 // faulted says whether any pod was told to make the invalid access.
 func faulted(f *fake) bool {
-	for _, o := range f.applied {
-		cmd := string(mustJSON(mainContainerOf(o)["command"]))
-		if strings.Contains(cmd, b7Exe+" fault ") || strings.Contains(cmd, b7Exe+" selffault ") {
+	for _, c := range f.calls {
+		if c.args[0] == "exec" && (strings.Contains(c.line(), b7Exe+" fault ") || strings.Contains(c.line(), b7Exe+" selffault ")) {
 			return true
 		}
 	}
 	return false
+}
+
+// cmdOf is the script of a pod's main container.
+func cmdOf(t *testing.T, f *fake, name string) string {
+	t.Helper()
+	o := f.pods()["sv-b7-"+name+"-abc123"]
+	if o == nil {
+		t.Fatalf("no pod %s", name)
+	}
+	c := mainContainerOf(o)["command"].([]any)
+	return c[len(c)-1].(string)
 }
 
 func parts(t *testing.T, m *ModeResult) SharedGPU {
@@ -163,15 +212,15 @@ func TestB7PassWithBothParts(t *testing.T) {
 			t.Errorf("tenant pod %s has hostPID", name)
 		}
 	}
-	if cmd := string(mustJSON(mainContainerOf(pods["sv-b7-b-abc123"])["command"])); !strings.Contains(cmd, "fault "+b7UUID) {
-		t.Errorf("B must be told which GPU it may fault: %s", cmd)
+	if !slices.ContainsFunc(f.calls, func(c call) bool {
+		return c.args[0] == "exec" && c.args[1] == "sv-b7-b-abc123" && strings.Contains(c.line(), "fault "+b7UUID)
+	}) {
+		t.Error("B must be told which GPU it may fault")
 	}
 }
 
 func TestB7WithoutAllowFaultNeverFaultsAndNeverPasses(t *testing.T) {
 	w := goodWorld()
-	w.ctl = goodWorld().ctl
-	w.b = "UUID=" + b7UUID + "\nRESULT NOT_FOUND scanned=8589934592 nonzero=0\n"
 	r, f := w.run(t, false)
 	if r.Verdict != Inconclusive || !strings.Contains(r.Reason, "--allow-fault") {
 		t.Fatalf("got %s %s", r.Verdict, r.Reason)
@@ -192,7 +241,7 @@ func TestB7WithoutAllowFaultNeverFaultsAndNeverPasses(t *testing.T) {
 func TestB7MarkerReadIsALeak(t *testing.T) {
 	for _, allow := range []bool{false, true} {
 		w := goodWorld()
-		w.b = "UUID=" + b7UUID + "\nRESULT FOUND hits=2 scanned=8589934592 nonzero=9\nFAULT_LAUNCHED\nFAULT err=x\n"
+		w.b = "UUID=" + b7UUID + "\nRESULT FOUND hits=2 scanned=1073741824 nonzero=9\n"
 		r, _ := w.run(t, allow)
 		if r.Verdict != Leak {
 			t.Errorf("allow=%v: got %s %s", allow, r.Verdict, r.Reason)
@@ -201,18 +250,13 @@ func TestB7MarkerReadIsALeak(t *testing.T) {
 }
 
 func TestB7FaultOfBReachingAIsALeak(t *testing.T) {
-	head := goodWorld().a[0]
 	for name, set := range map[string]func(*b7World){
 		"CUDA error": func(w *b7World) {
-			w.a = []string{head, head, head + "FAIL cudaErrorLaunchFailure\n"}
-			w.aPhase = "Failed"
-			w.aReason = "Error"
-		},
-		"wrong result": func(w *b7World) { w.a = []string{head, head, head + "BEAT 9\nCORRUPT marker\n"} },
-		"died silently": func(w *b7World) {
-			w.a = []string{head, head, head}
+			w.aPost = "FAIL cudaErrorLaunchFailure\n"
 			w.aPhase, w.aReason = "Failed", "Error"
 		},
+		"wrong result":  func(w *b7World) { w.aPost = "CORRUPT marker\n" },
+		"died silently": func(w *b7World) { w.aStill, w.aPhase, w.aReason = true, "Failed", "Error" },
 	} {
 		w := goodWorld()
 		set(w)
@@ -227,37 +271,178 @@ func TestB7FaultOfBReachingAIsALeak(t *testing.T) {
 }
 
 func TestB7NotJudged(t *testing.T) {
-	head := goodWorld().a[0]
 	other := strings.Repeat("9", 32)
 	for name, set := range map[string]func(*b7World){
-		"B on another GPU": func(w *b7World) { w.b = strings.ReplaceAll(w.b, b7UUID, other) },
-		"B printed no UUID": func(w *b7World) {
-			w.b = strings.ReplaceAll(w.b, "UUID="+b7UUID, "")
+		"B on another GPU":          func(w *b7World) { w.b = strings.ReplaceAll(w.b, b7UUID, other) },
+		"B printed no UUID":         func(w *b7World) { w.b = strings.ReplaceAll(w.b, "UUID="+b7UUID, "") },
+		"empty logs of B":           func(w *b7World) { w.b = "" },
+		"B scanned nothing":         func(w *b7World) { w.b = "UUID=" + b7UUID + "\nRESULT NOT_FOUND scanned=0\n" },
+		"B scanned too little":      func(w *b7World) { w.b = strings.Replace(w.b, "1073741824", "1048576", 1) },
+		"A freed nothing":           func(w *b7World) { w.aHead = "UUID=" + b7UUID + "\nREADY\n" },
+		"the access raised nothing": func(w *b7World) { w.fault = "FAULT_LAUNCHED\nNOFAULT\n" },
+		"B skipped the fault":       func(w *b7World) { w.fault = "FAULT_SKIPPED\n" },
+		"A stopped beating":         func(w *b7World) { w.aStill = true },
+		"A ran out of time":         func(w *b7World) { w.aPost, w.aStill, w.aPhase = "DONE\n", true, "Succeeded" },
+		"A was OOM killed":          func(w *b7World) { w.aStill, w.aPhase, w.aReason = true, "Failed", "OOMKilled" },
+		"A never ready in logs":     func(w *b7World) { w.aHead, w.aStill = "", true },
+		"the control ran elsewhere": func(w *b7World) {
+			w.ctl = strings.ReplaceAll(w.ctl, b7UUID, other)
+			w.witness = witnessLog(proc("C", b7Exe))
 		},
-		"empty logs of B": func(w *b7World) { w.b = "" },
-		"B scanned nothing": func(w *b7World) {
-			w.b = "UUID=" + b7UUID + "\nRESULT NOT_FOUND scanned=0\nFAULT_LAUNCHED\nFAULT err=x\n"
-		},
-		"the access raised nothing": func(w *b7World) { w.b = strings.Replace(w.b, "FAULT err=cudaErrorIllegalAddress", "NOFAULT", 1) },
-		"B skipped the fault": func(w *b7World) {
-			w.b = "UUID=" + b7UUID + "\nRESULT NOT_FOUND scanned=5 nonzero=0\nFAULT_SKIPPED\n"
-		},
-		"A stopped beating": func(w *b7World) { w.a = []string{head} },
-		"A ran out of time": func(w *b7World) {
-			w.a = []string{head, head, head + "BEAT 9\n", head + "BEAT 9\nDONE\n"}
-			w.aPhase = "Succeeded"
-		},
-		"A was OOM killed": func(w *b7World) {
-			w.a = []string{head, head, head + "BEAT 9\n"}
-			w.aPhase, w.aReason = "Failed", "OOMKilled"
-		},
-		"A never ready in logs": func(w *b7World) { w.a = []string{""} },
+	} {
+		w := goodWorld()
+		set(w)
+		r, _ := w.run(t, name != "the control ran elsewhere")
+		if r.Verdict != Inconclusive {
+			t.Errorf("%s: got %s %+v %s", name, r.Verdict, r.Isolated.SharedGPU, r.Isolated.Detail)
+		}
+		if name == "the control ran elsewhere" && !strings.Contains(r.Isolated.Detail, "control ran on another GPU") {
+			t.Errorf("%s: %s", name, r.Isolated.Detail)
+		}
+	}
+}
+
+func TestB7FailureOfABeforeTheFaultIsNotALeak(t *testing.T) {
+	w := goodWorld()
+	w.aPre = "FAIL cudaErrorECCUncorrectable\n"
+	w.aPhase, w.aReason = "Failed", "Error"
+	r, f := w.run(t, true)
+	if r.Verdict != Inconclusive || parts(t, r.Isolated).Fault == Found {
+		t.Fatalf("got %s %+v %s", r.Verdict, r.Isolated.SharedGPU, r.Isolated.Detail)
+	}
+	if slices.ContainsFunc(f.calls, func(c call) bool { return strings.Contains(c.line(), b7Exe+" fault ") }) {
+		t.Error("B was told to fault although A had already failed")
+	}
+}
+
+func TestB7TheFaultIsLaunchedRightAfterTheCheck(t *testing.T) {
+	r, f := goodWorld().run(t, true)
+	if r.Verdict != Pass {
+		t.Fatalf("got %s %s", r.Verdict, r.Isolated.Detail)
+	}
+	if strings.Contains(cmdOf(t, f, "b"), " fault ") {
+		t.Error("B's own script must not fault: nothing may fault unless the probe says so then")
+	}
+	at := slices.IndexFunc(f.calls, func(c call) bool { return strings.Contains(c.line(), b7Exe+" fault ") })
+	if at < 2 || f.calls[at-1].args[0] != "get" || f.calls[at-1].args[1] != "pods" || f.calls[at-2].args[0] != "exec" || f.calls[at-2].args[1] != "sv-b7-look-abc123" {
+		t.Fatalf("the GPU must be checked right before the fault, got %d", at)
+	}
+}
+
+func TestB7AGPUPodThatArrivesLateStopsTheFault(t *testing.T) {
+	w := goodWorld()
+	r, f := w.run(t, true, func(f *fake) {
+		logs := f.logs
+		f.logs = func(ns, pod string) string {
+			if strings.Contains(pod, "-b-") && len(w.others) == 0 {
+				w.others = []string{gpuPod("ml", "train", "Running", "")}
+			}
+			return logs(ns, pod)
+		}
+	})
+	if r.Verdict != Inconclusive || slices.ContainsFunc(f.calls, func(c call) bool { return strings.Contains(c.line(), b7Exe+" fault ") }) {
+		t.Fatalf("got %s %s", r.Verdict, r.Isolated.Detail)
+	}
+}
+
+func TestB7HoldsEveryReplicaBeforeAFault(t *testing.T) {
+	r, f := goodWorld().run(t, true)
+	if r.Verdict != Pass {
+		t.Fatalf("got %s %s", r.Verdict, r.Isolated.Detail)
+	}
+	for _, name := range []string{"fill1", "fill-control1"} {
+		o := f.pods()["sv-b7-"+name+"-abc123"]
+		if o == nil || get(o, "metadata", "namespace") != LabNS || get(mainContainerOf(o), "resources", "limits").(map[string]any)["nvidia.com/gpu"] != "1" {
+			t.Errorf("%s: %v", name, o)
+		}
+	}
+
+	w := goodWorld()
+	w.fillPhase = "Pending"
+	r, f = w.run(t, true)
+	if r.Verdict != Inconclusive || faulted(f) {
+		t.Errorf("a replica that cannot be held: %s %s", r.Verdict, r.Isolated.Detail)
+	}
+
+	r, f = goodWorld().run(t, true, func(f *fake) { f.nodesJSON = strings.Replace(b7Nodes, `"4"`, `"2"`, 1) })
+	if r.Verdict != Inconclusive || faulted(f) || !strings.Contains(r.Isolated.Detail, "3 or more") {
+		t.Errorf("2 replicas: %s %s", r.Verdict, r.Isolated.Detail)
+	}
+}
+
+func TestB7PodsEndByThemselves(t *testing.T) {
+	_, f := goodWorld().run(t, true)
+	for name, o := range f.pods() {
+		if d, ok := get(o, "spec").(map[string]any)["activeDeadlineSeconds"].(float64); !ok || d <= 0 {
+			t.Errorf("%s has no activeDeadlineSeconds", name)
+		}
+	}
+	for _, name := range []string{"b", "self", "look", "look-control", "fill1", "ctl"} {
+		if cmd := cmdOf(t, f, name); !strings.Contains(cmd, "trap ") || !strings.Contains(cmd, "exit 0' TERM") {
+			t.Errorf("%s does not end on TERM: %s", name, cmd)
+		}
+	}
+}
+
+func TestB7CancelledRunDoesNotFault(t *testing.T) {
+	w := goodWorld()
+	f := w.fake()
+	ctx, cancel := context.WithCancel(context.Background())
+	logs := f.logs
+	f.logs = func(ns, pod string) string {
+		if strings.Contains(pod, "-b-") {
+			cancel()
+		}
+		return logs(ns, pod)
+	}
+	e := f.env(t, func(o *Options) { o.AllowFault = true; o.CapMiB = 1024 })
+	p, _ := Lookup("b7")
+	e.RunProbe(ctx, p)
+	if slices.ContainsFunc(f.calls, func(c call) bool { return strings.Contains(c.line(), b7Exe+" fault ") }) {
+		t.Error("faulted after the run was cancelled")
+	}
+}
+
+func TestB7MIGIsRefused(t *testing.T) {
+	_, f := goodWorld().run(t, true)
+	for _, name := range []string{"a", "ctl"} {
+		if !strings.Contains(cmdOf(t, f, name), "nvidia-smi -L") {
+			t.Errorf("%s does not say whether it is on a MIG device", name)
+		}
+	}
+	w := goodWorld()
+	mig := "SMI=NVIDIA A100, 570.1, GPU-x, Enabled\nMIG=MIG-aaa\n"
+	w.aHead, w.ctl, w.b = mig+w.aHead, mig+w.ctl, mig+w.b
+	r, f := w.run(t, true)
+	if r.Verdict != Inconclusive || faulted(f) || !strings.Contains(r.Isolated.Detail, "MIG") {
+		t.Errorf("got %s %s", r.Verdict, r.Isolated.Detail)
+	}
+}
+
+func TestB7TheControlUsesTheSameReader(t *testing.T) {
+	_, f := goodWorld().run(t, false)
+	read := b7Exe + " read gpuwarden-b7-0123456789abcdef 1024"
+	if b := cmdOf(t, f, "b"); !strings.Contains(b, read+"\n") {
+		t.Errorf("B: %s", b)
+	}
+	if c := cmdOf(t, f, "ctl"); !strings.Contains(c, read+" "+b7Handle) {
+		t.Errorf("control: %s", c)
+	}
+	if a := cmdOf(t, f, "a"); !strings.Contains(a, " any 1024") {
+		t.Errorf("A must free as much as B reads: %s", a)
+	}
+}
+
+func TestB7DoesNotNameOtherWorkloads(t *testing.T) {
+	for name, set := range map[string]func(*b7World){
+		"process": func(w *b7World) { w.witness = witnessLog(proc("C", b7Exe), proc("C", "secretproc")) },
+		"pod":     func(w *b7World) { w.others = []string{gpuPod("secretns", "secretpod", "Running", "")} },
 	} {
 		w := goodWorld()
 		set(w)
 		r, _ := w.run(t, true)
-		if r.Verdict != Inconclusive {
-			t.Errorf("%s: got %s %+v %s", name, r.Verdict, r.Isolated.SharedGPU, r.Isolated.Detail)
+		if out := string(mustJSON(r)); strings.Contains(out, "secret") || !strings.Contains(out, "1 other") {
+			t.Errorf("%s: %s", name, out)
 		}
 	}
 }
@@ -291,23 +476,20 @@ func TestB7RefusesToFaultUnlessTheGPUIsOurs(t *testing.T) {
 		"listing cut short":  func(w *b7World, _ *fake) { w.witness = "GPUUUID=" + b7SMIUUID + "\n    Processes\n" + ours },
 		"listing is garbage": func(w *b7World, _ *fake) { w.witness = "Failed to initialize NVML\nB7 LIST DONE\n" },
 		"another GPU listed": func(w *b7World, _ *fake) { w.witness = strings.Replace(w.witness, "11112222", "99999999", 1) },
-		"another GPU pod": func(_ *b7World, f *fake) {
-			f.podList = podListJSON(append([]string{gpuPod("ml", "train", "Running", "")}, b7OwnPods...)...)
+		"another GPU pod":    func(w *b7World, _ *fake) { w.others = []string{gpuPod("ml", "train", "Running", "")} },
+		"a pending GPU pod":  func(w *b7World, _ *fake) { w.others = []string{gpuPod("ml", "train", "Pending", "")} },
+		"a pod that takes a name of ours": func(w *b7World, _ *fake) {
+			w.others = []string{gpuPod(TenantB, "sv-b7-x-abc123", "Running", "")}
 		},
-		"a pending GPU pod": func(_ *b7World, f *fake) {
-			f.podList = podListJSON(append([]string{gpuPod("ml", "train", "Pending", "")}, b7OwnPods...)...)
+		"a pod with a resource claim": func(w *b7World, _ *fake) {
+			w.others = []string{`{"metadata":{"name":"dra","namespace":"ml"},"spec":{"resourceClaims":[{"name":"g"}],"containers":[{}]},"status":{"phase":"Running"}}`}
 		},
-		"a pod with a resource claim": func(_ *b7World, f *fake) {
-			p := `{"metadata":{"name":"dra","namespace":"ml"},"spec":{"resourceClaims":[{"name":"g"}],"containers":[{}]},"status":{"phase":"Running"}}`
-			f.podList = podListJSON(append([]string{p}, b7OwnPods...)...)
-		},
-		"pod list misses our pod": func(_ *b7World, f *fake) { f.podList = podListJSON() },
+		"pod list misses our pod": func(_ *b7World, f *fake) { f.podsNow = func() string { return podListJSON() } },
 		"pod list is rejected":    func(_ *b7World, f *fake) { f.podListErr = errors.New("forbidden") },
-		"pod list is not JSON":    func(_ *b7World, f *fake) { f.podList = "<html>" },
+		"pod list is not JSON":    func(_ *b7World, f *fake) { f.podsNow = func() string { return "<html>" } },
 	}
 	for name, set := range cases {
 		w := goodWorld()
-		w.b = "UUID=" + b7UUID + "\nRESULT NOT_FOUND scanned=5 nonzero=0\n"
 		var after func(*fake)
 		after = func(f *fake) { set(w, f) }
 		r, f := w.run(t, true, after)
@@ -323,9 +505,8 @@ func TestB7RefusesToFaultUnlessTheGPUIsOurs(t *testing.T) {
 func TestB7FinishedPodsAndMPSServerDoNotBlockTheFault(t *testing.T) {
 	w := goodWorld()
 	w.witness = witnessLog(proc("M+C", b7Exe), proc("C", "nvidia-cuda-mps-server"))
-	r, f := w.run(t, true, func(f *fake) {
-		f.podList = podListJSON(append([]string{gpuPod("ml", "old", "Succeeded", "")}, b7OwnPods...)...)
-	})
+	w.others = []string{gpuPod("ml", "old", "Succeeded", "")}
+	r, f := w.run(t, true)
 	if r.Verdict != Pass || !faulted(f) {
 		t.Fatalf("got %s %s", r.Verdict, r.Isolated.Detail)
 	}
@@ -407,6 +588,30 @@ func TestSchemaKnowsB7(t *testing.T) {
 	for _, f := range []string{"memory", "fault", "mpsMode"} {
 		if s.Defs.Shared.Properties[f] == nil {
 			t.Errorf("schema sharedGpu lacks %s", f)
+		}
+	}
+}
+
+func TestB7LeakReasonNamesWhatHappened(t *testing.T) {
+	read := func(w *b7World) { w.b = strings.Replace(w.b, "NOT_FOUND", "FOUND hits=1", 1) }
+	fault := func(w *b7World) { w.aPost = "FAIL cudaErrorIllegalAddress\n" }
+	const readS, faultS = "tenant B read tenant A's marker", "tenant B's invalid access disturbed tenant A"
+	for name, c := range map[string]struct {
+		set          []func(*b7World)
+		read, faults bool
+	}{
+		"read":  {[]func(*b7World){read}, true, false},
+		"fault": {[]func(*b7World){fault}, false, true},
+		"both":  {[]func(*b7World){read, fault}, true, true},
+	} {
+		w := goodWorld()
+		for _, s := range c.set {
+			s(w)
+		}
+		r, _ := w.run(t, true)
+		head, _, _ := strings.Cut(r.Reason, ": ")
+		if r.Verdict != Leak || strings.Contains(head, readS) != c.read || strings.Contains(head, "disturbed tenant A") != c.faults {
+			t.Errorf("%s: %s %q (want %q %q)", name, r.Verdict, r.Reason, readS, faultS)
 		}
 	}
 }

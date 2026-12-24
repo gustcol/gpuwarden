@@ -106,6 +106,9 @@ type Env struct {
 	MetricsTarget string
 	AllowFault    bool
 
+	b7Replicas int    // GPU replicas of the node B7 uses
+	b7Ctl      string // GPU UUID of B7's memory control
+
 	nodes      []NodeInfo
 	nodesTried bool
 	probeNode  string // node chosen by the first pod of a mode, for same-node probes
@@ -405,6 +408,9 @@ type Probe struct {
 	Isolated func(ctx context.Context, e *Env) ModeResult
 	// LeakReason replaces the reason of a LEAK for a probe with no marker.
 	LeakReason string
+	// LeakNames, when set, gives the whole reason of a LEAK from the isolated
+	// run, for a probe that can leak in more than one way.
+	LeakNames func(ModeResult) string
 }
 
 // RunProbe runs the broken mode and then the isolated mode, cleans up, and
@@ -430,6 +436,9 @@ func (e *Env) RunProbe(ctx context.Context, p Probe) ProbeResult {
 	res.Verdict, res.Reason = Decide(res.Broken, res.Isolated)
 	if res.Verdict == Leak && p.LeakReason != "" {
 		res.Reason = p.LeakReason + i.Detail
+	}
+	if res.Verdict == Leak && p.LeakNames != nil {
+		res.Reason = p.LeakNames(i)
 	}
 	return res
 }

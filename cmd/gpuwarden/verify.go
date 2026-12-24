@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"syscall"
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/collect"
@@ -59,6 +60,19 @@ Options:
 Exit codes: 0 all probes pass, 1 a leak in isolated mode, 2 usage error or the
 cluster could not be reached, 4 at least one probe is inconclusive (its positive
 control did not leak, or a run failed). 1 wins over 4.`
+
+// verifySignals cancels the run when it is told to stop, so that it still
+// deletes its pods. SIGPIPE is ignored: a closed output, such as a tee that
+// died of the same Ctrl-C, must not end the process before the cleanup.
+func verifySignals(parent context.Context) (context.Context, context.CancelFunc) {
+	signal.Ignore(syscall.SIGPIPE)
+	sigs := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	// Under nohup the hangup stays ignored.
+	if !signal.Ignored(syscall.SIGHUP) {
+		sigs = append(sigs, syscall.SIGHUP)
+	}
+	return signal.NotifyContext(parent, sigs...)
+}
 
 func verifyCmd(args []string) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
@@ -128,7 +142,7 @@ func verifyCmd(args []string) int {
 	}
 	fmt.Fprintln(os.Stderr, asProg("gpuwarden verify runs active probes. Use it only on a lab cluster you operate or may test."))
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := verifySignals(context.Background())
 	defer stop()
 	started := time.Now()
 	meta := verify.Meta{Version: version, Kept: *keep, Node: *node, Started: started}

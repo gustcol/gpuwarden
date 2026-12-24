@@ -60,7 +60,9 @@ type PodSpec struct {
 	Schedule     bool
 	Tolerations  []Toleration
 	RuntimeClass string // runtimeClassName, empty for the cluster default
-	GPUResource  string // resource key for Container.GPU, default nvidia.com/gpu
+	// DeadlineSeconds ends the pod even when nobody deletes it. 0 sets none.
+	DeadlineSeconds int
+	GPUResource     string // resource key for Container.GPU, default nvidia.com/gpu
 }
 
 // Toleration lets a pod onto a tainted node.
@@ -206,6 +208,9 @@ func (p PodSpec) Object() map[string]any {
 			ic = append(ic, p.container(c))
 		}
 		spec["initContainers"] = ic
+	}
+	if p.DeadlineSeconds > 0 {
+		spec["activeDeadlineSeconds"] = p.DeadlineSeconds
 	}
 	if p.HostPID {
 		spec["hostPID"] = true

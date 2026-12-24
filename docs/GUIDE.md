@@ -35,8 +35,8 @@ rule details and known limits.
   GPU metrics exporter (B6). Each has a positive control that must
   leak and an isolated run that must not; a probe whose control fails is
   inconclusive, never a pass. `verify b7` tests two tenants on a time-sliced or
-  MPS shared GPU and runs only when named; it has not run on a GPU yet. Lab
-  only, see [docs/VERIFY.md](VERIFY.md).
+  MPS shared GPU and runs only when named. In one run on one A100, MPS did not
+  contain a fault. Lab only, see [docs/VERIFY.md](VERIFY.md).
 - `gpuwarden agent` is a read-only node agent (DaemonSet manifests in
   `deploy/agent/`) that records GPU use per pod as JSON lines, and
   `gpuwarden anomaly` runs a rule and median/MAD model over a recording. See

@@ -64,35 +64,59 @@ fi
 { "$GPUWARDEN" verify -h 2>&1 || true; } | grep -w -- '--allow-fault' >/dev/null || die "$GPUWARDEN has no verify b7"
 
 # The device plugin config as it is now, to put back.
-BEFORE="$(kc get "$POLICY" -o json | python3 -I -c 'import json,sys
+OLD="$(kc get "$POLICY" -o json | python3 -I -c 'import json,sys
 c = json.load(sys.stdin)["spec"].get("devicePlugin", {}).get("config")
-print(json.dumps([{"op": "remove", "path": "/spec/devicePlugin/config"}] if c is None else
-                 [{"op": "add", "path": "/spec/devicePlugin/config", "value": c}]))')"
-echo "$BEFORE" >"$OUT/config-restore.json"
+print("" if c is None else json.dumps(c))')"
+# A merge patch with null removes the config and can be applied twice. An old
+# config is put back whole, so that no key of ours stays in it.
+if [ -z "$OLD" ]; then
+  PATCH_TYPE=merge BEFORE='{"spec":{"devicePlugin":{"config":null}}}'
+else
+  PATCH_TYPE=json BEFORE="[{\"op\":\"add\",\"path\":\"/spec/devicePlugin/config\",\"value\":$OLD}]"
+fi
+printf '%s %s\n' "$PATCH_TYPE" "$BEFORE" >"$OUT/config-restore.json"
 had_lab_ns=0
 kc get namespace gpuwarden-e4 >/dev/null 2>&1 && had_lab_ns=1
 CHANGED=0
 
+# A Ctrl-C or a closed terminal often takes the output with it, for example the
+# tee it was piped into. So cleanup writes to a file, restores the config before
+# anything else, and no signal or failed command stops it.
 cleanup() {
   local rc=$?
-  trap - EXIT INT TERM
+  trap '' HUP INT TERM PIPE
+  trap - EXIT
+  set +e
+  exec 3>&1 4>&2 >>"$OUT/cleanup.log" 2>&1
   say "cleanup"
-  local ns
-  for ns in tenant-a tenant-b gpuwarden-e4; do
-    kc delete pod -n "$ns" -l app.kubernetes.io/managed-by=gpuwarden-verify --ignore-not-found --wait=false || true
-  done
   if [ "$CHANGED" = 1 ]; then
-    if kc patch "$POLICY" --type json -p "$BEFORE"; then
-      kc -n "$GPU_NS" delete configmap "$CM" --ignore-not-found || true
-      wait_for 300 not_shared || echo "warning: the node still advertises $(allocatable) nvidia.com/gpu"
+    if restore; then
+      kc -n "$GPU_NS" delete configmap "$CM" --ignore-not-found
     else
-      echo "warning: could not put the config back; apply $OUT/config-restore.json to $POLICY" >&2
+      echo "warning: could not put the config back; $OUT/config-restore.json has the patch for $POLICY"
       rc=2
     fi
   fi
-  if [ "$had_lab_ns" = 0 ]; then kc delete namespace gpuwarden-e4 --ignore-not-found --wait=false || true; fi
+  local ns
+  for ns in tenant-a tenant-b gpuwarden-e4; do
+    kc delete pod -n "$ns" -l app.kubernetes.io/managed-by=gpuwarden-verify --ignore-not-found --wait=false
+  done
+  if [ "$had_lab_ns" = 0 ]; then kc delete namespace gpuwarden-e4 --ignore-not-found --wait=false; fi
+  if [ "$CHANGED" = 1 ]; then
+    wait_for 300 not_shared || echo "warning: the node still advertises $(allocatable) nvidia.com/gpu"
+  fi
   echo "output in $OUT"
+  cat "$OUT/cleanup.log" 2>/dev/null >&3
   exit "$rc"
+}
+restore() {
+  local try
+  for try in 1 2 3; do
+    kc patch "$POLICY" --type "$PATCH_TYPE" -p "$BEFORE" && return 0
+    echo "restore attempt $try failed"
+    sleep 5
+  done
+  return 1
 }
 wait_for() { # SECONDS COMMAND...
   local end=$((SECONDS + $1))
@@ -104,8 +128,26 @@ wait_for() { # SECONDS COMMAND...
 }
 not_shared() { [ "$(allocatable)" = 1 ]; }
 shared() { [ "$(allocatable)" = "$REPLICAS" ] && [ "$(node_label nvidia.com/gpu.sharing-strategy)" = "$1" ]; }
+# After a config change the node keeps the old count for a moment, and drops to
+# 0 while the plugin restarts. So the new state has to hold for 40 seconds.
+steady() { # SECONDS SHARING_STRATEGY
+  local end=$((SECONDS + $1)) since=-1
+  while [ "$SECONDS" -lt "$end" ]; do
+    if shared "$2"; then
+      [ "$since" -ge 0 ] || since=$SECONDS
+      [ $((SECONDS - since)) -lt "${STEADY_SECONDS:-40}" ] || return 0
+    else
+      since=-1
+    fi
+    sleep 5
+  done
+  return 1
+}
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 141' PIPE
+trap 'exit 143' TERM
 
 share() { # KEY(timeSlicing|mps) LABEL(time-slicing|mps)
   CHANGED=1
@@ -123,7 +165,7 @@ data:
           - {name: nvidia.com/gpu, replicas: $REPLICAS}
 YAML
   kc patch "$POLICY" --type merge -p "{\"spec\":{\"devicePlugin\":{\"config\":{\"name\":\"$CM\",\"default\":\"$1\"}}}}"
-  wait_for 400 shared "$2" || { echo "the node did not advertise $REPLICAS $2 replicas"; return 1; }
+  steady 400 "$2" || { echo "the node did not advertise $REPLICAS $2 replicas"; return 1; }
 }
 
 RESULT=0
