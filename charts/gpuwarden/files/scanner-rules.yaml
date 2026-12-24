@@ -74,6 +74,10 @@
 - apiGroups: ["confidentialcontainers.org"]
   resources: ["kbsconfigs", "trusteeconfigs"]
   verbs: ["get", "list"]
+# KubeVirt (optional): the host devices virtual machines may use
+- apiGroups: ["kubevirt.io"]
+  resources: ["kubevirts"]
+  verbs: ["get", "list"]
 # Dynamic Resource Allocation (optional)
 - apiGroups: ["resource.k8s.io"]
   resources: ["deviceclasses", "resourceslices", "resourceclaims", "resourceclaimtemplates"]

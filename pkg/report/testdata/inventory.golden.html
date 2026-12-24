@@ -67,7 +67,7 @@ thead{display:table-header-group}
 <dt>GPU operator</dt><dd>v25.3.0</dd>
 <dt>Scan started</dt><dd><time>2026-01-02T03:04:05Z</time></dd>
 <dt>Scan finished</dt><dd><time>2026-01-02T03:04:07Z</time></dd>
-<dt>Scanned</dt><dd>16 resources, 86 rules, 29 findings</dd>
+<dt>Scanned</dt><dd>16 resources, 88 rules, 29 findings</dd>
 <dt>Exit codes</dt><dd>
 <table aria-label="Exit code meaning" style="width:auto">
 <thead><tr><th scope="col">Code</th><th scope="col">Meaning</th></tr></thead>
@@ -242,7 +242,7 @@ thead{display:table-header-group}
 
 <section aria-labelledby="catalogue">
 <h2 id="catalogue">Appendix: rule catalogue</h2>
-<p class="muted">86 rules. </p>
+<p class="muted">88 rules. </p>
 <table>
 <thead><tr><th scope="col">Rule</th><th scope="col">Severity</th><th scope="col">Platforms</th><th scope="col">Ran</th><th scope="col">Findings</th><th scope="col">Title</th></tr></thead>
 <tbody>
@@ -299,7 +299,7 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-051</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant namespace can use DRA adminAccess</td></tr>
 <tr><th scope="row" class="mono">GPW-052</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>GPU workload outside the Kueue or Volcano queue and without a GPU quota</td></tr>
 <tr><th scope="row" class="mono">GPW-053</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>RayCluster runs without token authentication</td></tr>
-<tr><th scope="row" class="mono">GPW-054</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant identity can write DRA driver status, ResourceSlices or DeviceClasses</td></tr>
+<tr><th scope="row" class="mono">GPW-054</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses</td></tr>
 <tr><th scope="row" class="mono">GPW-055</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Every user can create or change batch workloads cluster wide</td></tr>
 <tr><th scope="row" class="mono">GPW-056</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>GPU stack, container runtime, scheduler or inference server runs a version with a known isolation flaw</td></tr>
 <tr><th scope="row" class="mono">GPW-057</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant pod can reach MIG capabilities</td></tr>
@@ -318,6 +318,8 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-070</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>WEKA CSI plugin mounts over NFS</td></tr>
 <tr><th scope="row" class="mono">GPW-071</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Storage Scale CSI driver does not verify the management API certificate</td></tr>
 <tr><th scope="row" class="mono">GPW-072</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Tenant pod or volume reaches the host directories that hold other pods&#39; volumes</td></tr>
+<tr><th scope="row" class="mono">GPW-081</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Slurm jobs can use GPUs that Kubernetes gives to other pods</td></tr>
+<tr><th scope="row" class="mono">GPW-082</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Any pod can request a GPU that is permitted for KubeVirt passthrough</td></tr>
 <tr><th scope="row" class="mono">GPW-300</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Pod in a confidential namespace does not use a confidential runtime class</td></tr>
 <tr><th scope="row" class="mono">GPW-301</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Pod uses a development or debug confidential runtime class</td></tr>
 <tr><th scope="row" class="mono">GPW-302</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Confidential pod overrides the guest by annotation</td></tr>

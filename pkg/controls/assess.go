@@ -180,26 +180,26 @@ func otherPlatform(scan, probes string) bool {
 
 // platformRules are the rules that do not judge a declared platform namespace
 // as a tenant, in the words of docs/report.schema.json.
-const platformRules = "GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078 and 079"
+const platformRules = "GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081 and 082"
 
 func skipsPlatformNamespaces(id string) bool {
 	n, err := strconv.Atoi(strings.TrimPrefix(id, "GPW-"))
-	return err == nil && (n >= 34 && n <= 39 || n == 42 || n >= 48 && n <= 54 || n >= 56 && n <= 66 || n == 68 || n == 72 || n == 78 || n == 79)
+	return err == nil && (n >= 34 && n <= 39 || n == 42 || n >= 48 && n <= 54 || n >= 56 && n <= 66 || n == 68 || n == 72 || n == 78 || n == 79 || n == 81 || n == 82)
 }
 
 // slurmRules are the rules that do not judge a declared Slurm namespace as a
 // tenant, in the words of docs/report.schema.json.
-const slurmRules = "GPW-011 to 013, 034, 039, 041 and 045"
+const slurmRules = "GPW-011 to 013, 034, 039, 041, 045 and 081"
 
 func skipsSlurmNamespaces(id string) bool {
-	return slices.Contains([]string{"GPW-011", "GPW-012", "GPW-013", "GPW-034", "GPW-039", "GPW-041", "GPW-045"}, id)
+	return slices.Contains([]string{"GPW-011", "GPW-012", "GPW-013", "GPW-034", "GPW-039", "GPW-041", "GPW-045", "GPW-081"}, id)
 }
 
 // readsSharingNames lists the rules that fire on a missing GPU request, or per
 // requested resource. A GPU sharing config in a declared namespace adds names
 // that count as a GPU, so declaring the namespace can change their findings.
 func readsSharingNames(id string) bool {
-	return id == "GPW-009" || id == "GPW-045" || id == "GPW-047"
+	return id == "GPW-009" || id == "GPW-045" || id == "GPW-047" || id == "GPW-081"
 }
 
 // comparesTenants lists the rules that count tenants. A tenant label or a
@@ -481,8 +481,8 @@ func WriteResult(w io.Writer, res Result) {
 			}
 			return safe(id)
 		}
-		if a.Control.Crosswalk != "" {
-			fmt.Fprintf(w, "  %s\n", a.Control.Crosswalk)
+		for _, line := range a.Control.Crosswalks {
+			fmt.Fprintf(w, "  %s\n", line)
 		}
 		if len(a.Against) > 0 {
 			var l []string
