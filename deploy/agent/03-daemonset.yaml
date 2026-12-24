@@ -48,12 +48,11 @@ spec:
       containers:
         - name: agent
           # One image runs every subcommand: the release workflow publishes
-          # ghcr.io/<owner>/gpuwarden:<tag> (nothing is published yet, so this
-          # tag is a placeholder) and the Dockerfile entrypoint is `gpuwarden`,
-          # so `args: [agent, ...]` below runs `gpuwarden agent`. Build your own
-          # with the Dockerfile, push it to your registry and replace this with
-          # name@sha256:<digest>. lab/nebius/run-tests.sh does that with AGENT_IMAGE.
-          image: ghcr.io/gustcol/gpuwarden:v0.1.0
+          # ghcr.io/<owner>/gpuwarden:<tag>, and the Dockerfile entrypoint is
+          # `gpuwarden`, so `args: [agent, ...]` below runs `gpuwarden agent`.
+          # To use your own, build it with the Dockerfile, push it to your
+          # registry and replace this with name@sha256:<digest>. lab/nebius/run-tests.sh does that with AGENT_IMAGE.
+          image: ghcr.io/gustcol/gpuwarden:v0.2.0
           imagePullPolicy: IfNotPresent
           args:
             - agent

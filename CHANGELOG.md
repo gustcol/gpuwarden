@@ -6,160 +6,181 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-24
+
+This release fixes ways in which 0.1.0 could miss a tenant that uses a GPU it
+shouldn't have. It also reads more of a cluster: Slurm on Kubernetes, storage
+that tenants share and NFS export lists. There are 109 rules now, up from 99.
+This is still early software, and nothing has been validated in production.
+
+If you use 0.1.0, upgrade and scan again.
+
+### Before you upgrade
+
+- Apply `deploy/scanner-rbac.yaml` again, or upgrade the chart, which updates its
+  own role. A live scan now lists PersistentVolumes, CSIDrivers and, where a
+  Slurm operator is installed, its objects. Without any one of these rights the
+  scan is incomplete and exits 3, or 1 if it has failing findings.
+- New rules, and stricter GPW-009 and GPW-047, can turn a passing scan into a
+  failing one.
+- If you run the hostPID agent, read its entry under Security first. It needs a
+  new capability.
+
+### Security
+
+**The scan**
+
+- A tenant who can create pods could keep GPW-009 and GPW-047 quiet by
+  requesting a GPU resource that doesn't exist on a pod with `nodeName`.
+  Kubernetes starts such a pod. A request now counts only when it can be handed
+  out: with `nodeName` the node has to offer it, and without it the name has to
+  be one that the device plugin, a sharing config of a platform namespace or a
+  live node offers. If you installed the device plugin with renamed resources in
+  a namespace of your own, name it with `--platform-namespaces`.
+- GPW-009 didn't see `NVIDIA_VISIBLE_DEVICES` set through a ConfigMap or a field
+  of the pod, or GPUs asked for through volume mounts, which matters where
+  NVIDIA's container toolkit accepts device lists from mounts. It also accepted
+  an AMD or Intel request as a reason for the variable. What it can't read, such
+  as a Secret, is now listed as not judged.
+- One container with a GPU kept GPW-047 quiet for the whole pod. Containers
+  without a request that may still get the GPU are now reported as low.
+- GPW-018 didn't know the Podman socket, so a pod that mounts it was reported
+  only as a host path (GPW-006, medium). It is now critical, like the sockets of
+  Docker, containerd and CRI-O. This covers `/run/podman`, `/run/user` and the
+  rootless folder of each user in it.
+
+**The telemetry agent**
+
+- The agent counted made-up GPU names and AMD or Intel requests as GPU requests,
+  which could hide ANM-001. It now counts NVIDIA GPUs only. By default it can't
+  read its Node and takes well-formed names on trust, so a request that the node
+  can't serve can still hide ANM-001. `agent.nodeAccess` in the chart closes
+  this. It is off by default because it adds `get` on `nodes`.
+- The opt-in hostPID agent (`deploy/agent/optional/hostpid.yaml`, or
+  `agent.hostPID` in the chart) could miss GPU use. It didn't see processes that
+  don't run as root or some other ways a pod can hold a GPU, took other pods for
+  host processes with the cgroupfs driver on cgroup v2, and a tenant could make
+  it run out of memory, after which the node recorded nothing. The default agent
+  doesn't run this scan and isn't affected.
+
+  If you use it: apply the new manifest or upgrade the chart, upgrade the agent
+  together with `anomaly` and `correlate`, apply the SCC file again on OpenShift,
+  and don't read "no finding" from earlier recordings as clean. The agent now
+  also adds `CAP_DAC_READ_SEARCH`, which lets the pod read any file it can reach
+  on the node, so weigh that first. Its CPU limit is now 500m.
+  `helm upgrade --reuse-values` keeps the old limit of 100m, so add
+  `--set agent.resources.limits.cpu=500m` or use `--reset-then-reuse-values`.
+  [Some ways are still not covered](docs/TELEMETRY.md#no-unreadable-process-is-not-a-complete-view).
+
 ### Added
+
+**Slurm on Kubernetes**
+
+- A Kubernetes scan judges Slurm clusters run by the Slinky slurm-operator or
+  Soperator. It reads `slurm.conf`, `cgroup.conf` and `gres.conf` from their
+  ConfigMaps and applies the Slurm rules. Secrets are never read, and what a
+  ConfigMap doesn't show is listed as not judged
+  ([how](docs/GUIDE.md#slurm-on-kubernetes)). Tried with Slinky 1.3.1 on kind.
+  Soperator was read from its source only.
+- `--slurm-namespaces` (config key `slurmNamespaces`) declares namespaces that
+  hold a Slurm cluster and no Kubernetes tenant. There GPW-011, 034, 039 and 045
+  don't report, and GPW-012 and 013 skip privileged containers, which GPW-004
+  still reports. The report lists what was quieted. The declaration isn't checked against RBAC.
+
+**Storage**
+
+- Five rules on storage that tenants share
+  ([what they read](docs/GUIDE.md#shared-storage-gpw-068-to-gpw-072)): volumes of
+  two tenants on one directory (GPW-068), a shared file system driver that allows
+  inline volumes (GPW-069), the WEKA plugin in NFS mode (GPW-070), a Storage
+  Scale driver that doesn't verify certificates (GPW-071), and a tenant's path or
+  volume that reaches the kubelet's volume directories (GPW-072). They were tried
+  on made-up objects only. With declared platform namespaces, GPW-068 and GPW-072
+  are not fully judged.
+- `gpuwarden scan --nfs-dir` reads the saved output of `exportfs -v` from a Linux
+  NFS server: root access for clients that aren't declared administration hosts
+  (GPW-073), exports to everyone or to very wide networks (GPW-074), `insecure`
+  (GPW-075), `sec=sys` (GPW-076), and a directory that gives more than a stricter
+  export inside it (GPW-077). Tried on the list of one Linux NFS server in a test
+  VM.
+
+**Tenants with several namespaces**
+
+- `scan --tenant-label <key>` and `--tenant-map <file>` say which namespaces
+  belong to one tenant, as with Capsule. The rules that compare tenants then stop
+  reporting traffic and access inside a tenant. A label is used only in a live
+  scan, and only when tenants can't write it. The report says what was grouped
+  and how many findings that took out. Not tried on a live cluster or with a real
+  Capsule. In the config file the keys are `tenantLabel` and `tenantMap`.
+
+**Controls**
+
+- `gpuwarden controls` shows which rules and probes are evidence toward NIST
+  SP 800-234, SP 800-53 Rev 5 and the Kubernetes AI Conformance requirement
+  `secure_accelerator_access`, and what each one leaves open. With
+  `--results scan.json` and `--verify verify.json` it says for each control what
+  speaks against it, what ran and found nothing, and what wasn't judged
+  ([controls](docs/CONTROLS.md)).
+- `--framework` adds points of NIS2 Implementing Regulation (EU) 2024/2690 and
+  criteria of BSI C5:2026, and can show the ISO/IEC 27001:2022 identifiers from
+  NIST's crosswalk. The map is this project's own reading. It isn't legal advice
+  and never says that a control is met.
+
+**Other tools**
 
 - `deploy/policies/` holds GPW-001, 007, 008, 009 and 047 as
   ValidatingAdmissionPolicies, Kyverno policies and Compliance Operator custom
-  rules. They only report by default. The first two forms were tried on a kind
-  cluster without GPUs. The Compliance Operator form has not been run by the
-  operator
-  ([Admission and compliance policies](docs/GUIDE.md#admission-and-compliance-policies)).
-- Five rules on shared storage between tenants
-  ([what they read](docs/GUIDE.md#shared-storage-gpw-068-to-gpw-072)):
-  GPW-068 for volumes of two tenants on one directory, GPW-069 for a shared
-  file system driver that allows inline volumes, GPW-070 for the WEKA plugin in
-  NFS mode, GPW-071 for a Storage Scale driver that does not verify
-  certificates and GPW-072 for a tenant host path or node volume that reaches
-  the kubelet's volume directories. They were tried on made-up objects only.
-  `gpuwarden controls` counts them toward SP 800-53 SC-4 and CM-6, NIS2 Annex
-  6.3 and BSI C5 OPS-26 and OPS-31. With
-  declared platform namespaces, GPW-068 and 072 are not fully judged.
-- A live scan now lists PersistentVolumes and CSIDrivers. Apply
-  `deploy/scanner-rbac.yaml` again, or the scan exits 3.
-- `scan --tenant-label <key>` and `--tenant-map <file>` (also `tenantLabel` and
-  `tenantMap` in the config file, `TenantLabel` and `TenantMap` in `pkg/scan`)
-  say which namespaces belong to one tenant, as with Capsule. GPW-035 to 038,
-  048, 058, 059, 065 and 068 then count tenants, not namespaces. Grants and
-  per-namespace rules do not change. Nothing is grouped on its own. A label is
-  used only in a live scan, and only when tenants cannot write it. The report
-  says what was grouped, what was kept apart and how many findings that took
-  out, under `scope.tenantGrouping`. `gpuwarden controls` does not count those
-  rules as fully judged in such a report.
-- `gpuwarden controls` lists which rules and probes are evidence toward NIST
-  SP 800-234, SP 800-53 Rev 5 and the Kubernetes AI Conformance requirement
-  `secure_accelerator_access`, and what each one leaves open. With
-  `--results scan.json` and `--verify verify.json` it says for each control
-  what speaks against it, what ran and found nothing and what was not judged
-  ([controls](docs/CONTROLS.md)).
-- `gpuwarden controls --framework` adds points of the Annex to NIS2
-  Implementing Regulation (EU) 2024/2690 and criteria of BSI C5:2026, and can
-  show the ISO/IEC 27001:2022 identifiers that NIST's crosswalk lists for the
-  SP 800-53 controls. Without the flag the output does not change
-  ([frameworks](docs/CONTROLS.md#frameworks)).
+  rules. They only report by default. The first two were tried on kind, the third
+  hasn't been run by the operator
+  ([policies](docs/GUIDE.md#admission-and-compliance-policies)).
+- `gpuwarden scan --policyreport <file>` writes `PolicyReport` and
+  `ClusterPolicyReport` objects for viewers that don't read OpenReports. Tried in
+  Policy Reporter 2.20.1 and 3.11.2. Apply one of the two formats, not both.
+- A Grafana dashboard, `deploy/prometheus/grafana/gpuwarden.json`. A missing,
+  failed, incomplete or old result shows as such, never as zero findings. The
+  Helm chart can install it (`grafanaDashboard.enabled`, off by default).
+- The Helm chart has been run on plain Kubernetes, in a lab without GPUs
+  ([what was tested](docs/INTEGRATIONS.md#what-was-tested)).
+
+**Reports and recordings**
+
 - The JSON report records `scope.namespace`, the value of `--namespace`, and
   `check` for each rule in `catalogue.rules`. A Kubernetes or OpenShift report
   now always has a `scope` object.
-- A Grafana dashboard for the metrics, in
-  `deploy/prometheus/grafana/gpuwarden.json`. A missing, failed, incomplete or
-  old result shows as such and never as zero findings. The Helm chart can
-  install it as a ConfigMap for the Grafana sidecar
-  (`grafanaDashboard.enabled`, off by default).
-- The Helm chart has been run on plain Kubernetes, in a lab without GPUs
-  ([what was tested](docs/INTEGRATIONS.md#what-was-tested)).
-- `gpuwarden scan --policyreport <file>` writes the findings as
-  `wgpolicyk8s.io/v1alpha2` `PolicyReport` and `ClusterPolicyReport` objects,
-  for viewers that do not read OpenReports. It says the same as
-  `--openreports`. Tried in Policy Reporter 2.20.1 and 3.11.2
-  ([what was seen](docs/INTEGRATIONS.md#what-was-tried-in-a-viewer)). Apply one
-  of the two formats, not both.
-- Recordings say whether every process was read, in `source_state` records,
-  with the pods concerned. `anomaly` and `correlate` treat a host view with a
-  gap as incomplete, and `anomaly` exits 3 on a recording with nothing but
-  state records. Version 0.1.0 of the readers judges nothing from them.
-- The chart value `agent.appArmorUnconfined`, off by default.
-- A Kubernetes scan judges Slurm clusters that the Slinky slurm-operator or
-  Soperator run: it reads `slurm.conf`, `cgroup.conf` and `gres.conf` from
-  their ConfigMaps and applies the Slurm rules. Secrets are never read. What a
-  ConfigMap does not show is listed as not judged
-  ([how](docs/GUIDE.md#slurm-on-kubernetes)). Apply `deploy/scanner-rbac.yaml`
-  again to let the scanner list the custom resources. Two different
-  definitions of one of these objects in a file scan make it incomplete.
-- `--slurm-namespaces` (config key `slurmNamespaces`) declares namespaces that
-  hold a Slurm cluster and no Kubernetes tenant. In them GPW-011, 034, 039 and
-  045 no longer report, and GPW-012 and 013 skip privileged containers, which
-  GPW-004 still reports. The declaration is not checked against RBAC. The text
-  output and the JSON field `slurmQuieted` list what it quieted, and
-  `gpuwarden controls` shows those rules as gaps.
-- GPW-032 and GPW-041 no longer report two webhooks that split pods by
-  scheduler name and are otherwise the same. GPW-041 now also names tenant
-  namespaces that neither of such mutating webhooks selects.
-- The remediation of GPW-032 says what to do for a webhook that needs its
-  condition, such as slurm-bridge's.
-- `gpuwarden scan --nfs-dir` reads the saved output of `exportfs -v` from a
-  Linux NFS server and flags exports that weaken separation between tenants:
-  root access for clients that are not declared administration hosts (GPW-073),
-  exports to everyone or to very wide networks (GPW-074), `insecure` (GPW-075),
-  `sec=sys` (GPW-076) and a directory that gives more than a stricter export
-  inside it (GPW-077).
+- Recordings of the hostPID agent say whether every process was read, in
+  `source_state` records with the pods concerned. `anomaly` and `correlate` treat a host view with a gap
+  as incomplete, and `anomaly` exits 3 on a recording that holds nothing but
+  state records.
+- The chart value `agent.appArmorUnconfined`, off by default. On nodes with
+  AppArmor the hostPID agent can't read host processes and some pods. It now
+  records that, and this value runs it without a profile
+  ([the risk](docs/TELEMETRY.md#nodes-with-apparmor)).
 
 ### Changed
 
-- With `--namespace`, `--openreports` writes only the `Report` of that
-  namespace and no `ClusterReport`. It says how many of the findings it reported
-  are left out and holds the rules that were skipped or could not run.
+- With `--namespace`, `--openreports` writes only the `Report` of that namespace
+  and no `ClusterReport`. It says how many findings are left out and holds the
+  rules that were skipped or couldn't run.
+- GPW-041 also names tenant namespaces that neither of two mutating webhooks
+  selects, when the two split pods by scheduler name.
 
 ### Fixed
 
-- The hostPID agent of 0.1.0 (`deploy/agent/optional/hostpid.yaml` and the
-  chart's `agent.hostPID`) could miss GPU use. It could not see processes that
-  did not run as root, missed some other ways a pod can hold a GPU, took other
-  pods for host processes with the cgroupfs driver on cgroup v2, and a tenant
-  could make it run out of memory, after which the node recorded nothing. The
-  default agent does not run this scan and is not affected.
-
-  If you use this variant: apply the new manifest or upgrade the chart, upgrade
-  the agent and `anomaly` and `correlate` together, on OpenShift apply the SCC
-  file again, and do not read "no finding" from earlier recordings as clean.
-  The variant now also adds `CAP_DAC_READ_SEARCH`, which lets the pod read any
-  file it can reach on the node, so weigh that first. Its CPU limit is now
-  500m. `helm upgrade --reuse-values` keeps the old limit of 100m, even if you
-  never set it, so add `--set agent.resources.limits.cpu=500m`, or use
-  `--reset-then-reuse-values`.
-  [Not every way is covered](docs/TELEMETRY.md#no-unreadable-process-is-not-a-complete-view).
-- On nodes with AppArmor the variant still cannot read host processes and
-  unconfined or privileged pods. It now records that. Running it without a
-  profile is a separate opt-in
-  ([the risk](docs/TELEMETRY.md#nodes-with-apparmor)).
-- The agent counted nothing when it could list a process's files but was
-  refused the links. It now counts such a process as unreadable, and no longer
-  counts a process that exited during the scan.
 - Applying the OpenReports file of a `--namespace` scan could drop findings from
-  other namespaces and from the `ClusterReport`, because those objects held only
-  part of them.
+  other namespaces and from the `ClusterReport`.
 - The report files now say when system namespaces were left out, as a `skip`
   result named `system-namespaces`.
-- With two report files, one that cannot be written no longer leaves the other
+- With two report files, one that can't be written no longer leaves the other
   already replaced.
-- Also in 0.1.0: a tenant who can create pods could keep GPW-009 and GPW-047
-  quiet by requesting a GPU resource that does not exist, such as
-  `nvidia.com/mig-none`, on a pod with `nodeName`. Kubernetes starts such a pod.
-  These rules now count a request only when it can be handed out: with
-  `nodeName` the node has to offer it, without it the name has to be one the
-  device plugin, a sharing config of a platform namespace or a live node
-  offers. A namespace is not trusted for its name alone. If you installed the device plugin with renamed resources in a
-  namespace of your own, name it with `--platform-namespaces`. GPW-009 also no
-  longer accepts an AMD or Intel request as a reason for
-  `NVIDIA_VISIBLE_DEVICES`.
-- Also in 0.1.0: GPW-009 did not see `NVIDIA_VISIBLE_DEVICES` set through a
-  ConfigMap (`valueFrom` or `envFrom`) or a field of the pod. It does now. What
-  it cannot read, such as a Secret, is listed as not judged.
-- Also in 0.1.0: one container with a GPU kept GPW-047 quiet for the whole pod.
-  Containers without a request that set the variable or run a CUDA or NVIDIA
-  image are now reported as low.
-- Also in 0.1.0: the telemetry agent counted made-up `nvidia.com/mig-*` names
-  and AMD or Intel requests as GPU requests, which could hide ANM-001. It now
-  counts NVIDIA GPUs only. By default the agent cannot read its Node and takes
-  `nvidia.com/gpu`, `nvidia.com/gpu.*` and MIG profile names on trust, so a
-  request the node cannot serve can still hide ANM-001. Node access is a new
-  opt-in (`agent.nodeAccess` in the chart) that closes this.
-- `deviceclass.resource.kubernetes.io/gpu.nvidia.com` and names such as
-  `nvidia.com/vgpu`, `pgpu` or `a100` that a live node offers no longer give
-  false GPW-009 and GPW-047 findings.
-- Also in 0.1.0: GPW-009 did not see GPUs asked for through a mount of
-  `/dev/null` below `/var/run/nvidia-container-devices`. It does now. This
-  matters where NVIDIA's container toolkit accepts device lists from volume
-  mounts and tenants may use hostPath volumes. Scan again if that is your
-  cluster.
+- The agent counted nothing when it could list a process's files but was refused
+  the links. It now counts such a process as unreadable, and no longer counts a
+  process that exited during the scan.
+- GPW-032 and GPW-041 no longer report two webhooks that split pods by scheduler
+  name and are otherwise the same. The advice of GPW-032 now covers a webhook that
+  needs its condition, such as slurm-bridge's.
+- GPU names that a live node offers, such as `nvidia.com/vgpu`, and the DRA name
+  `deviceclass.resource.kubernetes.io/gpu.nvidia.com` no longer give false
+  GPW-009 and GPW-047 findings.
 
 ## 0.1.0 - 2026-12-23
 

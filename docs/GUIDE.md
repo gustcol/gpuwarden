@@ -100,7 +100,7 @@ uses 3 when records could not be judged or are sampled (`--allow-skipped`
 accepts that), and when it wrote nothing (always). With `--dir`, symlinks to files and directories are followed only
 when they stay inside the scanned directory (a directory already walked is not walked twice), and the directory argument itself may be a symlink.
 
-Version: `make build` stamps `0.2.0-dev+<short commit>` (with `.dirty` when
+Version: `make build` stamps `0.3.0-dev+<short commit>` (with `.dirty` when
 the tree has local changes), or the tag itself on an exact tag. That string is
 what `gpuwarden version` and `tool.version` in the JSON report show.
 
