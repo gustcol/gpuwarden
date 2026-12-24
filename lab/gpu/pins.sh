@@ -54,3 +54,14 @@ SLURM_SHA=d238138c6c029045f3764b75f142171266992d07f47970e089fae386b1031cdb
 # The image of B1, B5 and the GPU workloads, by digest.
 IMAGE_CUDA_PINNED="nvcr.io/nvidia/cuda:12.6.3-devel-ubuntu22.04@sha256:d49bb8a4ff97fb5fe477947a3f02aa8c0a53eae77e11f00ec28618a0bcaa2ad1"
 IMAGE_BUSYBOX=docker.io/library/busybox:1.37.0@sha256:5b0da975d434fb4475a57a353c505122dffbe8b066b7414a3a4391e20bc41028
+
+# The container tools of hpc-containers.sh. The projects publish no sum file for
+# these packages; the sums are of the files downloaded on 2026-12-24.
+APPTAINER_VERSION=1.6.1
+APPTAINER_BASE="https://github.com/apptainer/apptainer/releases/download/v$APPTAINER_VERSION"
+APPTAINER_SHA=e1354c1906e464874c569f1403d9cca52d9e829abd10238344910a4b493e3586
+APPTAINER_SUID_SHA=58b88438a43b6e5104d9163caed7e33471cbc3bb97c733792facab3a56e6e033
+
+ENROOT_VERSION=4.2.1
+ENROOT_URL="https://github.com/NVIDIA/enroot/releases/download/v$ENROOT_VERSION/enroot_$ENROOT_VERSION-1_amd64.deb"
+ENROOT_SHA=5955c51e88df0c5ed538d87abb5264609d4bad55fa8570745ed5d4ec66c8ab91

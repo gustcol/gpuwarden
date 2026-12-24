@@ -133,6 +133,10 @@ func WithSlurmClusters(rs []Rule, o Options) ([]Rule, error) {
 	}
 	rs = slices.Clone(rs)
 	for _, r := range slurm {
+		// Files on the nodes, which nothing in a cluster shows.
+		if _, ok := containerFiles[r.Check]; ok {
+			continue
+		}
 		r.Check, r.Platforms = clusterCheck+r.Check, []string{PlatformKubernetes, PlatformOpenShift}
 		rs = append(rs, r)
 	}

@@ -2062,6 +2062,7 @@ section of `scontrol show config` stands in for `cgroup.conf`.
 | `scontrol-show-node.txt` | `scontrol show node -a -o` |
 | `cgroup.conf` | the file (optional if the config shows the cgroup section) |
 | `gres.conf` | the file (optional, an extra hint about which nodes have GPUs) |
+| `apptainer.conf`, `singularity.conf`, `enroot.conf`, `enroot.conf.d/`, `plugstack.conf`, `plugstack.conf.d/` | optional, from the nodes (see [Container tools on the nodes](#container-tools-on-the-nodes)) |
 
 Save with `-a`. Without it, `scontrol` leaves out hidden partitions, and those
 closed to your groups, unless you are a Slurm operator or administrator, and a
@@ -2092,6 +2093,11 @@ The Slurm rules live in `pkg/rules/slurm.yaml` and are numbered from GPW-100:
 | GPW-112 | medium | a GPU partition has no `AllowAccounts` or `AllowGroups` limit and is not exclusive per user |
 | GPW-113 | high | the `SLURM_VERSION` of `scontrol show config` has published security flaws (see [Known-vulnerable versions](#known-vulnerable-versions)) |
 | GPW-114 | medium | Slurm metrics are on and can be read without a login (see [Metrics without a login](#metrics-without-a-login)) |
+| GPW-115 | high | Apptainer or SingularityCE lets the kernel mount ext file system images that users wrote |
+| GPW-116 | medium | the same for squashfs images |
+| GPW-117 | high | `ENROOT_DATA_PATH` is one directory for every user |
+| GPW-118 | high | `ENROOT_CACHE_PATH` or `ENROOT_CONFIG_PATH` is one directory for every user |
+| GPW-119 | medium | Pyxis has its `runtime_path` under a directory every user can write |
 | GPW-130 | low | no TLS for Slurm's own traffic (see [Encryption settings](#encryption-settings)) |
 
 GPW-103 follows the Slurm documentation: with `select/cons_tres`, jobs of
@@ -2176,10 +2182,102 @@ file or command output over its limit (64 MiB for `scontrol` output, 4 MiB for
 
 What it does not do: it reads configuration only. It does not look at job
 scripts, what an Epilog does (GPW-105 only checks that one is set), PAM setup
-such as `pam_slurm_adopt`, containers or enroot settings, which directories
+such as `pam_slurm_adopt`, which directories
 `namespace.yaml` or `job_container.conf` make private, GPU driver state, or
 whether `ConstrainDevices` really holds on a node. Settings a node overrides
 locally (a node specific `cgroup.conf`) are not seen.
+
+### Container tools on the nodes
+
+GPW-115 to GPW-119 read the config files of Apptainer, SingularityCE, Enroot
+and Pyxis. Copy them from a GPU node into the `--slurm-dir` directory under
+the names they have in `/etc`:
+
+```
+cp /etc/apptainer/apptainer.conf /etc/enroot/enroot.conf /etc/slurm/plugstack.conf DIR/
+cp -r /etc/enroot/enroot.conf.d /etc/slurm/plugstack.conf.d DIR/
+```
+
+Leave out what the site does not have. A live `--slurm` scan does not read
+these files. Without the file of a tool, and nothing that shows it is in use,
+its rules are listed as skipped (`platform`) and the exit code does not change.
+That is not a clean result: copy the files of every tool you run. When something shows the tool is in use, a
+missing file makes the scan incomplete: `plugstack.conf` loads Pyxis, or there
+are Enroot drop-ins, and `enroot.conf` is not there. So does a file that is
+there and cannot be read or does not look like the file. The scan cannot tell
+that a file is from another node or out of date.
+
+The settings and defaults were read in the source of
+[Apptainer 1.6.1](https://github.com/apptainer/apptainer/blob/v1.6.1/pkg/util/apptainerconf/config.go),
+[SingularityCE 4.6.0](https://github.com/sylabs/singularity/blob/v4.6.0/pkg/util/singularityconf/config.go),
+[Enroot 4.2.1](https://github.com/NVIDIA/enroot/tree/v4.2.1) and
+[Pyxis 0.24.0](https://github.com/NVIDIA/pyxis/tree/v0.24.0).
+
+| Rule | Unsafe | Default | Safe |
+| --- | --- | --- | --- |
+| GPW-115 | `allow setuid-mount extfs = yes` (Apptainer), `allow kernel extfs = yes` (SingularityCE) | safe in Apptainer (`no`), unsafe in SingularityCE (`yes`) | `no` |
+| GPW-116 | `allow setuid-mount squashfs = yes`, or `iflimited` with a limit that lets users write images; `allow kernel squashfs = yes` | safe in Apptainer (`iflimited`, with no limit set), unsafe in SingularityCE (`yes`) | `no`, or `iflimited` with no limit |
+| GPW-117 | `ENROOT_DATA_PATH` without the user in it | safe: under the home directory | the user (or group) in the path |
+| GPW-118 | the same for `ENROOT_CACHE_PATH` and `ENROOT_CONFIG_PATH` | safe: under the home directory | the same |
+| GPW-119 | Pyxis `runtime_path=` under `/tmp`, `/var/tmp` or `/dev/shm` | safe: `/run/pyxis` | the default |
+
+**Kernel mounts (GPW-115, GPW-116).** In setuid mode the tools mount images
+with the kernel's file system drivers. A user who writes the image chooses what
+those drivers parse, and the
+[Apptainer config](https://github.com/apptainer/apptainer/blob/v1.6.1/pkg/util/apptainerconf/config.go)
+warns that this opens the kernel to attack. A flaw there gives root on a node
+that other tenants share. This is exposure, not a known flaw on your nodes.
+`allow setuid = no` closes both rules. The setuid starter is a separate package
+(`apptainer-suid`), and the scan does not see whether it is installed.
+
+The `limit container owners`, `groups` and `paths` settings apply to every
+image the tool loads
+([source](https://github.com/apptainer/apptainer/blob/v1.6.1/internal/pkg/runtime/engine/apptainer/prepare_linux.go)).
+With owners or groups set, or paths under `/opt` or `/usr` only, both rules are
+quiet. A path under `/tmp`, `/var/tmp`, `/dev/shm`, or `/` or `/home`
+themselves, limits nothing. For any other path the scan does not know who can
+write there: GPW-116 says it did not judge, and GPW-115 still reports the
+option, which is off by default for a reason. Owners and groups are taken as
+people you trust. `ecl.toml` is not read.
+
+**Enroot paths (GPW-117, GPW-118).** Enroot unpacks containers into the data
+path, takes a layer that is already in the cache
+[without checking it again](https://github.com/NVIDIA/enroot/blob/v4.2.1/src/docker.sh),
+and [runs the hooks](https://github.com/NVIDIA/enroot/blob/v4.2.1/src/runtime.sh)
+it finds under the config path. A path counts as per user when it holds the
+user, the home directory, the group, the account or the job (`$(id -u)`,
+`${USER}`, `$(id -g)` and the like), or when the line is left out. The group is
+taken to be the tenant. If all your users share one primary group, a per group
+path protects nobody, and the scan cannot tell. A per user path under `/tmp`,
+`/var/tmp` or `/dev/shm` is not judged: another user can create it first unless
+a prolog does, or each job has its own `/tmp`. A value the scan cannot expand
+is not judged either. The first value of a setting wins, across
+`enroot.conf.d`, as in Enroot. Users can override these settings for
+themselves with environment variables. A fixed path that other users cannot
+write makes Enroot fail for them rather than leak; the scan reports it anyway,
+because it does not see permissions.
+
+**Pyxis (GPW-119).** Pyxis puts temporary image files in
+`<runtime_path>/<uid>` and
+[accepts a directory that already exists](https://github.com/NVIDIA/pyxis/blob/v0.24.0/pyxis_slurmstepd.c),
+whoever owns it. `slurmd` creates `runtime_path` itself when it starts, so for
+a subdirectory such as `/tmp/pyxis` a user has to get there first, for example
+after a cleanup of `/tmp`.
+
+**Left alone on purpose.** `user bind control`, `mount dev`, `mount home`,
+`ENROOT_RESTRICT_DEV` and the like decide what a user sees of the host inside
+their own container. File permissions and the job's device limits still apply
+there, so they do not separate one user from another. `ENROOT_RUNTIME_PATH`
+and `ENROOT_TEMP_PATH` are not judged.
+
+GPW-115 and GPW-117 were tried on an Ubuntu 24.04 VM with Apptainer 1.6.1,
+Enroot 4.2.1 and two test users, without Slurm
+(`lab/gpu/hpc-containers.sh`). With one data path for every user, one user read
+a file in the other's unpacked container, and with the user in the path was
+refused. With `allow setuid-mount extfs = yes` the kernel mounted a user's ext3
+image, and with the packaged config it went through FUSE. The findings followed
+both. GPW-116, GPW-118, GPW-119 and the SingularityCE settings were tried on
+example files only.
 
 ### What has run on a real Slurm
 

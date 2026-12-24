@@ -14,6 +14,16 @@ the text of the GitHub release. The version rules are in
   pods. Nothing is recognized without the declaration. Without it the finding
   stays, and its text now names the option.
 
+### Added
+
+- `scan --slurm-dir` reads the config files of the container tools on Slurm
+  nodes: `apptainer.conf`, `singularity.conf`, `enroot.conf` and
+  `plugstack.conf`, all optional. New rules report kernel mounts of images that
+  users wrote (GPW-115, GPW-116), Enroot directories that all users share
+  (GPW-117, GPW-118) and a Pyxis runtime path under a shared directory
+  (GPW-119). See
+  [Container tools on the nodes](docs/GUIDE.md#container-tools-on-the-nodes).
+
 ## 0.2.0 - 2026-12-24
 
 This release fixes ways in which 0.1.0 could miss a tenant that uses a GPU it
