@@ -183,6 +183,10 @@ controls:
       - ids: [GPW-046]
         why: This toolkit setting decides whether an unprivileged pod can pick GPUs with an environment variable.
         not: Without a ClusterPolicy, as with drivers installed on the host, the rule reports nothing.
+      - &passthrough
+        ids: [GPW-082]
+        why: A pod that asks for a passthrough GPU gets the device, although it is offered for virtual machines only and nothing in KubeVirt refuses the pod.
+        not: It does not read admission policies that are not KubeVirt's, and does not show that a pod was started.
       - ids: [GPW-047]
         why: The NVIDIA runtime class without a GPU request leaves the choice of GPUs to an environment variable.
         not: It does not try to use a GPU, and a node whose default runtime is nvidia needs no runtime class.
@@ -858,6 +862,7 @@ controls:
       - *secondary_network
       - *fabric
       - *devices
+      - *passthrough
       - *open_services
       - *tenant_rights
       - *slurm_private
@@ -961,6 +966,7 @@ controls:
       - *secondary_network
       - *fabric
       - *devices
+      - *passthrough
       - *open_services
       - *tenant_rights
       - *slurm_private

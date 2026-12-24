@@ -74,3 +74,33 @@ spec:
   volumes:
     - name: proc
       hostPath: {path: /proc}
+---
+# GPW-054: a tenant service account that binds ResourceClaims (Kubernetes 1.36).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: tenant-claim-binder
+rules:
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["resourceclaims/binding", "resourceclaims/status"]
+    verbs: ["update", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: tenant-claim-binder     # GPW-054
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: tenant-claim-binder}
+subjects:
+  - {kind: ServiceAccount, name: trainer, namespace: tenant-platform}
+---
+# GPW-082: a passthrough GPU that any pod can ask for.
+apiVersion: kubevirt.io/v1
+kind: KubeVirt
+metadata:
+  name: kubevirt                # GPW-082
+  namespace: kubevirt
+spec:
+  configuration:
+    permittedHostDevices:
+      pciHostDevices:
+        - {pciVendorSelector: "10DE:20F1", resourceName: nvidia.com/GA100_A100_PCIE_40GB, externalResourceProvider: true}

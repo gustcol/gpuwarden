@@ -24,6 +24,8 @@ var notPodAnnotations = []string{
 	"k8s.gpu.nvidia.com/claim", "nvidia.com/imex-channel", "k8s.device-plugin.nvidia.com/imex-channel",
 	// The prefix of the extended resources of DeviceClasses.
 	"deviceclass.resource.kubernetes.io/",
+	// The API group of the KubeVirt object.
+	"kubevirt.io/",
 	// Annotations of NetworkAttachmentDefinitions, policies, StorageClasses,
 	// claims, nodes and namespaces.
 	annPolicyFor, annResourceName, annIBPartitionKey, claimClassAnnotation, hamiNodeAnnotation,

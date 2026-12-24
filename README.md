@@ -6,7 +6,7 @@
   <a href="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml"><img src="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="https://github.com/gustcol/gpuwarden/releases/latest"><img src="https://img.shields.io/github/v/release/gustcol/gpuwarden?color=14191a" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-14191a" alt="Apache 2.0 license"></a>
-  <img src="https://img.shields.io/badge/rules-109-d42a20" alt="109 rules">
+  <img src="https://img.shields.io/badge/rules-110-d42a20" alt="110 rules">
   <img src="https://img.shields.io/badge/Kubernetes%20%7C%20OpenShift%20%7C%20Slurm-14191a" alt="Kubernetes, OpenShift and Slurm">
 </p>
 
@@ -67,7 +67,7 @@ podman run --rm --network none --read-only --cap-drop all \
 
 | Command | What you get |
 |---|---|
-| `scan` | Checks Kubernetes, OpenShift, Slurm, InfiniBand and NFS export settings against 109 rules. Read only. Writes text, JSON or a single HTML page. |
+| `scan` | Checks Kubernetes, OpenShift, Slurm, InfiniBand and NFS export settings against 110 rules. Read only. Writes text, JSON or a single HTML page. |
 | `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network, a GPU it never asked for or the GPU metrics exporter. `verify b7`, run by name, tries it on a shared GPU. Lab only. |
 | `collect-ufm` | Saves InfiniBand partitions, ports, switches and subnet manager settings from NVIDIA UFM with GET requests, for `scan`. |
 | `agent` | Records which pod uses each GPU on a node. Read only. |

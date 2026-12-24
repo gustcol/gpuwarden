@@ -6,6 +6,15 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+Apply `deploy/scanner-rbac.yaml` again, or upgrade the chart. A live scan now
+lists KubeVirt objects where KubeVirt is installed, and is incomplete without
+that right.
+
+### Added
+
+- GPW-082 reports NVIDIA passthrough GPUs, listed in KubeVirt's
+  `permittedHostDevices`, that ordinary pods of a tenant namespace can ask for.
+  There is one finding for each device.
 ### Security
 
 - `--openreports` and `--policyreport` could report a rule as passed although
@@ -111,6 +120,12 @@ the text of the GitHub release. The version rules are in
   takes `NVIDIA_VISIBLE_DEVICES` from a Secret.
 ### Changed
 
+- GPW-054 knows the ResourceClaim status permissions of Kubernetes 1.36. It now
+  reports a tenant that can write `resourceclaims/binding`, and a group with
+  node verbs on `resourceclaims/driver`. On a live cluster older than 1.36, or
+  with the feature gate off, it reports `resourceclaims/status` writes.
+- On a live cluster, GPW-054 no longer reports `resourceclaims/driver` grants
+  that give nothing there: plain verbs from 1.36, any verb before.
 - When a tenant label is refused, the reason writes out the
   `--platform-namespaces` and `--platform-subjects` values that would be needed.
   It never suggests a namespace, user or group that the scan can see is a

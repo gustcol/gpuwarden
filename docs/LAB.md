@@ -53,7 +53,8 @@ GPW-069) the user needs to list persistentvolumes and csidrivers; without
 them those rules are listed as not collected and the scan exits 3. On OpenShift the user also needs to list
 SecurityContextConstraints; on Kubernetes that kind is skipped silently. The
 NVIDIA ClusterPolicy kind is optional the same way: a cluster without the GPU
-operator is not an error. So are the DRA kinds (`deviceclasses`,
+operator is not an error, and neither is KubeVirt's own object
+(`kubevirts` in `kubevirt.io`, GPW-082). So are the DRA kinds (`deviceclasses`,
 `resourceslices`, `resourceclaims` and `resourceclaimtemplates` in
 `resource.k8s.io`). ConfigMaps are listed in every namespace, because the GPU
 operator namespace can have any name. The scanner keeps only the ones that

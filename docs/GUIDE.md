@@ -1204,7 +1204,7 @@ Rules GPW-053, GPW-054, GPW-055 and GPW-057 cover platform components and MIG:
 | Rule | Severity | What it reports |
 | --- | --- | --- |
 | GPW-053 | high, critical with a NodePort or LoadBalancer head Service; one step lower when it depends on something unreadable | RayCluster in a tenant namespace without token authentication: `RAY_AUTH_MODE=disabled` (spec or running pods), `authOptions.mode: disabled`, a Ray version older than 2.52, or nothing set on a version older than 2.61. With nothing set on 2.61 or later, or with an unknown version even when a token is asked for, the message says what cannot be told |
-| GPW-054 | high | tenant identity that can write `resourceclaims/driver` without `resourceNames` or with `arbitrary-node:` verbs, or write ResourceSlices or DeviceClasses. What GPW-042 already reports is not repeated |
+| GPW-054 | high | tenant identity that can write DRA claim allocations or device status, ResourceSlices or DeviceClasses, see below. What GPW-042 already reports is not repeated |
 | GPW-055 | high | ClusterRoleBinding that lets a group holding every user create or change batch objects (Kubeflow, Ray, Kueue, JobSet, Volcano and the like). Roles GPW-021 or GPW-042 report are left to them |
 | GPW-057 | high | tenant pod on a MIG node, or asking for a MIG device, that is privileged, mounts `/proc`, `/proc/driver` or a `/proc/<pid>` directory (or its `root` or `cwd`), or sets `NVIDIA_MIG_CONFIG_DEVICES` or `NVIDIA_MIG_MONITOR_DEVICES` to `all` with SYS_ADMIN |
 
@@ -1217,8 +1217,35 @@ Notes on these four:
   never clear it. RayClusters are optional: a cluster without the API is not a
   gap, a refused list skips the rule. Only RayCluster objects are read, and an
   Ingress in front of the head is not checked.
-- GPW-054: a DRA driver installed outside the platform namespaces looks like a
-  tenant. Declare it with `--platform-namespaces`.
+- GPW-054: Kubernetes 1.36 split the writes on ResourceClaim status, and the
+  rule follows the API server version of a live scan:
+
+  | Grant | Before 1.36 | 1.36 and later | Version not read (files) |
+  | --- | --- | --- | --- |
+  | `update` or `patch` on `resourceclaims/status` | reported: it writes allocations, reservations and device status | quiet, it is no longer enough | not judged, and the report says so |
+  | `update` or `patch` on `resourceclaims/binding` in a ClusterRoleBinding, without `resourceNames` or with the empty name | nothing to grant | reported | reported |
+  | `associated-node:` or `arbitrary-node:` verbs on `resourceclaims/driver` without `resourceNames`, or `arbitrary-node:` with them | nothing to grant | reported | reported |
+  | plain `update` or `patch` on `resourceclaims/driver` without `resourceNames` | nothing to grant | grants nothing | reported |
+  | `associated-node:` verbs with `resourceNames`, to a group | nothing to grant | reported | reported |
+
+  The last row is the shape a DRA node driver uses, so one service account
+  holding it is not reported. A group is never a driver. A tenant that gets
+  exactly that shape for its own service account is therefore missed.
+  From 1.36 the split hangs on the feature gate
+  `DRAResourceClaimGranularStatusAuthorization`, which is on by default. When
+  a `kube-apiserver` pod in `kube-system` starts with it off, by name or with
+  `AllBeta=false`, `resourceclaims/status` writes are reported again. Without
+  such a pod to read, as on a managed control plane or on OpenShift, a tenant
+  that holds one is listed as not judged. A gate set in any other way than
+  with `--feature-gates` is not seen.
+  A RoleBinding, or `resourceNames` without the empty name, grants nothing on
+  `resourceclaims/binding`, because the API server checks that permission for
+  the whole cluster and with no name. The rule does not check that the same identity also holds
+  `resourceclaims/status`. It was written from the Kubernetes 1.36.0 source and
+  has not been tried on a 1.36 cluster.
+  A DRA driver, or a scheduler that binds claims, installed outside the
+  platform namespaces looks like a tenant. Declare it with
+  `--platform-namespaces`.
 - GPW-055: the Kueue batch user role as shipped also writes `batch/jobs`, so
   GPW-042 is the rule that reports it.
 - GPW-057 leaves an added SYS_ADMIN to GPW-005 and the `/dev/nvidia-caps` and
@@ -1579,7 +1606,7 @@ Things worth knowing about these rules:
   scanned like any other one, and unlike system namespaces they are not
   skipped. What changes for them:
   - They are not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056
-    to 066, 068 and 072: they are not counted among the tenants that use GPUs or share a
+    to 066, 068, 072 and 082: they are not counted among the tenants that use GPUs or share a
     network, their workloads and service accounts do not get the tenant
     findings, and a flawed component in them is ranked as part of the platform.
   - GPU sharing configs and the Multus config in them are read as the
@@ -1762,6 +1789,44 @@ volume nobody claims is not judged. In a live scan neither is a `Released` or
   the driver sources: csi-driver-nfs v4.13.6, csi-wekafs v2.9.7, vast-csi
   2.7.5, ceph-csi v3.18.2, aws-fsx-csi-driver v1.12.0,
   ibm-spectrum-scale-csi v3.2.0 and beegfs-csi-driver v1.8.0.
+
+### KubeVirt passthrough GPUs (GPW-082)
+
+| Rule | Severity | What it reports |
+| --- | --- | --- |
+| GPW-082 | high | NVIDIA GPU resource of `permittedHostDevices` in the KubeVirt object that pods of a tenant namespace can ask for. One finding per resource, with the number of namespaces |
+
+A device plugin does not know who asks. A pod that names the resource gets the
+VFIO device, with no virtual machine around it. A resource is reported when:
+
+- its entry has `externalResourceProvider: true`, so another device plugin
+  serves it, such as the one of the GPU Operator, or
+- the KubeVirt object reports version 1.10 or older. Those releases have no
+  admission check on host devices at all, with or without the field.
+
+A newer KubeVirt, or an unread version, may deny pods the entries it serves
+itself. Those are listed as not judged. That check is a
+ValidatingAdmissionPolicy that was only on KubeVirt's main branch when this was
+written, and it leaves `externalResourceProvider` entries out.
+
+A namespace is not counted when a ResourceQuota without scopes sets
+`requests.<resource>` to `"0"`. That also stops its virtual machines from using
+the GPU. When no tenant namespace is left the rule is quiet. Files often lack
+Namespace objects, so there the resource is still reported, for no namespace in
+particular, when none is declared or an object sits in one that is not. A live scan leaves out the namespaces of the `kubevirt-controller` and
+`cdi-sa` service accounts, when the ClusterRoleBinding of that name points at
+them.
+
+Your own admission policies are not read, so a resource that one of them denies
+is still reported. Accept the finding there. A vendor build of an older
+KubeVirt that carries the check is still reported. The rule does not look at
+whether a node offers the resource now, and it reads the KubeVirt object only,
+not the HyperConverged object of OpenShift Virtualization. NVIDIA devices that
+are not GPUs are left out by their names (NVSwitch, audio, USB) or their vendor
+id (network cards), and so are USB host devices.
+
+It was written from the KubeVirt 1.9.1 and 1.10.0 source and tried on made-up
+objects only, not on a cluster with passthrough GPUs.
 
 ## Confidential computing checks
 

@@ -14,10 +14,10 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 86,
+    "ruleCount": 87,
     "bySeverity": {
       "critical": 10,
-      "high": 38,
+      "high": 39,
       "low": 7,
       "medium": 31
     },
@@ -601,7 +601,7 @@
       },
       {
         "id": "GPW-054",
-        "title": "Tenant identity can write DRA driver status, ResourceSlices or DeviceClasses",
+        "title": "Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses",
         "severity": "high",
         "platforms": [
           "kubernetes",
@@ -809,6 +809,17 @@
         "check": "kubelet-volumes"
       },
       {
+        "id": "GPW-082",
+        "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "kubevirt-passthrough"
+      },
+      {
         "id": "GPW-300",
         "title": "Pod in a confidential namespace does not use a confidential runtime class",
         "severity": "high",
@@ -965,11 +976,11 @@
     ]
   },
   "summary": {
-    "resources": 117,
-    "findings": 332,
+    "resources": 120,
+    "findings": 334,
     "bySeverity": {
       "critical": 22,
-      "high": 86,
+      "high": 88,
       "low": 43,
       "medium": 181
     }
@@ -2652,7 +2663,25 @@
     {
       "ruleId": "GPW-054",
       "severity": "high",
-      "title": "Tenant identity can write DRA driver status, ResourceSlices or DeviceClasses",
+      "title": "Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "ClusterRoleBinding",
+        "namespace": "",
+        "name": "tenant-claim-binder",
+        "apiVersion": "rbac.authorization.k8s.io/v1"
+      },
+      "message": "grants ClusterRole tenant-claim-binder to ServiceAccount tenant-platform/trainer: it can change the allocation and reservation of any ResourceClaim (resourceclaims/binding, with resourceclaims/status)",
+      "remediation": "Leave these writes to DRA drivers, the scheduler and the platform. Only what binds claims needs resourceclaims/binding. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces.",
+      "controls": [
+        "tenant-isolation/gpu-dra"
+      ],
+      "fingerprint": "v1:114564c4789e41948271903e4dcc0420d960324deb3ce53979654127f4536e4a"
+    },
+    {
+      "ruleId": "GPW-054",
+      "severity": "high",
+      "title": "Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses",
       "namespace": "tenant-platform",
       "resource": {
         "kind": "ClusterRoleBinding",
@@ -2661,7 +2690,7 @@
         "apiVersion": "rbac.authorization.k8s.io/v1"
       },
       "message": "grants ClusterRole tenant-slice-writer to ServiceAccount tenant-platform/trainer: it can write ResourceSlices",
-      "remediation": "Leave these writes to DRA drivers and the platform. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces.",
+      "remediation": "Leave these writes to DRA drivers, the scheduler and the platform. Only what binds claims needs resourceclaims/binding. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces.",
       "controls": [
         "tenant-isolation/gpu-dra"
       ],
@@ -2882,6 +2911,24 @@
         "tenant-isolation/storage"
       ],
       "fingerprint": "v1:1ba030d63ec2c67132dac96f244147e2f54ab9391d2e36c2b6f28faceacf4964"
+    },
+    {
+      "ruleId": "GPW-082",
+      "severity": "high",
+      "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+      "namespace": "kubevirt",
+      "resource": {
+        "kind": "KubeVirt",
+        "namespace": "kubevirt",
+        "name": "kubevirt",
+        "apiVersion": "kubevirt.io/v1"
+      },
+      "message": "pods in 11 tenant namespaces (gpu-operator, tenant-bad, tenant-cc, tenant-dra, tenant-dra-admin and 6 more) can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod",
+      "remediation": "Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.\u003cresource\u003e to \"0\" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace.",
+      "controls": [
+        "tenant-isolation/gpu-access"
+      ],
+      "fingerprint": "v1:228c893c0a322bb178289080d53c173f1e79c5da85ec0c99b76d082a8f517fe7"
     },
     {
       "ruleId": "GPW-302",

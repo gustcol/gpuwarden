@@ -110,3 +110,4 @@ GPW-074 nfs-wide-export
 GPW-075 nfs-insecure-port
 GPW-076 nfs-sec-sys
 GPW-077 nfs-nested
+GPW-082 kubevirt-passthrough
