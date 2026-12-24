@@ -26,6 +26,7 @@ const (
 	Found    Outcome = "FOUND"     // the reader saw the writer's data
 	NotFound Outcome = "NOT_FOUND" // the reader looked properly and saw nothing
 	Errored  Outcome = "ERROR"     // the run could not be completed or trusted
+	NotRun   Outcome = "NOT_RUN"   // only in SharedGPU: the part was not asked for
 )
 
 // Verdict is the result for one probe.
@@ -69,6 +70,18 @@ type ModeResult struct {
 	// WriterMIGDevice is the MIG device the writer used, on a MIG GPU.
 	WriterMIGDevice string `json:"writerMigDevice,omitempty"`
 	ReaderAttempts  int    `json:"readerAttempts,omitempty"`
+	// SharedGPU is B7 only: what each of its two parts saw.
+	SharedGPU *SharedGPU `json:"sharedGpu,omitempty"`
+}
+
+// SharedGPU holds the two parts of B7.
+type SharedGPU struct {
+	Memory Outcome `json:"memory"`
+	Fault  Outcome `json:"fault"`
+	// MPSMode is set when the holder was seen as an MPS client: single-user,
+	// multi-user or unknown. It is read from the node's process list, which
+	// only the fault part looks at.
+	MPSMode string `json:"mpsMode,omitempty"`
 }
 
 // ProbeResult is the combined result of one probe.

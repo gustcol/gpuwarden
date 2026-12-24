@@ -40,6 +40,8 @@ type fake struct {
 	applied      []map[string]any
 	appliedNS    []string
 	deletedSel   []string
+	// terminated is the termination reason of a pod's main container.
+	terminated func(pod string) string
 }
 
 func newFake() *fake {
@@ -94,6 +96,11 @@ func (f *fake) run(_ context.Context, stdin []byte, name string, args ...string)
 		switch {
 		case strings.Contains(j, "status.podIP"):
 			return []byte("10.1.2.3"), nil, nil
+		case strings.Contains(j, "terminated.reason"):
+			if f.terminated != nil {
+				return []byte(f.terminated(pod)), nil, nil
+			}
+			return nil, nil, nil
 		case strings.Contains(j, "spec.nodeName"):
 			return []byte("node1"), nil, nil
 		}

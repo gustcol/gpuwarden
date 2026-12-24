@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"slices"
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/collect"
@@ -17,6 +18,7 @@ import (
 
 const verifyUsage = `Usage:
   gpuwarden verify [b1|b2|b3|b4|b5|b6 ...] [options]   run isolation probes (default: all)
+  gpuwarden verify b7 [--allow-fault]            two tenants on one shared GPU, only when named
   gpuwarden verify b1 --docker [--cap-mib N]     B1 on this host with docker, no cluster
 
 Each probe runs a positive control (a deliberately broken setup that must leak) and
@@ -43,6 +45,9 @@ Options:
   --runtime-class <c>  B5: RuntimeClass for the third variant (default nvidia; "" skips it)
   --metrics-target <host:port>  B6: the GPU metrics exporter to fetch (default: ready
                      dcgm-exporter pods, found by their usual labels in any namespace)
+  --allow-fault      B7: let tenant B make an invalid memory access on the shared GPU. It can
+                     crash every program on that GPU. Refused unless nothing else uses it.
+                     Without it B7 can find a leak but never passes
   --reader-tries <n> B1: reruns of the reader when it lands on another GPU than the writer (default 3)
   --docker           B1 only: use the local docker and GPU instead of a cluster
   --cap-mib <n>      B1: GPU memory the probe may touch. Cluster default 8192, 0 is the whole GPU.
@@ -81,6 +86,7 @@ func verifyCmd(args []string) int {
 	readerTries := fs.Int("reader-tries", verify.DefaultReaderTries, "B1: reader attempts when it lands on another GPU")
 	gpu := fs.String("gpu", "0", "GPU index or UUID with --docker")
 	metricsTarget := fs.String("metrics-target", "", "B6: exporter to fetch, as host:port")
+	allowFault := fs.Bool("allow-fault", false, "B7: make an invalid memory access on the shared GPU")
 
 	// Probe names and flags may be mixed: parse, take one name, parse again.
 	var names []string
@@ -98,7 +104,7 @@ func verifyCmd(args []string) int {
 	for _, n := range names {
 		p, ok := verify.Lookup(n)
 		if !ok {
-			fmt.Fprintf(os.Stderr, "error: unknown probe %q (b1, b2, b3, b4, b5, b6)\n", n)
+			fmt.Fprintf(os.Stderr, "error: unknown probe %q (b1, b2, b3, b4, b5, b6, b7)\n", n)
 			return verify.ExitUsage
 		}
 		probes = append(probes, p)
@@ -111,6 +117,10 @@ func verifyCmd(args []string) int {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			return verify.ExitUsage
 		}
+	}
+	if *allowFault && !slices.ContainsFunc(probes, func(p verify.Probe) bool { return p.ID == "B7" }) {
+		fmt.Fprintln(os.Stderr, "error: --allow-fault is only for b7")
+		return verify.ExitUsage
 	}
 	if *docker && (len(probes) != 1 || probes[0].ID != "B1") {
 		fmt.Fprintln(os.Stderr, asProg("error: --docker works with b1 only: gpuwarden verify b1 --docker"))
@@ -169,7 +179,7 @@ func verifyCmd(args []string) int {
 			Node:         *node, Keep: *keep, Timeout: *timeout, Images: img, Log: os.Stderr,
 			GPUResource: *gpuRes, CapMiB: *capMiB, ReaderTries: *readerTries,
 			Schedule: *schedule, Tolerations: tols.list, RuntimeClass: *runtimeClass,
-			MetricsTarget: *metricsTarget,
+			MetricsTarget: *metricsTarget, AllowFault: *allowFault,
 		})
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)

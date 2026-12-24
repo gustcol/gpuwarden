@@ -48,7 +48,8 @@ type Volume struct {
 type PodSpec struct {
 	Name, Namespace, Probe, RunID string
 	Node                          string // empty lets the scheduler choose
-	Privileged                    bool   // broken mode only
+	Privileged                    bool   // lab namespace only
+	HostPID                       bool   // lab namespace only, B7's witness
 	OpenShift                     bool
 	Init                          []Container
 	Main                          Container
@@ -205,6 +206,9 @@ func (p PodSpec) Object() map[string]any {
 			ic = append(ic, p.container(c))
 		}
 		spec["initContainers"] = ic
+	}
+	if p.HostPID {
+		spec["hostPID"] = true
 	}
 	switch {
 	case p.Node != "" && p.Schedule:

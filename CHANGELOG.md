@@ -6,6 +6,18 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Added
+
+- `gpuwarden verify b7` checks whether one tenant of a time-sliced or MPS shared
+  GPU can read another's marker, and with `--allow-fault` whether its invalid
+  memory access reaches the other. It runs only when named, and faults nothing
+  unless it has seen that no other process or GPU pod uses the GPU. It has not
+  run on a GPU yet.
+
+### Fixed
+
+- `docs/verify.schema.json` rejected reports with a B6 result or a MIG device.
+
 ## 0.2.0 - 2026-12-24
 
 This release fixes ways in which 0.1.0 could miss a tenant that uses a GPU it
