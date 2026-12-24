@@ -78,8 +78,8 @@
         {
           "id": "rule-dra-136",
           "title": "Device claim permissions of Kubernetes 1.36",
-          "summary": "Kubernetes 1.36 split the right to change the status of a device claim into finer permissions. The rule for broad grants (GPW-054) learns them and still judges older clusters.",
-          "status": "active",
+          "summary": "Kubernetes 1.36 split the right to change the status of a device claim into finer permissions. The rule for broad grants (GPW-054) now knows them and still judges older clusters. It follows the Kubernetes source and was not tried on a real 1.36 cluster. It ships with the next version.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "A tenant that holds the new permissions is reported on 1.36, and a device driver's own account is not."
@@ -220,7 +220,7 @@
         {
           "id": "tenant-map",
           "title": "Several namespaces, one tenant",
-          "summary": "Capsule, Rancher, Kubeflow, vCluster and Run:ai give one tenant several namespaces. The scan counts each namespace as its own tenant, so it can report a team for reaching itself. The operator can now say how namespaces group, with a label or a map. That is tested on files and fixtures only. Still to do: on a live cluster, with a plain label and with Capsule, check that two namespaces of one tenant stay quiet and that a tenant cannot join another by changing a label.",
+          "summary": "Capsule, Rancher, Kubeflow, vCluster and Run:ai give one tenant several namespaces. The operator says how namespaces group, with a label or a map, so that a team is not reported for reaching itself. A label counts only when tenants cannot change it. It works on a live k3s cluster since users and groups of the platform can be declared, which ships with the next version. Still to do: a cluster with Capsule.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -276,8 +276,8 @@
         {
           "id": "rule-slurm-keys",
           "title": "Slurm keys and ports in Kubernetes",
-          "summary": "Who can read the keys that Slurm keeps in the cluster, open a shell in its pods, or reach its control ports from another namespace.",
-          "status": "active",
+          "summary": "Three new rules (GPW-078 to GPW-080) report who can read the keys that Slurm keeps in the cluster, get into its pods, or reach its control ports from another namespace. On a Slinky lab cluster they found the open setup and stayed quiet once it was closed. Soperator was not tried. It ships with the next version.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "The rules find an open setup on a Slinky test cluster and stay quiet on a closed one."
@@ -285,8 +285,8 @@
         {
           "id": "rule-two-schedulers",
           "title": "One GPU, two schedulers",
-          "summary": "Slurm and Kubernetes can both hand out the GPUs of one node without knowing of each other. Report nodes where that is possible. A first version told the open and the closed setups apart on a node with an A100. It is being hardened after review.",
-          "status": "active",
+          "summary": "Slurm and Kubernetes can both hand out the GPUs of one node without knowing of each other. A new rule (GPW-081) reports nodes where that is possible. It told six open and closed setups apart on a node with an A100, with stand-ins for the Slurm workers. It ships with the next version.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "A node open to both schedulers is reported, and a node kept for one of them is not."
@@ -294,8 +294,8 @@
         {
           "id": "rule-kubevirt-gpu",
           "title": "GPUs set aside for virtual machines",
-          "summary": "KubeVirt can keep GPUs for virtual machines. Report clusters where an ordinary pod could request one of them.",
-          "status": "active",
+          "summary": "KubeVirt can keep GPUs for virtual machines. A new rule (GPW-082) reports clusters where an ordinary pod could request one of them. It follows KubeVirt's source and was not tried on a real KubeVirt cluster. It ships with the next version.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "An open setup is reported, one closed by a quota is not, and both follow KubeVirt's own source."
@@ -303,7 +303,7 @@
         {
           "id": "rule-hpc-containers",
           "title": "Apptainer and Enroot settings",
-          "summary": "Read the settings of the container tools that Slurm sites use, Apptainer and Enroot with Pyxis, and report the ones that weaken the separation between users. On a lab machine, one Enroot setting let a test user read another user's container, and the safe setting did not.",
+          "summary": "Five new rules (GPW-115 to GPW-119) read the settings of Apptainer, Enroot and Pyxis and report the ones that weaken the separation between users. They ship with the next version. The Apptainer finding was confirmed on a lab machine, and so was one Enroot setting that let a test user read another user's container. Still to do: a Slurm lab with both tools.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -356,8 +356,8 @@
         {
           "id": "probe-shared-gpu",
           "title": "Fault and memory isolation on a shared GPU",
-          "summary": "A probe that checks whether one client of a time-sliced or MPS GPU can read another's memory or take it down with a fault. On one lab A100 it found no memory of the other client in any mode. A fault stayed with its owner under time slicing and took the neighbor down under MPS, a limit that NVIDIA documents. Review and release are still to come.",
-          "status": "active",
+          "summary": "The probe B7 checks whether one client of a time-sliced or MPS GPU can read another's memory or take it down with a fault. On one lab A100 it found no memory of the other client in any mode. A fault stayed with its owner under time slicing and took the neighbor down under MPS, a limit that NVIDIA documents. It runs only when named. It ships with the next version.",
+          "status": "done",
           "scenarios": [],
           "needs": [
             "Exclusive GPU",
@@ -421,8 +421,8 @@
         {
           "id": "xid",
           "title": "Driver faults tied to a pod",
-          "summary": "Record GPU driver faults and name the pods that were on that GPU at the time. A first version named the right pod for a fault caused on purpose on a lab A100. GPUs split with MIG are still to be tried.",
-          "status": "active",
+          "summary": "gpuwarden anomaly reports GPU driver faults and names the pods that were on that GPU at the time (ANM-009). It named the right pod for a fault caused on purpose on a lab A100. GPUs split with MIG were not tried. It ships with the next version.",
+          "status": "done",
           "scenarios": [],
           "needs": [
             "One GPU node"
@@ -443,8 +443,8 @@
         {
           "id": "node-gpu-memory",
           "title": "GPU memory health on a node",
-          "summary": "The node check learns to warn when a GPU has ECC off, a memory repair waiting or failed, or no IOMMU protection. ECC matters because researchers have shown bit flips in GPU memory caused by another program. It ran on an A100 and an RTX A6000.",
-          "status": "active",
+          "summary": "The node check warns when a GPU has ECC off, a memory repair waiting or failed, or no IOMMU protection. ECC matters because researchers have shown bit flips in GPU memory caused by another program. It ran on an A100 and an RTX A6000. It ships with the next version.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "Each state is reported from saved nvidia-smi output, and a value that is missing is never reported as healthy."
@@ -636,8 +636,8 @@
         {
           "id": "waste-idle",
           "title": "Idle GPU reservations",
-          "summary": "Jobs that hold GPUs and leave them idle. Reported as waste, low severity, with neutral wording.",
-          "status": "active",
+          "summary": "gpuwarden anomaly reports pods that hold GPUs and leave them idle (ANM-008), as waste, with low severity and neutral wording. It was tried on a lab A100. It ships with the next version.",
+          "status": "done",
           "scenarios": [
             "S2"
           ],
@@ -974,8 +974,8 @@
         {
           "id": "int-controls-more",
           "title": "SecNumCloud, DORA and FedRAMP 20x",
-          "summary": "Three more frameworks for gpuwarden controls: SecNumCloud 3.2 from France, the EU's DORA for the financial sector, and the FedRAMP 20x indicators from the US. A result is evidence, not a statement of compliance.",
-          "status": "active",
+          "summary": "gpuwarden controls has three more frameworks: SecNumCloud 3.2 from France, the EU's DORA for the financial sector, and the FedRAMP 20x indicators from the US. A result is evidence, not a statement of compliance. It ships with the next version.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "Each result names its item and what it does not show, and every item was checked against the official text."
@@ -1013,7 +1013,7 @@
         {
           "id": "int-ocsf",
           "title": "OCSF export",
-          "summary": "Write findings in OCSF, the open format that security data lakes and SIEM tools read. The output passed the official 1.3.0 validator. No SIEM has read it yet.",
+          "summary": "gpuwarden can write its findings in OCSF, the open format that security data lakes and SIEM tools read. An earlier output passed the official 1.3.0 validator. The export ships with the next version. Still to do: show the findings in a tool that reads OCSF.",
           "status": "active",
           "scenarios": [],
           "needs": [],

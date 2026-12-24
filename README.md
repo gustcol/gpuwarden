@@ -128,15 +128,18 @@ list of what is in it.
 | Kubernetes and OpenShift rules | Every rule on examples, most of them live on k3s and OKD 4.20 lab clusters, a few GPU rules on a k3s node with an A100 | Most GPU rules on a cluster with GPUs |
 | Slurm rules and `correlate` on Slurm | Slurm 25.11.9 and 24.11.5 in a lab without GPUs, and saved output | A production cluster, GPU nodes at scale |
 | GPU memory probe | NVIDIA RTX A6000 in Docker, A100 80 GB on a one node k3s with and without MIG | Several GPUs or nodes |
+| Shared GPU probe (B7) | k3s with one A100, time slicing and MPS | Other GPUs, several nodes |
 | Shared memory, scratch and network probes | k3s and OKD 4.20 | Managed GPU clouds |
 | Unrequested GPU probe | k3s with one A100: a `nvidia` RuntimeClass pod got the GPU with the default runtime setting, none with it off | Other platforms |
 | `agent` | One GPU host, and as a DaemonSet on one k3s node with an A100 | Several GPU nodes |
-| Slurm on Kubernetes | Slinky 1.3.1 in a `kind` cluster without GPUs, and with one worker on an A100. Soperator from its source only | A real cluster with GPU workers |
+| Idle GPUs and driver faults in `anomaly` | A pod left idle and a fault caused on purpose, on k3s with one A100 | GPUs split with MIG, long recordings |
+| Slurm on Kubernetes | Slinky 1.3.1 in a `kind` cluster without GPUs, and with one worker on an A100, where the key and port rules told an open setup from a closed one. Soperator from its source only | A real cluster with GPU workers |
 | `correlate` | Synthetic records, and `sacct` and `scontrol` output of the Slurm lab | Real GPU and network records |
+| Apptainer, Enroot and Pyxis settings | Example files. Apptainer 1.6.1 in a lab VM showed that the default lets the kernel mount a user's encrypted image | A Slurm cluster with these tools |
 | InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |
 | NFS export rules | Saved files, and `exportfs -v` of a Linux NFS server in a test VM | A production server, older nfs-utils releases, other NFS servers |
 | `collect-ufm` | A local test server with synthetic answers | A real UFM |
-| `node-check` | One GPU host read only, and Slurm hooks and NHC in the lab | A real cron or systemd setup, the other health tools |
+| `node-check` | One GPU host read only, GPU memory health on an A100 and an RTX A6000, and Slurm hooks and NHC in the lab | A real cron or systemd setup, the other health tools |
 | `attest` | An AMD SEV-SNP report from a rented confidential VM, and made-up NVIDIA tokens | A real NVIDIA token, a confidential GPU |
 
 Nothing has been validated in production yet. InfiniBand settings are read
