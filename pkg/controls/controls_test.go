@@ -463,8 +463,11 @@ func ac6(t *testing.T, f func(*report.Report)) (Assessment, string) {
 	t.Helper()
 	r := scanReport(t, nil)
 	// AC-6 maps a rule on NFS export lists, which a Kubernetes scan does not
-	// run. It is added here so that each case shows its own gap.
-	r.Catalogue.Rules = append(r.Catalogue.Rules, report.RuleInfo{ID: "GPW-073", Check: "nfs-root-squash", Applied: true})
+	// run, and two that run only where there is a Slurm cluster. They are added
+	// here so that each case shows its own gap.
+	r.Catalogue.Rules = append(r.Catalogue.Rules, report.RuleInfo{ID: "GPW-073", Check: "nfs-root-squash", Applied: true},
+		report.RuleInfo{ID: "GPW-078", Check: "slurm-key-read", Applied: true},
+		report.RuleInfo{ID: "GPW-079", Check: "slurm-pod-access", Applied: true})
 	f(&r)
 	res := Assess(load(t), r, nil)
 	return find(t, res, "SP 800-53 AC-6"), text(t, res)

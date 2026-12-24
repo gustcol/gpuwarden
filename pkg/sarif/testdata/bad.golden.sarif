@@ -2869,6 +2869,31 @@
           "ruleIndex": 10,
           "level": "error",
           "message": {
+            "text": "Namespace slurm-open: namespace has no NetworkPolicy"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/slurm-keys.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "c90b4c52ee8c9a193aab093dcadcfa7cec7ef938aa5efca49d90f097c99fd435",
+            "primaryLocationLineHash": "8ae5bf3ff6cdcc8716d876e475981e11:1"
+          }
+        },
+        {
+          "ruleId": "GPW-010",
+          "ruleIndex": 10,
+          "level": "error",
+          "message": {
             "text": "Namespace tenant-bad: namespace has no NetworkPolicy"
           },
           "locations": [
@@ -3762,6 +3787,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "a2704b0be16d1ab691b7a0e69f46f5f485a1ee97e8e40c906691b5c22e42e59c",
             "primaryLocationLineHash": "a9318d3d9d83742ebc4f4e74da92c40c:1"
+          }
+        },
+        {
+          "ruleId": "GPW-042",
+          "ruleIndex": 42,
+          "level": "error",
+          "message": {
+            "text": "RoleBinding slurm-open/slurm-debug: grants Role slurm-debug in namespace slurm-open to ServiceAccount tenant-platform/ci: it can read secrets (resourceNames slurm-auth-slurm, slurm-auth-jwt, valid in every namespace), exec into pods (affects namespace tenant-platform)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/slurm-keys.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 60
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "dd559c9b08c6cef100449676bfab56409af91f2757a6d1938816e9088cd6ad8a",
+            "primaryLocationLineHash": "6f7e0a09d4b63f53132459eccd37e2cd:1"
           }
         },
         {
@@ -5212,6 +5262,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "5f6a84faf4a889a86e5a53402e2e03cd49057710cebbb3a88b0aa9265305c924",
             "primaryLocationLineHash": "a6d4dfc0ccee7a14f4209fd1af73b429:1"
+          }
+        },
+        {
+          "ruleId": "GPW-011",
+          "ruleIndex": 11,
+          "level": "warning",
+          "message": {
+            "text": "Namespace slurm-open: namespace has no ResourceQuota"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/slurm-keys.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "b8d049772daa86f30b4d67a125598c7793d24dc2ef4cfd3e57a5f0f0e032127e",
+            "primaryLocationLineHash": "d19e2ed6288a5275dd0cd83720df28d6:1"
           }
         },
         {
@@ -7462,6 +7537,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "25ad971715d2154025bc88a84caf50926aca7a9c81de521eaacc4294959dafd6",
             "primaryLocationLineHash": "21f1f030a98066341d951b94e67d6f3b:1"
+          }
+        },
+        {
+          "ruleId": "GPW-022",
+          "ruleIndex": 22,
+          "level": "warning",
+          "message": {
+            "text": "Namespace slurm-open: namespace has no pod-security.kubernetes.io/enforce label"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/slurm-keys.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "c45ec5cb8aad1cfad4022e5b3355549332922f4bc75f1dd5d57ed782c5c3d700",
+            "primaryLocationLineHash": "d80c52a12799424d1094e61228345f0b:1"
           }
         },
         {

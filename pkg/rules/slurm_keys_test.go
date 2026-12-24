@@ -277,3 +277,160 @@ func TestSlurmKeysHostileInput(t *testing.T) {
 		}
 	}
 }
+
+// The manifests of test/fixtures: one cluster that is open and one that is
+// closed.
+func TestSlurmKeyFixtures(t *testing.T) {
+	for dir, want := range map[string][]string{"bad": {"GPW-078", "GPW-079", "GPW-080"}, "good": nil} {
+		res, err := collect.FromDir("../../test/fixtures/" + dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := clusterScan(t, res, rules.Options{})
+		var got []string
+		for _, f := range out.Findings {
+			if f.RuleID >= "GPW-078" && f.RuleID <= "GPW-080" {
+				got = append(got, f.RuleID)
+			}
+			if f.Namespace == "slurm-closed" || f.Kind == "Namespace" && f.Name == "slurm-closed" {
+				t.Errorf("%s: finding on the closed cluster: %s %s/%s: %s", dir, f.RuleID, f.Kind, f.Name, f.Message)
+			}
+		}
+		slices.Sort(got)
+		if got = slices.Compact(got); !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", dir, got, want)
+		}
+	}
+}
+
+// access is what GPW-079 says when a tenant account holds one rule.
+func access(t *testing.T, rule, extra string) rules.Outcome {
+	t.Helper()
+	return keysScan(t, keysCluster+closedPolicy+extra+keyRole("Role", "r", rule)+keyBinding("RoleBinding", "b", "Role", "r", teamSA), nil)
+}
+
+func slurmPod(name, labels, spec string) string {
+	return "\n---\napiVersion: v1\nkind: Pod\nmetadata: {name: " + name + ", namespace: slurm, labels: {" + labels + "}}\nspec:\n" + spec + "\n"
+}
+
+// Every pod that mounts a key holds it, not only the control pods.
+func TestSlurmEveryKeyHolder(t *testing.T) {
+	exec := func(name string) string {
+		return `{apiGroups: [""], resources: [pods/exec], resourceNames: [` + name + `], verbs: [create]}`
+	}
+	nodeSet := "\n---\napiVersion: slinky.slurm.net/v1beta1\nkind: NodeSet\nmetadata: {name: w, namespace: slurm}\nspec: {controllerRef: {name: c1}}\n"
+	app := "  containers: [{name: c}]"
+	for name, c := range map[string]struct{ pod, extra string }{
+		"a worker of a NodeSet that is not running": {"w-0", nodeSet},
+		"a worker by its labels":                    {"gpu-1", slurmPod("gpu-1", "app.kubernetes.io/name: slurmd", app)},
+		"slurmrestd by its labels":                  {"rest-abc", slurmPod("rest-abc", "app.kubernetes.io/name: slurmrestd", app)},
+		"a mounted Secret":                          {"x", slurmPod("x", "", app+"\n  volumes: [{name: k, secret: {secretName: c1-slurm-key}}]")},
+		"a projected Secret":                        {"x", slurmPod("x", "", app+"\n  volumes: [{name: k, projected: {sources: [{secret: {name: c1-jwt-key}}]}}]")},
+		"a variable":                                {"x", slurmPod("x", "", "  containers: [{name: c, env: [{name: K, valueFrom: {secretKeyRef: {name: c1-jwt-key, key: k}}}]}]")},
+		"all variables":                             {"x", slurmPod("x", "", "  initContainers: [{name: c, envFrom: [{secretRef: {name: c1-jwt-key}}]}]\n  containers: [{name: d}]")},
+		"the second controller":                     {"c1-controller-1", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			extra := c.extra
+			manifest := keysCluster
+			if name == "the second controller" {
+				manifest = strings.Replace(manifest, "  accountingRef: {name: a1}\n", "  accountingRef: {name: a1}\n  ha: {enabled: true}\n", 1)
+			}
+			out := keysScan(t, manifest+closedPolicy+extra+keyRole("Role", "r", exec(c.pod))+keyBinding("RoleBinding", "b", "Role", "r", teamSA), nil)
+			wantText(t, messages(out, "GPW-079"), "team/ci can exec into pods")
+		})
+	}
+	// A pod of the input that holds no key is no finding and no doubt.
+	out := access(t, exec("web"), slurmPod("web", "app: web", app))
+	if got := messages(out, "GPW-079") + notJudged(out, "GPW-079"); got != "" {
+		t.Error(got)
+	}
+	// A name that no pod has is a doubt, also where other Slurm pods are known.
+	out = access(t, exec("later"), slurmPod("gpu-1", "app.kubernetes.io/name: slurmd", app))
+	wantText(t, notJudged(out, "GPW-079"), "later")
+}
+
+// delete answers with the Secret when the caller asks to orphan its
+// dependents, and deletecollection lists what it deletes.
+func TestSlurmKeysReadByDeleting(t *testing.T) {
+	for _, verb := range []string{"delete", "deletecollection", "patch"} {
+		out := keysScan(t, keysCluster+closedPolicy+keyRole("Role", "r", `{apiGroups: [""], resources: [secrets], verbs: [`+verb+`]}`)+
+			keyBinding("RoleBinding", "b", "Role", "r", teamSA), nil)
+		wantText(t, messages(out, "GPW-078"), "team/ci can read Secret slurm/c1-jwt-key")
+	}
+}
+
+func TestSlurmChangesToPods(t *testing.T) {
+	for _, verb := range []string{"patch", "update"} {
+		out := access(t, `{apiGroups: [""], resources: [pods], verbs: [`+verb+`]}`, "")
+		wantText(t, messages(out, "GPW-079"), "team/ci can change the images of pods")
+	}
+	// Each workload is in one API group.
+	for _, rule := range []string{
+		`{apiGroups: [""], resources: [deployments], verbs: [patch]}`,
+		`{apiGroups: [apps], resources: [jobs, replicationcontrollers], verbs: [patch]}`,
+	} {
+		if got := messages(access(t, rule, ""), "GPW-079"); got != "" {
+			t.Errorf("%s grants nothing: %s", rule, got)
+		}
+	}
+	for _, rule := range []string{
+		`{apiGroups: [batch], resources: [cronjobs], verbs: [create]}`,
+		`{apiGroups: [""], resources: [replicationcontrollers], verbs: [update]}`,
+	} {
+		wantText(t, messages(access(t, rule, ""), "GPW-079"), "create or change workloads")
+	}
+}
+
+// nodes/proxy reaches the kubelet, and so exec in every pod of the node. Only
+// a ClusterRoleBinding grants it.
+func TestSlurmNodesProxy(t *testing.T) {
+	role := keyRole("ClusterRole", "n", `{apiGroups: [""], resources: [nodes/proxy], verbs: [get]}`)
+	out := keysScan(t, keysCluster+closedPolicy+role+keyBinding("ClusterRoleBinding", "b", "ClusterRole", "n", teamSA), nil)
+	wantText(t, messages(out, "GPW-079"), "reach the kubelet through nodes/proxy")
+	wantText(t, messages(out, "GPW-042"), "nodes/proxy")
+	out = keysScan(t, keysCluster+closedPolicy+role+keyBinding("RoleBinding", "b", "ClusterRole", "n", teamSA), nil)
+	if got := messages(out, "GPW-079"); got != "" {
+		t.Error(got)
+	}
+}
+
+func TestSoperatorPortsAndWorkers(t *testing.T) {
+	manifest := func(port string) string {
+		return `
+apiVersion: v1
+kind: Namespace
+metadata: {name: slurm}
+---
+apiVersion: slurm.nebius.ai/v1
+kind: SlurmCluster
+metadata: {name: sc, namespace: slurm}
+spec:
+  slurmNodes:
+    controller: {slurmctld: {port: ` + port + `}}
+    accounting: {enabled: true, slurmdbd: {port: 7001}}
+    rest: {enabled: true, rest: {port: 7002}}
+` + closedPolicy + `
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: open, namespace: slurm}
+spec:
+  podSelector: {}
+  ingress: [{ports: [{port: 7000}, {port: 7001}, {port: 7002}]}]
+`
+	}
+	got := messages(keysScan(t, manifest("7000"), nil), "GPW-080")
+	wantText(t, got, "slurmctld of sc (TCP 7000)", "slurmdbd of sc (TCP 7001)", "slurmrestd of sc (TCP 7002)")
+	for _, bad := range []string{`"7000"`, "0", "70000", "1.5"} {
+		out := keysScan(t, manifest(bad), nil)
+		wantText(t, notJudged(out, "GPW-080"), "port of slurmctld")
+		if got := messages(out, "GPW-080"); strings.Contains(got, "slurmctld") {
+			t.Errorf("port %s: %s", bad, got)
+		}
+	}
+	worker := slurmPod("sc-gpu-0", "app.kubernetes.io/name: slurmcluster, app.kubernetes.io/instance: sc, app.kubernetes.io/component: nodeset", "  containers: [{name: c}]")
+	out := keysScan(t, manifest("7000")+worker+keyRole("Role", "r", `{apiGroups: [""], resources: [pods/exec], resourceNames: [sc-gpu-0], verbs: [create]}`)+
+		keyBinding("RoleBinding", "b", "Role", "r", teamSA), nil)
+	wantText(t, messages(out, "GPW-079"), "team/ci can exec into pods")
+}

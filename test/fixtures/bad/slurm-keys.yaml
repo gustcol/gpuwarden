@@ -1,0 +1,65 @@
+# A Slurm cluster whose keys and daemons a tenant gets to: GPW-078, 079, 080.
+# There is no NetworkPolicy, and a RoleBinding lets an account of another
+# namespace read the keys and exec into the pods.
+apiVersion: v1
+kind: Namespace
+metadata: {name: slurm-open}
+---
+apiVersion: slinky.slurm.net/v1beta1
+kind: Controller
+metadata: {name: slurm, namespace: slurm-open}
+spec:
+  slurmKeyRef: {name: slurm-auth-slurm, key: slurm.key}
+  jwtKeyRef: {name: slurm-auth-jwt, key: jwt.key}
+  accountingRef: {name: slurm}
+---
+apiVersion: slinky.slurm.net/v1beta1
+kind: Accounting
+metadata: {name: slurm, namespace: slurm-open}
+spec:
+  slurmKeyRef: {name: slurm-auth-slurm, key: slurm.key}
+  jwtKeyRef: {name: slurm-auth-jwt, key: jwt.key}
+---
+apiVersion: slinky.slurm.net/v1beta1
+kind: RestApi
+metadata: {name: slurm, namespace: slurm-open}
+spec:
+  controllerRef: {name: slurm}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: slurm-config, namespace: slurm-open}
+data:
+  slurm.conf: |
+    ClusterName=slurm-open
+    ProctrackType=proctrack/cgroup
+    TaskPlugin=task/cgroup,task/affinity
+    PrologFlags=Contain
+    PrivateData=jobs,usage,users
+    AccountingStorageEnforce=associations,limits
+    NamespaceType=namespace/linux
+    TLSType=tls/s2n
+    NodeName=w1 Gres=gpu:1
+  cgroup.conf: |
+    ConstrainDevices=yes
+    ConstrainCores=yes
+    ConstrainRAMSpace=yes
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: slurm-debug, namespace: slurm-open}
+rules:
+  - apiGroups: [""]
+    resources: ["secrets"]
+    resourceNames: ["slurm-auth-slurm", "slurm-auth-jwt"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: slurm-debug, namespace: slurm-open}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: slurm-debug}
+subjects:
+  - {kind: ServiceAccount, name: ci, namespace: tenant-platform}

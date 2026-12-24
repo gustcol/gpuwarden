@@ -25,6 +25,18 @@ import (
 //
 // No Secret is read or listed. The names are those the objects give.
 
+// Which verbs read a Secret, from Kubernetes 1.36.0:
+//   - patch answers with the patched object
+//   - deletecollection answers with the list of what it deleted
+//     (apiserver/pkg/registry/generic/registry/store.go, DeleteCollection)
+//   - delete answers with a Status, except when the object has finalizers
+//     left. The caller can see to that: propagationPolicy Orphan or
+//     Foreground adds one, and Delete then answers with the object (same file,
+//     Delete and deletionFinalizersForGarbageCollection; the Secret strategy
+//     does not turn garbage collection off)
+//
+// nodes/proxy covers the kubelet's /exec path (pkg/kubelet/server/auth.go).
+
 //go:embed slurm_keys.yaml
 var slurmKeysCatalogue []byte
 
@@ -101,10 +113,10 @@ func slinkyNamed(c *scanInput, kind, ns, name string) []model.Resource {
 }
 
 // slurmKeys are the Secrets with the keys of a cluster, by name, with what
-// each one holds.
-func slurmKeys(c *scanInput, cl model.SlurmCluster) map[string][]string {
+// each one holds, and what is not known about them.
+func slurmKeys(c *scanInput, cl model.SlurmCluster) (out map[string][]string, gaps []string) {
 	o := cl.Object
-	out := map[string][]string{}
+	out = map[string][]string{}
 	add := func(name, what string) {
 		if !slices.Contains(out[name], what) {
 			out[name] = append(out[name], what)
@@ -115,26 +127,26 @@ func slurmKeys(c *scanInput, cl model.SlurmCluster) map[string][]string {
 		// The SlurmCluster names neither: Soperator makes them under these.
 		add(o.Name()+"-munge", "Slurm auth key")
 		add(o.Name()+"-rest-jwt-key", "JWT key")
-		return out
+		return out, nil
 	}
 	refs := func(r model.Resource) {
 		spec := model.Map(r, "spec")
 		if name := model.Str(spec, "slurmKeyRef", "name"); name != "" {
 			add(name, "Slurm auth key")
 		} else {
-			c.sc.unknown("%s: %s %s names no Secret for the Slurm auth key", clusterName(cl), r.Kind(), r.Name())
+			gaps = append(gaps, r.Kind()+" "+r.Name()+" names no Secret for the Slurm auth key")
 		}
 		if name := first(model.Str(spec, "jwtKeyRef", "name"), model.Str(spec, "jwtHs256KeyRef", "name")); name != "" {
 			add(name, "JWT key")
 		} else {
-			c.sc.unknown("%s: %s %s names no Secret for the JWT key", clusterName(cl), r.Kind(), r.Name())
+			gaps = append(gaps, r.Kind()+" "+r.Name()+" names no Secret for the JWT key")
 		}
 	}
 	refs(o)
 	if name := model.Str(o, "spec", "accountingRef", "name"); name != "" {
 		found := slinkyNamed(c, "Accounting", o.Namespace(), name)
 		if len(found) == 0 {
-			c.sc.unknown("%s: the Accounting %s that it names is not in the input, so the Secrets of slurmdbd are not judged", clusterName(cl), name)
+			gaps = append(gaps, "the Accounting "+name+" that it names is not in the input, so the Secrets of slurmdbd are not judged")
 		}
 		for _, a := range found {
 			if !model.Bool(a, "spec", "external") {
@@ -142,7 +154,7 @@ func slurmKeys(c *scanInput, cl model.SlurmCluster) map[string][]string {
 			}
 		}
 	}
-	return out
+	return out, gaps
 }
 
 // slurmSubject is a subject from outside the cluster.
@@ -189,7 +201,7 @@ func slurmOutsiders(sc *scope, b model.Resource, ns string) []slurmSubject {
 // slurmGrants reports, for every outside subject, what the bindings that reach
 // the namespace of the cluster give it. allows names what one RBAC rule gives,
 // and all is everything, for cluster-admin when the role is not in the input.
-func slurmGrants(c *scanInput, cl model.SlurmCluster, allows func(rule map[string]any) []string, all []string,
+func slurmGrants(c *scanInput, cl model.SlurmCluster, allows func(rule map[string]any, clusterWide bool) []string, all []string,
 	message func(subject string, what []string, via string) string) []hit {
 	ns := cl.Object.Namespace()
 	ix := c.sc.index(c.all)
@@ -204,14 +216,19 @@ func slurmGrants(c *scanInput, cl model.SlurmCluster, allows func(rule map[strin
 			continue
 		}
 		roles := rolesFor(b, ix)
+		clusterWide := b.Kind() == "ClusterRoleBinding"
 		var what []string
 		for _, r := range roles {
 			for _, rule := range model.Slice(r, "rules") {
-				what = append(what, allows(rule)...)
+				what = append(what, allows(rule, clusterWide)...)
 			}
 		}
 		if len(roles) == 0 && model.Str(b, "roleRef", "kind") == "ClusterRole" && model.Str(b, "roleRef", "name") == "cluster-admin" {
-			what = all
+			what = slices.Clone(all)
+			if !clusterWide {
+				// A RoleBinding grants nothing on nodes.
+				what = slices.DeleteFunc(what, func(w string) bool { return w == slurmKubelet })
+			}
 		} else if !roleReadable(b, ix) {
 			c.sc.unknown("%s: the role of %s was not read, so what it allows is not judged", clusterName(cl), ref(b))
 		}
@@ -251,9 +268,12 @@ func coreRule(rule map[string]any, resource string, verbs ...string) bool {
 		anyOf(model.Strings(rule, "verbs"), verbs)
 }
 
-// checkSlurmKeyRead is GPW-078. A patch answers with the whole Secret.
+// checkSlurmKeyRead is GPW-078, see the verbs above.
 func checkSlurmKeyRead(c *scanInput, cl model.SlurmCluster) []hit {
-	keys := slurmKeys(c, cl)
+	keys, gaps := slurmKeys(c, cl)
+	for _, gap := range gaps {
+		c.sc.unknown("%s: %s", clusterName(cl), gap)
+	}
 	if len(keys) == 0 {
 		return nil
 	}
@@ -263,8 +283,8 @@ func checkSlurmKeyRead(c *scanInput, cl model.SlurmCluster) []hit {
 		described[name] = "Secret " + cl.Object.Namespace() + "/" + name + " (" + strings.Join(what, " and ") + ")"
 		all = append(all, described[name])
 	}
-	allows := func(rule map[string]any) []string {
-		if !coreRule(rule, "secrets", "get", "list", "watch", "patch") {
+	allows := func(rule map[string]any, _ bool) []string {
+		if !coreRule(rule, "secrets", "get", "list", "watch", "patch", "delete", "deletecollection") {
 			return nil
 		}
 		names := model.Strings(rule, "resourceNames")
@@ -285,65 +305,148 @@ const (
 	slurmExec     = "exec into pods"
 	slurmAttach   = "attach to pods"
 	slurmDebug    = "add debug containers to pods"
+	slurmChange   = "change the images of pods"
 	slurmCreate   = "create pods"
 	slurmWorkload = "create or change workloads"
+	slurmKubelet  = "reach the kubelet through nodes/proxy"
 )
 
-// slurmPodNames are the control, database and login pods of a cluster that are
-// known: the ones in the input, and the StatefulSet pods Slinky makes. known
-// says that the input holds some of them.
-func slurmPodNames(c *scanInput, cl model.SlurmCluster) (names map[string]bool, known bool) {
-	o := cl.Object
-	names = map[string]bool{}
-	for _, p := range c.sc.ofKindIn(c.all, "Pod", o.Namespace()) {
-		labels := model.Map(p, "metadata", "labels")
-		name, component := labels[appName], labels[appComponent]
-		mine := name == "slurmctld" || name == "slurmdbd" || name == "login"
-		if !isSlinky(o) {
-			mine = name == "slurmcluster" && labels[appInstance] == o.Name() &&
-				(component == "controller" || component == "accounting" || component == "login")
-		}
-		if mine {
-			names[p.Name()], known = true, true
+// slurmWorkloads are the controllers that make pods, by API group.
+var slurmWorkloads = []struct {
+	group     string
+	resources []string
+}{
+	{"apps", []string{"deployments", "daemonsets", "statefulsets", "replicasets"}},
+	{"batch", []string{"jobs", "cronjobs"}},
+	{"", []string{"replicationcontrollers"}},
+}
+
+// usesSecret reports that a pod mounts one of the Secrets, or takes variables
+// from it.
+func usesSecret(spec map[string]any, keys map[string][]string) bool {
+	has := func(name string) bool { return name != "" && keys[name] != nil }
+	for _, v := range model.Slice(spec, "volumes") {
+		if has(model.Str(v, "secret", "secretName")) || slices.ContainsFunc(model.Slice(v, "projected", "sources"),
+			func(s map[string]any) bool { return has(model.Str(s, "secret", "name")) }) {
+			return true
 		}
 	}
+	return slices.ContainsFunc(model.Containers(spec), func(ct map[string]any) bool {
+		return slices.ContainsFunc(model.Slice(ct, "env"), func(e map[string]any) bool {
+			return has(model.Str(e, "valueFrom", "secretKeyRef", "name"))
+		}) || slices.ContainsFunc(model.Slice(ct, "envFrom"), func(e map[string]any) bool {
+			return has(model.Str(e, "secretRef", "name"))
+		})
+	})
+}
+
+// keyComponent reports that a pod is a part of the cluster that the operator
+// gives a key.
+func keyComponent(o, p model.Resource) bool {
+	labels := model.Map(p, "metadata", "labels")
+	name, component := labels[appName], labels[appComponent]
 	if isSlinky(o) {
-		replicas := 1
-		if model.Bool(o, "spec", "highAvailability", "enabled") {
-			backups, ok := model.Num(o, "spec", "highAvailability", "backups")
-			if !ok {
-				backups = 1
-			}
-			replicas += int(min(max(backups, 0), 16))
-		}
-		for i := range replicas {
-			names[o.Name()+"-controller-"+strconv.Itoa(i)] = true
-		}
-		if a := model.Str(o, "spec", "accountingRef", "name"); a != "" {
-			names[a+"-accounting-0"] = true
+		return name == "slurmctld" || name == "slurmdbd" || name == "slurmrestd" || name == "slurmd" || name == "login"
+	}
+	return name == "slurmcluster" && labels[appInstance] == o.Name() &&
+		(component == "controller" || component == "accounting" || component == "login" || component == "worker" || component == "nodeset")
+}
+
+// keyPods are the pods that hold a key of a cluster.
+type keyPods struct {
+	// held: a pod of the input, and whether it holds a key.
+	held map[string]bool
+	// expected are the pods Slinky makes that are not in the input, and sets
+	// its NodeSets, whose pods are numbered.
+	expected map[string]bool
+	sets     []string
+	// nodes are where the holders run.
+	nodes map[string]bool
+}
+
+// holds says whether the pod holds a key, and whether that is known.
+func (k keyPods) holds(name string) (holds, known bool) {
+	if holds, known = k.held[name]; known {
+		return holds, true
+	}
+	if k.expected[name] {
+		return true, true
+	}
+	for _, set := range k.sets {
+		if n, ok := strings.CutPrefix(name, set+"-"); ok && n != "" && strings.Trim(n, "0123456789") == "" {
+			return true, true
 		}
 	}
-	return names, known
+	return false, false
+}
+
+func slurmKeyPods(c *scanInput, cl model.SlurmCluster) keyPods {
+	o := cl.Object
+	keys, _ := slurmKeys(c, cl) // GPW-078 says what is not known about them
+	out := keyPods{held: map[string]bool{}, expected: map[string]bool{}, nodes: map[string]bool{}}
+	for _, p := range c.sc.ofKindIn(c.all, "Pod", o.Namespace()) {
+		spec := model.Map(p, "spec")
+		holds := usesSecret(spec, keys) || keyComponent(o, p)
+		out.held[p.Name()] = out.held[p.Name()] || holds
+		if node := model.Str(spec, "nodeName"); holds && node != "" {
+			out.nodes[node] = true
+		}
+	}
+	if !isSlinky(o) {
+		return out
+	}
+	replicas := 1
+	if model.Bool(o, "spec", "ha", "enabled") {
+		backups, ok := model.Num(o, "spec", "ha", "backups")
+		if !ok {
+			backups = 1
+		}
+		replicas += int(min(max(backups, 0), 16))
+	}
+	for i := range replicas {
+		out.expected[o.Name()+"-controller-"+strconv.Itoa(i)] = true
+	}
+	if a := model.Str(o, "spec", "accountingRef", "name"); a != "" {
+		out.expected[a+"-accounting-0"] = true
+	}
+	for _, n := range c.sc.ofKindIn(c.all, "NodeSet", o.Namespace()) {
+		if isSlinky(n) && model.Str(n, "spec", "controllerRef", "name") == o.Name() {
+			out.sets = append(out.sets, n.Name())
+		}
+	}
+	return out
 }
 
 // checkSlurmPodAccess is GPW-079.
 func checkSlurmPodAccess(c *scanInput, cl model.SlurmCluster) []hit {
-	pods, known := slurmPodNames(c, cl)
-	allows := func(rule map[string]any) (out []string) {
+	pods := slurmKeyPods(c, cl)
+	allows := func(rule map[string]any, clusterWide bool) (out []string) {
 		names := model.Strings(rule, "resourceNames")
 		// A name limits what acts on an existing pod.
 		onPod := func(what, resource string, verbs ...string) {
+			if !coreRule(rule, resource, verbs...) {
+				return
+			}
+			unknown := false
+			for _, name := range names {
+				holds, known := pods.holds(name)
+				if holds {
+					out = append(out, what)
+					return
+				}
+				unknown = unknown || !known
+			}
 			switch {
-			case !coreRule(rule, resource, verbs...):
-			case len(names) == 0 || slices.ContainsFunc(names, func(n string) bool { return pods[n] }):
+			case len(names) == 0:
 				out = append(out, what)
-			case !known:
-				c.sc.unknown("%s: a role limits %s to %s, and it is not known whether these are pods of Slurm", clusterName(cl), what, strings.Join(names, ", "))
+			case unknown:
+				c.sc.unknown("%s: a role limits %s to %s, and it is not known whether these pods hold a key", clusterName(cl), what, strings.Join(names, ", "))
 			}
 		}
 		onPod(slurmExec, "pods/exec", "create", "get")
 		onPod(slurmAttach, "pods/attach", "create", "get")
 		onPod(slurmDebug, "pods/ephemeralcontainers", "update", "patch")
+		onPod(slurmChange, "pods", "update", "patch")
 		// RBAC cannot limit a create to a name.
 		if len(names) == 0 && coreRule(rule, "pods", "create") {
 			out = append(out, slurmCreate)
@@ -352,17 +455,59 @@ func checkSlurmPodAccess(c *scanInput, cl model.SlurmCluster) []hit {
 		if len(names) == 0 {
 			verbs = append(verbs, "create")
 		}
-		if anyOf(model.Strings(rule, "apiGroups"), workloadGroups) &&
-			resourceMatches(model.Strings(rule, "resources"), workloadResources) && anyOf(model.Strings(rule, "verbs"), verbs) {
+		if anyOf(model.Strings(rule, "verbs"), verbs) && slices.ContainsFunc(slurmWorkloads, func(w struct {
+			group     string
+			resources []string
+		}) bool {
+			return anyOf(model.Strings(rule, "apiGroups"), []string{w.group}) &&
+				resourceMatches(model.Strings(rule, "resources"), w.resources)
+		}) {
 			out = append(out, slurmWorkload)
+		}
+		// Nodes are not namespaced, and the names are those of nodes.
+		if clusterWide && coreRule(rule, "nodes/proxy", "get", "create") {
+			if len(names) == 0 || slices.ContainsFunc(names, func(n string) bool { return pods.nodes[n] }) {
+				out = append(out, slurmKubelet)
+			} else {
+				c.sc.unknown("%s: a role limits nodes/proxy to %s, and it is not known whether pods with a key run there", clusterName(cl), strings.Join(names, ", "))
+			}
 		}
 		return out
 	}
-	all := []string{slurmExec, slurmAttach, slurmDebug, slurmCreate, slurmWorkload}
+	all := []string{slurmExec, slurmAttach, slurmDebug, slurmChange, slurmCreate, slurmWorkload, slurmKubelet}
 	return slurmGrants(c, cl, allows, all, func(subject string, what []string, via string) string {
 		return fmt.Sprintf("%s can %s in namespace %s of the Slurm cluster, through %s",
 			subject, strings.Join(what, ", "), cl.Object.Namespace(), via)
 	})
+}
+
+// soperatorPort is the port a SlurmCluster gives a daemon, def when it gives
+// none. zero says that the operator takes 0 as none, as it does for slurmdbd
+// and slurmrestd.
+func soperatorPort(o model.Resource, node, container string, def int, zero bool) (port int, ok bool) {
+	v := model.Map(o, "spec", "slurmNodes", node, container)["port"]
+	var n float64
+	switch x := v.(type) {
+	case nil:
+		return def, true
+	case int:
+		n = float64(x)
+	case int64:
+		n = float64(x)
+	case uint64:
+		n = float64(x)
+	case float64:
+		n = x
+	default:
+		return 0, false
+	}
+	if n == 0 && zero {
+		return def, true
+	}
+	if n < 1 || n > 65535 || n != float64(int(n)) {
+		return 0, false
+	}
+	return int(n), true
 }
 
 // slurmDaemon is a daemon of a cluster as NetworkPolicy sees its pod.
@@ -373,13 +518,18 @@ type slurmDaemon struct {
 	host     bool
 }
 
-// slurmDaemons are slurmctld, slurmdbd and slurmrestd, on their default ports,
-// with the labels the operator gives their pods.
+// slurmDaemons are slurmctld, slurmdbd and slurmrestd, with their ports (the
+// default ones with Slinky) and the labels the operator gives their pods.
 func slurmDaemons(c *scanInput, cl model.SlurmCluster) []slurmDaemon {
 	o := cl.Object
 	var out []slurmDaemon
 	if !isSlinky(o) {
-		add := func(name string, port int, component string) {
+		add := func(name, node, container string, def int, component string) {
+			port, ok := soperatorPort(o, node, container, def, node != "controller")
+			if !ok {
+				c.sc.unknown("%s: the port of %s cannot be read from spec.slurmNodes.%s.%s.port, so who can reach it is not judged", clusterName(cl), name, node, container)
+				return
+			}
 			labels := map[string]string{appName: "slurmcluster", appInstance: o.Name(), appComponent: component}
 			if component == "controller" {
 				labels["app.kubernetes.io/part-of"] = "slurm-operator"
@@ -388,12 +538,12 @@ func slurmDaemons(c *scanInput, cl model.SlurmCluster) []slurmDaemon {
 			}
 			out = append(out, slurmDaemon{name: name, of: o.Name(), port: port, labels: labels})
 		}
-		add("slurmctld", 6817, "controller")
+		add("slurmctld", "controller", "slurmctld", 6817, "controller")
 		if model.Bool(o, "spec", "slurmNodes", "accounting", "enabled") {
-			add("slurmdbd", 6819, "accounting")
+			add("slurmdbd", "accounting", "slurmdbd", 6819, "accounting")
 		}
 		if model.Bool(o, "spec", "slurmNodes", "rest", "enabled") {
-			add("slurmrestd", 6820, "rest")
+			add("slurmrestd", "rest", "rest", 6820, "rest")
 		}
 		return out
 	}

@@ -2356,8 +2356,8 @@ These rules look at who gets to them.
 
 | Rule | Severity | Reports |
 | --- | --- | --- |
-| GPW-078 | high, critical for a group that holds every user | `get`, `list`, `watch` or `patch` on a Secret with one of the keys |
-| GPW-079 | high, critical for a group that holds every user | exec, attach, debug containers, pod creation or workload writes in the namespace of the cluster |
+| GPW-078 | high, critical for a group that holds every user | `get`, `list`, `watch`, `patch`, `delete` or `deletecollection` on a Secret with one of the keys |
+| GPW-079 | high, critical for a group that holds every user | exec, attach, debug containers, pod changes, pod creation or workload writes in the namespace of the cluster, or `nodes/proxy` |
 | GPW-080 | medium | slurmctld, slurmdbd or slurmrestd that pods of other namespaces can reach |
 
 Slinky names the Secrets in `slurmKeyRef`, `jwtKeyRef` or `jwtHs256KeyRef` of
@@ -2381,19 +2381,42 @@ read Secrets in every namespace, so declare theirs with `--platform-namespaces`.
 GPW-021 and GPW-042 may report the same binding. These two rules add what it
 means for one cluster.
 
-GPW-079 counts a rule limited by `resourceNames` when it names a control,
-database or login pod. If the input holds no such pod, other names are listed as
-not judged.
+The last two verbs on Secrets change things, and also read them.
+`deletecollection` answers with what it deleted. `delete` answers with the
+Secret when the caller asks to orphan its dependents or to delete them first.
+This is read from the Kubernetes 1.36.0 source and was not tried on a cluster.
+
+GPW-079 counts a rule limited by `resourceNames` when it names a pod that holds
+a key. A pod of the input holds one when it mounts one of the Secrets or takes a
+variable from it, or when it is a controller, database, REST, login or worker pod
+by its labels. Soperator's REST pods mount none. Of the pods that are not in the
+input, the Slinky controller, database and `NodeSet` pods are known by name.
+Other names are listed as not judged. `nodes/proxy` reaches the kubelet, which
+runs exec in any pod of its node. Only a ClusterRoleBinding grants it, and
+GPW-042 reports the same grant for the whole cluster.
 
 GPW-080 evaluates NetworkPolicies as [GPW-066](#open-inference-servers-gpw-066)
-does, on the default ports 6817, 6819 and 6820 and the labels the operators set.
+does, with the labels the operators set. The ports are 6817, 6819 and 6820, or
+for Soperator those of `spec.slurmNodes.*.port`. A port that cannot be read is
+listed as not judged.
 A policy that names the namespaces it admits, such as that of the operator, is
 not reported. Cilium and admin policies are not evaluated, and the finding or
 the note says so.
 
-Not looked at: `escalate`, `bind` and `impersonate`, minting service account
-tokens, writes on the operators' own objects or on OpenKruise StatefulSets, and
-ports you have changed. SSH to the login pods from outside is not judged either.
+What these rules do not cover, so a quiet result does not rule it out:
+
+- `escalate`, `bind` and `impersonate`, which can lead to any of these rights
+- minting service account tokens (`serviceaccounts/token`), such as one of an
+  account that may read the keys
+- writes to the objects of the operators (`Controller`, `LoginSet`,
+  `SlurmCluster` and the like), which change what the pods run
+- writes to OpenKruise StatefulSets (`apps.kruise.io`), which Soperator uses
+  for the controller
+- `pods/portforward` and `pods/proxy`, which reach the ports of a pod and no
+  file in it
+- ports of a Slinky cluster that you have changed. Only 6817, 6819 and 6820
+  are judged there
+- SSH to the login pods from outside the cluster
 
 ### What was tested
 

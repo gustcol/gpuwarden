@@ -17,7 +17,8 @@ the text of the GitHub release. The version rules are in
 - Three rules for Slurm clusters that run in Kubernetes. GPW-078 reports who
   outside the cluster's namespace can read the Secrets with the Slurm auth key
   and the JWT key. GPW-079 reports who can exec or attach there, add debug
-  containers, or create pods or workloads. GPW-080 reports slurmctld, slurmdbd
+  containers, change or create pods or workloads, or reach the kubelet through
+  `nodes/proxy`. GPW-080 reports slurmctld, slurmdbd
   and slurmrestd when pods of other namespaces can reach them. They also run for
   namespaces declared with `--slurm-namespaces`. No Secret is read or listed.
 

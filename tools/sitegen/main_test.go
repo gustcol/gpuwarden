@@ -5,6 +5,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -40,6 +41,35 @@ func TestPagesNameTheReleasedVersion(t *testing.T) {
 		for _, l := range links {
 			if string(l[1]) != string(newest[1]) {
 				t.Errorf("%s says version %s, the newest release is %s", name, l[1], newest[1])
+			}
+		}
+	}
+}
+
+// Every rule of every catalogue in pkg/rules is on the site, so that a new
+// catalogue cannot be left out of ruleRows.
+func TestEveryCatalogueReachesTheSite(t *testing.T) {
+	rows, err := ruleRows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := map[string]bool{}
+	for _, r := range rows {
+		listed[r[0]] = true
+	}
+	files, err := filepath.Glob("../../pkg/rules/*.yaml")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no catalogue found: %v", err)
+	}
+	ids := regexp.MustCompile(`(?m)^\s*- id: (GPW-\d+)`)
+	for _, file := range files {
+		data, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range ids.FindAllSubmatch(data, -1) {
+			if !listed[string(m[1])] {
+				t.Errorf("%s of %s is not on the site: load its catalogue in ruleRows", m[1], file)
 			}
 		}
 	}
