@@ -132,7 +132,8 @@ rc=0
 reported() { # POD
   python3 -I -c 'import json,sys
 found = json.load(open(sys.argv[1]))["findings"]
-hit = any(f["ruleId"] == "GPW-009" and f.get("namespace") == sys.argv[2] and f.get("name") == sys.argv[3] for f in found)
+pods = [(f["resource"].get("namespace"), f["resource"].get("name")) for f in found if f["ruleId"] == "GPW-009"]
+hit = (sys.argv[2], sys.argv[3]) in pods
 print("reported" if hit else "not reported")' "$TMP/scan.json" "$NS" "$1"
 }
 

@@ -1009,7 +1009,9 @@ see, so the finding is medium and says "asks for":
 
 This was tried on one node: an A100, k3s v1.35.12 (containerd 2.2) and GPU
 Operator v26.7.3, with the driver and the toolkit installed on the host, so the
-NRI plugin did not run. No pod annotation gave a GPU there. The CRI-O and NRI
+NRI plugin did not run. No pod annotation gave a GPU there. A live scan of that
+node reported the pod with the `cdi.k8s.io/` annotation; the NRI form was not
+checked in that scan. The CRI-O and NRI
 rows come from the source code and NVIDIA's documentation and have not been
 tried.
 

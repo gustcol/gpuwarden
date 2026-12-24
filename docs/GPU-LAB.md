@@ -217,7 +217,8 @@ and which GPW-009 reports. A pod that requests a GPU is its positive control.
 The run is not valid when the scan fails to report the annotation pods.
 
 On an A100 with k3s v1.35.12 and GPU Operator v26.7.3, driver and toolkit on
-the host, no annotation gave a GPU. The pods of the `nvidia-cdi` RuntimeClass
+the host, no annotation gave a GPU. A live scan there reported the pod with the
+`cdi.k8s.io/` annotation; the NRI form was not checked. The pods of the `nvidia-cdi` RuntimeClass
 did not start there. The likely reason is that k3s's containerd had no handler
 of that name.
 
