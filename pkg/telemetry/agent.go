@@ -115,13 +115,27 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 		}
 	}
 
+	dcgmRead := false
 	if a.cfg.DCGMURL != "" {
 		enabled++
 		sc, err := FetchDCGM(ctx, a.cfg.Client, a.cfg.DCGMURL)
 		a.dcgmCoverage(sc, err)
+		// A fault counts also when the scrape held no usage metric.
+		for _, x := range sc.Xids {
+			r := base
+			r.Type, r.Source = TypeGPUXid, SourceDCGM
+			r.Namespace, r.Pod = x.Namespace, x.Pod
+			r.GPU, r.GPUInstance, r.GPUUUID, r.Xid = x.GPU, x.Instance, x.UUID, ip(x.Code)
+			r.GPUComputeInstance = x.ComputeInstance
+			if p, ok := byName[[2]string{x.Namespace, x.Pod}]; ok {
+				r.PodUID = p.UID
+			}
+			recs = append(recs, r)
+		}
 		if err != nil {
 			failed++
 		} else {
+			dcgmRead = true
 			for _, u := range sc.Usage {
 				r := base
 				r.Type, r.Source = TypeGPUUsage, SourceDCGM
@@ -195,6 +209,14 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 				recs = append(recs, state)
 			}
 		}
+	}
+
+	// Says that the exporter was read: a GPU the round does not name had no
+	// pod and no Xid value then. Like the proc state, not alone in a round.
+	if dcgmRead && len(recs) > 0 {
+		state := base
+		state.Type, state.Source, state.State = TypeSourceState, SourceDCGM, StateOK
+		recs = append(recs, state)
 	}
 
 	a.Metrics.Inc("gpuwarden_agent_collections_total", nil)

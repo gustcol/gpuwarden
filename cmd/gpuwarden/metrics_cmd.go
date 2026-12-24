@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"slices"
 	"syscall"
 	"time"
 
@@ -120,8 +121,13 @@ func scanRun(rs []rules.Rule, findings []rules.Finding, skips []rules.Skip, inpu
 
 func anomalyRun(recs []telemetry.Record, cfg anomaly.Config, findings []anomaly.Finding) findingmetrics.Run {
 	c := anomaly.Assess(recs, cfg)
+	// A GPU shows no Xid value until its first fault, so missing values are
+	// the normal state and do not make the run incomplete. ANM-009 is still
+	// reported as partial or not evaluated, and a DCGM that was not read
+	// leaves other rules unjudged.
+	other := func(id string) bool { return id != anomaly.IDXid }
 	r := findingmetrics.Run{
-		Complete:   len(c.Partial) == 0 && len(c.NotEvaluated) == 0,
+		Complete:   !slices.ContainsFunc(c.Partial, other) && !slices.ContainsFunc(c.NotEvaluated, other),
 		Severities: []string{"high", "medium", "low"},
 		Evaluated:  c.Evaluated, Partial: c.Partial, NotEvaluated: c.NotEvaluated,
 	}

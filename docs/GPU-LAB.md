@@ -252,6 +252,19 @@ Without a GPU or SEV-SNP, on an Ubuntu 24.04 VM under KVM:
 `lab/gpu/test/` holds the fake `nvidia-smi`. Point `NVIDIA_SMI` at it to walk
 through steps; its results mean nothing.
 
+## Idle GPU and Xid check
+
+`lab/gpu/idle-xid.sh KUBECONFIG [OUTPUT_DIR]` is not part of a session. Run it
+on the node of a one-node k3s that already has the GPU Operator, with
+`GPUWARDEN` pointing at a binary built from this tree. It checks
+[ANM-008 and ANM-009](TELEMETRY.md#idle-gpus-anm-008) with a pod that holds a
+GPU and does nothing, and then a pod whose own CUDA kernel writes to an address
+it does not have. It takes about 10 minutes, refuses to run when another
+process or pod uses a GPU, and deletes its namespace at the end. It has run
+on one A100 (k3s v1.35.12, GPU Operator v26.7.3, driver 580.196.07), and
+both checks passed. A cut of that recording is a test case in
+`pkg/anomaly/testdata`.
+
 ## Memory protection readings
 
 `lab/gpu/memory-health.sh` is a short script of its own, apart from the

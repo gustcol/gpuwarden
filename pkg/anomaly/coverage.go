@@ -53,11 +53,28 @@ func (g gap) lost() bool {
 // allocated but idle GPU can show a little memory with no process.
 const busyFBMiB = 100
 
+// noXid is why a GPU may show no Xid value. The records cannot tell the two
+// apart.
+const noXid = "Either no GPU there had a fault, as DCGM holds no value before the first one, or the Xid field is not enabled in the exporter. " +
+	"These cannot be told apart, and it does not mean that there was no fault."
+
 // Coverage says which rules the records allowed Analyze to judge.
 type Coverage struct {
 	Evaluated    []string // every record the rule needs was there
 	Partial      []string // the rule ran over part of the data
 	NotEvaluated []string // an input of the rule is missing altogether
+	// IdleNotJudged are the namespace/pod that held GPUs for IdleAfter or
+	// longer and lacked utilization samples, so ANM-008 did not judge them,
+	// or only in part.
+	IdleNotJudged []string
+	// IdleSparse are such pods whose rounds are too far apart for their time
+	// to be counted.
+	IdleSparse []string
+	// IdleRecreated are namespace/pod that were idle but were created again
+	// each time before one of them had been there for IdleAfter.
+	IdleRecreated []string
+	// XidReason says why ANM-009 did not judge everything, empty when it did.
+	XidReason string
 }
 
 type coverState int
@@ -78,6 +95,7 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 	if cfg.MinSamples <= 0 {
 		cfg.MinSamples = DefaultConfig().MinSamples
 	}
+	cfg = cfg.withIdleDefaults()
 	ignored := map[string]bool{}
 	for _, ns := range cfg.IgnoreNamespaces {
 		ignored[ns] = true
@@ -88,6 +106,9 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 	}
 	inv, usage, proc := map[tick]bool{}, map[tick]bool{}, map[tick]bool{}
 	gpuPod, busy, podProc := map[tick]bool{}, map[tick]bool{}, map[tick]bool{}
+	faults := map[tick]bool{} // rounds with gpu_xid records
+	read := map[tick]bool{}   // rounds with DCGM data
+	readNodes := map[string]bool{}
 	// Nodes with a pod inventory or DCGM records report every round. A node
 	// with process records alone (Slurm) writes only while a GPU is held.
 	heartbeat := map[string]bool{}
@@ -100,6 +121,9 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 		// A state says something about a round, it is not the node
 		// reporting.
 		if r.Type == telemetry.TypeSourceState {
+			if r.Source == telemetry.SourceDCGM && r.State == telemetry.StateOK {
+				read[tick{r.Time.UnixNano(), r.Node}], readNodes[r.Node] = true, true
+			}
 			continue
 		}
 		k := tick{r.Time.UnixNano(), r.Node}
@@ -121,7 +145,7 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 			}
 		case telemetry.TypeGPUUsage:
 			heartbeat[r.Node] = true
-			usage[k] = true
+			usage[k], read[k], readNodes[r.Node] = true, true, true
 			if val(r.FBUsedMiB) >= busyFBMiB || val(r.GPUUtilPercent) >= cfg.MinUtil {
 				busy[k] = true
 				busyNodes[r.Node] = true
@@ -133,6 +157,9 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 				}
 				samples[s][k.t] = true
 			}
+		case telemetry.TypeGPUXid:
+			heartbeat[r.Node] = true
+			faults[k], read[k], readNodes[r.Node] = true, true, true
 		case telemetry.TypeGPUProcess:
 			proc[k] = true
 			procNodes[r.Node] = true
@@ -146,14 +173,16 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 	// Look at each node round by round.
 	silentUsage, silentProc, stopped := false, false, false
 	lostUsageInv, lostProcInv := false, false
+	lostFaults, lostRead := false, false
 	for node, set := range rounds {
 		times := make([]int64, 0, len(set))
 		for t := range set {
 			times = append(times, t)
 		}
 		slices.Sort(times)
-		var noUsage, noProc, noUsageInv, noProcInv gap
+		var noUsage, noProc, noUsageInv, noProcInv, noFaults, noRead gap
 		starting, hadGPUPod, everInv, everUsage, everPodProc := 0, false, false, false, false
+		everFault := false
 		gaps := 0 // rounds with GPU pods and no usage, the start included
 		var steps []int64
 		for i, t := range times {
@@ -179,6 +208,10 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 			if usage[k] {
 				starting = 0
 			}
+			noFaults.round(usage[k], !faults[k])
+			everFault = everFault || faults[k]
+			// A GPU node without DCGM data: a fault would not be seen.
+			noRead.round(readNodes[node] || gpuPod[k] || proc[k], !read[k])
 			// A GPU in use and no process holding it: the /proc scan gave nothing.
 			noProc.round(busy[k], !proc[k])
 			// Records that need the inventory to be judged, and none.
@@ -186,6 +219,8 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 			noProcInv.round(podProc[k], !inv[k])
 		}
 		silentUsage = silentUsage || noUsage.lost() || gaps == len(times)
+		lostFaults = lostFaults || noFaults.lost() || (everUsage && !everFault)
+		lostRead = lostRead || noRead.lost()
 		silentProc = silentProc || noProc.lost() || (busyNodes[node] && !procNodes[node])
 		lostUsageInv = lostUsageInv || noUsageInv.lost() || (everUsage && !everInv)
 		lostProcInv = lostProcInv || noProcInv.lost() || (everPodProc && !everInv)
@@ -248,6 +283,21 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 		claims = covPartial
 	}
 
+	fault, why := covNone, ""
+	switch {
+	case len(faults) > 0 && lostRead:
+		fault, why = covPartial, "DCGM data is missing for some nodes or rounds, so a fault there was not seen, and a second fault with the same code across such a gap looks like the first."
+	case len(faults) > 0 && !lostFaults:
+		fault = covFull
+	case len(faults) > 0:
+		fault, why = covPartial, "some nodes or rounds have no Xid value. "+noXid
+	case len(usage) > 0:
+		why = "the exporter served other DCGM fields and no Xid value. " + noXid
+	default:
+		why = "no DCGM records were read, so no Xid value either."
+	}
+	idle := assessIdle(recs, cfg)
+
 	// Processes the agent could not read: the host view has holes, however
 	// many processes it did list.
 	if telemetry.ProcGaps(recs).Rounds > 0 {
@@ -255,13 +305,14 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 		claims = min(claims, covPartial)
 	}
 
-	var c Coverage
+	c := Coverage{IdleNotJudged: idle.notJudged, IdleSparse: idle.sparse, IdleRecreated: idle.recreated, XidReason: why}
 	for _, r := range []struct {
 		id    string
 		state coverState
 	}{
 		{IDUsageNoRequest, usageInv}, {IDProcessNoRequest, procInv}, {IDSpike, baseline}, {IDRise, baseline},
 		{IDOtherNode, usageInv}, {IDUnknownHolder, holder}, {IDUnresolvedClaims, claims},
+		{IDIdle, idle.state}, {IDXid, fault},
 	} {
 		if stopped && r.state == covFull {
 			r.state = covPartial
