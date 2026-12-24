@@ -202,6 +202,9 @@ var namespacedKinds = []kindSpec{
 	// its own. Its Deployment is only seen in the scanned one.
 	{arg: "kbsconfigs.confidentialcontainers.org", kind: "KbsConfig", optionalAPI: true, allNamespaces: true},
 	{arg: "trusteeconfigs.confidentialcontainers.org", kind: "TrusteeConfig", optionalAPI: true, allNamespaces: true},
+	// The host devices that virtual machines may use (GPW-082). KubeVirt's
+	// object is in its own namespace, not in a tenant one.
+	{arg: "kubevirts.kubevirt.io", kind: "KubeVirt", optionalAPI: true, allNamespaces: true},
 	{arg: "replicasets", kind: "ReplicaSet", ownerOnly: true},
 	{arg: "replicationcontrollers", kind: "ReplicationController", ownerOnly: true},
 	// ConfigMap bodies are read from every namespace, because the operator

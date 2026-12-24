@@ -544,7 +544,8 @@ func slurmVersionNote(all []model.Resource) []string {
 
 // VersionNotes lists the components whose version GPW-056 or GPW-113 could not
 // judge. The rules still ran, so the entries are Partial and the scan is not
-// incomplete for them. It also carries what GPW-114 could not judge, or why it
+// incomplete for them. It also carries what GPW-054 could not judge without
+// the Kubernetes version, what GPW-114 could not judge, or why it
 // does not apply to this Slurm release.
 func VersionNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 	var out []Skip
@@ -558,6 +559,8 @@ func VersionNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 				declared[ns] = true
 			}
 			notes = buildVersionReport(resources, newScope(resources, o).looksPlatform, declared).notes
+		case "dra-write":
+			notes = draStatusNote(resources, o)
 		case "slurm-vulnerable-version":
 			notes = slurmVersionNote(resources)
 		case "slurm-open-metrics":

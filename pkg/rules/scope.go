@@ -65,6 +65,10 @@ type Options struct {
 	// are still scanned like any other namespace. The list comes from the
 	// scanner's own input, which tenants cannot write.
 	PlatformNamespaces []string
+	// ServerVersion is the API server gitVersion, such as v1.36.0, from a live
+	// scan. It says what a grant on ResourceClaim status is worth (GPW-054).
+	// Leave it empty when it was not read from the cluster.
+	ServerVersion string
 	// SlurmNamespaces are namespaces the operator declared (--slurm-namespaces)
 	// to hold a Slurm cluster and no Kubernetes tenant. A webhook served from
 	// one is not a tenant's (GPW-034), policy webhooks need not cover it
@@ -375,6 +379,8 @@ type scope struct {
 	includeSystem        bool
 	// namespaces holds Options.Namespaces.
 	namespaces []string
+	// draStatus is what Options.ServerVersion says about claim status.
+	draStatus draStatusModel
 	// ordinaryHandlers holds Options.OrdinaryHandlers.
 	ordinaryHandlers []string
 	// unchecked says that a namespace is not checked, see systemFilter.
@@ -431,7 +437,8 @@ func newScope(resources []model.Resource, o Options) *scope {
 	sc := &scope{system: system, looksPlatform: looks, unchecked: systemFilter(resources, o), platform: o.Platform,
 		fromCluster: o.FromCluster, notCollected: o.NotCollected, tenantPatterns: o.TenantNamespaces, gpuDrivers: o.GPUDrivers,
 		confidentialPatterns: o.ConfidentialNamespaces, confidentialHandlers: o.ConfidentialHandlers,
-		ordinaryHandlers: o.OrdinaryHandlers, includeSystem: o.IncludeSystem, namespaces: o.Namespaces, declared: map[string]bool{}}
+		ordinaryHandlers: o.OrdinaryHandlers, includeSystem: o.IncludeSystem, namespaces: o.Namespaces, declared: map[string]bool{},
+		draStatus: draModel(o.ServerVersion)}
 	for _, ns := range o.PlatformNamespaces {
 		sc.declared[ns] = true
 	}

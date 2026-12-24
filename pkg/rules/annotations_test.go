@@ -21,6 +21,8 @@ import (
 var notPodAnnotations = []string{
 	// The prefix of the extended resources of DeviceClasses.
 	"deviceclass.resource.kubernetes.io/",
+	// The API group of the KubeVirt object.
+	"kubevirt.io/",
 	// Annotations of NetworkAttachmentDefinitions, policies, StorageClasses,
 	// claims, nodes and namespaces.
 	annPolicyFor, annResourceName, annIBPartitionKey, claimClassAnnotation, hamiNodeAnnotation,

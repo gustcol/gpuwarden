@@ -14,10 +14,10 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 86,
+    "ruleCount": 87,
     "bySeverity": {
       "critical": 10,
-      "high": 38,
+      "high": 39,
       "low": 7,
       "medium": 31
     },
@@ -601,7 +601,7 @@
       },
       {
         "id": "GPW-054",
-        "title": "Tenant identity can write DRA driver status, ResourceSlices or DeviceClasses",
+        "title": "Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses",
         "severity": "high",
         "platforms": [
           "kubernetes",
@@ -809,6 +809,17 @@
         "check": "kubelet-volumes"
       },
       {
+        "id": "GPW-082",
+        "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+        "severity": "high",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "kubevirt-passthrough"
+      },
+      {
         "id": "GPW-300",
         "title": "Pod in a confidential namespace does not use a confidential runtime class",
         "severity": "high",
@@ -965,11 +976,11 @@
     ]
   },
   "summary": {
-    "resources": 117,
-    "findings": 332,
+    "resources": 120,
+    "findings": 344,
     "bySeverity": {
       "critical": 22,
-      "high": 86,
+      "high": 98,
       "low": 43,
       "medium": 181
     }
@@ -2652,7 +2663,25 @@
     {
       "ruleId": "GPW-054",
       "severity": "high",
-      "title": "Tenant identity can write DRA driver status, ResourceSlices or DeviceClasses",
+      "title": "Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses",
+      "namespace": "tenant-platform",
+      "resource": {
+        "kind": "ClusterRoleBinding",
+        "namespace": "",
+        "name": "tenant-claim-binder",
+        "apiVersion": "rbac.authorization.k8s.io/v1"
+      },
+      "message": "grants ClusterRole tenant-claim-binder to ServiceAccount tenant-platform/trainer: it can change the allocation and reservation of any ResourceClaim (resourceclaims/binding, with resourceclaims/status)",
+      "remediation": "Leave these writes to DRA drivers, the scheduler and the platform. Only what binds claims needs resourceclaims/binding. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces.",
+      "controls": [
+        "tenant-isolation/gpu-dra"
+      ],
+      "fingerprint": "v1:114564c4789e41948271903e4dcc0420d960324deb3ce53979654127f4536e4a"
+    },
+    {
+      "ruleId": "GPW-054",
+      "severity": "high",
+      "title": "Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses",
       "namespace": "tenant-platform",
       "resource": {
         "kind": "ClusterRoleBinding",
@@ -2661,7 +2690,7 @@
         "apiVersion": "rbac.authorization.k8s.io/v1"
       },
       "message": "grants ClusterRole tenant-slice-writer to ServiceAccount tenant-platform/trainer: it can write ResourceSlices",
-      "remediation": "Leave these writes to DRA drivers and the platform. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces.",
+      "remediation": "Leave these writes to DRA drivers, the scheduler and the platform. Only what binds claims needs resourceclaims/binding. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces.",
       "controls": [
         "tenant-isolation/gpu-dra"
       ],
@@ -2882,6 +2911,204 @@
         "tenant-isolation/storage"
       ],
       "fingerprint": "v1:1ba030d63ec2c67132dac96f244147e2f54ab9391d2e36c2b6f28faceacf4964"
+    },
+    {
+      "ruleId": "GPW-082",
+      "severity": "high",
+      "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+      "namespace": "gpu-operator",
+      "resource": {
+        "kind": "KubeVirt",
+        "namespace": "kubevirt",
+        "name": "kubevirt",
+        "apiVersion": "kubevirt.io/v1"
+      },
+      "message": "a pod in namespace gpu-operator can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod",
+      "remediation": "Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.\u003cresource\u003e to \"0\" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace.",
+      "controls": [
+        "tenant-isolation/gpu-access"
+      ],
+      "fingerprint": "v1:269961496e9b7fcbff9bfc76c4b6491bcfe7560e6d8f3ba5fb8e6e3a8f60c6e2"
+    },
+    {
+      "ruleId": "GPW-082",
+      "severity": "high",
+      "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "KubeVirt",
+        "namespace": "kubevirt",
+        "name": "kubevirt",
+        "apiVersion": "kubevirt.io/v1"
+      },
+      "message": "a pod in namespace tenant-bad can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod",
+      "remediation": "Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.\u003cresource\u003e to \"0\" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace.",
+      "controls": [
+        "tenant-isolation/gpu-access"
+      ],
+      "fingerprint": "v1:88d1ce3994c55452a11ef06497db18bb19d6c30640ba855230fb7a1c66a62a4b"
+    },
+    {
+      "ruleId": "GPW-082",
+      "severity": "high",
+      "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+      "namespace": "tenant-cc",
+      "resource": {
+        "kind": "KubeVirt",
+        "namespace": "kubevirt",
+        "name": "kubevirt",
+        "apiVersion": "kubevirt.io/v1"
+      },
+      "message": "a pod in namespace tenant-cc can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod",
+      "remediation": "Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.\u003cresource\u003e to \"0\" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace.",
+      "controls": [
+        "tenant-isolation/gpu-access"
+      ],
+      "fingerprint": "v1:b57be4bfd31657e33d3b3b308a027d790fae4d308a445c0479555e680e062970"
+    },
+    {
+      "ruleId": "GPW-082",
+      "severity": "high",
+      "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+      "namespace": "tenant-dra",
+      "resource": {
+        "kind": "KubeVirt",
+        "namespace": "kubevirt",
+        "name": "kubevirt",
+        "apiVersion": "kubevirt.io/v1"
+      },
+      "message": "a pod in namespace tenant-dra can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod",
+      "remediation": "Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.\u003cresource\u003e to \"0\" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace.",
+      "controls": [
+        "tenant-isolation/gpu-access"
+      ],
+      "fingerprint": "v1:edee8df96394ad8d1483129ada76c5d7d5252f510f02535671a5a089f16f5a2c"
+    },
+    {
+      "ruleId": "GPW-082",
+      "severity": "high",
+      "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+      "namespace": "tenant-dra-admin",
+      "resource": {
+        "kind": "KubeVirt",
+        "namespace": "kubevirt",
+        "name": "kubevirt",
+        "apiVersion": "kubevirt.io/v1"
+      },
+      "message": "a pod in namespace tenant-dra-admin can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod",
+      "remediation": "Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.\u003cresource\u003e to \"0\" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace.",
+      "controls": [
+        "tenant-isolation/gpu-access"
+      ],
+      "fingerprint": "v1:a6c5e8572f99facbb5f186e759f65896d2ecfdf9cc713eeaa085a30c4e01d587"
+    },
+    {
+      "ruleId": "GPW-082",
+      "severity": "high",
+      "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+      "namespace": "tenant-gpu-b",
+      "resource": {
+        "kind": "KubeVirt",
+        "namespace": "kubevirt",
+        "name": "kubevirt",
+        "apiVersion": "kubevirt.io/v1"
+      },
+      "message": "a pod in namespace tenant-gpu-b can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod",
+      "remediation": "Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.\u003cresource\u003e to \"0\" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace.",
+      "controls": [
+        "tenant-isolation/gpu-access"
+      ],
+      "fingerprint": "v1:a7f306807b915a5def766b1763cecdc2708850edb4b8ad86a79e05a4254143e5"
+    },
+    {
+      "ruleId": "GPW-082",
+      "severity": "high",
+      "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+      "namespace": "tenant-net-ingress-only",
+      "resource": {
+        "kind": "KubeVirt",
+        "namespace": "kubevirt",
+        "name": "kubevirt",
+        "apiVersion": "kubevirt.io/v1"
+      },
+      "message": "a pod in namespace tenant-net-ingress-only can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod",
+      "remediation": "Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.\u003cresource\u003e to \"0\" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace.",
+      "controls": [
+        "tenant-isolation/gpu-access"
+      ],
+      "fingerprint": "v1:1345f1f16c6e998c349d996fab5cd6fb8ee2d3936537ce1780c88d65b5e43561"
+    },
+    {
+      "ruleId": "GPW-082",
+      "severity": "high",
+      "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+      "namespace": "tenant-net-open",
+      "resource": {
+        "kind": "KubeVirt",
+        "namespace": "kubevirt",
+        "name": "kubevirt",
+        "apiVersion": "kubevirt.io/v1"
+      },
+      "message": "a pod in namespace tenant-net-open can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod",
+      "remediation": "Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.\u003cresource\u003e to \"0\" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace.",
+      "controls": [
+        "tenant-isolation/gpu-access"
+      ],
+      "fingerprint": "v1:1fdaa2fd6d51ab625322c105fda7db639c878a1d0ead024673d47533bf1b7d22"
+    },
+    {
+      "ruleId": "GPW-082",
+      "severity": "high",
+      "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+      "namespace": "tenant-psa-baseline",
+      "resource": {
+        "kind": "KubeVirt",
+        "namespace": "kubevirt",
+        "name": "kubevirt",
+        "apiVersion": "kubevirt.io/v1"
+      },
+      "message": "a pod in namespace tenant-psa-baseline can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod",
+      "remediation": "Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.\u003cresource\u003e to \"0\" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace.",
+      "controls": [
+        "tenant-isolation/gpu-access"
+      ],
+      "fingerprint": "v1:2547062356821928f792e624fe359fb390df0516ec3b2d332378ccd1a5b3bd74"
+    },
+    {
+      "ruleId": "GPW-082",
+      "severity": "high",
+      "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+      "namespace": "tenant-psa-privileged",
+      "resource": {
+        "kind": "KubeVirt",
+        "namespace": "kubevirt",
+        "name": "kubevirt",
+        "apiVersion": "kubevirt.io/v1"
+      },
+      "message": "a pod in namespace tenant-psa-privileged can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod",
+      "remediation": "Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.\u003cresource\u003e to \"0\" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace.",
+      "controls": [
+        "tenant-isolation/gpu-access"
+      ],
+      "fingerprint": "v1:8227b0513dd3fa36ad8d5db47b499c17a0e011af1a215f138caf25530b856d7e"
+    },
+    {
+      "ruleId": "GPW-082",
+      "severity": "high",
+      "title": "Any pod can request a GPU that is permitted for KubeVirt passthrough",
+      "namespace": "tenant-serving",
+      "resource": {
+        "kind": "KubeVirt",
+        "namespace": "kubevirt",
+        "name": "kubevirt",
+        "apiVersion": "kubevirt.io/v1"
+      },
+      "message": "a pod in namespace tenant-serving can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod",
+      "remediation": "Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.\u003cresource\u003e to \"0\" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace.",
+      "controls": [
+        "tenant-isolation/gpu-access"
+      ],
+      "fingerprint": "v1:5db3ad1791baa2fe062b0a18604e59f2223cfb7d968af746a67dc712064207d7"
     },
     {
       "ruleId": "GPW-302",

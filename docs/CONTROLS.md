@@ -72,7 +72,7 @@ rule counts as `found nothing` when the scan was narrowed with:
 - `tenantNamespaces` in a config file
 
 Platform namespaces, from `--platform-namespaces`, a config file or a
-`--profile`, are read, but GPW-034 to 039, 042, 048 to 054, 056 to 066, 068 and 072 do
+`--profile`, are read, but GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072 and 082 do
 not count them as tenants, and nothing can check that they hold no tenant. Those
 rules are then not fully judged.
 

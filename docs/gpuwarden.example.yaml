@@ -4,7 +4,7 @@
 # --profile and --platform-namespaces.
 
 # Namespaces that hold platform components (policy engine, cert-manager).
-# They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068 and 072.
+# They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072 and 082.
 platformNamespaces:
   - cert-manager
   - kyverno

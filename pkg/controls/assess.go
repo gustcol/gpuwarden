@@ -180,11 +180,11 @@ func otherPlatform(scan, probes string) bool {
 
 // platformRules are the rules that do not judge a declared platform namespace
 // as a tenant, in the words of docs/report.schema.json.
-const platformRules = "GPW-034 to 039, 042, 048 to 054, 056 to 066, 068 and 072"
+const platformRules = "GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072 and 082"
 
 func skipsPlatformNamespaces(id string) bool {
 	n, err := strconv.Atoi(strings.TrimPrefix(id, "GPW-"))
-	return err == nil && (n >= 34 && n <= 39 || n == 42 || n >= 48 && n <= 54 || n >= 56 && n <= 66 || n == 68 || n == 72)
+	return err == nil && (n >= 34 && n <= 39 || n == 42 || n >= 48 && n <= 54 || n >= 56 && n <= 66 || n == 68 || n == 72 || n == 82)
 }
 
 // slurmRules are the rules that do not judge a declared Slurm namespace as a

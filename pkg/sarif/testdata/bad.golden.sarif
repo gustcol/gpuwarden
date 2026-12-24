@@ -1199,13 +1199,13 @@
             {
               "id": "GPW-054",
               "shortDescription": {
-                "text": "Tenant identity can write DRA driver status, ResourceSlices or DeviceClasses"
+                "text": "Tenant identity can write DRA claim status, ResourceSlices or DeviceClasses"
               },
               "fullDescription": {
-                "text": "Leave these writes to DRA drivers and the platform. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces."
+                "text": "Leave these writes to DRA drivers, the scheduler and the platform. Only what binds claims needs resourceclaims/binding. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces."
               },
               "help": {
-                "text": "Leave these writes to DRA drivers and the platform. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces."
+                "text": "Leave these writes to DRA drivers, the scheduler and the platform. Only what binds claims needs resourceclaims/binding. A driver needs resourceclaims/driver limited by resourceNames to its own driver name, with the associated-node verbs unless it really works across nodes. If the subject is a DRA driver, declare its namespace with --platform-namespaces."
               },
               "defaultConfiguration": {
                 "level": "error"
@@ -1612,6 +1612,28 @@
                   "tenant-isolation/storage"
                 ],
                 "security-severity": "9.5"
+              }
+            },
+            {
+              "id": "GPW-082",
+              "shortDescription": {
+                "text": "Any pod can request a GPU that is permitted for KubeVirt passthrough"
+              },
+              "fullDescription": {
+                "text": "Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.\u003cresource\u003e to \"0\" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace."
+              },
+              "help": {
+                "text": "Deny the resource name to pods that KubeVirt did not create with an admission policy, or set requests.\u003cresource\u003e to \"0\" in a ResourceQuota of every namespace that runs no VM with this GPU. The quota also stops the VMs of that namespace."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "tenant-isolation/gpu-access"
+                ],
+                "security-severity": "8.0"
               }
             },
             {
@@ -4290,6 +4312,31 @@
           }
         },
         {
+          "ruleId": "GPW-054",
+          "ruleIndex": 54,
+          "level": "error",
+          "message": {
+            "text": "ClusterRoleBinding tenant-claim-binder: grants ClusterRole tenant-claim-binder to ServiceAccount tenant-platform/trainer: it can change the allocation and reservation of any ResourceClaim (resourceclaims/binding, with resourceclaims/status) (affects namespace tenant-platform)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/platform.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 88
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "114564c4789e41948271903e4dcc0420d960324deb3ce53979654127f4536e4a",
+            "primaryLocationLineHash": "fd523e9c291ca65b24e0dabb68dc3300:1"
+          }
+        },
+        {
           "ruleId": "GPW-055",
           "ruleIndex": 55,
           "level": "error",
@@ -4590,8 +4637,283 @@
           }
         },
         {
+          "ruleId": "GPW-082",
+          "ruleIndex": 73,
+          "level": "error",
+          "message": {
+            "text": "KubeVirt kubevirt/kubevirt: a pod in namespace gpu-operator can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod (affects namespace gpu-operator)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/platform.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 97
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "269961496e9b7fcbff9bfc76c4b6491bcfe7560e6d8f3ba5fb8e6e3a8f60c6e2",
+            "primaryLocationLineHash": "b61f155e6bae3654b90c1e98974a3762:1"
+          }
+        },
+        {
+          "ruleId": "GPW-082",
+          "ruleIndex": 73,
+          "level": "error",
+          "message": {
+            "text": "KubeVirt kubevirt/kubevirt: a pod in namespace tenant-bad can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod (affects namespace tenant-bad)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/platform.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 97
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "88d1ce3994c55452a11ef06497db18bb19d6c30640ba855230fb7a1c66a62a4b",
+            "primaryLocationLineHash": "a2fa6eb7d6677fe0153e16fd541289dc:1"
+          }
+        },
+        {
+          "ruleId": "GPW-082",
+          "ruleIndex": 73,
+          "level": "error",
+          "message": {
+            "text": "KubeVirt kubevirt/kubevirt: a pod in namespace tenant-cc can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod (affects namespace tenant-cc)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/platform.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 97
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "b57be4bfd31657e33d3b3b308a027d790fae4d308a445c0479555e680e062970",
+            "primaryLocationLineHash": "ac21ae91c35a2e2c48d525e515c6f56d:1"
+          }
+        },
+        {
+          "ruleId": "GPW-082",
+          "ruleIndex": 73,
+          "level": "error",
+          "message": {
+            "text": "KubeVirt kubevirt/kubevirt: a pod in namespace tenant-dra can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod (affects namespace tenant-dra)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/platform.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 97
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "edee8df96394ad8d1483129ada76c5d7d5252f510f02535671a5a089f16f5a2c",
+            "primaryLocationLineHash": "9ba94772478389d07d97b3ec2ae35667:1"
+          }
+        },
+        {
+          "ruleId": "GPW-082",
+          "ruleIndex": 73,
+          "level": "error",
+          "message": {
+            "text": "KubeVirt kubevirt/kubevirt: a pod in namespace tenant-dra-admin can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod (affects namespace tenant-dra-admin)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/platform.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 97
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "a6c5e8572f99facbb5f186e759f65896d2ecfdf9cc713eeaa085a30c4e01d587",
+            "primaryLocationLineHash": "f4f4ce976d20b745c2d55fce0d3f37ef:1"
+          }
+        },
+        {
+          "ruleId": "GPW-082",
+          "ruleIndex": 73,
+          "level": "error",
+          "message": {
+            "text": "KubeVirt kubevirt/kubevirt: a pod in namespace tenant-gpu-b can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod (affects namespace tenant-gpu-b)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/platform.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 97
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "a7f306807b915a5def766b1763cecdc2708850edb4b8ad86a79e05a4254143e5",
+            "primaryLocationLineHash": "83e802daa106a3f6cc4f751f68ca4c3e:1"
+          }
+        },
+        {
+          "ruleId": "GPW-082",
+          "ruleIndex": 73,
+          "level": "error",
+          "message": {
+            "text": "KubeVirt kubevirt/kubevirt: a pod in namespace tenant-net-ingress-only can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod (affects namespace tenant-net-ingress-only)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/platform.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 97
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "1345f1f16c6e998c349d996fab5cd6fb8ee2d3936537ce1780c88d65b5e43561",
+            "primaryLocationLineHash": "132574f4be6cb869cef6d2ba0e3e0f9f:1"
+          }
+        },
+        {
+          "ruleId": "GPW-082",
+          "ruleIndex": 73,
+          "level": "error",
+          "message": {
+            "text": "KubeVirt kubevirt/kubevirt: a pod in namespace tenant-net-open can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod (affects namespace tenant-net-open)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/platform.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 97
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "1fdaa2fd6d51ab625322c105fda7db639c878a1d0ead024673d47533bf1b7d22",
+            "primaryLocationLineHash": "0ddc40b9c920cb76cbac52b6c21d5b3a:1"
+          }
+        },
+        {
+          "ruleId": "GPW-082",
+          "ruleIndex": 73,
+          "level": "error",
+          "message": {
+            "text": "KubeVirt kubevirt/kubevirt: a pod in namespace tenant-psa-baseline can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod (affects namespace tenant-psa-baseline)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/platform.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 97
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "2547062356821928f792e624fe359fb390df0516ec3b2d332378ccd1a5b3bd74",
+            "primaryLocationLineHash": "4bd4c82458c878e31f433dad97818ad2:1"
+          }
+        },
+        {
+          "ruleId": "GPW-082",
+          "ruleIndex": 73,
+          "level": "error",
+          "message": {
+            "text": "KubeVirt kubevirt/kubevirt: a pod in namespace tenant-psa-privileged can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod (affects namespace tenant-psa-privileged)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/platform.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 97
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "8227b0513dd3fa36ad8d5db47b499c17a0e011af1a215f138caf25530b856d7e",
+            "primaryLocationLineHash": "415479d274e5282e92a8bd8f3349984e:1"
+          }
+        },
+        {
+          "ruleId": "GPW-082",
+          "ruleIndex": 73,
+          "level": "error",
+          "message": {
+            "text": "KubeVirt kubevirt/kubevirt: a pod in namespace tenant-serving can request the passthrough GPU nvidia.com/GA100_A100_PCIE_40GB and get the device without a virtual machine: it has externalResourceProvider: true, which KubeVirt leaves open to every pod (affects namespace tenant-serving)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/platform.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 97
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "5db3ad1791baa2fe062b0a18604e59f2223cfb7d968af746a67dc712064207d7",
+            "primaryLocationLineHash": "42606587aae157449907b48b9860f571:1"
+          }
+        },
+        {
           "ruleId": "GPW-302",
-          "ruleIndex": 75,
+          "ruleIndex": 76,
           "level": "error",
           "message": {
             "text": "Pod tenant-cc/cc-override: confidential pod sets these Kata options by annotation: kernel; whether the node accepts them depends on its Kata configuration, which was not read (evidence: configured)"
@@ -4616,7 +4938,7 @@
         },
         {
           "ruleId": "GPW-305",
-          "ruleIndex": 78,
+          "ruleIndex": 79,
           "level": "error",
           "message": {
             "text": "Pod tenant-cc/cc-gpu: confidential GPU pod runs on node \"cc-node-off\", which reports the confidential computing state \"off\" (evidence: reported by the node)"
@@ -8916,7 +9238,7 @@
         },
         {
           "ruleId": "GPW-301",
-          "ruleIndex": 74,
+          "ruleIndex": 75,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-dev: runtime class \"kata-qemu-coco-dev\" uses handler \"kata-qemu-coco-dev\", a development class that runs without a trusted execution environment (evidence: configured)"
@@ -8941,7 +9263,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 76,
+          "ruleIndex": 77,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-dev: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -8966,7 +9288,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 76,
+          "ruleIndex": 77,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-override: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -8991,7 +9313,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 76,
+          "ruleIndex": 77,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-gpu: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -9016,7 +9338,7 @@
         },
         {
           "ruleId": "GPW-304",
-          "ruleIndex": 77,
+          "ruleIndex": 78,
           "level": "warning",
           "message": {
             "text": "Node cc-node-failed: GPU node reports a failed confidential computing mode change (evidence: reported by the node)"
@@ -9041,7 +9363,7 @@
         },
         {
           "ruleId": "GPW-306",
-          "ruleIndex": 79,
+          "ruleIndex": 80,
           "level": "warning",
           "message": {
             "text": "ClusterPolicy cc-cluster-policy: Kata sandbox workloads are on and ccManager is not enabled, so the operator does not set the GPU confidential computing mode (evidence: configured)"
@@ -9066,7 +9388,7 @@
         },
         {
           "ruleId": "GPW-307",
-          "ruleIndex": 80,
+          "ruleIndex": 81,
           "level": "warning",
           "message": {
             "text": "Node cc-node-shared: GPU node reports confidential computing mode on together with 4 replicas per GPU (evidence: reported by the node)"
@@ -9091,7 +9413,7 @@
         },
         {
           "ruleId": "GPW-308",
-          "ruleIndex": 81,
+          "ruleIndex": 82,
           "level": "warning",
           "message": {
             "text": "KbsConfig trustee-operator-system/kbsconfig: a key broker runs in the cluster that also runs confidential workloads, so whoever administers this cluster controls which keys are released (evidence: configured)"
@@ -9116,7 +9438,7 @@
         },
         {
           "ruleId": "GPW-309",
-          "ruleIndex": 82,
+          "ruleIndex": 83,
           "level": "warning",
           "message": {
             "text": "Node cc-node-shared: node in confidential computing mode offers both nvidia.com/pgpu and nvidia.com/gpu (evidence: reported by the node)"
@@ -9141,7 +9463,7 @@
         },
         {
           "ruleId": "GPW-320",
-          "ruleIndex": 83,
+          "ruleIndex": 84,
           "level": "warning",
           "message": {
             "text": "APIServer cluster: the cluster stores Secrets in etcd without encryption (spec.encryption.type is not set or identity) (evidence: configured)"
@@ -10191,7 +10513,7 @@
         },
         {
           "ruleId": "GPW-321",
-          "ruleIndex": 84,
+          "ruleIndex": 85,
           "level": "note",
           "message": {
             "text": "StorageClass longhorn-plain: tenant volumes use a StorageClass of provisioner \"driver.longhorn.io\" that does not turn on volume encryption; used by namespaces tenant-bad (evidence: configured)"
@@ -10216,7 +10538,7 @@
         },
         {
           "ruleId": "GPW-322",
-          "ruleIndex": 85,
+          "ruleIndex": 86,
           "level": "note",
           "message": {
             "text": "ConfigMap kube-system/cilium-config: Cilium transparent encryption is off (neither WireGuard nor IPsec is enabled), so pod traffic between nodes is not encrypted by the network plugin (evidence: configured)"

@@ -5,6 +5,7 @@ package rules
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
@@ -25,12 +26,23 @@ func tenantSideOfBinding(sc *scope, b model.Resource) (judged, own []tenantSubje
 	return judged, own
 }
 
-// DRA resources for GPW-054. Source:
-// https://kubernetes.io/docs/tasks/administer-cluster/hardening-dra/
-// resourceclaims/driver is checked from Kubernetes 1.36 with the node aware
-// verbs associated-node:<verb> and arbitrary-node:<verb>. Confirm on lab
-// cluster, also whether a plain update or patch still grants anything there.
+// DRA resources for GPW-054. Kubernetes 1.36 split the writes on claim status,
+// behind the feature gate DRAResourceClaimGranularStatusAuthorization, which is
+// beta and on by default there. The rules assume the default, as the gate can't
+// be read. On top of update or patch on resourceclaims/status the API server
+// then asks for:
+//   - the same verb on resourceclaims/binding, cluster wide and for every name,
+//     to change status.allocation or status.reservedFor. So a RoleBinding or
+//     resourceNames grant nothing.
+//   - associated-node:<verb> or arbitrary-node:<verb> on resourceclaims/driver,
+//     in the claim's namespace and with the driver name, to change
+//     status.devices. The plain verbs grant nothing.
+//
+// https://github.com/kubernetes/kubernetes/blob/v1.36.0/pkg/registry/resource/resourceclaim/strategy.go
+// https://github.com/kubernetes/kubernetes/blob/v1.36.0/pkg/registry/resource/utils.go
 const (
+	draStatusResource  = "resourceclaims/status"
+	draBindingResource = "resourceclaims/binding"
 	draDriverResource  = "resourceclaims/driver"
 	draSlicesResource  = "resourceslices"
 	draClassesResource = "deviceclasses"
@@ -38,9 +50,33 @@ const (
 	draAssociatedNode  = "associated-node:"
 )
 
+// draStatusModel says how the API server authorizes writes on claim status.
+type draStatusModel int
+
+const (
+	draVersionUnknown draStatusModel = iota // no version was read
+	draStatusOnly                           // before 1.36
+	draStatusSplit                          // 1.36 and later
+)
+
+// draModel reads an API server gitVersion such as v1.36.0 or v1.34.1+k3s1.
+func draModel(version string) draStatusModel {
+	var major, minor int
+	if _, err := fmt.Sscanf(version, "v%d.%d", &major, &minor); err != nil {
+		return draVersionUnknown
+	}
+	if major > 1 || major == 1 && minor >= 36 {
+		return draStatusSplit
+	}
+	return draStatusOnly
+}
+
+// subresourceWrites are the verbs that change a subresource of an object.
+var subresourceWrites = []string{"update", "patch"}
+
 // draWrite says how a rule lets its holder write target, "" when it does not.
 // clusterScoped targets are only reachable through a ClusterRoleBinding.
-func draWrite(target string, verbs, names []string) string {
+func draWrite(version draStatusModel, target string, verbs, names []string) string {
 	writes := hasString(verbs, "*") || hasString(verbs, writeVerbs...)
 	if target != draDriverResource {
 		if !writes {
@@ -55,6 +91,12 @@ func draWrite(target string, verbs, names []string) string {
 		}
 		return what
 	}
+	// Before 1.36 there is no such subresource, see draSplitWrite.
+	if version == draStatusOnly {
+		return ""
+	}
+	// From 1.36 only the node aware verbs, and "*", grant anything.
+	writes = writes && (version != draStatusSplit || hasString(verbs, "*"))
 	arbitrary, associated := hasString(verbs, "*"), false
 	for _, v := range verbs {
 		arbitrary = arbitrary || strings.HasPrefix(v, draArbitraryNode)
@@ -73,11 +115,55 @@ func draWrite(target string, verbs, names []string) string {
 	return "write ResourceClaim device status " + strings.Join(how, " and ")
 }
 
+// draSplitWrite is draWrite for what came with the 1.36 split: the binding
+// subresource and, before it, the status subresource that covered everything.
+// clusterWide is true for the rules of a ClusterRoleBinding. They are reported
+// apart from what draWrite says, so that the fingerprints of those findings
+// stay as they are.
+func draSplitWrite(version draStatusModel, clusterWide bool) func(target string, verbs, names []string) string {
+	return func(target string, verbs, names []string) string {
+		if !hasString(verbs, "*") && !hasString(verbs, subresourceWrites...) {
+			return ""
+		}
+		switch {
+		case target == draBindingResource && version != draStatusOnly && clusterWide && len(names) == 0:
+			return "change the allocation and reservation of any ResourceClaim (resourceclaims/binding, with resourceclaims/status)"
+		case target == draStatusResource && version == draStatusOnly:
+			what := "write ResourceClaim status, which holds the allocation, the reservation and the device status (Kubernetes older than 1.36 has no further check)"
+			if len(names) > 0 {
+				what += " (resourceNames " + strings.Join(names, ", ") + ")"
+			}
+			return what
+		}
+		return ""
+	}
+}
+
+// draNodeDriverWrite is the shape a DRA node driver uses, associated-node verbs
+// limited to driver names. One service account holding it looks like a driver.
+// A group never is one, and every pod's service account in it can use it.
+func draNodeDriverWrite(target string, verbs, names []string) string {
+	if target != draDriverResource || len(names) == 0 || hasString(verbs, "*") {
+		return ""
+	}
+	node := false
+	for _, v := range verbs {
+		if strings.HasPrefix(v, draArbitraryNode) {
+			return "" // draWrite reports it
+		}
+		node = node || strings.HasPrefix(v, draAssociatedNode)
+	}
+	if !node {
+		return ""
+	}
+	return "write ResourceClaim device status of the DRA driver " + strings.Join(names, ", ") + " from the node a claim is allocated to (associated-node)"
+}
+
 // draPowers lists the DRA writes the roles allow. With skip042 set, what
 // GPW-042 reports for the same rule narrowed to the one resource is left out:
 // writes on DeviceClasses without resourceNames, a wildcard resource that can
 // write, and a wildcard verb.
-func draPowers(roles []model.Resource, targets []string, skip042 bool) []string {
+func draPowers(roles []model.Resource, targets []string, skip042 bool, write func(target string, verbs, names []string) string) []string {
 	set := map[string]bool{}
 	for _, r := range roles {
 		for _, rule := range model.Slice(r, "rules") {
@@ -91,7 +177,7 @@ func draPowers(roles []model.Resource, targets []string, skip042 bool) []string 
 					if !resourceMatches([]string{entry}, []string{target}) {
 						continue
 					}
-					what := draWrite(target, verbs, names)
+					what := write(target, verbs, names)
 					if what == "" {
 						continue
 					}
@@ -129,8 +215,14 @@ func anySlice(s []string) []any {
 // verbs for the subjects it judges, and cluster-admin and unreadable roles, so
 // those are not repeated here.
 //
+// From 1.36, when the version is known, it also reports
+// resourceclaims/binding, and a group that holds the grant of a node driver.
+// Before 1.36 it reports resourceclaims/status. Without a version binding is
+// judged and status is not, see draStatusNote.
+//
 // A DRA driver installed outside the platform namespaces looks like a tenant.
-// Declare its namespace with --platform-namespaces.
+// Declare its namespace with --platform-namespaces. The same holds for a
+// scheduler that binds claims.
 func checkDRAWrite(res model.Resource, all []model.Resource, sc *scope) []string {
 	if !isBinding(res) {
 		return nil
@@ -165,11 +257,48 @@ func checkDRAWrite(res model.Resource, all []model.Resource, sc *scope) []string
 			return fmt.Sprintf("grants %s %s %sto %s: it can %s", roleKind, role, where, strings.Join(descs, ", "), strings.Join(powers, ", "))
 		})...)
 	}
+	version, clusterWide := sc.draStatus, res.Kind() == "ClusterRoleBinding"
+	old := func(target string, verbs, names []string) string { return draWrite(version, target, verbs, names) }
+	added := []string{draBindingResource, draStatusResource}
+	split := draSplitWrite(version, clusterWide)
 	if _, everything := rolePowers(roles); role != "cluster-admin" && !everything {
-		report(judged, draPowers(roles, targets, true))
+		report(judged, draPowers(roles, targets, true, old))
+		report(judged, draPowers(roles, added, true, split))
 	}
-	report(own, draPowers(roles, targets, false))
+	report(own, draPowers(roles, targets, false, old))
+	report(own, draPowers(roles, added, false, split))
+	if version != draStatusOnly {
+		groups := slices.DeleteFunc(append(slices.Clone(judged), own...), func(s tenantSubject) bool {
+			return strings.HasPrefix(s.desc, "ServiceAccount ")
+		})
+		report(groups, draPowers(roles, []string{draDriverResource}, false, draNodeDriverWrite))
+	}
 	return out
+}
+
+// draStatusNote says that claim status grants were not judged, when a tenant
+// holds one and the Kubernetes version that gives them their meaning is not
+// known.
+func draStatusNote(resources []model.Resource, o Options) []string {
+	if draModel(o.ServerVersion) != draVersionUnknown {
+		return nil
+	}
+	sc := newScope(resources, o)
+	ix := sc.index(resources)
+	for _, res := range resources {
+		if !isBinding(res) {
+			continue
+		}
+		judged, own := tenantSideOfBinding(sc, res)
+		if len(judged)+len(own) == 0 {
+			continue
+		}
+		status := draSplitWrite(draStatusOnly, res.Kind() == "ClusterRoleBinding")
+		if len(draPowers(rolesFor(res, ix), []string{draStatusResource}, false, status)) > 0 {
+			return []string{"resourceclaims/status grants not judged: the Kubernetes version was not read. Before 1.36 they write allocations"}
+		}
+	}
+	return nil
 }
 
 // batchResources are the workload and queue objects of batch systems outside

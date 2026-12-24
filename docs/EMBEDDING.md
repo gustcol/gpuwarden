@@ -280,6 +280,7 @@ fingerprint:
 | GPW-070 | the container |
 | GPW-071 | the cluster ID |
 | GPW-072 | the message, with the host path |
+| GPW-082 | the GPU resource |
 | GPW-300 | the runtime class, or that there is none |
 | GPW-301 | the runtime class and its handler |
 | GPW-302 | the names of all the Kata annotations it reports, not their values |
