@@ -375,8 +375,11 @@ were skipped, partial or not run. It is evidence for the objects scanned on one
 day, not a statement about the control.
 
 `--framework nis2,c5` shows points of the NIS2 Implementing Regulation and
-criteria of BSI C5:2026 in place of NIST. `--framework iso27001` adds the
-ISO/IEC 27001:2022 identifiers that NIST's crosswalk lists, and `all` shows
+criteria of BSI C5:2026 in place of NIST. `secnumcloud` shows requirements of
+ANSSI SecNumCloud 3.2, and `dora` provisions of DORA and of its Delegated
+Regulation (EU) 2024/1774. `iso27001` adds the ISO/IEC 27001:2022 identifiers
+that NIST's crosswalk lists, `fedramp20x` the FedRAMP 20x Key Security
+Indicators that FedRAMP relates to each SP 800-53 control, and `all` shows
 everything. See [CONTROLS.md](CONTROLS.md).
 
 ### Prometheus metrics and alerts
@@ -508,11 +511,34 @@ wildcard or a role it can't read.
   webhooks, and only cluster wide and platform grants are judged.
 
 The reason in the report names the subjects, up to ten, and what each may do.
-There are two ways out. Declare what belongs to the platform with
-`--platform-namespaces`; operators such as cert-manager, the GPU operator or
-the Prometheus operator need this. It only helps with service accounts. A grant
-to every user needs the other way out: group the namespaces with
-`--tenant-map`, which does not depend on RBAC.
+There are two ways out. The first is to declare what belongs to the platform.
+`--platform-namespaces` covers service accounts; operators such as
+cert-manager, the GPU operator or the Prometheus operator need it.
+`--platform-subjects` covers users and groups, as `User:name` or `Group:name`
+(`platformSubjects` in a config file). k3s needs it, because parts of its
+control plane sign in as `kube-apiserver` and
+`k3s-cloud-controller-manager`:
+
+```
+gpuwarden scan --live --tenant-label example.com/tenant \
+  --platform-namespaces gpu-operator,cert-manager \
+  --platform-subjects User:kube-apiserver,User:k3s-cloud-controller-manager
+```
+
+The refusal names up to ten subjects with their grants and writes out the
+values for those. With more, declare them and scan again. It never suggests a
+namespace that carries the label, is in the tenant map or in
+`tenantNamespaces`, nor a user or group that a RoleBinding names in one of
+them. The scan can miss that a name is a tenant's, so check each one first. A declared name
+is trusted wherever a binding names it, so declare it only if no tenant can sign
+in with it, and keep your identity provider from handing it out. Names are
+exact. Wildcards, `system:authenticated` and the other names that stand for
+everyone or for all service accounts are refused. The flag splits at commas, so
+put a name with a comma in the config file. The declaration changes no other
+rule.
+
+A grant to every user can't be declared away. The second way out covers it:
+group the namespaces with `--tenant-map`, which does not depend on RBAC.
 
 What to expect with a key of your own and `admin` or `edit` bound in the tenant
 namespaces, once the operator's namespace is declared. This comes from the
@@ -544,7 +570,9 @@ node and read the tokens of platform pods on it, and the label with them. And a
 cert-manager `Certificate` can name a `ClusterIssuer`, which matters if the
 cluster accepts that CA for logins. Check both before you rely on a label.
 
-This feature has not run on a live cluster or against a real Capsule.
+The plain label has run on a live k3s v1.35.12 with the GPU Operator. Without
+the two users above it was refused, and with them two labeled namespaces were
+grouped into one tenant. It has not run against a real Capsule.
 
 The scan can't see everything that writes a label. Access outside RBAC (cloud
 IAM, an authorization webhook) is invisible to it, and so is who wrote the label
@@ -1011,8 +1039,8 @@ Rule GPW-042 (binding to a tenant) belongs with the RBAC rules:
 | --- | --- | --- |
 | GPW-042 | high, critical for `*` or cluster-admin, or for a RoleBinding in a platform namespace | ClusterRoleBinding that gives a tenant service account (the default one too), the `system:serviceaccounts:<tenant>` group or a broad group a ClusterRole that allows wildcards, secrets get/list/watch, pods create, pods/exec create, nodes/proxy, escalate, bind or impersonate, or writes on webhook configurations, the NVIDIA ClusterPolicy or DRA DeviceClasses. A role that was not collected is reported as unreadable. Subjects that GPW-021 already reports (cluster-admin, admin or edit to a broad group, cluster-admin to a tenant service account group) are left to GPW-021. A RoleBinding is reported when it binds a tenant service account (or its group or user form) from another namespace, or a broad group (system:authenticated, system:serviceaccounts, anonymous) in any namespace: high, critical when the binding is in kube-system, an OpenShift, operator or declared platform namespace. RoleBindings in the account's own namespace are not reported. "Full cluster access" (critical) needs a wildcard resource with a write or wildcard verb in `*`, the core group or a privilege-bearing group (rbac, admissionregistration, certificates, authentication, authorization, apiextensions, apiregistration, oauth.openshift.io, user.openshift.io, security.openshift.io), or an unscoped escalate, bind or impersonate on a wildcard resource; a wildcard resource in other named API groups is high when it can write and not reported when read-only, except for secrets, OAuth tokens and identities. A wildcard verb on any resource is always at least high ("all verbs on ..."). Also covered: writes on CustomResourceDefinitions and APIServices, and deletecollection wherever delete counts. Also covered: writes on NetworkPolicies, namespace update or patch, ResourceQuota and LimitRange changes, pods/ephemeralcontainers and admission policies |
 
-GPW-009 reports the two ways a pod spec can ask NVIDIA's container toolkit for
-GPUs past the scheduler. Both are high.
+GPW-009 reports three ways a pod can ask for GPUs past the scheduler. The
+variable and the mounts are high, the annotation is medium.
 
 - `NVIDIA_VISIBLE_DEVICES` set in a container that does not request an NVIDIA
   GPU (`amd.com/gpu` and `gpu.intel.com/*` requests do not excuse it). A
@@ -1030,7 +1058,56 @@ GPUs past the scheduler. Both are high.
   `emptyDir` or a ConfigMap is not a `/dev/null` mount. Another host path is
   reported too, since it may be a link to `/dev/null`. The device plugin's
   `volume-mounts` strategy adds its own mounts at the runtime, not in the pod
-  spec.
+  spec. A claim is followed to its PersistentVolume, and a `hostPath` volume
+  there is judged the same way. This covers claims, claim templates of
+  ephemeral volumes and of StatefulSets. When the claim or the volume is not in
+  the input, or the claim is not bound, the pod is listed as not judged.
+- A pod annotation that names a CDI device, with or without a GPU request. See
+  below.
+
+A pod annotation can name a CDI device to inject. It is only a request. Whether
+it gives the pod a GPU depends on how the node is set up, which the scan can't
+see, so the finding is medium and says "asks for":
+
+| Annotation on the pod | Who acts on it |
+| --- | --- |
+| `cdi.k8s.io/<any>` | NVIDIA's container runtime in `cdi` mode, or in `auto` mode when every name has a kind, and only when the annotation reaches it. CRI-O copies pod annotations into the container it starts. containerd does so only with `pod_annotations` set on the runtime handler, which is not its default and which NVIDIA's toolkit does not set. |
+| `nvidia.cdi.k8s.io/container.<name>`, `nvidia.cdi.k8s.io/pod`, `nvidia.cdi.k8s.io` | The NRI plugin of NVIDIA's container toolkit, which the GPU Operator runs with `cdi.nriPluginEnabled` (off by default). NVIDIA [documents](https://docs.nvidia.com/datacenter/cloud-native/gpu-operator/latest/cdi.html) that a pod in any namespace can ask it for a GPU that is not a management device. The most specific key wins. |
+
+This was tried on one node: an A100, k3s v1.35.12 (containerd 2.2) and GPU
+Operator v26.7.3, with the driver and the toolkit installed on the host, so the
+NRI plugin did not run. No pod annotation gave a GPU there. A live scan of that
+node reported the pod with the `cdi.k8s.io/` annotation; the NRI form was not
+checked in that scan. The CRI-O and NRI
+rows come from the source code and NVIDIA's documentation and have not been
+tried.
+
+containerd and CRI-O also inject CDI devices themselves, but from container
+annotations, which a pod spec can't set. The device plugin's `cdi-annotations`
+strategy writes its annotations there, so ordinary device plugin use is not
+reported.
+
+The scan can't see how the nodes are set up, so it reports the annotation
+wherever it is. NVIDIA's runtime in `cdi` mode also takes `all`, an index or a
+GPU or MIG UUID without a kind in a `cdi.k8s.io/` annotation, and reads it as
+`nvidia.com/gpu`, so those are reported too. It counts these kinds as NVIDIA GPUs: `nvidia.com/gpu`,
+`management.nvidia.com/gpu`, `runtime.nvidia.com/gpu`,
+`k8s.device-plugin.nvidia.com/gpu`, `k8s.gpu.nvidia.com/device` and
+`k8s.gpu.nvidia.com/claim`, and the `imex-channel` kinds as IMEX channels. Any
+other name, or one that is not written as `vendor/class=device`, is listed as
+not judged. So is an NRI annotation that names a `management.nvidia.com/gpu`
+device, because the plugin gives those only to the namespaces it is set up with.
+A toolkit or device plugin set to another annotation prefix is not covered.
+
+The sources, at the versions read: the
+[CDI annotations](https://github.com/cncf-tags/container-device-interface/blob/v1.0.1/pkg/cdi/annotations.go),
+containerd ([CDI](https://github.com/k3s-io/containerd/blob/v2.2.10-k3s1/internal/cri/server/container_create_linux.go),
+[pod annotations](https://github.com/k3s-io/containerd/blob/v2.2.10-k3s1/internal/cri/server/container_create.go)),
+CRI-O ([CDI](https://github.com/cri-o/cri-o/blob/v1.34.0/internal/factory/container/device_linux.go),
+[pod annotations](https://github.com/cri-o/cri-o/blob/v1.34.0/internal/factory/container/container.go)),
+[NVIDIA's container runtime](https://github.com/NVIDIA/nvidia-container-toolkit/blob/v1.20.3/internal/config/image/cuda_image.go)
+and its
+[NRI plugin](https://github.com/NVIDIA/nvidia-container-toolkit/blob/v1.20.3/cmd/nvidia-ctk-installer/container/runtime/nri/plugin.go).
 
 A scan never reads a Secret. A variable set by a `secretKeyRef`, a
 `resourceFieldRef`, a field filled in at run time, or a ConfigMap that is not in
@@ -1096,6 +1173,10 @@ Notes on GPW-046, GPW-047 and GPW-052:
   is not warned about. Their presence is judged by the objects read, so an
   installed Kueue with no queue defined looks like none. A list that is refused
   makes GPW-052 run on what it has and the scan incomplete.
+- A quota on a renamed GPU resource counts for GPW-052 when the rename comes
+  from the platform: the config a ClusterPolicy points at, or a device plugin
+  in a platform namespace. Name other plugin namespaces with
+  `--platform-namespaces`. A tenant's config cannot make a quota count.
 - The field names these rules rely on are written from vendor documentation
   and are kept in `pkg/rules/checks_gpuaccess.go`, marked "confirm on lab
   cluster".
@@ -2819,7 +2900,8 @@ sudo gpuwarden node-check
 ```
 
 It reads local files under `/proc`, `/sys`, `/dev`, the Slurm, containerd and
-Kata configuration folders, and a saved file you name with `--conf-compute-file`. It
+Kata configuration folders, and saved files you name with
+`--conf-compute-file` and `--gpu-memory-file`. It
 opens no network connection, runs no command and reads no process
 environment. It never drains, kills, resets or deletes anything. Run it as
 root, because another user's open files can't be read otherwise.
@@ -2839,6 +2921,8 @@ root, because another user's open files can't be read otherwise.
 | `leftover-processes` | Processes of users with no job on the node, or a cgroup of an ended job that still has processes | WARNING | Left over from a job, or started outside the scheduler |
 | `leftover-gpu` | Such a process holds an NVIDIA device | CRITICAL | The next tenant shares the GPU with it |
 | `leftover-shm` | POSIX or System V shared memory of users with no job | WARNING | Data a later process may read |
+| `gpu-memory` | From `--gpu-memory-file`: ECC off or about to change, row remapping failed or waiting, page retirement waiting, new uncorrectable errors | WARNING | See [GPU memory](#gpu-memory) |
+| `gpu-iommu` | With `--gpu-memory-file`: an NVIDIA GPU with no IOMMU group or in pass-through | WARNING | The IOMMU does not limit what the GPU can reach |
 
 `checkpoint-restore` reads `/etc/containerd/config.toml`, the files under
 `/var/lib/rancher/k3s` and `/var/lib/rancher/rke2` of the same name, and what
@@ -2909,6 +2993,90 @@ told otherwise; dynolog listens on every address.
 Some things are left out on purpose because a healthy node has them: GPU and
 `uverbs` device files with mode 0666 (NVIDIA's and RDMA's defaults, fencing is
 done with device cgroups) and ports bound to loopback.
+
+### GPU memory
+
+Published Rowhammer attacks flip bits in the memory of some NVIDIA GPUs
+([GPUHammer](https://gpuhammer.com), 2025, and
+[GPUThor](https://gputhor.com), 2026), so a tenant that runs code on a GPU may
+change data it was never given. ECC is what NVIDIA GPUs have against bit flips.
+**It does not stop such attacks:** the authors of GPUThor report getting past it
+on RTX A4000, A4500, A5000 and A6000 cards. An OK here means that ECC is on and
+no repair is waiting. It does not mean the GPU is safe from Rowhammer.
+
+`node-check` runs no commands, so save the output of this query and name the
+file. A systemd timer or cron job can do that once a day and after each boot:
+
+```bash
+(umask 022; timeout 60 nvidia-smi --query-gpu=index,ecc.mode.current,ecc.mode.pending,ecc.errors.uncorrected.volatile.total,ecc.errors.uncorrected.aggregate.total,remapped_rows.pending,remapped_rows.failure,retired_pages.pending --format=csv > /run/gpuwarden-gpu-memory.csv)
+sudo gpuwarden node-check --gpu-memory-file /run/gpuwarden-gpu-memory.csv
+```
+
+Without `--gpu-memory-file` both checks are `not_applicable` and the node's
+state and exit code stay as they were. The column names are those of
+`nvidia-smi --help-query-gpu`
+([nvidia-smi documentation](https://docs.nvidia.com/deploy/nvidia-smi/index.html)).
+Keep the header line. More columns are fine. No serial number or UUID is needed.
+
+What `gpu-memory` says for each GPU:
+
+- **ECC off** on a model that has it is a WARNING. So is a mode that will change
+  at the next reboot, in either direction. Turn ECC on with `nvidia-smi -e 1`
+  and reboot. It costs some memory and some speed.
+- **No ECC on the model** (`[N/A]`) makes the check `not_applicable`, and the
+  message says that this is not a clean result.
+- **Row remapping failed**, **row remapping waiting for a GPU reset** and
+  **page retirement waiting for a reboot** are each a WARNING of their own.
+  NVIDIA describes the repair steps in its
+  [memory error management guide](https://docs.nvidia.com/deploy/a100-gpu-mem-error-mgmt/index.html).
+- **Uncorrectable errors since the driver was loaded** are a WARNING. Errors
+  from earlier in the life of the GPU are only named in the message. Without
+  persistence mode the driver can unload between jobs, which starts this count
+  again.
+- A value that can't be read and a line that is cut off are **not judged**:
+  UNKNOWN, unless something else already is a WARNING.
+- With ECC on, the repairs have to be readable: both `remapped_rows` columns,
+  or `retired_pages.pending` where neither is there. Otherwise they are not
+  judged.
+- The file has to list the GPUs the node shows: its NVIDIA GPUs on the PCI bus
+  that are not bound to VFIO, or its device files where the bus can't be seen,
+  as in some containers. Fewer lines, more lines or a GPU index the node does
+  not have are not judged. **A file from another node with as many GPUs can't
+  be told apart.**
+- With every GPU bound to VFIO, or with no GPU to be seen, as under WSL, the
+  check is `not_applicable` and the message says why.
+
+NVIDIA's flag for too many SRAM errors
+(`ecc.errors.uncorrected.aggregate.sram.thresholdExceeded`) is not judged, and
+neither are the other SRAM, corrected or per unit counters.
+
+The file is trusted on the same terms as the one for `--conf-compute-file`: it
+has to belong to root, a system account or the user who runs the check, nobody
+else may be able to write it or a folder on the way, and it has to be written
+since the node last started and at most 24 hours ago. An older one can still
+raise a WARNING but is never OK. The path is used as given, not below `--root`.
+
+`gpu-iommu` reads the IOMMU group of every NVIDIA GPU under `/sys`. No group, or
+the `vfio-noiommu` group, means the IOMMU is off for that GPU. A group type of
+`identity` is pass-through, as `iommu=pt` on the kernel command line gives it
+([kernel documentation](https://github.com/torvalds/linux/blob/v6.12/Documentation/ABI/testing/sysfs-kernel-iommu_groups)).
+Both are a WARNING. A GPU bound to `vfio-pci` in a group is taken as limited,
+whatever the type says. The IOMMU does not separate devices that share a group,
+and the message of an OK says when GPUs do. In an x86 virtual machine the check is
+`not_applicable`: the IOMMU that counts is the host's. Arm virtual machines are
+not told apart, so one without a virtual IOMMU gets the warning. Many GPU hosts
+run with `iommu=pt` for speed, so expect this warning there. Use
+`--skip gpu-iommu` if you have decided to keep it.
+
+Tested on two real cards. An RTX A6000 (driver 620.70.10) had ECC off and its
+host was in IOMMU pass-through, and both were reported. An A100 SXM4 80 GB in a
+virtual machine had ECC on and no repair waiting. The IOMMU was not judged
+there.
+
+Not tested: no card with a row remap waiting or failed has been seen. Output
+with MIG on, from cards without ECC and with errors or repairs has been made up
+after the real format and NVIDIA's documentation, and so have the test files for
+the A100.
 
 ### Confidential computing checks
 
@@ -3056,7 +3224,8 @@ command lines are never printed.
 
 Other options: `--root` for a container that has the node's `/` somewhere else,
 `--slurm-conf-dir` (relative to the root), `--skip` to turn checks off,
-`--ending-job` for the Epilog, `--expect-confidential`, `--conf-compute-file`
+`--ending-job` for the Epilog, `--expect-confidential`, `--conf-compute-file`,
+`--gpu-memory-file`
 and `--timeout` (default 2s).
 
 ### Limits
@@ -3113,7 +3282,7 @@ tenants is only in the scanner.
 | GPW-001 | `hostIPC: true` |
 | GPW-007 | the host's `/dev/shm` mounted into a pod |
 | GPW-008 | a GPU, InfiniBand, IPMI or GPU driver path mounted from the host, or a directory above one |
-| GPW-009 | GPUs asked for past the scheduler: `NVIDIA_VISIBLE_DEVICES` without a GPU request, or a device mount |
+| GPW-009 | GPUs asked for past the scheduler: `NVIDIA_VISIBLE_DEVICES` without a GPU request, a device mount or a CDI annotation (medium) |
 | GPW-047 | an NVIDIA RuntimeClass on a pod that requests no NVIDIA GPU |
 
 GPW-001 and GPW-007 apply to every tenant pod, with or without a GPU, as in the
@@ -3290,8 +3459,8 @@ after a restart or an eviction too.
 - Without a counted request, GPW-009 reports `NVIDIA_VISIBLE_DEVICES` with any
   `valueFrom`, because the value can't be read here. The scan resolves
   ConfigMaps and fields of the pod. A variable that comes from `envFrom` or
-  from the image is not seen, and neither is a host path behind a
-  PersistentVolume.
+  from the image is not seen. Neither is a host path behind a
+  PersistentVolume, or a CDI annotation. The scan reports both.
 - GPW-009 reports a host path mounted under
   `/var/run/nvidia-container-devices` with a GPU request too. A mount with a
   `subPath` is left alone. A mount path with `..` that names that directory is

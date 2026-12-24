@@ -208,6 +208,20 @@ The NVIDIA trust anchor is taken from NVIDIA's key set during the run, which is
 trust in that TLS connection and no more. Set `NVIDIA_ROOT=<pem>` to use a
 certificate you kept. See [Attestation evidence](GUIDE.md#attestation-evidence).
 
+## CDI annotations
+
+`lab/gpu/cdi-annotation.sh KUBECONFIG` is not one of the sessions. It takes a
+one-node k3s with the GPU Operator and a free GPU, starts unprivileged pods
+with a CDI annotation and no GPU request, and prints which of them see the GPU
+and which GPW-009 reports. A pod that requests a GPU is its positive control.
+The run is not valid when the scan fails to report the annotation pods.
+
+On an A100 with k3s v1.35.12 and GPU Operator v26.7.3, driver and toolkit on
+the host, no annotation gave a GPU. A live scan there reported the pod with the
+`cdi.k8s.io/` annotation; the NRI form was not checked. The pods of the `nvidia-cdi` RuntimeClass
+did not start there. The likely reason is that k3s's containerd had no handler
+of that name.
+
 ## What has been tried
 
 Sessions 1 and 2 on real hardware, as above. In session 1's byte sweep none of
@@ -237,6 +251,20 @@ Without a GPU or SEV-SNP, on an Ubuntu 24.04 VM under KVM:
 
 `lab/gpu/test/` holds the fake `nvidia-smi`. Point `NVIDIA_SMI` at it to walk
 through steps; its results mean nothing.
+
+## Memory protection readings
+
+`lab/gpu/memory-health.sh` is a short script of its own, apart from the
+sessions. Run it on any node with an NVIDIA driver:
+
+```bash
+sudo GPUWARDEN=$PWD/gpuwarden lab/gpu/memory-health.sh
+```
+
+It queries ECC, error counters and row remapping, saves the output without
+serial numbers or UUIDs to `memory-health-results/`, and runs `node-check` on
+it. It changes nothing on the GPU. It fails when `node-check` can't judge the
+output, or misses ECC off in an edited copy.
 
 ## Versions
 

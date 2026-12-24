@@ -236,7 +236,7 @@ metadata:
   name: gpuwarden-gpw-009-visible-devices
   annotations:
     gpuwarden.io/rule: GPW-009
-    policies.kyverno.io/title: "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES or a device mount"
+    policies.kyverno.io/title: "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES, a device mount or a CDI annotation"
 spec:
   # Report only. To enforce, set validationActions to [Deny] and
   # failurePolicy to Fail.

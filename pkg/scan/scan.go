@@ -99,6 +99,9 @@ type Options struct {
 	// PlatformNamespaces are namespaces with platform components, such as a
 	// policy engine. The rules that compare tenants do not count them.
 	PlatformNamespaces []string
+	// PlatformSubjects are users and groups of the platform, as "User:name" or
+	// "Group:name". Only the TenantLabel check reads them.
+	PlatformSubjects []string
 	// SlurmNamespaces are namespaces that hold a Slurm cluster and no
 	// Kubernetes tenant, see rules.Options.SlurmNamespaces.
 	SlurmNamespaces []string
@@ -350,7 +353,7 @@ func Run(ctx context.Context, in Input, opts Options) (result *Result, err error
 	o := rules.Options{
 		Platform: platform, FromCluster: opts.FromCluster, SystemNamespaces: opts.SystemNamespaces,
 		Namespaces: opts.Namespaces, IncludeSystem: opts.IncludeSystem,
-		PlatformNamespaces: opts.PlatformNamespaces, TenantNamespaces: opts.TenantNamespaces, GPUDrivers: opts.GPUDrivers,
+		PlatformNamespaces: opts.PlatformNamespaces, PlatformSubjects: opts.PlatformSubjects, TenantNamespaces: opts.TenantNamespaces, GPUDrivers: opts.GPUDrivers,
 		ConfidentialNamespaces: opts.ConfidentialNamespaces, ConfidentialHandlers: opts.ConfidentialHandlers,
 		OrdinaryHandlers: opts.OrdinaryHandlers,
 		TenantLabel:      opts.TenantLabel, TenantMap: opts.TenantMap,
@@ -441,6 +444,11 @@ func (o Options) check() error {
 	for ns, tenant := range o.TenantMap {
 		if ns == "" || tenant == "" {
 			return errors.New("TenantMap holds an empty name")
+		}
+	}
+	for _, s := range o.PlatformSubjects {
+		if err := rules.ValidPlatformSubject(s); err != nil {
+			return fmt.Errorf("PlatformSubjects: %w", err)
 		}
 	}
 	for _, h := range o.OrdinaryHandlers {

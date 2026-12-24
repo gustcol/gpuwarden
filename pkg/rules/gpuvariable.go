@@ -174,18 +174,12 @@ func (sc *scope) nvidiaRuntime(spec map[string]any, all []model.Resource) string
 //
 // A mount with a subPath comes from a kubelet directory and an emptyDir or
 // ConfigMap from its own, so neither has /dev/null as its source. Any other
-// host path can be a link to it, which containerd and CRI-O resolve.
-func deviceListMounts(spec, container map[string]any) []string {
-	hostPaths := map[string]string{}
-	for _, v := range model.Slice(spec, "volumes") {
-		if p := model.Str(v, "hostPath", "path"); p != "" {
-			hostPaths[model.Str(v, "name")] = path.Clean(p)
-		}
-	}
+// host path can be a link to it, which containerd and CRI-O resolve. A claim
+// leads to the host path of its PersistentVolume, see mountSources.
+func (sc *scope) deviceListMounts(res model.Resource, spec, container map[string]any, all []model.Resource) []string {
 	var out []string
 	for _, m := range model.Slice(container, "volumeMounts") {
-		source, ok := hostPaths[model.Str(m, "name")]
-		if !ok || model.Str(m, "subPath") != "" || model.Str(m, "subPathExpr") != "" {
+		if model.Str(m, "subPath") != "" || model.Str(m, "subPathExpr") != "" {
 			continue
 		}
 		// The kubelet makes a relative mountPath absolute.
@@ -205,13 +199,24 @@ func deviceListMounts(spec, container map[string]any) []string {
 			what = "IMEX channel " + d
 		}
 		name := model.Str(container, "name")
-		if source == "/dev/null" {
-			out = append(out, fmt.Sprintf("container %s mounts /dev/null at %s: where NVIDIA's container toolkit accepts device lists from volume mounts, this gives it %s past the scheduler and the GPU quota",
-				name, target, what))
-			continue
+		for _, source := range sc.mountSources(res, spec, model.Str(m, "name"), all) {
+			from := source.through
+			if source.path == "/dev/null" {
+				if from == "" {
+					from = "/dev/null"
+				}
+				out = append(out, fmt.Sprintf("container %s mounts %s at %s: where NVIDIA's container toolkit accepts device lists from volume mounts, this gives it %s past the scheduler and the GPU quota",
+					name, from, target, what))
+				continue
+			}
+			if from == "" {
+				from = "host path " + source.path
+			}
+			out = append(out, fmt.Sprintf("container %s mounts %s at %s: if that path is a link to /dev/null on the node, NVIDIA's container toolkit reads this as a request for %s where it accepts volume mounts",
+				name, from, target, what))
 		}
-		out = append(out, fmt.Sprintf("container %s mounts host path %s at %s: if that path is a link to /dev/null on the node, NVIDIA's container toolkit reads this as a request for %s where it accepts volume mounts",
-			name, source, target, what))
 	}
+	// Claim templates of one name can give the same message twice.
+	slices.Sort(out)
 	return slices.Compact(out)
 }

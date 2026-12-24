@@ -73,7 +73,7 @@ podman run --rm --network none --read-only --cap-drop all \
 | `agent` | Records which pod uses each GPU on a node. Read only. |
 | `anomaly` | Looks through those records for GPU use that nobody requested. |
 | `correlate` | Joins scheduler, GPU, network and host records to look for hidden mining, data theft and silenced monitoring. Experimental. |
-| `node-check` | Checks the isolation settings of one GPU node, for the health check of Slurm, Node Health Check or Node Problem Detector. Read only. |
+| `node-check` | Checks the isolation settings of one GPU node, and its GPU memory protection, for the health check of Slurm, Node Health Check or Node Problem Detector. Read only. |
 | `controls` | Shows which published controls a saved scan or probe result is evidence toward, and what was not judged. |
 | `attest` | Checks an AMD SEV-SNP report and an NVIDIA attestation token offline against your own nonce, and says what they do not show. |
 
@@ -152,7 +152,7 @@ names first.
 - [Isolation probes](docs/VERIFY.md) and the [lab walkthrough](docs/LAB.md)
 - [Node agent and telemetry](docs/TELEMETRY.md)
 - [Cross-layer rules](docs/CORRELATE.md), with their evaluation and limits
-- [Controls](docs/CONTROLS.md): which results are evidence toward NIST, AI Conformance, NIS2 and BSI C5 items
+- [Controls](docs/CONTROLS.md): which results are evidence toward NIST, AI Conformance, NIS2, BSI C5, SecNumCloud and DORA items
 - [Integrations](docs/INTEGRATIONS.md) with other tools, and what is planned
 - [Use it from your own program](docs/EMBEDDING.md)
 - [Attestation evidence](docs/GUIDE.md#attestation-evidence)
