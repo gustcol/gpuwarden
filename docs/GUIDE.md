@@ -79,7 +79,7 @@ current folder:
 
 ```bash
 podman run --rm --network none --read-only --cap-drop all \
-  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.2.0 scan --dir /w
+  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.3.0 scan --dir /w
 ```
 
 `docker run` takes the same arguments. On Podman 5.4.2 as root and Podman 4.9.3
@@ -145,7 +145,7 @@ uses 3 when records could not be judged or are sampled (`--allow-skipped`
 accepts that), and when it wrote nothing (always). With `--dir`, symlinks to files and directories are followed only
 when they stay inside the scanned directory (a directory already walked is not walked twice), and the directory argument itself may be a symlink.
 
-Version: `make build` stamps `0.3.0-dev+<short commit>` (with `.dirty` when
+Version: `make build` stamps `0.4.0-dev+<short commit>` (with `.dirty` when
 the tree has local changes), or the tag itself on an exact tag. That string is
 what `gpuwarden version` and `tool.version` in the JSON report show.
 

@@ -58,7 +58,7 @@ With Docker or Podman you don't need Go. Run this in a folder of manifests:
 
 ```bash
 podman run --rm --network none --read-only --cap-drop all \
-  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.2.0 scan --dir /w
+  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.3.0 scan --dir /w
 ```
 
 [What works in the image and what doesn't](docs/GUIDE.md#run-the-container-image).
@@ -120,7 +120,7 @@ and the exit code says the scan is incomplete.
 
 ## What has been tested so far
 
-This is early software, version 0.2.0. The [changelog](CHANGELOG.md) has the full
+This is early software, version 0.3.0. The [changelog](CHANGELOG.md) has the full
 list of what is in it.
 
 | Part | Tested on | Still open |

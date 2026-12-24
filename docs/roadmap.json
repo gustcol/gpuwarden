@@ -78,7 +78,7 @@
         {
           "id": "rule-dra-136",
           "title": "Device claim permissions of Kubernetes 1.36",
-          "summary": "Kubernetes 1.36 split the right to change the status of a device claim into finer permissions. The rule for broad grants (GPW-054) now knows them and still judges older clusters. It follows the Kubernetes source and was not tried on a real 1.36 cluster. It ships with the next version.",
+          "summary": "Kubernetes 1.36 split the right to change the status of a device claim into finer permissions. The rule for broad grants (GPW-054) now knows them and still judges older clusters. It follows the Kubernetes source and was not tried on a real 1.36 cluster. It is in 0.3.0.",
           "status": "done",
           "scenarios": [],
           "needs": [],
@@ -105,7 +105,7 @@
         {
           "id": "rule-runtime-versions",
           "title": "Known flaws in container runtimes and GPU platforms",
-          "summary": "The version rule (GPW-056) now also judges containerd and CRI-O on GPU nodes, and the image tags of DCGM, Ray, Kubeflow, KubeVirt and NVSentinel. SGLang and Triton have new entries. Every new entry was compared with its official source. A build that may carry a distribution's own fixes is listed as not judged. It ships with the next version.",
+          "summary": "The version rule (GPW-056) now also judges containerd and CRI-O on GPU nodes, and the image tags of DCGM, Ray, Kubeflow, KubeVirt and NVSentinel. SGLang and Triton have new entries. Every new entry was compared with its official source. A build that may carry a distribution's own fixes is listed as not judged. It is in 0.3.0.",
           "status": "done",
           "scenarios": [],
           "needs": [],
@@ -220,7 +220,7 @@
         {
           "id": "tenant-map",
           "title": "Several namespaces, one tenant",
-          "summary": "Capsule, Rancher, Kubeflow, vCluster and Run:ai give one tenant several namespaces. The operator says how namespaces group, with a label or a map, so that a team is not reported for reaching itself. A label counts only when tenants cannot change it. It works on a live k3s cluster since users and groups of the platform can be declared, which ships with the next version. Still to do: a cluster with Capsule.",
+          "summary": "Capsule, Rancher, Kubeflow, vCluster and Run:ai give one tenant several namespaces. The operator says how namespaces group, with a label or a map, so that a team is not reported for reaching itself. A label counts only when tenants cannot change it. It works on a live k3s cluster since users and groups of the platform can be declared, which 0.3.0 added. Still to do: a cluster with Capsule.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -276,7 +276,7 @@
         {
           "id": "rule-slurm-keys",
           "title": "Slurm keys and ports in Kubernetes",
-          "summary": "Three new rules (GPW-078 to GPW-080) report who can read the keys that Slurm keeps in the cluster, get into its pods, or reach its control ports from another namespace. On a Slinky lab cluster they found the open setup and stayed quiet once it was closed. Soperator was not tried. It ships with the next version.",
+          "summary": "Three new rules (GPW-078 to GPW-080) report who can read the keys that Slurm keeps in the cluster, get into its pods, or reach its control ports from another namespace. On a Slinky lab cluster they found the open setup and stayed quiet once it was closed. Soperator was not tried. It is in 0.3.0.",
           "status": "done",
           "scenarios": [],
           "needs": [],
@@ -285,7 +285,7 @@
         {
           "id": "rule-two-schedulers",
           "title": "One GPU, two schedulers",
-          "summary": "Slurm and Kubernetes can both hand out the GPUs of one node without knowing of each other. A new rule (GPW-081) reports nodes where that is possible. It told six open and closed setups apart on a node with an A100, with stand-ins for the Slurm workers. It ships with the next version.",
+          "summary": "Slurm and Kubernetes can both hand out the GPUs of one node without knowing of each other. A new rule (GPW-081) reports nodes where that is possible. It told six open and closed setups apart on a node with an A100, with stand-ins for the Slurm workers. It is in 0.3.0.",
           "status": "done",
           "scenarios": [],
           "needs": [],
@@ -294,7 +294,7 @@
         {
           "id": "rule-kubevirt-gpu",
           "title": "GPUs set aside for virtual machines",
-          "summary": "KubeVirt can keep GPUs for virtual machines. A new rule (GPW-082) reports clusters where an ordinary pod could request one of them. It follows KubeVirt's source and was not tried on a real KubeVirt cluster. It ships with the next version.",
+          "summary": "KubeVirt can keep GPUs for virtual machines. A new rule (GPW-082) reports clusters where an ordinary pod could request one of them. It follows KubeVirt's source and was not tried on a real KubeVirt cluster. It is in 0.3.0.",
           "status": "done",
           "scenarios": [],
           "needs": [],
@@ -303,7 +303,7 @@
         {
           "id": "rule-hpc-containers",
           "title": "Apptainer and Enroot settings",
-          "summary": "Five new rules (GPW-115 to GPW-119) read the settings of Apptainer, Enroot and Pyxis and report the ones that weaken the separation between users. They ship with the next version. The Apptainer finding was confirmed on a lab machine, and so was one Enroot setting that let a test user read another user's container. Still to do: a Slurm lab with both tools.",
+          "summary": "Five new rules (GPW-115 to GPW-119) read the settings of Apptainer, Enroot and Pyxis and report the ones that weaken the separation between users. They are in 0.3.0. The Apptainer finding was confirmed on a lab machine, and so was one Enroot setting that let a test user read another user's container. Still to do: a Slurm lab with both tools.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -356,7 +356,7 @@
         {
           "id": "probe-shared-gpu",
           "title": "Fault and memory isolation on a shared GPU",
-          "summary": "The probe B7 checks whether one client of a time-sliced or MPS GPU can read another's memory or take it down with a fault. On one lab A100 it found no memory of the other client in any mode. A fault stayed with its owner under time slicing and took the neighbor down under MPS, a limit that NVIDIA documents. It runs only when named. It ships with the next version.",
+          "summary": "The probe B7 checks whether one client of a time-sliced or MPS GPU can read another's memory or take it down with a fault. On one lab A100 it found no memory of the other client in any mode. A fault stayed with its owner under time slicing and took the neighbor down under MPS, a limit that NVIDIA documents. It runs only when named. It is in 0.3.0.",
           "status": "done",
           "scenarios": [],
           "needs": [
@@ -421,7 +421,7 @@
         {
           "id": "xid",
           "title": "Driver faults tied to a pod",
-          "summary": "gpuwarden anomaly reports GPU driver faults and names the pods that were on that GPU at the time (ANM-009). It named the right pod for a fault caused on purpose on a lab A100. GPUs split with MIG were not tried. It ships with the next version.",
+          "summary": "gpuwarden anomaly reports GPU driver faults and names the pods that were on that GPU at the time (ANM-009). It named the right pod for a fault caused on purpose on a lab A100. GPUs split with MIG were not tried. It is in 0.3.0.",
           "status": "done",
           "scenarios": [],
           "needs": [
@@ -443,7 +443,7 @@
         {
           "id": "node-gpu-memory",
           "title": "GPU memory health on a node",
-          "summary": "The node check warns when a GPU has ECC off, a memory repair waiting or failed, or no IOMMU protection. ECC matters because researchers have shown bit flips in GPU memory caused by another program. It ran on an A100 and an RTX A6000. It ships with the next version.",
+          "summary": "The node check warns when a GPU has ECC off, a memory repair waiting or failed, or no IOMMU protection. ECC matters because researchers have shown bit flips in GPU memory caused by another program. It ran on an A100 and an RTX A6000. It is in 0.3.0.",
           "status": "done",
           "scenarios": [],
           "needs": [],
@@ -636,7 +636,7 @@
         {
           "id": "waste-idle",
           "title": "Idle GPU reservations",
-          "summary": "gpuwarden anomaly reports pods that hold GPUs and leave them idle (ANM-008), as waste, with low severity and neutral wording. It was tried on a lab A100. It ships with the next version.",
+          "summary": "gpuwarden anomaly reports pods that hold GPUs and leave them idle (ANM-008), as waste, with low severity and neutral wording. It was tried on a lab A100. It is in 0.3.0.",
           "status": "done",
           "scenarios": [
             "S2"
@@ -974,7 +974,7 @@
         {
           "id": "int-controls-more",
           "title": "SecNumCloud, DORA and FedRAMP 20x",
-          "summary": "gpuwarden controls has three more frameworks: SecNumCloud 3.2 from France, the EU's DORA for the financial sector, and the FedRAMP 20x indicators from the US. A result is evidence, not a statement of compliance. It ships with the next version.",
+          "summary": "gpuwarden controls has three more frameworks: SecNumCloud 3.2 from France, the EU's DORA for the financial sector, and the FedRAMP 20x indicators from the US. A result is evidence, not a statement of compliance. It is in 0.3.0.",
           "status": "done",
           "scenarios": [],
           "needs": [],
@@ -1013,7 +1013,7 @@
         {
           "id": "int-ocsf",
           "title": "OCSF export",
-          "summary": "gpuwarden can write its findings in OCSF, the open format that security data lakes and SIEM tools read. An earlier output passed the official 1.3.0 validator. The export ships with the next version. Still to do: show the findings in a tool that reads OCSF.",
+          "summary": "gpuwarden can write its findings in OCSF, the open format that security data lakes and SIEM tools read. An earlier output passed the official 1.3.0 validator. The export is in 0.3.0. Still to do: show the findings in a tool that reads OCSF.",
           "status": "active",
           "scenarios": [],
           "needs": [],
