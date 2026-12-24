@@ -5,6 +5,7 @@ package rules_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -139,4 +140,30 @@ func TestEvaluateScales(t *testing.T) {
 		what := fmt.Sprintf("evaluating %d resources, mixed=%v", len(res), mixed)
 		costtest.Within(t, what, 15*time.Second, func() { rules.EvaluateFor(rs, res, rules.PlatformOpenShift) })
 	}
+}
+
+// TestHAMiLookupScales guards the search for HAMi's node annotation, which once
+// walked every node again for each container that asks for a GPU.
+func TestHAMiLookupScales(t *testing.T) {
+	if testing.Short() {
+		t.Skip("scale test skipped in -short mode")
+	}
+	rs, err := rules.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs = slices.DeleteFunc(rs, func(r rules.Rule) bool { return r.Check != "vgpu-limits-off" })
+	if len(rs) != 1 {
+		t.Fatalf("%d rules look at vGPU limits, want 1", len(rs))
+	}
+	var res []model.Resource
+	for i := range 10000 {
+		res = append(res, model.Resource{"apiVersion": "v1", "kind": "Node", "metadata": map[string]any{"name": fmt.Sprintf("n%d", i)}},
+			model.Resource{"apiVersion": "v1", "kind": "Pod",
+				"metadata": map[string]any{"name": fmt.Sprintf("p%d", i), "namespace": "tenant"},
+				"spec": map[string]any{"containers": []any{map[string]any{"name": "c",
+					"resources": map[string]any{"limits": map[string]any{"nvidia.com/gpu": "1"}},
+					"env":       []any{map[string]any{"name": "CUDA_DISABLE_CONTROL", "value": "true"}}}}}})
+	}
+	costtest.Within(t, "looking for HAMi on 10,000 nodes", 2*time.Second, func() { rules.EvaluateFor(rs, res, "") })
 }

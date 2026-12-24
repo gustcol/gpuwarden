@@ -39,6 +39,8 @@ type Outcome struct {
 // and the public scan package both go through it, so they cannot disagree. It
 // only reads the resources. On an error the outcome is empty.
 func Run(ctx context.Context, rs []Rule, resources []model.Resource, o Options) (Outcome, error) {
+	// The rules go first and alone: they stop at once at a limit or when ctx
+	// ends, which most of the notes in allSkips do not.
 	findings, err := evaluate(ctx, rs, resources, o)
 	if err != nil {
 		return Outcome{}, err
@@ -158,18 +160,32 @@ func AllSkips(rs []Rule, resources []model.Resource, o Options) []Skip {
 }
 
 func allSkips(ctx context.Context, rs []Rule, resources []model.Resource, o Options) []Skip {
-	out := append(Skips(rs, o), ciliumNotes(ctx, rs, resources, o)...)
-	out = append(out, VersionNotes(rs, resources, o)...)
-	out = append(out, secondaryNetworkNotes(ctx, rs, resources, o)...)
-	out = append(out, SettingNotes(rs, resources, o)...)
-	out = append(out, ClusterSlurmNotes(rs, resources, o)...)
-	out = append(out, ContainerNotes(rs, resources, o)...)
-	out = append(out, VGPUNotes(rs, resources, o)...)
-	out = append(out, VolumeNotes(rs, resources, o)...)
-	out = append(out, InferenceNotes(rs, resources, o)...)
-	out = append(out, OpenServerNotes(rs, resources, o)...)
-	out = append(out, GPUMetricsNotes(rs, resources, o)...)
-	out = append(out, gpuRequestNotes(ctx, rs, resources, o)...)
-	out = append(out, TwoSchedulerNotes(rs, resources, o)...)
+	// Each of these has a scope of its own and only reads the resources. The
+	// order here is the order of the output.
+	parts := []func() []Skip{
+		func() []Skip { return ciliumNotes(ctx, rs, resources, o) },
+		func() []Skip { return VersionNotes(rs, resources, o) },
+		func() []Skip { return secondaryNetworkNotes(ctx, rs, resources, o) },
+		func() []Skip { return SettingNotes(rs, resources, o) },
+		func() []Skip { return ClusterSlurmNotes(rs, resources, o) },
+		func() []Skip { return ContainerNotes(rs, resources, o) },
+		func() []Skip { return VGPUNotes(rs, resources, o) },
+		func() []Skip { return VolumeNotes(rs, resources, o) },
+		func() []Skip { return InferenceNotes(rs, resources, o) },
+		func() []Skip { return OpenServerNotes(rs, resources, o) },
+		func() []Skip { return GPUMetricsNotes(rs, resources, o) },
+		func() []Skip { return gpuRequestNotes(ctx, rs, resources, o) },
+		func() []Skip { return TwoSchedulerNotes(rs, resources, o) },
+	}
+	got := make([][]Skip, len(parts))
+	run := make([]func(), len(parts))
+	for i, part := range parts {
+		run[i] = func() { got[i] = part() }
+	}
+	inParallel(run...)
+	out := Skips(rs, o)
+	for _, notes := range got {
+		out = append(out, notes...)
+	}
 	return withSettingNotes(ctx, out, rs, resources, o)
 }

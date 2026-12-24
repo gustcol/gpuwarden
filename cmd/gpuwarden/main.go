@@ -52,6 +52,7 @@ type textReport struct {
 }
 
 func main() {
+	limitMemory(cgroupMemoryMax)
 	os.Exit(run(os.Args[1:]))
 }
 

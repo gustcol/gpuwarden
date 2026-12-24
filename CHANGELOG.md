@@ -6,6 +6,17 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Changed
+
+- `gpuwarden` keeps to the memory limit of its container (cgroup v2). It aims to
+  stay under three quarters of it. With 1 GiB, the default of the chart, a scan
+  of saved files with 40,000 made-up pods was killed before and finishes now.
+  Close to the limit it is slower. `GOMEMLIMIT` still wins if you set it.
+- Large scans are faster. With 40,000 made-up pods one took 9 seconds instead
+  of 14 on the same machine, with the same report. GPW-062 walked every node
+  for each container that asks for a GPU. With 10,000 nodes and
+  10,000 such containers that alone took 27 seconds.
+
 ## 0.3.0 - 2026-12-24
 
 This release closes two ways in which 0.2.0 could look better than it should: a

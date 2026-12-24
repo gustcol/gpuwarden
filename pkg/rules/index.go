@@ -26,6 +26,8 @@ type resIndex struct {
 	inNS    map[string][]model.Resource
 	kueue   bool
 	volcano bool
+	// hami says that a node carries HAMi's annotation, see hamiInstalled.
+	hami bool
 }
 
 func newResIndex(all []model.Resource) *resIndex {
@@ -59,6 +61,9 @@ func newResIndex(all []model.Resource) *resIndex {
 			if n := model.Str(r, "spec", "nodeName"); n != "" {
 				ix.podsOnNode[n] = append(ix.podsOnNode[n], r)
 			}
+		}
+		if k == "Node" && !ix.hami {
+			_, ix.hami = model.Map(r, "metadata", "annotations")[hamiNodeAnnotation]
 		}
 		if k == "Namespace" || k == "Project" {
 			ix.nsObjectLast[r.Name()] = r
