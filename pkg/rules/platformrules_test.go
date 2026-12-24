@@ -260,11 +260,11 @@ func TestDRAStatusByVersion(t *testing.T) {
 	named := ", resourceNames: [gpu.nvidia.com]"
 	node := draRule("resourceclaims/driver", "'associated-node:patch'", named)
 	cases := map[string]struct{ version, rule, kind, ns, subject, say string }{
-		"binding":                   {split, binding, crb, "", appSA, "allocation"},
-		"binding, version unread":   {unknown, binding, crb, "", appSA, "allocation"},
-		"binding before the split":  {old, binding, crb, "", appSA, ""},
-		"binding in a RoleBinding":  {split, binding, rb, "tenant-a", appSA, ""},
-		"binding by name":           {split, draRule("resourceclaims/binding", "patch", ", resourceNames: [c]"), crb, "", appSA, ""},
+		"binding":                  {split, binding, crb, "", appSA, "allocation"},
+		"binding, version unread":  {unknown, binding, crb, "", appSA, "allocation"},
+		"binding before the split": {old, binding, crb, "", appSA, ""},
+		"binding in a RoleBinding": {split, binding, rb, "tenant-a", appSA, ""},
+		"binding by name":          {split, draRule("resourceclaims/binding", "patch", ", resourceNames: [c]"), crb, "", appSA, ""},
 		// The API server asks about binding with an empty name.
 		"binding by the empty name": {split, draRule("resourceclaims/binding", "patch", ", resourceNames: ['']"), crb, "", appSA, "allocation"},
 		"binding read":              {split, draRule("resourceclaims/binding", "get", ""), crb, "", appSA, ""},
@@ -311,7 +311,7 @@ func TestDRAWriteKeepsFingerprints(t *testing.T) {
 		rule, kind, ns, want string
 		versions, quiet      []string
 	}{
-		"plain": {plain, crb, "", "v1:d77cf5acafdccf3e0fc34563f146a64ae6ea852b338c8b05ec844d5755565284", []string{""}, []string{"v1.35.0", "v1.36.0"}},
+		"plain":            {plain, crb, "", "v1:d77cf5acafdccf3e0fc34563f146a64ae6ea852b338c8b05ec844d5755565284", []string{""}, []string{"v1.35.0", "v1.36.0"}},
 		"plain and slices": {plain + ", " + slices, crb, "", "v1:0c4042e6fecbee4a9b799569baf508e5aa5cbf55d28617d8335c40f109845d0c", all, nil},
 		"associated and slices": {draRule("resourceclaims/driver", "'associated-node:patch'", "") + ", " + slices, crb, "",
 			"v1:0c4042e6fecbee4a9b799569baf508e5aa5cbf55d28617d8335c40f109845d0c", all, nil},
@@ -350,15 +350,15 @@ func TestDRAStatusFeatureGate(t *testing.T) {
 		version, pods   string
 		findings, notes int
 	}{
-		"off":                {"v1.36.0", apiServerPod(", '--feature-gates=A=true," + gate + "=false'"), 1, 0},
-		"off, two words":     {"v1.36.0", apiServerPod(", --feature-gates, " + gate + "=false"), 1, 0},
-		"all beta off":       {"v1.36.0", apiServerPod(", '--feature-gates=AllBeta=false'"), 1, 0},
-		"all beta off, on":   {"v1.36.0", apiServerPod(", '--feature-gates=AllBeta=false," + gate + "=true'"), 0, 0},
-		"off, then on":       {"v1.36.0", apiServerPod(", '--feature-gates=" + gate + "=false', '--feature-gates=" + gate + "=true'"), 0, 0},
-		"default":            {"v1.36.0", apiServerPod(""), 0, 0},
-		"no pod to read":     {"v1.36.0", "", 0, 1},
+		"off":                 {"v1.36.0", apiServerPod(", '--feature-gates=A=true," + gate + "=false'"), 1, 0},
+		"off, two words":      {"v1.36.0", apiServerPod(", --feature-gates, " + gate + "=false"), 1, 0},
+		"all beta off":        {"v1.36.0", apiServerPod(", '--feature-gates=AllBeta=false'"), 1, 0},
+		"all beta off, on":    {"v1.36.0", apiServerPod(", '--feature-gates=AllBeta=false," + gate + "=true'"), 0, 0},
+		"off, then on":        {"v1.36.0", apiServerPod(", '--feature-gates=" + gate + "=false', '--feature-gates=" + gate + "=true'"), 0, 0},
+		"default":             {"v1.36.0", apiServerPod(""), 0, 0},
+		"no pod to read":      {"v1.36.0", "", 0, 1},
 		"off, version unread": {"", apiServerPod(", '--feature-gates=" + gate + "=false'"), 1, 0},
-		"before 1.36":        {"v1.35.0", "", 1, 0},
+		"before 1.36":         {"v1.35.0", "", 1, 0},
 	}
 	rs, err := rules.Default()
 	if err != nil {
