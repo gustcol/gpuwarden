@@ -22,7 +22,8 @@
           "status": "active",
           "scenarios": [],
           "needs": [
-            "One GPU node",
+            "Bare metal GPU server",
+            "Confidential GPU hardware",
             "Owner approval"
           ],
           "done_when": "Each GPU rule has run on a cluster with a GPU node and its result is recorded."
@@ -177,7 +178,8 @@
           "status": "blocked",
           "scenarios": [],
           "needs": [
-            "RDMA hardware"
+            "RDMA hardware",
+            "Isolated lab network"
           ],
           "done_when": "The check finds a shared partition and passes a separated one on real hardware."
         },
@@ -250,7 +252,9 @@
           "summary": "Read the settings of Lustre file systems on AWS, such as root squash, from saved output.",
           "status": "later",
           "scenarios": [],
-          "needs": [],
+          "needs": [
+            "Test file system on AWS"
+          ],
           "done_when": "The rules match what an administrator sees on a test file system."
         },
         {
@@ -959,7 +963,9 @@
           "summary": "The same five checks for the OpenShift Compliance Operator. The rules load, but the operator has not run them yet.",
           "status": "next",
           "scenarios": [],
-          "needs": [],
+          "needs": [
+            "OpenShift lab cluster"
+          ],
           "done_when": "The operator runs the five rules on OpenShift. Each fails on the bad examples and passes on the good ones."
         },
         {
@@ -977,7 +983,9 @@
           "summary": "gpuwarden controls can also show points of the NIS2 Implementing Regulation (EU) 2024/2690 and criteria of BSI C5:2026. Nobody who audits against them has reviewed the map yet. A result is evidence, not a statement of compliance.",
           "status": "active",
           "scenarios": [],
-          "needs": [],
+          "needs": [
+            "Review by an auditor"
+          ],
           "done_when": "Each result names its point or criterion and what it does not show, and someone who audits against these texts has reviewed the map."
         },
         {
@@ -995,7 +1003,10 @@
           "summary": "A map of our own to ISO/IEC 27001:2022 and ISO/IEC 27017. It needs the standards, a license for this use and a review by someone who knows them. Today the tool only repeats the ISO/IEC 27001:2022 identifiers that NIST's crosswalk lists.",
           "status": "later",
           "scenarios": [],
-          "needs": [],
+          "needs": [
+            "Standards licensed for this use",
+            "Review by an auditor"
+          ],
           "done_when": "The standards are licensed for this use, the map is written from their text and someone who knows them has reviewed it."
         },
         {
@@ -1061,7 +1072,10 @@
           "summary": "Read partitions and their members from the UFM REST API, read only, and check whether tenants share one. Works against a simulated UFM; a real one is still to be tried.",
           "status": "active",
           "scenarios": [],
-          "needs": [],
+          "needs": [
+            "InfiniBand network run by UFM",
+            "Owner approval"
+          ],
           "done_when": "The collector reads a real UFM and the rules match what its administrator sees."
         },
         {
