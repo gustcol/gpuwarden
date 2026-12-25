@@ -77,7 +77,7 @@ spec:
           effect: NoSchedule
       containers:
         - name: agent
-          image: ghcr.io/gustcol/gpuwarden:v0.3.1
+          image: ghcr.io/gustcol/gpuwarden:v0.4.0
           imagePullPolicy: IfNotPresent
           args:
             - agent

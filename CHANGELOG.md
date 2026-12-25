@@ -6,6 +6,27 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+## 0.4.0 - 2026-12-25
+
+This release makes live scans of large clusters fit in less memory, gives
+`gpuwarden correlate` a margin for GPU shares and a check against Slurm's own
+metrics, and fixes a node check that could look healthy before it had run. Much
+of the work was trying existing parts for real: 22 GPU rules and the node agent
+on two rented A100 VMs, and the network rules on OpenShift (OKD 4.20). There are
+no new rules. This is still early software, and nothing has been validated in
+production.
+
+### Before you upgrade
+
+- If you use Node Problem Detector, copy the new
+  `deploy/node-check/npd-gpuwarden.json`. The old file reports a node as healthy
+  before the first check has run.
+- `node-check` in a container without `hostIPC` now reports `leftover-shm` as
+  UNKNOWN. Set `hostIPC: true` to have it judged.
+- If you use the admission policies, apply them again. The new ones also catch
+  pod annotations that name an NVIDIA device. If yours deny and not only report,
+  look at the reports first, because such pods are then refused.
+
 ### Added
 
 - `correlate`: the lists file can state an accepted margin over each tenant's

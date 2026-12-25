@@ -1,9 +1,9 @@
 # Version stamped into the binary and the JSON report (tool.version). On an
 # exact tag it is the tag, as the release workflow stamps it (v0.1.0). Anywhere
 # else it is BASE_VERSION plus the short commit as build metadata, for example
-# 0.4.0-dev+0a067e0, with .dirty added when the tree has changes. Outside a git
+# 0.5.0-dev+0a067e0, with .dirty added when the tree has changes. Outside a git
 # checkout it is BASE_VERSION. Override with `make build VERSION=...`.
-BASE_VERSION ?= 0.4.0-dev
+BASE_VERSION ?= 0.5.0-dev
 VERSION ?= $(shell tag=$$(git describe --tags --exact-match 2>/dev/null); \
 	if [ -n "$$tag" ]; then echo "$$tag"; \
 	else h=$$(git rev-parse --short HEAD 2>/dev/null); \
