@@ -42,8 +42,8 @@ rule details and known limits.
 - `gpuwarden agent` is a read-only node agent (DaemonSet manifests in
   `deploy/agent/`) that records GPU use per pod as JSON lines, and
   `gpuwarden anomaly` runs a rule and median/MAD model over a recording. See
-  [docs/TELEMETRY.md](TELEMETRY.md); tried on one GPU host and on one
-  Kubernetes node with a GPU so far. A device plugin or exporter holds the
+  [docs/TELEMETRY.md](TELEMETRY.md); tried on one GPU host and on
+  Kubernetes with one and with two GPU nodes so far. A device plugin or exporter holds the
   device and requests no GPU. To have such DaemonSet pods listed and not
   reported, declare their namespace with `--platform-namespaces`
   ([what it trusts](TELEMETRY.md#anomaly-model)). Among the rules are
@@ -4129,9 +4129,10 @@ rule, and it has been evaluated with cel-go only.
    Still open: more than one GPU or node.
 3. Telemetry agent and anomaly model. A first version exists (`gpuwarden agent`,
    `gpuwarden anomaly`, `deploy/agent/`, see [docs/TELEMETRY.md](TELEMETRY.md)).
-   It has run on one GPU host (40 GPU processes matched) and on synthetic data.
-   Still open: streaming detection, DCGM checks on real clusters, and trying the
-   Prometheus alerts on a cluster.
+   It has run on one GPU host (40 GPU processes matched), on two k3s nodes with
+   an A100 each ([GPU-LAB.md](GPU-LAB.md#what-ran-on-two-nodes)) and on synthetic
+   data. Still open: streaming detection, long runs on real work, and the
+   Prometheus alerts on `anomaly` results.
 
 ## Safety
 

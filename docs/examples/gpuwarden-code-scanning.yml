@@ -34,7 +34,7 @@ jobs:
       # Fails when there are findings at or above fail-on, or when something
       # could not be checked.
       - id: scan
-        uses: gustcol/gpuwarden@dde6a47b8c906e88ff922e851b927b136fe954ea # v0.3.1
+        uses: gustcol/gpuwarden@1c0d75f316ea87192c9576acea4fc51b92771923 # v0.4.0
         with:
           directory: deploy
           fail-on: high

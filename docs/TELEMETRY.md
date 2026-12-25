@@ -222,9 +222,10 @@ Docker, with the GPU idle. The tests parse those recordings
 to the memory and utilization fields. Both gave the same utilization, 0, and
 the same memory within 1 MiB.
 
-The recordings have no pod labels, so nothing about Kubernetes labels was
-tested on real output. A non-zero utilization, the odd cases below and exporter
-4.9.0 itself are covered only by text written by hand.
+The recordings have no pod labels. Those, and a GPU at 100% utilization, were
+read from the exporter of GPU Operator v26.7.3 on
+[two nodes with an A100 each](GPU-LAB.md#what-ran-on-two-nodes). The odd cases
+below are covered only by text written by hand.
 
 The last driver fault code was renamed in 4.9.0 as well, from
 `DCGM_FI_DEV_XID_ERRORS` to `DCGM_FI_DEV_XID_ERROR`
@@ -646,10 +647,11 @@ trade-off, and have not been tried here.
 ## Not done yet
 
 - Streaming the model (it runs offline over a file only).
-- A test in a cluster with GPUs: pod labels on real exporter output, and a
-  busy GPU under the new names.
+- A long run on real work. On two k3s nodes with an A100 each, the records
+  matched four short test jobs ([GPU-LAB.md](GPU-LAB.md#what-ran-on-two-nodes)),
+  which says nothing about the thresholds.
 - A way to ship records off the node besides the log pipeline.
-- Alert routing is up to your Alertmanager. `anomaly --metrics` and the example
-  rules ([INTEGRATIONS.md](INTEGRATIONS.md#prometheus-output)) have not run on a
-  cluster.
+- Alert routing is up to your Alertmanager. The example rules have fired on scan
+  results in a lab cluster ([INTEGRATIONS.md](INTEGRATIONS.md#prometheus-output)),
+  but not on `anomaly --metrics`.
 - An option for `anomaly` to exit 3 when its view of the host is incomplete.
