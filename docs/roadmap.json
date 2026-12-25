@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-24",
+  "updated": "2026-12-25",
   "phases": [
     {
       "id": "config",
@@ -647,7 +647,7 @@
         {
           "id": "waste-share",
           "title": "Tenants over their agreed share",
-          "summary": "A tenant's GPU-hours over a day compared with its agreed share and an optional margin. Reported as overuse, not as an attack.",
+          "summary": "A tenant's GPU-hours over a day compared with its agreed share and an optional margin. Reported as overuse, not as an attack. The margin is in 0.4.0.",
           "status": "done",
           "scenarios": [
             "S2"
@@ -861,7 +861,7 @@
         {
           "id": "int-prometheus",
           "title": "Prometheus metrics and alerts",
-          "summary": "Export scan results and anomaly findings as metrics, with example alerts and a Grafana dashboard. On OpenShift this uses monitoring for user projects. An alert fired and cleared on an OKD lab. The dashboard was tried on a lab cluster without GPUs.",
+          "summary": "Export scan results and anomaly findings as metrics, with example alerts and a Grafana dashboard. An alert fired and cleared in a plain Prometheus on an OKD lab. OpenShift's own monitoring for user projects was not tried. The dashboard was tried on a lab cluster without GPUs.",
           "status": "done",
           "scenarios": [],
           "needs": [],
@@ -907,7 +907,7 @@
         {
           "id": "int-slurm-metrics",
           "title": "Slurm metrics and accounting",
-          "summary": "Job records from Slurm accounting, checked for missing running jobs against the metrics of version 25.11 and newer. Older versions work with accounting alone.",
+          "summary": "Job records from Slurm accounting, checked for missing running jobs against the metrics of version 25.11 and newer. Older versions work with accounting alone. It is in 0.4.0.",
           "status": "done",
           "scenarios": [
             "S1",
@@ -1163,7 +1163,7 @@
         {
           "id": "large-scan",
           "title": "Scans of large clusters",
-          "summary": "A live scan of 25,000 made-up pods finishes within the chart's default limits, in under two minutes. 30,000 did not finish, and 40,000 need 2 GiB of memory. Fitting more needs a smaller form of the objects in memory.",
+          "summary": "Since 0.4.0 a live scan of 25,000 made-up pods finishes within the chart's default limits, in under two minutes. 30,000 did not finish, and 40,000 need 2 GiB of memory. Fitting more needs a smaller form of the objects in memory.",
           "status": "done",
           "scenarios": [],
           "needs": [],

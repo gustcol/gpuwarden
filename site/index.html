@@ -88,7 +88,7 @@ footer .in{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:end}
 <div class="cols">
 <div><h3>Read the configuration</h3><p><code>gpuwarden scan</code> checks Kubernetes, OpenShift and Slurm for privileged pods, open network policies, weak admission webhooks and GPUs shared between tenants. It also reads saved InfiniBand and NFS export settings.</p><p>It is read only. Results come as text, versioned JSON or one offline HTML page.</p></div>
 <div><h3>Try to cross the boundary</h3><p><code>gpuwarden verify</code> acts as one tenant and checks what it can reach of another: GPU memory, shared memory, files, the network or a GPU it never asked for.</p><p>Each probe must first catch a leak made on purpose. If it can't, the result is inconclusive, never a pass.</p></div>
-<div><h3>Compare the records</h3><p><code>gpuwarden agent</code> records which pod uses each GPU, and <code>gpuwarden anomaly</code> flags use that nobody requested.</p><p><code>gpuwarden correlate</code> links all four layers. So far it has run on synthetic records, and on job records from a Slurm lab without GPUs.</p></div>
+<div><h3>Compare the records</h3><p><code>gpuwarden agent</code> records which pod uses each GPU, and <code>gpuwarden anomaly</code> flags use that nobody requested.</p><p><code>gpuwarden correlate</code> links all four layers. So far it has run on synthetic records, on job records from a Slurm lab without GPUs and on network records from a small lab cluster.</p></div>
 </div></div></section>
 <section class="band" id="covers"><div class="in"><h2>What else version 0.4.0 covers</h2>
 <div class="cols">

@@ -25,7 +25,7 @@ which GPU, and whether the records of different layers agree.
 
 | Source | Kubernetes | OpenShift | Slurm | What it adds | Limits |
 |---|---|---|---|---|---|
-| [NVIDIA DCGM exporter](https://github.com/NVIDIA/dcgm-exporter) | yes | yes | yes | GPU use and memory | Already read by the agent, tried on one host |
+| [NVIDIA DCGM exporter](https://github.com/NVIDIA/dcgm-exporter) | yes | yes | yes | GPU use and memory | Already read by the agent, tried on one host and on two Kubernetes nodes with an A100 each |
 | [NetObserv](https://github.com/netobserv/network-observability-operator) | yes | yes | no | Bytes, addresses, pod names and DNS names per flow | Converter for Kafka and Loki JSON, run on a lab cluster. Samples packets by default. DNS names are not kept |
 | [Cilium Hubble](https://docs.cilium.io/en/stable/observability/hubble/configuration/export/) | with Cilium | with Cilium | no | Which pods talk to each other | Flow records have no byte count |
 | [Tetragon](https://github.com/cilium/tetragon) | yes | to confirm | on Linux hosts | Process starts and exits | Command lines may hold secrets, so we drop them |
@@ -82,9 +82,13 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
 `scan`, `anomaly` and `correlate` take `--metrics <file>` and write the result
 of the run in the Prometheus text format. The scheduled scan, the exporter and
 the scanner image ran on a lab cluster through the [Helm chart](#what-was-tested),
-and a plain Prometheus scraped them. The manifests in `deploy/prometheus/` have
-not been applied, and nothing has run with a Prometheus Operator or a node
-exporter. The alert rules were only checked with `promtool`.
+and a plain Prometheus scraped them. On an OKD 4.20 lab cluster a plain
+Prometheus 3.5.0 loaded the alert rules: `GPUWardenCriticalFinding` fired after a
+bad CronJob was added and scanned, and cleared after it was removed and scanned
+again. The other alerts were checked with `promtool`, and
+`GPUWardenHighFinding` also fired there. The manifests in `deploy/prometheus/`
+have not been applied, and nothing has run with a Prometheus Operator, with
+OpenShift's own monitoring for user projects or with a node exporter.
 
 | Metric | Labels | Meaning |
 |---|---|---|
@@ -486,8 +490,9 @@ and the namespace at the `restricted` Pod Security level:
 - `serviceMonitor.enabled` without the Prometheus Operator CRDs makes the
   upgrade fail with "no matches for kind".
 
-Not tested: anything with a GPU, the `ServiceMonitor` and `PrometheusRule`
-objects with an Operator, other network plugins, other storage classes and a
+Not tested: the chart on a cluster with GPUs, the `ServiceMonitor` and
+`PrometheusRule` objects with an Operator (OKD 4.20 accepted them, but nothing
+read them), other network plugins, other storage classes and a
 managed Kubernetes service.
 
 ## NVIDIA AI Cluster Runtime validator
