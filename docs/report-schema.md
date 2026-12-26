@@ -260,6 +260,15 @@ host was let off is in `notes` with reason `not-covered`. The
 `nfs` value of `platform` and of a rule's `platforms` was added without changing
 `schemaVersion`.
 
+## Lustre scans
+
+`gpuwarden scan --lustre-dir` uses the same layout with `platform: "lustre"` and
+rule ids GPW-083 and GPW-084. `source.type` is `dir`. In a finding,
+`resource.kind` is `LustreServer` with the name `lustre` when nodemaps are off,
+and `LustreNodemap` with the name of the nodemap when they are on. `namespace`
+is empty. The `lustre` value of `platform` and of a rule's `platforms` was added
+without changing `schemaVersion`.
+
 ## Skipped rules
 
 `skippedRules` has three kinds of entries. It means "did not run".

@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-25",
+  "updated": "2026-12-26",
   "phases": [
     {
       "id": "config",
@@ -245,6 +245,15 @@
           "scenarios": [],
           "needs": [],
           "done_when": "The rules match what an administrator sees on a test server."
+        },
+        {
+          "id": "rule-storage-lustre-server",
+          "title": "Lustre settings on the server",
+          "summary": "gpuwarden scan --lustre-dir reads settings saved from a Lustre metadata server and shows which clients act as root or are trusted with user IDs. It was tried on Lustre 2.17.0 in test VMs; a production cluster is still to come.",
+          "status": "done",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The rules match what a client can read on a test server."
         },
         {
           "id": "rule-storage-lustre",

@@ -137,6 +137,7 @@ Usage:
                                            (GET only, see gpuwarden collect-ufm -h; not tried on a real UFM)
   gpuwarden scan --ufm-dir <dir>            scan what collect-ufm saved, with your tenants.yaml
   gpuwarden scan --nfs-dir <saved>          scan the saved output of exportfs -v from an NFS server
+  gpuwarden scan --lustre-dir <saved>       scan saved output of lctl get_param from Lustre servers
   gpuwarden report --from <json> [--verify <json>] --html <file>  render a saved JSON report as HTML
   gpuwarden verify [b1|b2|b3|b4|b5|b6|b7] [--cli oc|kubectl] [--node n] [--keep] [--json f]
                                            active isolation probes (lab only, see gpuwarden verify -h)
@@ -285,6 +286,11 @@ func listRules(args []string) int {
 			nfs, err = rules.DefaultNFS()
 			rs = append(rs, nfs...)
 		}
+		var lustre []rules.Rule
+		if err == nil {
+			lustre, err = rules.DefaultLustre()
+			rs = append(rs, lustre...)
+		}
 		var keys []rules.Rule
 		if err == nil {
 			keys, err = rules.DefaultSlurmKeys()
@@ -354,6 +360,7 @@ func scan(args []string) (code int) {
 	slurmDir := fs.String("slurm-dir", "", "directory with saved scontrol output and cgroup.conf/gres.conf")
 	fabricDir := fs.String("fabric-dir", "", "directory with saved InfiniBand files: partitions.conf, opensm.conf, tenants.yaml and smpquery-pkeys-*.txt")
 	ufmDir := fs.String("ufm-dir", "", "folder saved by gpuwarden collect-ufm, with tenants.yaml")
+	lustreDir := fs.String("lustre-dir", "", "directory with saved output of lctl get_param from Lustre metadata servers and, optionally, "+collect.NFSFileAdminHosts)
 	nfsDir := fs.String("nfs-dir", "", "directory with a saved "+collect.NFSFileExports+" from an NFS server and, optionally, "+collect.NFSFileAdminHosts)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file for --live (passed to the CLI as --kubeconfig)")
 	kctx := fs.String("context", "", "kubeconfig context for --live (passed to the CLI as --context)")
@@ -430,6 +437,10 @@ func scan(args []string) (code int) {
 		return 2
 	}
 
+	if *sarifPath != "" && *lustreDir != "" {
+		fmt.Fprintln(os.Stderr, "error: --sarif works with --dir only: a finding from a Lustre server has no file and line to point at")
+		return 2
+	}
 	if *sarifPath != "" && (*live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "") {
 		fmt.Fprintln(os.Stderr, "error: --sarif works with --dir only: a finding from a live cluster, Slurm, InfiniBand or an NFS server has no file and line to point at")
 		return 2
@@ -444,6 +455,8 @@ func scan(args []string) (code int) {
 		}
 		platforms := []string{rules.PlatformKubernetes, rules.PlatformOpenShift}
 		switch {
+		case *lustreDir != "":
+			platforms = []string{rules.PlatformLustre}
 		case *nfsDir != "":
 			platforms = []string{rules.PlatformNFS}
 		case *fabricDir != "" || *ufmDir != "":
@@ -466,8 +479,13 @@ func scan(args []string) (code int) {
 		}
 	}
 
+	if *lustreDir != "" {
+		return scanLustre(savedScan{dir: *lustreDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "",
+			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
+			metrics: metrics, exports: exp})
+	}
 	if *nfsDir != "" {
-		return scanNFS(nfsScan{dir: *nfsDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "",
+		return scanNFS(savedScan{dir: *nfsDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "",
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
 			metrics: metrics, exports: exp})
 	}

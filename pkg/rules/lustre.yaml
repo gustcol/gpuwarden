@@ -1,0 +1,18 @@
+# GPUWarden rule catalogue for Lustre servers (gpuwarden scan --lustre-dir).
+# Same format as catalogue.yaml; every rule here is for platform lustre.
+rules:
+  - id: GPW-083
+    title: Root on a Lustre client is root on the file system
+    severity: high
+    check: lustre-root
+    platforms: [lustre]
+    controls: ["tenant-isolation/storage"]
+    remediation: Turn root squash on (mdt.*.root_squash with a user ID that is not 0) and keep nosquash_nids to administration hosts, or use nodemaps with admin=0 for every group of tenant clients, or give each tenant a nodemap with a fileset. Remove idmap entries for user 0. Name the administration hosts in admin-hosts.yaml next to the saved output.
+
+  - id: GPW-084
+    title: Lustre trusts the user IDs a client sends
+    severity: medium
+    check: lustre-client-ids
+    platforms: [lustre]
+    controls: ["tenant-isolation/storage"]
+    remediation: Turn nodemaps on. Give each tenant's clients a nodemap with a fileset for that tenant's folder, or with trusted=0, map_mode=all and an idmap of that tenant's IDs only. Set trusted=0 on the default nodemap. Without nodemaps, treat the whole file system as open to every client.

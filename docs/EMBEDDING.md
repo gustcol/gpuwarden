@@ -316,6 +316,8 @@ fingerprint:
 | GPW-075 | the clients. A new client gives a new fingerprint |
 | GPW-076 | the exports that accept `sec=sys`, one finding per server. A new export gives a new fingerprint. A new client of a listed export does not |
 | GPW-077 | the inner export and the clients that get more. The finding is on the outer one |
+| GPW-083 | with nodemaps off, the exempt NIDs, or only that root squash is off. With nodemaps on, the NID ranges of the nodemap and how root gets through |
+| GPW-084 | with nodemaps off, nothing else. With nodemaps on, the NID ranges of the nodemap and which IDs are trusted |
 
 A tenant that joins a shared node or config gets a finding of its own, so it is
 not hidden by the ones you accepted. The number of replicas is not in the

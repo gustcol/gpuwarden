@@ -31,7 +31,7 @@ func NeededKinds() []string {
 	for _, m := range []map[string][]string{checkNeeds, checkPartial} {
 		for _, kinds := range m {
 			for _, k := range kinds {
-				if !strings.HasPrefix(k, "Slurm") && !strings.HasPrefix(k, "InfiniBand") && !strings.HasPrefix(k, "OpenSM") && !strings.HasPrefix(k, "NFS") {
+				if !strings.HasPrefix(k, "Slurm") && !strings.HasPrefix(k, "InfiniBand") && !strings.HasPrefix(k, "OpenSM") && !strings.HasPrefix(k, "NFS") && !strings.HasPrefix(k, "Lustre") {
 					set[k] = true
 				}
 			}

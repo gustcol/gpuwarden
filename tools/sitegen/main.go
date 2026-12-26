@@ -100,6 +100,10 @@ func ruleRows() ([][4]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	lustre, err := rules.DefaultLustre()
+	if err != nil {
+		return nil, err
+	}
 	nfs, err := rules.DefaultNFS()
 	if err != nil {
 		return nil, err
@@ -130,6 +134,7 @@ func ruleRows() ([][4]string, error) {
 	add(fabric, "fabric")
 	add(ufm, "fabric")
 	add(nfs, "nfs")
+	add(lustre, "lustre")
 	return rows, nil
 }
 

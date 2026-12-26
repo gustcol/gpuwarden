@@ -15,9 +15,10 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
-// nfsScan holds what scan() parsed that an NFS scan needs.
-type nfsScan struct {
-	dir          string // --nfs-dir
+// savedScan holds what scan() parsed that a scan of saved server settings
+// needs.
+type savedScan struct {
+	dir          string // --nfs-dir or --lustre-dir
 	otherSource  bool
 	rulesPath    string
 	jsonPath     string
@@ -28,15 +29,28 @@ type nfsScan struct {
 	exports      exports
 }
 
-// scanNFS scans a saved NFS export list. Text output, JSON report and exit
-// codes are those of the other scans.
-func scanNFS(s nfsScan) int {
+// savedSource is what differs between those scans.
+type savedSource struct {
+	flag, source, of, platform string
+	catalogue                  func() ([]rules.Rule, error)
+	read                       func(dir string) (*collect.Result, error)
+}
+
+// scanNFS scans a saved NFS export list.
+func scanNFS(s savedScan) int {
+	return scanSaved(s, savedSource{flag: "--nfs-dir", source: "nfs-dir:", of: "an NFS", platform: rules.PlatformNFS,
+		catalogue: rules.DefaultNFS, read: collect.NFSFromDir})
+}
+
+// scanSaved scans one folder of saved server settings. Text output, JSON report
+// and exit codes are those of the other scans.
+func scanSaved(s savedScan, src savedSource) int {
 	if s.otherSource {
-		fmt.Fprintln(os.Stderr, "error: --nfs-dir can't be combined with another source")
+		fmt.Fprintln(os.Stderr, "error:", src.flag, "can't be combined with another source")
 		return 2
 	}
 	if flag := s.exports.reportObjects(); flag != "" {
-		fmt.Fprintf(os.Stderr, "error: %s writes Kubernetes objects and does not take an NFS scan\n", flag)
+		fmt.Fprintf(os.Stderr, "error: %s writes Kubernetes objects and does not take %s scan\n", flag, src.of)
 		return 2
 	}
 	threshold := rules.SeverityRank(s.failOn)
@@ -44,7 +58,7 @@ func scanNFS(s nfsScan) int {
 		fmt.Fprintf(os.Stderr, "error: unknown severity %q\n", s.failOn)
 		return 2
 	}
-	rs, err := rules.DefaultNFS()
+	rs, err := src.catalogue()
 	if s.rulesPath != "" {
 		rs, err = loadRules(s.rulesPath)
 	}
@@ -54,12 +68,12 @@ func scanNFS(s nfsScan) int {
 	}
 
 	started := time.Now()
-	res, err := collect.NFSFromDir(s.dir)
+	res, err := src.read(s.dir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
 		return 2
 	}
-	opts := rules.Options{Platform: rules.PlatformNFS, NotCollected: res.NotCollected, PartlyRead: res.PartlyRead, Details: res.Details}
+	opts := rules.Options{Platform: src.platform, NotCollected: res.NotCollected, PartlyRead: res.PartlyRead, Details: res.Details}
 	run, err := rules.Run(context.Background(), rs, res.Resources, opts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", collect.Escaped(err.Error()))
@@ -67,8 +81,8 @@ func scanNFS(s nfsScan) int {
 	}
 	findings, skips := run.Findings, run.Skips
 	rep := textReport{
-		Version: version, Source: "nfs-dir:" + s.dir, Resources: len(res.Resources), Rules: len(rs),
-		Counts: map[string]int{}, Findings: findings, Platform: rules.PlatformNFS, Skips: skips,
+		Version: version, Source: src.source + s.dir, Resources: len(res.Resources), Rules: len(rs),
+		Counts: map[string]int{}, Findings: findings, Platform: src.platform, Skips: skips,
 	}
 	worst := 0
 	for _, f := range findings {
@@ -83,7 +97,7 @@ func scanNFS(s nfsScan) int {
 	if s.jsonPath != "" || s.htmlPath != "" || s.exports.wanted() {
 		out := report.Build(report.Input{
 			Version: version, SourceType: "dir", SourceLoc: s.dir,
-			Platform: rules.PlatformNFS, PlatformSource: "flag", Skips: skips,
+			Platform: src.platform, PlatformSource: "flag", Skips: skips,
 			Started: started, Finished: time.Now(),
 			Rules: rs, Resources: len(res.Resources), Findings: findings,
 		})

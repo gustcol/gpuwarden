@@ -6,6 +6,15 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Added
+
+- `gpuwarden scan --lustre-dir` checks settings saved from Lustre metadata
+  servers: whether root on a client is root on the file system (GPW-083), and
+  whether the server trusts the user IDs a client sends (GPW-084). See
+  [Lustre servers](docs/GUIDE.md#lustre-servers). The scan is incomplete when
+  a file does not hold the whole command output or a setting can't be judged,
+  such as an ID offset or capabilities set with `enable_cap_mask`.
+
 ## 0.4.0 - 2026-12-25
 
 This release makes live scans of large clusters fit in less memory, gives
