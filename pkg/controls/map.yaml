@@ -208,6 +208,9 @@ controls:
       - ids: [GPW-075]
         why: A process without any privilege on the client can send its own NFS requests, past the file permissions the client enforces.
         not: It reads the export list, not what runs on the client or what the network allows.
+      - ids: [GPW-084]
+        why: A server that takes the user IDs a client sends does not enforce who may reach a tenant's files.
+        not: It reads saved server settings and does not show that any ID was forged.
       - ids: [GPW-076]
         why: With sec=sys the server checks file permissions against user IDs that the client chooses, so they do not hold against a client machine.
         not: This is how NFS works without Kerberos. It reads the list and does not show that any ID was forged.
@@ -276,6 +279,9 @@ controls:
       - ids: [GPW-073]
         why: A client that keeps root or the root group on shared files can do far more than a tenant workload needs.
         not: It reads a saved export list, not the file permissions, and does not know which clients belong to which tenant.
+      - ids: [GPW-083]
+        why: Root on a client that stays root on shared files can do far more than a tenant workload needs.
+        not: It reads saved server settings, not the files, and does not know which clients belong to which tenant.
       - ids: [GPW-070]
         why: NFS mode exports the root of a file system without root squash, so root on a node is root on the files.
         not: It reads the pod spec of the plugin, not the export rules on the storage system.
@@ -314,6 +320,9 @@ controls:
       - ids: [GPW-073]
         why: An export that lets a client keep root or the root group is an insecure setting of shared storage.
         not: It reads a saved export list, not the file permissions on the server.
+      - ids: [GPW-083, GPW-084]
+        why: Trusting a client with root or with its user IDs is a setting that decides how well shared storage is protected.
+        not: It reads the running settings saved from the server, not Kerberos setup or file permissions.
       - ids: [GPW-074, GPW-075, GPW-076]
         why: Exports to very many machines, from any source port or with sec=sys are settings that decide how well shared storage is protected.
         not: It reads a saved export list, not firewalls, Kerberos setup or file permissions.
@@ -526,6 +535,9 @@ controls:
       - ids: [GPW-073]
         why: An export that lets a client keep root or the root group is an insecure setting of shared storage.
         not: It reads a saved export list, not the file permissions on the server.
+      - ids: [GPW-083, GPW-084]
+        why: Trusting a client with root or with its user IDs is a setting that decides how well shared storage is protected.
+        not: It reads the running settings saved from the server, not Kerberos setup or file permissions.
       - ids: [GPW-074, GPW-075, GPW-076]
         why: Exports to very many machines, from any source port or with sec=sys are settings that decide how well shared storage is protected.
         not: It reads a saved export list, not firewalls, Kerberos setup or file permissions.
@@ -681,6 +693,9 @@ controls:
       - ids: [GPW-073]
         why: An export that lets a client keep root or the root group is an insecure setting of shared storage.
         not: It reads a saved export list, not the file permissions on the server.
+      - ids: [GPW-083, GPW-084]
+        why: Trusting a client with root or with its user IDs is a setting that decides how well shared storage is protected.
+        not: It reads the running settings saved from the server, not Kerberos setup or file permissions.
       - ids: [GPW-074, GPW-075, GPW-076]
         why: Exports to very many machines, from any source port or with sec=sys are settings that decide how well shared storage is protected.
         not: It reads a saved export list, not firewalls, Kerberos setup or file permissions.
@@ -935,9 +950,9 @@ controls:
         why: This Slurm limit is a setting that keeps a job inside what it was given.
         not: It reads the configuration, not running jobs.
       - &export_settings
-        ids: [GPW-070, GPW-073, GPW-074, GPW-075, GPW-076, GPW-077]
+        ids: [GPW-070, GPW-073, GPW-074, GPW-075, GPW-076, GPW-077, GPW-083, GPW-084]
         why: These report exports of shared storage that trust the client or limit it too little.
-        not: It reads a saved export list or the pod spec of a driver, not firewalls, Kerberos setup or file permissions, and does not know which clients belong to which tenant.
+        not: It reads a saved export list, saved server settings or the pod spec of a driver, not firewalls, Kerberos setup or file permissions, and does not know which clients belong to which tenant.
       - &root_user
         ids: [GPW-012, GPW-013]
         why: A container that may run as root or gain privileges can hold more than its task needs.

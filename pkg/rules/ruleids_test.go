@@ -50,6 +50,10 @@ func TestRuleIDsAreNeverReused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	lustre, err := rules.DefaultLustre()
+	if err != nil {
+		t.Fatal(err)
+	}
 	nfs, err := rules.DefaultNFS()
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +63,7 @@ func TestRuleIDsAreNeverReused(t *testing.T) {
 		t.Fatal(err)
 	}
 	active := map[string]bool{}
-	for _, r := range slices.Concat(rs, slurm, fabric, nfs, keys) {
+	for _, r := range slices.Concat(rs, slurm, fabric, nfs, lustre, keys) {
 		active[r.ID] = true
 		switch e, ok := known[r.ID]; {
 		case !ok:

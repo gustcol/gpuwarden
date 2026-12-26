@@ -120,3 +120,5 @@ GPW-079 slurm-pod-access
 GPW-080 slurm-open-ports
 GPW-081 gpu-two-schedulers
 GPW-082 kubevirt-passthrough
+GPW-083 lustre-root
+GPW-084 lustre-client-ids

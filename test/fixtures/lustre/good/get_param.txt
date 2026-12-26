@@ -1,0 +1,99 @@
+version=2.17.0
+nodemap.active=1
+nodemap.default.admin_nodemap=0
+nodemap.default.audit_mode=1
+nodemap.default.banlist=[]
+nodemap.default.child_raise_privileges=none
+nodemap.default.deny_mount=0
+nodemap.default.deny_unknown=0
+nodemap.default.dt_stats=
+snapshot_time             1798316921.055856087 secs.nsecs
+start_time                1798315675.622079800 secs.nsecs
+elapsed_time              1245.433776287 secs.nsecs
+read_bytes                17 samples [bytes] 4096 4096 69632 285212672
+read                      17 samples [usecs] 26 36 528 16570
+statfs                    135 samples [usecs] 1 45 829 8467
+nodemap.default.enable_cap_mask=off
+nodemap.default.exports=
+[
+ { nid: 0@lo, uuid: data-MDT0000-lwp-MDT0000_UUID, dev: data-MDT0000 },
+ { nid: 0@lo, uuid: data-MDT0000-mdtlov_UUID, dev: data-OST0000 },
+ { nid: 0@lo, uuid: data-MDT0000-lwp-OST0000_UUID, dev: data-MDT0000 }
+]
+nodemap.default.fileset=
+[
+]
+nodemap.default.forbid_encryption=0
+nodemap.default.id=0
+nodemap.default.map_mode=all
+nodemap.default.md_stats=
+snapshot_time             1798316921.055913647 secs.nsecs
+start_time                1798315670.370410111 secs.nsecs
+elapsed_time              1250.685503536 secs.nsecs
+open                      22 samples [usecs] 28 71281 132982 5677809960
+close                     24 samples [usecs] 12 66 954 44914
+getattr                   76 samples [usecs] 3 26 710 8654
+statfs                    40 samples [usecs] 0 15 244 1706
+nodemap.default.readonly_mount=0
+nodemap.default.squash_gid=65534
+nodemap.default.squash_projid=65534
+nodemap.default.squash_uid=65534
+nodemap.default.trusted_nodemap=0
+nodemap.ten_a.admin_nodemap=0
+nodemap.ten_a.audit_mode=1
+nodemap.ten_a.banlist=[]
+nodemap.ten_a.child_raise_privileges=none
+nodemap.ten_a.deny_mount=0
+nodemap.ten_a.deny_unknown=0
+nodemap.ten_a.dt_stats=
+snapshot_time             1798316921.055990242 secs.nsecs
+start_time                1798316891.734719548 secs.nsecs
+elapsed_time              29.321270694 secs.nsecs
+read_bytes                2 samples [bytes] 4096 4096 8192 33554432
+read                      2 samples [usecs] 26 32 58 1700
+nodemap.ten_a.enable_cap_mask=off
+nodemap.ten_a.exports=
+[
+ { nid: 192.0.2.2@tcp, uuid: 00000000-0000-4000-8000-000000000001, dev: data-OST0000 },
+ { nid: 192.0.2.2@tcp, uuid: 00000000-0000-4000-8000-000000000001, dev: data-MDT0000 }
+]
+nodemap.ten_a.fileset=
+[
+ { primary:     /tenant-a }
+]
+nodemap.ten_a.forbid_encryption=0
+nodemap.ten_a.id=4
+nodemap.ten_a.idmap=[]
+nodemap.ten_a.map_mode=all
+nodemap.ten_a.md_stats=
+snapshot_time             1798316921.056045206 secs.nsecs
+start_time                1798316891.734730198 secs.nsecs
+elapsed_time              29.321315008 secs.nsecs
+open                      2 samples [usecs] 74 6780 6854 45973876
+close                     2 samples [usecs] 41 55 96 4706
+getattr                   7 samples [usecs] 3 18 54 560
+getxattr                  2 samples [usecs] 4 5 9 41
+statfs                    4 samples [usecs] 3 6 21 117
+nodemap.ten_a.offset=
+{
+ start_uid: 0,
+ limit_uid: 0,
+ start_gid: 0,
+ limit_gid: 0,
+ start_projid: 0,
+ limit_projid: 0
+}
+nodemap.ten_a.parent=
+nodemap.ten_a.ranges=
+[
+ { id: 4, start_nid: 192.0.2.2@tcp, end_nid: 192.0.2.3@tcp }
+]
+nodemap.ten_a.rbac=file_perms,dne_ops,quota_ops,byfid_ops,chlg_ops,fscrypt_admin,server_upcall,ignore_root_prjquota,hsm_ops,local_admin,pool_quota_ops
+nodemap.ten_a.readonly_mount=0
+nodemap.ten_a.sepol=
+nodemap.ten_a.squash_gid=65534
+nodemap.ten_a.squash_projid=65534
+nodemap.ten_a.squash_uid=65534
+nodemap.ten_a.trusted_nodemap=1
+mdt.data-MDT0000.root_squash=65534:65534
+mdt.data-MDT0000.nosquash_nids=NONE

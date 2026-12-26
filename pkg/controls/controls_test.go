@@ -139,6 +139,9 @@ func TestNFSRulesAreDecided(t *testing.T) {
 	for _, id := range []string{"GPW-074", "GPW-075", "GPW-076", "GPW-077"} {
 		want[id] = append([]string{"SP 800-53 AC-3"}, access...)
 	}
+	// The Lustre rules sit where the NFS root rule does: root and trusted IDs.
+	want["GPW-083"] = append([]string{"SP 800-53 AC-6"}, access...)
+	want["GPW-084"] = append([]string{"SP 800-53 AC-3"}, access...)
 	for id, controls := range want {
 		var in []string
 		for _, c := range load(t).Controls {
@@ -464,10 +467,11 @@ func TestParseVerify(t *testing.T) {
 func ac6(t *testing.T, f func(*report.Report)) (Assessment, string) {
 	t.Helper()
 	r := scanReport(t, nil)
-	// AC-6 maps a rule on NFS export lists, which a Kubernetes scan does not
-	// run, and two that run only where there is a Slurm cluster. They are added
+	// AC-6 maps a rule on NFS export lists and one on Lustre settings, which a
+	// Kubernetes scan does not run, and two that run only where there is a Slurm cluster. They are added
 	// here so that each case shows its own gap.
 	r.Catalogue.Rules = append(r.Catalogue.Rules, report.RuleInfo{ID: "GPW-073", Check: "nfs-root-squash", Applied: true},
+		report.RuleInfo{ID: "GPW-083", Check: "lustre-root", Applied: true},
 		report.RuleInfo{ID: "GPW-078", Check: "slurm-key-read", Applied: true},
 		report.RuleInfo{ID: "GPW-079", Check: "slurm-pod-access", Applied: true})
 	f(&r)
