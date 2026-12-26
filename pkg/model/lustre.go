@@ -101,11 +101,11 @@ type LustreNodemap struct {
 	MapsUID *bool
 	MapsGID *bool
 
-	SquashUIDs, SquashGIDs []int
+	SquashUIDs, SquashGIDs []int64
 	SquashUnknown          bool
 	// RootAs and RootGIDs are what the idmap turns client user 0 and group 0
 	// into.
-	RootAs, RootGIDs []int
+	RootAs, RootGIDs []int64
 	IdmapUnknown     bool
 	// CapMask names the capabilities that enable_cap_mask gives every user.
 	CapMask string

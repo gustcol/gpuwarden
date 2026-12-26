@@ -154,7 +154,7 @@ type lustreNodemap struct {
 	ranges map[string]model.LustreRange
 	// The values that were seen.
 	admin, trusted, mapsUID, mapsGID, offset map[bool]bool
-	rootAs, rootGID, squashUID, squashGID    map[int]bool
+	rootAs, rootGID, squashUID, squashGID    map[int64]bool
 	unfenced, denied, notDenied              bool
 	// missing are the properties that a file naming the nodemap lacks or has
 	// in a form that is not understood.
@@ -385,8 +385,8 @@ func (l *lustreState) param(file string, p lustreParam, f *lustreFile) {
 				return
 			}
 			s = &lustreNodemap{ranges: map[string]model.LustreRange{}, admin: map[bool]bool{}, trusted: map[bool]bool{},
-				mapsUID: map[bool]bool{}, mapsGID: map[bool]bool{}, offset: map[bool]bool{}, rootAs: map[int]bool{},
-				rootGID: map[int]bool{}, squashUID: map[int]bool{}, squashGID: map[int]bool{}, missing: map[string]bool{}}
+				mapsUID: map[bool]bool{}, mapsGID: map[bool]bool{}, offset: map[bool]bool{}, rootAs: map[int64]bool{},
+				rootGID: map[int64]bool{}, squashUID: map[int64]bool{}, squashGID: map[int64]bool{}, missing: map[string]bool{}}
 			s.nm.Default = name == "default"
 			l.nodemaps[name] = s
 		}
@@ -414,13 +414,13 @@ func (l *lustreState) property(s *lustreNodemap, prop string, p lustreParam, bad
 		seen[p.value == "1"] = true
 		return true
 	}
-	id := func(seen map[int]bool) bool {
+	id := func(seen map[int64]bool) bool {
 		u, err := strconv.ParseUint(p.value, 10, 32)
 		if err != nil {
 			bad("has a " + prop + " that is not a number")
 			return false
 		}
-		seen[int(u)] = true
+		seen[int64(u)] = true
 		return true
 	}
 	switch prop {
@@ -644,9 +644,9 @@ func (l *lustreState) idmap(s *lustreNodemap, p lustreParam, bad func(string)) b
 			return false
 		}
 		if m[1] == "uid" {
-			s.rootAs[int(id)] = true
+			s.rootAs[int64(id)] = true
 		} else {
-			s.rootGID[int(id)] = true
+			s.rootGID[int64(id)] = true
 		}
 	}
 	return ok

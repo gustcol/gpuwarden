@@ -188,7 +188,7 @@ func checkLustreRoot(c *scanInput) []hit {
 		// mapped: user 0 stays user 0, and root squash still applies. direct:
 		// the idmap turns user 0 into a user that root squash does not look at,
 		// and it keeps the powers of root.
-		direct, mapped, how := -1, nm.AdminOn, "admin=1 keeps user 0"
+		direct, mapped, how := int64(-1), nm.AdminOn, "admin=1 keeps user 0"
 		if nm.AdminUnknown && lustreOpen(c, nm, "root access") {
 			c.sc.wrongType("nodemap %s: admin_nodemap was not read, so root access is not judged in full", nm.Name)
 		}
@@ -210,7 +210,7 @@ func checkLustreRoot(c *scanInput) []hit {
 			for _, id := range nm.RootAs {
 				// Without an entry for group 0 the client's root has no powers,
 				// and as the squash_uid it has none either.
-				squashed := !nm.SquashUnknown && len(nm.SquashUIDs) > 0 && !slices.ContainsFunc(nm.SquashUIDs, func(u int) bool { return u != id })
+				squashed := !nm.SquashUnknown && len(nm.SquashUIDs) > 0 && !slices.ContainsFunc(nm.SquashUIDs, func(u int64) bool { return u != id })
 				switch {
 				case len(nm.RootGIDs) == 0 || squashed:
 				case id != 0:
