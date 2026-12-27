@@ -429,6 +429,7 @@ func TestEveryFormAgreesWithTheScannerOnTheFixtures(t *testing.T) {
 		// Admission cannot resolve a claim, see the guide.
 		if file == "dra.yaml" {
 			want["Pod dra-env"] = []string{"GPW-009"}
+			want["Pod dra-runtime"] = []string{"GPW-047"}
 		}
 		_, workloads := fixture(t, file)
 		for _, o := range workloads {

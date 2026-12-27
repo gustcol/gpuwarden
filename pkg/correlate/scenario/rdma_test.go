@@ -4,6 +4,7 @@
 package scenario
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -185,5 +186,35 @@ func TestRDMAOwners(t *testing.T) {
 	fs, _ = rdmaRun(t, "rdma-benign", func(o *Output) { o.Labels.HostAllow = nil })
 	if len(fs) == 0 {
 		t.Error("the unnamed host daemon was not reported")
+	}
+}
+
+// A dataset without a layer has none of its RDMA records either: the counters
+// are of the network layer, the resources and the collector runs of the host.
+func TestRDMAWithoutLayer(t *testing.T) {
+	o, err := Generate(Options{Name: "rdma-benign", Seed: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ds, err := o.Dataset()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for layer, gone := range map[correlate.Layer][]string{
+		correlate.Network: {correlate.IDRDMAErrors, correlate.IDRDMALink},
+		correlate.Host:    {correlate.IDRDMAOrphan},
+	} {
+		found := 0
+		for _, r := range correlate.Analyze(ds.Without(layer), correlate.DefaultConfig()).Rules {
+			if slices.Contains(gone, r.ID) {
+				found++
+				if r.Status != correlate.StatusNotEvaluated {
+					t.Errorf("without %s: %s is %s: %s", layer, r.ID, r.Status, r.Reason)
+				}
+			}
+		}
+		if found != len(gone) {
+			t.Errorf("without %s: %d of %v listed", layer, found, gone)
+		}
 	}
 }

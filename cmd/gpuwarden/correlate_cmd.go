@@ -28,7 +28,7 @@ type multiFlag []string
 func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
-const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]... [--sacct <sacct.txt>]... [--flows <flows.jsonl>]...
+const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]... [--sacct <sacct.txt>]... [--flows <flows.jsonl>]... [--events <events.jsonl>]...
                            [--scontrol-jobs <jobs.txt>]... [--scontrol-pids node=<pids.txt>]... [--gpu-index-nodes list]
                            [--gpu-constrained-nodes list]
                            [--skew 30s] [--sacct-tz UTC] [--sacct-span S/E] [--slurm-metrics <file>]... [--platform-tenants a,b] [--slurm-nodes list] [--host-allow /path,name]
@@ -39,9 +39,9 @@ const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]..
                            [--metrics <file> [--metrics-namespaces]]
 
 Joins saved records from four layers and runs the cross-layer rules XLR-001 to
-XLR-005 (docs/CORRELATE.md), XLR-006 when --lists holds GPU shares, XLR-007 on
---events, XLR-020 to XLR-022 with --rdma, and XLR-040 on the heartbeat records
-of the agent. It
+XLR-005 (docs/CORRELATE.md), XLR-006 when --lists holds GPU shares, XLR-007 and
+XLR-030 with --events, XLR-020 to XLR-022 with --rdma, and XLR-040 on the
+heartbeat records of the agent. It
 reads the files it is given and contacts nothing. At least one input is
 required. Every input flag may be repeated.
 
@@ -60,6 +60,10 @@ required. Every input flag may be repeated.
                the sacct output does not lack running jobs (docs/CORRELATE.md#slurm-metrics).
   --flows      flow records, JSON lines (docs/flows-schema.md). gpuwarden flows converts NetObserv exports.
   --rdma       RDMA records of gpuwarden events --from rdma (port counters and resource owners).
+  --events     records of gpuwarden events (docs/events-schema.md). Of --from node: CPU use per
+               pod and job (XLR-030) and connections. Logins and jobs: XLR-007 flags a job at
+               an unusual hour or size shortly after a login from a source that is new for the
+               user. A file for one rule does not ask for the other.
   --scontrol-jobs saved output of: scontrol -d show job --json (Slurm 24.11 or later; the
                text form is refused). With --sacct, XLR-001 then judges GPU use per job on Slurm.
   --scontrol-pids saved output of scontrol listpids on one node, as node=file. It names the job
@@ -79,8 +83,6 @@ required. Every input flag may be repeated.
                that was not evaluated is listed as such and reports no count, and the run is
                marked incomplete, also with --allow-skipped. --metrics-namespaces adds counts
                by tenant namespace, which anyone who can read the metrics then sees.
-  --events     login and job events (gpuwarden events). XLR-007 flags a job at an unusual hour
-               or size shortly after a login from a source that is new for the user.
   --baseline   a file that keeps what XLR-007 learns: user names, networks (/24 or /48), the
                days they logged in, and the hours and GPU counts of jobs. Made and rewritten
                by the run, mode 0600. Without it only the events of this run are the history.
@@ -345,15 +347,15 @@ func runCorrelate(args []string) (code int) {
 	for _, p := range rdmaFiles {
 		warn(ds.LoadRDMA(p))
 	}
+	for _, p := range eventFiles {
+		warn(ds.LoadEvents(p))
+	}
 	for _, p := range scontrolJobs {
 		warn(ds.LoadScontrolJobs(p, loc))
 	}
 	for _, v := range scontrolPids {
 		node, path, _ := strings.Cut(v, "=")
 		warn(ds.LoadListPids(node, path))
-	}
-	for _, p := range eventFiles {
-		warn(ds.LoadEvents(p))
 	}
 	if *knownSources != "" {
 		// Configuration, as the lists are.

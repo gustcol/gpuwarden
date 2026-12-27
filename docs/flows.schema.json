@@ -3,7 +3,7 @@
   "$id": "https://github.com/gustcol/gpuwarden/docs/flows.schema.json",
   "title": "GPUWarden flow record (one JSON line)",
   "type": "object",
-  "required": ["schemaVersion", "type", "time", "node", "peerScope", "bytesOut", "bytesIn"],
+  "required": ["schemaVersion", "type", "time", "node", "peerScope"],
   "properties": {
     "schemaVersion": { "const": "1" },
     "type": { "const": "flow" },
@@ -13,6 +13,7 @@
     "namespace": { "type": "string", "description": "Namespace of the source pod. Given together with pod, or not at all." },
     "pod": { "type": "string", "description": "Source pod. Leave out for traffic of the node itself (Slurm jobs, host network)." },
     "peer": { "type": "string", "description": "Address or name of the other end." },
+    "peerName": { "type": "string", "description": "DNS name of the peer, when the source knows it. Shown only when it is on a list of the operator." },
     "peerPort": { "type": "integer", "minimum": 0, "maximum": 65535 },
     "peerScope": { "enum": ["cluster", "external"], "description": "Whether the peer is inside the cluster. The collector decides, for example from the pod and node address ranges." },
     "peerNode": { "type": "string", "description": "cluster peers: the node of the peer." },

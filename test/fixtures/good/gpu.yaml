@@ -79,3 +79,51 @@ spec:
   selectors:
     - cel:
         expression: device.driver == 'gpu.nvidia.com'
+---
+# A claim that can only end up as an NVIDIA GPU excuses NVIDIA_VISIBLE_DEVICES
+# and the NVIDIA runtime class.
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata: {name: nvidia}
+handler: nvidia
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: gpu-or-slice
+  namespace: tenant-good
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          firstAvailable:
+            - {name: full, deviceClassName: gpu.nvidia.com}
+            - {name: slice, deviceClassName: mig.nvidia.com}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: train-dra
+  namespace: tenant-good
+spec:
+  runtimeClassName: nvidia
+  automountServiceAccountToken: false
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile: {type: RuntimeDefault}
+  resourceClaims:
+    - name: gpu
+      resourceClaimTemplateName: gpu-or-slice
+  containers:
+    - name: train
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      env: [{name: NVIDIA_VISIBLE_DEVICES, value: all}]
+      resources:
+        claims:
+          - name: gpu
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: [ALL]

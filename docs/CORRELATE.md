@@ -21,7 +21,12 @@ no language model and no response action in it.
 | scheduler | `--sacct`: saved `sacct` output. `--telemetry`: the `pod` records of `gpuwarden agent`. Optionally `--scontrol-jobs`, `--scontrol-pids` and `--slurm-metrics` ([a completeness check](#slurm-metrics)) | which job or pod held which node, for which tenant, from when to when. With `scontrol`, which GPUs a Slurm job was given ([below](#slurm-which-job-holds-which-gpu)) |
 | gpu | `--telemetry`: `gpu_usage` records (DCGM) | GPU memory and utilization per pod and GPU |
 | host | `--telemetry`: `gpu_process` records (`/proc`, needs `--host-pid`) | which process held an NVIDIA device, in which pod or on the host |
-| network | `--flows`: flow records, [flows-schema.md](flows-schema.md) | who exchanged how many bytes with whom |
+| network | `--flows`: flow records, [flows-schema.md](flows-schema.md). `--events`: connections of [node records](#node-records) | who exchanged how many bytes with whom |
+
+`--events` also carries CPU use per pod and Slurm job. That is no layer of its
+own: only XLR-030 reads it, and lists it as evidence of the host layer. Login
+and job events are no layer either: only [XLR-007](#stolen-accounts-xlr-007)
+reads them.
 
 Every input is optional, but at least one is required. GPUWarden collects no
 flow records itself. For the Network Observability operator,
@@ -129,6 +134,7 @@ against (S1 to S7).
 | XLR-003 | S4 large data outflow | network | scheduler, gpu, host | 5 GiB or more (`--outflow-gib`) sent to outside the cluster by one pod or node within one hour. A flow record that covers more than an hour is spread evenly over its duration and counts in every window it overlaps, so long records that overlap add up. gpu: the pod holds GPUs and their mean utilization during the transfer is below 5%. host: the pod holds GPUs and no process of it held a GPU device during the transfer. scheduler: the source is a node no Slurm job held, or a pod the inventory does not list |
 | XLR-004 | S5 traffic between unrelated tenants | scheduler, network | | a cluster flow whose two ends resolve to jobs or pods of different tenants, with no tenant in common and none of them in `--platform-tenants`. A job without account and user has no tenant and is not judged, and neither is a flow whose ends share a tenant only because several tenants hold one node |
 | XLR-005 | S7 telemetry stopped or contradicting | agent telemetry | scheduler, gpu, network, host | silence: a node with a pod inventory reports nothing for more than 3 minutes and more than 4 collection intervals, while flow records that lie inside the silence show traffic to or from it (network) and its pods (same UID) or Slurm jobs are there before and after (scheduler). The recording ends with the last telemetry round or flow, whichever is later. Contradiction: for 5 rounds or more, utilization of 10% or more is attributed to a pod while the agent lists GPU processes on the node but none in that pod, or the other way round: a process of a pod that requests a GPU holds a GPU device while usage is written for other pods but not for it |
+| XLR-030 | S2 CPU-only mining. Only with `--events` | CPU use records, scheduler, network | `--lists` | a pod or Slurm job used 90% of its CPU limit or more for 2 hours inside 6 hours (pauses do not reset this), held no GPU (no request or allocation, and no GPU process), and in that time either contacted a pool on your list (medium), or kept a connection to one outside address for an hour or longer that moved no more than 20 MiB an hour both ways (low). Without a known limit, a core or more for that long counts the same, only with one of those two connections, and pinned time too short by itself counts toward it. Busy CPUs alone are never reported |
 
 [XLR-040](#agent-heartbeat-xlr-040) is apart from these: it reads only the
 heartbeat records of the agent, and it can be `not_evaluated` without making a
@@ -553,8 +559,19 @@ gpuwarden correlate --events jobs.jsonl --events logins.jsonl --baseline history
 
 A finding needs two things for the same user: a login from a source that is new
 for them, and a job asked for within 12 hours after it that is unusual for them.
-With events only, the other rules are listed as `not_evaluated` and do not make
-the run incomplete.
+With login and job events only, the other rules are listed as `not_evaluated`
+and do not make the run incomplete.
+
+`--events` feeds XLR-030 too, with [node records](#node-records), and a file
+for one rule does not ask for the other. A run whose events hold logins and
+jobs and no node record does not count XLR-030 as missing. One whose events
+hold node records, no login and no job, without `--baseline`, `--known-sources`
+or `--login-domain`, does not count XLR-007 as missing. With both kinds in the
+run, both rules are expected. This has one blind spot: a node file that came
+out empty beside a login file looks like no node file. `gpuwarden events` exits
+3 when it writes no record, so check that exit code. A file of events that
+cannot be read makes the run incomplete: XLR-007 is `not_evaluated`, and the
+network and host layers are marked as not read in full.
 
 **A source** is the /24 of an IPv4 address or the /48 of an IPv6 address. It is
 known when `--known-sources` lists it, or after verified logins on 3 different
@@ -1112,6 +1129,150 @@ That is 0.3 false alarms of any severity per 1,000 GPU-hours, and none at
 medium. `fault-crash` reboots a node, which gives a note and no finding. No
 scenario changes a setting or copies a record; those are covered by unit tests
 only. No heartbeat of a real agent has been read from a real cluster.
+
+## Node records
+
+`gpuwarden events --from node` writes the records of one node. It was written from
+the source of cAdvisor and iproute2 and the kernel's cgroup v2 documents. The
+three readers are tested on saved output of one kind cluster (kubelet 1.37,
+cgroup v2, `ss` 6.15). The usual kubelet layout was also read on kind, with
+kubelet 1.37 and 1.31. They have not seen a production node, CRI-O or Slurm.
+
+```
+# CPU use per pod, and bytes sent per pod: two saved answers of the kubelet
+kubectl get --raw /api/v1/nodes/gpu01/proxy/metrics/cadvisor > m1.txt
+sleep 60
+kubectl get --raw /api/v1/nodes/gpu01/proxy/metrics/cadvisor > m2.txt
+gpuwarden events --from node --node gpu01 --cadvisor m1.txt --cadvisor m2.txt --out pods.jsonl
+
+# On a Slurm node: CPU use per job and pod, read twice from the cgroup tree
+gpuwarden events --from node --node gpu01 --cgroup-root /sys/fs/cgroup --interval 60s --samples 30 --out cpu.jsonl
+
+# Connections, where there is no flow collector: poll ss, then convert
+ss -tniO --cgroup > ss-0600.txt
+gpuwarden events --from node --node gpu01 --ss 2026-03-02T06:00:00Z=ss-0600.txt \
+  --ss 2026-03-02T06:01:00Z=ss-0601.txt --cluster-cidr 10.0.0.0/8 --out conns.jsonl
+
+gpuwarden correlate --telemetry agent.jsonl --sacct sacct.txt \
+  --events cpu.jsonl --events conns.jsonl --lists lists.yaml
+```
+
+What it keeps: numbers, addresses, ports and Kubernetes names. No process
+names, command lines or DNS names. Run `ss` with `-n` and without `-p`: a line
+with process names is not read, because the tenant chooses them.
+
+An input that does not look like a whole answer is not judged, and the exit
+code is 3:
+
+- A kubelet file needs CPU samples and at least one metric that sorts after the
+  CPU quota. Otherwise none of it is used, because a file cut before the limits
+  would show pods without one. Save the answer whole: one filtered down to the
+  metrics that are read is refused too.
+- A poll of `ss` needs its header line. After a poll that is missing it, or
+  holds a line whose addresses could not be read, no socket counts as new, so
+  the bytes of a socket that was not in that poll are unknown.
+- A line with addresses and no usable cgroup makes only the socket with those
+  addresses unknown. `ss` gives none to a half open connection (a note) or to
+  a socket whose cgroup was removed (not judged, with the bytes it sent).
+- A poll that was cut at the end of a line after the header cannot be told from
+  a whole one. A socket missing from it counts as new in the next poll, with
+  everything it ever sent.
+
+Pods are found below the usual cgroup roots and below a nested one such as
+`/kubelet.slice`, which kind and `--cgroup-root` of the kubelet give. It is the
+same rule the node agent uses for processes, so a pod below a plain directory
+of any name counts too. A cgroup named like a pod is not judged below another
+pod, or below docker, lxc, a container's scope, a service or `user.slice` (a
+kind node seen from its host, for example).
+
+A static pod has no UID that could be matched. Its cgroup and its sockets are
+written without `podUid` and counted in a note, and the exit code stays 0.
+`correlate` treats such a record as a pod it cannot name: no rule gives it to
+the node's jobs or to a tenant. A static pod that contacts a pool on your list
+is a low finding of XLR-002 that names the node and the list entry, one for each
+node and entry. After ten pool entries on a node, the further ones share one
+finding, so another one among them does not show up as new. A named pod is the
+same after ten pool endpoints. Everything else, busy CPU and traffic that does
+not go to a known cluster address, is a note with the counts and the bytes, and
+changes no rule's status.
+So CPU at the limit and a long quiet connection of a static pod are not joined:
+the records cannot show that they come from the same pod. Whoever can write
+static pods already controls the node. A cgroup below a static pod's counts as
+the static pod's. The kubelet metrics name the pod and are read as usual.
+
+Below `kubepods`, anything that is neither a QoS class nor a pod that can be
+read is not judged, and so is a `job_` directory below `slurmstepd.scope` that
+gives no job id. A cgroup that is removed while the tree is read is a note.
+
+Limits:
+
+- A counter that went back, or a pod seen only once, is unknown for that
+  stretch. It is not written as idle.
+- A CPU limit is `cpu.max`, or a cpuset that is narrower than the node's,
+  which is how Slurm confines cores. A pod without a limit is never called
+  pinned. One that used a core or more for long is judged only if it also
+  contacted a pool on your list or kept a long quiet connection, and the finding
+  says that no limit was known. Otherwise it is a note.
+- The bytes per pod from the kubelet have no destination. No rule uses them.
+  A pod on the host network shows the traffic of the node.
+- `ss` shows one network namespace. On a Slurm node that is the node's. Pods
+  have their own, so a poll on the node does not show their sockets.
+- Polling misses connections that open and close between two polls, so every
+  rule that reads `ss` records of a pod or job is degraded, and `correlate`
+  exits 3. That is meant. For exit 0, use a flow source that sees every
+  connection (NetObserv, or your own conversion of conntrack accounting, see
+  [flows](flows-schema.md)), or accept it with `--allow-skipped`.
+- A peer with a private address outside `--cluster-cidr` is neither inside nor
+  outside for certain. `correlate` leaves it out and says so, unless it is on
+  your pool list.
+- XLR-030 needs a `sacct` file in which some job names a GPU before it takes a
+  job without one as holding none.
+- Who opened a connection is not known. The direction is always written from
+  the pod or job.
+- A Slurm array task has another job id in its cgroup than in `sacct`, and
+  Slurm 26.05 names cgroups by SLUID. Such jobs are counted as not judged.
+
+A tenant can avoid XLR-030:
+
+- by staying under 90% of the limit;
+- by replacing the pod with one of another name before it was pinned for 2
+  hours, for example every 110 minutes, since another name starts from zero;
+- by running without a limit at the pod level, where one sidecar without a
+  limit is enough, and using under one core. Such a pod is not counted at all;
+- by requesting a GPU it does not use;
+- by moving data over the connection so that it is not quiet, or, where no pool
+  on your list is contacted, by changing the peer every 50 minutes so that no
+  connection lasts an hour.
+
+### XLR-030 on synthetic data
+
+The scenarios add one workload without a GPU to the mixed load:
+
+```
+go run ./tools/correlate-eval -scenarios cpu-miner-pool,cpu-miner-quiet,cpu-miner-slurm,cpu-miner-throttled,cpu-miner-nolimit,cpu-prep,cpu-prep-tracker -seeds 9201,9202,9203,9204,9205
+```
+
+The thresholds were set before any run, and seeds 1 to 3 were used to check the
+code. Seeds 411 to 415 were run once. After a review changed how the records
+are read, seeds 8101 to 8105 were run once, with the same result in every row.
+Then the rule was changed to judge a workload without a CPU limit that has a
+suspicious connection, and seeds 9201 to 9205 were run once. Only the row of
+`cpu-miner-nolimit` moved, from 5 missed.
+
+| Scenario | What it is | XLR-030 in 5 runs |
+|---|---|---|
+| `cpu-miner-pool` | pinned pod, listed pool | 5 medium |
+| `cpu-miner-slurm` | pinned Slurm job, listed pool | 5 medium |
+| `cpu-miner-quiet` | pinned pod, quiet connection to an unlisted address | 5 low |
+| `cpu-miner-throttled` | held at 75% of its limit | 5 missed |
+| `cpu-miner-nolimit` | pod without a CPU limit, listed pool | 5 medium |
+| `cpu-prep` | data preparation that moves much data | 5 quiet, as it should be |
+| `cpu-prep-tracker` | the same with an idle connection to a tracker | 5 false alarms, low (XLR-002 also reports its regular small flows as low) |
+
+The other off-target findings in these runs come from the mixed load and are
+the same kind the main evaluation shows. These workloads are hand written by
+the same hand as the rule, so the numbers only say the code does what the table
+of rules says.
 
 ## Operator lists and XLR-006
 

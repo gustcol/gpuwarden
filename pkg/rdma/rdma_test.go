@@ -272,3 +272,15 @@ func TestAddOwners(t *testing.T) {
 		}
 	}
 }
+
+// The start time tells whether a PID was reused. A value that no kernel
+// writes counts as not read.
+func TestStartTicks(t *testing.T) {
+	before := "1 (a ) b) S" + strings.Repeat(" 0", 18)
+	for stat, want := range map[string]int64{before + " 250 0": 250, before + " -5 0": 0, before + " x": 0, before: 0, "": 0} {
+		dir := tree(t, map[string]string{"stat": stat})
+		if got := startTicks(dir); got != want {
+			t.Errorf("%q: %d, want %d", stat, got, want)
+		}
+	}
+}

@@ -89,7 +89,8 @@
             "peer": { "type": "string", "description": "Network peer: an address, or the workload at the other end." },
             "peerTenant": { "type": "string" },
             "peerJob": { "type": "string" },
-            "user": { "type": "string", "description": "XLR-007 only: the user of the login and the job." }
+            "user": { "type": "string", "description": "XLR-007 only: the user of the login and the job." },
+            "unlistedNames": { "type": "integer", "minimum": 1 }
           },
           "additionalProperties": false
         },

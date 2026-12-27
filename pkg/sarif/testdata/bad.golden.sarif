@@ -2498,7 +2498,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 73
+                  "startLine": 143
                 }
               }
             }
@@ -2713,6 +2713,56 @@
           "ruleIndex": 9,
           "level": "error",
           "message": {
+            "text": "Pod tenant-dra/dra-takes-nic: container c sets NVIDIA_VISIBLE_DEVICES=all without requesting a GPU resource"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-dra.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 107
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "e8bea5627df830bcff431af9756be860ac0ee6ed0d8f0c228311e80758436004",
+            "primaryLocationLineHash": "d359a31c577f016b102e2c5db6b64ad3:1"
+          }
+        },
+        {
+          "ruleId": "GPW-009",
+          "ruleIndex": 9,
+          "level": "error",
+          "message": {
+            "text": "Pod tenant-dra/dra-gpu-or-nic: container c sets NVIDIA_VISIBLE_DEVICES=all without requesting a GPU resource"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-dra.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 125
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "93394a84363c0a19a2163ba23a3188349934a330f3effd2da50eede995bfb30d",
+            "primaryLocationLineHash": "7e98efb95cdaeed9985c7eea20f82fc9:1"
+          }
+        },
+        {
+          "ruleId": "GPW-009",
+          "ruleIndex": 9,
+          "level": "error",
+          "message": {
             "text": "Pod tenant-bad/gpu-env: container c sets NVIDIA_VISIBLE_DEVICES=all without requesting a GPU resource"
           },
           "locations": [
@@ -2798,7 +2848,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 73
+                  "startLine": 143
                 }
               }
             }
@@ -5223,7 +5273,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 73
+                  "startLine": 143
                 }
               }
             }
@@ -5706,6 +5756,56 @@
           "partialFingerprints": {
             "gpuwarden/v1": "091e35bc69dfbebfbb9a186836bc305d8d641220876926774b486e7b4224e95d",
             "primaryLocationLineHash": "41fa38af6480dfe5a130e3931ce9bbb5:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-dra/dra-takes-nic: container c does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-dra.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 107
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "0e7f6b101d94c417ba4839988a52a572b701fba00c35411683a6f8888798892a",
+            "primaryLocationLineHash": "42f15b6f713ef62a5c564cd841ac7a55:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-dra/dra-gpu-or-nic: container c does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-dra.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 125
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "9fb14383cad7c999f48a135f8ac0411757a885359e47d5640a64c5174d5d8d01",
+            "primaryLocationLineHash": "28c3deccf85b244b87cdf12205320980:1"
           }
         },
         {
@@ -6738,6 +6838,56 @@
           "ruleIndex": 13,
           "level": "warning",
           "message": {
+            "text": "Pod tenant-dra/dra-takes-nic: container c does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-dra.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 107
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "00ae9e25d090f4a3abcab49ccf78ae4b1598c7598a4e2920a8fc35b84a33dafb",
+            "primaryLocationLineHash": "9670c80b6cbff4fed35ef67ee110808b:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "Pod tenant-dra/dra-gpu-or-nic: container c does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-dra.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 125
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "33f2b829456759da0d486825b33b2a980c123e1fd55d64e9048a29cab377e261",
+            "primaryLocationLineHash": "f314c9f810ea086dff588b34ce3dba32:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
             "text": "DaemonSet gpu-operator/nvidia-dcgm-exporter: container nvidia-dcgm-exporter does not set allowPrivilegeEscalation to false"
           },
           "locations": [
@@ -7598,7 +7748,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 73
+                  "startLine": 143
                 }
               }
             }
@@ -9706,6 +9856,56 @@
           "partialFingerprints": {
             "gpuwarden/v1": "d234a3e77a74f904da3262ca71396a27bece79aef2256f340e3f3011acec626c",
             "primaryLocationLineHash": "83d70a86eb9409feda5c71a36b7c6631:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
+            "text": "Pod tenant-dra/dra-takes-nic: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-dra.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 107
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "5654a89c75c464a6c24f63bed65f32337f26b75b1bd4132c6e8438fec529a44d",
+            "primaryLocationLineHash": "90037ea628ae7b266e3e08a40a02999e:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
+            "text": "Pod tenant-dra/dra-gpu-or-nic: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/gpu-dra.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 125
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "509ab2f2568f09cc84c3c0dee4d1ad6838605b52e56055bab03e39b2c720c084",
+            "primaryLocationLineHash": "7a29ce9fad6ac45db0b7c640408c5517:1"
           }
         },
         {

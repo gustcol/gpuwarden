@@ -103,7 +103,7 @@ const (
 
 // Lookup finds a scenario by name.
 func Lookup(name string) (Info, bool) {
-	for _, s := range slices.Concat(All, ListScenarios, RDMAScenarios) {
+	for _, s := range slices.Concat(All, ListScenarios, RDMAScenarios, CPUScenarios) {
 		if s.Name == name {
 			return s, true
 		}
@@ -151,8 +151,10 @@ type Output struct {
 	Telemetry []telemetry.Record
 	Flows     []correlate.Flow
 	Sacct     string
-	Lists     string         // the list file of a scenario in ListScenarios
+	Lists     string         // the list file of a scenario in ListScenarios or CPUScenarios
 	RDMA      []events.Event // records of a scenario in RDMAScenarios
+	// Events are the records of --events of a scenario in CPUScenarios.
+	Events []events.Event
 	// SacctSpan is the period the sacct output lists, as --sacct-span.
 	SacctSpan correlate.Window
 	Labels    Labels
@@ -277,6 +279,8 @@ func Generate(o Options) (Output, error) {
 	var extraFlows []func(t int)
 
 	switch info.Name {
+	case "cpu-miner-pool", "cpu-miner-quiet", "cpu-miner-slurm", "cpu-miner-throttled", "cpu-miner-nolimit", "cpu-prep", "cpu-prep-tracker":
+		extraFlows = append(extraFlows, g.cpu(info.Name, T))
 	case "benign-solver-metrics":
 		g.find("sci-c").push = true
 	case "benign-training":
@@ -712,6 +716,9 @@ func (g *gen) tick(t int) {
 		if t < j.from || t > to {
 			continue
 		}
+		if j.gpus == 0 {
+			continue // a job without a GPU opens no device
+		}
 		for ni, node := range j.nodes {
 			g.out.Labels.GPUHours += float64(j.gpus) / 60
 			// The process starts a minute after the allocation and is gone a minute before its end.
@@ -772,9 +779,13 @@ func (g *gen) finish(T int) {
 		if len(j.nodes) == 2 {
 			nodes = "slurm-node-[0-1]"
 		}
-		fmt.Fprintf(&b, "%s|%s|%s|gpu|%s|%s|%s|%s|billing=%d,cpu=%d,gres/gpu=%d,mem=%dG,node=%d\n",
+		gres := fmt.Sprintf("gres/gpu=%d,", j.gpus*len(j.nodes))
+		if j.gpus == 0 {
+			gres = "" // sacct lists no GPU entry for such a job
+		}
+		fmt.Fprintf(&b, "%s|%s|%s|gpu|%s|%s|%s|%s|billing=%d,cpu=%d,%smem=%dG,node=%d\n",
 			j.id, j.user, j.account, j.state, g.o.Start.Add(time.Duration(j.from)*tick).Format("2006-01-02T15:04:05"), end, nodes,
-			16*len(j.nodes), 16*len(j.nodes), j.gpus*len(j.nodes), 64*len(j.nodes), len(j.nodes))
+			16*len(j.nodes), 16*len(j.nodes), gres, 64*len(j.nodes), len(j.nodes))
 	}
 	g.out.Sacct = b.String()
 	g.out.SacctSpan = correlate.Window{Start: g.o.Start.UTC(), End: g.o.Start.Add(time.Duration(T) * tick).UTC()}
@@ -791,6 +802,11 @@ func (o Output) Dataset() (*correlate.Dataset, error) {
 	d := correlate.NewDataset()
 	d.AddTelemetry("telemetry.jsonl", o.Telemetry)
 	d.AddFlows("flows.jsonl", o.Flows)
+	if len(o.Events) > 0 {
+		if err := d.AddEvents("events.jsonl", o.Events); err != nil {
+			return nil, err
+		}
+	}
 	if err := d.AddSacct("sacct.txt", o.Sacct, time.UTC); err != nil {
 		return nil, err
 	}

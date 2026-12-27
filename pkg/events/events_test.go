@@ -43,7 +43,7 @@ func samples() []Event {
 	flow := base(KindFlow, "hubble")
 	flow.Flow = &Flow{Direction: "egress", Proto: "tcp", SrcIP: "192.0.2.1", DstIP: "198.51.100.2", SrcPort: 40000, DstPort: 443,
 		DstClass: "public", DstName: "host.test", OpenSeconds: 10, PeerNamespace: "tenant-b", PeerPod: "p", PeerTenant: "tenant-b",
-		Verdict: "forwarded", Bytes: ptr(uint64(0)), Packets: ptr(uint64(3)), Connections: 1, WindowSeconds: 60}
+		Verdict: "forwarded", Bytes: ptr(uint64(0)), BytesReceived: ptr(uint64(0)), Packets: ptr(uint64(3)), Connections: 1, WindowSeconds: 60}
 	proc := base(KindProc, "tetragon")
 	proc.Proc = &Proc{PID: 10, PPID: 1, UID: ptr(0), Binary: "/usr/bin/python", ParentBinary: "/bin/sh", Cgroup: "kubepods"}
 	ctr := base(KindRDMACounter, "rdma_sysfs")

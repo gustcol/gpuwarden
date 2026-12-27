@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -59,6 +60,7 @@ const (
 	IDTelemetry   = "XLR-005" // S7: telemetry stopped or contradicting other layers
 	IDOverShare   = "XLR-006" // waste: more GPUs allocated than agreed; only with Config.Lists
 	IDNewSource   = "XLR-007" // S1: an unusual job shortly after a login from a new source
+	IDCPUMiner    = "XLR-030" // S2: CPU pinned without a GPU, with a pool or quiet connection; only with --events
 	IDHeartbeat   = "XLR-040" // S7: the agent heartbeat shows a gap or a change
 
 	// Only with RDMA input.
@@ -100,6 +102,9 @@ type Entities struct {
 	PeerTenant string `json:"peerTenant,omitempty"`
 	PeerJob    string `json:"peerJob,omitempty"`
 	User       string `json:"user,omitempty"` // XLR-007 only
+	// UnlistedNames is set with the peer "unlisted-name": how many different
+	// DNS names on no list the workload contacted.
+	UnlistedNames int `json:"unlistedNames,omitempty"`
 }
 
 // Window is the time span the evidence covers.
@@ -476,7 +481,7 @@ type RuleInfo struct{ ID, Scenario, Title string }
 // Rules lists the rules in id order.
 func Rules() []RuleInfo {
 	var out []RuleInfo
-	for _, d := range slices.Concat(ruleDefs, []ruleDef{shareRule, accountRule(&Dataset{})}, rdmaRules, []ruleDef{heartbeatRule(&Dataset{})}) {
+	for _, d := range slices.Concat(ruleDefs, []ruleDef{shareRule, accountRule(&Dataset{})}, rdmaRules, []ruleDef{cpuRule, heartbeatRule(&Dataset{})}) {
 		out = append(out, RuleInfo{d.id, d.scenario, d.title})
 	}
 	return out
@@ -494,11 +499,22 @@ func Analyze(ds *Dataset, cfg Config) Report {
 			check = ds.checkMetrics(cfg.Skew)
 			check.apply(&st)
 		}
+		if l == Network && !ds.removed[l] {
+			if n := ds.unlistedNames(cfg); n > 0 {
+				st.Notes = append(st.Notes, fmt.Sprintf("%d DNS name(s) on none of your lists were counted and not kept", n))
+			}
+		}
 		state[l] = st
 		rep.Layers = append(rep.Layers, st)
 	}
 	has := func(l Layer) bool { return state[l].Status == LayerPresent || state[l].Status == LayerDegraded }
 	ix := newIndex(ds, cfg, has)
+	for _, u := range ds.Usage {
+		if x := u.Usage; u.Pod == "" && u.PodUID == "" && u.JobID == "" &&
+			(x.CPULimitCores == nil && x.CPUCores >= 1 || x.CPULimitCores != nil && x.CPUCores >= cpuPinnedShare**x.CPULimitCores) {
+			ix.staticBusy++
+		}
+	}
 	if check.missing {
 		ix.exportGap = check.gap
 	}
@@ -512,9 +528,19 @@ func Analyze(ds *Dataset, cfg Config) Report {
 	if ds.given["rdma"] {
 		defs = append(slices.Clip(defs), rdmaRules...)
 	}
+	if ds.given["events"] {
+		defs = append(slices.Clip(defs), cpuRule)
+	}
 	defs = append(slices.Clip(defs), heartbeatRule(ds))
-	// With events alone nobody asked for the rules that read the layers.
-	eventsOnly := ds.given["events"] && !ds.given["telemetry"] && !ds.given["sacct"] && !ds.given["flows"] && !ds.given["rdma"]
+	// One --events flag feeds XLR-007, with logins and jobs, and XLR-030, with
+	// records of a node. A file for one of them does not ask for the other.
+	// Job records and the options of XLR-007 serve only that rule, so any of
+	// them asks for it.
+	noAccounts := len(ds.Events) == 0 && cfg.History == nil && len(cfg.KnownSources) == 0 && len(cfg.LoginDomains) == 0
+	// With logins and jobs alone nobody asked for the rules that read the
+	// layers either.
+	accountsOnly := ds.eventNode == 0 && len(ds.Events) > 0
+	eventsOnly := accountsOnly && !ds.given["telemetry"] && !ds.given["sacct"] && !ds.given["flows"] && !ds.given["rdma"]
 	for _, d := range defs {
 		st := RuleStatus{ID: d.id, Scenario: d.scenario, Title: d.title}
 		st.Status, st.Reason = d.avail(has)
@@ -527,8 +553,19 @@ func Analyze(ds *Dataset, cfg Config) Report {
 			rep.Rules = append(rep.Rules, st)
 			continue
 		}
+		// Some rules need more of a layer than that it is there.
+		switch {
+		case st.Status == StatusNotEvaluated:
+		case d.id == IDOutflow && noByteCounts(ix.flows):
+			st.Status, st.Reason = StatusNotEvaluated, "needs byte counts, and no flow record says what was sent"
+		case d.id == IDCPUMiner && len(ds.Usage) == 0:
+			st.Status, st.Reason = StatusNotEvaluated, "needs CPU use records (gpuwarden events --from node), and --events held none"
+		}
 		if st.Status == StatusNotEvaluated {
 			st.optional = d.optional || eventsOnly && d.id != IDNewSource
+			if ds.badEvents == "" {
+				st.optional = st.optional || d.id == IDCPUMiner && accountsOnly || d.id == IDNewSource && noAccounts && ds.eventNode > 0
+			}
 			var why []string
 			for _, l := range Layers {
 				if s := state[l]; !has(l) {
@@ -564,12 +601,16 @@ func Analyze(ds *Dataset, cfg Config) Report {
 		if len(why) > 0 {
 			st.Status, st.Reason = StatusDegraded, strings.Join(why, "; ")
 		}
+		if note := ix.staticNote(); note != "" && slices.Contains(d.uses, Network) {
+			out.notes = append(out.notes, note)
+		}
 		st.Findings, st.Notes, st.NotApplicable = len(fs), out.notes, out.na
 		st.DeclaredPlatformPods = out.platformPods
 		rep.Rules = append(rep.Rules, st)
 		rep.Findings = append(rep.Findings, fs...)
 	}
 	corroborate(ix, rep.Findings, cfg.Skew)
+	ix.hideNames(&rep)
 	sort.SliceStable(rep.Findings, func(i, j int) bool {
 		a, b := rep.Findings[i], rep.Findings[j]
 		if a.Severity.Rank() != b.Severity.Rank() {
@@ -587,7 +628,7 @@ func Analyze(ds *Dataset, cfg Config) Report {
 }
 
 func entityKey(e Entities) string {
-	return strings.Join([]string{e.Node, e.Namespace, e.Pod, e.Job, e.Process, e.Peer, e.PeerJob, e.GPU, e.Device, e.Counter, e.PodUID, e.User}, "\x00")
+	return strings.Join([]string{e.Node, e.Namespace, e.Pod, e.Job, e.Process, e.Peer, e.PeerJob, e.GPU, e.Device, e.Counter, e.PodUID, strconv.Itoa(e.UnlistedNames), e.User}, "\x00")
 }
 
 const thinNote = "the evidence is thin, so the severity is capped at low"

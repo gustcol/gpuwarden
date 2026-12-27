@@ -216,3 +216,38 @@ func TestCorrelateTextLogDomain(t *testing.T) {
 		t.Errorf("with the domain: exit %d %s\n%s", code, errOut, out)
 	}
 }
+
+// Whoever gives job records or an option of XLR-007 asks for the rule: with
+// no login it was not run, and the run is incomplete. Node records alone do
+// not ask.
+func TestCorrelateNodeRecordsAndAccountRule(t *testing.T) {
+	telem, sacct, flows := writeScenarioFiles(t, "s3-obvious")
+	clean := []string{"--telemetry", telem, "--sacct", sacct, "--flows", flows, "--platform-tenants", "monitoring", "--slurm-nodes", "slurm-node-[0-1]"}
+	dir := t.TempDir()
+	at := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	node := writeEventFile(t, filepath.Join(dir, "node.jsonl"), []events.Event{{SchemaVersion: events.SchemaVersion, Kind: events.KindUsage,
+		Source: "cadvisor", Time: at, Node: "n1", Namespace: "team-a", Pod: "p", Usage: &events.Usage{CPUCores: 0.5, WindowSeconds: 60}}})
+	jobs := writeEventFile(t, filepath.Join(dir, "jobs.jsonl"), []events.Event{{SchemaVersion: events.SchemaVersion, Kind: events.KindJob,
+		Source: "sacct", Time: at, User: "user-a", JobID: "slurm:1", Job: &events.Job{State: "completed", Start: &at, GPUs: 1}}})
+	known := filepath.Join(dir, "known")
+	if err := os.WriteFile(known, []byte("* 192.0.2.0/24\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name  string
+		extra []string
+		want  int
+	}{
+		{"a node file", nil, 0},
+		{"jobs beside it", []string{"--events", jobs}, 3},
+		{"a history", []string{"--baseline", filepath.Join(dir, "history.json")}, 3},
+		{"known sources", []string{"--known-sources", known}, 3},
+		{"a login domain", []string{"--login-domain", "corp.example"}, 3},
+	} {
+		args := append(append(append([]string(nil), clean...), "--events", node), c.extra...)
+		code, out, errOut := correlateCode(t, args...)
+		if code != c.want || !strings.Contains(out, "XLR-007 NOT EVALUATED") {
+			t.Errorf("%s: exit %d, want %d, %s\n%s", c.name, code, c.want, errOut, out)
+		}
+	}
+}

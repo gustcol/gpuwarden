@@ -55,34 +55,6 @@ type AccountRecord struct {
 	Ref Ref
 }
 
-// LoadEvents reads an events file (docs/events-schema.md) and keeps the logins
-// and jobs. A file that cannot be read in full is not used.
-func (d *Dataset) LoadEvents(path string) error {
-	f, err := openLimited(path)
-	if err == nil {
-		defer f.Close()
-		var evs []events.Event
-		if evs, err = events.ReadAll(f); err == nil {
-			d.AddEvents(path, evs)
-			return nil
-		}
-	}
-	d.given["events"] = true
-	d.badEvents = fmt.Sprintf("the events file %s could not be read", SafeText(path))
-	return fmt.Errorf("%s: %w", SafeText(path), err)
-}
-
-// AddEvents adds the logins and jobs of evs.
-func (d *Dataset) AddEvents(label string, evs []events.Event) {
-	d.given["events"] = true
-	src := d.source(label)
-	for i, e := range evs {
-		if e.Kind == events.KindLogin || e.Kind == events.KindJob {
-			d.Events = append(d.Events, AccountRecord{e, Ref{src, i + 1}})
-		}
-	}
-}
-
 // KnownSource is a source the operator vouches for. User "*" is everybody.
 type KnownSource struct {
 	User string

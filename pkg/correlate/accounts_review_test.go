@@ -428,3 +428,84 @@ func TestNewSourceForgedSpelling(t *testing.T) {
 		}
 	}
 }
+
+// --events feeds two rules. A file for one of them must not leave the run
+// incomplete because of the other.
+func TestEventsForOneRuleOnly(t *testing.T) {
+	usage := events.Event{SchemaVersion: events.SchemaVersion, Kind: events.KindUsage, Source: "cadvisor", Time: t0, Node: "n1", Namespace: "team-a", Pod: "p",
+		Usage: &events.Usage{CPUCores: 1, WindowSeconds: 60}}
+	logins := accountHistory("user-a", "")
+	optional := func(rep Report, id string) bool {
+		st := status(rep, id)
+		return st.Status != StatusNotEvaluated || st.optional
+	}
+	// Telemetry and logins: XLR-030 was not asked for.
+	w := base()
+	ds := w.ds(t)
+	if err := ds.AddEvents("logins.jsonl", logins); err != nil {
+		t.Fatal(err)
+	}
+	if rep := run(t, ds); !optional(rep, IDCPUMiner) || status(rep, IDNewSource).Status != StatusEvaluated {
+		t.Errorf("logins: %+v %+v", status(rep, IDCPUMiner), status(rep, IDNewSource))
+	}
+	// Telemetry and node records: XLR-007 was not asked for.
+	ds = base().ds(t)
+	if err := ds.AddEvents("node.jsonl", []events.Event{usage}); err != nil {
+		t.Fatal(err)
+	}
+	if rep := run(t, ds); !optional(rep, IDNewSource) || status(rep, IDCPUMiner).Status == StatusNotEvaluated {
+		t.Errorf("node records: %+v %+v", status(rep, IDNewSource), status(rep, IDCPUMiner))
+	}
+	// Job records and the options serve only XLR-007, so they ask for it.
+	var jobs []events.Event
+	for _, e := range logins {
+		if e.Kind == events.KindJob {
+			jobs = append(jobs, e)
+		}
+	}
+	for name, c := range map[string]struct {
+		extra []events.Event
+		set   func(*Config)
+		asked bool
+	}{
+		"node records alone":  {nil, func(*Config) {}, false},
+		"with jobs":           {jobs, func(*Config) {}, true},
+		"with a history":      {nil, func(c *Config) { c.History = baseline.New() }, true},
+		"with known sources":  {nil, func(c *Config) { c.KnownSources = []KnownSource{{"*", netip.MustParsePrefix("192.0.2.0/24")}} }, true},
+		"with a login domain": {nil, func(c *Config) { c.LoginDomains = []string{"corp.example"} }, true},
+	} {
+		ds = base().ds(t)
+		if err := ds.AddEvents("node.jsonl", append([]events.Event{usage}, c.extra...)); err != nil {
+			t.Fatal(err)
+		}
+		cfg := DefaultConfig()
+		c.set(&cfg)
+		st := status(Analyze(ds, cfg), IDNewSource)
+		if st.Status != StatusNotEvaluated || st.optional == c.asked {
+			t.Errorf("%s: %s, optional %v", name, st.Status, st.optional)
+		}
+	}
+	// Both in one run: both rules are asked for.
+	ds = base().ds(t)
+	if err := ds.AddEvents("node.jsonl", []events.Event{usage}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ds.AddEvents("logins.jsonl", logins); err != nil {
+		t.Fatal(err)
+	}
+	rep := run(t, ds)
+	if status(rep, IDNewSource).Status != StatusEvaluated || status(rep, IDCPUMiner).Status == StatusNotEvaluated {
+		t.Errorf("both: %+v %+v", status(rep, IDNewSource), status(rep, IDCPUMiner))
+	}
+	if n := strings.Join(rep.Layers[len(rep.Layers)-2].Notes, " "); strings.Contains(n, "kind correlate does not read") {
+		t.Errorf("notes %q", n)
+	}
+	// The rules are listed in id order.
+	var ids []string
+	for _, r := range rep.Rules {
+		ids = append(ids, r.ID)
+	}
+	if !slices.IsSorted(ids) {
+		t.Errorf("rules %v", ids)
+	}
+}

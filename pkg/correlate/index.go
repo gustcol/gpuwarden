@@ -104,10 +104,21 @@ type index struct {
 	// partial conversion; maxSampling is the largest sampling interval.
 	sampled, unsaid, partial int
 	maxSampling              int64
-	start                    time.Time // span of the telemetry
-	end                      time.Time // end of the telemetry, or of the flows if they go on longer
-	telEnd                   time.Time
-	stray                    int // rounds dated far from the rest
+	// polled flows come from socket polling, unresolved ones name a pod that
+	// could not be found, and namedPeers says that a flow carried a DNS name.
+	polled, unresolved int
+	// Records of static pods, which have no UID. They are counted, and those
+	// to a listed pool are reported.
+	staticBusy, staticOutside int
+	staticUnsized             int // of those outside, without a byte count
+	staticBytes               int64
+	staticPool                []Flow
+	unplaced                  int
+	namedPeers                bool
+	start                     time.Time // span of the telemetry
+	end                       time.Time // end of the telemetry, or of the flows if they go on longer
+	telEnd                    time.Time
+	stray                     int // rounds dated far from the rest
 }
 
 func (ix *index) node(name string) *nodeIdx {
@@ -304,7 +315,7 @@ func newIndex(ds *Dataset, cfg Config, has func(Layer) bool) *index {
 		}
 	}
 
-	ix.flows = append([]Flow(nil), ds.Flows...)
+	ix.flows = ix.joinedFlows()
 	sort.SliceStable(ix.flows, func(a, b int) bool { return ix.flows[a].Time.Before(ix.flows[b].Time) })
 	// The same guard as for rounds: a last flow more than a day after the
 	// one before it does not move the end of the recording.
@@ -324,6 +335,9 @@ func newIndex(ds *Dataset, cfg Config, has func(Layer) bool) *index {
 		}
 		if f.Partial {
 			ix.partial++
+		}
+		if f.Polled {
+			ix.polled++
 		}
 		if f.PeerNode != "" {
 			ix.flowNodes[f.PeerNode] = true
@@ -461,6 +475,9 @@ func (ix *index) coverage(uses []Layer) []string {
 		if ix.unsaid > 0 {
 			out = append(out, fmt.Sprintf("%d flow record(s) do not say whether they were sampled, so byte counts and contacts may be incomplete", ix.unsaid))
 		}
+		out = addCount(out, ix.polled, "flow record(s) come from polling sockets, which misses connections that opened and closed between two polls")
+		out = addCount(out, ix.unresolved, "flow record(s) name a pod only by a UID that no pod record has, so they were left out")
+		out = addCount(out, ix.unplaced, "flow record(s) of --events go to an address that is neither known to be inside the cluster nor outside it, so they were left out")
 		if ix.partial > 0 {
 			out = append(out, fmt.Sprintf("%d flow record(s) come from a conversion in which some input records could not be used, so part of the traffic may be missing", ix.partial))
 		}
