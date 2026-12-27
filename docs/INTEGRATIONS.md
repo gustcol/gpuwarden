@@ -1308,6 +1308,11 @@ write events of the [Open Cybersecurity Schema Framework](https://schema.ocsf.io
 release 1.3.0, one JSON object per line. GPUWarden only writes the file.
 Getting it into a product is your pipeline's job.
 
+The same path can be used again: a file GPUWarden wrote is replaced, and any
+other file is left alone with exit 2. This goes for `--openreports` and
+`--policyreport` too. Of a file over 8 MiB only the first and last 4 MiB are
+looked at, so don't edit these files in place.
+
 ```
 gpuwarden scan --live --ocsf scan.jsonl
 gpuwarden anomaly --in telemetry.jsonl --ocsf anomaly.jsonl

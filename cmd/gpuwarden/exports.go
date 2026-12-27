@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -119,7 +120,7 @@ func (e exports) prepare(rulesPath string, otherOutputs ...string) error {
 		if !strings.HasSuffix(strings.ToLower(e.dojo), ".json") {
 			return fmt.Errorf("--defectdojo %s: the file name must end in .json", e.dojo)
 		}
-		if err := replaceable("--defectdojo", e.dojo, report.IsDefectDojoExport); err != nil {
+		if err := replaceable("--defectdojo", e.dojo, report.IsDefectDojoExport, ""); err != nil {
 			return err
 		}
 		if err := e.removeStale(); err != nil {
@@ -127,12 +128,12 @@ func (e exports) prepare(rulesPath string, otherOutputs ...string) error {
 		}
 	}
 	if e.openReports != "" {
-		if err := replaceable("--openreports", e.openReports, report.IsOpenReportsExport); err != nil {
+		if err := replaceable("--openreports", e.openReports, report.IsOpenReportsExport, yamlDocuments); err != nil {
 			return err
 		}
 	}
 	if e.policyReport != "" {
-		return replaceable("--policyreport", e.policyReport, report.IsPolicyReportExport)
+		return replaceable("--policyreport", e.policyReport, report.IsPolicyReportExport, yamlDocuments)
 	}
 	return nil
 }
@@ -147,7 +148,7 @@ func prepareOCSF(path string, others ...string) error {
 	if err := distinct(path, others...); err != nil {
 		return err
 	}
-	if err := replaceable("--ocsf", path, ocsf.IsExport); err != nil {
+	if err := replaceable("--ocsf", path, ocsf.IsExport, jsonLines); err != nil {
 		return err
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -167,13 +168,27 @@ func writeOCSF(path string, data []byte, err error) error {
 	return nil
 }
 
-// maxOwnExport is more than any export; a larger file is not one of ours.
-const maxOwnExport = 256 << 20
+// A file of records, one after another, has no largest size: what tenants run
+// decides it. So a large one is recognized by the whole records in its first
+// and last ownWindow bytes, which are far longer than one record. A shorter file
+// is read whole.
+// It is a variable for the tests.
+var ownWindow int64 = 4 << 20
+
+const (
+	jsonLines     = "\n"      // OCSF events
+	yamlDocuments = "\n---\n" // report objects
+)
+
+// maxOwnDocument is more than a file that is one document can be: DefectDojo
+// refuses to write one over 100 MB.
+const maxOwnDocument = 256 << 20
 
 // replaceable refuses a path an export must not be written to: a symlink, a
 // directory or a device, behind which an old file would survive and look
 // current, and a file GPUWarden did not write. An empty file is free to use.
-func replaceable(flagName, path string, ours func([]byte) bool) error {
+// between parts the records of the format, and is empty for a single document.
+func replaceable(flagName, path string, ours func([]byte) bool, between string) error {
 	info, err := os.Lstat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -185,16 +200,43 @@ func replaceable(flagName, path string, ours func([]byte) bool) error {
 	case info.Size() == 0:
 		return nil
 	}
-	if info.Size() <= maxOwnExport {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return fmt.Errorf("%s: %w", flagName, err)
-		}
-		if ours(data) {
-			return nil
+	own := false
+	switch {
+	case between != "" && info.Size() > 2*ownWindow:
+		own, err = endsAreOurs(path, info.Size(), ours, between)
+	case between != "" || info.Size() <= maxOwnDocument:
+		var data []byte
+		if data, err = os.ReadFile(path); err == nil {
+			own = ours(data)
 		}
 	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", flagName, err)
+	}
+	if own {
+		return nil
+	}
 	return fmt.Errorf("%s %s holds a file GPUWarden did not write: use another name, or remove it yourself", flagName, path)
+}
+
+// endsAreOurs checks the whole records at the start and at the end of a file.
+// The end shows what was added to a file of ours.
+func endsAreOurs(path string, size int64, ours func([]byte) bool, between string) (bool, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	head, tail := make([]byte, ownWindow), make([]byte, ownWindow)
+	if _, err := f.ReadAt(head, 0); err != nil {
+		return false, err
+	}
+	if _, err := f.ReadAt(tail, size-ownWindow); err != nil {
+		return false, err
+	}
+	// Both cuts fall after the line break that ends a record.
+	last, first := bytes.LastIndex(head, []byte(between)), bytes.Index(tail, []byte(between))
+	return last >= 0 && first >= 0 && ours(head[:last+1]) && ours(tail[first+1:]), nil
 }
 
 // distinct refuses one file for two outputs, however the path is spelled.
