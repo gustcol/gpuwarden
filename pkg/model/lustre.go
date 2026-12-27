@@ -10,6 +10,12 @@ import "net/netip"
 const (
 	KindLustreServer  = "LustreServer"  // one, with a LustreServer in spec.server
 	KindLustreNodemap = "LustreNodemap" // one per nodemap, when nodemaps are on
+	// KindLustreFSx is one per Lustre file system of Amazon FSx, with a
+	// LustreFSx in spec.fileSystem.
+	KindLustreFSx = "FSxLustreFileSystem"
+	// KindLustreFSxNone stands for saved lists of AWS that hold no Lustre
+	// file system.
+	KindLustreFSxNone = "FSxFileSystemList"
 
 	KindLustreSettings = "LustreSettings" // it is not known whether nodemaps are on
 	KindLustreGaps     = "LustreInput"    // part of the input was not understood
@@ -28,6 +34,15 @@ type LustreTarget struct {
 	SquashKnown bool   // root_squash was read
 	SquashOff   bool   // user 0 keeps its identity
 	ExemptKnown bool   // nosquash_nids was read
+	Exempt      []LustreNID
+	AdminExempt []string // exempt NIDs that are all declared administration hosts
+}
+
+// LustreFSx is the root squash of one file system of Amazon FSx.
+type LustreFSx struct {
+	SquashKnown bool
+	SquashOff   bool // user 0 keeps its identity
+	Unset       bool // no root squash is configured, which AWS documents as off
 	Exempt      []LustreNID
 	AdminExempt []string // exempt NIDs that are all declared administration hosts
 }

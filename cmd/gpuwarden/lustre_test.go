@@ -60,3 +60,44 @@ func TestSavedScanMessages(t *testing.T) {
 		}
 	}
 }
+
+// Saved output of aws fsx describe-file-systems goes through the same rule.
+func TestScanLustreFSx(t *testing.T) {
+	const bad, good = "../../test/fixtures/lustre/aws-bad", "../../test/fixtures/lustre/aws-good"
+	code, out, _ := capture(t, func() int { return run([]string{"scan", "--lustre-dir", bad}) })
+	if code != 1 || strings.Count(out, "GPW-083") < 3 || !strings.Contains(out, "fs-0123456789abcdef3") ||
+		strings.Contains(out, "fs-0123456789abcdef4") {
+		t.Errorf("bad: exit %d\n%s", code, out)
+	}
+	code, out, _ = capture(t, func() int { return run([]string{"scan", "--lustre-dir", good}) })
+	if code != 0 || !strings.Contains(out, "which user IDs a client sends") {
+		t.Errorf("good: exit %d\n%s", code, out)
+	}
+}
+
+// A list of AWS without a Lustre file system has nothing to judge. It does not
+// pass the rule, and a list that may not be whole is not judged.
+func TestScanLustreFSxNone(t *testing.T) {
+	for name, c := range map[string]struct {
+		file, want string
+		code       int
+	}{
+		"empty list":      {`{"FileSystems":[]}`, "nothing to check", 0},
+		"other types":     {`{"FileSystems":[{"FileSystemId":"fs-1","FileSystemType":"ONTAP"}]}`, "nothing to check", 0},
+		"cut list":        {`{"FileSystems":[],"NextToken":"a"}`, "NextToken", 3},
+		"no key":          {`{}`, "no FileSystems list", 3},
+		"empty file":      {"", "no FileSystems list", 3},
+		"a plain array":   {"[]", "describe-file-systems", 3},
+		"unknown type":    {`{"FileSystems":[{"FileSystemType":"FOO"}]}`, "not known", 3},
+		"byte order mark": {"\xef\xbb\xbf" + `{"FileSystems":[]}`, "describe-file-systems", 3},
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "list.json"), []byte(c.file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, out, errOut := capture(t, func() int { return run([]string{"scan", "--lustre-dir", dir}) })
+		if all := out + errOut; code != c.code || !strings.Contains(all, c.want) || strings.Contains(all, "nodemap.active") {
+			t.Errorf("%s: exit %d\n%s", name, code, all)
+		}
+	}
+}
