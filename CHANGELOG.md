@@ -183,6 +183,10 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- XLR-001 no longer reports the processes of a Slurm job whose `sacct` row shows
+  `gres/shard` or `gres/mps`, or whose `scontrol` record shows shards, as use on
+  a node whose jobs were allocated no GPU. Where the accounting records neither,
+  the finding now says so and how to settle it.
 - `gpuwarden verify b6` no longer passes when an egress NetworkPolicy in
   `tenant-b` is what keeps the client from the exporter. Where an egress policy
   selects the client and none allows all egress, the result is "could not tell".
