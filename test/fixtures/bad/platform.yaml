@@ -59,6 +59,9 @@ metadata:
   labels:
     nvidia.com/mig.config: all-1g.5gb
     nvidia.com/mig.config.state: success
+status:
+  nodeInfo:
+    kubeletVersion: v1.33.4   # GPW-091, with the pull secret in tenant.yaml
 ---
 apiVersion: v1
 kind: Pod

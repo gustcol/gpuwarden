@@ -4,6 +4,7 @@
 package rules_test
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -19,10 +20,11 @@ func TestSlurmCurrentFixtures(t *testing.T) {
 	if len(ids) != 0 || len(skips) != 0 {
 		t.Errorf("current-good: findings %v, skips %v", ids, skips)
 	}
-	// Every rule but the version one: 26.11.1 has no listed flaw.
+	// Every rule but the version one (26.11.1 has no listed flaw) and GPW-124,
+	// which needs namespace/linux where this cluster has no plugin at all.
 	var want []string
 	for _, id := range slurmRuleIDs {
-		if id != "GPW-113" {
+		if id != "GPW-113" && id != "GPW-124" {
 			want = append(want, id)
 		}
 	}
@@ -141,8 +143,8 @@ func TestSlurmSettingForms(t *testing.T) {
 		{"no epilog line before 24.05", allOf(without("Epilog"), release("23.11.11")), "", "GPW-105"},
 
 		// Namespace plugins, new and old names.
-		{"namespace linux", ns("namespace/linux"), "", ""},
-		{"short plugin name", ns("linux"), "", ""},
+		{"namespace linux without namespace.yaml", ns("namespace/linux"), "", "GPW-124"},
+		{"short plugin name", ns("linux"), "", "GPW-124"},
 		{"legacy value under the new key", ns("job_container/tmpfs"), "", ""},
 		{"namespace none", ns("namespace/none"), "GPW-107", ""},
 		{"namespace null", ns("(null)"), "GPW-107", ""},
@@ -189,7 +191,7 @@ func TestSlurmSettingForms(t *testing.T) {
 // setting is never a finding. Every settings rule says the release was not
 // checked, and only real gaps make the scan incomplete.
 func TestSlurmUncheckedRelease(t *testing.T) {
-	const all = "GPW-100,GPW-101,GPW-102,GPW-103,GPW-104,GPW-105,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-111,GPW-112,GPW-114,GPW-130"
+	const all = "GPW-100,GPW-101,GPW-102,GPW-103,GPW-104,GPW-105,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-111,GPW-112,GPW-114,GPW-123,GPW-124,GPW-130"
 	for _, v := range []string{"27.05.0", "unknown", "(null)"} {
 		got, unjudged, unchecked := slurmVerdict(t, copyFixture(t, "current-good", release(v)))
 		if got != "" || unjudged != "" || unchecked != all {
@@ -203,7 +205,7 @@ func TestSlurmUncheckedRelease(t *testing.T) {
 	// A value that is printed is still judged. The bad cgroup.conf leaves
 	// ConstrainDevices out, so GPW-100 is not among them.
 	got, unjudged, _ := slurmVerdict(t, copyFixture(t, "current-bad", allOf(release("27.05.0"), without("MetricsType"))))
-	if want := "GPW-101,GPW-102,GPW-103,GPW-104,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-111,GPW-112,GPW-115,GPW-116,GPW-117,GPW-118,GPW-119,GPW-130"; got != want {
+	if want := "GPW-101,GPW-102,GPW-103,GPW-104,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-111,GPW-112,GPW-115,GPW-116,GPW-117,GPW-118,GPW-119,GPW-123,GPW-130"; got != want {
 		t.Errorf("27.05 bad: want %q, got %q", want, got)
 	}
 	if want := "GPW-100,GPW-105,GPW-114"; unjudged != want {
@@ -243,6 +245,16 @@ func TestSlurmMessagesNameTheCurrentKeys(t *testing.T) {
 	for id, want := range map[string]string{"GPW-103": "Exclusive is NO", "GPW-107": "NamespaceType is unset"} {
 		if !strings.Contains(msgs[id], want) {
 			t.Errorf("%s: want %q in %q", id, want, msgs[id])
+		}
+	}
+}
+
+// The fixture that holds a finding of both rules.
+func TestSlurmIsolationFixture(t *testing.T) {
+	ids, _ := slurmScan(t, slurmFixtures+"isolation")
+	for _, want := range []string{"GPW-123", "GPW-124"} {
+		if !slices.Contains(ids, want) {
+			t.Errorf("want %s, got %v", want, ids)
 		}
 	}
 }

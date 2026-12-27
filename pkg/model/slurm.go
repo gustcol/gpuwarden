@@ -21,6 +21,8 @@ const (
 	// KindSlurmContainerConf is the config of a container tool of the nodes,
 	// named after its file.
 	KindSlurmContainerConf = "SlurmContainerConf"
+	// KindSlurmNamespaceConf is what namespace.yaml gives the nodes.
+	KindSlurmNamespaceConf = "SlurmNamespaceConf"
 )
 
 // NewSlurm builds a Slurm resource.

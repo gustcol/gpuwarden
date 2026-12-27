@@ -101,6 +101,9 @@ type Options struct {
 	// the operator says run confidential workloads. They are one way to claim
 	// confidential computing, and the rules for it fire only under a claim.
 	ConfidentialNamespaces []string
+	// KubeletConfigs are the saved kubelet configurations of
+	// --kubelet-config, nil when none were given. GPW-091 reads them.
+	KubeletConfigs *model.KubeletConfigs
 	// ConfidentialHandlers are RuntimeClass handlers that count as
 	// confidential next to the built-in ones.
 	ConfidentialHandlers []string
@@ -161,6 +164,7 @@ var checkNeeds = map[string][]string{
 	"secnet-no-policy":       {kindNetDef, kindMultiNetPolicy, "Pod"},
 	"gpu-share-tenants":      {"Pod"},
 	"inference-open-server":  {"NetworkPolicy", kindCiliumPolicy, kindCiliumClusterPol},
+	"inference-shared-cache": {"NetworkPolicy"},
 	"gpu-metrics-open":       {"NetworkPolicy", kindCiliumPolicy, kindCiliumClusterPol},
 }
 
@@ -208,6 +212,8 @@ var checkPartial = map[string][]string{
 	// The Namespace object says that a file holds the namespace's policies,
 	// and admin policies turn a finding into a note.
 	"inference-open-server": {"Namespace", "AdminNetworkPolicy", "BaselineAdminNetworkPolicy", "ClusterNetworkPolicy"},
+	// Its labels say which namespaces a policy admits.
+	"inference-shared-cache": {"Namespace", "AdminNetworkPolicy", "BaselineAdminNetworkPolicy", "ClusterNetworkPolicy"},
 	// Services publish an exporter beyond its pod, and the exporter's config
 	// file is in a ConfigMap.
 	"gpu-metrics-open": {"Namespace", "AdminNetworkPolicy", "BaselineAdminNetworkPolicy", "ClusterNetworkPolicy", "Service", "ConfigMap"},
@@ -322,6 +328,9 @@ func Incomplete(skips []Skip) bool {
 // scope is what checks get besides the object: who counts as a tenant, the
 // platform, and the owner index.
 type scope struct {
+	kubelet *model.KubeletConfigs
+	// openRule says that GPW-066 is among the rules of the scan.
+	openRule bool
 	platform string
 	owners   *ownerIndex
 	// fromCluster mirrors Options.FromCluster.
@@ -443,7 +452,7 @@ func newScope(resources []model.Resource, o Options) *scope {
 		}
 		looks = platformSystem(resources, claimed)
 	}
-	sc := &scope{system: system, looksPlatform: looks, unchecked: systemFilter(resources, o), platform: o.Platform,
+	sc := &scope{kubelet: o.KubeletConfigs, system: system, looksPlatform: looks, unchecked: systemFilter(resources, o), platform: o.Platform,
 		fromCluster: o.FromCluster, notCollected: o.NotCollected, tenantPatterns: o.TenantNamespaces, gpuDrivers: o.GPUDrivers,
 		confidentialPatterns: o.ConfidentialNamespaces, confidentialHandlers: o.ConfidentialHandlers,
 		ordinaryHandlers: o.OrdinaryHandlers, includeSystem: o.IncludeSystem, namespaces: o.Namespaces, declared: map[string]bool{},

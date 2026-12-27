@@ -71,7 +71,9 @@ rule details and known limits.
   SEV-SNP reports and one real NVIDIA token.
 - `gpuwarden events` turns saved `sacct` output, Kubernetes objects and audit
   log, SSH logins and process lists into [event records](events-schema.md#saved-records).
-  No rule reads them yet.
+  `correlate` reads the jobs and logins to look for
+  [stolen accounts](CORRELATE.md#stolen-accounts-xlr-007). No rule reads the
+  process starts yet.
 - `gpuwarden flows --from netobserv` converts flow logs of the Network
   Observability operator (Kafka or Loki JSON) for `correlate --flows`. Offline
   and read only. It has run on exports of a small lab cluster. Sampled data is
@@ -567,7 +569,7 @@ accounts: {}               # Slurm accounts, not used by scan
 ```
 
 Grouping changes who counts as "another tenant" for GPW-035 to 038, 048, 058,
-059, 065 and 068. A finding that is still reported keeps its fingerprint and
+059, 065, 068, 091 and 092. A finding that is still reported keeps its fingerprint and
 reads the same as without grouping, except that GPW-068 leaves the volumes of
 the same tenant out of its message. Every other rule stays per namespace. For
 example, a service account of `red-training` with power over `red-serving` is
@@ -1497,7 +1499,7 @@ GPW-056 checks the versions of the GPU stack (see
 | --- | --- | --- |
 | GPW-056 | high, critical when a matched flaw is rated critical | Container Toolkit, GPU Operator, GPU driver, KAI Scheduler, containerd, CRI-O, DCGM, DCGM Exporter, Ray, Kubeflow Pipelines, Kubeflow Model Registry, KubeVirt, NVSentinel, YuniKorn, Volcano, Argo Workflows, vLLM, SGLang, Triton or Dynamo at a version with a published isolation flaw. One finding per component and version; inference servers (Ray included), and schedulers and platform services outside system and `--platform-namespaces` namespaces, get one per namespace and never more than high in a tenant namespace |
 
-Rules GPW-062 to GPW-066 cover GPU sharing layers, network volumes and inference
+Rules GPW-062 to GPW-066 and GPW-092 cover GPU sharing layers, network volumes and inference
 servers. They judge tenant namespaces only, not platform ones:
 
 | Rule | Severity | What it reports |
@@ -1507,6 +1509,7 @@ servers. They judge tenant namespaces only, not platform ones:
 | GPW-064 | medium | inference server that sets `VLLM_SERVER_DEV_MODE` to a number other than 0; `VLLM_ALLOW_RUNTIME_LORA_UPDATING` with `--enable-lora`; `DYN_ENABLE_FRONTEND_ADMIN_API` with a `DYN_FRONTEND_ADMIN_HOST` that is not loopback or comes from `status.podIP` or `status.hostIP`; or Triton `--model-control-mode=explicit` without restricting `model-repository` on each protocol that is on |
 | GPW-065 | medium | two or more tenant namespaces ask the same product (HAMi, Volcano vGPU or KAI Scheduler) for part of a GPU |
 | GPW-066 | medium, high for Ollama | vLLM, SGLang, Triton, Text Generation Inference, Ollama or the Dynamo frontend that asks callers for no key or certificate, on a port that no NetworkPolicy keeps other namespaces from |
+| GPW-092 | low | vLLM or SGLang with prompt caching on that the NetworkPolicies let two or more tenants call, where GPW-066 has no finding ([shared prompt cache](#shared-prompt-cache-gpw-092)) |
 
 Notes on these rules:
 
@@ -1623,6 +1626,58 @@ each project documents it:
   it does not read, Calico's cluster wide policies in a live scan, or custom
   resources that create these servers. It does not send a request to the
   server.
+
+### Shared prompt cache (GPW-092)
+
+vLLM and SGLang reuse the work of a prompt that starts the same as an earlier
+one, whoever sent it. A caller can time responses and learn what others sent
+([vLLM advisory](https://github.com/vllm-project/vllm/security/advisories/GHSA-4qjh-9fv9-r85r)).
+Where GPW-066 reports such a server, its message says so, there is no second
+finding, and GPW-092 is noted as "reported with GPW-066" instead of passing.
+GPW-092 covers the rest: servers behind an API key or a NetworkPolicy, and
+servers in platform namespaces, which GPW-066 does not judge.
+
+It reports when caching is on and the NetworkPolicies that let callers reach
+the server's port name two or more tenants by namespace name or label. A
+server in a tenant namespace counts its own tenant, so one other is enough.
+There is one finding for each server. Two servers in one container are judged
+apart, each with its own port, cache setting and callers. It names up to 10 of the namespaces and
+counts the rest. A finding you have accepted comes back when the tenants
+change.
+
+A namespace you have not declared counts as a tenant, so declare the namespace
+of a gateway or of monitoring with `--platform-namespaces`. vLLM serves
+`/metrics` on the API port, so a policy that lets Prometheus in names its
+namespace.
+
+- A policy that lets every namespace in, or no policy at all, names nobody.
+  That is a "does not cover" note, not a finding.
+- A policy that selects namespaces by label can only be matched against the
+  Namespace objects in the input. In a file scan, and with `--namespace`, the
+  rule says so instead of passing.
+- Caching counts as on when the command says so
+  (`--enable-prefix-caching`), or when the image is the project's own and its
+  tag shows a release that has it on by default: vLLM 0.8.0 or later (0.7, and
+  0.6.6 and up, with `VLLM_USE_V1=1`) and SGLang 0.4 or later. With `latest`,
+  another image, a `--config` file, or an option that may select vLLM's old
+  engine (0.8 to 0.10), a pooling task, or in SGLang `--enable-mis`,
+  deterministic inference or the `dual_chunk_flash_attn` backend, the answer is
+  a "may be on" note. `--no-enable-prefix-caching` and `--disable-radix-cache`
+  turn it off, and so does SGLang's `--disaggregation-mode decode` without
+  `--disaggregation-decode-enable-radix-cache`.
+- A vLLM or SGLang image whose command is not read, such as a start script, is
+  noted as not covered.
+- Which key a caller uses can't be seen, and neither can a `cache_salt` that
+  a client sends or a gateway adds. The finding stays with one. vLLM says
+  [the salt is not an isolation boundary](https://docs.vllm.ai/en/stable/usage/security/).
+- A server behind another container of its pod, such as a proxy, gets a "may
+  be on" note, since what the proxy adds is not read.
+
+Not seen: caching that a model turns off by itself, or a model that makes vLLM
+use its old engine, caches that servers share with each other (SGLang HiCache
+storage, KV connectors), Services or gateways in front of the pod, and callers
+that only a Cilium or another policy admits. The rule reads settings and was
+not tried against a running server.
 
 ### GPU metrics exporters (GPW-067)
 
@@ -1753,7 +1808,7 @@ Things worth knowing about these rules:
   scanned like any other one, and unlike system namespaces they are not
   skipped. What changes for them:
   - They are not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056
-    to 066, 068, 072, 078, 079, 081 and 082: they are not counted among the tenants that use GPUs or share a
+    to 066, 068, 072, 078, 079, 081, 082, 091 and 092: they are not counted among the tenants that use GPUs or share a
     network, their workloads and service accounts do not get the tenant
     findings, and a flawed component in them is ranked as part of the platform.
   - GPU sharing configs and the Multus config in them are read as the
@@ -1974,6 +2029,78 @@ id (network cards), and so are USB host devices.
 
 It was written from the KubeVirt 1.9.1 and 1.10.0 source and tried on made-up
 objects only, not on a cluster with passthrough GPUs.
+
+### Private images reused across tenants (GPW-091)
+
+| Rule | Severity | What it reports |
+| --- | --- | --- |
+| GPW-091 | medium | Pods of a tenant use `imagePullSecrets`, and on some node the kubelet starts an image that is already there without checking who asks. One finding per tenant namespace |
+
+An image stays on a node after the pod that pulled it. A kubelet that does not
+check credentials again starts it for another tenant's pod that names it with
+`imagePullPolicy` `IfNotPresent` or `Never`. That pod needs no secret.
+
+Setting `imagePullPolicy: Always` on your own pods does not protect the image,
+though many people think it does. The policy that counts is the one of the pod
+that wants to reuse the image, and whoever writes that pod chooses it.
+
+Either of these closes it:
+
+- the `AlwaysPullImages` admission plugin, which sets `Always` on every pod
+- a kubelet 1.35 or newer with `imagePullCredentialsVerificationPolicy:
+  AlwaysVerify`. On 1.33 and 1.34 the feature gate
+  `KubeletEnsureSecretPulledImages` has to be on as well
+
+The default policy is not enough on its own. It checks images pulled since the
+check was turned on. Images that were on the node before, by an upgrade to 1.35
+or by turning the gate on, have no pull record and stay open to everyone until
+they are removed. The scan can't see which those are, so such a node is listed
+as not covered and the rule does not pass for it.
+
+We tried this on kind. On 1.34.0 the other tenant's pod started the image, also
+after the owner had run it with `Always`, and `AlwaysPullImages` stopped it. On
+1.35.0 the default stopped it and `NeverVerify` opened it again. A pod of the
+other tenant with `Always` was refused in every case.
+
+The scan reads the kubelet release from the Node objects, and whether
+`AlwaysPullImages` is on from the `kube-apiserver` pods. A managed control
+plane has no such pods, so the finding then says that the plugin could not be
+seen. To read the kubelet settings, save them in a folder, one file for each
+node, named after the node:
+
+```bash
+mkdir kubelets
+for n in $(kubectl get nodes -o name); do
+  kubectl get --raw "/api/v1/nodes/${n#node/}/proxy/configz" > "kubelets/${n#node/}.json"
+done
+gpuwarden scan --live --kubelet-config kubelets
+```
+
+This needs the right to `get` `nodes/proxy`, which is a strong one since it
+reaches the kubelet API. An administrator can run the loop once. The scanner
+and the agent need no new right. A node's `config.yaml` also works, as
+`<node>.yaml`, but it does not show settings given as kubelet flags or in files
+of `--config-dir`. It can show that a node is open. A node that looks closed
+there is listed as not covered.
+
+Only the verification policy and the feature gates are read, and nothing else
+of a file is printed. A node without a file is judged by its release. Older
+than 1.35 counts as not checking. 1.35 or newer is listed as not covered, so
+the rule does not pass for it without its file. A file that can't be read, or
+that names an unknown policy, leaves its node unjudged and the scan incomplete.
+
+Not seen: images that were put on a node in another way, credentials that the
+node itself has for a registry, an admission policy that sets `Always` in place
+of the plugin, and the images of `preloadedImagesVerificationAllowlist`. Taints
+and node selectors are not counted, since a tenant writes its own tolerations.
+A pod with a pull secret may also use public images, which the scan can't tell
+apart. On OpenShift every service account gets a pull secret for the internal
+registry, so a pod that has no other secret counts only for images of that
+registry. That is known by the name, `<account>-dockercfg-` and five
+characters. A tenant that gives its own secret such a name is not reported. Image volumes count like container images. With the plugin on in
+every API server pod that was read, but fewer such pods than control-plane
+nodes, the scan says that it does not know. The rule was not run on a managed
+platform or on OpenShift.
 
 ## Confidential computing checks
 
@@ -2360,7 +2487,8 @@ bin/gpuwarden scan --slurm-dir test/fixtures/slurm/bad      # saved output, offl
 
 `--slurm` runs `scontrol show config`, `scontrol show partition -a -o` and
 `scontrol show node -a -o` (each with a 30 second timeout), then reads
-`cgroup.conf` and `gres.conf` from the directory of the `SLURM_CONF` path the
+`cgroup.conf`, `gres.conf` and, with `namespace/linux`, `namespace.yaml` from
+the directory of the `SLURM_CONF` path the
 config reports (`/etc/slurm` if it prints none), only if they are readable. It
 never writes and never submits a job. If the files cannot be read, the cgroup
 section of `scontrol show config` stands in for `cgroup.conf`.
@@ -2374,6 +2502,7 @@ section of `scontrol show config` stands in for `cgroup.conf`.
 | `scontrol-show-node.txt` | `scontrol show node -a -o` |
 | `cgroup.conf` | the file (optional if the config shows the cgroup section) |
 | `gres.conf` | the file (optional, an extra hint about which nodes have GPUs) |
+| `namespace.yaml` | the file (needed when `NamespaceType` is `namespace/linux`) |
 | `apptainer.conf`, `singularity.conf`, `enroot.conf`, `enroot.conf.d/`, `plugstack.conf`, `plugstack.conf.d/` | optional, from the nodes (see [Container tools on the nodes](#container-tools-on-the-nodes)) |
 
 Save with `-a`. Without it, `scontrol` leaves out hidden partitions, and those
@@ -2414,6 +2543,8 @@ The Slurm rules live in `pkg/rules/slurm.yaml` and are numbered from GPW-100:
 | GPW-117 | high | `ENROOT_DATA_PATH` is one directory for every user |
 | GPW-118 | high | `ENROOT_CACHE_PATH` or `ENROOT_CONFIG_PATH` is one directory for every user |
 | GPW-119 | medium | Pyxis has its `runtime_path` under a directory every user can write |
+| GPW-123 | medium | From Slurm 26.11: nodes have `shard` GRES and `ConstrainDeviceMemory` or `ConstrainDevices` is not `yes`, or `TaskPlugin` has no `task/cgroup`. One finding for each node ([isolation settings](#slurm-isolation-settings)) |
+| GPW-124 | medium | `NamespaceType=namespace/linux` and `namespace.yaml` leaves `/tmp` or `/dev/shm` shared on a node ([isolation settings](#slurm-isolation-settings)) |
 | GPW-130 | low | no TLS for Slurm's own traffic (see [Encryption settings](#encryption-settings)) |
 
 GPW-103 follows the Slurm documentation: with `select/cons_tres`, jobs of
@@ -2438,7 +2569,7 @@ matter:
 | | 25.05 to 25.11 | `ExclusiveTopo=YES` is not judged: a `topology.yaml` replaces `TopologyPlugin`, which is still printed |
 | | 26.05 and newer | `Exclusive=NO`, `NODE`, `USER` or `TOPO`; `OverSubscribe` no longer says `EXCLUSIVE` |
 | `SelectTypeParameters` | all checked | no line when unset |
-| cgroup settings in `scontrol show config` | all checked | `yes` or `no`, always printed; `ConstrainDeviceMemory` is new in 26.11 and no rule reads it |
+| cgroup settings in `scontrol show config` | all checked | `yes` or `no`, always printed; `ConstrainDeviceMemory` is new in 26.11 (GPW-123) |
 
 The other values the rules read (`ProctrackType`, `TaskPlugin`, `PrologFlags`,
 `PrivateData`, `AccountingStorageEnforce`, `SLURM_CONF`, `SLURM_VERSION`, the
@@ -2499,9 +2630,59 @@ file or command output over its limit (64 MiB for `scontrol` output, 4 MiB for
 What it does not do: it reads configuration only. It does not look at job
 scripts, what an Epilog does (GPW-105 only checks that one is set), PAM setup
 such as `pam_slurm_adopt`, which directories
-`namespace.yaml` or `job_container.conf` make private, GPU driver state, or
+`job_container.conf` makes private, GPU driver state, or
 whether `ConstrainDevices` really holds on a node. Settings a node overrides
 locally (a node specific `cgroup.conf`) are not seen.
+
+### Slurm isolation settings
+
+**GPU memory of shards (GPW-123).** Slurm 26.11 can limit the GPU memory of a
+`shard` job with `ConstrainDeviceMemory=yes`
+([cgroup.conf](https://slurm.schedmd.com/cgroup.conf.html),
+[sharding](https://slurm.schedmd.com/gres.html#shard_device_memory)). The rule
+says nothing on older releases, which don't have the setting; GPW-110 reports
+shards there. A clean result means the limit is asked for, not that it works:
+it needs cgroup/v2, Linux 6.14 or newer and a GPU driver that uses the `dmem`
+controller. The files only show part of that: `CgroupPlugin=cgroup/v1` or
+`disabled`, and `DmemRegion=off` for a GPU in `gres.conf`, are reported. Kernel
+and driver are not seen. It does not cover `mps`, and it gives no fault
+isolation, so GPW-110 stays.
+
+With `CgroupPlugin=autodetect`, which is the default, the files don't show
+whether a node runs cgroup/v2. An `Include` line in `cgroup.conf` is not
+followed. In both cases the scan lists the rule as not covered, so it does not
+read as passed. Set `CgroupPlugin=cgroup/v2` to say what the nodes run.
+
+Slurm lists limits of its own. Unified memory, such as from
+`cudaMallocManaged()`, is not counted against the limit, so a job can get
+around it. MIG instances are not limited: where the type of a GPU GRES is a MIG
+profile such as `1g.10gb`, the scan is incomplete for this rule.
+
+**Private directories (GPW-124).** With `namespace/linux`, the file
+[`namespace.yaml`](https://slurm.schedmd.com/namespace.yaml.html) decides what
+a job gets, node by node. The rule reports nodes where the plugin is off (no
+`base_path`, or `none`) or where `dirs` or `dir_confs` leave out `/tmp` or
+`/dev/shm`. It does not judge, and the scan is incomplete, when the file is
+missing or has keys the rules don't know, when a node that would be reported
+has an `init_script` or `clone_ns_script` that may mount the directories
+itself, or when `dir_confs` is used before 26.05.
+
+The process, IPC and user namespaces (`clone_ns_flags`) are not judged. They
+are off unless listed, so by default jobs on one node see each other's
+processes and System V IPC objects. `job_container.conf` of the `tmpfs`
+plugins is not read, and neither is `namespace.yaml` from the ConfigMaps of a
+Slurm cluster in Kubernetes.
+
+**HTTP logins.** 26.11 adds `SlurmrestdHttpAuthParameters` and
+`HttpAuthParameters` of `slurmdbd`. No rule reads them: left unset, the
+requests that need a login are refused. GPW-114 covers the metrics of
+`slurmctld`, which can be open.
+
+Both rules were tried on a Slurm 26.11.1 built from source, on one node
+without a GPU: for nine `namespace.yaml` files the findings matched what a job
+saw of the node's `/tmp` and `/dev/shm`. With `ConstrainDeviceMemory=yes` that
+`slurmd` only warned that the device had no `dmem` region and ran the job
+without a limit. The limit itself was not tried on a GPU.
 
 ### Container tools on the nodes
 

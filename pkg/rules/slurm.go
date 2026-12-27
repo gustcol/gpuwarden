@@ -41,6 +41,8 @@ var slurmNeeds = map[string][]string{
 	"slurm-constrain-cores":   {model.KindSlurmCgroup},
 	"slurm-partition-access":  {model.KindSlurmPartition, model.KindSlurmNode},
 	"slurm-tls":               {model.KindSlurmConfig},
+	"slurm-shard-memory":      {model.KindSlurmConfig, model.KindSlurmNode, model.KindSlurmCgroup},
+	"slurm-namespace-dirs":    {model.KindSlurmConfig},
 }
 
 func init() {
@@ -58,6 +60,8 @@ func init() {
 	checks["slurm-constrain-cores"] = checkSlurmConstrainCoresRAM
 	checks["slurm-partition-access"] = checkSlurmPartitionAccess
 	checks["slurm-tls"] = slurmScopedCheck(checkSlurmTLS)
+	checks["slurm-shard-memory"] = slurmConfigCheck(checkSlurmShardMemory)
+	checks["slurm-namespace-dirs"] = slurmConfigCheck(checkSlurmNamespaceDirs)
 	for k, v := range slurmNeeds {
 		checkNeeds[k] = v
 	}
@@ -453,14 +457,9 @@ func gresNames(gres string) map[string]bool {
 	return out
 }
 
-// checkSlurmSharedGPU (GPW-110): shard and mps let several jobs, possibly of
-// different tenants, use one physical GPU. There is one finding for each node,
-// so one that was accepted stays accepted when another node starts sharing.
-func checkSlurmSharedGPU(_ model.Resource, all []model.Resource) []string {
-	gpu, unnamed := slurmGPUNodes(all)
-	if len(gpu) == 0 && !unnamed {
-		return nil
-	}
+// slurmSharingNodes says which nodes have shard or mps GRES. The name ""
+// stands for every GPU node.
+func slurmSharingNodes(all []model.Resource) map[string]map[string]bool {
 	shared := map[string]map[string]bool{} // by node, which kinds
 	note := func(node, kind string) {
 		if shared[node] == nil {
@@ -498,6 +497,19 @@ func checkSlurmSharedGPU(_ model.Resource, all []model.Resource) []string {
 			}
 		}
 	}
+	return shared
+}
+
+// checkSlurmSharedGPU (GPW-110): shard and mps let several jobs, possibly of
+// different tenants, use one physical GPU. There is one finding for each node,
+// so one that was accepted stays accepted when another node starts sharing.
+func checkSlurmSharedGPU(_ model.Resource, all []model.Resource) []string {
+	gpu, unnamed := slurmGPUNodes(all)
+	if len(gpu) == 0 && !unnamed {
+		return nil
+	}
+	shared := slurmSharingNodes(all)
+	const everyNode = ""
 	nodes := make([]string, 0, len(shared))
 	for n := range shared {
 		nodes = append(nodes, n)

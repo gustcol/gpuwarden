@@ -7,7 +7,8 @@ collector for network flows. `gpuwarden flows` converts NetObserv exports,
 and it has run on those of a small lab cluster
 ([what ran](flows-schema.md#what-has-run)). Read the numbers below as a test
 that the code does what the rules say. They are not evidence that it detects a real
-attack.
+attack. A [small Kubernetes lab](../lab/k8s-abuse/README.md) acts out four
+cases and lists what each rule caught.
 
 ## What it is
 
@@ -710,10 +711,11 @@ no job. That is often just the day: an administrator logs in while a cron job
 runs. The rule is `degraded` when a user with a verified login and no job would
 match a job user without a domain or a prefix such as `oidc:` or `CORP\`.
 Unverified lines alone give a note that names `--login-domain` and exit 0, so
-that a forged line cannot make a run incomplete. The exception is a run in
-which no login at all matches a job user as written, as at a site with text
-logs only that all carry a domain: that is `degraded` too. Names that differ in
-any other way get the note and nothing more.
+that a forged line cannot make a run incomplete. The exception is a run with
+no verified login at all in which no login matches a job user as written, as at
+a site with text logs only that all carry a domain: that is `degraded` too. In
+such a run one forged line is enough for that.
+Names that differ in any other way get the note and nothing more.
 
 A note also says when 10 or more users log in from one network, since a proxy
 looks like that.
@@ -727,7 +729,8 @@ looks like that.
 Both need jobs in 10 earlier hours over 7 days or more. A GPU count of -1 means
 that the size is not known, as for a resource claim or a pod known from the
 audit log only. It is not 0: such a job is judged by its time only, and size is
-judged only against 10 earlier jobs that say theirs. A job is judged by its
+judged only against 10 earlier jobs that say theirs. A note says when it was
+not. A job is judged by its
 submit time, or by its start time when the record has no submit time, as from
 `sacct`; a job that waited in the queue then counts when it ran.
 

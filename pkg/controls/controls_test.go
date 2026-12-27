@@ -616,7 +616,7 @@ func TestPlatformNamespacesLeaveOnlyTheirRulesOpen(t *testing.T) {
 		"SP 800-53 AC-6":  {"GPW-042", "GPW-051", "GPW-054"},
 		"SP 800-53 SC-39": nil,
 		// Volumes and pods of a declared namespace are no tenant's.
-		"SP 800-53 SC-4": {"GPW-035", "GPW-036", "GPW-048", "GPW-065", "GPW-068", "GPW-072"},
+		"SP 800-53 SC-4": {"GPW-035", "GPW-036", "GPW-048", "GPW-065", "GPW-068", "GPW-072", "GPW-092"},
 		"SP 800-53 CM-6": {"GPW-039"},
 	} {
 		var open []string
@@ -833,7 +833,7 @@ func TestTenantGroupingLeavesItsRulesOpen(t *testing.T) {
 			aiAccess:             nil,
 			"SP 800-53 AC-6":     nil,
 			"SP 800-53 AC-4(21)": {"GPW-058", "GPW-059"},
-			"SP 800-53 SC-4":     {"GPW-035", "GPW-036", "GPW-048", "GPW-065", "GPW-068"},
+			"SP 800-53 SC-4":     {"GPW-035", "GPW-036", "GPW-048", "GPW-065", "GPW-068", "GPW-092"},
 		} {
 			a := find(t, res, control)
 			var open []string

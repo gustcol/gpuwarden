@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 88,
+    "ruleCount": 90,
     "bySeverity": {
       "critical": 10,
       "high": 40,
-      "low": 7,
-      "medium": 31
+      "low": 8,
+      "medium": 32
     },
     "rules": [
       {
@@ -831,6 +831,28 @@
         "check": "kubevirt-passthrough"
       },
       {
+        "id": "GPW-091",
+        "title": "Private images can be reused by another tenant",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "image-reuse"
+      },
+      {
+        "id": "GPW-092",
+        "title": "Tenants share the prompt cache of an inference server",
+        "severity": "low",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "inference-shared-cache"
+      },
+      {
         "id": "GPW-300",
         "title": "Pod in a confidential namespace does not use a confidential runtime class",
         "severity": "high",
@@ -987,13 +1009,13 @@
     ]
   },
   "summary": {
-    "resources": 134,
-    "findings": 350,
+    "resources": 136,
+    "findings": 355,
     "bySeverity": {
       "critical": 23,
       "high": 93,
-      "low": 45,
-      "medium": 189
+      "low": 47,
+      "medium": 192
     }
   },
   "findings": [
@@ -4279,6 +4301,24 @@
       "ruleId": "GPW-012",
       "severity": "medium",
       "title": "Container can run as root",
+      "namespace": "tenant-pool",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "tenant-pool",
+        "name": "vllm-shared",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container vllm does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:9ab4cf2015a39bcc14f277979e93a5af44cc7b56c8c2a51ff4e0d07a645c26ae"
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
       "namespace": "tenant-queue",
       "resource": {
         "kind": "Pod",
@@ -5030,6 +5070,24 @@
         "tenant-isolation/privilege"
       ],
       "fingerprint": "v1:999f956909ff73475690f50135e84ce79093af8601739739d22d41739cba618f"
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-pool",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "tenant-pool",
+        "name": "vllm-shared",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container vllm does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:394831e17df1f9dc7b1e8ea25dde27d18b77af872e497957bd4bd6e4dc799447"
     },
     {
       "ruleId": "GPW-013",
@@ -6248,7 +6306,7 @@
         "name": "vllm-open",
         "apiVersion": "apps/v1"
       },
-      "message": "container vllm serves vLLM on port 8000 with no --api-key or VLLM_API_KEY, and the namespace has no NetworkPolicy",
+      "message": "container vllm serves vLLM on port 8000 with no --api-key or VLLM_API_KEY, and the namespace has no NetworkPolicy. Those callers also share one prompt cache, so response times can show one what another sent",
       "remediation": "Allow ingress to the server only from the callers that need it, with a NetworkPolicy, or bind it to loopback behind an authenticating proxy. A key helps too (--api-key, VLLM_API_KEY, API_KEY), but vLLM's covers only the /v1, /v2, /inference and /cohere paths, so keep the NetworkPolicy. Ollama has no key at all.",
       "controls": [
         "tenant-isolation/network"
@@ -6308,6 +6366,24 @@
         "tenant-isolation/storage"
       ],
       "fingerprint": "v1:3485658676bbbf03b120b1cee4cf3a4560574a0bce6e86c7847305f5e55dc7a2"
+    },
+    {
+      "ruleId": "GPW-091",
+      "severity": "medium",
+      "title": "Private images can be reused by another tenant",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "tenant-bad",
+        "apiVersion": "v1"
+      },
+      "message": "pods here use imagePullSecrets (registry.access.redhat.com/ubi9/ubi-minimal), and on 1 of 7 nodes the kubelet does not check who may use an image that is already there, so another tenant's pod can start it: mig-node (kubelet v1.33.4); whether AlwaysPullImages is on could not be seen, because the API server is not a pod the scan read (check its --enable-admission-plugins, or the settings of your provider)",
+      "remediation": "Turn on the AlwaysPullImages admission plugin, or set imagePullCredentialsVerificationPolicy AlwaysVerify on every kubelet of 1.35 or newer. The default policy does not protect images that were on a node before the check was turned on, so remove those if you keep it. Setting imagePullPolicy Always on your own pods does not protect their images.",
+      "controls": [
+        "tenant-isolation/node"
+      ],
+      "fingerprint": "v1:b17cdafd419bd552e599c1673d714e88d4440b14eb4642c5d3a511a0989d3008"
     },
     {
       "ruleId": "GPW-301",
@@ -7205,6 +7281,24 @@
       "ruleId": "GPW-017",
       "severity": "low",
       "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-pool",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "tenant-pool",
+        "name": "vllm-shared",
+        "apiVersion": "apps/v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ],
+      "fingerprint": "v1:92197b45c69895279aa09d6f0fceba0118ecf50dd73c1b1694183ae3c0990474"
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
       "namespace": "tenant-queue",
       "resource": {
         "kind": "Pod",
@@ -7272,6 +7366,24 @@
         "tenant-isolation/admission"
       ],
       "fingerprint": "v1:6019915ccc3290fbe6ed6a7388b5e948310f99bd3e5f29809085a1704680f1f9"
+    },
+    {
+      "ruleId": "GPW-092",
+      "severity": "low",
+      "title": "Tenants share the prompt cache of an inference server",
+      "namespace": "tenant-pool",
+      "resource": {
+        "kind": "Deployment",
+        "namespace": "tenant-pool",
+        "name": "vllm-shared",
+        "apiVersion": "apps/v1"
+      },
+      "message": "container vllm serves vLLM with its prompt cache on, and NetworkPolicy vllm-shared-callers lets tenant-blue, tenant-red call it: tenants share one cache, and response times can show one what another sent. A cache_salt that a client sends or a gateway adds is not seen. Declare a gateway or monitoring namespace with --platform-namespaces, or it counts as a tenant",
+      "remediation": "Run one server for each tenant, or let a gateway add a salt for each tenant to every request and keep tenants from reaching the server past it. vLLM itself does not call the salt an isolation boundary. Declare the namespace of a gateway or of monitoring with --platform-namespaces. Turning the cache off (--no-enable-prefix-caching for vLLM, --disable-radix-cache for SGLang) ends the sharing too, and costs speed.",
+      "controls": [
+        "tenant-isolation/network"
+      ],
+      "fingerprint": "v1:067c03834ab82553d2332f2ee38bdb203c0322a1b54c49b76acaf046ae4bf002"
     },
     {
       "ruleId": "GPW-321",

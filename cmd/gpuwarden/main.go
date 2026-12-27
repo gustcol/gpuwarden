@@ -364,7 +364,7 @@ func scan(args []string) (code int) {
 	platformFlag := fs.String("platform", "auto", "kubernetes, openshift or auto")
 	openshift := fs.Bool("openshift", false, "alias for --platform openshift")
 	var platformNS nameList
-	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081 and 082, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047, 052 and 081; comma list, repeatable")
+	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081, 082, 091 and 092, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047, 052 and 081; comma list, repeatable")
 	var platformSubjects nameList
 	fs.Var(&platformSubjects, "platform-subjects", "users and groups you declare to belong to the platform, as User:name or Group:name, exact names: their grants don't stop --tenant-label from being used; comma list, repeatable")
 	var slurmNS nameList
@@ -379,6 +379,7 @@ func scan(args []string) (code int) {
 	ufmDir := fs.String("ufm-dir", "", "folder saved by gpuwarden collect-ufm, with tenants.yaml")
 	lustreDir := fs.String("lustre-dir", "", "directory with saved output of lctl get_param from Lustre metadata servers or of aws fsx describe-file-systems and, optionally, "+collect.NFSFileAdminHosts)
 	nvlinkDir := fs.String("nvlink-dir", "", "directory with saved nv show sdn partition output of one NVLink domain, and tenants.yaml")
+	kubeletDir := fs.String("kubelet-config", "", "with --dir or --live: directory with saved kubelet configurations, one <node name>.json (configz) or .yaml (config.yaml) for each node, for GPW-091")
 	nfsDir := fs.String("nfs-dir", "", "directory with a saved "+collect.NFSFileExports+" from an NFS server and, optionally, "+collect.NFSFileAdminHosts)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file for --live (passed to the CLI as --kubeconfig)")
 	kctx := fs.String("context", "", "kubeconfig context for --live (passed to the CLI as --context)")
@@ -503,6 +504,10 @@ func scan(args []string) (code int) {
 		}
 	}
 
+	if *kubeletDir != "" && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "" || *lustreDir != "" || *nvlinkDir != "") {
+		fmt.Fprintln(os.Stderr, "error: --kubelet-config goes with --dir or --live")
+		return 2
+	}
 	if *nvlinkDir != "" {
 		return scanNVLink(savedScan{dir: *nvlinkDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "" || *lustreDir != "",
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
@@ -608,6 +613,12 @@ func scan(args []string) (code int) {
 		fmt.Fprintf(os.Stderr, "users and groups declared with --platform-subjects, trusted not to write the tenant label: %s\n",
 			collect.Escaped(strings.Join(opts.PlatformSubjects, ", ")))
 	}
+	if *kubeletDir != "" {
+		if opts.KubeletConfigs, err = collect.KubeletConfigDir(*kubeletDir); err != nil {
+			fmt.Fprintln(os.Stderr, "error: --kubelet-config:", err)
+			return 2
+		}
+	}
 	opts.FromCluster = *live
 	opts.SystemNamespaces = systemNS.list()
 	if *namespace != "" {
@@ -618,7 +629,7 @@ func scan(args []string) (code int) {
 	var ignored *report.IgnoredFiles
 	podsCut := false // a live scan that has none of the pods
 	if len(opts.PlatformNamespaces) > 0 {
-		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081 and 082: %s\n",
+		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081, 082, 091 and 092: %s\n",
 			strings.Join(opts.PlatformNamespaces, ", "))
 	}
 	source, sourceType, sourceLoc := "dir:"+*dir, "dir", *dir

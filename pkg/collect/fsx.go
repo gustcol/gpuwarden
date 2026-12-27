@@ -38,8 +38,9 @@ type fsxOutput struct {
 
 // isFSx tells what AWS printed from the output of lctl get_param, which never
 // starts with a brace. A file named .json is meant as the former, also when it
-// is empty or cannot be read.
+// is empty or cannot be read. A byte order mark does not hide the brace.
 func isFSx(name string, data []byte) bool {
+	data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
 	return bytes.HasPrefix(bytes.TrimSpace(data), []byte("{")) || strings.HasSuffix(strings.ToLower(name), ".json")
 }
 

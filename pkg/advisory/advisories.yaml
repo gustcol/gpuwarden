@@ -463,6 +463,15 @@ advisories:
     source: https://github.com/vllm-project/vllm/security/advisories/GHSA-rh6f-3x46-j33q
     checked: 2026-12-23
   - component: vllm
+    cves: [GHSA-v4m4-rqwx-8x3x]
+    from: "0.22.0"
+    fixed: "0.33.0"
+    affected: ">= 0.22.0, < 0.33.0"
+    severity: low
+    condition: "GHSA-v4m4-rqwx-8x3x matters where requests carry cache_salt and the Rust frontend serves them"
+    source: https://github.com/vllm-project/vllm/security/advisories/GHSA-v4m4-rqwx-8x3x
+    checked: 2026-12-27
+  - component: vllm
     cves: [CVE-2026-105752]
     fixed: "0.30.0"
     affected: "< 0.30.0"

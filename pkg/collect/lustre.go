@@ -68,7 +68,7 @@ func LustreFromDir(dir string) (*Result, error) {
 
 	l := &lustreState{g: &g, admins: admins, nodemaps: map[string]*lustreNodemap{}, targets: map[string]*lustreTarget{}, fsxTargets: map[string]*lustreTarget{}, seen: map[string]string{},
 		patterns: map[string]bool{}}
-	files, total, lctl, aws := 0, 0, 0, 0
+	files, total, lctl, aws, awsGaps := 0, 0, 0, 0, 0
 	for _, e := range entries {
 		name := e.Name()
 		if strings.HasPrefix(name, ".") || name == NFSFileAdminHosts {
@@ -90,7 +90,9 @@ func LustreFromDir(dir string) (*Result, error) {
 		}
 		if isFSx(name, data) {
 			aws++
+			before := len(g)
 			l.fsx(Printable(name), data)
+			awsGaps += len(g) - before
 			continue
 		}
 		lctl++
@@ -98,12 +100,15 @@ func LustreFromDir(dir string) (*Result, error) {
 	}
 
 	res.Resources = l.fsxResources()
+	// The lists of AWS were read in full and name no Lustre file system.
+	none := model.Resource{"kind": model.KindLustreFSxNone, "metadata": map[string]any{"name": "lustre"}}
+	noFSx := aws > 0 && awsGaps == 0 && len(res.Resources) == 0
 	// With saved lists of AWS only, the servers of lctl are not missed. A list
 	// that was read in full and has no Lustre file system leaves nothing to
 	// judge.
 	if aws > 0 && lctl == 0 && len(res.Resources) == 0 {
 		if len(g) == 0 {
-			res.Resources = []model.Resource{{"kind": model.KindLustreFSxNone, "metadata": map[string]any{"name": "lustre"}}}
+			res.Resources = []model.Resource{none}
 		} else {
 			res.NotCollected[model.KindLustreSettings] = true
 			res.Details[model.KindLustreSettings] = g.String()
@@ -149,6 +154,9 @@ func LustreFromDir(dir string) (*Result, error) {
 				"spec":     map[string]any{"nodemap": nm},
 			})
 		}
+	}
+	if noFSx && lctl > 0 {
+		res.Resources = append(res.Resources, none)
 	}
 	if len(g) > 0 {
 		res.PartlyRead[model.KindLustreGaps] = true
