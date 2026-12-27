@@ -36,9 +36,13 @@ func statDevice(path string) (DevNode, error) {
 	if !ok {
 		return DevNode{}, errNoStat
 	}
-	rdev := uint64(st.Rdev) //nolint:unconvert // the type differs between architectures
-	// Linux dev_t encoding, see makedev(3).
-	major := uint32(((rdev >> 8) & 0xfff) | ((rdev >> 32) &^ 0xfff))
-	minor := uint32((rdev & 0xff) | ((rdev >> 12) &^ 0xff))
-	return DevNode{CharDev: fi.Mode()&os.ModeCharDevice != 0, Major: major, Minor: minor}, nil
+	major, minor := devNumbers(uint64(st.Rdev))      //nolint:unconvert // the type differs between architectures
+	devMajor, devMinor := devNumbers(uint64(st.Dev)) //nolint:unconvert // the same
+	return DevNode{CharDev: fi.Mode()&os.ModeCharDevice != 0, Major: major, Minor: minor,
+		DevMajor: devMajor, DevMinor: devMinor, Inode: uint64(st.Ino)}, nil //nolint:unconvert // the same
+}
+
+// devNumbers splits a Linux dev_t, see makedev(3).
+func devNumbers(dev uint64) (major, minor uint32) {
+	return uint32(((dev >> 8) & 0xfff) | ((dev >> 32) &^ 0xfff)), uint32((dev & 0xff) | ((dev >> 12) &^ 0xff))
 }

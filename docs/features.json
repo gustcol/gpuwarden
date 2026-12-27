@@ -214,7 +214,7 @@
         {
           "title": "GPU use nobody requested",
           "text": "Reports pods that use a GPU without a request, processes in an unknown pod and use that no pod on the node explains.",
-          "limit": "Kubernetes only so far. On Slurm nodes the agent records processes but not GPU load.",
+          "limit": "Kubernetes only. On Slurm nodes `correlate` looks for use outside a job, from the records of an agent run with `--slurm-node`.",
           "doc": "TELEMETRY.md#anomaly-model",
           "command": "gpuwarden anomaly --in telemetry.jsonl"
         },
@@ -287,7 +287,7 @@
         {
           "title": "Silenced monitoring",
           "text": "Notices when a node's records stop while its network traffic goes on, when GPU load and processes contradict each other, and when an agent goes silent.",
-          "limit": "On a cluster with only Slurm nodes a run always ends as incomplete, because GPU load of Slurm jobs isn't recorded yet.",
+          "limit": "On Slurm nodes the GPU load is recorded only by an agent run with `--slurm-node`. Without it, a cluster with only Slurm nodes always ends as incomplete.",
           "doc": "CORRELATE.md#rules"
         },
         {

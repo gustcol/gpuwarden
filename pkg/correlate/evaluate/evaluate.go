@@ -29,9 +29,9 @@ import (
 
 // DefaultSeeds are the seeds of the reported evaluation. The rules and their
 // thresholds were written and adjusted with seeds 1 to 3 only. Seeds 101 to
-// 105 and 201 to 205 were used for earlier reported runs and are spent: the
-// rules changed after each.
-var DefaultSeeds = []int64{301, 302, 303, 304, 305}
+// 105, 201 to 205, 301 to 305 and 401 to 405 were used for earlier reported runs and are
+// spent: the rules changed after each.
+var DefaultSeeds = []int64{501, 502, 503, 504, 505}
 
 // Variant is one detector configuration of the ablation.
 type Variant struct {

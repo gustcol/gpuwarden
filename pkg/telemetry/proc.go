@@ -7,11 +7,13 @@ import (
 	"bufio"
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"maps"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -46,9 +48,15 @@ type ProcHit struct {
 	ContainerID string
 	Cgroup      string // CgroupKubepods, CgroupHost or CgroupUnjudged
 	Comm, Exe   string // /proc/<pid>/comm and the target of /proc/<pid>/exe
-	SlurmJob    string // Slurm job cgroup, see ParseSlurmCgroup
-	GPUMinors   []int  // device numbers of the GPUs held, from stat
-	CapMinors   []int  // device numbers of the nvidia-caps devices held
+	// ExeVerified: the running program is the node's file at Exe.
+	ExeVerified, ExeMismatch bool
+	SlurmJob                 string // Slurm job cgroup, see ParseSlurmCgroup
+	GPUMinors                []int  // device numbers of the GPUs held, from stat
+	CapMinors                []int  // device numbers of the nvidia-caps devices held
+	// Only with ScanOptions.Slurm: the step of the job cgroup, why a cgroup
+	// that looks like Slurm's names no job, and when the process started.
+	SlurmStep, SlurmReason string
+	Start                  *time.Time
 	// UID is the real user ID, from /proc/<pid>/status, nil if not read. The
 	// real one, so that a setuid program keeps the ID of who ran it.
 	UID *int
@@ -67,6 +75,9 @@ type ProcScan struct {
 	// UnreadablePods counts those of them in a pod, by pod UID from the
 	// cgroup, which stays readable.
 	UnreadablePods map[string]int
+	// UnreadableJobs counts those in a Slurm job cgroup, by job, only with
+	// ScanOptions.Slurm.
+	UnreadableJobs map[string]int
 	Scanned        int
 	// HostMountNS is the number of the mount namespace of the node's init,
 	// 0 if PID 1 is not known to be that init or cannot be read.
@@ -78,11 +89,15 @@ type ProcScan struct {
 const initPIDNS = "pid:[4026531836]"
 
 // DevNode is what stat says about a file: whether it is a character device
-// and, if so, its major number.
+// and, if so, its numbers, and which file it is: the numbers of the file system
+// that holds it and its inode there.
 type DevNode struct {
 	CharDev bool
 	Major   uint32
 	Minor   uint32
+
+	DevMajor, DevMinor uint32
+	Inode              uint64
 }
 
 // ScanOptions makes the system calls of a scan replaceable in tests.
@@ -99,6 +114,9 @@ type ScanOptions struct {
 	// SameFiles says whether two threads share one file table. False when it
 	// cannot be told.
 	SameFiles func(a, b int) bool
+	// SameFile says whether the two paths end at one file (device and inode),
+	// and whether that could be told.
+	SameFile func(running, onDisk string) (same, checked bool)
 	// FilesBudget bounds the look at all fd directories, 4s if zero, and
 	// Budget the closer look at pod processes, 2s if zero. Below zero there
 	// is no time at all.
@@ -106,6 +124,9 @@ type ScanOptions struct {
 	// Turn counts the rounds, so that another pod goes first each time.
 	Turn int
 	Now  func() time.Time
+	// Slurm gives the processes of Slurm jobs the closer look of pod
+	// processes and fills the fields that are only for them.
+	Slurm bool
 }
 
 var errNoStat = errors.New("device stat not available")
@@ -245,6 +266,7 @@ var (
 	slurmScopeRe = regexp.MustCompile(`^(?:.+_)?slurmstepd\.scope$`)
 	slurmV1Re    = regexp.MustCompile(`^/slurm(?:_[^/]+)?/uid_[0-9]+/job_([0-9]+)(?:/|$)`)
 	slurmJobRe   = regexp.MustCompile(`^(?:job_([0-9]+)|(s[0-9A-HJKMNP-TV-Z]{13}))$`)
+	slurmStepRe  = regexp.MustCompile(`^step_([0-9]{1,10}|batch|extern|interactive)$`)
 )
 
 // cgroupPath removes the leading "/.." steps of a path that climbs out of the
@@ -274,14 +296,29 @@ func cgroupPath(p string) (string, bool) {
 //
 // A changed CgroupPrepend, or slurmd inside a container, is not recognized.
 func ParseSlurmCgroup(content string) string {
-	job := ""
+	job, _, _ := parseSlurm(content)
+	return job
+}
+
+// Why a cgroup that looks like Slurm's names no job.
+const (
+	slurmConflict = "conflict"       // two hierarchies name different jobs
+	slurmLayout   = "unknown-layout" // not a place where Slurm creates job cgroups
+)
+
+// parseSlurm is ParseSlurmCgroup with the step of the job, "" when the path
+// names none or the hierarchies disagree on it. reason is set when there is no
+// job although the path looks like one of Slurm.
+func parseSlurm(content string) (job, step, reason string) {
+	steps, looks := map[string]bool{}, false
 	for _, line := range strings.Split(content, "\n") {
 		f := strings.SplitN(line, ":", 3)
 		if len(f) != 3 {
 			continue
 		}
-		found := ""
+		found, rest := "", ""
 		path, climbed := cgroupPath(f[2])
+		looks = looks || strings.Contains(path, "slurmstepd.scope") || strings.HasPrefix(path, "/slurm/") || strings.HasPrefix(path, "/slurm_")
 		if f[0] == "0" && f[1] == "" {
 			seg := strings.Split(path, "/")
 			if climbed && len(seg) > 1 && slurmScopeRe.MatchString(seg[1]) {
@@ -290,21 +327,33 @@ func ParseSlurmCgroup(content string) string {
 			if len(seg) >= 5 && seg[0] == "" && strings.HasSuffix(seg[1], ".slice") && seg[1] != "user.slice" && !strings.HasPrefix(seg[1], "user-") &&
 				slurmScopeRe.MatchString(seg[2]) && strings.HasPrefix(seg[4], "step_") {
 				if m := slurmJobRe.FindStringSubmatch(seg[3]); m != nil {
-					found = m[1] + m[2]
+					found, rest = m[1]+m[2], seg[4]
 				}
 			}
 		} else if m := slurmV1Re.FindStringSubmatch(path); m != nil {
 			found = m[1]
+			rest, _, _ = strings.Cut(path[len(m[0]):], "/")
 		}
 		if found == "" {
 			continue
 		}
 		if job != "" && job != found {
-			return ""
+			return "", "", slurmConflict
 		}
 		job = found
+		if m := slurmStepRe.FindStringSubmatch(rest); m != nil {
+			steps[m[1]] = true
+		}
 	}
-	return job
+	if job == "" && looks {
+		reason = slurmLayout
+	}
+	if len(steps) == 1 {
+		for s := range steps {
+			step = s
+		}
+	}
+	return job, step, reason
 }
 
 // capsMajor returns the major of the nvidia-caps devices, 0 if there is none.
@@ -360,7 +409,9 @@ func ScanProc(root string) (ProcScan, error) {
 //
 // A process in a pod cgroup with no GPU among those files gets a closer look:
 // the files of threads that do not share the main thread's table, and the
-// device paths in maps, which stay after the descriptor is closed.
+// device paths in maps, which stay after the descriptor is closed. With
+// opt.Slurm the processes of Slurm jobs get it too, and their threads are read
+// also when a GPU was seen, because which GPU a job holds matters.
 //
 // A tenant decides how many files, threads and mappings its processes have, so
 // all of them are read a few at a time, what is kept of them is bounded, and
@@ -396,15 +447,26 @@ func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 	s.share(groups(procs, func(*process) bool { return true }), opt.FilesBudget, func(p *process, deadline time.Time) bool {
 		return s.files(p, filepath.Join(s.dir(p), "fd"), deadline) != fdLate
 	})
-	pods := groups(procs, func(p *process) bool { return p.pod && !p.blind && len(p.minors) == 0 })
-	for _, g := range pods {
+	// A pod is judged by whether it holds a GPU, so one found is enough. A
+	// Slurm job is judged by which GPUs it holds, so its threads are read
+	// also when one was found, and after a failed read.
+	deeper := groups(procs, func(p *process) bool {
+		return p.pod && !p.blind && len(p.minors) == 0 || opt.Slurm && p.slurmJob != ""
+	})
+	for _, g := range deeper {
 		for _, p := range g {
 			p.threads = s.countThreads(p)
 		}
-		// Those with few threads first: they are quick.
-		sort.SliceStable(g, func(i, j int) bool { return g[i].threads < g[j].threads })
+		// Those with no GPU seen first, then those with few threads: they
+		// are quick.
+		sort.SliceStable(g, func(i, j int) bool {
+			if a, b := len(g[i].minors) > 0, len(g[j].minors) > 0; a != b {
+				return b
+			}
+			return g[i].threads < g[j].threads
+		})
 	}
-	s.share(pods, opt.Budget, s.closer)
+	s.share(deeper, opt.Budget, s.closer)
 	// In a PID namespace of its own, PID 1 is a container's first process.
 	// Neither its number nor its systemd may pass for the node's.
 	if ns, err := opt.Readlink(filepath.Join(root, "1", "ns", "pid")); err == nil && ns == initPIDNS {
@@ -424,6 +486,12 @@ func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 					res.UnreadablePods = map[string]int{}
 				}
 				res.UnreadablePods[p.uid]++
+			}
+			if opt.Slurm && p.slurmJob != "" {
+				if res.UnreadableJobs == nil {
+					res.UnreadableJobs = map[string]int{}
+				}
+				res.UnreadableJobs[p.slurmJob]++
 			}
 		}
 		if len(p.seen) > 0 {
@@ -446,6 +514,9 @@ const (
 	maxDevices   = 64       // device names kept of a process, GPUs and others each
 	maxDeviceLen = 256
 	maxNames     = 4 << 20 // bytes of device names and exe paths kept
+	maxStat      = 1 << 20 // of /proc/stat
+	// File systems with GPU device nodes that maps lines are looked up in.
+	maxNodeSystems = 16
 )
 
 // Dir is an open directory, read a batch at a time.
@@ -491,6 +562,9 @@ func (opt *ScanOptions) defaults() {
 	if opt.SameFiles == nil {
 		opt.SameFiles = sameFiles
 	}
+	if opt.SameFile == nil {
+		opt.SameFile = sameFile
+	}
 	if opt.Now == nil {
 		opt.Now = time.Now
 	}
@@ -506,11 +580,17 @@ type scanner struct {
 	// Whether PID 1 is the node's init, and its initClimbs.
 	nodeInit  bool
 	initClimb [2]int
-	root      string
-	opt       ScanOptions
-	majors    map[uint32]bool
-	caps      uint32
-	names     int // bytes of names kept
+	gpuNodes  map[fileID]int // the files of GPU device nodes, see nodeOf
+	nodesRead bool
+	// nodeSystems is how maps names the file systems of gpuNodes.
+	nodeSystems [][]byte
+	root        string
+	opt         ScanOptions
+	majors      map[uint32]bool
+	caps        uint32
+	names       int // bytes of names kept
+	boot        int64
+	booted      bool // boot was looked up
 }
 
 type process struct {
@@ -521,6 +601,8 @@ type process struct {
 	pid               int
 	uid, container    string
 	slurmJob          string
+	slurmStep         string
+	slurmReason       string
 	pod, kubepods     bool
 	unjudged          bool // see CgroupUnjudged
 	hasCgroup         bool
@@ -552,7 +634,7 @@ func (s *scanner) cgroup(p *process) {
 	var kind string
 	p.uid, p.container, kind = PodCgroup(cg)
 	if p.uid == "" {
-		p.slurmJob = ParseSlurmCgroup(cg)
+		p.slurmJob, p.slurmStep, p.slurmReason = parseSlurm(cg)
 	}
 	// A job in Slurm's own place stays a job, whatever it made below it.
 	if p.slurmJob == "" {
@@ -642,6 +724,12 @@ func (s *scanner) each(dir string, f func(name string) bool) error {
 // keep adds a device name to what is held of p, within the bounds. The names
 // of GPUs have room of their own, so that others cannot crowd them out.
 func (s *scanner) keep(p *process, name string, gpu bool) {
+	// Of a Slurm job a name that is too long is kept cut, so that the record
+	// with the job and the device numbers is still written.
+	if len(name) > maxDeviceLen && s.opt.Slurm && p.slurmJob != "" {
+		p.blind = true
+		name = strings.ToValidUTF8(name[:maxDeviceLen], "")
+	}
 	if p.seen[name] {
 		return
 	}
@@ -692,10 +780,13 @@ func (s *scanner) files(p *process, dir string, deadline time.Time) int {
 				gpu := node.Major == nvidiaMajor && node.Minor < minorModeset
 				switch {
 				case gpu:
-					if p.minors == nil {
-						p.minors = map[int]bool{}
+					p.holds(int(node.Minor))
+					// The node's own /dev first, so that its file system
+					// has a place whatever the containers hold.
+					if s.opt.Slurm {
+						s.readNodes()
 					}
-					p.minors[int(node.Minor)] = true
+					s.learn(node)
 				case s.caps != 0 && node.Major == s.caps && len(p.capMinors) < maxDevices:
 					if p.capMinors == nil {
 						p.capMinors = map[int]bool{}
@@ -736,7 +827,9 @@ func (s *scanner) closer(p *process, deadline time.Time) bool {
 	if !s.threadFiles(p, deadline) {
 		return false
 	}
-	if len(p.minors) > 0 {
+	// A pod is judged by whether it holds a GPU. Of a job it matters which,
+	// and it can hold one open and another only as a mapping.
+	if len(p.minors) > 0 && !s.inJob(p) {
 		return true
 	}
 	return s.mappings(p, deadline)
@@ -838,10 +931,11 @@ func (s *scanner) maps(p *process, path string, deadline time.Time) (found, ok b
 			if dev := mappedDevice(line); dev != "" {
 				if errors.Is(err, bufio.ErrBufferFull) {
 					p.blind = true
-				} else if !p.seen[dev] {
-					s.keep(p, dev, gpuNameRe.MatchString(dev))
-					p.match = MatchPath
+				} else {
+					s.mapped(p, line, dev)
 				}
+			} else if s.inJob(p) {
+				s.mappedByOtherName(p, line)
 			}
 		}
 		long = errors.Is(err, bufio.ErrBufferFull)
@@ -855,9 +949,113 @@ func (s *scanner) maps(p *process, path string, deadline time.Time) (found, ok b
 	}
 }
 
-// mappedDevice returns the /dev/nvidia path of a line of maps, or "". A
-// mapping names the file system of the node, not the device, so only the path
-// can tell.
+// mapped adds the device of one line of maps. A mapping does not name the
+// device number: it names the file, by file system and inode. Of a job that file
+// is looked up among the GPU device nodes. A GPU mapping that is none of them may
+// be of any GPU, so the process counts as not read.
+func (s *scanner) mapped(p *process, line []byte, dev string) {
+	gpu := gpuNameRe.MatchString(dev)
+	if s.inJob(p) {
+		if gpu {
+			if minor, ok := s.nodeOf(line); ok {
+				p.holds(minor)
+				s.keep(p, dev, true)
+				return
+			}
+			p.blind, p.match = true, MatchPath
+		} else if len(p.minors) > 0 {
+			// nvidiactl and the like say no more than the GPU did.
+			return
+		}
+	}
+	if !p.seen[dev] {
+		s.keep(p, dev, gpu)
+		p.match = MatchPath
+	}
+}
+
+func (s *scanner) inJob(p *process) bool { return s.opt.Slurm && p.slurmJob != "" }
+
+func (p *process) holds(minor int) {
+	if p.minors == nil {
+		p.minors = map[int]bool{}
+	}
+	p.minors[minor] = true
+}
+
+// mappedByOtherName adds the GPU of a line of maps whose path does not say that
+// it is one: a device node can be bound or made under any name. Only lines on a
+// file system that holds a GPU device node are looked at closer, which leaves
+// out nearly all of them. The path is the tenant's and is not kept.
+func (s *scanner) mappedByOtherName(p *process, line []byte) {
+	s.readNodes()
+	if !slices.ContainsFunc(s.nodeSystems, func(key []byte) bool { return bytes.Contains(line, key) }) {
+		return
+	}
+	if minor, ok := s.nodeOf(line); ok && !p.minors[minor] {
+		p.holds(minor)
+		s.keep(p, "/dev/nvidia"+strconv.Itoa(minor), true)
+	}
+}
+
+// fileID is which file a descriptor or a mapping is of.
+type fileID struct {
+	major, minor uint32
+	inode        uint64
+}
+
+// learn keeps which GPU the file of a device node is.
+func (s *scanner) learn(n DevNode) {
+	if n.Inode == 0 {
+		return
+	}
+	if s.gpuNodes == nil {
+		s.gpuNodes = map[fileID]int{}
+	}
+	s.gpuNodes[fileID{n.DevMajor, n.DevMinor, n.Inode}] = int(n.Minor)
+	// As maps writes it.
+	key := []byte(fmt.Sprintf(" %02x:%02x ", n.DevMajor, n.DevMinor))
+	if len(s.nodeSystems) < maxNodeSystems && !slices.ContainsFunc(s.nodeSystems, func(k []byte) bool { return bytes.Equal(k, key) }) {
+		s.nodeSystems = append(s.nodeSystems, key)
+	}
+}
+
+// readNodes learns the GPU device nodes of the node, in the /dev that the first
+// process sees.
+func (s *scanner) readNodes() {
+	if s.nodesRead {
+		return
+	}
+	s.nodesRead = true
+	for i := range maxDevices {
+		n, err := s.opt.Stat(filepath.Join(s.root, "1", "root", "dev", "nvidia"+strconv.Itoa(i)))
+		if err == nil && n.CharDev && n.Major == nvidiaMajor && n.Minor < minorModeset {
+			s.learn(n)
+		}
+	}
+}
+
+// nodeOf says which GPU the file of a line of maps is. It knows the device
+// nodes of the node, in the /dev that the first process sees, and those that a
+// descriptor of any process was open on.
+func (s *scanner) nodeOf(line []byte) (int, bool) {
+	s.readNodes()
+	f := bytes.Fields(line)
+	if len(f) < 5 {
+		return 0, false
+	}
+	major, minor, ok := strings.Cut(string(f[3]), ":")
+	a, errA := strconv.ParseUint(major, 16, 32)
+	b, errB := strconv.ParseUint(minor, 16, 32)
+	inode, errI := strconv.ParseUint(string(f[4]), 10, 64)
+	if !ok || errA != nil || errB != nil || errI != nil {
+		return 0, false
+	}
+	n, found := s.gpuNodes[fileID{uint32(a), uint32(b), inode}]
+	return n, found
+}
+
+// mappedDevice returns the /dev/nvidia path of a line of maps, or "".
 func mappedDevice(line []byte) string {
 	i := bytes.IndexByte(line, '/')
 	if i < 0 || !bytes.HasPrefix(line[i:], []byte("/dev/nvidia")) || len(bytes.Fields(line[:i])) != 5 {
@@ -884,7 +1082,13 @@ func (s *scanner) hit(p *process) ProcHit {
 			if p.unjudged {
 				hit.Cgroup = CgroupUnjudged
 			}
+			if s.opt.Slurm {
+				hit.SlurmStep, hit.SlurmReason = p.slurmStep, p.slurmReason
+			}
 		}
+	}
+	if s.opt.Slurm {
+		hit.Start = s.startedAt(p)
 	}
 	// The pod, job and device fields keep what was read earlier in the round,
 	// also when the process is gone by now: without them the process of a pod
@@ -896,6 +1100,13 @@ func (s *scanner) hit(p *process) ProcHit {
 	if exe, err := os.Readlink(filepath.Join(s.dir(p), "exe")); err == nil && s.names+len(exe) <= maxNames {
 		hit.Exe = exe
 		s.names += len(exe)
+		// A path under /usr/bin counts only if the program is the node's
+		// file there. Other paths are not asked about: a tenant could name
+		// one that hangs.
+		if s.opt.Slurm && hit.PodUID == "" && hit.SlurmJob == "" && strings.HasPrefix(exe, "/usr/bin/") && path.Clean(exe) == exe {
+			same, checked := s.opt.SameFile(filepath.Join(s.dir(p), "exe"), filepath.Join(s.root, "1", "root", exe))
+			hit.ExeVerified, hit.ExeMismatch = checked && same, checked && !same
+		}
 	}
 	if ns, err := s.opt.Readlink(filepath.Join(s.dir(p), "ns", "mnt")); err == nil {
 		hit.MountNS = mountNS(ns)
@@ -919,8 +1130,80 @@ func (s *scanner) hit(p *process) ProcHit {
 	if p.start == "" || s.startTime(p) != p.start {
 		hit.Comm, hit.Exe, hit.UID, hit.MountNS = "", "", nil, 0
 		hit.SystemdUnit = ""
+		hit.ExeVerified, hit.ExeMismatch = false, false
 	}
 	return hit
+}
+
+// sameFile reports whether the running program, which /proc/<pid>/exe opens
+// whatever its path says, is the file at onDisk. No file there is an answer;
+// any other failure to look is none.
+func sameFile(running, onDisk string) (same, checked bool) {
+	a, err := os.Stat(running)
+	if err != nil {
+		return false, false
+	}
+	b, err := os.Stat(onDisk)
+	if err != nil {
+		return false, errors.Is(err, fs.ErrNotExist)
+	}
+	return os.SameFile(a, b), true
+}
+
+// userHZ is the unit of the start time in /proc/<pid>/stat: 100 a second on
+// Linux for amd64 and arm64.
+const userHZ = 100
+
+// startedAt is when p started: the boot time of /proc/stat plus the start time
+// of /proc/<pid>/stat (proc_pid_stat(5),
+// https://man7.org/linux/man-pages/man5/proc_pid_stat.5.html). It is nil when
+// either cannot be read.
+func (s *scanner) startedAt(p *process) *time.Time {
+	if !s.booted {
+		s.booted = true
+		s.boot = s.bootTime()
+	}
+	data, err := s.opt.ReadFile(filepath.Join(s.dir(p), "stat"))
+	if err != nil || s.boot == 0 {
+		return nil
+	}
+	// The name in parentheses may hold anything, so count from its end.
+	// Field 3 comes first after it, and the start time is field 22.
+	f := strings.Fields(string(data[bytes.LastIndexByte(data, ')')+1:]))
+	if len(f) < 20 {
+		return nil
+	}
+	ticks, err := strconv.ParseInt(f[19], 10, 64)
+	if err != nil || ticks < 0 || ticks >= 1<<40 {
+		return nil
+	}
+	t := time.Unix(s.boot+ticks/userHZ, ticks%userHZ*int64(time.Second/userHZ)).UTC()
+	return &t
+}
+
+// bootTime reads the btime line of /proc/stat, 0 if there is none. The line
+// comes after those of the CPUs and interrupts, which are long on a large
+// node.
+func (s *scanner) bootTime() int64 {
+	f, err := s.opt.Open(filepath.Join(s.root, "stat"))
+	if err != nil {
+		return 0
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxStat))
+	if err != nil {
+		return 0
+	}
+	_, rest, ok := strings.Cut("\n"+string(data), "\nbtime ")
+	if !ok {
+		return 0
+	}
+	line, _, _ := strings.Cut(rest, "\n")
+	// The bound keeps the time within the years that JSON can hold.
+	if n, err := strconv.ParseInt(line, 10, 64); err == nil && n > 0 && n < 1<<36 {
+		return n
+	}
+	return 0
 }
 
 // The two hierarchies systemd may keep its units in.

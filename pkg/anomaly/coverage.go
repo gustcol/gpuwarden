@@ -91,6 +91,17 @@ const (
 	covFull
 )
 
+// withPods leaves out the GPU use that names no pod, which an agent on a Slurm
+// node writes. The rules here judge pods, and such a record is not a sign that
+// the node reports every round. gpuwarden correlate reads it.
+func withPods(recs []telemetry.Record) []telemetry.Record {
+	noPod := func(r telemetry.Record) bool { return r.Type == telemetry.TypeGPUUsage && r.NoPod }
+	if !slices.ContainsFunc(recs, noPod) {
+		return recs
+	}
+	return slices.DeleteFunc(slices.Clone(recs), noPod)
+}
+
 // Assess looks at which kinds of records each node has in each collection
 // round (records with the same node and time). It cannot tell a source that
 // failed from one that had nothing to say, so it takes the cautious reading.
@@ -102,6 +113,9 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 		cfg.MinSamples = DefaultConfig().MinSamples
 	}
 	cfg = cfg.withIdleDefaults()
+	served := len(recs)
+	recs = withPods(recs)
+	served -= len(recs) // usage that names no pod was read from DCGM all the same
 	ignored := map[string]bool{}
 	for _, ns := range cfg.IgnoreNamespaces {
 		ignored[ns] = true
@@ -303,7 +317,7 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 		fault = covFull
 	case len(faults) > 0:
 		fault, why = covPartial, "some nodes or rounds have no Xid value. "+noXid
-	case len(usage) > 0:
+	case len(usage) > 0 || served > 0:
 		why = "the exporter served other DCGM fields and no Xid value. " + noXid
 	default:
 		why = "no DCGM records were read, so no Xid value either."

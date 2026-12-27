@@ -34,6 +34,18 @@ type Config struct {
 	Now      func() time.Time
 	Logf     func(format string, args ...any)
 	Version  string // agent version, written in every heartbeat
+	// SlurmNode says that the node is not in Kubernetes: the use of a GPU
+	// that no pod is named for is recorded as use of that GPU.
+	SlurmNode bool
+}
+
+// maxJobStates bounds the source_state records of Slurm jobs in a round.
+const maxJobStates = 256
+
+// readTime is now, for the records of a Slurm node.
+func (a *Agent) readTime() *time.Time {
+	t := a.cfg.Now().UTC().Truncate(time.Millisecond)
+	return &t
 }
 
 // Agent collects telemetry for one node.
@@ -176,6 +188,7 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 	dcgmRead := false
 	if a.cfg.DCGMURL != "" {
 		enabled++
+		dcgmAt := a.readTime()
 		sc, err := FetchDCGM(ctx, a.cfg.Client, a.cfg.DCGMURL)
 		a.dcgmCoverage(sc, err)
 		switch {
@@ -213,6 +226,11 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 				}
 				recs = append(recs, r)
 			}
+			if a.cfg.SlurmNode {
+				read := base
+				read.ReadTime = dcgmAt
+				recs = append(recs, a.gpuUsage(read, sc.Unowned)...)
+			}
 		}
 	}
 
@@ -224,6 +242,11 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 		opt := a.scan
 		opt.Turn = a.turn
 		a.turn++
+		opt.Slurm = a.cfg.SlurmNode
+		var procAt *time.Time
+		if a.cfg.SlurmNode {
+			procAt = a.readTime()
+		}
 		scan, err := ScanProcWith(a.cfg.ProcRoot, opt)
 		sources[SourceProc] = StateOK
 		switch {
@@ -252,7 +275,14 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 			if scan.Unreadable > 0 {
 				r := state
 				r.UnreadableProcesses, r.HostMountNS = scan.Unreadable, scan.HostMountNS
+				jobs := slices.Sorted(maps.Keys(scan.UnreadableJobs))
+				r.UnreadableJobsOmitted = max(0, len(jobs)-maxJobStates)
 				recs = append(recs, r)
+				for _, job := range jobs[:min(len(jobs), maxJobStates)] {
+					r := state
+					r.SlurmJob, r.UnreadableProcesses = job, scan.UnreadableJobs[job]
+					recs = append(recs, r)
+				}
 				for _, uid := range slices.Sorted(maps.Keys(scan.UnreadablePods)) {
 					r := state
 					r.PodUID, r.UnreadableProcesses = uid, scan.UnreadablePods[uid]
@@ -269,7 +299,10 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 				r.Devices = h.Devices
 				r.PodUID, r.ContainerID = h.PodUID, h.ContainerID
 				r.Match, r.Cgroup, r.Comm, r.Exe = h.Match, h.Cgroup, h.Comm, h.Exe
+				r.ExeVerified, r.ExeMismatch = h.ExeVerified, h.ExeMismatch
 				r.SlurmJob, r.GPUMinors, r.CapMinors = h.SlurmJob, h.GPUMinors, h.CapMinors
+				r.SlurmStep, r.SlurmReason = h.SlurmStep, h.SlurmReason
+				r.ProcessStart, r.ReadTime = h.Start, procAt
 				r.UID, r.MountNS, r.SystemdUnit = h.UID, h.MountNS, h.SystemdUnit
 				if p, ok := byUID[h.PodUID]; ok && h.PodUID != "" {
 					r.Namespace, r.Pod = p.Namespace, p.Name

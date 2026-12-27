@@ -87,3 +87,21 @@ func TestAgentCommandInterval(t *testing.T) {
 		}
 	}
 }
+
+// The flag without an exporter would record nothing and not say so.
+func TestAgentSlurmNodeNeedsDCGM(t *testing.T) {
+	if got := runAgent([]string{"--node", "n", "--once", "--slurm-node", "--host-pid", "--kube", "off", "--out", filepath.Join(t.TempDir(), "o")}); got != 2 {
+		t.Errorf("exit %d, want 2", got)
+	}
+}
+
+// A Slurm node has no pod inventory, so the flag refuses one.
+func TestAgentSlurmNodeRefusesPods(t *testing.T) {
+	pods := filepath.Join(t.TempDir(), "pods.json")
+	if err := os.WriteFile(pods, []byte(`{"items":[]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := runAgent([]string{"--node", "n", "--once", "--slurm-node", "--pods-file", pods, "--out", filepath.Join(t.TempDir(), "o")}); got != 2 {
+		t.Errorf("exit %d, want 2", got)
+	}
+}

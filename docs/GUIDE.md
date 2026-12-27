@@ -60,7 +60,10 @@ rule details and known limits.
   `deploy/agent/`) that records GPU use per pod as JSON lines, and
   `gpuwarden anomaly` runs a rule and median/MAD model over a recording. See
   [docs/TELEMETRY.md](TELEMETRY.md); tried on one GPU host and on
-  Kubernetes with one and with two GPU nodes so far. A device plugin or exporter holds the
+  Kubernetes with one and with two GPU nodes so far. On a Slurm node without
+  Kubernetes, `--slurm-node` records GPU use with no pod known
+  ([Slurm nodes](TELEMETRY.md#slurm-nodes)); tried on one Slurm cluster with
+  two A100 GPU nodes so far. A device plugin or exporter holds the
   device and requests no GPU. To have such DaemonSet pods listed and not
   reported, declare their namespace with `--platform-namespaces`
   ([what it trusts](TELEMETRY.md#anomaly-model)). Among the rules are

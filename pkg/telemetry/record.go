@@ -23,7 +23,7 @@ const SchemaVersion = "1"
 // Record types.
 const (
 	TypePod        = "pod"         // inventory: a pod scheduled on the node
-	TypeGPUUsage   = "gpu_usage"   // GPU memory and utilization attributed to a pod (DCGM)
+	TypeGPUUsage   = "gpu_usage"   // GPU memory and utilization (DCGM), of a pod or, with noPod, of a GPU
 	TypeGPUProcess = "gpu_process" // a process that holds /dev/nvidia* open (/proc)
 	// TypeSourceState says that a source could not be read in full in a
 	// round. Without one, a recording says nothing either way.
@@ -54,6 +54,10 @@ const (
 	// SourceAgent is the source of a heartbeat.
 	SourceAgent = "agent"
 )
+
+// FirstUserUID is the lowest user ID taken for a person's account; system
+// accounts are below it.
+const FirstUserUID = 1000
 
 // Record is one JSON line. Which fields are set depends on Type, see
 // docs/telemetry-schema.md. Records from one collection round share Time and
@@ -94,6 +98,11 @@ type Record struct {
 	GPUUUID        string   `json:"gpuUuid,omitempty"`
 	FBUsedMiB      *float64 `json:"fbUsedMiB,omitempty"`
 	GPUUtilPercent *float64 `json:"gpuUtilPercent,omitempty"`
+	// NoPod says that the usage is that of the GPU and that no pod is known
+	// for it. Only an agent on a Slurm node writes such records. GPUMinors
+	// then holds the device number of the GPU, if the driver gave it.
+	NoPod bool `json:"noPod,omitempty"`
+	MIG   bool `json:"mig,omitempty"` // with noPod: the GPU is cut into MIG instances
 	// ZeroUnknown says that the exporter gave 0 for a value it did not
 	// measure for this pod, and that the value is left out: it is unknown.
 	ZeroUnknown bool `json:"zeroUnknown,omitempty"`
@@ -113,10 +122,25 @@ type Record struct {
 	Cgroup      string   `json:"cgroup,omitempty"`      // "kubepods", "host" or "unjudged"
 	Comm        string   `json:"comm,omitempty"`
 	Exe         string   `json:"exe,omitempty"`
+	// ExeVerified is set when the running program is the file at Exe as the
+	// node's root sees it. Absent means it was not shown.
+	ExeVerified bool `json:"exeVerified,omitempty"`
+	// ExeMismatch is set when the file at Exe was looked at and is not the
+	// running program, or is not there. Neither one means not checked.
+	ExeMismatch bool `json:"exeMismatch,omitempty"`
 	// SlurmJob names the Slurm job cgroup of the process: the job id of a
 	// job_<id> directory, or the SLUID that names it from Slurm 26.05 on.
 	SlurmJob string `json:"slurmJob,omitempty"`
-	// GPUMinors are the device numbers of the GPUs held, from stat.
+	// The next four only on a Slurm node. SlurmStep is the step of the job
+	// cgroup. SlurmReason says why a cgroup that looks like Slurm's names no
+	// job. ProcessStart is when the process started, and ReadTime, also on
+	// gpu_usage with noPod, when the processes or the exporter were read.
+	SlurmStep    string     `json:"slurmStep,omitempty"`
+	SlurmReason  string     `json:"slurmReason,omitempty"`
+	ProcessStart *time.Time `json:"processStartTime,omitempty"`
+	ReadTime     *time.Time `json:"readTime,omitempty"`
+	// GPUMinors are the device numbers of the GPUs held, from stat. In a
+	// gpu_usage record with noPod, the number of that GPU.
 	GPUMinors []int `json:"gpuMinors,omitempty"`
 	// CapMinors are the device numbers of the nvidia-caps devices held, from
 	// stat. Both lists are written only for a process outside pods.
@@ -133,8 +157,12 @@ type Record struct {
 	// source_state
 	State string `json:"state,omitempty"` // "ok", or "error": the source could not be read in full
 	// UnreadableProcesses is the number of processes whose open files could
-	// not be read: of the node, or of the pod when the record names one.
+	// not be read: of the node, or of the pod or the Slurm job when the record
+	// names one.
 	UnreadableProcesses int `json:"unreadableProcesses,omitempty"`
+	// UnreadableJobsOmitted, on the record of the node, counts the Slurm jobs
+	// with unread processes that got no record of their own.
+	UnreadableJobsOmitted int `json:"unreadableJobsOmitted,omitempty"`
 
 	// HostMountNS, also source_state with source proc, is the number of the
 	// mount namespace of the node's PID 1. Only on the record of the node.

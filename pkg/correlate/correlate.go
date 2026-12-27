@@ -129,12 +129,15 @@ type Finding struct {
 	Evidence     []Evidence `json:"evidence"`
 	Notes        []string   `json:"notes,omitempty"`
 
-	pushes     []pushed // peers of regular flows that mostly send
-	thin       bool     // the evidence is thin, so the severity is capped at low
-	unverified bool     // XLR-007: the login is from a text log
-	jobs       []string // XLR-007: the jobs the finding is about
-	account    string   // XLR-007: the user as users are compared
-	ambiguous  bool     // the join to a job was not unique
+	pushes []pushed // peers of regular flows that mostly send
+	thin   bool     // the evidence is thin, so the severity is capped at low
+	// daemonsOnly: every process of the finding is at the path of one of
+	// NVIDIA's daemons. It is rated medium at most.
+	daemonsOnly bool
+	unverified  bool     // XLR-007: the login is from a text log
+	jobs        []string // XLR-007: the jobs the finding is about
+	account     string   // XLR-007: the user as users are compared
+	ambiguous   bool     // the join to a job was not unique
 	// To put a finding about a node on a job: the host records a list matched,
 	// whether listed flows and regular ones are part of it, and whether a list
 	// alone made it.
@@ -204,6 +207,8 @@ type Report struct {
 	// Hints say how a setting of the run could be wrong. They are no
 	// finding and change no exit code.
 	Hints []string `json:"hints,omitempty"`
+	// flatJobLoads are the loads XLR-002 only names in a note, kept for tests.
+	flatJobLoads []Finding
 }
 
 // Incomplete reports whether a rule was not evaluated or ran degraded, or an
@@ -379,6 +384,7 @@ type ruleOut struct {
 	unjudged []string // records the rule could not judge: each one makes the rule degraded
 	// platformPods are the declared platform pods that were left out.
 	platformPods []anomaly.PlatformPod
+	flat         []Finding // said in a note, not found
 }
 
 // ruleDef describes one rule: what it needs and how to run it.
@@ -602,6 +608,11 @@ func Analyze(ds *Dataset, cfg Config) Report {
 			continue
 		}
 		out := d.run(ix)
+		for _, f := range out.flat {
+			f.ID, f.Scenario, f.Title = d.id, d.scenario, d.title
+			rate(&f)
+			rep.flatJobLoads = append(rep.flatJobLoads, f)
+		}
 		fs := out.findings
 		for i := range fs {
 			fs[i].ID, fs[i].Scenario, fs[i].Title = d.id, d.scenario, d.title
@@ -687,6 +698,9 @@ func rate(f *Finding) {
 		f.Severity, f.Confidence = anomaly.Medium, 0.6
 	default:
 		f.Severity, f.Confidence = anomaly.Low, 0.3
+	}
+	if f.daemonsOnly && f.Severity == anomaly.High {
+		f.Severity, f.Confidence = anomaly.Medium, 0.6
 	}
 	if f.thin {
 		if f.Severity != anomaly.Low {

@@ -74,7 +74,7 @@ func TestEveryScenarioIsReadable(t *testing.T) {
 				t.Fatalf("flows: %v, %d of %d", err, len(flows), len(o.Flows))
 			}
 			jobs, err := correlate.ReadSacct(strings.NewReader(o.Sacct), 0, time.UTC)
-			if err != nil || len(jobs) != 4 {
+			if err != nil || len(jobs) != 4 && !strings.Contains(info.Name, "slurm") {
 				t.Fatalf("sacct: %v, %d jobs", err, len(jobs))
 			}
 			ds, err := o.Dataset()

@@ -121,7 +121,13 @@ type index struct {
 	start                     time.Time // span of the telemetry
 	end                       time.Time // end of the telemetry, or of the flows if they go on longer
 	telEnd                    time.Time
-	stray                     int // rounds dated far from the rest
+	stray                     int                  // rounds dated far from the rest
+	gpuSeries                 map[gpuID]*gpuSeries // filled by series
+	gpuTimes                  map[gpuID][]time.Time
+	gpuIdle                   map[gpuID][]time.Time // the samples that show no use
+	lasting                   map[*TRec]bool        // see lastingLoad
+	daemonHost                *hostGPU              // see daemons
+	added                     map[*TRec]bool        // the first sample of each stretch that counts only with others
 }
 
 func (ix *index) node(name string) *nodeIdx {
@@ -134,7 +140,7 @@ func (ix *index) node(name string) *nodeIdx {
 }
 
 func newIndex(ds *Dataset, cfg Config, has func(Layer) bool) *index {
-	ix := &index{
+	ix := &index{added: map[*TRec]bool{},
 		ds: ds, cfg: cfg, has: map[Layer]bool{},
 		nodes: map[string]*nodeIdx{}, pods: map[wkey][]*Job{}, podByName: map[[2]string][]*Job{},
 		usage: map[wkey]map[string][]usagePt{}, procs: map[wkey][]procPt{}, bySrc: map[wkey][]int{}, flowNodes: map[string]bool{},
