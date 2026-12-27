@@ -74,6 +74,7 @@ podman run --rm --network none --read-only --cap-drop all \
 | `anomaly` | Looks through those records for GPU use that nobody requested, GPUs held and left idle, and GPU driver faults. |
 | `correlate` | Joins scheduler, GPU, network and host records to look for hidden mining, data theft, stolen accounts and silenced monitoring. Experimental. The rules for stolen accounts, CPU mining, RDMA and agent heartbeats are not in 0.4.0 yet. |
 | `events` | Reads Slurm accounting, Kubernetes audit logs, SSH logins, process starts and RDMA records you already keep, for `correlate`. Not in 0.4.0 yet. |
+| `collect` | Runs the converters of `events` and `flows` and a read of pods and Jobs from one file, and records what is complete, for `correlate --collection`. It writes nothing to the cluster. Not in 0.4.0 yet. |
 | `flows` | Turns a saved network flow export into records for `correlate`. |
 | `send` | Delivers findings to an OpenTelemetry collector, Prometheus Alertmanager or a webhook. Nothing is sent until you name a target. Not in 0.4.0 yet. |
 | `node-check` | Checks the isolation settings of one GPU node, and its GPU memory protection, for the health check of Slurm, Node Health Check or Node Problem Detector. Read only. |
@@ -134,6 +135,7 @@ rest.
 | [NVLink partitions](docs/GUIDE.md#nvlink-partitions) and [Lustre servers](docs/GUIDE.md#lustre-servers) | Tenants that share a partition, and Lustre settings that trust the client | Anything outside the saved output |
 | [Slurm GPU shards](docs/GUIDE.md#slurm-isolation-settings) | Shards without a device memory limit on 26.11 | Whether the limit holds, and faults are still shared |
 | [`events`](docs/events-schema.md#saved-records) | Turns accounting, audit logs, logins and process starts you already keep into records for `correlate` | What you did not save. No rule reads process starts yet |
+| [`collect`](docs/COLLECT.md) | Runs the sources you configure, on a schedule if you like, and says for each whether it is complete, so a missing one is not taken for a clean result | What is in no source you configured, and what happened and went away between two runs. Not tried on OpenShift or a production cluster |
 | [`send`](docs/INTEGRATIONS.md#sending-findings) | Delivers findings to an OpenTelemetry collector, Alertmanager or a webhook | Whether anybody is told: no mail or chat was behind them in the tests |
 
 ## A test that can fail

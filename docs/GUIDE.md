@@ -97,7 +97,8 @@ rule details and known limits.
   name. No real miner was tried.
 - On a Slurm node without `--scontrol-jobs`, XLR-001 reports a process outside
   every job cgroup that holds a GPU while a job holds the node. It does not say
-  whose GPU it was, it can't see a job's process that uses another job's GPU,
+  whose GPU it was (NVIDIA's daemons at their usual paths get a note instead),
+  it can't see a job's process that uses another job's GPU,
   and it judges nothing where Slurm makes no job cgroups
   ([details](CORRELATE.md#a-slurm-node-without-scontrol)). In the code, not in a
   release yet, and not tried on a real GPU node.

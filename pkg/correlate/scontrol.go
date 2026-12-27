@@ -45,10 +45,12 @@ var (
 
 // ScontrolGres is what one job holds on one node.
 type ScontrolGres struct {
-	GPUs    []int // Slurm GRES indices of the whole GPUs, sorted
-	Known   bool  // GPUs is the complete list; an empty one means no GPU
-	Shared  bool  // the job holds shards or MPS, so a GPU has other users
-	MIGType bool  // a GPU type is a MIG profile name
+	GPUs   []int // Slurm GRES indices of the whole GPUs, sorted
+	Known  bool  // GPUs is the complete list; an empty one means no GPU
+	Shared bool  // the job holds shards or MPS, so a GPU has other users
+	// ShareIdx are the GPUs the shards or MPS are on, where scontrol says.
+	ShareIdx []int
+	MIGType  bool // a GPU type is a MIG profile name
 }
 
 // ScontrolJob is one job of `scontrol -d show job --json`.
@@ -318,6 +320,7 @@ func parseNodeGres(v string) (g ScontrolGres, ok bool) {
 		}
 		if name == "shard" || name == "mps" {
 			g.Shared = true
+			g.ShareIdx = append(g.ShareIdx, shareIndices(in)...)
 			continue
 		}
 		if name != "gpu" {
@@ -587,4 +590,27 @@ func (d *Dataset) readListPids(node, path string, r io.Reader) error {
 	d.scontrol.pids[node] = append(d.scontrol.pids[node], pids...)
 	d.reject(src, rejected)
 	return nil
+}
+
+// shareIndices reads the GPUs from the details of a shard or MPS entry:
+// "IDX:0-1", or what each GPU of the node gives in their order, "2/4,0/4".
+func shareIndices(in string) []int {
+	if len(in) >= maxIdxText {
+		return nil
+	}
+	if idx, ok := strings.CutPrefix(in, "IDX:"); ok {
+		list, ok := parseIndexList(idx)
+		if !ok {
+			return nil
+		}
+		return list
+	}
+	var out []int
+	for i, part := range strings.Split(in, ",") {
+		used, _, ok := strings.Cut(part, "/")
+		if c, err := strconv.Atoi(used); ok && err == nil && c > 0 {
+			out = append(out, i)
+		}
+	}
+	return out
 }

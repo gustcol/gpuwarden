@@ -33,6 +33,12 @@ type slurmVerdict struct {
 	// unlisted is set where the reason rests on the sacct output listing every
 	// job, and no stated period says it does.
 	unlisted bool
+	twice    string // a daemon path under which more than one process ran
+	// A daemon path there from the start, on a GPU that may be a job's.
+	mayBeDaemon string
+	// GPUs of a daemon path for which no usage was recorded.
+	blind []int
+	path  string
 }
 
 type slurmUnjudged int
@@ -75,6 +81,7 @@ type slurmRun struct {
 
 type slurmGPU struct {
 	ix        *index
+	host      *hostGPU           // NVIDIA's daemons; nil leaves none out
 	runs      map[*Job]*slurmRun // nil entry: two records disagree
 	byRaw     map[string][]*Job  // cgroup job name (job_<id> number or SLUID)
 	pids      map[string]map[int]uint32
@@ -102,9 +109,9 @@ func (s *slurmGPU) skip(why slurmUnjudged, i int, job string) {
 	s.unjudged[why][i] = job
 }
 
-func newSlurmGPU(ix *index) *slurmGPU {
+func newSlurmGPU(ix *index, host *hostGPU) *slurmGPU {
 	s := &slurmGPU{
-		ix: ix, seen: ix.sacctSeen(), runs: map[*Job]*slurmRun{}, byRaw: map[string][]*Job{}, pids: map[string]map[int]uint32{},
+		ix: ix, host: host, seen: ix.sacctSeen(), runs: map[*Job]*slurmRun{}, byRaw: map[string][]*Job{}, pids: map[string]map[int]uint32{},
 		declared: map[string]bool{}, confined: map[string]bool{}, aware: map[string]bool{}, migHeld: map[int]bool{}, unmatch: map[string][]*ScontrolJob{}, anyGPU: ix.sacctHasGPU, verdicts: map[int]slurmVerdict{},
 	}
 	for _, n := range ix.cfg.GPUIndexNodes {
@@ -194,6 +201,9 @@ func newSlurmGPU(ix *index) *slurmGPU {
 		s.pids[node] = m
 	}
 	s.judge()
+	if host != nil {
+		host.scontrol = s
+	}
 	return s
 }
 
@@ -708,6 +718,17 @@ func (s *slurmGPU) judgeLoose(i int) {
 	if process && !slices.ContainsFunc(jobs, func(j *Job) bool { return j.GPUs > 0 }) {
 		return
 	}
+	mayBeDaemon := ""
+	if process {
+		left, onJob := s.daemon(r, gpus, jobs)
+		if left {
+			s.verdicts[i] = slurmVerdict{covered: true}
+			return
+		}
+		if onJob {
+			mayBeDaemon = r.Exe
+		}
+	}
 	// A node may be written one way by the agent and another way by sacct.
 	if n := ix.nodes[r.Node]; n == nil || len(n.slurm) == 0 {
 		s.skip(unknownNode, i, "")
@@ -809,7 +830,73 @@ func (s *slurmGPU) judgeLoose(i int) {
 			return fmt.Sprintf("GPU %s of %s is in use outside the jobs that hold it, and none of the job(s) on the node (%s) was given it", g, node, on)
 		}
 	}
+	if process && s.host != nil && s.host.more(r) {
+		v.twice = r.Exe
+	}
+	v.mayBeDaemon = mayBeDaemon
+	if process && s.host != nil {
+		if g := s.host.blind(r); len(g) > 0 {
+			v.blind, v.path = g, r.Exe
+		}
+	}
 	s.verdicts[i] = v
+}
+
+// daemon reports whether r is of one of NVIDIA's daemons and is left out. On a
+// node whose indices are declared that is only so on GPUs no job was given: on
+// a job's GPU the load looks like the job's, and a path is no proof. There
+// onJob says that r is at such a path since the start.
+func (s *slurmGPU) daemon(r *TRec, gpus []int, jobs []*Job) (left, onJob bool) {
+	if s.host == nil || !s.host.from(r) {
+		return false, false
+	}
+	// Who was given which GPU, as far as the records say.
+	held, known := map[int]bool{}, true
+	var ids []string
+	for _, j := range jobs {
+		g, _, ok := s.gres(j, r.Node)
+		known = known && (ok || j.GPUs == 0)
+		for _, x := range g.GPUs {
+			held[x] = true
+		}
+		if j.GPUs != 0 {
+			ids = append(ids, j.ID)
+		}
+	}
+	// Without declared indices a number of a record says nothing about a number
+	// of scontrol.
+	if !s.declared[r.Node] {
+		if s.host.overGiven(r, jobs) {
+			return false, false
+		}
+		return s.host.daemon(r, "GPU "+gpuList(gpus)+" while job(s) "+strings.Join(ids, ", ")+" hold the node"), false
+	}
+	var loaded []int
+	for _, x := range gpus {
+		switch {
+		case held[x] || !known:
+			return false, true
+		case s.host.loaded[gpuAt{r.Node, x, r.Time.Unix()}]:
+			loaded = append(loaded, x)
+		}
+	}
+	// Load on a GPU of no job may be what a job that just ended left behind,
+	// on as many GPUs as it had: on those scontrol gave it.
+	had := s.host.recorded(r)
+	if s.host.excess(r, "slurm", jobs, 0, 0, loaded, func(j *Job) (map[int]bool, bool) {
+		g, _, ok := s.gres(j, r.Node)
+		if !ok {
+			return had(j)
+		}
+		out := map[int]bool{}
+		for _, x := range g.GPUs {
+			out[x] = true
+		}
+		return out, true
+	}) {
+		return false, false
+	}
+	return s.host.daemon(r, "GPU "+gpuList(gpus)+" of no job"), false
 }
 
 // oneAfterAnother reports whether the jobs on a node at one moment are only

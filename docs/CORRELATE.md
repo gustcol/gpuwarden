@@ -215,8 +215,14 @@ entry that starts with `/` is an executable path and must equal the `exe` of
 the record. A bare name is compared with `comm`, which a process can set
 itself, so it is accepted only for a record that has no `exe`, and the rule
 reports how many records it let pass that way. Matching on the path is still
-no proof: a process in its own mount namespace can run another binary under
-an allowed path. Use the list for host processes you control.
+no proof of which program runs. Use the list for host processes you control.
+
+NVIDIA's daemons at their usual paths get a note in place of a finding on only
+some nodes today: a Kubernetes node where pods use every GPU the daemon holds,
+and a Slurm node beside a GPU job without `--scontrol-jobs`. On a node with a
+free GPU the finding stays, as in 0.4.0, because the agent does not record the
+use of a GPU without a pod yet; name the daemon with `--host-allow` there.
+[The rules](#a-slurm-node-without-scontrol) have the details.
 
 A Slurm job covers GPU use on its node only if `AllocTRES` gives it a GPU. If
 no job in the whole file names a GPU, the cluster probably does not record
@@ -250,36 +256,75 @@ makes no job cgroups stay like that, since there it cannot be judged. A process
 that holds only a mapping of the GPU (`deviceMatch: path`) has no device number
 and is judged by the name of the device.
 
-NVIDIA's own daemons hold GPUs outside every job. A process is left out of this
-check when all of these are true:
+NVIDIA's own daemons hold GPUs outside every pod and job. Today only some nodes
+get a note for them in place of a finding:
+
+| Node | Daemon at a usual path, there from the start |
+|---|---|
+| Kubernetes, pods use every GPU it holds (also time-sliced) | note |
+| Kubernetes, one of its GPUs is free, or there is no GPU pod | finding |
+| Slurm, a GPU job holds the node, no `--scontrol-jobs` | note |
+| Slurm, no GPU job at that time | finding |
+| Slurm, with `--scontrol-jobs`, node in `--gpu-index-nodes` | finding |
+
+Where the table says finding, it stays as in 0.4.0. Leaving a daemon out takes
+the usage of its GPUs, and the agent does not record the use of a GPU without a
+pod yet. Name the daemon with `--host-allow` on such a node.
+
+The rule covers a Kubernetes node (one with a pod inventory) and a Slurm node. A
+process gets the note when all of these are true. A Slurm node also needs
+heartbeats in the recording: nothing else marks its rounds, so nothing else shows
+who was there from the start.
 
 - its `exe` is exactly `/usr/bin/nvidia-persistenced`,
   `/usr/bin/nv-hostengine`, `/usr/bin/dcgm-exporter` or
   `/usr/bin/nv-fabricmanager`;
-- it is in no job cgroup and no pod;
-- it held a GPU within 5 minutes of the first round recorded of the node, or of
-  the start of an agent run (a heartbeat with number 1), and in any case in one
-  of the first two rounds. Rounds with nothing but a heartbeat count. While the
-  agent could not read all processes, the start goes on to the first round in
-  which it could, five rounds at most;
+- it is in no job cgroup and no pod, also not in a pod cgroup whose pod the
+  agent could not name;
+- the first record of the process is within 5 minutes of the first round
+  recorded of the node, or of the start of an agent run (a heartbeat with number
+  1), and in any case in one of the first two rounds. An agent that restarts
+  later does not vouch for a process that was recorded before. Rounds with
+  nothing but a heartbeat count. While the agent could not read all processes,
+  the start goes on to the first round in which it could, five rounds at most;
 - no second process held a GPU under the same path on that node at the same
   time for `--min-rounds` rounds. If one does, neither is taken for the daemon,
-  and the finding and a note say so. A daemon that forks for a round or two is left alone.
+  and the finding and a note say so. A daemon that forks for a round or two is
+  left alone;
+- on Kubernetes, usage of every GPU it holds was recorded (`gpu_usage` records,
+  from dcgm-exporter) within three rounds of the record. Without it the process
+  is a finding, which says so. A sample that is missed now and then does not
+  matter. A record counts when it has a utilization or a memory value, or
+  `zeroUnknown`, as on a shared GPU; the note then says that the load could not
+  be put down to a pod. Beside a GPU job on a Slurm node without
+  `--scontrol-jobs` no usage is asked for, and the note says that the load could
+  not be checked.
 
-It is never left out silently: a note gives the path, the nodes and the number
-of processes and records, and the exit code stays 0. Only `--host-allow` removes
-the note. A process under one of these paths that turns up later is a finding,
-and so is a binary that was replaced while running, whose `exe` ends in
-` (deleted)`. A daemon that is restarted while the agent runs, as after a driver
-upgrade, is a finding too: allow it by path. The `gpu_usage` load of a GPU is not
-used here, because without `scontrol` it may be the job's.
+With `--scontrol-jobs`, on a node in `--gpu-index-nodes`, a process at a
+daemon's path on a GPU that was given to a job, or whose job is not known, stays
+a finding, which says that it may be NVIDIA's daemon. There the load looks like
+the job's, so nothing but the path would speak for the process. Check it on the
+node, then name it with `--host-allow`.
 
-The path is no proof. A process in a mount namespace of its own shows the path
-it has inside: a container that runs a copy of `sleep` as
-`/usr/bin/dcgm-exporter` shows that path on the host, where no such file
-exists. A user who can create user namespaces can do the same without root.
-Such a process has to be running when the recording or the agent starts to be
-taken for a daemon, and it is then in the note.
+A daemon is never left out silently: a note gives the path, the nodes and the
+number of processes and records, on a node that a GPU job holds the GPUs and
+whose they are, as far as the input says, and the GPUs whose load could not be
+checked. The exit code stays 0. Only `--host-allow` removes the note. A process
+under one of these paths that turns up later is a finding, and so is a binary
+that was replaced while running, whose `exe` ends in ` (deleted)`. A daemon that
+is restarted while the agent runs, as after a driver upgrade, is a finding too:
+allow it by path.
+
+The path alone is no proof. What leaving a daemon out rests on is when it was
+first seen and who has its GPUs, so know what those do not show:
+
+- every new recording starts again, so a process that was left running the day
+  before counts as there from the start;
+- load on a GPU that a pod or job has is taken to be theirs. A process on the
+  host, outside every pod, that shows a daemon's path and shares such a GPU gets
+  only the note.
+
+Such a process is not reported. The note counts it under the path it shows.
 
 Job processes on a node that two or more GPU jobs share are not judged, and a
 note says how many records that is.
@@ -467,8 +512,13 @@ do not name it in `--gpu-constrained-nodes`.
 
 `--host-allow` applies to processes outside jobs. Daemons such as
 `nvidia-persistenced` and the DCGM host engine run outside every job and hold
-all GPUs of a busy node, so allow them by path, as in the command above. A
-process inside a job is judged against that job's GPUs whatever it is called.
+all GPUs of a busy node. On a node in `--gpu-index-nodes`, a GPU that was given
+to a job looks the same with a daemon on it as with any other process, and a
+path is no proof, so such a daemon is a finding: check it on the node and allow
+it by path, as in the command above. A daemon that holds only GPUs no job was
+given is a finding too, until the agent records the usage of free GPUs
+([the rules](#a-slurm-node-without-scontrol)). A process inside a job is judged against that
+job's GPUs whatever it is called.
 
 ### Severity and confidence
 

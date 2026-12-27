@@ -244,6 +244,15 @@ the text of the GitHub release. The version rules are in
   selects the client and none allows all egress, the result is "could not tell".
 - `gpuwarden verify b6` no longer passes on dropped connections to an exporter
   on the host network. The node may let its own pods in and drop other nodes.
+- XLR-001 gives a note in place of a finding for NVIDIA's daemons
+  (`nvidia-persistenced`, `nv-hostengine`, `dcgm-exporter`, `nv-fabricmanager`
+  at their `/usr/bin` paths) in two cases only: on a Kubernetes node where pods
+  use every GPU the daemon holds, and on a Slurm node beside a GPU job without
+  `--scontrol-jobs`. On a node with a free GPU the finding stays, as in 0.4.0,
+  because the agent does not record the use of a GPU without a pod yet; name the
+  daemon with `--host-allow` there. The daemon must also have run from the start
+  of the recording, one process under its path, and a Slurm node needs agent
+  heartbeats. [All conditions](docs/CORRELATE.md#a-slurm-node-without-scontrol).
 - The HTML report writes control characters, bidirectional overrides and other
   invisible format characters from scanned names as `\uXXXX`. Before, a name
   could put a raw escape sequence into the file or show in another order.
@@ -272,6 +281,10 @@ the text of the GitHub release. The version rules are in
   an ASCII character or at the start of a name. A keycap emoji shows that way.
   Old Hangul stays as it is, and so does braille text, except for a braille
   blank at the start of a name or right after an ordinary space.
+- The HTML report keeps a zero width joiner or non-joiner that stands between a
+  Khmer letter and a Khmer vowel sign or other mark. It writes
+  out the Khmer inherent vowels U+17B4 and U+17B5 after an ASCII character, and
+  always the code points that are invisible by default and have no character.
 - The JSON report, and the JSON of `verify`, `node-check`, `correlate` and
   `anomaly`, write DEL, C1 and bidirectional control characters as `\uXXXX`.
   The values a program reads are the same.

@@ -108,8 +108,12 @@ func visible(page []byte) []byte {
 		switch {
 		case r == '\n' || r == '\t':
 		case r == '\u200c' || r == '\u200d':
-			// It joins two characters outside ASCII.
-			hidden = !joinable(before) || !joinable(next[i])
+			// It joins two characters outside ASCII. Khmer also writes it
+			// between a letter and a mark that shows, at the end of a name. Only
+			// there: after other letters it would let "é", a joiner and an accent
+			// look like a shorter name.
+			hidden = !joinable(before) || !joinable(next[i]) &&
+				!(unicode.Is(unicode.Khmer, before) && i+1 < len(runes) && showingMark(runes[i+1]))
 		case unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp):
 			hidden = true
 		case r == brailleBlank:
@@ -118,9 +122,11 @@ func visible(page []byte) []byte {
 		case r == choseongFiller || r == jungseongFiller:
 			// Old Hangul writes a syllable with a part missing with them.
 			hidden = !joinable(before) && !conjoiningJamo(past[i])
-		case unicode.Is(unicode.Variation_Selector, r) || r == combiningGraphemeJoiner || r == hangulFiller || r == halfwidthFiller:
+		case unicode.Is(unicode.Variation_Selector, r) || r == combiningGraphemeJoiner || r == khmerAq || r == khmerAa || r == hangulFiller || r == halfwidthFiller:
 			// It belongs to the character before it.
 			hidden = !joinable(before)
+		case setAside(r):
+			hidden = true
 		}
 		switch {
 		case !hidden:
@@ -144,6 +150,8 @@ func visible(page []byte) []byte {
 // symbol.
 const (
 	combiningGraphemeJoiner = '\u034f'
+	khmerAq                 = '\u17b4' // the two Khmer inherent vowels
+	khmerAa                 = '\u17b5'
 	choseongFiller          = '\u115f'
 	jungseongFiller         = '\u1160'
 	brailleBlank            = '\u2800'
@@ -158,7 +166,22 @@ func joinable(r rune) bool {
 	case choseongFiller, jungseongFiller, brailleBlank, hangulFiller, halfwidthFiller:
 		return false
 	}
-	return r > 0x7f && !unicode.In(r, unicode.C, unicode.Z)
+	return r > 0x7f && !unicode.In(r, unicode.C, unicode.Z) && !setAside(r)
+}
+
+// showingMark reports a mark of the Khmer script that can be seen.
+func showingMark(r rune) bool {
+	return unicode.Is(unicode.Khmer, r) && unicode.Is(unicode.M, r) && r != khmerAq && r != khmerAa
+}
+
+// setAside reports a code point that Unicode has made invisible by default and
+// has not given to a character, so no text has a use for it. It is for the
+// characters that are not handled before: the ranges hold some that are.
+// https://www.unicode.org/Public/UCD/latest/ucd/DerivedCoreProperties.txt
+// (Default_Ignorable_Code_Point)
+func setAside(r rune) bool {
+	return r == 0x2065 || r >= 0xfff0 && r <= 0xfff8 ||
+		r >= 0xe0000 && r <= 0xe0fff && !unicode.Is(unicode.Variation_Selector, r)
 }
 
 // conjoiningJamo reports a Hangul vowel or final consonant that joins into a
