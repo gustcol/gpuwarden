@@ -84,6 +84,10 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- A lab kit for a real Slurm cluster on four rented machines, two of them with a
+  GPU (`lab/gpu/slurm-drive.sh`,
+  [how to run it](docs/GPU-LAB.md#slurm-cluster)). It ran once on two nodes with
+  an A100 each.
 - A lab under `lab/k8s-abuse/` acts out four abuse cases on a kind cluster,
   keeps the recordings and lists what `gpuwarden correlate` caught
   ([results](lab/k8s-abuse/README.md)).
