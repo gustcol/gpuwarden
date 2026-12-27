@@ -129,7 +129,7 @@ against (S1 to S7).
 
 | Rule | Scenario | Needs, or it is not evaluated | Also uses | What must be true |
 |---|---|---|---|---|
-| XLR-001 | S3 GPU use outside a job | scheduler, and gpu or host | the other of gpu and host | GPU usage or a GPU process in at least 3 rounds (`--min-rounds`) that maps to no allocation: a pod with no GPU request, a pod the inventory does not list at that time, or host processes on a node where no Slurm job with a GPU runs at that time. Host processes are counted per node, whatever they are called |
+| XLR-001 | S3 GPU use outside a job | scheduler, and gpu or host | the other of gpu and host | GPU usage or a GPU process in at least 3 rounds (`--min-rounds`) that maps to no allocation: a pod with no GPU request, a pod the inventory does not list at that time, or host processes on a node where no Slurm job with a GPU runs at that time, or, [without scontrol](#a-slurm-node-without-scontrol), a process in no job cgroup on a node that GPU jobs hold. Host processes are counted per node, whatever they are called |
 | XLR-002 | S2 hidden mining | one of gpu, network, host | the other two | signals for one pod whose time windows overlap. gpu: any stretch with utilization of 70% or more and a standard deviation of 2 points or less over 30 minutes. network: 8 or more flows of at most 1 MiB (for a flow sampled one in N, 1 MiB divided by N) to one outside peer at regular intervals (coefficient of variation of the gaps 0.25 or less, judged over any 8 flows in a row; peers in `--known-peers` are left out, and XLR-004 does not count a declared peer without a pod or node as unresolved). host: a process that took a GPU device more than 10 minutes after the pod's first GPU process and stayed 15 minutes or more, or whose name is on a short list of miner names. Late processes are judged together, whatever they are called: their rounds must add up to 15 minutes within 30 |
 | XLR-003 | S4 large data outflow | network | scheduler, gpu, host | 5 GiB or more (`--outflow-gib`) sent to outside the cluster by one pod or node within one hour. A flow record that covers more than an hour is spread evenly over its duration and counts in every window it overlaps, so long records that overlap add up. gpu: the pod holds GPUs and their mean utilization during the transfer is below 5%. host: the pod holds GPUs and no process of it held a GPU device during the transfer. scheduler: the source is a node no Slurm job held, or a pod the inventory does not list |
 | XLR-004 | S5 traffic between unrelated tenants | scheduler, network | | a cluster flow whose two ends resolve to jobs or pods of different tenants, with no tenant in common and none of them in `--platform-tenants`. A job without account and user has no tenant and is not judged, and neither is a flow whose ends share a tenant only because several tenants hold one node |
@@ -167,6 +167,70 @@ an allowed path. Use the list for host processes you control.
 A Slurm job covers GPU use on its node only if `AllocTRES` gives it a GPU. If
 no job in the whole file names a GPU, the cluster probably does not record
 GPUs in TRES; the counts are then unknown and the records are not judged.
+
+#### A Slurm node without scontrol
+
+`sacct` does not say which GPU a job got, so without `--scontrol-jobs` the job
+processes on a node are all taken to use what their job was given. A process in
+no job cgroup is different: it is outside every job, whichever GPU it holds. On
+a node that a GPU job holds, such a process is a finding rated medium when it
+holds a GPU for `--min-rounds` rounds. The finding does not say whose GPU it
+was.
+
+This needs the GPU device numbers in the record (`gpuMinors`) and at least one
+job process on that node in the recording, which shows that job cgroups are
+recognized there. Without both, the records are counted as not judged. From
+`--min-rounds` rounds on a node, the rule is then `degraded` and the run exits
+3; fewer rounds could not have been a finding and get a note. Sites where Slurm
+makes no job cgroups stay like that, since there it cannot be judged. A process
+that holds only a mapping of the GPU (`deviceMatch: path`) has no device number
+and is judged by the name of the device.
+
+NVIDIA's own daemons hold GPUs outside every job. A process is left out of this
+check when all of these are true:
+
+- its `exe` is exactly `/usr/bin/nvidia-persistenced`,
+  `/usr/bin/nv-hostengine`, `/usr/bin/dcgm-exporter` or
+  `/usr/bin/nv-fabricmanager`;
+- it is in no job cgroup and no pod;
+- it held a GPU within 5 minutes of the first round recorded of the node, or of
+  the start of an agent run (a heartbeat with number 1), and in any case in one
+  of the first two rounds. Rounds with nothing but a heartbeat count. While the
+  agent could not read all processes, the start goes on to the first round in
+  which it could, five rounds at most;
+- no second process held a GPU under the same path on that node at the same
+  time for `--min-rounds` rounds. If one does, neither is taken for the daemon,
+  and the finding and a note say so. A daemon that forks for a round or two is left alone.
+
+It is never left out silently: a note gives the path, the nodes and the number
+of processes and records, and the exit code stays 0. Only `--host-allow` removes
+the note. A process under one of these paths that turns up later is a finding,
+and so is a binary that was replaced while running, whose `exe` ends in
+` (deleted)`. A daemon that is restarted while the agent runs, as after a driver
+upgrade, is a finding too: allow it by path. The `gpu_usage` load of a GPU is not
+used here, because without `scontrol` it may be the job's.
+
+The path is no proof. A process in a mount namespace of its own shows the path
+it has inside: a container that runs a copy of `sleep` as
+`/usr/bin/dcgm-exporter` shows that path on the host, where no such file
+exists. A user who can create user namespaces can do the same without root.
+Such a process has to be running when the recording or the agent starts to be
+taken for a daemon, and it is then in the note.
+
+Job processes on a node that two or more GPU jobs share are not judged, and a
+note says how many records that is.
+
+A process of a job to which `sacct` gives no GPU, holding one beside a GPU job,
+gets a note and never a finding. `sacct` lists only what
+`AccountingStorageTRES` names, so this is either use outside the allocation or a
+shard or MPS job that the accounting does not record. The note names the job,
+the node and the number of rounds, and `--scontrol-jobs` settles it. It is the
+same when the rows of the job are empty or contradict each other. A job whose
+own row shows `gres/shard` or `gres/mps` holds a GPU that way and is not
+mentioned. A job number that `sacct` does not list on the node gets a note too:
+it may be an array task, whose number cannot be told from the `sacct` output.
+
+None of this has run on a real GPU node.
 
 ### Shared GPUs and XLR-005
 
@@ -919,7 +983,8 @@ Not checked, confirm on lab cluster:
   is this short is only a note. Use shorter than the collection interval can
   be missed altogether. Read the notes, and collect more often if it matters.
 - XLR-001 counts host processes per node, so two unrelated processes on one
-  node end up in one finding.
+  node end up in one finding. Short runs of `nvidia-smi` outside a job, for
+  example from a health check, add up over a recording in the same way.
 - A flow record that covers more than an hour says nothing about bursts
   inside it. XLR-003 spreads it evenly, and counts a record that holds more
   than the limit in total as not judged.

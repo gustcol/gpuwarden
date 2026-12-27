@@ -69,6 +69,8 @@ func stamp(t time.Time) string { return t.UTC().Format(time.RFC3339) }
 
 // ---- XLR-001: GPU use without a matching allocation (S3) ----
 
+const unjudgedCgroup = "a process cgroup names a pod where no kubelet puts pods; it was not judged whether it is a pod's"
+
 type outsideSubject struct {
 	wkey
 	Host bool // GPU use on the node outside every pod
@@ -85,14 +87,23 @@ type outsideAcc struct {
 	hint        string // what a platform pod looks like, or why a declared one is reported
 	pid         *int
 	gpu         string
-	missing     string // a statement that a job missing from sacct would undo
-	weak        bool   // the reason is what is left without that statement
+	missing     string   // a statement that a job missing from sacct would undo
+	weak        bool     // the reason is what is left without that statement
+	whose       bool     // a GPU job holds the node, and which GPU is not known
+	beside      bool     // use beside the jobs that hold the node
+	twice       []string // daemon paths under which more than one process ran
 }
 
 func ruleOutsideJob(ix *index) ruleOut {
 	accs := map[outsideSubject]*outsideAcc{}
 	var order []outsideSubject
-	var noSched, noInventory, claims, noCount, conflict, byName int
+	var noSched, noInventory, claims, noCount, conflict, byName, shared, unlistedJob, brief, unproven int
+	var unlistedNames []string
+	// By job and node: the rounds in which a job that sacct gives no GPU held
+	// one.
+	unprovenRounds := map[string]map[int64]bool{}
+	// By node: records of processes that cannot be placed, and their rounds.
+	unplacedRecs, unplacedRounds := map[string]int{}, map[string]map[int64]bool{}
 	var byNameRefs []Ref
 	var declared []anomaly.PlatformPod
 	get := func(s outsideSubject) *outsideAcc {
@@ -136,6 +147,12 @@ func ruleOutsideJob(ix *index) ruleOut {
 	if ix.ds.scontrol.given && ix.hasSacct {
 		slurm = newSlurmGPU(ix)
 	}
+	// Without scontrol a job covers its whole node, but only for processes that
+	// are in a job. With it, what could not be judged per GPU is already said.
+	var host *hostGPU
+	if !ix.ds.scontrol.given {
+		host = newHostGPU(ix)
+	}
 	for i := range ix.ds.Telemetry {
 		r := &ix.ds.Telemetry[i]
 		k := ix.keys[i]
@@ -166,7 +183,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 			found := false
 			// What a missing job would undo, and whether the reason is only
 			// what is left without it.
-			missing, weak, hint := "", false, ""
+			missing, weak, hint, whose, beside, twice := "", false, "", false, false, ""
 			s := outsideSubject{wkey: k}
 			switch {
 			case inPod:
@@ -215,7 +232,61 @@ func ruleOutsideJob(ix *index) ruleOut {
 					}
 				}
 				if covered {
-					continue
+					if gpus, _ := deviceGPUs(r); host == nil || len(gpus) == 0 {
+						continue
+					}
+					withGPU := slices.DeleteFunc(slices.Clone(jobs), func(j *Job) bool { return j.GPUs <= 0 })
+					if r.SlurmJob != "" {
+						if !oneAfterAnother(withGPU) {
+							shared++
+						}
+						own, listed, shares := false, false, false
+						for _, j := range jobs {
+							if j.ID == r.SlurmJob {
+								listed, shares = true, shares || j.Shared
+								own = own || j.GPUs > 0 && !j.Conflict
+							}
+						}
+						switch {
+						case !listed:
+							unlistedJob++
+							unlistedNames = append(unlistedNames, "job "+SafeText(r.SlurmJob)+" on "+SafeText(r.Node))
+						case !own && !shares:
+							// sacct lists only what the accounting records, so it
+							// cannot show that the job had no shard or MPS share.
+							unproven++
+							at := "job " + SafeText(r.SlurmJob) + " on " + SafeText(r.Node)
+							if unprovenRounds[at] == nil {
+								unprovenRounds[at] = map[int64]bool{}
+							}
+							unprovenRounds[at][r.Time.Unix()] = true
+						}
+						continue
+					} else {
+						switch {
+						case host.daemon(r):
+							continue
+						case len(r.GPUMinors) == 0 && r.Match != telemetry.MatchPath || !host.aware[r.Node]:
+							unplacedRecs[r.Node]++
+							if unplacedRounds[r.Node] == nil {
+								unplacedRounds[r.Node] = map[int64]bool{}
+							}
+							unplacedRounds[r.Node][r.Time.Unix()] = true
+							continue
+						}
+						reason = fmt.Sprintf("a process in no Slurm job cgroup holds a GPU of %s while the job(s) on the node (%s) hold GPUs", r.Node, jobIDs(withGPU))
+						refs, whose = []Ref{withGPU[0].Ref}, true
+						if host.more(r) {
+							twice = r.Exe
+						}
+					}
+					s = outsideSubject{wkey{Node: r.Node}, true}
+					// Weak: a reason from a time with no GPU job says more.
+					found, weak, beside = true, true, true
+					if r.Cgroup == telemetry.CgroupUnjudged {
+						hint = unjudgedCgroup
+					}
+					break
 				}
 				if disputed {
 					conflict++
@@ -227,7 +298,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 				}
 				s = outsideSubject{wkey{Node: r.Node}, true}
 				if r.Cgroup == telemetry.CgroupUnjudged {
-					hint = "a process cgroup names a pod where no kubelet puts pods; it was not judged whether it is a pod's"
+					hint = unjudgedCgroup
 				}
 				listed := seen.covers(r.Time, r.Time, ix.cfg.Skew)
 				switch {
@@ -270,6 +341,10 @@ func ruleOutsideJob(ix *index) ruleOut {
 			if a.missing == "" {
 				a.missing = missing
 			}
+			a.whose, a.beside = a.whose || whose, a.beside || beside
+			if twice != "" && !contains(a.twice, twice) {
+				a.twice = append(a.twice, twice)
+			}
 			a.hostRefs = append(a.hostRefs, r.Ref)
 			a.times[r.Time.Unix()] = r.Time
 			if name := procName(r); !contains(a.names, name) {
@@ -283,6 +358,9 @@ func ruleOutsideJob(ix *index) ruleOut {
 	for _, s := range order {
 		a := accs[s]
 		if len(a.times) < ix.cfg.MinRounds {
+			if a.beside {
+				brief += len(a.hostRefs)
+			}
 			continue
 		}
 		ts := sortedTimes(a.times)
@@ -293,6 +371,12 @@ func ruleOutsideJob(ix *index) ruleOut {
 		}
 		if a.hint != "" {
 			f.Notes = append(f.Notes, a.hint)
+		}
+		if a.whose {
+			f.Notes = append(f.Notes, "without --scontrol-jobs it is not known which GPU each job was given, so not known whose GPU the process held")
+		}
+		for _, path := range a.twice {
+			f.Notes = append(f.Notes, "more than one process ran under "+path+" at once, so none of them was taken for the daemon")
 		}
 		if len(a.names) == 1 {
 			f.Entities.Process, f.Entities.PID = a.names[0], a.pid
@@ -339,6 +423,40 @@ func ruleOutsideJob(ix *index) ruleOut {
 	if byName > 0 {
 		out.notes = append(out.notes, fmt.Sprintf("%d record(s) of host processes were allowed by name only, because they carry no exe; a process can set its own name (for example %s)",
 			byName, strings.Join(ix.refs(byNameRefs), ", ")))
+	}
+	if host != nil {
+		out.notes = append(out.notes, host.notes()...)
+	}
+	if shared > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("%d record(s) of job processes on nodes that two or more GPU jobs shared were not checked for whose GPU they held, which takes --scontrol input", shared))
+	}
+	if unlistedJob > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("%d record(s) of processes that hold a GPU beside a GPU job name a job number that no job of the node has in sacct (a job the file does not list, or an array task), so what it was given is not known (%s)", unlistedJob, examples(unlistedNames)))
+	}
+	if unproven > 0 {
+		var names []string
+		for at, rounds := range unprovenRounds {
+			names = append(names, fmt.Sprintf("%s in %d round(s)", at, len(rounds)))
+		}
+		out.notes = append(out.notes, fmt.Sprintf("%d record(s) of job processes hold a GPU beside a GPU job, and sacct does not show that their job was given one: either use outside the allocation, or a shard or MPS job that the accounting does not record; --scontrol-jobs settles it (%s)", unproven, examples(names)))
+	}
+	// Fewer rounds than a finding needs could not have been one.
+	unplaced, briefUnplaced := 0, 0
+	for node, n := range unplacedRecs {
+		if len(unplacedRounds[node]) >= ix.cfg.MinRounds {
+			unplaced += n
+		} else {
+			briefUnplaced += n
+		}
+	}
+	if brief > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("%d record(s) of GPU use beside the jobs that hold a node did not last --min-rounds (%d) rounds, so they are not a finding", brief, ix.cfg.MinRounds))
+	}
+	if briefUnplaced > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("%d record(s) of host processes on nodes held by GPU jobs cannot be told to be outside every job, in fewer rounds than --min-rounds (%d)", briefUnplaced, ix.cfg.MinRounds))
+	}
+	if unplaced > 0 {
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d record(s) of host processes on nodes held by GPU jobs cannot be told to be outside every job (no GPU device number in the record, or no job cgroup was recognized on the node): record again with the current agent; without job cgroups on the node this cannot be judged", unplaced))
 	}
 	if noSched > 0 {
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d record(s) on nodes without scheduler data (no pod inventory and no sacct file) were not judged", noSched))
