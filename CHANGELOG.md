@@ -8,6 +8,18 @@ the text of the GitHub release. The version rules are in
 
 ### Before you upgrade
 
+- `correlate` without `--platform-namespaces` prints a `hint` line when
+  DaemonSet pods hold GPU devices without requesting one (`hints` in the JSON).
+  A program that checks the report against the old schema, which allows no
+  other field, needs the new one. No finding or exit code changes.
+- On a shared GPU where dcgm-exporter gives 0 for every pod it names and writes
+  the load on a line without a pod, the agent no longer records those zeros as
+  values. `anomaly` and `correlate` say in a note that they did not judge such
+  pods. XLR-003 can rate a large transfer of such a pod one step lower
+  than in 0.4.0, so `--fail-on` can pass where it failed. A note on the
+  finding says why. `correlate` exits 3 only when such a pod talks to a listed pool
+  ([zeros that are not a measurement](docs/TELEMETRY.md#zeros-that-are-not-a-measurement)).
+  Recordings made by an older agent are read as before.
 - `gpuwarden scan` and `verify` now exit 2 for a flag they used to ignore. A
   command line that passed can fail. Remove the flag; it changed nothing.
   - A scan of Slurm, InfiniBand, NFS, Lustre, NVLink or BlueField input refuses
@@ -271,6 +283,7 @@ the text of the GitHub release. The version rules are in
   contradicts the processes. This needs the hostPID agent. 0.4.0 has the bug.
   Such pods are now named in a note instead
   ([when](docs/CORRELATE.md#shared-gpus-and-xlr-005)). Reproduced and checked
+  on made-up records. The rule has not run on a real shared GPU.
   on made-up records, not on a real shared GPU.
 - The agent could count a pod as holding a GPU when it did not, which can hide
   GPU use. In 0.4.0 this could happen for pods that had not started and for some

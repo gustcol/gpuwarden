@@ -15,7 +15,8 @@
     "skewSeconds": { "type": "number", "minimum": 0, "description": "Clock error allowed when two layers are joined on time (--skew)." },
     "layers": { "type": "array", "items": { "$ref": "#/$defs/layer" }, "description": "One entry per layer, in the order scheduler, gpu, network, host." },
     "rules": { "type": "array", "items": { "$ref": "#/$defs/rule" }, "description": "One entry per rule, in id order." },
-    "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" }, "description": "Most severe first." }
+    "findings": { "type": "array", "items": { "$ref": "#/$defs/finding" }, "description": "Most severe first." },
+    "hints": { "type": "array", "items": { "type": "string" }, "description": "How a setting of the run could be wrong. No finding, and no change of the exit code." }
   },
   "additionalProperties": false,
   "$defs": {
