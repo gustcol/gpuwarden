@@ -5,6 +5,7 @@ package rules
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/gustcol/gpuwarden/pkg/model"
@@ -118,13 +119,16 @@ func checkNvidiaRuntimeNoGPU(res model.Resource, all []model.Resource, sc *scope
 		return nil
 	}
 	name := model.Str(spec, "runtimeClassName")
-	dra := sc.draIndex(all)
 	var rejected, without []string
 	requested := false
+	kinds := gpuNameKinds
 	for _, c := range model.Containers(spec) {
 		ok, names := sc.nvidiaRequest(res, spec, c, all)
-		if ok || dra.ContainerUsesGPU(res.Namespace(), spec, c) {
-			requested = requested || ok
+		if len(model.Slice(c, "resources", "claims")) > 0 {
+			kinds = slices.Concat(gpuNameKinds, draKinds)
+		}
+		if ok || sc.claimedGPU(res, spec, c, all) {
+			requested = true
 			continue
 		}
 		rejected = append(rejected, names...)
@@ -135,7 +139,8 @@ func checkNvidiaRuntimeNoGPU(res model.Resource, all []model.Resource, sc *scope
 	if !requested {
 		msg := fmt.Sprintf("runtimeClassName %s (handler %s) starts the NVIDIA runtime but no container requests an NVIDIA GPU (a quantity above zero): the runtime can hand out GPUs the scheduler never assigned",
 			name, handler)
-		return []string{sc.absent(sc.rejectedRequest(msg, rejected), gpuNameKinds...)}
+		shown := sc.noteClaimStatus(sc.rejectedRequest(msg, rejected), msg, res, spec, model.Containers(spec), all)
+		return []string{sc.absent(shown, kinds...)}
 	}
 	if len(without) == 0 {
 		return nil
@@ -143,7 +148,9 @@ func checkNvidiaRuntimeNoGPU(res model.Resource, all []model.Resource, sc *scope
 	list := shortList(without)
 	msg := fmt.Sprintf("runtimeClassName %s (handler %s) starts the NVIDIA runtime, and container %s requests no GPU but may be handed every GPU: it sets NVIDIA_VISIBLE_DEVICES or runs an image that may set it",
 		name, handler, list)
-	msg = sc.key(msg, "containers without a GPU request under the NVIDIA runtime: "+list)
+	key := "containers without a GPU request under the NVIDIA runtime: " + list
+	noted := slices.DeleteFunc(slices.Clone(model.Containers(spec)), func(c map[string]any) bool { return !slices.Contains(without, cname(c)) })
+	msg = sc.noteClaimStatus(sc.key(msg, key), key, res, spec, noted, all)
 	return []string{sc.severity(msg, "low")}
 }
 

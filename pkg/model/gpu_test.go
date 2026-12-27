@@ -5,47 +5,38 @@ package model
 
 import "testing"
 
-func TestContainerUsesGPUResolvesOnlyItsOwnClaims(t *testing.T) {
-	x := NewDRAIndex([]Resource{
-		{"kind": "ResourceClaimTemplate", "metadata": map[string]any{"name": "gpu", "namespace": "t"},
-			"spec": map[string]any{"spec": map[string]any{"devices": map[string]any{"requests": []any{
-				map[string]any{"name": "g", "exactly": map[string]any{"deviceClassName": "gpu.nvidia.com"}}}}}}},
-		{"kind": "ResourceClaimTemplate", "metadata": map[string]any{"name": "nic", "namespace": "t"},
-			"spec": map[string]any{"spec": map[string]any{"devices": map[string]any{"requests": []any{
-				map[string]any{"name": "n", "exactly": map[string]any{"deviceClassName": "nic.example.com"}}}}}}},
-	})
-	claims := func(names ...string) map[string]any {
-		var l []any
-		for _, n := range names {
-			l = append(l, map[string]any{"name": n})
-		}
-		return map[string]any{"resources": map[string]any{"claims": l}}
+func TestAlwaysHolds(t *testing.T) {
+	template := func(name string, requests ...any) Resource {
+		return Resource{"apiVersion": "resource.k8s.io/v1", "kind": "ResourceClaimTemplate", "metadata": map[string]any{"name": name, "namespace": "t"},
+			"spec": map[string]any{"spec": map[string]any{"devices": map[string]any{"requests": requests}}}}
 	}
-	spec := map[string]any{"resourceClaims": []any{
-		map[string]any{"name": "g", "resourceClaimTemplateName": "gpu"},
-		map[string]any{"name": "n", "resourceClaimTemplateName": "nic"},
-	}}
+	exactly := func(name, class string) any {
+		return map[string]any{"name": name, "exactly": map[string]any{"deviceClassName": class}}
+	}
+	x := NewDRAIndex([]Resource{template("both", exactly("gpu", "gpu.nvidia.com"), exactly("nic", "nic.example.com"))})
+	accept := func(class string) bool { return class == "gpu.nvidia.com" }
+	ref := ClaimRef{Template: "both"}
 	cases := []struct {
-		name string
-		c    map[string]any
-		want bool
+		name, ns, request string
+		ref               ClaimRef
+		want              bool
 	}{
-		{"names the GPU claim", claims("g"), true},
-		{"names both", claims("n", "g"), true},
-		{"names only the NIC claim", claims("n"), false},
-		{"names nothing", map[string]any{"name": "c"}, false},
-		{"names an undeclared claim", claims("zzz"), false},
+		{"whole claim", "t", "", ref, true},
+		{"the GPU request", "t", "gpu", ref, true},
+		{"the NIC request", "t", "nic", ref, false},
+		{"no such request", "t", "other", ref, false},
+		{"another namespace", "u", "", ref, false},
+		{"not read", "t", "", ClaimRef{Template: "none"}, false},
+		{"claim and template", "t", "", ClaimRef{Claim: "both", Template: "both"}, false},
+		{"neither", "t", "", ClaimRef{}, false},
 	}
 	for _, tc := range cases {
-		if got := x.ContainerUsesGPU("t", spec, tc.c); got != tc.want {
+		if got := x.AlwaysHolds(tc.ns, tc.ref, tc.request, true, accept); got != tc.want {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
 	}
-	if x.ContainerUsesGPU("other-ns", spec, claims("g")) {
-		t.Error("a claim in another namespace must not resolve")
-	}
-	var nilIdx *DRAIndex
-	if nilIdx.ContainerUsesGPU("t", spec, claims("g")) {
-		t.Error("nil index resolves nothing")
+	var none *DRAIndex
+	if none.AlwaysHolds("t", ref, "", true, accept) {
+		t.Error("nil index holds nothing")
 	}
 }

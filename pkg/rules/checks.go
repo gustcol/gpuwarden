@@ -373,13 +373,11 @@ func checkGPUEnvBypass(res model.Resource, all []model.Resource, sc *scope) []st
 	}
 	out := sc.cdiAnnotations(res, spec)
 	// A container that holds a GPU through DRA has no GPU resource. It is
-	// exempt only when its own resources.claims names a pod claim that
-	// resolves to a GPU class: a GPU claim on the pod proves nothing for the
-	// other containers.
-	dra := sc.draIndex(all)
+	// exempt only when a claim it names is certain to give it an NVIDIA GPU,
+	// see claimedGPU.
 	for _, c := range model.Containers(spec) {
 		out = append(out, sc.deviceListMounts(res, spec, c, all)...)
-		if dra.ContainerUsesGPU(res.Namespace(), spec, c) {
+		if sc.claimedGPU(res, spec, c, all) {
 			continue
 		}
 		var msgs []string
@@ -420,7 +418,8 @@ func checkGPUEnvBypass(res model.Resource, all []model.Resource, sc *scope) []st
 			kinds = slices.Concat(kinds, draKinds)
 		}
 		for _, msg := range msgs {
-			out = append(out, sc.absent(sc.rejectedRequest(msg, rejected), kinds...))
+			shown := sc.noteClaimStatus(sc.rejectedRequest(msg, rejected), msg, res, spec, []map[string]any{c}, all)
+			out = append(out, sc.absent(shown, kinds...))
 		}
 	}
 	return out

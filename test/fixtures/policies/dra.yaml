@@ -7,6 +7,10 @@
 ---
 {"apiVersion": "resource.k8s.io/v1", "kind": "ResourceClaimTemplate", "metadata": {"name": "one-gpu", "namespace": "gpwt-team"}, "spec": {"spec": {"devices": {"requests": [{"name": "g", "exactly": {"deviceClassName": "gpu.nvidia.com"}}]}}}}
 ---
+{"apiVersion": "resource.k8s.io/v1", "kind": "ResourceClaimTemplate", "metadata": {"name": "gpu-or-nic", "namespace": "gpwt-team"}, "spec": {"spec": {"devices": {"requests": [{"name": "g", "firstAvailable": [{"name": "gpu", "deviceClassName": "gpu.nvidia.com"}, {"name": "nic", "deviceClassName": "nic.example.com"}]}]}}}}
+---
+{"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "dra-mixed-env", "namespace": "gpwt-team"}, "spec": {"resourceClaims": [{"name": "g", "resourceClaimTemplateName": "gpu-or-nic"}], "containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "env": [{"name": "NVIDIA_VISIBLE_DEVICES", "value": "all"}], "resources": {"claims": [{"name": "g"}]}}]}}
+---
 {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "dra-env", "namespace": "gpwt-team"}, "spec": {"resourceClaims": [{"name": "g", "resourceClaimTemplateName": "one-gpu"}], "containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "env": [{"name": "NVIDIA_VISIBLE_DEVICES", "value": "all"}], "resources": {"claims": [{"name": "g"}]}}]}}
 ---
 {"apiVersion": "v1", "kind": "Pod", "metadata": {"name": "dra-runtime", "namespace": "gpwt-team"}, "spec": {"runtimeClassName": "nvidia", "resourceClaims": [{"name": "g", "resourceClaimTemplateName": "one-gpu"}], "containers": [{"name": "c", "image": "registry.k8s.io/pause:3.10", "resources": {"claims": [{"name": "g"}]}}]}}

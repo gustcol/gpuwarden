@@ -4,6 +4,8 @@
 package model
 
 import (
+	"math"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -137,8 +139,171 @@ type DRAIndex struct {
 	templates  map[string][]string
 	gpuNodes   map[string]bool
 	gpuDevices map[string]int
+	// nvidiaClasses holds every collected class name: true when each object
+	// of that name selects NVIDIA's DRA driver and nothing else.
+	nvidiaClasses map[string]bool
+	// copies holds every claim or template object read under one name.
+	copies map[claimKey][]claimCopy
 	// gpuSpread says that a GPU ResourceSlice names no single node.
 	gpuSpread bool
+}
+
+type claimKey struct {
+	template bool
+	name     string // namespace/name
+}
+
+// claimCopy is one claim or template object: its requests, and the names of
+// the requests its status shows a device of NVIDIA's driver for. A template
+// has no status.
+type claimCopy struct {
+	requests  []claimRequest
+	allocated map[string]bool
+}
+
+// claimRequest is one request of a claim with every way it can be met. A
+// request that cannot be read has no choices.
+type claimRequest struct {
+	name    string
+	choices []claimChoice
+}
+
+type claimChoice struct {
+	class string // "" when none is named
+	// counted is a request for one device or more, so a pod does not start
+	// without it. all is allocationMode All, which can be met with none.
+	counted, all bool
+}
+
+func newClaimChoice(m map[string]any, class string) claimChoice {
+	c := claimChoice{class: class}
+	switch m["allocationMode"] {
+	case nil, "", "ExactCount":
+		n, ok := Num(m, "count")
+		c.counted = m["count"] == nil || ok && n >= 1 && n == math.Trunc(n)
+	case "All":
+		c.all = true
+	}
+	return c
+}
+
+// claimRequests reads spec.devices.requests of a claim. The class and the
+// count are on the request (v1beta1), under "exactly", or under each
+// firstAvailable entry. A list with an entry that is not an object gives
+// nothing: what it asks for is not known.
+func claimRequests(claimSpec map[string]any) []claimRequest {
+	raw, _ := Map(claimSpec, "devices")["requests"].([]any)
+	var out []claimRequest
+	for _, item := range raw {
+		r, ok := item.(map[string]any)
+		if !ok {
+			return nil
+		}
+		q := claimRequest{name: Str(r, "name")}
+		if c := Str(r, "deviceClassName"); c != "" {
+			q.choices = append(q.choices, newClaimChoice(r, c))
+		}
+		if c := Str(r, "exactly", "deviceClassName"); c != "" {
+			q.choices = append(q.choices, newClaimChoice(Map(r, "exactly"), c))
+		}
+		if v := r["firstAvailable"]; v != nil {
+			alternatives, ok := v.([]any)
+			for _, a := range alternatives {
+				m, isObject := a.(map[string]any)
+				ok = ok && isObject
+				q.choices = append(q.choices, newClaimChoice(m, Str(m, "deviceClassName")))
+			}
+			if !ok {
+				q.choices = nil
+			}
+		}
+		out = append(out, q)
+	}
+	return out
+}
+
+// allocatedRequests names the requests that status.allocation of a claim shows
+// a device of NVIDIA's driver for. A subrequest counts for its request.
+func allocatedRequests(claim Resource) map[string]bool {
+	out := map[string]bool{}
+	for _, d := range Slice(claim, "status", "allocation", "devices", "results") {
+		if Str(d, "driver") == nvidiaGPUDriver {
+			request, _, _ := strings.Cut(Str(d, "request"), "/")
+			out[request] = true
+		}
+	}
+	return out
+}
+
+// selectsNVIDIA reports whether a DeviceClass can only match devices of
+// NVIDIA's GPU driver. Every selector has to compare device.driver with it, as
+// the whole expression or as one term of a chain of &&: the other terms only
+// narrow the match. NVIDIA's own classes are written that way:
+// https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu/tree/main/deployments/helm/dra-driver-nvidia-gpu/templates
+// Any other expression, and no selector, says nothing.
+func selectsNVIDIA(class Resource) bool {
+	raw, _ := Map(class, "spec")["selectors"].([]any)
+	for _, item := range raw {
+		s, _ := item.(map[string]any)
+		if !slices.ContainsFunc(andTerms(Str(s, "cel", "expression")), isNVIDIADriverTerm) {
+			return false
+		}
+	}
+	return len(raw) > 0
+}
+
+const nvidiaGPUDriver = "gpu.nvidia.com"
+
+func isNVIDIADriverTerm(term string) bool {
+	return term == "device.driver == '"+nvidiaGPUDriver+"'" || term == `device.driver == "`+nvidiaGPUDriver+`"`
+}
+
+// andTerms splits a CEL expression at the && that are outside every bracket
+// and string. It returns nothing when the terms are not all needed for a match
+// (|| or ?: outside brackets) and for what it does not read: comments,
+// escapes, triple quotes, backticks and unbalanced text.
+func andTerms(expr string) []string {
+	if strings.ContainsAny(expr, "\\`") || strings.Contains(expr, "'''") || strings.Contains(expr, `"""`) {
+		return nil
+	}
+	var terms []string
+	depth, start := 0, 0
+	var quote byte
+	for i := 0; i < len(expr); i++ {
+		c := expr[i]
+		var next byte
+		if i+1 < len(expr) {
+			next = expr[i+1]
+		}
+		switch {
+		case quote != 0:
+			if c == quote {
+				quote = 0
+			}
+		case c == '\'' || c == '"':
+			quote = c
+		case c == '/' && next == '/':
+			return nil
+		case c == '(' || c == '[' || c == '{':
+			depth++
+		case c == ')' || c == ']' || c == '}':
+			depth--
+			if depth < 0 {
+				return nil
+			}
+		case depth > 0:
+		case c == '?' || c == '|' && next == '|':
+			return nil
+		case c == '&' && next == '&':
+			terms = append(terms, strings.TrimSpace(expr[start:i]))
+			i++
+			start = i + 1
+		}
+	}
+	if depth != 0 || quote != 0 {
+		return nil
+	}
+	return append(terms, strings.TrimSpace(expr[start:]))
 }
 
 // IsGPUDRADriver reports whether text names a GPU DRA driver: the built-in
@@ -219,23 +384,41 @@ func NewDRAIndexDrivers(all []Resource, drivers []string) *DRAIndex {
 		templates:  map[string][]string{},
 		gpuNodes:   map[string]bool{},
 		gpuDevices: map[string]int{},
+
+		nvidiaClasses: map[string]bool{},
+		copies:        map[claimKey][]claimCopy{},
 	}
 	for _, r := range all {
+		// Only objects of the DRA API can excuse a finding.
+		isDRA := strings.HasPrefix(r.APIVersion(), DRAAPIGroup+"/")
 		switch r.Kind() {
 		case "DeviceClass":
 			gpu := x.looksGPUDriver(r.Name())
 			for _, s := range Slice(Map(r, "spec"), "selectors") {
-				if x.looksGPUDriver(Str(s, "cel", "expression")) {
+				expr := Str(s, "cel", "expression")
+				if x.looksGPUDriver(expr) {
 					gpu = true
 				}
 			}
 			if gpu {
 				x.gpuClasses[r.Name()] = true
 			}
+			if isDRA {
+				before, seen := x.nvidiaClasses[r.Name()]
+				x.nvidiaClasses[r.Name()] = selectsNVIDIA(r) && (before || !seen)
+			}
 		case "ResourceClaim":
 			x.claims[r.Namespace()+"/"+r.Name()] = requestClasses(ClaimSpecOf(r))
+			if isDRA {
+				k := claimKey{false, r.Namespace() + "/" + r.Name()}
+				x.copies[k] = append(x.copies[k], claimCopy{claimRequests(ClaimSpecOf(r)), allocatedRequests(r)})
+			}
 		case "ResourceClaimTemplate":
 			x.templates[r.Namespace()+"/"+r.Name()] = requestClasses(ClaimSpecOf(r))
+			if isDRA {
+				k := claimKey{true, r.Namespace() + "/" + r.Name()}
+				x.copies[k] = append(x.copies[k], claimCopy{requests: claimRequests(ClaimSpecOf(r))})
+			}
 		case "ResourceSlice":
 			if x.looksGPUDriver(Str(r, "spec", "driver")) {
 				if n := Str(r, "spec", "nodeName"); n != "" {
@@ -314,6 +497,44 @@ func (x *DRAIndex) ClaimsUseGPU(ns string, refs []ClaimRef) bool {
 	return false
 }
 
+// AlwaysHolds reports whether a claim reference of a pod in ns is certain to
+// give a device of an accepted class: one of its requests is met by such a
+// class, with at least one device, in every alternative. allocationMode All can
+// be met with no device (Kubernetes 1.32 runs such a pod), so it counts only
+// when the claim's status shows an NVIDIA device for the request, and only
+// with liveStatus: a status in a file is whatever its author wrote. request
+// limits this to the request of that name, as resources.claims[].request does;
+// empty means the whole claim. A "request/subrequest" name matches nothing,
+// since the scheduler may pick another subrequest. A collected class counts
+// when it selects NVIDIA's driver and nothing else, whatever its name; accept
+// decides for a class that was not collected. A claim or template that was not
+// read holds nothing, and of two objects with one name both have to.
+func (x *DRAIndex) AlwaysHolds(ns string, ref ClaimRef, request string, liveStatus bool, accept func(class string) bool) bool {
+	if x == nil || (ref.Claim == "") == (ref.Template == "") {
+		return false
+	}
+	key := claimKey{false, ns + "/" + ref.Claim}
+	if ref.Template != "" {
+		key = claimKey{true, ns + "/" + ref.Template}
+	}
+	for _, c := range x.copies[key] {
+		sure := func(q claimRequest) bool {
+			other := func(a claimChoice) bool {
+				nvidia, collected := x.nvidiaClasses[a.class]
+				if !collected {
+					nvidia = accept(a.class)
+				}
+				return !nvidia || !a.counted && !(a.all && liveStatus && c.allocated[q.name])
+			}
+			return (request == "" || q.name == request) && len(q.choices) > 0 && !slices.ContainsFunc(q.choices, other)
+		}
+		if !slices.ContainsFunc(c.requests, sure) {
+			return false
+		}
+	}
+	return len(x.copies[key]) > 0
+}
+
 // ClaimKnown reports whether the claim or template a reference names was
 // collected, so its device classes are known. A nil index knows nothing.
 func (x *DRAIndex) ClaimKnown(ns string, ref ClaimRef) bool {
@@ -343,33 +564,6 @@ func PodClaimRefs(spec map[string]any) []ClaimRef {
 // PodUsesGPU reports whether a pod spec in ns holds a GPU through DRA.
 func (x *DRAIndex) PodUsesGPU(ns string, spec map[string]any) bool {
 	return x.ClaimsUseGPU(ns, PodClaimRefs(spec))
-}
-
-// ContainerUsesGPU reports whether one container of a pod spec in ns holds a
-// GPU through DRA: its own resources.claims must name an entry of
-// spec.resourceClaims, and that entry must resolve to a GPU DeviceClass. A GPU
-// claim that is declared on the pod but not used by this container does not
-// count for it.
-func (x *DRAIndex) ContainerUsesGPU(ns string, spec, container map[string]any) bool {
-	if x == nil {
-		return false
-	}
-	used := map[string]bool{}
-	for _, c := range Slice(Map(container, "resources"), "claims") {
-		if n := Str(c, "name"); n != "" {
-			used[n] = true
-		}
-	}
-	for _, c := range Slice(spec, "resourceClaims") {
-		if !used[Str(c, "name")] {
-			continue
-		}
-		ref := ClaimRef{Claim: Str(c, "resourceClaimName"), Template: Str(c, "resourceClaimTemplateName")}
-		if x.ClaimsUseGPU(ns, []ClaimRef{ref}) {
-			return true
-		}
-	}
-	return false
 }
 
 // NamespaceHasGPUClaims reports whether ns holds a ResourceClaim or template

@@ -145,6 +145,60 @@ func (sc *scope) claimed(pod model.Resource, container, name string) bool {
 	})
 }
 
+// claimedGPU reports whether DRA is certain to give the container an NVIDIA
+// GPU. Any alternative is not enough where the claim excuses a finding: a
+// tenant writes the claim, and a container that ends up with another device
+// keeps its NVIDIA_VISIBLE_DEVICES.
+func (sc *scope) claimedGPU(res model.Resource, spec, container map[string]any, all []model.Resource) bool {
+	return sc.claimHolds(res, spec, container, all, sc.fromCluster)
+}
+
+// claimStatusNote ends a message in a file scan when the claim status would
+// have excused the container in a live one.
+const claimStatusNote = " (the claim asks for allocationMode All, and a claim status is only believed in a live scan)"
+
+// noteClaimStatus adds claimStatusNote to msg where it applies. key is what
+// names the problem, so the note does not change the fingerprint.
+func (sc *scope) noteClaimStatus(msg, key string, res model.Resource, spec map[string]any, containers []map[string]any, all []model.Resource) string {
+	if sc.fromCluster || !slices.ContainsFunc(containers, func(c map[string]any) bool { return sc.claimHolds(res, spec, c, all, true) }) {
+		return msg
+	}
+	return sc.key(msg+claimStatusNote, key)
+}
+
+func (sc *scope) claimHolds(res model.Resource, spec, container map[string]any, all []model.Resource, liveStatus bool) bool {
+	nvidia := func(class string) bool { return slices.Contains(gpuDriverClasses, class) }
+	for _, use := range model.Slice(container, "resources", "claims") {
+		name := model.Str(use, "name")
+		// The API refuses two entries with one name, a file can have them:
+		// every one has to hold.
+		entries, held := 0, 0
+		for _, entry := range model.Slice(spec, "resourceClaims") {
+			if name == "" || model.Str(entry, "name") != name {
+				continue
+			}
+			ref := model.ClaimRef{Claim: model.Str(entry, "resourceClaimName"), Template: model.Str(entry, "resourceClaimTemplateName")}
+			// A running pod names the claim that was made from its template.
+			// The template may have been replaced since.
+			if sc.fromCluster && res.Kind() == "Pod" && ref.Claim == "" {
+				for _, made := range model.Slice(res, "status", "resourceClaimStatuses") {
+					if model.Str(made, "name") == name {
+						ref = model.ClaimRef{Claim: model.Str(made, "resourceClaimName")}
+					}
+				}
+			}
+			entries++
+			if sc.draIndex(all).AlwaysHolds(res.Namespace(), ref, model.Str(use, "request"), liveStatus, nvidia) {
+				held++
+			}
+		}
+		if entries > 0 && held == entries {
+			return true
+		}
+	}
+	return false
+}
+
 // handedOut says whether the container can really get the resource. unjudged
 // means that it may, but the node the pod names was not read.
 //
