@@ -130,6 +130,9 @@ func fakeProc(t *testing.T, fds map[int][]string, cgroups map[int]string) string
 				t.Fatal(err)
 			}
 		}
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprint(pid), "stat"), statLine("100"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		if cg, ok := cgroups[pid]; ok {
 			if err := os.WriteFile(filepath.Join(root, fmt.Sprint(pid), "cgroup"), []byte(cg), 0o644); err != nil {
 				t.Fatal(err)
@@ -139,6 +142,12 @@ func fakeProc(t *testing.T, fds map[int][]string, cgroups map[int]string) string
 	// not a process
 	_ = os.MkdirAll(filepath.Join(root, "sys"), 0o755)
 	return root
+}
+
+// statLine is /proc/<pid>/stat with the given start time, of a process whose
+// name holds what could be taken for the end of the name.
+func statLine(start string) []byte {
+	return []byte("7 (a) b) S" + strings.Repeat(" 0", 18) + " " + start + " 0 0\n")
 }
 
 func podCgroup(runtime string) string {
@@ -173,6 +182,192 @@ func TestScanProc(t *testing.T) {
 	}
 	if res.Hits[1].PodUID != "" {
 		t.Errorf("host process mapped to a pod: %+v", res.Hits[1])
+	}
+}
+
+func TestProcessOwner(t *testing.T) {
+	gpu := []string{"/dev/nvidia0"}
+	root := fakeProc(t, map[int][]string{1: gpu, 2: gpu, 3: gpu}, nil)
+	write := func(pid, status, ns string) {
+		if err := os.WriteFile(filepath.Join(root, pid, "status"), []byte(status), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(root, pid, "ns"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(ns, filepath.Join(root, pid, "ns", "mnt")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Real, effective, saved and file system ID: the real one counts.
+	write("1", "Name:\tUid:\\nx\nUid:\t1000\t0\t0\t0\nGid:\t5\t5\t5\t5\n", "mnt:[4026531840]")
+	write("2", "Name:\troot\nUid:\t0\t0\t0\t0\n", "mnt:[4026532999]")
+	write("3", "Uid:\tnone\n", "net:[4026531840]")
+	res, err := ScanProc(root)
+	if err != nil || len(res.Hits) != 3 {
+		t.Fatalf("scan = %+v, %v", res, err)
+	}
+	want := []struct {
+		uid  string
+		ns   uint64
+		json string
+	}{
+		{"1000", 4026531840, `"uid":1000,"mountNs":4026531840`},
+		{"0", 4026532999, `"uid":0,"mountNs":4026532999`},
+		{"", 0, ""},
+	}
+	for i, w := range want {
+		h := res.Hits[i]
+		uid := ""
+		if h.UID != nil {
+			uid = fmt.Sprint(*h.UID)
+		}
+		if uid != w.uid || h.MountNS != w.ns {
+			t.Errorf("pid %d: uid %q ns %d, want %q %d", h.PID, uid, h.MountNS, w.uid, w.ns)
+		}
+	}
+	var out bytes.Buffer
+	a := NewAgent(Config{ProcRoot: root, HostPID: true, Node: "n1", Out: &out})
+	if err := a.Run(t.Context(), true); err != nil {
+		t.Fatal(err)
+	}
+	recs, err := ReadAll(&out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, r := range recs {
+		if r.Type != TypeGPUProcess {
+			continue
+		}
+		raw, _ := json.Marshal(r)
+		w := want[n].json
+		if w != "" && !strings.Contains(string(raw), w) || w == "" && (strings.Contains(string(raw), `"uid"`) || strings.Contains(string(raw), `"mountNs"`)) {
+			t.Errorf("record %d: %s", n, raw)
+		}
+		n++
+	}
+	if n != 3 {
+		t.Errorf("%d process records", n)
+	}
+}
+
+func TestHostMountNS(t *testing.T) {
+	const host, own, mnt = "pid:[4026531836]", "pid:[4026532201]", "mnt:[4026531841]"
+	for name, tc := range map[string]struct {
+		pid, mnt string // the ns links of PID 1, "" for one that cannot be read
+		blind    bool   // a process that cannot be read
+		want     uint64
+	}{
+		"the node's init":              {host, mnt, false, 4026531841},
+		"with unreadable processes":    {host, mnt, true, 4026531841},
+		"a PID namespace of its own":   {own, mnt, false, 0},
+		"own namespace, unreadable":    {own, mnt, true, 0},
+		"PID namespace not readable":   {"", mnt, false, 0},
+		"mount namespace not readable": {host, "", false, 0},
+		"not a mount namespace":        {host, own, false, 0},
+	} {
+		root := fakeProc(t, map[int][]string{1: {"/dev/null"}, 2: {"/dev/nvidia0"}}, map[int]string{2: podCgroup("cri-containerd")})
+		if err := os.MkdirAll(filepath.Join(root, "1", "ns"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for link, target := range map[string]string{"pid": tc.pid, "mnt": tc.mnt} {
+			if target == "" {
+				continue
+			}
+			if err := os.Symlink(target, filepath.Join(root, "1", "ns", link)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if tc.blind {
+			// A file where the directory belongs: a mode does not stop root.
+			if err := os.MkdirAll(filepath.Join(root, "3"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "3", "fd"), nil, 0o000); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "3", "cgroup"), []byte(podCgroup("cri-containerd")), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		recs, err := NewAgent(Config{ProcRoot: root, HostPID: true, Node: "n1"}).Collect(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		states := 0
+		for _, r := range recs {
+			want := uint64(0)
+			if r.Type == TypeSourceState && r.PodUID == "" {
+				want = tc.want
+				states++
+			}
+			if r.HostMountNS != want {
+				t.Errorf("%s: %s record of pod %q has %d, want %d", name, r.Type, r.PodUID, r.HostMountNS, want)
+			}
+		}
+		if states != 1 {
+			t.Errorf("%s: %d records of the node", name, states)
+		}
+	}
+}
+
+// The fields read at the end of a round are kept only if the process is still
+// the one that was read at its start, and the user ID only if it held.
+func TestProcessChangesDuringTheRound(t *testing.T) {
+	status := func(uid string) []byte { return []byte("Uid:\t" + uid + "\t0\t0\t0\n") }
+	for label, tc := range map[string]struct {
+		file       string // the file whose read number "read" is replaced
+		read       int
+		data       []byte // nil to fail that read
+		uid, owner bool   // uid kept; comm and mountNs kept
+	}{
+		"nothing changes":              {"", 0, nil, true, true},
+		"the PID is taken again":       {"stat", 2, statLine("200"), false, false},
+		"the second start time fails":  {"stat", 2, nil, false, false},
+		"the first start time fails":   {"stat", 1, nil, false, false},
+		"a start time that is cut off": {"stat", 2, []byte("7 (a) S 0"), false, false},
+		"an exec changes the user ID":  {"status", 2, status("0"), false, true},
+		"the second status read fails": {"status", 2, nil, false, true},
+	} {
+		root := fakeProc(t, map[int][]string{2: {"/dev/nvidia0"}}, map[int]string{2: podCgroup("cri-containerd")})
+		for file, data := range map[string][]byte{"status": status("1000"), "comm": []byte("python3\n")} {
+			if err := os.WriteFile(filepath.Join(root, "2", file), data, 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.MkdirAll(filepath.Join(root, "2", "ns"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("mnt:[4026531841]", filepath.Join(root, "2", "ns", "mnt")); err != nil {
+			t.Fatal(err)
+		}
+		reads := map[string]int{}
+		res, err := ScanProcWith(root, ScanOptions{ReadFile: func(p string) ([]byte, error) {
+			name := filepath.Base(p)
+			reads[name]++
+			if name == tc.file && reads[name] == tc.read {
+				if tc.data == nil {
+					return nil, os.ErrNotExist
+				}
+				return tc.data, nil
+			}
+			return readSmall(p)
+		}})
+		if err != nil || len(res.Hits) != 1 {
+			t.Fatalf("%s: scan = %+v, %v", label, res, err)
+		}
+		h := res.Hits[0]
+		if (h.UID != nil) != tc.uid || (h.Comm != "") != tc.owner || (h.MountNS != 0) != tc.owner {
+			t.Errorf("%s: uid %v, comm %q, mountNs %d", label, h.UID != nil, h.Comm, h.MountNS)
+		}
+		// The holder and its pod stay, whatever happened.
+		if h.PodUID != testUID || len(h.Devices) != 1 {
+			t.Errorf("%s: hit = %+v", label, h)
+		}
+		if tc.file == "" && (reads["stat"] != 2 || reads["status"] != 2 || reads["comm"] != 1 || reads["cgroup"] != 1) {
+			t.Errorf("%s: reads %v", label, reads)
+		}
 	}
 }
 
@@ -313,7 +508,7 @@ func TestSchemaMatchesRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	full := Record{SchemaVersion: "1", Type: "x", Source: "x", Node: "n", GPURequest: ip(1), FBUsedMiB: fp(1), GPUUtilPercent: fp(1), ZeroUnknown: true,
-		PID: ip(1), Devices: []string{"d"}, Namespace: "n", Pod: "p", PodUID: "u", Container: "c", GPU: "0", GPUUUID: "g", ContainerID: "c", OwnerKind: "DaemonSet", UnresolvedClaims: 1, LostClaims: 1, PodListCut: true, PodNotRead: "too large", LargeClaims: []string{"n/c"}, UnreadClaims: []string{"n/c"}, Match: "device", Cgroup: "host", Comm: "c", Exe: "/x", SlurmJob: "1", GPUMinors: []int{0}, CapMinors: []int{12}, State: StateError, UnreadableProcesses: 1, GPUInstance: "1", GPUComputeInstance: "0", Xid: ip(0), Heartbeat: &events.Heartbeat{}}
+		PID: ip(1), Devices: []string{"d"}, Namespace: "n", Pod: "p", PodUID: "u", Container: "c", GPU: "0", GPUUUID: "g", ContainerID: "c", OwnerKind: "DaemonSet", UnresolvedClaims: 1, LostClaims: 1, PodListCut: true, PodNotRead: "too large", LargeClaims: []string{"n/c"}, UnreadClaims: []string{"n/c"}, Match: "device", Cgroup: "host", Comm: "c", Exe: "/x", SlurmJob: "1", GPUMinors: []int{0}, CapMinors: []int{12}, UID: ip(0), MountNS: 4026531840, HostMountNS: 4026531840, State: StateError, UnreadableProcesses: 1, GPUInstance: "1", GPUComputeInstance: "0", Xid: ip(0), Heartbeat: &events.Heartbeat{}}
 	raw, _ := json.Marshal(full)
 	var fields map[string]any
 	_ = json.Unmarshal(raw, &fields)
