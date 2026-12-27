@@ -3471,6 +3471,133 @@ The layout was recorded from Lustre 2.17.0. Releases 2.12 to 2.16 print a
 fileset as a plain path, which is read too, but their output was not recorded
 from a real server.
 
+## NVLink partitions
+
+On a rack-scale system such as GB200 or GB300 NVL72, GPUs in one NVLink
+partition can reach each other's memory, and GPUs in different partitions can't.
+`scan --nvlink-dir` reads saved partitions and checks that no partition holds
+GPUs of two tenants. It never contacts a switch.
+
+This was built from NVIDIA's documentation and tried on simulated output only.
+No rack-scale system was available. Check the first results against the switch
+yourself.
+
+On an NVLink switch of the domain, save the partition list, and then each
+partition in it under its ID:
+
+```bash
+nv show sdn partition        > partitions.txt
+nv show sdn partition 1      > partition-1.txt
+nv show sdn partition 32766  > partition-32766.txt
+```
+
+Put these files in one folder, one folder per NVLink domain, with a
+`tenants.yaml` that says whose each GPU is:
+
+```yaml
+tenants:
+  team-a:
+    - location: "1.1.1"            # every GPU of one compute tray
+    - location: "1.2.1.3"          # one GPU
+    - location: "1.3.1"          # a tray built with 8 GPUs
+      gpus: 8
+  team-b:
+    - uuid: "12655913173760303306" # one GPU by its UID, as the switch prints it
+infrastructure:                    # spares and GPUs that are no tenant's
+  - location: "1.18.1"
+```
+
+A location is the one in the `GPU Location` column, chassis.slot.host.gpu, or
+its first three numbers for a whole compute tray. A tray entry expects 4 GPUs,
+as on GB200 NVL72. Set `gpus` on the entry only for a tray built with another
+number. The `uuid` is the number in
+the `UUID` column. It is not the `GPU-...` UUID of `nvidia-smi`. Host names are
+not accepted, because the switch output has none.
+
+```bash
+gpuwarden scan --nvlink-dir ./rack1
+```
+
+| Rule | Severity | What it reports |
+|---|---|---|
+| GPW-088 | high | A partition with GPUs of two tenants, the default partition included |
+| GPW-089 | medium | Tenant GPUs in the default partition (ID 32766), which is made to hold every GPU and can take in GPUs found later |
+
+To fix GPW-089, delete the default partition and set
+`MNNVL_ENABLE_DEFAULT_PARTITION=0`, then save the output again after a restart.
+Depending on `FABRIC_MODE_RESTART`, one of the two alone may not be enough
+(Table 5 of the partition guide).
+
+A GPU in no partition is not a finding. But when a GPU of a tenant's tray is
+out for repair or in no partition, do not lower `gpus`: it says how many GPUs
+to expect, not which, so it can hide one that moved into a shared partition.
+Replace the tray entry with one entry for each GPU that is in use:
+
+```yaml
+tenants:
+  team-a:
+    - location: "1.1.1.1"
+    - location: "1.1.1.2"
+    - location: "1.1.1.3"        # 1.1.1.4 is out
+```
+
+If the missing GPU turns up in a partition, it is then not in `tenants.yaml` and
+the scan is incomplete. Leave a whole idle tray out the same way, until it is
+used. Do not move a tenant's missing GPU to `infrastructure`: if it turns up in
+another tenant's partition, the scan is clean.
+
+The scan is incomplete (exit 3 without
+findings at or above `--fail-on`) when:
+
+- `tenants.yaml` or `partitions.txt` is missing or not understood
+- a listed partition has no saved file, or a saved file is not in the list
+- the number of GPUs in a list, in `num-gpus` and in the rows don't agree
+- the list and a partition file give a partition different names
+- a file ends in the middle of a line or holds a line that is not understood,
+  such as a hex UUID or a row with another column (the location of such a row is
+  still judged)
+- a file whose name starts with `partition` is not named as above
+- a tenant has no entry
+- a tray entry of a tenant has fewer or more GPUs in the saved partitions than
+  it expects
+- a partition, a GPU, a location or a UUID shows up twice
+- a GPU in a partition is not in `tenants.yaml`, or is given to two owners there
+- an entry under `tenants` matches no GPU in the saved partitions, which can be
+  a partition that was not saved, a wrong entry, or a tenant GPU that is in no
+  partition
+
+A tray entry and a GPU entry that give the same GPU to two owners are a
+conflict, not an override. When a GPU has two owners, both count, so a finding
+can follow from it.
+
+Not covered:
+
+- Whether the saved files are current, and whether they come from the domain
+  that `tenants.yaml` describes beyond the checks above.
+- The list has no total and no end marker. A list cut at the end of a line is
+  noticed only through the partition files and `tenants.yaml`. A lost partition
+  that holds only spares, or GPUs nobody listed, is not noticed.
+- Two partitions with the same name and size whose files were swapped.
+- Other files. Only `tenants.yaml`, `partitions.txt` and `partition-<id>.txt`
+  are read, with the ID in decimal. Another name that starts with `partition`
+  leaves the scan incomplete. Any other file, such as `3.txt`, is ignored
+  without a word.
+- The switch's JSON output (`-o json`) and the NMX-Manager REST API. NVIDIA's
+  public pages that were read do not show what they return for partitions.
+- The NMX-Controller gRPC API, which needs a client program.
+- Fabric Manager partitions on HGX systems (`fmpm -l`). That is another model,
+  for virtual machines on one baseboard, and is not read yet.
+- IMEX domains and the `ComputeDomain` resource of the NVIDIA DRA driver, which
+  decide which nodes can share memory on top of the partitions. The other scans
+  report [IMEX channel devices](#node-check) but do not judge domains.
+- How the switches and their management network are protected. Whoever can
+  change partitions can undo them.
+
+The layout is the one of the
+[GB200 NVL partition guide](https://docs.nvidia.com/multi-node-nvlink-systems/partition-guide-v1-2.pdf),
+section 4.2. Other NVOS releases may print more, and what is not understood
+leaves the scan incomplete.
+
 ## Known-vulnerable versions
 
 GPW-056 and GPW-113 compare versions with a list built into the binary,

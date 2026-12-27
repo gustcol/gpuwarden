@@ -104,6 +104,10 @@ func ruleRows() ([][4]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	nvlink, err := rules.DefaultNVLink()
+	if err != nil {
+		return nil, err
+	}
 	nfs, err := rules.DefaultNFS()
 	if err != nil {
 		return nil, err
@@ -135,6 +139,7 @@ func ruleRows() ([][4]string, error) {
 	add(ufm, "fabric")
 	add(nfs, "nfs")
 	add(lustre, "lustre")
+	add(nvlink, "nvlink")
 	return rows, nil
 }
 

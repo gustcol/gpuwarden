@@ -246,6 +246,9 @@ controls:
       - ids: [GPW-201]
         why: InfiniBand partitions are what separates tenant traffic on the fabric.
         not: It reads saved files and sends no traffic.
+      - ids: [GPW-088, GPW-089]
+        why: NVLink partitions are what keeps tenants apart on the NVLink fabric of a rack-scale system, and the default partition is made to hold every GPU.
+        not: It reads saved switch output, not the running switches, and sends no traffic.
 
   - source: nist-800-53
     id: AC-6
@@ -389,6 +392,9 @@ controls:
       - ids: [GPW-201]
         why: InfiniBand partitions are the boundary between tenants on the fabric.
         not: It reads saved files and sends no traffic.
+      - ids: [GPW-088, GPW-089]
+        why: NVLink partitions are what keeps tenants apart on the NVLink fabric of a rack-scale system, and the default partition is made to hold every GPU.
+        not: It reads saved switch output, not the running switches, and sends no traffic.
       - ids: [GPW-202]
         why: A weakly protected subnet manager puts the partitions that separate tenants at risk of change.
         not: It reads opensm.conf or saved UFM settings, not the running fabric.
@@ -451,6 +457,9 @@ controls:
       - ids: [GPW-201]
         why: InfiniBand partitions are what keeps tenants apart on the fabric.
         not: It reads saved files and sends no traffic.
+      - ids: [GPW-088, GPW-089]
+        why: NVLink partitions are what keeps tenants apart on the NVLink fabric of a rack-scale system, and the default partition is made to hold every GPU.
+        not: It reads saved switch output, not the running switches, and sends no traffic.
 
   - source: nis2
     id: 6.8.2(e)
@@ -471,6 +480,9 @@ controls:
       - ids: [GPW-201]
         why: InfiniBand partitions are what keeps tenants apart on the fabric.
         not: It reads saved files and sends no traffic.
+      - ids: [GPW-088, GPW-089]
+        why: NVLink partitions are what keeps tenants apart on the NVLink fabric of a rack-scale system, and the default partition is made to hold every GPU.
+        not: It reads saved switch output, not the running switches, and sends no traffic.
       - ids: [GPW-202]
         why: A weakly protected subnet manager puts the partitions that separate tenants at risk of change.
         not: It reads opensm.conf or saved UFM settings, not the running fabric.
@@ -506,6 +518,9 @@ controls:
       - ids: [GPW-201]
         why: InfiniBand partitions are what keeps tenants apart on the fabric.
         not: It reads saved files and sends no traffic.
+      - ids: [GPW-088, GPW-089]
+        why: NVLink partitions are what keeps tenants apart on the NVLink fabric of a rack-scale system, and the default partition is made to hold every GPU.
+        not: It reads saved switch output, not the running switches, and sends no traffic.
 
   - source: nis2
     id: "6.3"
@@ -633,6 +648,9 @@ controls:
       - ids: [GPW-201]
         why: InfiniBand partitions are what keeps tenants apart on the fabric.
         not: It reads saved files and sends no traffic.
+      - ids: [GPW-088, GPW-089]
+        why: NVLink partitions are what keeps tenants apart on the NVLink fabric of a rack-scale system, and the default partition is made to hold every GPU.
+        not: It reads saved switch output, not the running switches, and sends no traffic.
       - ids: [GPW-202]
         why: A weakly protected subnet manager puts the partitions that separate tenants at risk of change.
         not: It reads opensm.conf or saved UFM settings, not the running fabric.
@@ -786,6 +804,10 @@ controls:
         ids: [GPW-201, GPW-202]
         why: InfiniBand partitions keep tenants apart on the fabric, and a weakly protected subnet manager puts them at risk of change.
         not: It reads saved files and settings, not the running fabric, and sends no traffic.
+      - &nvlink
+        ids: [GPW-088, GPW-089]
+        why: NVLink partitions are what keeps tenants apart on the NVLink fabric of a rack-scale system, and the default partition is made to hold every GPU.
+        not: It reads saved switch output, not the running switches, and sends no traffic.
       - &devices
         ids: [B5, GPW-008, GPW-009, GPW-046, GPW-047, GPW-100]
         why: Each is a way for a workload to reach a GPU that was not assigned to it.
@@ -824,6 +846,7 @@ controls:
       - *network_policy
       - *secondary_network
       - *fabric
+      - *nvlink
       - *devices
       - &open_services
         ids: [GPW-053, GPW-064, GPW-066, GPW-114]
@@ -892,6 +915,7 @@ controls:
       - *network_policy
       - *secondary_network
       - *fabric
+      - *nvlink
       - &traffic_encryption
         ids: [GPW-130, GPW-322]
         why: These report Slurm or pod network traffic that the settings leave unencrypted.
@@ -918,6 +942,7 @@ controls:
       - *network_policy
       - *secondary_network
       - *fabric
+      - *nvlink
       - *devices
       - *slurm_keys
       - *slurm_ports
@@ -998,6 +1023,7 @@ controls:
       - *network_policy
       - *secondary_network
       - *fabric
+      - *nvlink
       - *devices
       - *open_services
       - *tenant_rights
@@ -1032,6 +1058,7 @@ controls:
       - *network_policy
       - *secondary_network
       - *fabric
+      - *nvlink
       - *devices
       - *slurm_keys
       - *slurm_ports
@@ -1099,6 +1126,7 @@ controls:
       - *network_policy
       - *secondary_network
       - *fabric
+      - *nvlink
 
   - source: dora-rts
     id: "13(c)"

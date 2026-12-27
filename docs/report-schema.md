@@ -269,6 +269,14 @@ and `LustreNodemap` with the name of the nodemap when they are on. `namespace`
 is empty. The `lustre` value of `platform` and of a rule's `platforms` was added
 without changing `schemaVersion`.
 
+## NVLink scans
+
+`gpuwarden scan --nvlink-dir` uses the same layout with `platform: "nvlink"` and
+rule ids GPW-088 and GPW-089. `source.type` is `dir`. In a finding,
+`resource.kind` is `NVLinkPartition`, `resource.name` is the partition ID and
+`namespace` is empty. The `nvlink` value of `platform` and of a rule's
+`platforms` was added without changing `schemaVersion`.
+
 ## Skipped rules
 
 `skippedRules` has three kinds of entries. It means "did not run".

@@ -137,6 +137,9 @@ Usage:
                                            (GET only, see gpuwarden collect-ufm -h; not tried on a real UFM)
   gpuwarden scan --ufm-dir <dir>            scan what collect-ufm saved, with your tenants.yaml
   gpuwarden scan --nfs-dir <saved>          scan the saved output of exportfs -v from an NFS server
+  gpuwarden scan --nvlink-dir <saved>       scan saved NVLink partitions of a
+                                          rack-scale system, with tenants.yaml
+                                          (not tried on a real one)
   gpuwarden scan --lustre-dir <saved>       scan saved output of lctl get_param from Lustre servers
   gpuwarden report --from <json> [--verify <json>] --html <file>  render a saved JSON report as HTML
   gpuwarden verify [b1|b2|b3|b4|b5|b6|b7] [--cli oc|kubectl] [--node n] [--keep] [--json f]
@@ -291,6 +294,11 @@ func listRules(args []string) int {
 			lustre, err = rules.DefaultLustre()
 			rs = append(rs, lustre...)
 		}
+		var nvlink []rules.Rule
+		if err == nil {
+			nvlink, err = rules.DefaultNVLink()
+			rs = append(rs, nvlink...)
+		}
 		var keys []rules.Rule
 		if err == nil {
 			keys, err = rules.DefaultSlurmKeys()
@@ -361,6 +369,7 @@ func scan(args []string) (code int) {
 	fabricDir := fs.String("fabric-dir", "", "directory with saved InfiniBand files: partitions.conf, opensm.conf, tenants.yaml and smpquery-pkeys-*.txt")
 	ufmDir := fs.String("ufm-dir", "", "folder saved by gpuwarden collect-ufm, with tenants.yaml")
 	lustreDir := fs.String("lustre-dir", "", "directory with saved output of lctl get_param from Lustre metadata servers and, optionally, "+collect.NFSFileAdminHosts)
+	nvlinkDir := fs.String("nvlink-dir", "", "directory with saved nv show sdn partition output of one NVLink domain, and tenants.yaml")
 	nfsDir := fs.String("nfs-dir", "", "directory with a saved "+collect.NFSFileExports+" from an NFS server and, optionally, "+collect.NFSFileAdminHosts)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file for --live (passed to the CLI as --kubeconfig)")
 	kctx := fs.String("context", "", "kubeconfig context for --live (passed to the CLI as --context)")
@@ -413,8 +422,8 @@ func scan(args []string) (code int) {
 		}
 	}
 	platformSubjects = uniqueSorted(append(platformSubjects, eff.PlatformSubjects...))
-	if (*tenantLabel != "" || *tenantMapFile != "" || subjectFlag) && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "") {
-		fmt.Fprintln(os.Stderr, "error: --tenant-label, --tenant-map and --platform-subjects are about Kubernetes and do not apply to a Slurm or InfiniBand scan")
+	if (*tenantLabel != "" || *tenantMapFile != "" || subjectFlag) && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nvlinkDir != "") {
+		fmt.Fprintln(os.Stderr, "error: --tenant-label, --tenant-map and --platform-subjects are about Kubernetes and do not apply to a Slurm, InfiniBand or NVLink scan")
 		return 2
 	}
 	if *tenantLabel != "" {
@@ -437,6 +446,10 @@ func scan(args []string) (code int) {
 		return 2
 	}
 
+	if *sarifPath != "" && *nvlinkDir != "" {
+		fmt.Fprintln(os.Stderr, "error: --sarif works with --dir only: a finding from an NVLink switch has no file and line to point at")
+		return 2
+	}
 	if *sarifPath != "" && *lustreDir != "" {
 		fmt.Fprintln(os.Stderr, "error: --sarif works with --dir only: a finding from a Lustre server has no file and line to point at")
 		return 2
@@ -455,6 +468,8 @@ func scan(args []string) (code int) {
 		}
 		platforms := []string{rules.PlatformKubernetes, rules.PlatformOpenShift}
 		switch {
+		case *nvlinkDir != "":
+			platforms = []string{rules.PlatformNVLink}
 		case *lustreDir != "":
 			platforms = []string{rules.PlatformLustre}
 		case *nfsDir != "":
@@ -479,6 +494,11 @@ func scan(args []string) (code int) {
 		}
 	}
 
+	if *nvlinkDir != "" {
+		return scanNVLink(savedScan{dir: *nvlinkDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "" || *lustreDir != "",
+			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
+			metrics: metrics, exports: exp})
+	}
 	if *lustreDir != "" {
 		return scanLustre(savedScan{dir: *lustreDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "",
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
