@@ -2434,7 +2434,8 @@ bin/gpuwarden scan --slurm-dir test/fixtures/slurm/bad      # saved output, offl
 
 `--slurm` runs `scontrol show config`, `scontrol show partition -a -o` and
 `scontrol show node -a -o` (each with a 30 second timeout), then reads
-`cgroup.conf` and `gres.conf` from the directory of the `SLURM_CONF` path the
+`cgroup.conf`, `gres.conf` and, with `namespace/linux`, `namespace.yaml` from
+the directory of the `SLURM_CONF` path the
 config reports (`/etc/slurm` if it prints none), only if they are readable. It
 never writes and never submits a job. If the files cannot be read, the cgroup
 section of `scontrol show config` stands in for `cgroup.conf`.
@@ -2448,6 +2449,7 @@ section of `scontrol show config` stands in for `cgroup.conf`.
 | `scontrol-show-node.txt` | `scontrol show node -a -o` |
 | `cgroup.conf` | the file (optional if the config shows the cgroup section) |
 | `gres.conf` | the file (optional, an extra hint about which nodes have GPUs) |
+| `namespace.yaml` | the file (needed when `NamespaceType` is `namespace/linux`) |
 | `apptainer.conf`, `singularity.conf`, `enroot.conf`, `enroot.conf.d/`, `plugstack.conf`, `plugstack.conf.d/` | optional, from the nodes (see [Container tools on the nodes](#container-tools-on-the-nodes)) |
 
 Save with `-a`. Without it, `scontrol` leaves out hidden partitions, and those
@@ -2488,6 +2490,8 @@ The Slurm rules live in `pkg/rules/slurm.yaml` and are numbered from GPW-100:
 | GPW-117 | high | `ENROOT_DATA_PATH` is one directory for every user |
 | GPW-118 | high | `ENROOT_CACHE_PATH` or `ENROOT_CONFIG_PATH` is one directory for every user |
 | GPW-119 | medium | Pyxis has its `runtime_path` under a directory every user can write |
+| GPW-123 | medium | From Slurm 26.11: nodes have `shard` GRES and `ConstrainDeviceMemory` or `ConstrainDevices` is not `yes`, or `TaskPlugin` has no `task/cgroup`. One finding for each node ([isolation settings](#slurm-isolation-settings)) |
+| GPW-124 | medium | `NamespaceType=namespace/linux` and `namespace.yaml` leaves `/tmp` or `/dev/shm` shared on a node ([isolation settings](#slurm-isolation-settings)) |
 | GPW-130 | low | no TLS for Slurm's own traffic (see [Encryption settings](#encryption-settings)) |
 
 GPW-103 follows the Slurm documentation: with `select/cons_tres`, jobs of
@@ -2512,7 +2516,7 @@ matter:
 | | 25.05 to 25.11 | `ExclusiveTopo=YES` is not judged: a `topology.yaml` replaces `TopologyPlugin`, which is still printed |
 | | 26.05 and newer | `Exclusive=NO`, `NODE`, `USER` or `TOPO`; `OverSubscribe` no longer says `EXCLUSIVE` |
 | `SelectTypeParameters` | all checked | no line when unset |
-| cgroup settings in `scontrol show config` | all checked | `yes` or `no`, always printed; `ConstrainDeviceMemory` is new in 26.11 and no rule reads it |
+| cgroup settings in `scontrol show config` | all checked | `yes` or `no`, always printed; `ConstrainDeviceMemory` is new in 26.11 (GPW-123) |
 
 The other values the rules read (`ProctrackType`, `TaskPlugin`, `PrologFlags`,
 `PrivateData`, `AccountingStorageEnforce`, `SLURM_CONF`, `SLURM_VERSION`, the
@@ -2573,9 +2577,59 @@ file or command output over its limit (64 MiB for `scontrol` output, 4 MiB for
 What it does not do: it reads configuration only. It does not look at job
 scripts, what an Epilog does (GPW-105 only checks that one is set), PAM setup
 such as `pam_slurm_adopt`, which directories
-`namespace.yaml` or `job_container.conf` make private, GPU driver state, or
+`job_container.conf` makes private, GPU driver state, or
 whether `ConstrainDevices` really holds on a node. Settings a node overrides
 locally (a node specific `cgroup.conf`) are not seen.
+
+### Slurm isolation settings
+
+**GPU memory of shards (GPW-123).** Slurm 26.11 can limit the GPU memory of a
+`shard` job with `ConstrainDeviceMemory=yes`
+([cgroup.conf](https://slurm.schedmd.com/cgroup.conf.html),
+[sharding](https://slurm.schedmd.com/gres.html#shard_device_memory)). The rule
+says nothing on older releases, which don't have the setting; GPW-110 reports
+shards there. A clean result means the limit is asked for, not that it works:
+it needs cgroup/v2, Linux 6.14 or newer and a GPU driver that uses the `dmem`
+controller. The files only show part of that: `CgroupPlugin=cgroup/v1` or
+`disabled`, and `DmemRegion=off` for a GPU in `gres.conf`, are reported. Kernel
+and driver are not seen. It does not cover `mps`, and it gives no fault
+isolation, so GPW-110 stays.
+
+With `CgroupPlugin=autodetect`, which is the default, the files don't show
+whether a node runs cgroup/v2. An `Include` line in `cgroup.conf` is not
+followed. In both cases the scan lists the rule as not covered, so it does not
+read as passed. Set `CgroupPlugin=cgroup/v2` to say what the nodes run.
+
+Slurm lists limits of its own. Unified memory, such as from
+`cudaMallocManaged()`, is not counted against the limit, so a job can get
+around it. MIG instances are not limited: where the type of a GPU GRES is a MIG
+profile such as `1g.10gb`, the scan is incomplete for this rule.
+
+**Private directories (GPW-124).** With `namespace/linux`, the file
+[`namespace.yaml`](https://slurm.schedmd.com/namespace.yaml.html) decides what
+a job gets, node by node. The rule reports nodes where the plugin is off (no
+`base_path`, or `none`) or where `dirs` or `dir_confs` leave out `/tmp` or
+`/dev/shm`. It does not judge, and the scan is incomplete, when the file is
+missing or has keys the rules don't know, when a node that would be reported
+has an `init_script` or `clone_ns_script` that may mount the directories
+itself, or when `dir_confs` is used before 26.05.
+
+The process, IPC and user namespaces (`clone_ns_flags`) are not judged. They
+are off unless listed, so by default jobs on one node see each other's
+processes and System V IPC objects. `job_container.conf` of the `tmpfs`
+plugins is not read, and neither is `namespace.yaml` from the ConfigMaps of a
+Slurm cluster in Kubernetes.
+
+**HTTP logins.** 26.11 adds `SlurmrestdHttpAuthParameters` and
+`HttpAuthParameters` of `slurmdbd`. No rule reads them: left unset, the
+requests that need a login are refused. GPW-114 covers the metrics of
+`slurmctld`, which can be open.
+
+Both rules were tried on a Slurm 26.11.1 built from source, on one node
+without a GPU: for nine `namespace.yaml` files the findings matched what a job
+saw of the node's `/tmp` and `/dev/shm`. With `ConstrainDeviceMemory=yes` that
+`slurmd` only warned that the device had no `dmem` region and ran the job
+without a limit. The limit itself was not tried on a GPU.
 
 ### Container tools on the nodes
 

@@ -158,6 +158,15 @@
           "done_when": "The rule finds the open setting in saved Slurm configuration and stays quiet when only listed users have access."
         },
         {
+          "id": "rule-slurm-isolation",
+          "title": "Slurm 26.11 isolation settings",
+          "summary": "Rules for GPU shards without a device memory limit and for a namespace.yaml that leaves /tmp or /dev/shm shared between jobs.",
+          "status": "done",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Each rule fires on a bad fixture, stays quiet on a good one, and reads the config of a running Slurm 26.11."
+        },
+        {
           "id": "rule-inference",
           "title": "Inference servers open across namespaces",
           "summary": "Rules for model servers such as vLLM and Triton. They report administration and development switches left on, and servers that any tenant can call without authentication.",
