@@ -55,7 +55,8 @@ scan:
 #
 # What it gets when enabled: a service account token that can get and list ALL
 # pods in the cluster (every pod spec, with inline environment variables), and
-# get and list DeviceClasses, ResourceClaims and ResourceClaimTemplates. It asks
+# get and list DeviceClasses, ResourceClaims and ResourceClaimTemplates. It can
+# also get Node objects by name (agent.nodeAccess). It asks
 # only for the pods of its own node, but RBAC can't enforce that. It also calls
 # the DCGM exporter on the node. It runs without root, host mounts or host
 # namespaces.
@@ -74,9 +75,10 @@ agent:
   # their files, so a compromised agent is a compromised node.
   appArmorUnconfined: false
   # Lets the agent read its Node (get on nodes, which RBAC cannot limit to one
-  # node), so that it counts only GPU resources the node offers. See
-  # docs/TELEMETRY.md.
-  nodeAccess: false
+  # node), so that it counts only GPU resources the node offers. false takes the
+  # right away: a running pod that asks for a made-up GPU name can then hide GPU
+  # use. See docs/TELEMETRY.md.
+  nodeAccess: true
   interval: 15s
   # A DCGM exporter the pod can reach on its own node (hostPort 9400 or
   # hostNetwork). Empty records the pod inventory only.

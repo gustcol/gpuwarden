@@ -16,6 +16,9 @@ Rendered for OpenShift. It runs under restricted-v2 and needs no SCC change.
 
 Agent: one pod per matching node. Its token can get and list ALL pods in the
 cluster, with their full specs, and three Dynamic Resource Allocation kinds.
+{{- if .Values.agent.nodeAccess }}
+It can also get any Node by name. agent.nodeAccess=false takes that away.
+{{- end }}
 {{- if .Values.agent.hostPID }}
 
 WARNING: agent.hostPID is on. The agent runs as root in the host PID namespace

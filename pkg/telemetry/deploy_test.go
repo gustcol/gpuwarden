@@ -65,14 +65,18 @@ func TestDeployManifests(t *testing.T) {
 		switch d["kind"] {
 		case "ClusterRole":
 			for _, r := range d["rules"].([]any) {
-				// The agent lists pods and, to resolve DRA claims, reads three
-				// kinds of resource.k8s.io. Any other resource is an unused grant.
+				// The agent lists pods, gets its Node and, to resolve DRA claims,
+				// reads three kinds of resource.k8s.io. Any other resource is an
+				// unused grant.
 				res := dig(r, "resources").([]any)
 				groups := dig(r, "apiGroups").([]any)
 				switch {
 				case len(groups) == 1 && groups[0] == "":
-					if len(res) != 1 || res[0] != "pods" {
-						t.Errorf("core RBAC resources = %v, want only pods", res)
+					if len(res) != 1 || res[0] != "pods" && res[0] != "nodes" {
+						t.Errorf("core RBAC resources = %v, want only pods or nodes", res)
+					}
+					if verbs := fmt.Sprint(dig(r, "verbs")); res[0] == "nodes" && verbs != "[get]" {
+						t.Errorf("verbs on nodes = %s, want only get", verbs)
 					}
 				case len(groups) == 1 && groups[0] == "resource.k8s.io":
 					want := map[string]bool{"deviceclasses": true, "resourceclaims": true, "resourceclaimtemplates": true}

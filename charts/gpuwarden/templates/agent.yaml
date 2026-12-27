@@ -19,7 +19,8 @@ metadata:
 rules:
   {{- .Files.Get "files/agent-rules.yaml" | trim | nindent 2 }}
   {{- if .Values.agent.nodeAccess }}
-  # Opt-in, see agent.nodeAccess. RBAC cannot limit get to the agent's own node.
+  # On by default, see agent.nodeAccess. RBAC cannot limit get to the agent's own
+  # node.
   - apiGroups: [""]
     resources: ["nodes"]
     verbs: ["get"]
