@@ -51,6 +51,7 @@ type round struct {
 	ProcAny  map[wkey]struct{} // pods with any gpu_process record
 	Procs    int
 	Usages   int
+	Cut      bool // the pod list of the round is not whole
 }
 
 type nodeIdx struct {
@@ -239,6 +240,7 @@ func newIndex(ds *Dataset, cfg Config, has func(Layer) bool) *index {
 		}
 	}
 	sort.Strings(ix.names)
+	ix.markCut()
 	// A pod holds its node until one interval after its last inventory record.
 	for _, js := range ix.pods {
 		for _, j := range js {
@@ -452,6 +454,9 @@ func (ix *index) podAt(k wkey, t time.Time) *Job {
 			best, bestIn = j, in
 		}
 	}
+	if best == nil {
+		return ix.nearPod(k, t)
+	}
 	return best
 }
 
@@ -461,14 +466,14 @@ func (ix *index) inventory(node string) bool {
 	return n != nil && n.PodRounds > 0
 }
 
-// inventoryAt reports whether the node's round at t carries pod records.
+// inventoryAt reports whether the node's round at t carries the pod list, whole.
 func (ix *index) inventoryAt(node string, t time.Time) bool {
 	n := ix.nodes[node]
 	if n == nil {
 		return false
 	}
 	rd := n.byTime[t.Unix()]
-	return rd != nil && len(rd.Pods) > 0
+	return rd != nil && len(rd.Pods) > 0 && !rd.Cut
 }
 
 // coverage says where the layers a rule reads do not cover the same nodes
@@ -519,6 +524,9 @@ func (ix *index) coverage(uses []Layer) []string {
 		if len(missing) > 0 {
 			out = append(out, fmt.Sprintf("%d node(s) with telemetry appear in no flow record (%s), so they have no network layer", len(missing), some(missing)))
 		}
+	}
+	if used(Scheduler) {
+		out = append(out, ix.cutNotes()...)
 	}
 	if used(GPU) && used(Host) {
 		var missing []string

@@ -71,7 +71,7 @@ func TestKubePodsClaimsNeedAGPU(t *testing.T) {
 			pods := `{"items":[{"metadata":{"uid":"u","name":"p","namespace":"t"},"spec":{"nodeName":"n1","containers":[{"resources":{"claims":[` +
 				tc.uses + `]}}],"resourceClaims":[` + tc.entry + `]},"status":{"phase":"Running",` + podStart + `,"containerStatuses":[{"state":{"running":{}}}],"resourceClaimStatuses":[` + tc.made + `]}}]}`
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
+				switch resourcePath(r.URL.Path) {
 				case "/api/v1/pods":
 					fmt.Fprint(w, pods)
 				case "/apis/resource.k8s.io/v1/resourceclaims":
@@ -131,7 +131,7 @@ func TestKubePodsStartedAndExtendedClaims(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			pods := `{"items":[{"metadata":{"uid":"u","name":"p","namespace":"t"},"spec":{"nodeName":"n1",` + tc.spec + `},"status":{` + podStart + `,` + tc.status + `}}]}`
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch r.URL.Path {
+				switch resourcePath(r.URL.Path) {
 				case "/api/v1/pods":
 					fmt.Fprint(w, pods)
 				case "/apis/resource.k8s.io/v1/resourceclaims":

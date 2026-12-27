@@ -198,6 +198,15 @@ func runAnomaly(args []string) (code int) {
 		notes = append(notes, "the host view is incomplete: "+gap+". ANM-002, ANM-006 and ANM-007 did not judge them.")
 		unjudged = append(unjudged, ocsf.Gap{Code: "not_judged", About: "host-view", Title: "The host view is incomplete", Detail: notes[len(notes)-1]})
 	}
+	if gap := telemetry.KubeGapNote(recs); gap != "" {
+		notes = append(notes, gap)
+		unjudged = append(unjudged, ocsf.Gap{Code: "not_judged", About: "pod-inventory", Title: "The pod inventory is incomplete", Detail: gap})
+	}
+	for _, gap := range anomaly.Unjudged(recs) {
+		notes = append(notes, gap)
+		unjudged = append(unjudged, ocsf.Gap{Code: "not_judged", About: "unlisted-pods", Title: "Pods that a cut pod list does not have were not judged", Detail: gap})
+	}
+	notes = append(notes, telemetry.LargeNotes(recs)...)
 	if note := anomaly.PlatformNote(declared); note != "" {
 		notes = append(notes, note)
 	}

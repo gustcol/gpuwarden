@@ -36,6 +36,8 @@ type sharedNode struct {
 	holders map[int64]map[wkey][]int  // per round: the GPUs each pod holds
 	first   map[int64]map[string]wkey // per round: the pod named for a GPU
 	all     map[int64]bool            // rounds in which a GPU has two pods
+	// nameless has, per round, the GPUs held by a pod that no list names.
+	nameless map[int64][]int
 }
 
 type shareVerdict int
@@ -61,7 +63,7 @@ func (ix *index) sharedNodes() map[string]*sharedNode {
 		}
 		n := nodes[r.Node]
 		if n == nil {
-			n = &sharedNode{holders: map[int64]map[wkey][]int{}, first: map[int64]map[string]wkey{}, all: map[int64]bool{}}
+			n = &sharedNode{holders: map[int64]map[wkey][]int{}, first: map[int64]map[string]wkey{}, all: map[int64]bool{}, nameless: map[int64][]int{}}
 			nodes[r.Node] = n
 		}
 		if r.Type == telemetry.TypeGPUUsage {
@@ -86,10 +88,13 @@ func (ix *index) sharedNodes() map[string]*sharedNode {
 			continue
 		}
 		n.gpus = max(n.gpus, gpus[len(gpus)-1]+1)
+		unix := r.Time.Unix()
 		if ix.keys[i].Pod == "" {
+			if ofPod(r) {
+				n.nameless[unix] = append(n.nameless[unix], gpus...)
+			}
 			continue // a host process is XLR-001's business
 		}
-		unix := r.Time.Unix()
 		if n.holders[unix] == nil {
 			n.holders[unix] = map[wkey][]int{}
 		}
@@ -103,6 +108,14 @@ func (ix *index) sharedNodes() map[string]*sharedNode {
 // and that has no process; otherwise k holds a device and has no usage.
 func (ix *index) shared(n *sharedNode, rd *round, k wkey, named bool) shareVerdict {
 	if n == nil || n.mig || n.gpus == 0 || n.all[rd.T.Unix()] {
+		return shareNone
+	}
+	// A cut list does not give the sum of the requests, so whoever else is on
+	// a GPU of k may share it.
+	if rd.Cut {
+		if n.besides(rd.T.Unix(), k, named) {
+			return shareUnknown
+		}
 		return shareNone
 	}
 	if j := ix.podAt(k, rd.T); j == nil || j.GPUs <= 0 {
@@ -179,6 +192,34 @@ func (ix *index) shared(n *sharedNode, rd *round, k wkey, named bool) shareVerdi
 		}
 	}
 	return verdict
+}
+
+// besides reports whether another pod is named for a GPU of k in the round, or
+// holds one. The GPUs of k are those it is named for, or those it holds.
+func (n *sharedNode) besides(unix int64, k wkey, named bool) bool {
+	mine := map[int]bool{}
+	for _, g := range n.holders[unix][k] {
+		mine[g] = true
+	}
+	if named {
+		for gpu, p := range n.first[unix] {
+			if num, err := strconv.Atoi(gpu); err == nil && p == k {
+				mine[num] = true
+			}
+		}
+	}
+	on := func(g int) bool { return mine[g] }
+	for gpu, p := range n.first[unix] {
+		if num, err := strconv.Atoi(gpu); err == nil && p != k && mine[num] {
+			return true
+		}
+	}
+	for p, gpus := range n.holders[unix] {
+		if p != k && slices.ContainsFunc(gpus, on) {
+			return true
+		}
+	}
+	return slices.ContainsFunc(n.nameless[unix], on)
 }
 
 // someShared names up to maxSharedNamed pods and counts the rest.
