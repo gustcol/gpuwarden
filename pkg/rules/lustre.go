@@ -153,13 +153,13 @@ const lustreBudget = 1 << 20
 // facts were tried on Lustre 2.17.0 with a client of its own.
 func checkLustreRoot(c *scanInput) []hit {
 	res, server, nodemaps := lustreScan(c)
+	out := checkFSxRoot(c)
 	off, exempt, exemptOn, unknown := lustreSquash(c, server)
 	notRead := func() {
 		if len(unknown) > 0 {
 			c.sc.wrongType("root_squash and nosquash_nids were not both read for %s, so it is not known whether root is squashed there", nfsList(unknown))
 		}
 	}
-	var out []hit
 	if server.NodemapOff {
 		notRead()
 		full, shown := lustrePatterns(exempt)
@@ -263,11 +263,55 @@ func checkLustreRoot(c *scanInput) []hit {
 	return out
 }
 
+// noFSx notes that the saved lists of AWS hold nothing this rule reads, so it
+// did not pass.
+func noFSx(c *scanInput) {
+	if slices.ContainsFunc(c.all, func(r model.Resource) bool { return r.Kind() == model.KindLustreFSxNone }) {
+		c.sc.uncovered("nothing to check: the saved output lists no Lustre file system, which says nothing about other regions or accounts")
+	}
+}
+
+// checkFSxRoot is GPW-083 for Amazon FSx for Lustre, which has no nodemaps:
+// root squash is all that keeps root on a client from the files.
+// https://docs.aws.amazon.com/fsx/latest/LustreGuide/root-squash.html
+func checkFSxRoot(c *scanInput) []hit {
+	noFSx(c)
+	var out []hit
+	for _, r := range c.all {
+		if r.Kind() != model.KindLustreFSx {
+			continue
+		}
+		fs, _ := model.Map(r, "spec")["fileSystem"].(model.LustreFSx)
+		name := r.Name()
+		if len(fs.AdminExempt) > 0 && !fs.SquashOff {
+			c.sc.uncovered("%s exempts %s from root squash, which are declared administration hosts", name, nfsList(fs.AdminExempt))
+		}
+		full, shown := lustrePatterns(fs.Exempt)
+		switch {
+		case fs.SquashOff:
+			why := "root squash is off on " + name
+			if fs.Unset {
+				why = "no root squash is configured on " + name + ", and AWS documents that it is off then"
+			}
+			out = append(out, hit{res: r, key: "squash off", message: fmt.Sprintf(
+				"%s, so root on any client that can reach it is root on the file system and reads and changes the files of every tenant", why)})
+		case len(fs.Exempt) > 0:
+			out = append(out, hit{res: r, key: "exempt " + nfsSet(full), message: fmt.Sprintf(
+				"%s exempts %s from root squash, so root there is root on the file system, and these are not declared as administration hosts", name, nfsList(shown))})
+		}
+	}
+	return out
+}
+
 // checkLustreClientIDs (GPW-084): the server takes the IDs a client sends, so
 // root there can switch to any user.
 func checkLustreClientIDs(c *scanInput) []hit {
 	res, server, nodemaps := lustreScan(c)
 	var out []hit
+	noFSx(c)
+	if slices.ContainsFunc(c.all, func(r model.Resource) bool { return r.Kind() == model.KindLustreFSx }) {
+		c.sc.uncovered("AWS documents no setting of FSx for Lustre that limits which user IDs a client sends, so this is not judged there")
+	}
 	if server.NodemapOff {
 		out = append(out, hit{res: res, key: "nodemap off", message: "nodemaps are off, so Lustre takes the user and group IDs every client sends, and root on any client can act as the user of any tenant"})
 	}

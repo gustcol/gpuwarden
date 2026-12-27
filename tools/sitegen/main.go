@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command sitegen copies the rule catalogue and docs/roadmap.json into the
-// pages under site/, so the site never disagrees with the repository.
+// pages under site/ and the number of rules into README.md, so that neither
+// disagrees with the repository.
 //
 //	go run ./tools/sitegen          # update site/
 //	go run ./tools/sitegen -check   # exit 1 when site/ is out of date
@@ -159,6 +160,17 @@ func ruleCount(page []byte, n int) ([]byte, error) {
 	return descriptionCount.ReplaceAll(page, []byte("${1}"+strconv.Itoa(n)+"${2}")), nil
 }
 
+// readmeCount is the number of rules in the badge and the text of README.md.
+var readmeCount = regexp.MustCompile(`(badge/rules-|alt="|settings against )\d+(-| rules)`)
+
+// readmeRules writes the number of rules into README.md.
+func readmeRules(readme []byte, n int) ([]byte, error) {
+	if found := len(readmeCount.FindAll(readme, -1)); found != 3 {
+		return nil, fmt.Errorf("needs the number of rules twice in the badge and once in the text, has %d", found)
+	}
+	return readmeCount.ReplaceAll(readme, []byte("${1}"+strconv.Itoa(n)+"${2}")), nil
+}
+
 // inject replaces what is between /*name*/ and /*end name*/ with value as
 // JSON. json.Marshal escapes <, > and &, so text cannot close the script tag.
 func inject(page []byte, name string, value any) ([]byte, error) {
@@ -216,7 +228,22 @@ func run(root string, check bool) error {
 			return err
 		}
 	}
-	return nil
+	path := filepath.Join(root, "README.md")
+	old, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	readme, err := readmeRules(old, len(rows))
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if bytes.Equal(old, readme) {
+		return nil
+	}
+	if check {
+		return fmt.Errorf("%s has the wrong number of rules, run: go run ./tools/sitegen", path)
+	}
+	return os.WriteFile(path, readme, 0o644)
 }
 
 func main() {

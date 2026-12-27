@@ -131,10 +131,14 @@ func TestFingerprintSurvivesUnrelatedObjects(t *testing.T) {
 }
 
 func TestSlurmFingerprintSurvivesUnrelatedObjects(t *testing.T) {
-	rs, err := rules.DefaultSlurm()
+	all, err := rules.DefaultSlurm()
 	if err != nil {
 		t.Fatal(err)
 	}
+	// GPW-123 and 124 are about settings that the older release of the bad
+	// cluster does not have, so they have a fixture of their own.
+	isolation := func(r rules.Rule) bool { return r.ID == "GPW-123" || r.ID == "GPW-124" }
+	rs := slices.DeleteFunc(slices.Clone(all), isolation)
 	load := func() []model.Resource {
 		res, err := collect.SlurmFromDir("../../test/fixtures/slurm/bad")
 		if err != nil {
@@ -151,6 +155,18 @@ func TestSlurmFingerprintSurvivesUnrelatedObjects(t *testing.T) {
 		"a GPU node":      add(model.KindSlurmNode, "gpu99", map[string]any{"gres": "gpu:a100:8"}),
 		"a GPU partition": add(model.KindSlurmPartition, "a-new-one", map[string]any{"partitionname": "a-new-one", "nodes": "gpu01"}),
 	})
+
+	survives(t, slices.DeleteFunc(slices.Clone(all), func(r rules.Rule) bool { return !isolation(r) }), rules.PlatformSlurm,
+		func() []model.Resource {
+			res, err := collect.SlurmFromDir("../../test/fixtures/slurm/isolation")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res.Resources
+		}, map[string]func([]model.Resource) []model.Resource{
+			"a GPU node":   add(model.KindSlurmNode, "gpu99", map[string]any{"gres": "gpu:a100:8"}),
+			"a shard node": add(model.KindSlurmNode, "gpu99", map[string]any{"gres": "gpu:8,shard:32"}),
+		})
 
 	// One more node where jobs share a GPU is one more finding, and the ones
 	// about the other nodes stay as they are.

@@ -36,16 +36,34 @@ the text of the GitHub release. The version rules are in
   older `anomaly` counts a heartbeat as a record, so it can report a file that
   holds nothing but heartbeats as checked, with exit 0.
 
-### Fixed
-
-- `gpuwarden verify b6` no longer passes when an egress NetworkPolicy in
-  `tenant-b` is what keeps the client from the exporter. Where an egress policy
-  selects the client and none allows all egress, the result is "could not tell".
-- `gpuwarden verify b6` no longer passes on dropped connections to an exporter
-  on the host network. The node may let its own pods in and drop other nodes.
-
 ### Added
 
+- A lab under `lab/k8s-abuse/` acts out four abuse cases on a kind cluster,
+  keeps the recordings and lists what `gpuwarden correlate` caught
+  ([results](lab/k8s-abuse/README.md)).
+- `gpuwarden correlate` has a new rule, XLR-007, for stolen accounts: a job at
+  an unusual hour or size shortly after a login from a new source. It reads
+  `--events` files, keeps a small history with `--baseline` and takes your
+  `--known-sources` and `--login-domain`
+  ([how it works](docs/CORRELATE.md#stolen-accounts-xlr-007)).
+  Alone it rates `low`; with a finding of XLR-001 to 003 on the same job or user
+  it rates `medium`. Tried on synthetic data only.
+- `gpuwarden events --from kube` also writes a login event for the create
+  requests of the audit log that have a source address.
+- Two rules for Slurm: GPU shards without a device memory limit on 26.11
+  (GPW-123), and a `namespace.yaml` that leaves `/tmp` or `/dev/shm` shared
+  (GPW-124). `gpuwarden scan --slurm-dir` reads `namespace.yaml`, and a site
+  with `namespace/linux` that does not save it now gets an incomplete scan. See
+  [Slurm isolation settings](docs/GUIDE.md#slurm-isolation-settings).
+- `gpuwarden scan --lustre-dir` also reads saved output of
+  `aws fsx describe-file-systems`, and GPW-083 checks the root squash of Amazon
+  FSx for Lustre. See [Lustre on AWS](docs/GUIDE.md#lustre-on-aws). Built from
+  AWS's documentation and not run on a real AWS file system.
+- GPW-091 (medium) reports tenants whose private images another tenant can
+  start from a node: pods with `imagePullSecrets` on a cluster where a kubelet
+  does not check credentials and `AlwaysPullImages` is not seen.
+  `--kubelet-config` reads saved kubelet settings, with `--dir` or `--live`
+  ([how it judges](docs/GUIDE.md#private-images-reused-across-tenants-gpw-091)).
 - `gpuwarden verify b6` can pass where the network refuses blocked connections
   instead of dropping them. A control pod in `gpuwarden-e4` on the same node reads
   the exporter and watches the port while the tenant's client runs, so a closed
@@ -76,7 +94,8 @@ the text of the GitHub release. The version rules are in
   run was incomplete, and in `unmapped.events` how many events it wrote.
 - `gpuwarden events` turns saved records into events: jobs from `sacct` and
   from Kubernetes API output, who created them from the audit log, accepted SSH
-  logins, and process starts with their Slurm job. No rule reads them yet. See
+  logins, and process starts with their Slurm job. XLR-007 reads the jobs and
+  logins, and no rule reads the process starts yet. See
   [Saved records](docs/events-schema.md#saved-records).
 - `gpuwarden events --from rdma` reads the RDMA port counters of a node and the owner
   of each queue pair from saved `rdma resource show -j` output, and `correlate
@@ -116,8 +135,8 @@ the text of the GitHub release. The version rules are in
   When no record says what was sent, XLR-003 is not evaluated. XLR-002 no
   longer checks a flow without both counts for regular small traffic, and says
   how many there were.
-- Every `correlate --ocsf` run without `--events` has one more event, which
-  says that XLR-030 was not evaluated.
+- Every `correlate --ocsf` run without `--events` has two more events, which
+  say that XLR-007 and XLR-030 were not evaluated.
 - `gpuwarden attest verify` has now checked a real NVIDIA token, with claims
   version 4.0, from a rented VM with a confidential GPU. The code did not need a
   change. See [the lab notes](docs/GPU-LAB.md#session-3-confidential-gpu-vm).
@@ -133,6 +152,22 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- `gpuwarden verify b6` no longer passes when an egress NetworkPolicy in
+  `tenant-b` is what keeps the client from the exporter. Where an egress policy
+  selects the client and none allows all egress, the result is "could not tell".
+- `gpuwarden verify b6` no longer passes on dropped connections to an exporter
+  on the host network. The node may let its own pods in and drop other nodes.
+- The HTML report writes control characters, bidirectional overrides and other
+  invisible format characters from scanned names as `\uXXXX`. Before, a name
+  could put a raw escape sequence into the file or show in another order.
+- The JSON report writes DEL, C1 and bidirectional control characters as
+  `\uXXXX`. The values a program reads are the same.
+- XLR-005 reported healthy pods on a time sliced or MPS GPU: dcgm-exporter
+  names one pod per shared GPU, and the other pods looked like telemetry that
+  contradicts the processes. This needs the hostPID agent. 0.4.0 has the bug.
+  Such pods are now named in a note instead
+  ([when](docs/CORRELATE.md#shared-gpus-and-xlr-005)). Reproduced and checked
+  on made-up records, not on a real shared GPU.
 - GPW-047 no longer reports a pod that gets its NVIDIA GPU through a resource
   claim and has no GPU resource request. The admission policies still report
   such a pod. Not tried on a real DRA driver.

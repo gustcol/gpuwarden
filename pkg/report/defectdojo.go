@@ -215,6 +215,9 @@ var noTags = strings.NewReplacer("<", "(", ">", ")")
 // dojoTitle is "GPW-001 on Kind namespace/name".
 func dojoTitle(f Finding) string {
 	if f.NoObject {
+		if f.Affected != "" {
+			return noTags.Replace(clean(f.RuleID, 32) + " on namespace " + clean(f.Affected, 400))
+		}
 		return noTags.Replace(clean(f.RuleID, 32) + " on the cluster")
 	}
 	name := f.Resource.Name

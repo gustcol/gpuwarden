@@ -12,8 +12,9 @@ the Go types are in `pkg/events`.
 `--from node` ([node records](CORRELATE.md#node-records)). The agent puts the
 `heartbeat` payload in its
 [telemetry records](telemetry-schema.md#heartbeat-source-agent), with a `runId`
-that is new each time the agent starts. Nothing writes the other kinds yet, and
-no rule reads `job`, `login` or `proc` events yet. The examples below are made up.
+that is new each time the agent starts. Nothing writes the other kinds yet.
+[XLR-007](CORRELATE.md#stolen-accounts-xlr-007) reads `job` and `login` events,
+and no rule reads `proc` events yet. The examples below are made up.
 
 `gpuwarden correlate --events` reads `usage` and `flow` events. In both, `time`
 is the end of the window of `windowSeconds`. In a `flow` event, `bytes` is what
@@ -94,6 +95,11 @@ counted and the rest is written.
 **Jobs from `sacct`.** Read like `correlate --sacct`. The job name is left
 out. Jobs that never started, such as pending ones, are not written; the
 summary counts them. `gpus` is -1 when `sacct` did not say.
+
+**Logins from the audit log.** Each create request of a pod or job with
+`sourceIPs` also gives a login event of its user (`kube-apiserver`, source
+`kube_audit`), from the last address listed, one per user, address and hour.
+The controllers and nodes of the cluster are left out.
 
 **Pods and Jobs.** `gpus` adds up the containers and sidecars, as the
 scheduler does. The API objects do not say who created them. That comes from

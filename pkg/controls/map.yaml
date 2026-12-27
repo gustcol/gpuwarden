@@ -360,7 +360,7 @@ controls:
       - ids: [GPW-103]
         why: Where it reports jobs of different users on one node, an uncontained /dev/shm lets one job reach what another left there.
         not: The rule does not itself check whether /dev/shm is contained (GPW-107 does), and does not show that two jobs use the same GPU.
-      - ids: [GPW-107]
+      - ids: [GPW-107, GPW-124]
         why: Jobs that share /tmp and /dev/shm may read files that other jobs left.
         not: It does not list those directories, and file permissions may still block a read.
       - ids: [GPW-110]
@@ -616,7 +616,7 @@ controls:
       - ids: [GPW-035, GPW-036, GPW-048, GPW-065]
         why: These report tenants that use one GPU without the hardware partitioning that MIG gives.
         not: No memory is read. Encryption, your risk analysis and how incidents are noticed and handled are not looked at.
-      - ids: [GPW-103, GPW-107, GPW-110]
+      - ids: [GPW-103, GPW-107, GPW-110, GPW-123, GPW-124]
         why: These report Slurm settings that let jobs of different users share a node or a GPU.
         not: It does not list what jobs leave behind.
       - ids: [GPW-068]
@@ -753,6 +753,10 @@ controls:
         ids: [B2, B3]
         why: They test whether a tenant can read a file that another tenant left in shared memory or scratch space.
         not: They use their own pods on one node, not your volumes or stored data.
+      - &image_reuse
+        ids: [GPW-091]
+        why: A tenant that starts another tenant's private image can read what was built into it.
+        not: It reads settings and pod specs, and does not try to start an image.
       - &host_memory
         ids: [GPW-001, GPW-007]
         why: Host IPC and host /dev/shm let pods reach shared memory that other pods use.
@@ -762,11 +766,11 @@ controls:
         why: A host path outlives the pod, and one to the kubelet's volume directories reaches the volumes and tokens of other pods.
         not: It does not read the path, and a kubelet with another root directory is not recognized.
       - &shared_gpu
-        ids: [GPW-035, GPW-036, GPW-048, GPW-065, GPW-110]
+        ids: [GPW-035, GPW-036, GPW-048, GPW-065, GPW-110, GPW-123]
         why: These report tenants or jobs that can use one GPU without the hardware partitioning that MIG gives.
         not: No memory is read, and a GPU that is shared over time is not tested.
       - &slurm_shared
-        ids: [GPW-103, GPW-105, GPW-107]
+        ids: [GPW-103, GPW-105, GPW-107, GPW-124]
         why: These report Slurm settings that let jobs share a node, or leave a GPU uncleared when a job ends.
         not: It does not list what jobs leave behind, and it does not read what the Epilog does.
       - &container_dirs
@@ -840,6 +844,7 @@ controls:
     entries:
       - *gpu_memory
       - *left_files
+      - *image_reuse
       - *host_memory
       - *host_paths
       - *shared_gpu
@@ -936,6 +941,7 @@ controls:
     entries:
       - *gpu_memory
       - *left_files
+      - *image_reuse
       - *host_memory
       - *host_paths
       - *shared_gpu
@@ -1021,6 +1027,7 @@ controls:
     entries:
       - *gpu_memory
       - *left_files
+      - *image_reuse
       - *host_memory
       - *host_paths
       - *shared_gpu
@@ -1056,6 +1063,7 @@ controls:
     entries:
       - *gpu_memory
       - *left_files
+      - *image_reuse
       - *host_memory
       - *host_paths
       - *shared_gpu

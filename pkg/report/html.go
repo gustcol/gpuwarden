@@ -12,6 +12,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/gustcol/gpuwarden/pkg/rules"
 	"github.com/gustcol/gpuwarden/pkg/verify"
@@ -71,8 +72,34 @@ func RenderHTMLWithVerify(w io.Writer, r Report, v *verify.Report) error {
 	if err := htmlTmpl.Execute(&buf, vw); err != nil {
 		return err
 	}
-	_, err := w.Write(buf.Bytes())
+	_, err := w.Write(visible(buf.Bytes()))
 	return err
+}
+
+// visible writes out the characters of a page that a viewer does not show or
+// that change the order of what it shows: controls, bidirectional overrides
+// and other format characters, and line separators, each as \uXXXX. It works on
+// the finished page, so no value can be left out. html/template passes them
+// through, and none of them is markup. Line ends and tabs are the template's
+// own. The zero width joiner and non-joiner stay: some scripts and emoji are
+// written with them, and they reorder nothing.
+func visible(page []byte) []byte {
+	var b bytes.Buffer
+	b.Grow(len(page))
+	for _, r := range string(page) {
+		switch {
+		case r == '\n' || r == '\t' || r == '\u200c' || r == '\u200d':
+		case unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp):
+			if r > 0xffff {
+				fmt.Fprintf(&b, `\U%08x`, r)
+			} else {
+				fmt.Fprintf(&b, `\u%04x`, r)
+			}
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.Bytes()
 }
 
 const (
