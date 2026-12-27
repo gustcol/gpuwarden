@@ -67,6 +67,10 @@ type Options struct {
 	selected, paging bool
 	// listTime is what is left for the paged reads of the whole scan.
 	listTime *time.Duration
+	// now and withTimeout measure and end that time. Tests set their own, so
+	// that it does not run out by how fast the machine is.
+	now         func() time.Time
+	withTimeout func(context.Context, time.Duration) (context.Context, context.CancelFunc)
 }
 
 func (o *Options) defaults() {
@@ -89,6 +93,9 @@ func (o *Options) defaults() {
 	}
 	left := listTimeouts * o.Timeout
 	o.listTime = &left
+	if o.now == nil {
+		o.now, o.withTimeout = time.Now, context.WithTimeout
+	}
 }
 
 // Result is what a live collection returns.
@@ -349,9 +356,12 @@ func (o Options) pages(ctx context.Context, k kindSpec, trim func([]model.Resour
 	if *o.listTime <= 0 {
 		return nil, spent, fmt.Errorf("%s get %s failed: %w: %s", o.CLI, k.arg, errCut, spent)
 	}
-	ctx, cancel := context.WithTimeout(ctx, *o.listTime)
+	// The start is taken before the deadline is set, so that a list that runs
+	// into the deadline always leaves no time for the next one.
+	start := o.now()
+	ctx, cancel := o.withTimeout(ctx, *o.listTime)
 	defer cancel()
-	defer func(start time.Time) { *o.listTime -= time.Since(start) }(time.Now())
+	defer func() { *o.listTime -= o.now().Sub(start) }()
 	path := "/" + k.paged
 	if o.Namespace != "" {
 		path += "/namespaces/" + url.PathEscape(o.Namespace)

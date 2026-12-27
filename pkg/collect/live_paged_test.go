@@ -167,8 +167,47 @@ func TestLiveRepeatedTokenFails(t *testing.T) {
 	}
 }
 
+// testClock is time that moves only when a test says so.
+type testClock struct {
+	t    time.Time
+	ends []func() // cancels the contexts that are due
+}
+
+// use makes o measure the time of the paged reads with the clock. The time of
+// one call stays real, and an hour of it is never reached.
+func (c *testClock) use(o *Options) {
+	o.Timeout = time.Hour
+	o.now = func() time.Time { return c.t }
+	o.withTimeout = func(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+		ctx, cancel := context.WithCancel(ctx)
+		due := c.t.Add(d)
+		end := func() {
+			if !c.t.Before(due) {
+				cancel()
+			}
+		}
+		c.ends = append(c.ends, end)
+		end()
+		return ctx, cancel
+	}
+}
+
+func (c *testClock) pass(d time.Duration) {
+	c.t = c.t.Add(d)
+	for _, end := range c.ends {
+		end()
+	}
+}
+
+// pageTime is how long a page takes: the six hours of all paged reads are
+// used up with the 24th.
+const pageTime = 15 * time.Minute
+
 // New tokens for ever must end too.
 func TestLiveListHasADeadline(t *testing.T) {
+	var clock testClock
+	var o Options
+	clock.use(&o)
 	n := 0
 	p := podPages(nil)
 	p.raw = func(resource, _ string) (string, string, bool) {
@@ -178,14 +217,14 @@ func TestLiveListHasADeadline(t *testing.T) {
 		if n++; n > 100 {
 			return lastPage, "", true // lets the test end without the deadline
 		}
-		time.Sleep(5 * time.Millisecond)
+		clock.pass(pageTime)
 		return fmt.Sprintf(`{"kind":"PodList","metadata":{"continue":"%d"},"items":[]}`, n), "", true
 	}
-	res, _, err := pagedLive(p, Options{Timeout: 10 * time.Millisecond})
+	res, _, err := pagedLive(p, o)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.NotCollected["Pod"] || n > 100 {
+	if !res.NotCollected["Pod"] || n != 24 {
 		t.Errorf("%d pages, not collected %v", n, res.NotCollected)
 	}
 }
@@ -360,18 +399,19 @@ func TestLiveExpiredTokenStartsOver(t *testing.T) {
 // would run past the deadline of the Job and leave no report.
 func TestLivePagedReadsShareTheirTime(t *testing.T) {
 	for _, o := range []Options{{}, {Namespace: "t", ClusterView: true}} {
+		var clock testClock
+		clock.use(&o)
 		n := 0
 		p := &pagedCluster{server: "https://10.0.0.1:6443"}
 		p.answers = map[string]string{"namespaces/t": `{"kind":"Namespace","apiVersion":"v1","metadata":{"name":"t"}}`}
 		kinds := map[string]string{"pods": "PodList", "jobs": "JobList", "replicasets": "ReplicaSetList", "configmaps": "ConfigMapList"}
 		p.raw = func(resource, _ string) (string, string, bool) {
-			time.Sleep(5 * time.Millisecond)
+			clock.pass(pageTime)
 			if n++; n > 500 {
 				return lastPage, "", true // lets the test end without the deadline
 			}
 			return fmt.Sprintf(`{"kind":"%s","metadata":{"continue":"%d"},"items":[]}`, kinds[resource], n), "", true
 		}
-		o.Timeout = 20 * time.Millisecond
 		res, warn, err := pagedLive(p, o)
 		if err != nil {
 			t.Fatal(err)
@@ -389,7 +429,7 @@ func TestLivePagedReadsShareTheirTime(t *testing.T) {
 		if want := 1; o.Namespace != "" && p.count("pods?limit=500 ") != want {
 			t.Errorf("the second read of pods got time of its own: %d first pages", p.count("pods?limit=500 "))
 		}
-		if !res.PodsCut || !strings.Contains(warn, "could not read jobs (the 120ms that all paged lists of a scan share are used up)") {
+		if !res.PodsCut || !strings.Contains(warn, "could not read jobs (the 6h0m0s that all paged lists of a scan share are used up)") {
 			t.Errorf("%q: pods cut %v, warnings %s", o.Namespace, res.PodsCut, warn)
 		}
 	}
