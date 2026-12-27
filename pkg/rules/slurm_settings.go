@@ -363,6 +363,19 @@ var slurmGaps = map[string]slurmGap{
 	// GPW-114 reports its own gaps (VersionNotes).
 	"slurm-open-metrics": func([]model.Resource) string { return "" },
 	"slurm-tls":          slurmTLSGap,
+	"slurm-shard-memory": withGPUFacts(false, func(all []model.Resource) string {
+		_, doubt := slurmShardLimit(all)
+		return doubt
+	}),
+	"slurm-namespace-dirs": func(all []model.Resource) string {
+		for _, r := range all {
+			if r.Kind() == model.KindSlurmConfig {
+				_, doubt := slurmNamespaces(r, all)
+				return doubt
+			}
+		}
+		return ""
+	},
 }
 
 // SettingNotes lists the Slurm rules that could not judge a setting
@@ -388,8 +401,15 @@ func SettingNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 		if r.Check == "slurm-tls" && slurmTLSTooOld(resources) != "" {
 			continue
 		}
-		if doubt != "" && !(r.Check == "slurm-open-metrics" && rel.older()) {
+		// Nor do GPW-123 and 124, whose settings are newer.
+		isolation := r.Check == "slurm-shard-memory" || r.Check == "slurm-namespace-dirs"
+		if doubt != "" && !((r.Check == "slurm-open-metrics" || isolation) && rel.older()) {
 			out = append(out, Skip{RuleID: r.ID, Reason: SkipRelease, Partial: true, Detail: doubt})
+		}
+		if r.Check == "slurm-shard-memory" {
+			if unseen := slurmShardUnseen(resources); len(unseen) > 0 {
+				out = append(out, Skip{RuleID: r.ID, Reason: SkipNotCovered, Partial: true, Detail: "not covered: " + strings.Join(unseen, "; ")})
+			}
 		}
 	}
 	return out

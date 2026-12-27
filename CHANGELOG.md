@@ -47,6 +47,11 @@ the text of the GitHub release. The version rules are in
   it rates `medium`. Tried on synthetic data only.
 - `gpuwarden events --from kube` also writes a login event for the create
   requests of the audit log that have a source address.
+- Two rules for Slurm: GPU shards without a device memory limit on 26.11
+  (GPW-123), and a `namespace.yaml` that leaves `/tmp` or `/dev/shm` shared
+  (GPW-124). `gpuwarden scan --slurm-dir` reads `namespace.yaml`, and a site
+  with `namespace/linux` that does not save it now gets an incomplete scan. See
+  [Slurm isolation settings](docs/GUIDE.md#slurm-isolation-settings).
 - `gpuwarden scan --lustre-dir` also reads saved output of
   `aws fsx describe-file-systems`, and GPW-083 checks the root squash of Amazon
   FSx for Lustre. See [Lustre on AWS](docs/GUIDE.md#lustre-on-aws). Built from

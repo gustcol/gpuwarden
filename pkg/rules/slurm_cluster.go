@@ -24,11 +24,13 @@ var clusterNotShown = map[string]string{
 	"slurm-no-epilog":          "partitions and their dynamic nodes are only shown by scontrol",
 	"slurm-partition-access":   "partitions and their dynamic nodes are only shown by scontrol",
 	"slurm-vulnerable-version": "the Slurm release is only shown by scontrol",
+	"slurm-namespace-dirs":     "namespace.yaml is not read from ConfigMaps",
+	"slurm-shard-memory":       "the Slurm release, which decides whether the limit exists, is only shown by scontrol",
 }
 
 // clusterGPURules apply only where there are GPUs.
 var clusterGPURules = []string{"slurm-constrain-devices", "slurm-oversubscribe", "slurm-select-memory",
-	"slurm-no-epilog", "slurm-partition-access", "slurm-shared-gpu"}
+	"slurm-no-epilog", "slurm-partition-access", "slurm-shared-gpu", "slurm-shard-memory"}
 
 // The names come from slurmNeeds, not from the catalogue: the checks that
 // other files register are not all there yet when this runs.
@@ -195,6 +197,8 @@ func ClusterSlurmNotes(rs []Rule, resources []model.Resource, o Options) []Skip 
 				why = c.Unjudged
 			case gpuRule && !c.GPU && !c.ClaimsDevices && c.NoGres == "" && c.NoConf == "" && !mayHaveGPU:
 				continue // no GPU anywhere: the rule does not apply
+			case name == "slurm-namespace-dirs" && !linuxNamespaces(c.Config):
+				continue // the other plugins do not read namespace.yaml
 			case clusterNotShown[name] != "":
 				why = clusterNotShown[name]
 			case c.NoConf != "" && name != "slurm-constrain-devices" && name != "slurm-constrain-cores":
@@ -225,6 +229,13 @@ func ClusterSlurmNotes(rs []Rule, resources []model.Resource, o Options) []Skip 
 		}
 	}
 	return out
+}
+
+func linuxNamespaces(config []model.Resource) bool {
+	return slices.ContainsFunc(config, func(r model.Resource) bool {
+		v := slurmLookup(r, "NamespaceType", "JobContainerType").value()
+		return r.Kind() == model.KindSlurmConfig && strings.TrimPrefix(strings.ToLower(v), "namespace/") == "linux"
+	})
 }
 
 func hasSetting(config []model.Resource, key string) bool {

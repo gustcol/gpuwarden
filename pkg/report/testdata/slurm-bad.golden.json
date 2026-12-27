@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 21,
+    "ruleCount": 23,
     "bySeverity": {
       "critical": 1,
       "high": 7,
       "low": 2,
-      "medium": 11
+      "medium": 13
     },
     "rules": [
       {
@@ -221,6 +221,26 @@
         ],
         "applied": true,
         "check": "pyxis-runtime-path"
+      },
+      {
+        "id": "GPW-123",
+        "title": "GPU shards have no device memory limit",
+        "severity": "medium",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true,
+        "check": "slurm-shard-memory"
+      },
+      {
+        "id": "GPW-124",
+        "title": "namespace.yaml leaves /tmp or /dev/shm shared",
+        "severity": "medium",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true,
+        "check": "slurm-namespace-dirs"
       },
       {
         "id": "GPW-130",

@@ -154,7 +154,7 @@ func TestSlurmHeaderlessNodesLineIsReported(t *testing.T) {
 // Slurm prints Nodes and Gres even when they are empty, so a record without
 // them is not read as having none.
 func TestSlurmAbsentNodesOrGresIsUnknown(t *testing.T) {
-	const all = "GPW-100,GPW-103,GPW-104,GPW-105,GPW-110,GPW-112"
+	const all = "GPW-100,GPW-103,GPW-104,GPW-105,GPW-110,GPW-112,GPW-123"
 	const partitions = "GPW-103,GPW-104,GPW-105,GPW-112"
 	share := rewrite(partFile, "Exclusive=NODE", "Exclusive=NO")
 	cases := []struct {

@@ -1,0 +1,2 @@
+NodeName=gpu01 Gres=gpu:a100:4,shard:32
+NodeName=gpu02 Gres=gpu:a100:4
