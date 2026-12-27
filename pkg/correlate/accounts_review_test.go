@@ -379,6 +379,14 @@ func TestNewSourceUnknownSize(t *testing.T) {
 	if fs := night(unknown, 8); len(fs) != 0 {
 		t.Errorf("against jobs of unknown size: %+v", fs)
 	}
+	// And the run says that the size was not judged.
+	for history, want := range map[*[]events.Event]bool{&unknown: true, ptr(accountHistory("user-a", "")): false} {
+		rep, _ := accountReport(t, append(slices.Clone(*history), accountLoginEvent("user-a", otherAddr, accountNight.Add(9*time.Hour), true),
+			accountPod("user-a", "x", accountNight.Add(9*time.Hour+time.Minute), 8)))
+		if got := strings.Contains(strings.Join(status(rep, IDNewSource).Notes, " "), "was not judged: fewer than"); got != want {
+			t.Errorf("note on the size: %v, want %v", got, want)
+		}
+	}
 	// At an unusual hour the time alone is found, and the size is not called
 	// anything.
 	evs := append(accountHistory("user-a", ""), accountLoginEvent("user-a", otherAddr, accountNight, true), accountPod("user-a", "x", accountNight.Add(time.Minute), -1))
@@ -425,6 +433,26 @@ func TestNewSourceForgedSpelling(t *testing.T) {
 		rep, _ = accountReport(t, append(evs, accountLoginEvent(forged, officeAddr, accountNight.Add(time.Minute), true)))
 		if st := status(rep, IDNewSource); st.Status != StatusDegraded {
 			t.Errorf("%s verified: %s", forged, st.Status)
+		}
+	}
+}
+
+// A quiet day: the only verified login is of a person with no job. A forged
+// line with another spelling of the cron job's user changes nothing. Without
+// any verified login the same line is all there is to go by.
+func TestNewSourceForgedSpellingQuietDay(t *testing.T) {
+	forged := accountLoginEvent("user-a@x", otherAddr, accountNight, false)
+	cron := accountPod("user-a", "nightly", accountNight, 1)
+	for _, c := range []struct {
+		logins []events.Event
+		want   string
+	}{
+		{[]events.Event{accountLoginEvent("admin", officeAddr, accountNight, true), forged}, StatusEvaluated},
+		{[]events.Event{forged}, StatusDegraded},
+	} {
+		rep, _ := accountReport(t, append(c.logins, cron))
+		if st := status(rep, IDNewSource); st.Status != c.want {
+			t.Errorf("%d login(s): %s %q %v, want %s", len(c.logins), st.Status, st.Reason, st.Notes, c.want)
 		}
 	}
 }
@@ -509,3 +537,5 @@ func TestEventsForOneRuleOnly(t *testing.T) {
 		t.Errorf("rules %v", ids)
 	}
 }
+
+func ptr[T any](v T) *T { return &v }
