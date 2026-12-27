@@ -17,7 +17,7 @@ import (
 func TestUnreadPodWithUnverifiedRequestIsSaid(t *testing.T) {
 	const uid = "11111111-1111-4111-8111-111111111111"
 	pods := filepath.Join(t.TempDir(), "pods.json")
-	list := `{"items":[{"metadata":{"uid":"` + uid + `","name":"web","namespace":"team-a"},"spec":{"containers":[{"resources":{"limits":{"nvidia.com/gpu.made-up":"1"}}}]},"status":{"phase":"Running"}}]}`
+	list := `{"items":[{"metadata":{"uid":"` + uid + `","name":"web","namespace":"team-a"},"spec":{"containers":[{"resources":{"limits":{"nvidia.com/gpu.made-up":"1"}}}]},"status":{"phase":"Running","containerStatuses":[{"state":{"running":{}}}]}}]}`
 	if err := os.WriteFile(pods, []byte(list), 0o644); err != nil {
 		t.Fatal(err)
 	}

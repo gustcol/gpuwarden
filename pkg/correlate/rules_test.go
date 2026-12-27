@@ -735,3 +735,16 @@ func TestLongTransferThatRunsIntoAJobIsNotOutsideEveryJob(t *testing.T) {
 		t.Errorf("%+v: %s", f.Entities, all)
 	}
 }
+
+// A claim taken away from a running pod must not leave XLR-001 blind because
+// of the round it was unresolved in.
+func TestOutsideJobAfterLostClaim(t *testing.T) {
+	w := base()
+	podUID(w, 0, 4, "n1", "team-b", "web", "u", 0, nil)
+	podUID(w, 5, 5, "n1", "team-b", "web", "u", 0, func(r *telemetry.Record) { r.UnresolvedClaims = 1 })
+	podUID(w, 6, 66, "n1", "team-b", "web", "u", 0, func(r *telemetry.Record) { r.LostClaims = 1 })
+	w.usage(0, 66, "n1", "team-b", "web", flat(60))
+	if f := one(t, run(t, w.ds(t)), IDOutsideJob); f.Entities.Pod != "web" {
+		t.Errorf("%+v", f.Entities)
+	}
+}

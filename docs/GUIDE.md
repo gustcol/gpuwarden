@@ -1268,18 +1268,21 @@ claims are recognized:
   there, also in a dump saved from a cluster. The finding says so.
 - The class is `gpu.nvidia.com`, `mig.nvidia.com` or `vfio.gpu.nvidia.com`, or
   another collected DeviceClass that selects the `gpu.nvidia.com` driver. A
-  collected class wins over its name. It counts when every selector has
+  collected class wins over its name. It counts when one of its selectors has
   `device.driver == 'gpu.nvidia.com'` as the whole expression or as one term of
-  an `&&` chain, as NVIDIA's own classes do. An `||` or `?:` outside brackets,
-  a comment or a backslash makes the expression not count, as does any other
-  way of writing the comparison.
+  an `&&` chain, as NVIDIA's own classes do. A device has to match every
+  selector, so the others only narrow the match. An `||` or `?:` outside
+  brackets, a comment or a backslash makes an expression not count, as does any
+  other way of writing the comparison.
 - Claims, templates and classes are `resource.k8s.io` objects.
 
 Drivers you add with `gpuDrivers` do not count here, since
 `NVIDIA_VISIBLE_DEVICES` and the NVIDIA runtime hand out NVIDIA GPUs. A claim
 or template that is not in the input does not count, and the finding stays. Of
 two objects or two pod entries with one name, all have to count. In a live scan
-the claim that was made for a running pod is read, not its template.
+the claim that was made for a running pod is read, not its template. A
+template has no status, so a Deployment whose template asks for `All` stays
+reported even when its pods hold GPUs.
 NVIDIA's driver sets `NVIDIA_VISIBLE_DEVICES=void` for the devices it hands
 out ([vfio](https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu/blob/main/cmd/gpu-kubelet-plugin/vfio-cdi.go),
 [CDI library](https://github.com/NVIDIA/nvidia-container-toolkit/blob/main/pkg/nvcdi/lib_test.go)).
