@@ -240,6 +240,9 @@ controls:
       - ids: [GPW-060]
         why: A trusted or unchecked SR-IOV virtual function can send traffic that crosses the separation of the network.
         not: It reads the network definition, not the state of the network card or the switch.
+      - ids: [GPW-085, GPW-086, GPW-087]
+        why: A BlueField card that its host controls cannot hold the separation of the network against root on that host.
+        not: It reads saved tool output, not the card or its rules, and does not know whether the card is meant to enforce isolation.
       - ids: [GPW-067]
         why: Open GPU metrics carry the names of other tenants' namespaces and pods to a tenant pod.
         not: It reads the configuration and does not fetch the metrics.
@@ -351,6 +354,10 @@ controls:
       - ids: [GPW-006]
         why: A host path outlives the pod, so a later pod on the node may read what was left there.
         not: It does not read the path or know whether it holds tenant data.
+      - &shared_cache
+        ids: [GPW-092]
+        why: Tenants that call one inference server share its prompt cache, and response times can show one what another sent.
+        not: It reads the configuration and measures no response times. A salt that a client or a gateway adds is not seen.
       - ids: [GPW-035, GPW-036, GPW-048, GPW-065]
         why: These report tenants that use one GPU without the hardware partitioning that MIG gives.
         not: The SC-4 guidance is about resources after release, not use at the same time, and no memory is read.
@@ -512,6 +519,9 @@ controls:
       - ids: [GPW-060]
         why: A trusted or unchecked SR-IOV virtual function can send traffic that crosses the separation of the network.
         not: It reads the network definition, not the state of the card or the switch.
+      - ids: [GPW-085, GPW-086, GPW-087]
+        why: A BlueField card that its host controls cannot hold the separation of the network against root on that host.
+        not: It reads saved tool output, not the card or its rules, and does not know whether the card is meant to enforce isolation.
       - ids: [GPW-067]
         why: Open GPU metrics let a tenant pod reach data about other tenants.
         not: It reads the configuration and does not fetch the metrics.
@@ -607,6 +617,7 @@ controls:
       - ids: [GPW-006]
         why: A host path outlives the pod, so a later pod on the node may read what was left there.
         not: It does not read the path.
+      - *shared_cache
       - ids: [GPW-035, GPW-036, GPW-048, GPW-065]
         why: These report tenants that use one GPU without the hardware partitioning that MIG gives.
         not: No memory is read. Encryption, your risk analysis and how incidents are noticed and handled are not looked at.
@@ -645,6 +656,9 @@ controls:
       - ids: [GPW-060]
         why: A trusted or unchecked SR-IOV virtual function can send traffic that crosses the separation of the network.
         not: It reads the network definition, not the state of the card or the switch.
+      - ids: [GPW-085, GPW-086, GPW-087]
+        why: A BlueField card that its host controls cannot hold the separation of the network against root on that host.
+        not: It reads saved tool output, not the card or its rules, and does not know whether the card is meant to enforce isolation.
       - ids: [GPW-201]
         why: InfiniBand partitions are what keeps tenants apart on the fabric.
         not: It reads saved files and sends no traffic.
@@ -949,6 +963,10 @@ controls:
       - *secondary_network
       - *fabric
       - *nvlink
+      - &dpu_cards
+        ids: [GPW-085, GPW-086, GPW-087]
+        why: A BlueField card that its host controls cannot hold the separation of the network against root on that host.
+        not: It reads saved tool output, not the card or its rules, and does not know whether the card is meant to enforce isolation.
       - *devices
       - *slurm_keys
       - *slurm_ports
@@ -958,6 +976,7 @@ controls:
         why: Slurm jobs and pods of other tenants can end up on the same GPUs when both schedulers hand them out.
         not: It reads objects, does not see the GRES settings of Slurm, and does not show that two jobs used one GPU.
       - *open_services
+      - *shared_cache
       - *tenant_rights
       - *slurm_private
       - *gpu_sharing
@@ -1033,6 +1052,7 @@ controls:
       - *nvlink
       - *devices
       - *open_services
+      - *shared_cache
       - *tenant_rights
       - *slurm_private
       - *gpu_sharing
@@ -1067,12 +1087,14 @@ controls:
       - *secondary_network
       - *fabric
       - *nvlink
+      - *dpu_cards
       - *devices
       - *slurm_keys
       - *slurm_ports
       - *passthrough
       - *two_schedulers
       - *open_services
+      - *shared_cache
       - *tenant_rights
       - *slurm_private
       - *gpu_sharing

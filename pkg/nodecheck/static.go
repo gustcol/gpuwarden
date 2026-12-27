@@ -278,20 +278,20 @@ var slurmConfDirs = []string{
 	"var/spool/slurmd/conf-cache", "var/spool/slurm/d/conf-cache",
 }
 
-// config reads a Slurm configuration file into lower case keys. A file any
-// user can write is not trusted.
+// config reads a Slurm configuration file, and the files it includes, into
+// lower case keys. The last value of a key wins. Where an included file cannot
+// be read or trusted, includes is true and only what comes after it is
+// returned, since it can change anything before.
 func (h *host) config(rel string) (values map[string]string, includes bool, err error) {
-	data, info, err := h.read(rel)
+	lines, err := h.slurmConfLines(rel)
 	if err != nil {
 		return nil, false, err
 	}
-	if info.Mode().Perm()&0o002 != 0 {
-		return nil, false, fs.ErrPermission
-	}
 	values = map[string]string{}
-	for _, line := range slurmLines(string(data)) {
-		if f := strings.Fields(line); len(f) > 1 && strings.EqualFold(f[0], "include") {
+	for _, line := range lines {
+		if line == slurmUnread {
 			includes = true
+			clear(values)
 			continue
 		}
 		for {
@@ -304,6 +304,90 @@ func (h *host) config(rel string) (values map[string]string, includes bool, err 
 		}
 	}
 	return values, includes, nil
+}
+
+// slurmUnread stands for an included file that was not read.
+const slurmUnread = "\x00unread"
+
+// Bounds on include lines.
+const (
+	slurmIncludeDepth = 8
+	slurmIncludeFiles = 1024
+	slurmIncludeBytes = 8 << 20
+)
+
+// slurmConfLines returns the lines of a configuration file with each included
+// file in the place of its line, as Slurm parses them. A relative path is
+// below the folder of slurm.conf, whatever file names it, and %c is the
+// cluster name read so far:
+// https://github.com/SchedMD/slurm/blob/slurm-26-11-1-1/src/common/parse_config.c
+func (h *host) slurmConfLines(rel string) ([]string, error) {
+	var out []string
+	var open []string // the files being read, to stop a loop
+	files, size, cluster, slurmDir := 0, 0, "", path.Dir(rel)
+	var read func(rel string) error
+	read = func(rel string) error {
+		if len(open) > slurmIncludeDepth || files > slurmIncludeFiles || size > slurmIncludeBytes {
+			return errors.New("too many included files")
+		}
+		// Whoever can write a folder on the way can put another file there.
+		// The main file is checked as before.
+		full, err := h.follow(rel, func(_ string, info fs.FileInfo) error {
+			if len(open) > 0 && info.IsDir() && info.Mode().Perm()&0o002 != 0 {
+				return fs.ErrPermission
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+		if slices.Contains(open, full) {
+			return errors.New("an include loop")
+		}
+		data, info, err := readFile(full)
+		if err != nil {
+			return err
+		}
+		if info.Mode().Perm()&0o002 != 0 {
+			return fs.ErrPermission
+		}
+		files++
+		if size += len(data); size > slurmIncludeBytes {
+			return errors.New("the included files are too large")
+		}
+		open = append(open, full)
+		defer func() { open = open[:len(open)-1] }()
+		for _, line := range slurmLines(string(data)) {
+			f := strings.Fields(line)
+			if len(f) < 2 || !strings.EqualFold(f[0], "include") {
+				if m := slurmPairRe.FindStringSubmatch(line); m != nil && strings.EqualFold(m[1], "clustername") {
+					cluster = strings.ToLower(m[2] + m[3])
+				}
+				out = append(out, line)
+				continue
+			}
+			target := f[1]
+			if cluster != "" {
+				target = strings.ReplaceAll(target, "%c", cluster)
+			}
+			// Slurm does not expand patterns, and fails without a cluster name.
+			if strings.Contains(target, "*") || strings.Contains(target, "%c") {
+				out = append(out, slurmUnread)
+				continue
+			}
+			if !strings.HasPrefix(target, "/") {
+				target = slurmDir + "/" + target
+			}
+			if read(target) != nil {
+				out = append(out, slurmUnread)
+			}
+		}
+		return nil
+	}
+	if err := read(rel); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // slurmPairRe is one key and value of a line. A line may hold several.
@@ -411,7 +495,7 @@ func (h *host) gpuFencing() Result {
 		case len(problems) > 0:
 			return Result{State: Critical, Message: "jobs are not fenced to their own GPUs: " + strings.Join(problems, " and ")}
 		case unsure:
-			return unknown("the setting is in an included file, which node-check does not read")
+			return unknown("an included file that node-check cannot read or trust may change the setting")
 		}
 		return Result{State: OK}
 	}

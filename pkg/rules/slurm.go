@@ -217,7 +217,7 @@ func shown(v string) string {
 }
 
 func checkSlurmConstrainDevices(res model.Resource, all []model.Resource, _ *scope) []string {
-	if res.Kind() != model.KindSlurmCgroup || slurmBool(res.Setting("constraindevices")) ||
+	if res.Kind() != model.KindSlurmCgroup || slurmBool(res.Setting("constraindevices")) || slurmIncludeHides(res, "ConstrainDevices") ||
 		slurmCgroupUnknown(res, all, "ConstrainDevices") {
 		return nil
 	}

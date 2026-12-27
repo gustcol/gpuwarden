@@ -173,6 +173,7 @@ func allSkips(ctx context.Context, rs []Rule, resources []model.Resource, o Opti
 		func() []Skip { return VolumeNotes(rs, resources, o) },
 		func() []Skip { return InferenceNotes(rs, resources, o) },
 		func() []Skip { return OpenServerNotes(rs, resources, o) },
+		func() []Skip { return SharedCacheNotes(rs, resources, o) },
 		func() []Skip { return GPUMetricsNotes(rs, resources, o) },
 		func() []Skip { return gpuRequestNotes(ctx, rs, resources, o) },
 		func() []Skip { return TwoSchedulerNotes(rs, resources, o) },

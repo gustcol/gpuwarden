@@ -19,7 +19,10 @@ Output of dcgm-exporter 4.8.4 and 4.10.0 was recorded separately, see
   `--node` (default `$NODE_NAME`, then the host name). `--once` collects one
   round and exits. `--kube auto|on|off` says whether to read the pod inventory
   from the API server, by default only inside a cluster. `--proc-root` is the
-  proc mount that `--host-pid` scans (default `/proc`).
+  proc mount that `--host-pid` scans (default `/proc`). If you collect GPU
+  usage for [`correlate`](CORRELATE.md), keep the interval at 3 minutes or
+  less: XLR-002 needs 10 utilization values in 30 minutes, and is `degraded`
+  above that.
 - `gpuwarden anomaly --in telemetry.jsonl`: runs the anomaly model over a
   recording and prints findings (`--format text|json`, `--fail-on low|medium|high`).
   Exit codes: 0 done (also with high findings, unless `--fail-on` is set: the

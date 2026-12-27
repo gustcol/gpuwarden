@@ -83,3 +83,36 @@ spec:
           image: vllm/vllm-openai:v0.35.0
           args: ["--model", "m"]
           ports: [{containerPort: 8000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-shared             # GPW-092: two tenants call it, one prompt cache
+  namespace: tenant-pool
+spec:
+  selector:
+    matchLabels: {app: vllm-shared}
+  template:
+    metadata:
+      labels: {app: vllm-shared}
+    spec:
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:v0.35.0
+          args: ["--model", "m", "--api-key", "not-a-real-key"]
+          ports: [{containerPort: 8000}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vllm-shared-callers
+  namespace: tenant-pool
+spec:
+  podSelector:
+    matchLabels: {app: vllm-shared}
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - {key: kubernetes.io/metadata.name, operator: In, values: [tenant-red, tenant-blue]}
+      ports: [{port: 8000}]

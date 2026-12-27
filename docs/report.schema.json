@@ -22,7 +22,7 @@
         "location": { "type": "string", "description": "Directory path for dir, CLI name (oc or kubectl) for live. A Slurm scan uses dir with the --slurm-dir path, or live with scontrol." }
       }
     },
-    "platform": { "enum": ["kubernetes", "openshift", "slurm", "fabric", "nfs", "lustre", "nvlink", "unknown"] },
+    "platform": { "enum": ["kubernetes", "openshift", "slurm", "fabric", "nfs", "lustre", "nvlink", "bluefield", "unknown"] },
     "platformSource": {
       "enum": ["flag", "api-discovery", "scc-objects", "no-scc-api", "undetermined"],
       "description": "How the platform was decided: --platform flag, the live cluster serves the security.openshift.io API, SecurityContextConstraints found (live scans only), live scan without that API, or not determined (every rule runs). A Slurm scan is always flag."
@@ -43,7 +43,7 @@
         "platformNamespaces": {
           "type": "array",
           "items": { "type": "string" },
-          "description": "Sorted namespaces the operator declared to be platform components (--platform-namespaces, --config, --profile). They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081, 082 and 091. GPU sharing configs in them count for GPW-009, 045, 047 and 081."
+          "description": "Sorted namespaces the operator declared to be platform components (--platform-namespaces, --config, --profile). They are still scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081, 082, 091 and 092. GPU sharing configs in them count for GPW-009, 045, 047 and 081."
         },
         "platformSubjects": {
           "type": "array",
@@ -208,7 +208,7 @@
               "severity": { "$ref": "#/$defs/severity" },
               "platforms": {
                 "type": "array",
-                "items": { "enum": ["kubernetes", "openshift", "slurm", "fabric", "nfs", "lustre", "nvlink"] }
+                "items": { "enum": ["kubernetes", "openshift", "slurm", "fabric", "nfs", "lustre", "nvlink", "bluefield"] }
               },
               "applied": { "type": "boolean", "description": "False when the rule did not run (see skippedRules)." },
               "check": { "type": "string", "description": "The built-in check the rule ran. Reports of release 0.1.0 have none." }

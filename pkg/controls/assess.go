@@ -180,11 +180,11 @@ func otherPlatform(scan, probes string) bool {
 
 // platformRules are the rules that do not judge a declared platform namespace
 // as a tenant, in the words of docs/report.schema.json.
-const platformRules = "GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081, 082 and 091"
+const platformRules = "GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081, 082, 091 and 092"
 
 func skipsPlatformNamespaces(id string) bool {
 	n, err := strconv.Atoi(strings.TrimPrefix(id, "GPW-"))
-	return err == nil && (n >= 34 && n <= 39 || n == 42 || n >= 48 && n <= 54 || n >= 56 && n <= 66 || n == 68 || n == 72 || n == 78 || n == 79 || n == 81 || n == 82 || n == 91)
+	return err == nil && (n >= 34 && n <= 39 || n == 42 || n >= 48 && n <= 54 || n >= 56 && n <= 66 || n == 68 || n == 72 || n == 78 || n == 79 || n == 81 || n == 82 || n == 91 || n == 92)
 }
 
 // slurmRules are the rules that do not judge a declared Slurm namespace as a
@@ -206,7 +206,7 @@ func readsSharingNames(id string) bool {
 // tenant map lets several namespaces count as one, which takes findings out.
 func comparesTenants(id string) bool {
 	switch id {
-	case "GPW-035", "GPW-036", "GPW-037", "GPW-038", "GPW-048", "GPW-058", "GPW-059", "GPW-065", "GPW-068", "GPW-091":
+	case "GPW-035", "GPW-036", "GPW-037", "GPW-038", "GPW-048", "GPW-058", "GPW-059", "GPW-065", "GPW-068", "GPW-091", "GPW-092":
 		return true
 	}
 	return false
@@ -299,7 +299,7 @@ const noNamespaceNote = "This file does not say whether the scan was limited wit
 
 // hasNamespaces says whether a scan of this kind can be limited by namespace.
 func hasNamespaces(r report.Report) bool {
-	return r.Platform != rules.PlatformSlurm && r.Platform != rules.PlatformFabric && r.Platform != rules.PlatformNFS && r.Platform != rules.PlatformLustre && r.Platform != rules.PlatformNVLink
+	return r.Platform != rules.PlatformSlurm && r.Platform != rules.PlatformFabric && r.Platform != rules.PlatformNFS && r.Platform != rules.PlatformLustre && r.Platform != rules.PlatformNVLink && r.Platform != rules.PlatformBlueField
 }
 
 // narrowed says why the scan did not judge all it could have, when the

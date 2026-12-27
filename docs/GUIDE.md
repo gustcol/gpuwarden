@@ -569,7 +569,7 @@ accounts: {}               # Slurm accounts, not used by scan
 ```
 
 Grouping changes who counts as "another tenant" for GPW-035 to 038, 048, 058,
-059, 065, 068 and 091. A finding that is still reported keeps its fingerprint and
+059, 065, 068, 091 and 092. A finding that is still reported keeps its fingerprint and
 reads the same as without grouping, except that GPW-068 leaves the volumes of
 the same tenant out of its message. Every other rule stays per namespace. For
 example, a service account of `red-training` with power over `red-serving` is
@@ -817,11 +817,12 @@ follows the usual rule:
 | What there is | Severity |
 |---|---|
 | a listed pool or a listed process, alone | low |
-| two layers, such as a listed pool and a listed process, or a listed pool and flat GPU load | medium |
+| two layers, such as a listed pool and a listed process, or a listed pool and [a busy GPU](CORRELATE.md#gpu-miners) | medium |
 | three layers | high |
 
 A list never removes or lowers a finding. `--known-peers` and `--host-allow`
-do not apply to the lists.
+do not apply to the lists. A pool that is also in `--known-peers` still counts,
+and a note says that the two disagree.
 
 A finding about a node, not a pod, names a Slurm job and its account only from
 records that carry a name, and only when nothing in them or in the `sacct`
@@ -1502,7 +1503,7 @@ GPW-056 checks the versions of the GPU stack (see
 | --- | --- | --- |
 | GPW-056 | high, critical when a matched flaw is rated critical | Container Toolkit, GPU Operator, GPU driver, KAI Scheduler, containerd, CRI-O, DCGM, DCGM Exporter, Ray, Kubeflow Pipelines, Kubeflow Model Registry, KubeVirt, NVSentinel, YuniKorn, Volcano, Argo Workflows, vLLM, SGLang, Triton or Dynamo at a version with a published isolation flaw. One finding per component and version; inference servers (Ray included), and schedulers and platform services outside system and `--platform-namespaces` namespaces, get one per namespace and never more than high in a tenant namespace |
 
-Rules GPW-062 to GPW-066 cover GPU sharing layers, network volumes and inference
+Rules GPW-062 to GPW-066 and GPW-092 cover GPU sharing layers, network volumes and inference
 servers. They judge tenant namespaces only, not platform ones:
 
 | Rule | Severity | What it reports |
@@ -1512,6 +1513,7 @@ servers. They judge tenant namespaces only, not platform ones:
 | GPW-064 | medium | inference server that sets `VLLM_SERVER_DEV_MODE` to a number other than 0; `VLLM_ALLOW_RUNTIME_LORA_UPDATING` with `--enable-lora`; `DYN_ENABLE_FRONTEND_ADMIN_API` with a `DYN_FRONTEND_ADMIN_HOST` that is not loopback or comes from `status.podIP` or `status.hostIP`; or Triton `--model-control-mode=explicit` without restricting `model-repository` on each protocol that is on |
 | GPW-065 | medium | two or more tenant namespaces ask the same product (HAMi, Volcano vGPU or KAI Scheduler) for part of a GPU |
 | GPW-066 | medium, high for Ollama | vLLM, SGLang, Triton, Text Generation Inference, Ollama or the Dynamo frontend that asks callers for no key or certificate, on a port that no NetworkPolicy keeps other namespaces from |
+| GPW-092 | low | vLLM or SGLang with prompt caching on that the NetworkPolicies let two or more tenants call, where GPW-066 has no finding ([shared prompt cache](#shared-prompt-cache-gpw-092)) |
 
 Notes on these rules:
 
@@ -1628,6 +1630,58 @@ each project documents it:
   it does not read, Calico's cluster wide policies in a live scan, or custom
   resources that create these servers. It does not send a request to the
   server.
+
+### Shared prompt cache (GPW-092)
+
+vLLM and SGLang reuse the work of a prompt that starts the same as an earlier
+one, whoever sent it. A caller can time responses and learn what others sent
+([vLLM advisory](https://github.com/vllm-project/vllm/security/advisories/GHSA-4qjh-9fv9-r85r)).
+Where GPW-066 reports such a server, its message says so, there is no second
+finding, and GPW-092 is noted as "reported with GPW-066" instead of passing.
+GPW-092 covers the rest: servers behind an API key or a NetworkPolicy, and
+servers in platform namespaces, which GPW-066 does not judge.
+
+It reports when caching is on and the NetworkPolicies that let callers reach
+the server's port name two or more tenants by namespace name or label. A
+server in a tenant namespace counts its own tenant, so one other is enough.
+There is one finding for each server. Two servers in one container are judged
+apart, each with its own port, cache setting and callers. It names up to 10 of the namespaces and
+counts the rest. A finding you have accepted comes back when the tenants
+change.
+
+A namespace you have not declared counts as a tenant, so declare the namespace
+of a gateway or of monitoring with `--platform-namespaces`. vLLM serves
+`/metrics` on the API port, so a policy that lets Prometheus in names its
+namespace.
+
+- A policy that lets every namespace in, or no policy at all, names nobody.
+  That is a "does not cover" note, not a finding.
+- A policy that selects namespaces by label can only be matched against the
+  Namespace objects in the input. In a file scan, and with `--namespace`, the
+  rule says so instead of passing.
+- Caching counts as on when the command says so
+  (`--enable-prefix-caching`), or when the image is the project's own and its
+  tag shows a release that has it on by default: vLLM 0.8.0 or later (0.7, and
+  0.6.6 and up, with `VLLM_USE_V1=1`) and SGLang 0.4 or later. With `latest`,
+  another image, a `--config` file, or an option that may select vLLM's old
+  engine (0.8 to 0.10), a pooling task, or in SGLang `--enable-mis`,
+  deterministic inference or the `dual_chunk_flash_attn` backend, the answer is
+  a "may be on" note. `--no-enable-prefix-caching` and `--disable-radix-cache`
+  turn it off, and so does SGLang's `--disaggregation-mode decode` without
+  `--disaggregation-decode-enable-radix-cache`.
+- A vLLM or SGLang image whose command is not read, such as a start script, is
+  noted as not covered.
+- Which key a caller uses can't be seen, and neither can a `cache_salt` that
+  a client sends or a gateway adds. The finding stays with one. vLLM says
+  [the salt is not an isolation boundary](https://docs.vllm.ai/en/stable/usage/security/).
+- A server behind another container of its pod, such as a proxy, gets a "may
+  be on" note, since what the proxy adds is not read.
+
+Not seen: caching that a model turns off by itself, or a model that makes vLLM
+use its old engine, caches that servers share with each other (SGLang HiCache
+storage, KV connectors), Services or gateways in front of the pod, and callers
+that only a Cilium or another policy admits. The rule reads settings and was
+not tried against a running server.
 
 ### GPU metrics exporters (GPW-067)
 
@@ -1758,7 +1812,7 @@ Things worth knowing about these rules:
   scanned like any other one, and unlike system namespaces they are not
   skipped. What changes for them:
   - They are not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056
-    to 066, 068, 072, 078, 079, 081, 082 and 091: they are not counted among the tenants that use GPUs or share a
+    to 066, 068, 072, 078, 079, 081, 082, 091 and 092: they are not counted among the tenants that use GPUs or share a
     network, their workloads and service accounts do not get the tenant
     findings, and a flawed component in them is ranked as part of the platform.
   - GPU sharing configs and the Multus config in them are read as the
@@ -2451,7 +2505,7 @@ section of `scontrol show config` stands in for `cgroup.conf`.
 | `scontrol-show-partition.txt` | `scontrol show partition -a -o` |
 | `scontrol-show-node.txt` | `scontrol show node -a -o` |
 | `cgroup.conf` | the file (optional if the config shows the cgroup section) |
-| `gres.conf` | the file (optional, an extra hint about which nodes have GPUs) |
+| `gres.conf` | the file (optional: an extra hint about which nodes have GPUs, and GPW-123 reads `DmemRegion` in it) |
 | `namespace.yaml` | the file (needed when `NamespaceType` is `namespace/linux`) |
 | `apptainer.conf`, `singularity.conf`, `enroot.conf`, `enroot.conf.d/`, `plugstack.conf`, `plugstack.conf.d/` | optional, from the nodes (see [Container tools on the nodes](#container-tools-on-the-nodes)) |
 
@@ -2542,7 +2596,12 @@ happens when:
 - the meaning of a line left out when unset depends on the release, and the
   release is unreadable, newer than 26.11 or, for `Epilog`, older than 24.05;
 - a setting left out of `cgroup.conf` is on a release newer than 26.11. On an
-  unreadable release the default, `no` on every checked release, still applies.
+  unreadable release the default, `no` on every checked release, still applies;
+- `cgroup.conf` has an `Include` line that can change a setting. The included
+  files are not read. A setting written after the last `Include` line is judged,
+  since the last value wins, and so is one that the cgroup section of
+  `scontrol show config` prints. To judge a saved folder, save that section, or
+  put the included lines into the copy of `cgroup.conf`.
 
 These cases are printed
 under "Settings not judged" and appear in `notes` with reason
@@ -2599,9 +2658,16 @@ and driver are not seen. It does not cover `mps`, and it gives no fault
 isolation, so GPW-110 stays.
 
 With `CgroupPlugin=autodetect`, which is the default, the files don't show
-whether a node runs cgroup/v2. An `Include` line in `cgroup.conf` is not
-followed. In both cases the scan lists the rule as not covered, so it does not
-read as passed. Set `CgroupPlugin=cgroup/v2` to say what the nodes run.
+whether a node runs cgroup/v2. Without `gres.conf`, or with an `Include` line in
+it, `DmemRegion=off` could be where the scan does not look. In these cases the
+scan lists the rule as not covered, so it does not read as passed. Set
+`CgroupPlugin=cgroup/v2` to say what the nodes run. A setting that an `Include`
+line of `cgroup.conf` can change is not judged, as for GPW-100.
+
+`DmemRegion=off` on any GPU of a node with shards is reported, also on a GPU
+that carries no shards. GPW-110 reports shards with the words "no memory or
+fault isolation" whatever the settings are. From 26.11 the memory limit above
+can apply, and faults are still not isolated.
 
 Slurm lists limits of its own. Unified memory, such as from
 `cudaMallocManaged()`, is not counted against the limit, so a job can get
@@ -3036,7 +3102,9 @@ does, with the labels the operators set. The ports are 6817, 6819 and 6820, or
 for Soperator those of `spec.slurmNodes.*.port`. A port that cannot be read is
 listed as not judged.
 A policy that names the namespaces it admits, such as that of the operator, is
-not reported. A note names the tenant namespaces among them. Cilium and admin
+not reported. A note names the tenant namespaces among them. In files and with
+`--namespace`, the other Namespace objects may be missing, so a note also says
+when a policy selects namespaces by label. Cilium and admin
 policies are not evaluated, and the finding or the note says so.
 
 What these rules do not cover, so a quiet result does not rule it out:
@@ -3823,6 +3891,74 @@ The layout is the one of the
 section 4.2. Other NVOS releases may print more, and what is not understood
 leaves the scan incomplete.
 
+## BlueField cards
+
+```
+bin/gpuwarden scan --bluefield-dir test/fixtures/bluefield/bad    # saved files, offline
+```
+
+A BlueField card can keep tenants apart on the network only if the host it sits
+in can't change it. The scan reads the saved output of two NVIDIA tools and
+runs nothing. It takes a folder with two files per card, where `<card>` is a
+name you pick, such as the server and the device:
+
+| File | Command |
+| --- | --- |
+| `mlxprivhost-<card>.txt` | `mlxprivhost -d /dev/mst/<device> q --full` on the card's Arm side |
+| `mlxconfig-<card>.txt` | `mlxconfig -d /dev/mst/<device> -e q` |
+
+Use `-e`. Without it `mlxconfig` shows only the value for the next boot, not
+the mode the card runs in now, and the scan does not judge the card.
+
+| Rule | Severity | What it flags |
+| --- | --- | --- |
+| GPW-085 | high | a host column is `PRIVILEGED`, one of the three owner settings is `EXT_HOST_PF`, or the card is in separated host mode |
+| GPW-086 | high | the card runs in NIC mode, or is set to it from the next boot |
+| GPW-087 | high | a `RESTRICTED` host still has RShim (`disable_rshim` is `FALSE`) |
+
+A card gives no finding when every host is `RESTRICTED` with `disable_rshim
+TRUE`, `INTERNAL_CPU_OFFLOAD_ENGINE` is `ENABLED(0)` (DPU mode), and
+`INTERNAL_CPU_PAGE_SUPPLIER`, `INTERNAL_CPU_ESWITCH_MANAGER` and
+`INTERNAL_CPU_IB_VPORT0` are `ECPF(0)`, both now and for the next boot. A card that runs in NIC mode and stays in it is reported by
+GPW-086 only.
+
+**Where to collect.** Someone with root on the host can edit anything the host
+prints or saves. Run both commands on the card's Arm side, reached over its
+management network or BMC, and keep the files away from the tenant's machine.
+Output collected on the host of a machine a tenant has had can be forged: a
+finding in it is still worth a look, but a quiet result from it proves nothing.
+Even then, a quiet result says what the card reported at that moment. It does
+not show which rules the card enforces, and it does not check the card's BMC,
+its Arm operating system or the switches.
+
+**What is not judged.** The scan is incomplete (exit 3 without findings at or
+above `--fail-on`) when one of the two files of a card is missing, can't be
+read, is cut, holds an `-E-` line of a tool or a value that is not listed here,
+when the `mlxprivhost` file has no `host index` line (the query was not run with
+`--full`) or not one level and one of each port function per host, when the
+`mlxconfig` file is not the output for exactly one BlueField device, or shows no
+current values or not all four settings above,
+or when the folder holds a file with another name (files starting with a dot
+are skipped). A card with no file at all is not known to the scan, so compare
+the count with your inventory.
+
+**Limits.**
+
+- This has not been run against a real BlueField card. The formats come from
+  the [mstflint sources](https://github.com/Mellanox/mstflint/tree/master/mlxconfig)
+  and NVIDIA's pages on [mlxprivhost](https://docs.nvidia.com/networking/display/mftv4250/mlxprivhost+-+nic+configuration+by+the+host+restriction+tool+(zero+trust+mode))
+  and [BlueField modes](https://networking-docs.nvidia.com/bluefieldbmc/26.07/bluefield-modes-of-operation-configuration).
+  The sample files in `test/fixtures/bluefield` were written by hand.
+- `mlxprivhost` prints `PRIVILEGED` also when its own read of the setting
+  fails, so GPW-085 can report a card that is restricted. Check such a card
+  with the tool.
+- A new restriction can need a reset or power cycle before it applies.
+  `disable_rshim TRUE` may show before the RShim is gone.
+- The other port functions (`disable_tracer`, `disable_counter_rd`,
+  `disable_port_owner`) are not judged.
+- Settings made over Redfish or on the BMC are seen only as far as the two
+  tools show them.
+
 ## Known-vulnerable versions
 
 GPW-056 and GPW-113 compare versions with a list built into the binary,
@@ -4270,7 +4406,11 @@ and `--timeout` (default 2s).
   without SEV-SNP or TDX in use. They have not run on a host with SEV-SNP or TDX,
   in a confidential guest or with a GPU in CC mode.
 - `gpu-fencing` reads the configuration. It does not prove the kernel filter is
-  attached, and it does not read included files or `gres.conf`.
+  attached, and it does not read `gres.conf`. It follows `Include` lines where
+  it can read the file, and neither the file nor a folder on the way to it is
+  writable by everybody. It reads up to 8 deep, 1024 files and 8 MiB in all.
+  A file it cannot follow gives UNKNOWN only when it comes after the setting.
+  `Include` patterns with `*` are not followed, as Slurm does not either.
 - Finding jobs needs `slurmstepd` in the job cgroups: cgroup v2 with
   `proctrack/cgroup` or `task/cgroup`, or cgroup v1 with `proctrack/cgroup`.
   Otherwise leftovers are reported as UNKNOWN. A `slurmd` set to run job steps

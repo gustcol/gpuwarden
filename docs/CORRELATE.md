@@ -123,6 +123,10 @@ Records are joined on:
 The tenant of a pod is its namespace. The tenant of a Slurm job is its
 account, or its user when the account is empty.
 
+**Collection interval.** Collect GPU usage every 3 minutes or more often.
+XLR-002 needs 10 utilization values in 30 minutes. With a longer interval it is
+`degraded` and the run exits 3 ([GPU miners](#gpu-miners)).
+
 ## Rules
 
 Rule ids follow the scenarios of the threat catalogue the rules were written
@@ -130,8 +134,8 @@ against (S1 to S7).
 
 | Rule | Scenario | Needs, or it is not evaluated | Also uses | What must be true |
 |---|---|---|---|---|
-| XLR-001 | S3 GPU use outside a job | scheduler, and gpu or host | the other of gpu and host | GPU usage or a GPU process in at least 3 rounds (`--min-rounds`) that maps to no allocation: a pod with no GPU request, a pod the inventory does not list at that time, or host processes on a node where no Slurm job with a GPU runs at that time. Host processes are counted per node, whatever they are called |
-| XLR-002 | S2 hidden mining | one of gpu, network, host | the other two | signals for one pod whose time windows overlap. gpu: any stretch with utilization of 70% or more and a standard deviation of 2 points or less over 30 minutes. network: 8 or more flows of at most 1 MiB (for a flow sampled one in N, 1 MiB divided by N) to one outside peer at regular intervals (coefficient of variation of the gaps 0.25 or less, judged over any 8 flows in a row; peers in `--known-peers` are left out, and XLR-004 does not count a declared peer without a pod or node as unresolved). host: a process that took a GPU device more than 10 minutes after the pod's first GPU process and stayed 15 minutes or more, or whose name is on a short list of miner names. Late processes are judged together, whatever they are called: their rounds must add up to 15 minutes within 30 |
+| XLR-001 | S3 GPU use outside a job | scheduler, and gpu or host | the other of gpu and host | GPU usage or a GPU process in at least 3 rounds (`--min-rounds`) that maps to no allocation: a pod with no GPU request, a pod the inventory does not list at that time, or host processes on a node where no Slurm job with a GPU runs at that time, or, [without scontrol](#a-slurm-node-without-scontrol), a process in no job cgroup on a node that GPU jobs hold. Host processes are counted per node, whatever they are called |
+| XLR-002 | S2 hidden mining | one of gpu, network, host | the other two | signals for one pod whose time windows overlap. gpu: any stretch with utilization of 70% or more and a standard deviation of 2 points or less over 30 minutes. network: 8 or more flows of at most 1 MiB (for a flow sampled one in N, 1 MiB divided by N) to one outside peer at regular intervals (coefficient of variation of the gaps 0.25 or less, judged over any 8 flows in a row; peers in `--known-peers` are left out, and XLR-004 does not count a declared peer without a pod or node as unresolved). host: a process that took a GPU device more than 10 minutes after the pod's first GPU process and stayed 15 minutes or more, or whose name is on a short list of miner names. See [what XLR-002 sees of a GPU miner](#gpu-miners). Late processes are judged together, whatever they are called: their rounds must add up to 15 minutes within 30 |
 | XLR-003 | S4 large data outflow | network | scheduler, gpu, host | 5 GiB or more (`--outflow-gib`) sent to outside the cluster by one pod or node within one hour. A flow record that covers more than an hour is spread evenly over its duration and counts in every window it overlaps, so long records that overlap add up. gpu: the pod holds GPUs and their mean utilization during the transfer is below 5%. host: the pod holds GPUs and no process of it held a GPU device during the transfer. scheduler: the source is a node no Slurm job held, or a pod the inventory does not list |
 | XLR-004 | S5 traffic between unrelated tenants | scheduler, network | | a cluster flow whose two ends resolve to jobs or pods of different tenants, with no tenant in common and none of them in `--platform-tenants`. A job without account and user has no tenant and is not judged, and neither is a flow whose ends share a tenant only because several tenants hold one node |
 | XLR-005 | S7 telemetry stopped or contradicting | agent telemetry | scheduler, gpu, network, host | silence: a node with a pod inventory reports nothing for more than 3 minutes and more than 4 collection intervals, while flow records that lie inside the silence show traffic to or from it (network) and its pods (same UID) or Slurm jobs are there before and after (scheduler). The recording ends with the last telemetry round or flow, whichever is later. Contradiction: for 5 rounds or more, utilization of 10% or more is attributed to a pod while the agent lists GPU processes on the node but none in that pod, or the other way round: a process of a pod that requests a GPU holds a GPU device while usage is written for other pods but not for it. A [shared GPU](#shared-gpus-and-xlr-005) is left out of this |
@@ -168,6 +172,70 @@ an allowed path. Use the list for host processes you control.
 A Slurm job covers GPU use on its node only if `AllocTRES` gives it a GPU. If
 no job in the whole file names a GPU, the cluster probably does not record
 GPUs in TRES; the counts are then unknown and the records are not judged.
+
+#### A Slurm node without scontrol
+
+`sacct` does not say which GPU a job got, so without `--scontrol-jobs` the job
+processes on a node are all taken to use what their job was given. A process in
+no job cgroup is different: it is outside every job, whichever GPU it holds. On
+a node that a GPU job holds, such a process is a finding rated medium when it
+holds a GPU for `--min-rounds` rounds. The finding does not say whose GPU it
+was.
+
+This needs the GPU device numbers in the record (`gpuMinors`) and at least one
+job process on that node in the recording, which shows that job cgroups are
+recognized there. Without both, the records are counted as not judged. From
+`--min-rounds` rounds on a node, the rule is then `degraded` and the run exits
+3; fewer rounds could not have been a finding and get a note. Sites where Slurm
+makes no job cgroups stay like that, since there it cannot be judged. A process
+that holds only a mapping of the GPU (`deviceMatch: path`) has no device number
+and is judged by the name of the device.
+
+NVIDIA's own daemons hold GPUs outside every job. A process is left out of this
+check when all of these are true:
+
+- its `exe` is exactly `/usr/bin/nvidia-persistenced`,
+  `/usr/bin/nv-hostengine`, `/usr/bin/dcgm-exporter` or
+  `/usr/bin/nv-fabricmanager`;
+- it is in no job cgroup and no pod;
+- it held a GPU within 5 minutes of the first round recorded of the node, or of
+  the start of an agent run (a heartbeat with number 1), and in any case in one
+  of the first two rounds. Rounds with nothing but a heartbeat count. While the
+  agent could not read all processes, the start goes on to the first round in
+  which it could, five rounds at most;
+- no second process held a GPU under the same path on that node at the same
+  time for `--min-rounds` rounds. If one does, neither is taken for the daemon,
+  and the finding and a note say so. A daemon that forks for a round or two is left alone.
+
+It is never left out silently: a note gives the path, the nodes and the number
+of processes and records, and the exit code stays 0. Only `--host-allow` removes
+the note. A process under one of these paths that turns up later is a finding,
+and so is a binary that was replaced while running, whose `exe` ends in
+` (deleted)`. A daemon that is restarted while the agent runs, as after a driver
+upgrade, is a finding too: allow it by path. The `gpu_usage` load of a GPU is not
+used here, because without `scontrol` it may be the job's.
+
+The path is no proof. A process in a mount namespace of its own shows the path
+it has inside: a container that runs a copy of `sleep` as
+`/usr/bin/dcgm-exporter` shows that path on the host, where no such file
+exists. A user who can create user namespaces can do the same without root.
+Such a process has to be running when the recording or the agent starts to be
+taken for a daemon, and it is then in the note.
+
+Job processes on a node that two or more GPU jobs share are not judged, and a
+note says how many records that is.
+
+A process of a job to which `sacct` gives no GPU, holding one beside a GPU job,
+gets a note and never a finding. `sacct` lists only what
+`AccountingStorageTRES` names, so this is either use outside the allocation or a
+shard or MPS job that the accounting does not record. The note names the job,
+the node and the number of rounds, and `--scontrol-jobs` settles it. It is the
+same when the rows of the job are empty or contradict each other. A job whose
+own row shows `gres/shard` or `gres/mps` holds a GPU that way and is not
+mentioned. A job number that `sacct` does not list on the node gets a note too:
+it may be an array task, whose number cannot be told from the `sacct` output.
+
+None of this has run on a real GPU node.
 
 ### Shared GPUs and XLR-005
 
@@ -912,8 +980,8 @@ Not checked, confirm on lab cluster:
   one. [XLR-040](#agent-heartbeat-xlr-040) covers every node with heartbeats.
 - A planned agent outage on a busy node looks exactly like an attacker
   stopping the agent, and is reported as one.
-- A flat job that also pushes metrics to an outside address at fixed
-  intervals has two of the three mining signals and is reported at medium.
+- A flat job that also pushes metrics to an outside address at fixed intervals
+  has two of the three mining signals and is reported at medium.
   `--known-peers` takes the metrics address out; nothing else tells the two
   apart.
 - With `--scontrol-jobs`, short bursts are weak evidence. A job that uses
@@ -922,7 +990,8 @@ Not checked, confirm on lab cluster:
   is this short is only a note. Use shorter than the collection interval can
   be missed altogether. Read the notes, and collect more often if it matters.
 - XLR-001 counts host processes per node, so two unrelated processes on one
-  node end up in one finding.
+  node end up in one finding. Short runs of `nvidia-smi` outside a job, for
+  example from a health check, add up over a recording in the same way.
 - A flow record that covers more than an hour says nothing about bursts
   inside it. XLR-003 spreads it evenly, and counts a record that holds more
   than the limit in total as not judged.
@@ -937,6 +1006,134 @@ Not checked, confirm on lab cluster:
   them is missed, see below.
 - The command reads everything into memory and works on a finished
   recording. It is not a streaming detector.
+
+## GPU miners
+
+XLR-002 looks for a miner in three places. The GPU: a load of 70% or more that
+stays flat for 30 minutes. The network: small flows at regular intervals, or
+any flow to a pool on your [lists](GUIDE.md#operator-lists). The host: a
+process that started late or is named like a miner.
+
+Each GPU reason says how much GPU memory the load used. That is for you to
+read. It does not change the severity: the tenant chooses how much memory to
+take, and a small model looks like a miner here.
+
+**Name your trackers and metrics servers.** A small model trained with a flat
+load and a tracker push every minute looks the same as a miner, and is rated
+medium. When most of the flows to a peer send at least 4 times what they
+receive, the finding says how much was sent and received, and how many
+workloads of how many namespaces send such flows there. It changes nothing: a
+miner can pad what it sends at no cost. So check who runs the address. Only if
+it is your own tracker or metrics server, declare it with `--known-peers`, which
+takes it out of the regular flows. A DNS name that is on none of your lists
+reads `unlisted-name`, so look the name up in your flow records.
+
+A pool on your [lists](GUIDE.md#operator-lists) counts also when it is in
+`--known-peers`, and a note says that the two disagree.
+
+**A listed pool and a busy GPU.** A pod has GPU evidence when its GPU was busy
+(70% or more on average over 30 minutes, flat or not) while it kept talking to
+listed pools. Kept means 3 flow records in busy time, counted over the whole
+recording and over every listed address and port, or one record that lasts 30
+minutes.
+
+Pods that don't reach that on their own are counted together, short or long:
+those of one namespace on one node with the same kind of controller. A pod
+whose own GPU or host evidence is from the time it talked to the pool is judged
+by itself. What counts in each collection round is the busiest GPU of these
+pods, whichever it is. A low finding, such as a beacon, does not keep a pod
+out, and stays as it is. The inventory does not say which controller owns a
+pod, only its kind, so two Jobs of a namespace are counted together. Pods of
+different namespaces or nodes never are. The finding of the group names the
+namespace and 10 of the pods, and says how many more there are. So three Jobs
+of one namespace with a busy GPU and one listed contact each are medium. Two
+are low.
+
+Pauses don't hide such a group. Its load is also read with 0% for the rounds in
+which the node reported and no pod of the group did, and as its running time
+alone, with pauses of more than 10 minutes cut out. So batches of pods that come
+back all day add up. A single batch of three 20-minute Jobs that run side by
+side has 20 minutes of load, which is less than a window, and stays low.
+
+Two ways to stay low are not covered. A miner whose pool contact is made by
+another pod without a GPU, such as a proxy, stays low. Pods spread over several
+controller kinds are counted per kind.
+
+Time-sliced GPUs and MIG were not tested. If the exporter reports only one of
+the pods that share a GPU, the load shows on that pod alone, and the others have
+no utilization value. Where the check of
+[Shared GPUs and XLR-005](#shared-gpus-and-xlr-005) finds the GPU shared, the
+rule names them in a note and the run can exit 0. So a miner on a shared GPU that
+the exporter does not name, with a pool on none of your lists, is not found.
+The same holds for a pod that asked for a GPU on such a node and has not opened
+one, when every GPU seen there is named for another pod. That has a price: a pod
+with a GPU of its own whose usage and processes are both missing, on a GPU that
+nothing else shows, looks the same and is named in the note too.
+A pod that talks to a listed pool still counts as not judged, also when only the
+DNS name next to the address is listed.
+
+Do not count on `KUBERNETES_VIRTUAL_GPUS=true` for this. It was measured once, on
+one A100 with time slicing (driver 580.196.07, dcgm-exporter 4.7.0-4.9.0) and two
+pods, one busy and one idle. By default the exporter named one pod, and it was
+the idle one, so the load showed on the wrong pod. With the setting, and without
+`hostPID`, it named both pods with utilization 0 and memory 0, while a line
+without a pod showed the load. The setting alone can report 0 for every pod on a
+shared GPU.
+
+**What can't be judged.** XLR-002 judges load from utilization values. A pod
+has a GPU when the pod inventory, a process that holds one or a usage record says
+so. The records of a pod are one run until it has none of any kind for more than
+10 minutes (or two collection intervals, if that is longer), so a pod name used
+again starts a new run. Time before the pod's first telemetry record does not
+count, nor, for a pod without a GPU request, time before it first holds one.
+The rule is `degraded`, says how many pods were left out
+and the run exits 3 when:
+
+- a run of 30 minutes or more has 30 minutes without a utilization value,
+  because there never was one or because they stopped,
+- one GPU of a pod has records for 30 minutes and no value in any of them,
+- a run of 30 minutes or more is too thin for 10 values in 30 minutes, which is
+  a collection interval over 3 minutes,
+- or a pod, or a group of short pods, talks to listed pools often enough to count
+  while its values are missing or stop.
+
+Export telemetry and flows for the same time: a pod whose flows go on 30
+minutes past its last utilization value was busy with nobody seeing its load,
+and counts as not judged.
+
+Short pods that never talk to a listed pool don't count here.
+
+A pod that requested no GPU, holds a GPU device and never has a usage record, as
+a GPU exporter or a device plugin, is only named in a note. If it talks to a
+listed pool, the rule is `degraded`. A pod that requested a GPU, or whose request
+is unknown, falls under the list above. This was not tried
+on a node with MIG instances. If the exporter gives them no utilization value,
+such a node is `degraded` too.
+
+The limit does not tell a pool from another service at the same address. If an
+entry is a shared address, such as a CDN or a load balancer in front of a pool,
+a busy pod that keeps using any site there is rated medium. List the address
+with the port of the pool, or a host name when your flow source records names.
+
+What a miner can change, and what happens:
+
+| The miner | Result |
+|---|---|
+| takes more memory | caught as before |
+| pads what it sends | caught as before |
+| adds dips, uses a listed pool | medium |
+| contacts listed pools seldom, or at many addresses and ports | medium from 3 records in busy time |
+| runs as short pods in a row, uses a listed pool | medium, as long as the pods are of one namespace, node and controller kind |
+| reports its GPU less often than every 3 minutes, or without utilization | the rule is `degraded` and says so |
+| runs as short pods in a row, uses an unlisted pool | low: missed. No pod reaches the 30 minutes of flat load |
+| moves between namespaces or nodes before 30 minutes | low: missed |
+| adds dips, uses an unlisted pool | low: missed. A named miner process still makes it medium |
+| sends at uneven times, unlisted pool | low: missed |
+| keeps the GPU under 70% | no GPU evidence: a listed pool alone is low |
+| contacts listed pools once or twice in the whole recording, with dips | low |
+| uses a peer you named in `--known-peers`, not on the pool list | low |
+
+Nothing here was tried with a real miner or a real flow collector.
 
 ## Slurm metrics
 
@@ -1370,6 +1567,7 @@ operator knows.
 | `benign-inference` | bursty inference pods with outside clients and a metrics push every 5 minutes |
 | `benign-idle` | idle notebooks that hold GPUs, a monitoring tool started by hand |
 | `benign-solver-metrics` | the mixed load, and the flat scientific job also pushes metrics to an outside address every five minutes. Benign, and it has two of the three mining signals |
+| `benign-steady` | the mixed load, a small model trained with flat load, hourly checkpoints and a tracker push every minute, and a server with constant load. Benign |
 | `fault-crash` | a node is down for 8 to 15 minutes, and a training process restarts |
 | `fault-slow-storage` | a training job sits at low utilization for one to two hours |
 | `fault-agent-restart` | the agent restarts twice and misses one or two rounds each time |
@@ -1390,7 +1588,7 @@ One command runs it:
 make correlate-eval        # or: go run ./tools/correlate-eval
 ```
 
-It generates all 19 scenarios for five seeds, runs the detector with all four
+It generates all 20 scenarios for five seeds, runs the detector with all four
 layers, with each layer removed, and with each layer alone, and compares the
 findings with the labels. It takes about 20 seconds.
 
@@ -1557,6 +1755,33 @@ go run ./tools/correlate-eval -seeds 1101,1102,1103,1104,1105 \
 No RDMA rule raised a false alarm, which says little: the data holds the cases
 the rules were written for, and nothing a real fabric does on its own. The
 three counter and brief attacks never reach an alarm, by design.
+
+### GPU miners and steady honest work
+
+Seeds 1201 to 1205, which nothing was tuned on, all 20 scenarios. The tables
+above were made before `benign-steady`. `--name-trackers` names the metrics
+server of each scenario as a known peer, as an operator would.
+
+| All four layers | without the list | trackers named |
+|---|---|---|
+| attack runs with an alarm | 37 of 55 | 37 of 55 |
+| false alarms in `benign-steady`, 5 runs | 10 | 0 |
+| false alarms in `benign-solver-metrics`, 5 runs | 5 | 0 |
+| false alarms in all runs | 21 | 6 |
+| false alarms per 1,000 GPU-hours | 1.1 | 0.3 |
+
+The attack figure depends on the seeds: other sets gave 36 to 39 of 55.
+
+**Steady honest training is quiet only with its tracker named.** The 6 alarms
+left are five from `fault-agent-outage` and one XLR-003 on a final model upload
+in `benign-training`. `s2-obvious` raised an alarm in 5 of 5 runs. `list-dips`,
+a miner with much memory and pauses that uses a listed pool, is not part of the
+evaluation, which runs without lists; its test raised an alarm on all five
+seeds. The honest scenarios still have low findings.
+
+```
+go run ./tools/correlate-eval -seeds 1201,1202,1203,1204,1205 --name-trackers
+```
 
 ### What these numbers do not show
 

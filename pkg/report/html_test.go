@@ -118,6 +118,17 @@ func TestHTMLFromJSONMatchesModel(t *testing.T) {
 	}
 }
 
+// A joiner that changes nothing on screen makes one name look like another.
+func TestHTMLShowsStrayJoiners(t *testing.T) {
+	var b bytes.Buffer
+	if err := report.RenderHTML(&b, report.Report{Source: report.Source{Location: "a\u200cb c\u200d é\u200d\u200dé f\u200cé"}}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `a\u200cb c\u200d é\u200d\u200dé f\u200cé`; !strings.Contains(b.String(), want) {
+		t.Errorf("%s is not in the page", want)
+	}
+}
+
 // What some scripts are written with stays, and a verify report gets the same
 // treatment as the scan.
 func TestHTMLKeepsJoinersAndCleansVerifyValues(t *testing.T) {

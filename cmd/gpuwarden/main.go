@@ -145,6 +145,7 @@ Usage:
                                           rack-scale system, with tenants.yaml
                                           (not tried on a real one)
   gpuwarden scan --lustre-dir <saved>       scan saved output of lctl get_param or aws fsx describe-file-systems
+  gpuwarden scan --bluefield-dir <saved>    scan saved output of mlxprivhost and mlxconfig about BlueField cards
   gpuwarden report --from <json> [--verify <json>] --html <file>  render a saved JSON report as HTML
   gpuwarden verify [b1|b2|b3|b4|b5|b6|b7] [--cli oc|kubectl] [--node n] [--keep] [--json f]
                                            active isolation probes (lab only, see gpuwarden verify -h)
@@ -308,6 +309,11 @@ func listRules(args []string) int {
 			nvlink, err = rules.DefaultNVLink()
 			rs = append(rs, nvlink...)
 		}
+		var bluefield []rules.Rule
+		if err == nil {
+			bluefield, err = rules.DefaultBlueField()
+			rs = append(rs, bluefield...)
+		}
 		var keys []rules.Rule
 		if err == nil {
 			keys, err = rules.DefaultSlurmKeys()
@@ -364,7 +370,7 @@ func scan(args []string) (code int) {
 	platformFlag := fs.String("platform", "auto", "kubernetes, openshift or auto")
 	openshift := fs.Bool("openshift", false, "alias for --platform openshift")
 	var platformNS nameList
-	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081, 082 and 091, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047, 052 and 081; comma list, repeatable")
+	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081, 082, 091 and 092, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047, 052 and 081; comma list, repeatable")
 	var platformSubjects nameList
 	fs.Var(&platformSubjects, "platform-subjects", "users and groups you declare to belong to the platform, as User:name or Group:name, exact names: their grants don't stop --tenant-label from being used; comma list, repeatable")
 	var slurmNS nameList
@@ -379,6 +385,7 @@ func scan(args []string) (code int) {
 	ufmDir := fs.String("ufm-dir", "", "folder saved by gpuwarden collect-ufm, with tenants.yaml")
 	lustreDir := fs.String("lustre-dir", "", "directory with saved output of lctl get_param from Lustre metadata servers or of aws fsx describe-file-systems and, optionally, "+collect.NFSFileAdminHosts)
 	nvlinkDir := fs.String("nvlink-dir", "", "directory with saved nv show sdn partition output of one NVLink domain, and tenants.yaml")
+	blueFieldDir := fs.String("bluefield-dir", "", "directory with saved output of mlxprivhost and mlxconfig about BlueField cards: "+collect.BlueFieldFilePrivhost+"<card>.txt and "+collect.BlueFieldFileConfig+"<card>.txt")
 	kubeletDir := fs.String("kubelet-config", "", "with --dir or --live: directory with saved kubelet configurations, one <node name>.json (configz) or .yaml (config.yaml) for each node, for GPW-091")
 	nfsDir := fs.String("nfs-dir", "", "directory with a saved "+collect.NFSFileExports+" from an NFS server and, optionally, "+collect.NFSFileAdminHosts)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file for --live (passed to the CLI as --kubeconfig)")
@@ -432,8 +439,8 @@ func scan(args []string) (code int) {
 		}
 	}
 	platformSubjects = uniqueSorted(append(platformSubjects, eff.PlatformSubjects...))
-	if (*tenantLabel != "" || *tenantMapFile != "" || subjectFlag) && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nvlinkDir != "") {
-		fmt.Fprintln(os.Stderr, "error: --tenant-label, --tenant-map and --platform-subjects are about Kubernetes and do not apply to a Slurm, InfiniBand or NVLink scan")
+	if (*tenantLabel != "" || *tenantMapFile != "" || subjectFlag) && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nvlinkDir != "" || *nfsDir != "" || *lustreDir != "" || *blueFieldDir != "") {
+		fmt.Fprintln(os.Stderr, "error: --tenant-label, --tenant-map and --platform-subjects are about Kubernetes and do not apply to this scan: use them with --dir or --live")
 		return 2
 	}
 	if *tenantLabel != "" {
@@ -460,6 +467,10 @@ func scan(args []string) (code int) {
 		fmt.Fprintln(os.Stderr, "error: --sarif works with --dir only: a finding from an NVLink switch has no file and line to point at")
 		return 2
 	}
+	if *sarifPath != "" && *blueFieldDir != "" {
+		fmt.Fprintln(os.Stderr, "error: --sarif works with --dir only: a finding from a BlueField card has no file and line to point at")
+		return 2
+	}
 	if *sarifPath != "" && *lustreDir != "" {
 		fmt.Fprintln(os.Stderr, "error: --sarif works with --dir only: a finding from a Lustre server has no file and line to point at")
 		return 2
@@ -480,6 +491,8 @@ func scan(args []string) (code int) {
 		switch {
 		case *nvlinkDir != "":
 			platforms = []string{rules.PlatformNVLink}
+		case *blueFieldDir != "":
+			platforms = []string{rules.PlatformBlueField}
 		case *lustreDir != "":
 			platforms = []string{rules.PlatformLustre}
 		case *nfsDir != "":
@@ -504,12 +517,17 @@ func scan(args []string) (code int) {
 		}
 	}
 
-	if *kubeletDir != "" && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "" || *lustreDir != "" || *nvlinkDir != "") {
+	if *kubeletDir != "" && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "" || *lustreDir != "" || *nvlinkDir != "" || *blueFieldDir != "") {
 		fmt.Fprintln(os.Stderr, "error: --kubelet-config goes with --dir or --live")
 		return 2
 	}
 	if *nvlinkDir != "" {
-		return scanNVLink(savedScan{dir: *nvlinkDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "" || *lustreDir != "",
+		return scanNVLink(savedScan{dir: *nvlinkDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "" || *lustreDir != "" || *blueFieldDir != "",
+			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
+			metrics: metrics, exports: exp})
+	}
+	if *blueFieldDir != "" {
+		return scanBlueField(savedScan{dir: *blueFieldDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "" || *lustreDir != "" || *nvlinkDir != "",
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
 			metrics: metrics, exports: exp})
 	}
@@ -629,7 +647,7 @@ func scan(args []string) (code int) {
 	var ignored *report.IgnoredFiles
 	podsCut := false // a live scan that has none of the pods
 	if len(opts.PlatformNamespaces) > 0 {
-		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081, 082 and 091: %s\n",
+		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081, 082, 091 and 092: %s\n",
 			strings.Join(opts.PlatformNamespaces, ", "))
 	}
 	source, sourceType, sourceLoc := "dir:"+*dir, "dir", *dir

@@ -266,7 +266,14 @@ func checkLustreRoot(c *scanInput) []hit {
 // noFSx notes that the saved lists of AWS hold nothing this rule reads, so it
 // did not pass.
 func noFSx(c *scanInput) {
-	if slices.ContainsFunc(c.all, func(r model.Resource) bool { return r.Kind() == model.KindLustreFSxNone }) {
+	has := func(kind string) bool {
+		return slices.ContainsFunc(c.all, func(r model.Resource) bool { return r.Kind() == kind })
+	}
+	switch {
+	case !has(model.KindLustreFSxNone):
+	case has(model.KindLustreServer):
+		c.sc.uncovered("the saved output of AWS lists no Lustre file system, so only the output of lctl was judged")
+	default:
 		c.sc.uncovered("nothing to check: the saved output lists no Lustre file system, which says nothing about other regions or accounts")
 	}
 }
