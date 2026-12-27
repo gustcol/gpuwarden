@@ -101,6 +101,9 @@ type Options struct {
 	// the operator says run confidential workloads. They are one way to claim
 	// confidential computing, and the rules for it fire only under a claim.
 	ConfidentialNamespaces []string
+	// KubeletConfigs are the saved kubelet configurations of
+	// --kubelet-config, nil when none were given. GPW-091 reads them.
+	KubeletConfigs *model.KubeletConfigs
 	// ConfidentialHandlers are RuntimeClass handlers that count as
 	// confidential next to the built-in ones.
 	ConfidentialHandlers []string
@@ -322,6 +325,7 @@ func Incomplete(skips []Skip) bool {
 // scope is what checks get besides the object: who counts as a tenant, the
 // platform, and the owner index.
 type scope struct {
+	kubelet  *model.KubeletConfigs
 	platform string
 	owners   *ownerIndex
 	// fromCluster mirrors Options.FromCluster.
@@ -443,7 +447,7 @@ func newScope(resources []model.Resource, o Options) *scope {
 		}
 		looks = platformSystem(resources, claimed)
 	}
-	sc := &scope{system: system, looksPlatform: looks, unchecked: systemFilter(resources, o), platform: o.Platform,
+	sc := &scope{kubelet: o.KubeletConfigs, system: system, looksPlatform: looks, unchecked: systemFilter(resources, o), platform: o.Platform,
 		fromCluster: o.FromCluster, notCollected: o.NotCollected, tenantPatterns: o.TenantNamespaces, gpuDrivers: o.GPUDrivers,
 		confidentialPatterns: o.ConfidentialNamespaces, confidentialHandlers: o.ConfidentialHandlers,
 		ordinaryHandlers: o.OrdinaryHandlers, includeSystem: o.IncludeSystem, namespaces: o.Namespaces, declared: map[string]bool{},
