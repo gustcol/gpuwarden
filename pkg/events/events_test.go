@@ -50,7 +50,7 @@ func samples() []Event {
 	ctr.RDMACounter = &RDMACounter{Device: "mlx5_0", Port: 1, Group: "counters", Name: "port_rcv_data", Value: math.MaxUint64}
 	res := base(KindRDMAResource, "rdma_tool")
 	res.RDMAResource = &RDMAResource{Device: "mlx5_0", Port: 1, Type: "qp", ID: "17", QPType: "RC", State: "RTS",
-		PID: ptr(0), Comm: "ib_write_bw", Kernel: true, SrcAddr: "192.0.2.1", DstAddr: "192.0.2.2"}
+		PID: ptr(0), Comm: "ib_write_bw", Kernel: true, SrcAddr: "192.0.2.1", DstAddr: "192.0.2.2", Cgroup: "host", Exe: "/usr/bin/ib_write_bw", ExeVerified: true}
 	hb := base(KindHeartbeat, "agent")
 	hb.Heartbeat = &Heartbeat{Seq: 1, AgentVersion: "v0", ConfigHash: "abc", BootID: "boot", RunID: "run", Once: true, IntervalSeconds: 15, Sources: map[string]string{"proc": "ok"}}
 	use := base(KindUsage, "cgroup")
@@ -256,17 +256,17 @@ func TestReadAllLineLimit(t *testing.T) {
 
 func TestReadAllCountAndSizeLimits(t *testing.T) {
 	two := goodLine + "\n\n" + goodLine + "\n"
-	if out, err := readAll(strings.NewReader(two), 2, 1<<20); err != nil || len(out) != 2 {
+	if out, err := readAll(strings.NewReader(two), 2, 1<<20, nil); err != nil || len(out) != 2 {
 		t.Errorf("at the record limit: %d, %v", len(out), err)
 	}
-	_, err := readAll(strings.NewReader(two+goodLine), 2, 1<<20)
+	_, err := readAll(strings.NewReader(two+goodLine), 2, 1<<20, nil)
 	if !errors.Is(err, ErrTooManyRecords) || !strings.HasPrefix(err.Error(), "line 4: ") {
 		t.Errorf("record limit: %v", err)
 	}
-	if _, err := readAll(strings.NewReader(two), 10, int64(len(two))); err != nil {
+	if _, err := readAll(strings.NewReader(two), 10, int64(len(two)), nil); err != nil {
 		t.Errorf("at the size limit: %v", err)
 	}
-	if _, err := readAll(strings.NewReader(two), 10, int64(len(two))-1); !errors.Is(err, ErrInputTooBig) {
+	if _, err := readAll(strings.NewReader(two), 10, int64(len(two))-1, nil); !errors.Is(err, ErrInputTooBig) {
 		t.Errorf("size limit: %v", err)
 	}
 }

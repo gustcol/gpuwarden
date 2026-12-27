@@ -60,7 +60,11 @@ rule details and known limits.
   [docs/CORRELATE.md](CORRELATE.md). It takes `--platform-namespaces` too, with
   the same meaning as for `anomaly`. With your own lists it also matches
   mining pools and process names and compares each tenant's GPU allocation
-  with the agreed share, see [Operator lists](#operator-lists).
+  with the agreed share, see [Operator lists](#operator-lists). With
+  `--rdma` records of `gpuwarden events --from rdma` it runs three rules on RDMA
+  resources and port counters, see
+  [RDMA records](CORRELATE.md#rdma-records). Those have run on made-up data
+  only.
 - `gpuwarden attest` checks an AMD SEV-SNP report and an NVIDIA attestation
   token offline against your own nonce, see
   [Attestation evidence](#attestation-evidence). It has checked real

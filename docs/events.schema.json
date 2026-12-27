@@ -774,6 +774,18 @@
         },
         "dstAddr": {
           "type": "string"
+        },
+        "cgroup": {
+          "type": "string",
+          "description": "kubepods, slurm, host or unjudged: where the process runs. Left out when unknown"
+        },
+        "exe": {
+          "type": "string",
+          "description": "path of the executable of the process"
+        },
+        "exeVerified": {
+          "type": "boolean",
+          "description": "the file at exe, seen from the root of the node, is the one that runs"
         }
       },
       "additionalProperties": false

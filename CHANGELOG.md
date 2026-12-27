@@ -60,6 +60,14 @@ the text of the GitHub release. The version rules are in
   from Kubernetes API output, who created them from the audit log, accepted SSH
   logins, and process starts with their Slurm job. No rule reads them yet. See
   [Saved records](docs/events-schema.md#saved-records).
+- `gpuwarden events --from rdma` reads the RDMA port counters of a node and the owner
+  of each queue pair from saved `rdma resource show -j` output, and `correlate
+  --rdma` runs three new rules on them: resources tied to no job or pod
+  (XLR-020), partition and memory access errors (XLR-021) and link errors
+  (XLR-022). See [RDMA records](docs/CORRELATE.md#rdma-records). Tried on
+  made-up data only, on no RDMA device.
+- `correlate --ocsf` now also writes a "not evaluated" event for each of the
+  three rules when `--rdma` is not given.
 - `gpuwarden scan --lustre-dir` checks settings saved from Lustre metadata
   servers: whether root on a client is root on the file system (GPW-083), and
   whether the server trusts the user IDs a client sends (GPW-084). See
@@ -72,6 +80,14 @@ the text of the GitHub release. The version rules are in
 - `gpuwarden attest verify` has now checked a real NVIDIA token, with claims
   version 4.0, from a rented VM with a confidential GPU. The code did not need a
   change. See [the lab notes](docs/GPU-LAB.md#session-3-confidential-gpu-vm).
+- The node agent takes a `kubepods` name for a pod only where kubelet puts
+  pods. A name below a service, a scope or a container's cgroup gives the new
+  `cgroup: unjudged`: ANM-006 reports the process at medium, and `correlate`
+  names no owner for it. This is how a cluster inside a Docker container looks
+  from its host. A name below `user.slice` is ignored. A Slurm job process
+  keeps its job even if it made such a name below its cgroup.
+  Upgrade the analyzer before the agents: an older one reads `unjudged` as a
+  host process, which rates lower and `--host-allow` can hide.
 
 ### Fixed
 

@@ -446,6 +446,17 @@ func (e *engine) unmatched(t time.Time, node string, r telemetry.Record) {
 		}, t)
 		return
 	}
+	if r.Cgroup == telemetry.CgroupUnjudged {
+		// Not allowlisted and not rated low: whoever made the name must not
+		// gain by it.
+		e.add(Finding{
+			ID: IDUnknownHolder, Severity: Medium, Score: 70, Subject: "unjudged:" + r.Comm + ":" + r.Exe,
+			Reason: fmt.Sprintf("GPU device held by a process whose cgroup names a pod where no kubelet puts pods (comm %q, exe %q, pid %d) on node %s. "+
+				"It was not judged whether this is a pod's process or a host process; it may be a cluster run inside a container, or a made-up name.", r.Comm, r.Exe, pid, node),
+			Node: node,
+		}, t)
+		return
+	}
 	if e.hostAllow[r.Comm] || (r.Exe != "" && e.hostAllow[r.Exe]) {
 		return
 	}

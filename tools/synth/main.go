@@ -38,7 +38,7 @@ func main() {
 	flag.Parse()
 
 	if *list {
-		for _, s := range append(slices.Clip(scenario.All), scenario.ListScenarios...) {
+		for _, s := range slices.Concat(scenario.All, scenario.ListScenarios, scenario.RDMAScenarios) {
 			fmt.Printf("%-20s %-7s %s\n", s.Name, s.Kind, s.Description)
 		}
 		return
@@ -115,6 +115,11 @@ func writeScenario(name string, seed int64, dir string) error {
 	}
 	if o.Lists != "" {
 		if err := os.WriteFile(filepath.Join(dir, "lists.yaml"), []byte(o.Lists), 0o644); err != nil {
+			return err
+		}
+	}
+	if len(o.RDMA) > 0 {
+		if err := lines("rdma.jsonl", len(o.RDMA), func(i int) any { return o.RDMA[i] }); err != nil {
 			return err
 		}
 	}

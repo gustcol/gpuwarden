@@ -19,7 +19,7 @@ Read the version first and refuse versions you do not know.
 | `tool` | object | `name` (`gpuwarden`) and `version` |
 | `skewSeconds` | number | the `--skew` used for joins on time |
 | `layers` | array | one entry per layer, in the order scheduler, gpu, network, host |
-| `rules` | array | one entry per rule, in id order. XLR-006 is there only when `--lists` holds GPU shares, and its `scenario` is `waste`. XLR-040 reads heartbeat records and is `not_evaluated` without them |
+| `rules` | array | one entry per rule, in id order. XLR-006 is there only when `--lists` holds GPU shares, and its `scenario` is `waste`. XLR-020 to XLR-022 are there only with `--rdma`; the `scenario` of XLR-022 is `fault`. XLR-040 reads heartbeat records and is `not_evaluated` without them |
 | `findings` | array | most severe first; empty when there are none |
 
 A layer has `layer`, `status` (`present`, `degraded`, `absent`, `empty`,
@@ -54,7 +54,7 @@ A finding has:
 | `id`, `scenario`, `title` | string | the rule |
 | `severity` | string | `low`, `medium` or `high`: one, two, or three and more layers of evidence |
 | `confidence` | number | 0 to 1; a fixed value per case, not a calibrated probability |
-| `entities` | object | what the finding is about. Any of `node`, `tenant`, `job`, `namespace`, `pod`, `gpu`, `pid`, `process`, `peer`, `peerTenant`, `peerJob`; fields that do not apply are left out |
+| `entities` | object | what the finding is about. Any of `node`, `tenant`, `job`, `namespace`, `pod`, `podUid`, `gpu`, `pid`, `process`, `device`, `counter`, `peer`, `peerTenant`, `peerJob`; fields that do not apply are left out |
 | `window` | object | `start` and `end` of the evidence, RFC 3339, UTC |
 | `detectableAt` | string | time of the record that completed the evidence |
 | `evidence` | array | one entry per layer and reason, see below |

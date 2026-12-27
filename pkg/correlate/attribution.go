@@ -316,6 +316,9 @@ func (a *attribution) processJob(r *TRec) (*Job, string) {
 	if r.Cgroup == telemetry.CgroupKubepods || r.PodUID != "" {
 		return nil, "a matching process runs in a pod cgroup that the pod inventory does not resolve"
 	}
+	if r.Cgroup == telemetry.CgroupUnjudged {
+		return nil, "a matching process has a cgroup that names a pod where no kubelet puts pods, so it is not known whose it is"
+	}
 	if a.gpu == nil {
 		a.gpu = newSlurmGPU(a.ix)
 	}
