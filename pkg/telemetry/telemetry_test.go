@@ -312,6 +312,134 @@ func TestHostMountNS(t *testing.T) {
 	}
 }
 
+func TestSystemdUnit(t *testing.T) {
+	const node, own = "pid:[4026531836]", "pid:[4026532201]"
+	const unit, name = "/system.slice/nvidia-persistenced.service", "nvidia-persistenced.service"
+	v2 := func(path string) string { return "0::" + path + "\n" }
+	v1 := func(path string) string { return "12:pids:/x\n1:name=systemd:" + path + "\n0::/\n" }
+	for label, tc := range map[string]struct {
+		pidNS, init, proc string
+		want              string
+	}{
+		"cgroup v2":                     {node, v2("/init.scope"), v2(unit), name},
+		"a name systemd escapes":        {node, v2("/init.scope"), v2("/system.slice/_memory.service"), "memory.service"},
+		"a name that starts with _":     {node, v2("/init.scope"), v2("/system.slice/__x.service"), "_x.service"},
+		"name=systemd":                  {node, v1("/init.scope"), v1(unit), name},
+		"escaped template name":         {node, v2("/init.scope"), v2(`/system.slice/a\x2db@c.service`), `a\x2db@c.service`},
+		"agent in its cgroup namespace": {node, v2("/../../../init.scope"), v2("/../../.." + unit), name},
+		"the same on v1":                {node, v1("/../../init.scope"), v1("/../.." + unit), name},
+		"fewer steps than PID 1":        {node, v2("/../../../init.scope"), v2("/../.." + unit), ""},
+		"more steps than PID 1":         {node, v2("/init.scope"), v2("/.." + unit), ""},
+		"below the unit, delegated":     {node, v2("/init.scope"), v2(unit + "/payload"), ""},
+		"a unit made below a unit":      {node, v2("/init.scope"), v2("/system.slice/a.service" + unit), ""},
+		"systemd of a container":        {node, v2("/init.scope"), v2("/system.slice/docker-ab.scope" + unit), ""},
+		"the user's systemd":            {node, v2("/init.scope"), v2("/user.slice/user-1000.slice/user@1000.service/app.slice/x.service"), ""},
+		"a slice below system.slice":    {node, v2("/init.scope"), v2("/system.slice/system-a.slice/a@1.service"), ""},
+		"a scope":                       {node, v2("/init.scope"), v2("/system.slice/a.scope"), ""},
+		"a pod":                         {node, v2("/init.scope"), podCgroup("cri-containerd"), ""},
+		"an odd name":                   {node, v2("/init.scope"), v2("/system.slice/a b.service"), ""},
+		"a cut line":                    {node, v2("/init.scope"), "0::" + unit, ""},
+		"v1 decides over the v2 line":   {node, v1("/init.scope"), "1:name=systemd:/user.slice\n" + v2(unit), ""},
+		"only another v1 hierarchy":     {node, v1("/init.scope"), "2:cpu:" + unit + "\n", ""},
+		"no systemd":                    {node, v2("/"), v2(unit), ""},
+		"PID 1 of a container":          {own, v2("/init.scope"), v2(unit), ""},
+		"PID namespace not readable":    {"", v2("/init.scope"), v2(unit), ""},
+	} {
+		gpu := []string{"/dev/nvidia0"}
+		root := fakeProc(t, map[int][]string{1: {"/dev/null"}, 2: gpu}, map[int]string{1: tc.init, 2: tc.proc})
+		if tc.pidNS != "" {
+			if err := os.MkdirAll(filepath.Join(root, "1", "ns"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(tc.pidNS, filepath.Join(root, "1", "ns", "pid")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		recs, err := NewAgent(Config{ProcRoot: root, HostPID: true, Node: "n1"}).Collect(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, r := range recs {
+			if r.Type == TypeGPUProcess {
+				n++
+				if r.SystemdUnit != tc.want {
+					t.Errorf("%s: unit %q, want %q", label, r.SystemdUnit, tc.want)
+				}
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s: %d process records", label, n)
+		}
+	}
+}
+
+// The cgroup is read again after the other fields: a process that moved in
+// between must not keep the unit.
+func TestSystemdUnitReadAgain(t *testing.T) {
+	const unit = "0::/system.slice/nvidia-persistenced.service\n"
+	for label, tc := range map[string]struct {
+		again string // the second read, "" to fail it
+		want  string
+	}{
+		"unchanged":        {unit, "nvidia-persistenced.service"},
+		"another cgroup":   {"0::/user.slice/user-0.slice/session-1.scope\n", ""},
+		"another service":  {"0::/system.slice/cron.service\n", ""},
+		"the read failing": {"", ""},
+	} {
+		root := fakeProc(t, map[int][]string{1: {"/dev/null"}, 2: {"/dev/nvidia0"}}, map[int]string{1: "0::/init.scope\n", 2: unit})
+		if err := os.MkdirAll(filepath.Join(root, "1", "ns"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("pid:[4026531836]", filepath.Join(root, "1", "ns", "pid")); err != nil {
+			t.Fatal(err)
+		}
+		reads := 0
+		res, err := ScanProcWith(root, ScanOptions{ReadFile: func(p string) ([]byte, error) {
+			if p == filepath.Join(root, "2", "cgroup") {
+				if reads++; reads > 1 {
+					if tc.again == "" {
+						return nil, os.ErrNotExist
+					}
+					return []byte(tc.again), nil
+				}
+			}
+			return readSmall(p)
+		}})
+		if err != nil || len(res.Hits) != 1 || reads != 2 {
+			t.Fatalf("%s: scan = %+v, %v, %d reads", label, res, err, reads)
+		}
+		if got := res.Hits[0].SystemdUnit; got != tc.want {
+			t.Errorf("%s: unit %q, want %q", label, got, tc.want)
+		}
+	}
+}
+
+// A process whose PID was taken again keeps no unit, also when the new one
+// sits in the same cgroup.
+func TestSystemdUnitPIDTakenAgain(t *testing.T) {
+	const unit = "0::/system.slice/nvidia-persistenced.service\n"
+	root := fakeProc(t, map[int][]string{1: {"/dev/null"}, 2: {"/dev/nvidia0"}}, map[int]string{1: "0::/init.scope\n", 2: unit})
+	if err := os.MkdirAll(filepath.Join(root, "1", "ns"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("pid:[4026531836]", filepath.Join(root, "1", "ns", "pid")); err != nil {
+		t.Fatal(err)
+	}
+	reads := 0
+	res, err := ScanProcWith(root, ScanOptions{ReadFile: func(p string) ([]byte, error) {
+		if p == filepath.Join(root, "2", "stat") {
+			if reads++; reads > 1 {
+				return statLine("200"), nil
+			}
+		}
+		return readSmall(p)
+	}})
+	if err != nil || len(res.Hits) != 1 || res.Hits[0].SystemdUnit != "" || reads != 2 {
+		t.Errorf("scan = %+v, %v, %d reads", res, err, reads)
+	}
+}
+
 // The fields read at the end of a round are kept only if the process is still
 // the one that was read at its start, and the user ID only if it held.
 func TestProcessChangesDuringTheRound(t *testing.T) {
@@ -508,7 +636,7 @@ func TestSchemaMatchesRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	full := Record{SchemaVersion: "1", Type: "x", Source: "x", Node: "n", GPURequest: ip(1), FBUsedMiB: fp(1), GPUUtilPercent: fp(1), ZeroUnknown: true,
-		PID: ip(1), Devices: []string{"d"}, Namespace: "n", Pod: "p", PodUID: "u", Container: "c", GPU: "0", GPUUUID: "g", ContainerID: "c", OwnerKind: "DaemonSet", UnresolvedClaims: 1, LostClaims: 1, PodListCut: true, PodNotRead: "too large", LargeClaims: []string{"n/c"}, UnreadClaims: []string{"n/c"}, Match: "device", Cgroup: "host", Comm: "c", Exe: "/x", SlurmJob: "1", GPUMinors: []int{0}, CapMinors: []int{12}, UID: ip(0), MountNS: 4026531840, HostMountNS: 4026531840, State: StateError, UnreadableProcesses: 1, GPUInstance: "1", GPUComputeInstance: "0", Xid: ip(0), Heartbeat: &events.Heartbeat{}}
+		PID: ip(1), Devices: []string{"d"}, Namespace: "n", Pod: "p", PodUID: "u", Container: "c", GPU: "0", GPUUUID: "g", ContainerID: "c", OwnerKind: "DaemonSet", UnresolvedClaims: 1, LostClaims: 1, PodListCut: true, PodNotRead: "too large", LargeClaims: []string{"n/c"}, UnreadClaims: []string{"n/c"}, Match: "device", Cgroup: "host", Comm: "c", Exe: "/x", SlurmJob: "1", GPUMinors: []int{0}, CapMinors: []int{12}, UID: ip(0), MountNS: 4026531840, HostMountNS: 4026531840, SystemdUnit: "a.service", State: StateError, UnreadableProcesses: 1, GPUInstance: "1", GPUComputeInstance: "0", Xid: ip(0), Heartbeat: &events.Heartbeat{}}
 	raw, _ := json.Marshal(full)
 	var fields map[string]any
 	_ = json.Unmarshal(raw, &fields)

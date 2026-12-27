@@ -126,6 +126,9 @@ type Record struct {
 	UID *int `json:"uid,omitempty"`
 	// MountNS is the number of the mount namespace of the process.
 	MountNS uint64 `json:"mountNs,omitempty"`
+	// SystemdUnit is the service of the node's systemd whose cgroup, directly
+	// in system.slice, holds the process.
+	SystemdUnit string `json:"systemdUnit,omitempty"`
 
 	// source_state
 	State string `json:"state,omitempty"` // "ok", or "error": the source could not be read in full

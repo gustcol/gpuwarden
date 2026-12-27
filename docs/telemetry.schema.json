@@ -41,6 +41,7 @@
     "gpuMinors": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "gpu_process: device numbers of the GPUs held, from stat. Only outside pods." },
     "capMinors": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "gpu_process: device numbers of the nvidia-caps devices held, from stat. Only outside pods." },
     "uid": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "gpu_process: real user ID, a number as the agent's user namespace shows it. Omitted when not read, which is not 0." },
+    "systemdUnit": { "type": "string", "pattern": "\\.service$", "description": "gpu_process: the service of the node's systemd, when the cgroup is exactly /system.slice/<name>.service. Omitted in every other case." },
     "mountNs": { "type": "integer", "minimum": 1, "maximum": 4294967295, "description": "gpu_process: number of the mount namespace, from /proc/<pid>/ns/mnt. Omitted when not read." },
     "state": { "enum": ["ok", "error"], "description": "source_state: ok = everything was read in this round, error = it was not." },
     "unreadableProcesses": { "type": "integer", "minimum": 1, "description": "source_state: processes whose open files could not be read, of the node, or of the pod when the record names one. Omitted when the whole scan failed." },

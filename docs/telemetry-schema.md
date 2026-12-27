@@ -90,6 +90,7 @@ device number (character device, major 195 or an NVIDIA major from
 | `capMinors` | integer[] | device numbers of the `nvidia-caps` devices held, from `stat`: 1 is the MIG configuration and 2 the monitor capability, higher ones belong to MIG instances. Same conditions as `gpuMinors` |
 | `uid` | integer | real user ID from `/proc/<pid>/status`, as the agent's user namespace shows it. A setuid program keeps the ID of who ran it. Optional: absent means not read, and 0 is root. Since 0.6.0 |
 | `mountNs` | integer | number of the mount namespace, from the `/proc/<pid>/ns/mnt` link. Processes with different numbers can see different files at one path. Optional. Since 0.6.0 |
+| `systemdUnit` | string | the service of the node's systemd, only when the cgroup is exactly `/system.slice/<name>.service`, see [below](#systemd-unit). Optional. Since 0.6.0 |
 | `podUid`, `containerId` | string | parsed from `/proc/<pid>/cgroup`; empty for host processes and when the cgroup has no pod UID |
 | `namespace`, `pod` | string | set when `podUid` matches a pod in the inventory |
 
@@ -114,9 +115,10 @@ A round takes a moment. The agent reads the start time of each process when it
 first reads it and again after the last field. If the process ended or its PID
 was taken again in between, the record keeps the device, pod and job fields,
 which keeps a pod's process from being reported as the host's, and leaves out
-`comm`, `exe`, `uid` and `mountNs`. `uid` is also left out when it changed while
-the process was read. So a process that ends just before the last read has no
-name or path in that round, and `--host-allow` can't match it there.
+`comm`, `exe`, `uid`, `mountNs` and `systemdUnit`. `uid` is also left out when
+it changed while the process was read. So a process that ends just before the
+last read has no name or path in that round, and `--host-allow` can't match it
+there.
 
 The kernel gives the number of a namespace that is gone to a new one, so compare
 numbers within one round only. No rule reads these fields yet, and records
@@ -143,7 +145,48 @@ unreadable for it.
 namespace of its own, where PID 1 is a container's first process. It is also
 left out on a node that is itself a container, such as a kind node, and
 under WSL 2, which runs a distribution in a PID namespace of its own. That `hostMountNs` is written on a
-real node was not tried, only on a made up `/proc`.
+real node was checked on one lab node with an A100 (cgroup v2, systemd 255).
+
+### systemd unit
+
+`systemdUnit` is read from `/proc/<pid>/cgroup`, which the agent reads anyway,
+on cgroup v2 and on the `name=systemd` hierarchy of v1. It needs no extra
+right. Where it finds a unit it reads the file once more after the other
+fields, and leaves the unit out if the process has ended or moved in between.
+An ordinary user cannot put a process directly into a service of
+`system.slice`, apart from the account a delegated service runs as. It is left
+out for everything else: a cgroup below the service (a service with
+`Delegate=` can make those), a sub slice such as that of a template instance,
+`user.slice`, a scope, a pod, and a systemd inside a container. It is also
+left out when PID 1 is not the node's init in `init.scope`, so in the same
+places as `hostMountNs`. An agent in a cgroup namespace of its own inside
+`system.slice` (started with `docker run`, say) records none either, since it
+can't tell those paths from a container's. One run as a systemd service has no
+such namespace and records them.
+
+It was checked on one lab node with an A100 (cgroup v2, systemd 255):
+`nvidia-persistenced` had its unit, and a user's process under the daemon's
+name, a Slurm job and a `dcgm-exporter` container had none. The delegated sub
+group, nested `system.slice`, template instance and scope cases were tried with
+systemd 257 in a container. cgroup v1 was not tried.
+
+A unit name is not proof of what the process is. A service keeps everything it
+starts: a user's cron job sits in `cron.service`, and a login without
+`pam_systemd` stays in `sshd.service`. On cgroup v1 the process of a Slurm job
+can show `slurmd.service`, so look at `slurmJob` first. Only a daemon's own
+unit says something, together with its `uid`. No rule reads the field yet.
+
+The NVIDIA daemons and their units, as NVIDIA's own files name them (read
+2026-12-27; a distribution can package them differently):
+
+| Daemon | Unit | Runs as |
+|---|---|---|
+| `nvidia-persistenced` | [`nvidia-persistenced.service`](https://github.com/NVIDIA/nvidia-persistenced/blob/main/init/systemd/nvidia-persistenced.service.template) | the user the packager passes with `--user` |
+| `nv-hostengine` (DCGM) | [`nvidia-dcgm.service`](https://github.com/NVIDIA/DCGM/blob/master/config-files/systemd/nvidia-dcgm.service.in), alias `dcgm.service` | started as root with `--service-account nvidia-dcgm` |
+| `dcgm-exporter` | [`nvidia-dcgm-exporter.service`](https://github.com/NVIDIA/dcgm-exporter/blob/main/packaging/config-files/systemd/nvidia-dcgm-exporter.service) | root |
+| MIG manager | [`nvidia-mig-manager.service`](https://github.com/NVIDIA/mig-parted/blob/main/deployments/systemd/nvidia-mig-manager.service), runs once | root |
+| CDI refresh | [`nvidia-cdi-refresh.service`](https://github.com/NVIDIA/nvidia-container-toolkit/blob/main/deployments/systemd/nvidia-cdi-refresh.service), runs once | root |
+| Fabric Manager | `nvidia-fabricmanager.service`, the name in the [HGX software guide](https://docs.nvidia.com/datacenter/tesla/hgx-software-guide/index.html); the unit file comes with the driver packages | not checked |
 
 ## `source_state` (source `proc`, `dcgm` or `kube`)
 

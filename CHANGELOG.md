@@ -14,6 +14,9 @@ the text of the GitHub release. The version rules are in
   user name. No rule reads them yet. On a Slurm node a `uid` can point to one
   person, so treat the records like job accounting
   ([fields](docs/telemetry-schema.md#user-id-and-mount-namespace)).
+- The agent's `gpu_process` records name the systemd service of a process
+  (`systemdUnit`) when its cgroup is directly in `system.slice`. No rule reads
+  it yet ([which daemon runs where](docs/telemetry-schema.md#systemd-unit)).
 
 ### Changed
 

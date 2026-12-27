@@ -270,7 +270,7 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 				r.PodUID, r.ContainerID = h.PodUID, h.ContainerID
 				r.Match, r.Cgroup, r.Comm, r.Exe = h.Match, h.Cgroup, h.Comm, h.Exe
 				r.SlurmJob, r.GPUMinors, r.CapMinors = h.SlurmJob, h.GPUMinors, h.CapMinors
-				r.UID, r.MountNS = h.UID, h.MountNS
+				r.UID, r.MountNS, r.SystemdUnit = h.UID, h.MountNS, h.SystemdUnit
 				if p, ok := byUID[h.PodUID]; ok && h.PodUID != "" {
 					r.Namespace, r.Pod = p.Namespace, p.Name
 				}
