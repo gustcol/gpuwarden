@@ -323,6 +323,14 @@ func TestFencingIncludes(t *testing.T) {
 		"pattern":                        {task, on + "Include d/*.conf\n", nil, Unknown},
 		"no cluster name":                {task, on + "Include %c.conf\n", nil, Unknown},
 		"a folder":                       {task, on + "Include .\n", nil, Unknown},
+		"tab after include":              {task, "Include\tc.conf\n", map[string]string{"etc/slurm/c.conf": on}, OK},
+		"include with no name":           {task, on + "Include\n", nil, OK},
+		// Slurm 26.11.1 refuses a file with one of these lines.
+		"indented include":     {task, "  Include c.conf\n", map[string]string{"etc/slurm/c.conf": on}, Unknown},
+		"words after the name": {task, on + "Include c.conf extra\n", map[string]string{"etc/slurm/c.conf": "#\n"}, Unknown},
+		"two on one line":      {task, "Include c.conf Include d.conf\n" + on, nil, Unknown},
+		"include with =":       {task, "Include=c.conf\n" + on, nil, Unknown},
+		"indented, then more":  {"  Include c.conf\n" + task, on, map[string]string{"etc/slurm/c.conf": "#\n"}, Unknown},
 	} {
 		n := newNode(t)
 		n.slurm(tc.cgroup, "task/cgroup")

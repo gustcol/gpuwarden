@@ -202,6 +202,9 @@ the text of the GitHub release. The version rules are in
   could put a raw escape sequence into the file or show in another order.
 - The JSON report writes DEL, C1 and bidirectional control characters as
   `\uXXXX`. The values a program reads are the same.
+- `node-check` no longer follows an `Include` line that Slurm refuses, such as
+  an indented one or one with words after the file name. It could report `gpu-fencing`
+  as OK from a file Slurm would not load. It is now UNKNOWN.
 - A `cgroup.conf` with an `Include` line is no longer judged as if the line were
   not there. A `ConstrainDevices`, `ConstrainCores` or `ConstrainRAMSpace` that
   the included file can change now makes the scan incomplete (exit 3), unless
