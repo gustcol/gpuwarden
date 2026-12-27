@@ -242,7 +242,7 @@ json.dump(d, open(sys.argv[2], "w"))' "$d/token.json" "$t/changed-token.json"
 is_ready() {
   local s
   s="$("$NVIDIA_SMI" conf-compute -grs | tr '[:upper:]' '[:lower:]')"
-  case "$s" in *"not ready"*) return 1 ;; *ready*) return 0 ;; esac
+  case "$s" in *not?ready*) return 1 ;; *ready*) return 0 ;; esac
   return 1
 }
 

@@ -62,8 +62,8 @@ rule details and known limits.
   with the agreed share, see [Operator lists](#operator-lists).
 - `gpuwarden attest` checks an AMD SEV-SNP report and an NVIDIA attestation
   token offline against your own nonce, see
-  [Attestation evidence](#attestation-evidence). It has checked a real
-  SEV-SNP report, and no real NVIDIA token yet.
+  [Attestation evidence](#attestation-evidence). It has checked real
+  SEV-SNP reports and one real NVIDIA token.
 - `gpuwarden flows --from netobserv` converts flow logs of the Network
   Observability operator (Kafka or Loki JSON) for `correlate --flows`. Offline
   and read only. It has run on exports of a small lab cluster. Sampled data is
@@ -2065,9 +2065,10 @@ by attestation": it leads to an AMD root built into the program. An item from
 the NVIDIA token says "signed under the anchor you gave": no NVIDIA root is
 built in, so it is worth what your `--nvidia-root` file is worth.
 
-It has been tested on made-up evidence, on a report from a rented SEV-SNP VM, on
-one published SEV-SNP report and on the format of one published NVIDIA token. It
-has not been tried on a token from a real confidential GPU.
+It has been tested on made-up evidence, on reports from two rented SEV-SNP VMs,
+on one published SEV-SNP report, and on a token from a rented VM with one RTX PRO
+6000 in confidential mode (`nvattest` 2.1.0, claims version 4.0). Other GPU
+models and VMs with several GPUs have not been tried.
 
 ### A complete example
 
@@ -2265,8 +2266,8 @@ result with exit code 0. They are `not checked` because the service does not
 send them, not because nobody asked. If they are there and false, the result
 fails.
 
-Claims version 4.0 has never been tried on a real token. The SDK's own 4.0
-writer leaves out the two `rim-schema-validated` claims, so a token made that
+A real token from NVIDIA's service with claims version 4.0 passed in December
+2026. The SDK's own 4.0 writer leaves out the two `rim-schema-validated` claims, so a token made that
 way ends with exit code 3.
 
 ### What a verified result does not show
