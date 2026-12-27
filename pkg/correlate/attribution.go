@@ -320,7 +320,7 @@ func (a *attribution) processJob(r *TRec) (*Job, string) {
 		return nil, "a matching process has a cgroup that names a pod where no kubelet puts pods, so it is not known whose it is"
 	}
 	if a.gpu == nil {
-		a.gpu = newSlurmGPU(a.ix)
+		a.gpu = newSlurmGPU(a.ix, nil)
 	}
 	// The counts jobOf keeps in this instance are not reported.
 	j, weak, ok, _ := a.gpu.jobOf(0, r)
