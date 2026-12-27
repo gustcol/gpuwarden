@@ -96,9 +96,16 @@ func (e lineError) Unwrap() error { return e.err }
 // ReadAll reads JSON lines. Blank lines are skipped and unknown fields are
 // ignored. The first bad line ends the read with an error that names it, and
 // no events are returned.
-func ReadAll(r io.Reader) ([]Event, error) { return readAll(r, MaxRecords, MaxInputBytes) }
+func ReadAll(r io.Reader) ([]Event, error) { return readAll(r, MaxRecords, MaxInputBytes, nil) }
 
-func readAll(r io.Reader, maxRecords int, maxBytes int64) ([]Event, error) {
+// ReadLines is ReadAll that also gives the line number of each event.
+func ReadLines(r io.Reader) ([]Event, []int, error) {
+	var lines []int
+	evs, err := readAll(r, MaxRecords, MaxInputBytes, &lines)
+	return evs, lines, err
+}
+
+func readAll(r io.Reader, maxRecords int, maxBytes int64, lines *[]int) ([]Event, error) {
 	// One byte more than allowed, to tell "at the limit" from "over it".
 	lr := &io.LimitedReader{R: r, N: maxBytes + 1}
 	sc := bufio.NewScanner(lr)
@@ -126,6 +133,9 @@ func readAll(r io.Reader, maxRecords int, maxBytes int64) ([]Event, error) {
 			return nil, lineError{n, err}
 		}
 		out = append(out, e)
+		if lines != nil {
+			*lines = append(*lines, n)
+		}
 	}
 	if err := sc.Err(); err != nil {
 		if errors.Is(err, bufio.ErrTooLong) {

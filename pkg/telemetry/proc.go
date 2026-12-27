@@ -31,6 +31,9 @@ const (
 const (
 	CgroupKubepods = "kubepods"
 	CgroupHost     = "host"
+	// CgroupUnjudged: the cgroup names a pod where no kubelet puts pods. It
+	// is not known to be a pod's, and it is not called a host process.
+	CgroupUnjudged = "unjudged"
 )
 
 // ProcHit is a process that holds at least one NVIDIA device open.
@@ -40,7 +43,7 @@ type ProcHit struct {
 	Match       string   // MatchDevice, or MatchPath if any device was matched by path only
 	PodUID      string   // from the cgroup path, empty for host processes
 	ContainerID string
-	Cgroup      string // CgroupKubepods or CgroupHost
+	Cgroup      string // CgroupKubepods, CgroupHost or CgroupUnjudged
 	Comm, Exe   string // /proc/<pid>/comm and the target of /proc/<pid>/exe
 	SlurmJob    string // Slurm job cgroup, see ParseSlurmCgroup
 	GPUMinors   []int  // device numbers of the GPUs held, from stat
@@ -125,27 +128,99 @@ func relativePod(line string) bool {
 	return climbed && climbedPodRe.MatchString(path)
 }
 
-// ParseCgroup extracts the pod UID and container ID from the contents of
-// /proc/<pid>/cgroup. It understands the systemd driver
-// (kubepods-burstable-pod<uid>.slice/cri-containerd-<id>.scope, crio-, docker-)
-// and the cgroupfs driver (kubepods/burstable/pod<uid>/<id>), on cgroup v1
-// and v2. Both values are empty for a process outside a pod.
-func ParseCgroup(content string) (podUID, containerID string) {
-	for _, line := range strings.Split(content, "\n") {
-		if !strings.Contains(line, "kubepods") && !relativePod(line) {
+// podDirRe is the name of a pod's own directory, whatever form its UID has: a
+// static pod has one without dashes.
+var podDirRe = regexp.MustCompile(`(?:^|-)pod[0-9a-f]{8}`)
+
+// runtimeUnits are the services that hold pods on some setups.
+var runtimeUnits = map[string]bool{"containerd.service": true, "k3s.service": true, "k3s-agent.service": true, "rke2-agent.service": true, "rke2-server.service": true}
+
+// RealSegment splits a cgroup path and returns the index of the first segment
+// that contains marker, or -1. It is -1 too when that segment lies below a
+// service, a scope or a user's slice: what runs there can make directories of
+// any name, so only the place where kubelet or Slurm creates one counts.
+func RealSegment(path, marker string) ([]string, int) {
+	path, _ = cgroupPath(path)
+	seg := strings.Split(path, "/")
+	for i, s := range seg {
+		if strings.Contains(s, marker) {
+			return seg, i
+		}
+		// A runtime without SystemdCgroup, beside a kubelet with the systemd
+		// driver, puts pods below its own unit, as <slice>:cri-containerd:<id>.
+		// k3s and RKE2 run containerd in their own units, and may also keep a
+		// kubepods directory there. Only root makes these units. No real node
+		// was seen with the k3s or RKE2 layouts.
+		if i == 2 && seg[1] == "system.slice" && runtimeUnits[s] && i+1 < len(seg) &&
+			(strings.Contains(seg[i+1], ".slice:cri-containerd:") || seg[i+1] == "kubepods" && s != "containerd.service") {
 			continue
 		}
-		if m := podUIDRe.FindStringSubmatch(line); m != nil {
-			podUID = strings.ReplaceAll(m[1], "_", "-")
-		}
-		if m := ctrIDRe.FindStringSubmatch(line); m != nil {
-			containerID = m[1]
-		}
-		if podUID != "" {
-			return podUID, containerID
+		// Container runtimes with the cgroupfs driver make plain directories.
+		if strings.HasSuffix(s, ".service") || strings.HasSuffix(s, ".scope") || s == "user.slice" ||
+			s == "docker" || strings.HasPrefix(s, "lxc") {
+			break
 		}
 	}
-	return "", ""
+	return seg, -1
+}
+
+// ParseCgroup extracts the pod UID and container ID from the contents of
+// /proc/<pid>/cgroup. Both are empty for a process that PodCgroup does not
+// place in a pod it can name.
+func ParseCgroup(content string) (podUID, containerID string) {
+	podUID, containerID, _ = PodCgroup(content)
+	return podUID, containerID
+}
+
+// PodCgroup is the one rule for what a cgroup file says about pods. It
+// understands the systemd driver
+// (kubepods-burstable-pod<uid>.slice/cri-containerd-<id>.scope, crio-, docker-)
+// and the cgroupfs driver (kubepods/burstable/pod<uid>/<id>), on cgroup v1
+// and v2. kind is CgroupKubepods for a kubepods name where kubelet puts pods,
+// with podUID empty when the pod can't be named. It is CgroupUnjudged for one
+// elsewhere, such as below a container or a service: a cluster run inside a
+// Docker container, seen from the host, or a name someone made. It is empty
+// without such a name, and for one below user.slice, where kubelet never puts
+// pods and users make directories of any name.
+func PodCgroup(content string) (podUID, containerID, kind string) {
+	for _, line := range strings.Split(content, "\n") {
+		f := strings.SplitN(line, ":", 3)
+		if len(f) != 3 {
+			continue
+		}
+		var seg []string
+		from := 0
+		if relativePod(line) {
+			path, _ := cgroupPath(f[2])
+			seg = strings.Split(path, "/")
+		} else if seg, from = RealSegment(f[2], "kubepods"); from < 0 {
+			i := slices.IndexFunc(seg, func(s string) bool { return strings.Contains(s, "kubepods") })
+			if i >= 0 && !slices.Contains(seg[:i], "user.slice") {
+				if kind == "" {
+					kind = CgroupUnjudged
+				}
+			}
+			continue
+		}
+		kind = CgroupKubepods
+		for i := from; i < len(seg); i++ {
+			if !podDirRe.MatchString(seg[i]) {
+				continue
+			}
+			// The first pod directory is the pod; one below it is not.
+			if m := podUIDRe.FindStringSubmatch(seg[i]); m != nil {
+				podUID = strings.ReplaceAll(m[1], "_", "-")
+				if i+1 < len(seg) {
+					if c := ctrIDRe.FindStringSubmatch(seg[i+1]); c != nil {
+						containerID = c[1]
+					}
+				}
+				return podUID, containerID, kind
+			}
+			break
+		}
+	}
+	return "", "", kind
 }
 
 var (
@@ -414,6 +489,7 @@ type process struct {
 	uid, container    string
 	slurmJob          string
 	pod, kubepods     bool
+	unjudged          bool // see CgroupUnjudged
 	hasCgroup         bool
 	blind, late       bool // not all read; late: for lack of time
 	threads           int
@@ -434,12 +510,17 @@ func (s *scanner) cgroup(p *process) {
 	}
 	cg := string(data)
 	p.hasCgroup = true
-	p.uid, p.container = ParseCgroup(cg)
-	p.kubepods = p.uid != "" || strings.Contains(cg, "kubepods")
-	p.pod = p.kubepods
-	if !p.kubepods {
+	var kind string
+	p.uid, p.container, kind = PodCgroup(cg)
+	if p.uid == "" {
 		p.slurmJob = ParseSlurmCgroup(cg)
 	}
+	// A job in Slurm's own place stays a job, whatever it made below it.
+	if p.slurmJob == "" {
+		p.kubepods, p.unjudged = kind == CgroupKubepods, kind == CgroupUnjudged
+	}
+	// Either may be a pod's, so both get the closer look a pod gets.
+	p.pod = p.kubepods || p.unjudged
 }
 
 // groups sorts the processes that want into those of one pod, of one Slurm
@@ -761,6 +842,9 @@ func (s *scanner) hit(p *process) ProcHit {
 			// records stay as they were.
 			hit.SlurmJob = p.slurmJob
 			hit.GPUMinors, hit.CapMinors = sortedKeys(p.minors), sortedKeys(p.capMinors)
+			if p.unjudged {
+				hit.Cgroup = CgroupUnjudged
+			}
 		}
 	}
 	if b, err := s.opt.ReadFile(filepath.Join(s.dir(p), "comm")); err == nil {

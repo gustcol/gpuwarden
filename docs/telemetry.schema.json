@@ -27,7 +27,7 @@
     "pid": { "type": "integer", "description": "gpu_process: process ID in the namespace of the agent's /proc." },
     "devices": { "type": "array", "items": { "type": "string" }, "description": "gpu_process: paths of the NVIDIA device files the process holds open, as the fd link shows them. The name can be anything, the match is on the device number." },
     "deviceMatch": { "enum": ["device", "path"], "description": "gpu_process: how the device was recognized. device = stat gave a char device with an NVIDIA major. path = the /dev/nvidia path prefix was used, because stat failed or the device was only mapped." },
-    "cgroup": { "enum": ["kubepods", "host"], "description": "gpu_process: whether the process cgroup path contains kubepods." },
+    "cgroup": { "enum": ["kubepods", "host", "unjudged"], "description": "gpu_process: kubepods = a pod's place. unjudged = the cgroup names a pod where no kubelet puts pods. host = neither." },
     "comm": { "type": "string", "description": "gpu_process: /proc/<pid>/comm." },
     "exe": { "type": "string", "description": "gpu_process: target of /proc/<pid>/exe." },
     "containerId": { "type": "string", "description": "gpu_process: container ID from the cgroup path." },

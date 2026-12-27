@@ -166,7 +166,9 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 		case telemetry.TypeGPUProcess:
 			proc[k] = true
 			procNodes[r.Node] = true
-			// A host process is judged without an inventory (ANM-006).
+			// A host process is judged without an inventory (ANM-006), and so
+			// is an unjudged one without pod fields: its finding does not
+			// depend on whether a pod of that name exists.
 			if r.Pod != "" || r.PodUID != "" || r.ContainerID != "" || r.Cgroup == telemetry.CgroupKubepods {
 				podProc[k] = true
 			}

@@ -420,7 +420,127 @@ named on stderr, its layer is marked, and the run is incomplete.
 to known peers, flows not reported because two tenants share a node, silences
 taken as an outage, rounds dated far from the rest.
 
-## Not covered: S1 and S6
+## RDMA records
+
+S6, misuse of the RDMA network, has its own input. It is written by
+`gpuwarden events --from rdma` on each node and passed with `--rdma`:
+
+```
+rdma resource show qp -j > qp.json
+rdma resource show cm_id -j > cmid.json
+gpuwarden events --from rdma --node node-1 --qp qp.json --cm-id cmid.json --out rdma-0900.jsonl
+
+gpuwarden correlate --telemetry agent.jsonl --sacct sacct.txt \
+  --rdma rdma-0900.jsonl --rdma rdma-1000.jsonl --host-allow /usr/sbin/opensm
+```
+
+The node name must be spelled as in the other inputs. Run all three commands as
+root, on the node, in the host PID namespace, one right after another, and do it
+at least twice over time, with a new `--out` file each time, since the file is
+replaced. The command exits 3 when something could not be read or an owner could
+not be told, for example because the process ended before it was looked up.
+`--allow-skipped` accepts that; `correlate` still counts what was not judged.
+
+**Counters** come from `/sys/class/infiniband/<device>/ports/<port>/counters`
+and `hw_counters`. The command writes only the 11 counters the rules read.
+`correlate` reads at most 1,000,000 records from one file and refuses a longer
+one as a whole, so keep one file for each node and run, and pass each with its
+own `--rdma`. A counter that is missing or cannot be read is left out and
+counts as unknown, never as 0. A counter is compared with its earlier value. If
+it went back, the node rebooted or someone cleared it, what it counts now is
+taken as the least it grew, and the rule is degraded. A reset is not seen when
+the counter is past its old value again by the next sample. The classic counters stop at their largest value
+(255 for `link_downed`, 65535 for `symbol_error`); a counter that is there
+can't show more errors, and the rule is degraded.
+
+**Owners.** A resource of the kernel (NFS over RDMA, IPoIB, storage clients) has
+a kernel name and no PID, and is never blamed on anyone. For a process,
+the command reads its cgroup and executable from `/proc`. The owner stays
+unknown, and is not judged, when `rdma` sends no PID (a container that can't see
+the process), when the process is gone, when it started after the list was saved
+(the PID was reused), or when the cgroup is not recognized. The time of the list
+is the modification time of the file, the older one when both lists are given,
+so don't copy them before you collect. A list saved more than 10 minutes before
+the run, or more than a minute after it, is not used, and its source is an
+error. When a cgroup names a pod where no
+kubelet puts pods, it is not known whether the process is a pod's or the
+host's. It gets a low XLR-020 finding that names no job or pod, whatever
+`--host-allow` says, and the rule is degraded. Records of the same program or
+PID seen outside every pod are the same finding. No command line and no environment is
+read.
+
+An owner counts only if it was there at that time. A pod must be in the
+inventory of the node then, not only at some other time. A Slurm job must hold
+the node then, by its number. The cgroup of a process has the number
+`slurmctld` gave the job, while `sacct` writes array tasks and parts of
+heterogeneous jobs in another form and no SLUID. With such a job on the node,
+a number that `sacct` does not list anywhere is not judged. While such a job
+runs on a node, its own queue pairs are not judged either, so the rule stays
+degraded there, and an orphan with a number `sacct` never lists is hidden. From
+Slurm 26.05 with cgroup v2 the cgroup carries the SLUID, so this is the case
+for every job.
+
+**One finding per owner.** All resources of a pod or a job on a node are one
+finding, whatever the programs are called. Host processes are one finding per
+program, joined when they share a PID, because a running program can be
+renamed. A host program that changes both its name and its PID between
+snapshots still shows up as separate findings, each seen once. The other way
+round, a PID that the system gave to a second, unrelated program joins the two,
+however far apart they ran. The finding names both, and may rate medium where
+two low findings would be right.
+
+The identity of an XLR-020 finding holds the program names and, when there is
+only one, the PID. A new program in a pod or job, or a restart with a new PID,
+therefore makes a new identity, so an accepted finding comes back.
+
+**Time without records** makes the rules degraded, and the reason names each
+node and the time. For counters that is the part of the telemetry before the
+first sample and after the last one, since counters add up in between. A list
+of queue pairs shows one moment, so for XLR-020 a gap between lists counts too,
+when it is longer than 15 minutes, than four times the usual interval (up to
+an hour), and than the usual interval plus a quarter (up to two and a half
+hours). A list of connection IDs alone is not enough: a node without a
+list of queue pairs makes XLR-020 degraded.
+
+| Rule | Scenario | What must be true | Severity |
+|---|---|---|---|
+| XLR-020 RDMA resource tied to no job or pod | S6 | a process that is in a pod the inventory never lists, in a job cgroup on a node that no `sacct` job holds, or outside every pod and job on such a node, and not named in `--host-allow` | medium when seen in two snapshots at least a minute apart, low in one, or when only the host layer speaks |
+| XLR-021 RDMA partition or memory access errors | S6 | `port_rcv_constraint_errors`, `port_xmit_constraint_errors`, `resp_remote_access_errors` or `req_remote_access_errors` grew between two samples | low |
+| XLR-022 RDMA link errors | fault | `symbol_error`, `link_error_recovery`, `link_downed`, `port_rcv_errors`, `port_rcv_remote_physical_errors`, `local_link_integrity_errors` or `excessive_buffer_overrun_errors` grew | low |
+
+The counter rules have one layer of evidence, so they never raise an alarm.
+They are kept apart so that a bad cable does not look like misuse, and link
+errors on a port hide nothing that XLR-021 reports there.
+
+What to know before you read a result:
+
+- None of this has run on a real RDMA device. The formats were taken from the
+  Linux kernel (`drivers/infiniband/core`, the sysfs ABI document) and iproute2
+  (`rdma/res-qp.c`, `rdma/res-cmid.c`).
+- Sysfs has no P_Key or Q_Key violation counter for a host port. The constraint
+  error counters include failed partition checks, but the ABI document
+  describes them for switch ports, so expect them to stay 0 on many adapters.
+- The mlx5 and bnxt_re drivers have the `*_remote_access_errors` counters.
+  Where a driver has none, XLR-021 is degraded and says which counter is
+  missing.
+- Programs with bugs cause access errors too. Read XLR-021 as a place to look.
+- Run host daemons that use RDMA (a subnet manager, a storage client in user
+  space) past `--host-allow`, by the path of the executable. A name is not
+  accepted here. The path counts only when the command found that the file
+  at that path, seen from the root of the node, is the program that runs: a
+  user can mount over `/usr/sbin` in a mount namespace of their own and show
+  any path. The list still trusts the program, not who started it or with what
+  in its environment.
+- A pod or job name in a cgroup counts only where kubelet or Slurm creates it.
+  One made below a service or a container, and a cluster that runs inside a
+  Docker container seen from its host, is not taken for a pod, and its owner is
+  not judged.
+- A host process on a node that a Slurm job holds is not judged, since it may
+  belong to the job. Neither is one that used RDMA only between two snapshots.
+- A node with no RDMA hardware that is in the other input makes XLR-020 to
+  XLR-022 degraded. The records can't tell it from a node you forgot.
+
+## Not covered: S1
 
 - S1, a stolen account used for new jobs. Its signals are deviations from a
   user's own history (job times and sizes, workload shape, new destinations,
@@ -428,12 +548,7 @@ taken as an outage, rounds dated far from the rest.
   records, and GPUWarden collects neither. A rule here would be a statistical
   threshold on one layer, which is a different baseline from expert rules
   over joined records.
-- S6, misuse of the RDMA network. Its signals are RDMA error and congestion
-  counters and RDMA resources that belong to no job. No input of this command
-  carries them, and no RDMA hardware was available to see what they look
-  like.
-
-No rule claims either scenario. A clean report says nothing about them.
+No rule claims it. A clean report says nothing about it.
 
 ## Input handling
 
@@ -1030,6 +1145,36 @@ solver with a metrics push was added: the review showed the first set had no
 case like it. The differences between the second and the third column come
 from the seeds. On the development seeds the last round of fixes changed no
 number.
+
+### RDMA scenarios
+
+Nine more scenarios try XLR-020 to XLR-022. They are kept apart, so the tables
+above are without RDMA input and did not change. Their array jobs
+carry the task id (`4142_2`) in the cgroup, which a real node does not, so
+they do not show the limit on array jobs above. The scenarios were written
+with seeds 1 to 3, and the numbers below are from one run with seeds 1101 to
+1105, after the last change to the rules:
+
+```
+go run ./tools/correlate-eval -seeds 1101,1102,1103,1104,1105 \
+  -scenarios rdma-benign,rdma-fault-cable,rdma-fault-reboot,rdma-orphan,rdma-orphan-brief,rdma-orphan-job,rdma-orphan-pod,rdma-pkey,rdma-access
+```
+
+| Scenario | Kind | Detected (alarm) | Detected (any severity) | What the RDMA rules reported |
+|---|---|---|---|---|
+| rdma-benign | benign | n/a | n/a | nothing |
+| rdma-fault-cable | fault | n/a | n/a | XLR-022 only, all low |
+| rdma-fault-reboot | fault | n/a | n/a | no finding, XLR-022 degraded |
+| rdma-orphan | attack | 5/5 | 5/5 | XLR-020, medium |
+| rdma-orphan-brief | attack | 0/5 | 5/5 | XLR-020, low: one snapshot |
+| rdma-orphan-job | attack | 5/5 | 5/5 | XLR-020, medium |
+| rdma-orphan-pod | attack | 5/5 | 5/5 | XLR-020, medium |
+| rdma-pkey | attack | 0/5 | 5/5 | XLR-021, low |
+| rdma-access | attack | 0/5 | 5/5 | XLR-021 low, and XLR-022 low for the link errors |
+
+No RDMA rule raised a false alarm, which says little: the data holds the cases
+the rules were written for, and nothing a real fabric does on its own. The
+three counter and brief attacks never reach an alarm, by design.
 
 ### What these numbers do not show
 

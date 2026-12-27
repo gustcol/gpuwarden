@@ -194,7 +194,7 @@ func runOne(name string, seed int64, variants []Variant) runResult {
 		return r
 	}
 	cfg := correlate.DefaultConfig()
-	cfg.PlatformTenants, cfg.SlurmNodes = out.Labels.PlatformTenants, out.Labels.SlurmNodes
+	cfg.PlatformTenants, cfg.SlurmNodes, cfg.HostAllow = out.Labels.PlatformTenants, out.Labels.SlurmNodes, out.Labels.HostAllow
 	for _, v := range variants {
 		d := ds
 		for _, l := range v.Drop {

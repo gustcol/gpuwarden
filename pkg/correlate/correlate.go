@@ -58,6 +58,11 @@ const (
 	IDTelemetry   = "XLR-005" // S7: telemetry stopped or contradicting other layers
 	IDOverShare   = "XLR-006" // waste: more GPUs allocated than agreed; only with Config.Lists
 	IDHeartbeat   = "XLR-040" // S7: the agent heartbeat shows a gap or a change
+
+	// Only with RDMA input.
+	IDRDMAOrphan = "XLR-020" // S6: RDMA resource tied to no job or pod
+	IDRDMAErrors = "XLR-021" // S6: partition and memory access error counters
+	IDRDMALink   = "XLR-022" // fault: link error counters
 )
 
 // Rule states.
@@ -83,9 +88,12 @@ type Entities struct {
 	Job        string `json:"job,omitempty"`
 	Namespace  string `json:"namespace,omitempty"`
 	Pod        string `json:"pod,omitempty"`
+	PodUID     string `json:"podUid,omitempty"` // only where no pod name is known
 	GPU        string `json:"gpu,omitempty"`
 	PID        *int   `json:"pid,omitempty"`
 	Process    string `json:"process,omitempty"`
+	Device     string `json:"device,omitempty"`  // RDMA device and port, mlx5_0/1
+	Counter    string `json:"counter,omitempty"` // RDMA port counter
 	Peer       string `json:"peer,omitempty"`
 	PeerTenant string `json:"peerTenant,omitempty"`
 	PeerJob    string `json:"peerJob,omitempty"`
@@ -359,6 +367,8 @@ type ruleDef struct {
 	// optional: when the rule is not evaluated, the report is not incomplete
 	// for that alone.
 	optional bool
+	// rdma says why the RDMA input cannot serve the rule, or "".
+	rdma func(*rdmaData) string
 }
 
 func missing(has func(Layer) bool, ls ...Layer) []string {
@@ -451,7 +461,7 @@ type RuleInfo struct{ ID, Scenario, Title string }
 // Rules lists the rules in id order.
 func Rules() []RuleInfo {
 	var out []RuleInfo
-	for _, d := range append(slices.Clip(ruleDefs), shareRule, heartbeatRule(&Dataset{})) {
+	for _, d := range slices.Concat(ruleDefs, []ruleDef{shareRule}, rdmaRules, []ruleDef{heartbeatRule(&Dataset{})}) {
 		out = append(out, RuleInfo{d.id, d.scenario, d.title})
 	}
 	return out
@@ -481,10 +491,22 @@ func Analyze(ds *Dataset, cfg Config) Report {
 	if cfg.Lists != nil && len(cfg.Lists.Shares()) > 0 {
 		defs = append(slices.Clip(defs), shareRule)
 	}
+	if ds.given["rdma"] {
+		defs = append(slices.Clip(defs), rdmaRules...)
+	}
 	defs = append(slices.Clip(defs), heartbeatRule(ds))
 	for _, d := range defs {
 		st := RuleStatus{ID: d.id, Scenario: d.scenario, Title: d.title}
 		st.Status, st.Reason = d.avail(has)
+		if d.rdma != nil && st.Status != StatusNotEvaluated {
+			if r := d.rdma(&ds.rdma); r != "" {
+				st.Status, st.Reason = StatusNotEvaluated, r
+			}
+		}
+		if st.Status == StatusNotEvaluated && d.rdma != nil {
+			rep.Rules = append(rep.Rules, st)
+			continue
+		}
 		if st.Status == StatusNotEvaluated {
 			st.optional = d.optional
 			var why []string
@@ -544,7 +566,7 @@ func Analyze(ds *Dataset, cfg Config) Report {
 }
 
 func entityKey(e Entities) string {
-	return strings.Join([]string{e.Node, e.Namespace, e.Pod, e.Job, e.Process, e.Peer, e.PeerJob, e.GPU}, "\x00")
+	return strings.Join([]string{e.Node, e.Namespace, e.Pod, e.Job, e.Process, e.Peer, e.PeerJob, e.GPU, e.Device, e.Counter, e.PodUID}, "\x00")
 }
 
 // rate sets severity and confidence from the number of layers that contribute

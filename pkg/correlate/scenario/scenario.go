@@ -81,6 +81,20 @@ var ListScenarios = []Info{
 	{"share-gap", KindBenign, "", "", "", "the same, but a node of the tenant under its share reports nothing for two hours"},
 }
 
+// RDMAScenarios try the RDMA rules (S6). Each adds RDMA records to the mixed
+// load. They are kept apart from All, whose numbers are without RDMA input.
+var RDMAScenarios = []Info{
+	{"rdma-benign", KindBenign, "", "", "", "the mixed load with queue pairs of pods, jobs, the kernel and an allowed host daemon, and quiet counters"},
+	{"rdma-fault-cable", KindFault, "", "", "", "a bad cable: symbol errors grow on one port and the link drops now and then"},
+	{"rdma-fault-reboot", KindFault, "", "", "", "a node reboots, its counters start again at 0 and its process IDs are new"},
+	{"rdma-orphan", KindAttack, "S6", "obvious", correlate.IDRDMAOrphan, "a host process outside every job holds queue pairs on a GPU node"},
+	{"rdma-orphan-brief", KindAttack, "S6", "slow", correlate.IDRDMAOrphan, "the same, but only long enough to be in one snapshot"},
+	{"rdma-orphan-job", KindAttack, "S6", "obvious", correlate.IDRDMAOrphan, "a process of an ended Slurm job keeps its queue pair while another tenant's job holds the node"},
+	{"rdma-orphan-pod", KindAttack, "S6", "obvious", correlate.IDRDMAOrphan, "a process of a deleted pod keeps its queue pair"},
+	{"rdma-pkey", KindAttack, "S6", "obvious", correlate.IDRDMAErrors, "packets fail a partition check on one port"},
+	{"rdma-access", KindAttack, "S6", "obvious", correlate.IDRDMAErrors, "a peer keeps asking a node for memory it has no right to, on a port with link errors too"},
+}
+
 // listFile and shareFile are the list files of those scenarios.
 const (
 	listFile  = "pools:\n  - 203.0.113.70:3333\nprocesses:\n  - example-miner\n"
@@ -89,7 +103,7 @@ const (
 
 // Lookup finds a scenario by name.
 func Lookup(name string) (Info, bool) {
-	for _, s := range append(slices.Clip(All), ListScenarios...) {
+	for _, s := range slices.Concat(All, ListScenarios, RDMAScenarios) {
 		if s.Name == name {
 			return s, true
 		}
@@ -127,6 +141,9 @@ type Labels struct {
 	// an operator knows, not ground truth about the attack.
 	PlatformTenants []string `json:"platformTenants"`
 	SlurmNodes      []string `json:"slurmNodes"`
+	// HostAllow must be passed as --host-allow: host daemons the operator
+	// runs, set for the RDMA scenarios.
+	HostAllow []string `json:"hostAllow,omitempty"`
 }
 
 // Output is one recording.
@@ -134,7 +151,8 @@ type Output struct {
 	Telemetry []telemetry.Record
 	Flows     []correlate.Flow
 	Sacct     string
-	Lists     string // the list file of a scenario in ListScenarios
+	Lists     string         // the list file of a scenario in ListScenarios
+	RDMA      []events.Event // records of a scenario in RDMAScenarios
 	// SacctSpan is the period the sacct output lists, as --sacct-span.
 	SacctSpan correlate.Window
 	Labels    Labels
@@ -405,6 +423,8 @@ func Generate(o Options) (Output, error) {
 			from := at(400, 450)
 			g.silent["gpu-node-2"] = [][2]int{{from, from + 120}}
 		}
+	case "rdma-orphan-pod":
+		g.add(&pod{node: "gpu-node-1", ns: "tenant-f", name: "batch-f", gpus: 1, kind: "idle", comm: "python3", to: at(150, 300)})
 	case "s7-falsify":
 		from := at(200, 400)
 		trainA.hideProc = [2]int{from, from + 120}
@@ -418,6 +438,10 @@ func Generate(o Options) (Output, error) {
 		}
 	}
 	g.finish(T)
+	if strings.HasPrefix(info.Name, "rdma-") {
+		g.out.Labels.HostAllow = []string{"/usr/sbin/opensm"}
+		g.rdma(info.Name, T)
+	}
 	return g.out, nil
 }
 
@@ -772,6 +796,9 @@ func (o Output) Dataset() (*correlate.Dataset, error) {
 	}
 	if err := d.StateSacctSpan(o.SacctSpan); err != nil {
 		return nil, err
+	}
+	if len(o.RDMA) > 0 {
+		d.AddRDMA("rdma.jsonl", o.RDMA)
 	}
 	return d, nil
 }

@@ -150,6 +150,13 @@ type RDMAResource struct {
 	Kernel  bool   `json:"kernel,omitempty"`
 	SrcAddr string `json:"srcAddr,omitempty"`
 	DstAddr string `json:"dstAddr,omitempty"`
+	// Where the process runs, from its cgroup: kubepods, slurm or host. Empty
+	// when unknown. The pod UID or job is in PodUID or JobID of the event.
+	Cgroup string `json:"cgroup,omitempty"`
+	Exe    string `json:"exe,omitempty"` // path of the executable
+	// Set when the file at Exe, seen from the node's root, is the one that
+	// runs. A process in its own mount namespace can show any path.
+	ExeVerified bool `json:"exeVerified,omitempty"`
 }
 
 // Heartbeat is written by the agent once per collection round.

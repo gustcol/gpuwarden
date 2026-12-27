@@ -92,22 +92,22 @@ func PS(node string, r, pids io.Reader) ([]events.Event, Stats, error) {
 		case strings.HasPrefix(cg, "0::"): // cgroup v2: one path
 			if job = telemetry.ParseSlurmCgroup(cg); job == "" {
 				e.Proc.Cgroup = "host"
-				// Only a kubelet's own path is cut: elsewhere the first
-				// container may hold a whole nested cluster.
-				pod := cg
-				if kubeletCgroup(cg) {
-					pod = upToContainer(cg)
-				}
-				switch uid, _ := telemetry.ParseCgroup(pod); {
-				case kubeletCgroup(cg) && uid == "" && staticPod.MatchString(pod):
-					e.Proc.Cgroup = "kubepods"
-					st.note("processes of static pods, whose cgroup holds no pod uid, have no podUid")
-				case uid == "":
-				case kubeletCgroup(cg):
-					e.Proc.Cgroup, e.PodUID = "kubepods", uid
-				case !strings.HasPrefix(cg, "0::/user.slice/"):
+				// What a cgroup says about pods is told by one rule, the
+				// agent's.
+				uid, _, kind := telemetry.PodCgroup(cg)
+				switch {
+				case kind == telemetry.CgroupUnjudged:
 					e.Proc.Cgroup = ""
 					st.notJudged("processes in a pod cgroup that is not where the kubelet makes them")
+				case uid != "":
+					e.Proc.Cgroup, e.PodUID = "kubepods", uid
+				case kind != telemetry.CgroupKubepods:
+				case staticPod.MatchString(upToContainer(cg)):
+					e.Proc.Cgroup = "kubepods"
+					st.note("processes of static pods, whose cgroup holds no pod uid, have no podUid")
+				default:
+					e.Proc.Cgroup = ""
+					st.notJudged("processes in a kubelet cgroup whose pod cannot be told")
 				}
 			}
 		case !strings.Contains(cg, ","): // cgroup v1, one hierarchy
@@ -179,24 +179,7 @@ func upToContainer(cg string) string {
 	return cg
 }
 
-// This filter goes away once telemetry.ParseCgroup refuses nested names.
 var slurmV1Job = regexp.MustCompile(`:/slurm(?:_[^/,]+)?/uid_[0-9]+/job_[0-9]+`)
-
-// kubeletCgroup says whether a cgroup v2 path starts where only root makes
-// cgroups. A user can make a directory named like a pod's further down.
-func kubeletCgroup(cg string) bool {
-	if strings.HasPrefix(cg, "0::/kubepods") || strings.HasPrefix(cg, "0::/kubelet") {
-		return true
-	}
-	// With --cgroup-root the systemd driver names the slices after it. Only
-	// root makes a slice at the top; those of users are under user.slice.
-	seg := strings.Split(strings.TrimPrefix(cg, "0::/"), "/")
-	if len(seg) < 2 {
-		return false
-	}
-	root, ok := strings.CutSuffix(seg[0], ".slice")
-	return ok && root != "user" && !strings.HasPrefix(root, "user-") && seg[1] == root+"-kubepods.slice"
-}
 
 // An auditd record of the system call. Only SYSCALL records are read: EXECVE
 // and PROCTITLE records hold the command line.

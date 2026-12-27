@@ -6,7 +6,10 @@ The machine readable schema is [events.schema.json](events.schema.json), and
 the Go types are in `pkg/events`.
 
 `gpuwarden events` writes `job`, `login` and `proc` events from saved files
-([Saved records](#saved-records)). The agent puts the `heartbeat` payload in its
+([Saved records](#saved-records)), and `rdma_counter`, `rdma_resource` and
+`heartbeat` events with `--from rdma`
+([RDMA records](CORRELATE.md#rdma-records)). The agent puts the `heartbeat`
+payload in its
 [telemetry records](telemetry-schema.md#heartbeat-source-agent), with a `runId`
 that is new each time the agent starts. Nothing writes the other kinds yet, and
 no rule reads `job`, `login` or `proc` events yet. The examples below are made up.
@@ -39,6 +42,11 @@ Each event has exactly one payload object, the one that matches `kind`.
 
 The payload fields and their values are listed in the schema.
 
+An `rdma_resource` may carry `cgroup` (`kubepods`, `slurm`, `host` or `unjudged`) and `exe`
+for its process, with the pod in `podUid` or the job in `jobId`. A resource with
+`kernel` set belongs to the kernel. One with neither `kernel` nor a `pid` has an
+unknown owner.
+
 Command lines, environment variables and file contents are never stored. Job
 names, pod names, process names and `declaredType` come from tenants: treat
 them as untrusted.
@@ -48,6 +56,9 @@ them as untrusted.
 `gpuwarden events --from <source>` reads saved files and writes events. It
 contacts nothing. It keeps no command line, environment variable or
 annotation.
+
+`--from rdma` is the exception: it runs on the node and reads its `/sys` and
+`/proc` besides the saved files ([RDMA records](CORRELATE.md#rdma-records)).
 
 ```bash
 gpuwarden events --from sacct --in sacct.txt --out jobs.jsonl

@@ -323,3 +323,13 @@ func TestObjectCountIsBounded(t *testing.T) {
 		t.Error(evs, err)
 	}
 }
+
+// A kubepods name below a container is neither a pod's nor the host's.
+func TestPodCgroupBelowDocker(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	in := "10 1 0" + psAt + "0::/system.slice/docker-" + id + ".scope/kubepods.slice/kubepods-besteffort.slice/kubepods-besteffort-pod11111111_2222_3333_4444_555555555555.slice/cri-containerd-" + id + ".scope\n"
+	evs, st, err := PS("node-1", strings.NewReader(in), nil)
+	if err != nil || len(evs) != 1 || evs[0].Proc.Cgroup != "" || evs[0].PodUID != "" || !st.Incomplete() {
+		t.Error(evs, st, err)
+	}
+}

@@ -94,7 +94,7 @@ type Record struct {
 	Devices     []string `json:"devices,omitempty"`
 	ContainerID string   `json:"containerId,omitempty"`
 	Match       string   `json:"deviceMatch,omitempty"` // "device" (stat) or "path" (fallback)
-	Cgroup      string   `json:"cgroup,omitempty"`      // "kubepods" or "host"
+	Cgroup      string   `json:"cgroup,omitempty"`      // "kubepods", "host" or "unjudged"
 	Comm        string   `json:"comm,omitempty"`
 	Exe         string   `json:"exe,omitempty"`
 	// SlurmJob names the Slurm job cgroup of the process: the job id of a
