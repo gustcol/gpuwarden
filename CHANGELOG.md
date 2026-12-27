@@ -162,6 +162,18 @@ the text of the GitHub release. The version rules are in
   could put a raw escape sequence into the file or show in another order.
 - The JSON report writes DEL, C1 and bidirectional control characters as
   `\uXXXX`. The values a program reads are the same.
+- A `cgroup.conf` with an `Include` line is no longer judged as if the line were
+  not there. A `ConstrainDevices`, `ConstrainCores` or `ConstrainRAMSpace` that
+  the included file can change now makes the scan incomplete (exit 3), unless
+  `scontrol show config` prints the value. Before, GPW-100 and GPW-111 could
+  report a setting that was on, or pass one that was off.
+  `node-check` now reads the included files of `slurm.conf`, `cgroup.conf` and
+  `job_container.conf`, so `gpu-fencing` and `cc-disk` see what they set. Where
+  it can't read or trust one, a value before that line no longer counts and the
+  check reports UNKNOWN.
+  GPW-103 is rated high, not medium, when an `Include` can change
+  `ConstrainDevices`, so an accepted GPW-103 can come back with a new
+  fingerprint and turn a passing run into exit 1.
 - XLR-005 reported healthy pods on a time sliced or MPS GPU: dcgm-exporter
   names one pod per shared GPU, and the other pods looked like telemetry that
   contradicts the processes. This needs the hostPID agent. 0.4.0 has the bug.

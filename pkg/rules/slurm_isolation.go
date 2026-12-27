@@ -132,6 +132,8 @@ func slurmShardLimit(all []model.Resource) (off []string, doubt string) {
 				s := slurmLookup(r, name)
 				switch {
 				case slurmBool(r.Setting(strings.ToLower(name))):
+				case slurmIncludeHides(r, name):
+					doubt = "an Include line of cgroup.conf can change " + name + ", and included files are not read"
 				case !s.present && slurmCgroupUnknown(r, all, name):
 					doubt = "the cgroup settings have no " + name
 				default:
@@ -197,17 +199,28 @@ func slurmShardUnseen(all []model.Resource) (out []string) {
 		return nil
 	}
 	off, _ := slurmShardLimit(all)
+	if len(off) > 0 {
+		return nil // there is a finding
+	}
+	gres := false
 	for _, r := range all {
-		if r.Kind() != model.KindSlurmCgroup {
-			continue
+		switch r.Kind() {
+		case model.KindSlurmCgroup:
+			switch v := strings.ToLower(strings.Trim(slurmLookup(r, "CgroupPlugin").value(), `"`)); {
+			case slurmIncludeHides(r, "CgroupPlugin"):
+				out = append(out, "an Include line of cgroup.conf can change CgroupPlugin, and included files are not read")
+			case v == "" || v == "autodetect":
+				out = append(out, "CgroupPlugin is autodetect (the default), so the files don't show whether the nodes run cgroup/v2, which the limit needs")
+			}
+		case model.KindSlurmGres:
+			gres = true
+			if included, _ := model.Map(r, "spec")[model.SlurmIncludeKey].(bool); included {
+				out = append(out, "gres.conf has an Include line, and DmemRegion=off in the included file would take a GPU out of the limit")
+			}
 		}
-		if included, _ := model.Map(r, "spec")["#include"].(bool); included {
-			out = append(out, "cgroup.conf has an Include line, and the included file is not read")
-		}
-		v := strings.ToLower(strings.Trim(slurmLookup(r, "CgroupPlugin").value(), `"`))
-		if len(off) == 0 && (v == "" || v == "autodetect") {
-			out = append(out, "CgroupPlugin is autodetect (the default), so the files don't show whether the nodes run cgroup/v2, which the limit needs")
-		}
+	}
+	if !gres {
+		out = append(out, "gres.conf was not read, and DmemRegion=off in it would take a GPU out of the limit")
 	}
 	return out
 }
