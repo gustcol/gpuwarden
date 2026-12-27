@@ -31,6 +31,9 @@ Output of dcgm-exporter 4.8.4 and 4.10.0 was recorded separately, see
 - `gpuwarden correlate`: joins a recording with saved `sacct` output and
   flow records and runs the cross-layer rules. See [CORRELATE.md](CORRELATE.md).
 
+Every round ends with a `heartbeat` record, also when there is nothing else to
+write ([XLR-040](CORRELATE.md#agent-heartbeat-xlr-040)).
+
 The agent writes nothing to the cluster. Its RBAC is `get`/`list` on pods, plus
 `get`/`list` on `deviceclasses`, `resourceclaims` and `resourceclaimtemplates`
 in `resource.k8s.io`, which it reads only when a pod on its node has DRA

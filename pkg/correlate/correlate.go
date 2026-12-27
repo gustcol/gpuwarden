@@ -57,6 +57,7 @@ const (
 	IDCrossTenant = "XLR-004" // S5: traffic between jobs of unrelated tenants
 	IDTelemetry   = "XLR-005" // S7: telemetry stopped or contradicting other layers
 	IDOverShare   = "XLR-006" // waste: more GPUs allocated than agreed; only with Config.Lists
+	IDHeartbeat   = "XLR-040" // S7: the agent heartbeat shows a gap or a change
 )
 
 // Rule states.
@@ -145,6 +146,9 @@ type RuleStatus struct {
 	// DeclaredPlatformPods are all the pods XLR-001 left out because of
 	// Config.PlatformNamespaces. A note names only some of them.
 	DeclaredPlatformPods []anomaly.PlatformPod `json:"declaredPlatformPods,omitempty"`
+	// optional marks a rule that did not run because the input was made
+	// without what it reads. That alone does not make a report incomplete.
+	optional bool
 }
 
 // LayerStatus says what was read for a layer.
@@ -183,7 +187,7 @@ type Report struct {
 // incomplete is not a clean result, whatever its findings.
 func (r Report) Incomplete() bool {
 	for _, s := range r.Rules {
-		if s.Status != StatusEvaluated {
+		if s.Status != StatusEvaluated && !s.optional {
 			return true
 		}
 	}
@@ -352,6 +356,9 @@ type ruleDef struct {
 	// reason when the rule is degraded or cannot run.
 	avail func(has func(Layer) bool) (status, reason string)
 	run   func(ix *index) ruleOut
+	// optional: when the rule is not evaluated, the report is not incomplete
+	// for that alone.
+	optional bool
 }
 
 func missing(has func(Layer) bool, ls ...Layer) []string {
@@ -444,7 +451,7 @@ type RuleInfo struct{ ID, Scenario, Title string }
 // Rules lists the rules in id order.
 func Rules() []RuleInfo {
 	var out []RuleInfo
-	for _, d := range append(slices.Clip(ruleDefs), shareRule) {
+	for _, d := range append(slices.Clip(ruleDefs), shareRule, heartbeatRule(&Dataset{})) {
 		out = append(out, RuleInfo{d.id, d.scenario, d.title})
 	}
 	return out
@@ -474,17 +481,21 @@ func Analyze(ds *Dataset, cfg Config) Report {
 	if cfg.Lists != nil && len(cfg.Lists.Shares()) > 0 {
 		defs = append(slices.Clip(defs), shareRule)
 	}
+	defs = append(slices.Clip(defs), heartbeatRule(ds))
 	for _, d := range defs {
 		st := RuleStatus{ID: d.id, Scenario: d.scenario, Title: d.title}
 		st.Status, st.Reason = d.avail(has)
 		if st.Status == StatusNotEvaluated {
+			st.optional = d.optional
 			var why []string
 			for _, l := range Layers {
 				if s := state[l]; !has(l) {
 					why = append(why, fmt.Sprintf("%s is %s", l, s.Status))
 				}
 			}
-			st.Reason += " (" + strings.Join(why, ", ") + ")"
+			if len(why) > 0 {
+				st.Reason += " (" + strings.Join(why, ", ") + ")"
+			}
 			rep.Rules = append(rep.Rules, st)
 			continue
 		}

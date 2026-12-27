@@ -59,6 +59,8 @@ type DCGMScrape struct {
 	Usage []DCGMUsage
 	// Unattributed counts usable samples without a pod label.
 	Unattributed int
+	// Malformed counts lines of the scrape that could not be parsed.
+	Malformed int
 	// Invalid counts samples under a known name whose value cannot be used.
 	Invalid int
 	// HasFB and HasUtil say whether any GPU had a usable value for memory and
@@ -88,11 +90,12 @@ func FetchDCGM(ctx context.Context, c *http.Client, url string) (DCGMScrape, err
 	if resp.StatusCode != http.StatusOK {
 		return none, fmt.Errorf("dcgm exporter returned %s", resp.Status)
 	}
-	samples, _, err := ParseExposition(io.LimitReader(resp.Body, 64<<20))
+	samples, malformed, err := ParseExposition(io.LimitReader(resp.Body, 64<<20))
 	if err != nil {
 		return none, err
 	}
 	sc := UsageFromSamples(samples)
+	sc.Malformed = malformed
 	if !sc.HasFB && !sc.HasUtil {
 		return sc, ErrNoGPUMetrics
 	}

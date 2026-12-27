@@ -50,7 +50,8 @@ rule details and known limits.
   [idle GPUs](TELEMETRY.md#idle-gpus-anm-008) (ANM-008, reported as waste) and
   [driver faults](TELEMETRY.md#driver-faults-anm-009) (ANM-009).
 - `gpuwarden correlate` joins saved scheduler, GPU, network and host records
-  offline and runs six cross-layer rules (XLR-001 to XLR-006). A finding
+  offline and runs six cross-layer rules (XLR-001 to XLR-006), and XLR-040 on
+  the agent's heartbeat records. A finding
   lists its evidence per layer, and a rule that lacks a layer is reported as
   not evaluated. It has run on synthetic recordings and on job records of a
   real Slurm. GPUWarden has no flow collector of its own (see `flows` below). On Slurm, saved `scontrol -d show job --json` output

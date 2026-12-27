@@ -231,6 +231,10 @@ func byRound(recs []telemetry.Record) []round {
 	at := map[key]int{}
 	var out []round
 	for _, r := range recs {
+		// A heartbeat says that the agent ran, not what the node did.
+		if r.Type == telemetry.TypeHeartbeat {
+			continue
+		}
 		k := key{r.Time, r.Node}
 		i, ok := at[k]
 		if !ok {

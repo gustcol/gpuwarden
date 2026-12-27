@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"io"
 	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/events"
 )
 
 // SchemaVersion is the value of the schemaVersion field in every record.
@@ -29,12 +31,19 @@ const (
 	// TypeGPUXid is the last driver fault code (Xid) the exporter reports
 	// for a GPU or MIG instance, one record per pod it labels it with.
 	TypeGPUXid = "gpu_xid"
+	// TypeHeartbeat is written once per round, also when there is nothing
+	// else to report.
+	TypeHeartbeat = "heartbeat"
 )
 
 // States of a source, the values of the agent heartbeat in pkg/events.
 const (
 	StateOK    = "ok"
 	StateError = "error"
+	StateOff   = "off" // only in a heartbeat
+	// StatePartial, only in a heartbeat: the source answered, but not all
+	// that the agent reads from it was read.
+	StatePartial = "partial"
 )
 
 // Record sources.
@@ -42,6 +51,8 @@ const (
 	SourceKube = "kube"
 	SourceDCGM = "dcgm"
 	SourceProc = "proc"
+	// SourceAgent is the source of a heartbeat.
+	SourceAgent = "agent"
 )
 
 // Record is one JSON line. Which fields are set depends on Type, see
@@ -100,6 +111,9 @@ type Record struct {
 	// UnreadableProcesses is the number of processes whose open files could
 	// not be read: of the node, or of the pod when the record names one.
 	UnreadableProcesses int `json:"unreadableProcesses,omitempty"`
+
+	// heartbeat, the payload of the event format (docs/events-schema.md)
+	Heartbeat *events.Heartbeat `json:"heartbeat,omitempty"`
 }
 
 // Writer writes records as JSON lines.

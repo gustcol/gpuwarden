@@ -777,7 +777,7 @@
           "id": "heartbeat",
           "title": "Agent heartbeat",
           "summary": "The agent reports each round with a sequence number and a hash of its settings, so a stopped or changed agent shows up.",
-          "status": "later",
+          "status": "done",
           "scenarios": [
             "S7"
           ],

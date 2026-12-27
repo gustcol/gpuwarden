@@ -37,6 +37,11 @@ func runAgent(args []string) int {
 	once := fs.Bool("once", false, "collect one round and exit")
 	_ = fs.Parse(args)
 
+	// correlate does not read a heartbeat with any other interval.
+	if *interval <= 0 || *interval > 24*time.Hour {
+		fmt.Fprintln(os.Stderr, "error: --interval must be over 0 and at most 24h")
+		return 2
+	}
 	var w io.Writer = os.Stdout
 	if *out != "-" {
 		f, err := os.OpenFile(*out, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o640)
@@ -68,7 +73,7 @@ func runAgent(args []string) int {
 	}
 	a := telemetry.NewAgent(telemetry.Config{
 		Node: *node, Interval: *interval, DCGMURL: *dcgm, HostPID: *hostPID, ProcRoot: *procRoot,
-		Pods: pods, Out: w,
+		Pods: pods, Out: w, Version: version,
 		Logf: func(f string, v ...any) { fmt.Fprintf(os.Stderr, "gpuwarden agent: "+f+"\n", v...) },
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -158,10 +163,13 @@ func runAnomaly(args []string) (code int) {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
-	if !slices.ContainsFunc(recs, func(r telemetry.Record) bool { return r.Type != telemetry.TypeSourceState }) {
+	says := func(r telemetry.Record) bool {
+		return r.Type != telemetry.TypeSourceState && r.Type != telemetry.TypeHeartbeat
+	}
+	if !slices.ContainsFunc(recs, says) {
 		why := "no telemetry records were read"
 		if len(recs) > 0 {
-			why = "only source_state records were read"
+			why = "only source_state and heartbeat records were read"
 			if gap := telemetry.ProcGaps(recs).String(); gap != "" {
 				why += " (" + gap + ")"
 			}
