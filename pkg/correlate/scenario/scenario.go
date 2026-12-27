@@ -358,6 +358,7 @@ func Generate(o Options) (Output, error) {
 				r := g.rec(t+d, "slurm-node-1", telemetry.TypeGPUProcess, telemetry.SourceProc)
 				r.PID, r.Comm, r.Exe, r.Cgroup, r.Match = &pid, "python3", "/usr/bin/python3.11", "host", "device"
 				r.Devices = []string{"/dev/nvidia2", "/dev/nvidiactl", "/dev/nvidia-uvm"}
+				r.GPUMinors = []int{2}
 				g.out.Telemetry = append(g.out.Telemetry, r)
 			}
 		}
@@ -766,6 +767,9 @@ func (g *gen) tick(t int) {
 				r := g.rec(t, node, telemetry.TypeGPUProcess, telemetry.SourceProc)
 				r.PID, r.Comm, r.Exe, r.Cgroup, r.Match = &pid, "python3", "/usr/bin/python3.11", "host", "device"
 				r.Devices = []string{"/dev/nvidia0", "/dev/nvidia1", "/dev/nvidiactl", "/dev/nvidia-uvm"}
+				// What the agent reads for a process of a job.
+				r.SlurmJob, _, _ = strings.Cut(j.id, "_")
+				r.GPUMinors = []int{0, 1}
 				g.out.Telemetry = append(g.out.Telemetry, r)
 			}
 			if len(j.nodes) > 1 && t < to { // the job's nodes talk to each other

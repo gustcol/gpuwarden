@@ -638,3 +638,17 @@ rules:
     evidence: configured
     controls: ["tenant-isolation/confidential"]
     remediation: Check how this traffic is protected. The pod network settings the scan reads do not apply to it, so the application may have to encrypt it.
+
+  - id: GPW-091
+    title: Private images can be reused by another tenant
+    severity: medium
+    check: image-reuse
+    controls: ["tenant-isolation/node"]
+    remediation: Turn on the AlwaysPullImages admission plugin, or set imagePullCredentialsVerificationPolicy AlwaysVerify on every kubelet of 1.35 or newer. The default policy does not protect images that were on a node before the check was turned on, so remove those if you keep it. Setting imagePullPolicy Always on your own pods does not protect their images.
+
+  - id: GPW-092
+    title: Tenants share the prompt cache of an inference server
+    severity: low
+    check: inference-shared-cache
+    controls: ["tenant-isolation/network"]
+    remediation: Run one server for each tenant, or let a gateway add a salt for each tenant to every request and keep tenants from reaching the server past it. vLLM itself does not call the salt an isolation boundary. Declare the namespace of a gateway or of monitoring with --platform-namespaces. Turning the cache off (--no-enable-prefix-caching for vLLM, --disable-radix-cache for SGLang) ends the sharing too, and costs speed.

@@ -1,0 +1,14 @@
+# Who created which pod and job, with the object so that records have a uid.
+# Everything else is left at Metadata, and no Secret body is ever written.
+apiVersion: audit.k8s.io/v1
+kind: Policy
+omitStages: ["RequestReceived"]
+rules:
+  - level: RequestResponse
+    verbs: ["create"]
+    resources:
+      - group: ""
+        resources: ["pods"]
+      - group: "batch"
+        resources: ["jobs"]
+  - level: Metadata

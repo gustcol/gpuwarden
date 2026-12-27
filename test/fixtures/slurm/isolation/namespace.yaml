@@ -1,0 +1,7 @@
+defaults:
+  base_path: /var/nvme/slurm
+  dirs: /tmp
+node_confs:
+  - nodes: "gpu02"
+    options:
+      dirs: /tmp,/dev/shm

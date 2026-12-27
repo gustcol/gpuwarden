@@ -216,6 +216,11 @@ func TestDeclaredSlurmNodesAreNotApplicableNotMissing(t *testing.T) {
 		w := base()
 		w.job("1", "a", "s1", 0, 200)
 		w.proc(1, 120, "s1", "", "", "python3")
+		for i := range w.recs {
+			if r := &w.recs[i]; r.Node == "s1" && r.Type == telemetry.TypeGPUProcess {
+				r.SlurmJob, r.GPUMinors = "1", []int{0}
+			}
+		}
 		for i := 0; i <= 120; i += 9 {
 			w.flow(i, "s1", "", "", int64(50+i), func(f *Flow) { f.Peer = fmt.Sprintf("192.0.2.%d", i) })
 		}

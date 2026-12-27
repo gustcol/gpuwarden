@@ -31,6 +31,14 @@ the text of the GitHub release. The version rules are in
   started there are only named in the note. Files that start at different
   times for different nodes also exit 3 when the later ones begin with a number
   above 1.
+- On a Slurm node without `--scontrol-jobs`, `gpuwarden correlate` now reports
+  a process in no job cgroup that holds a GPU while a job holds the node
+  (XLR-001, medium). It used to be silent. A process of a job that `sacct`
+  gives no GPU gets a note. Where no job cgroup was recognized on a node, host processes seen in 3
+  or more rounds are now not judged and the run exits 3. NVIDIA's daemons at
+  their usual paths only get a note
+  ([details](docs/CORRELATE.md#a-slurm-node-without-scontrol)). Not tried on a
+  real GPU node.
 - `gpuwarden agent` now refuses an `--interval` of 0 or less, or over 24h.
 - XLR-002 with `--lists`: a pod that keeps talking to listed pools while its
   GPU is busy is now medium, also when the load has dips. It was low. Short
@@ -49,6 +57,9 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- A lab under `lab/k8s-abuse/` acts out four abuse cases on a kind cluster,
+  keeps the recordings and lists what `gpuwarden correlate` caught
+  ([results](lab/k8s-abuse/README.md)).
 - `gpuwarden correlate` has a new rule, XLR-007, for stolen accounts: a job at
   an unusual hour or size shortly after a login from a new source. It reads
   `--events` files, keeps a small history with `--baseline` and takes your
@@ -58,10 +69,27 @@ the text of the GitHub release. The version rules are in
   it rates `medium`. Tried on synthetic data only.
 - `gpuwarden events --from kube` also writes a login event for the create
   requests of the audit log that have a source address.
+- New rule GPW-092 (low): vLLM or SGLang with prompt caching on that two or
+  more tenants may call, so response times can show one what another sent. It
+  also covers servers in platform namespaces, and reports each server once.
+  Where GPW-066 already reports the server, its message now says it instead
+  ([shared prompt cache](docs/GUIDE.md#shared-prompt-cache-gpw-092)).
+- The list of known flaws has GHSA-v4m4-rqwx-8x3x for vLLM 0.22.0 to 0.32,
+  which matters where requests carry `cache_salt`.
+- Two rules for Slurm: GPU shards without a device memory limit on 26.11
+  (GPW-123), and a `namespace.yaml` that leaves `/tmp` or `/dev/shm` shared
+  (GPW-124). `gpuwarden scan --slurm-dir` reads `namespace.yaml`, and a site
+  with `namespace/linux` that does not save it now gets an incomplete scan. See
+  [Slurm isolation settings](docs/GUIDE.md#slurm-isolation-settings).
 - `gpuwarden scan --lustre-dir` also reads saved output of
   `aws fsx describe-file-systems`, and GPW-083 checks the root squash of Amazon
   FSx for Lustre. See [Lustre on AWS](docs/GUIDE.md#lustre-on-aws). Built from
   AWS's documentation and not run on a real AWS file system.
+- GPW-091 (medium) reports tenants whose private images another tenant can
+  start from a node: pods with `imagePullSecrets` on a cluster where a kubelet
+  does not check credentials and `AlwaysPullImages` is not seen.
+  `--kubelet-config` reads saved kubelet settings, with `--dir` or `--live`
+  ([how it judges](docs/GUIDE.md#private-images-reused-across-tenants-gpw-091)).
 - The agent writes a `heartbeat` record every round, with a sequence number, a
   run id, the node's boot id, its version, a hash of its settings and the state
   of each source (`ok`, `partial`, `error` or `off`). `correlate` reports a pause, a restart after a pause, a
@@ -87,7 +115,8 @@ the text of the GitHub release. The version rules are in
   run was incomplete, and in `unmapped.events` how many events it wrote.
 - `gpuwarden events` turns saved records into events: jobs from `sacct` and
   from Kubernetes API output, who created them from the audit log, accepted SSH
-  logins, and process starts with their Slurm job. No rule reads them yet. See
+  logins, and process starts with their Slurm job. XLR-007 reads the jobs and
+  logins, and no rule reads the process starts yet. See
   [Saved records](docs/events-schema.md#saved-records).
 - `gpuwarden events --from rdma` reads the RDMA port counters of a node and the owner
   of each queue pair from saved `rdma resource show -j` output, and `correlate
@@ -144,12 +173,20 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- The HTML report writes control characters, bidirectional overrides and other
+  invisible format characters from scanned names as `\uXXXX`. Before, a name
+  could put a raw escape sequence into the file or show in another order.
+- The JSON report writes DEL, C1 and bidirectional control characters as
+  `\uXXXX`. The values a program reads are the same.
 - XLR-005 reported healthy pods on a time sliced or MPS GPU: dcgm-exporter
   names one pod per shared GPU, and the other pods looked like telemetry that
   contradicts the processes. This needs the hostPID agent. 0.4.0 has the bug.
   Such pods are now named in a note instead
   ([when](docs/CORRELATE.md#shared-gpus-and-xlr-005)). Reproduced and checked
   on made-up records, not on a real shared GPU.
+- A Lustre scan now says when a saved AWS list holds no Lustre file system next
+  to the output of `lctl`, and recognizes a file with a byte order mark as the AWS
+  list it is, whatever its name.
 - GPW-047 no longer reports a pod that gets its NVIDIA GPU through a resource
   claim and has no GPU resource request. The admission policies still report
   such a pod. Not tried on a real DRA driver.
