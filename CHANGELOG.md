@@ -128,6 +128,12 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- XLR-005 reported healthy pods on a time sliced or MPS GPU: dcgm-exporter
+  names one pod per shared GPU, and the other pods looked like telemetry that
+  contradicts the processes. This needs the hostPID agent. 0.4.0 has the bug.
+  Such pods are now named in a note instead
+  ([when](docs/CORRELATE.md#shared-gpus-and-xlr-005)). Reproduced and checked
+  on made-up records, not on a real shared GPU.
 - GPW-047 no longer reports a pod that gets its NVIDIA GPU through a resource
   claim and has no GPU resource request. The admission policies still report
   such a pod. Not tried on a real DRA driver.
