@@ -157,6 +157,10 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- XLR-001 no longer reports the processes of a Slurm job whose `sacct` row shows
+  `gres/shard` or `gres/mps`, or whose `scontrol` record shows shards, as use on
+  a node whose jobs were allocated no GPU. Where the accounting records neither,
+  the finding now says so and how to settle it.
 - The HTML report writes control characters, bidirectional overrides and other
   invisible format characters from scanned names as `\uXXXX`. Before, a name
   could put a raw escape sequence into the file or show in another order.

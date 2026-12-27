@@ -169,6 +169,16 @@ A Slurm job covers GPU use on its node only if `AllocTRES` gives it a GPU. If
 no job in the whole file names a GPU, the cluster probably does not record
 GPUs in TRES; the counts are then unknown and the records are not judged.
 
+A job with shards or MPS holds part of a GPU, and `AllocTRES` shows that only
+when `AccountingStorageTRES` lists `gres/shard` and `gres/mps`. A row with
+either, or an `scontrol` record with shards, covers the processes of that job.
+It covers nothing outside the job: a process in no job cgroup on such a node is
+still a finding. Without them such a job looks like a job with no GPU, and when
+only such jobs run on a node, its processes are reported as use on a node whose
+jobs were allocated no GPU. To settle it, add `gres/shard` and `gres/mps` to
+`AccountingStorageTRES` (jobs that start afterwards show them), or give
+`--scontrol-jobs`.
+
 #### A Slurm node without scontrol
 
 `sacct` does not say which GPU a job got, so without `--scontrol-jobs` the job
@@ -225,7 +235,7 @@ A process of a job to which `sacct` gives no GPU, holding one beside a GPU job,
 gets a note and never a finding. `sacct` lists only what
 `AccountingStorageTRES` names, so this is either use outside the allocation or a
 shard or MPS job that the accounting does not record. The note names the job,
-the node and the number of rounds, and `--scontrol-jobs` settles it. It is the
+the node and the number of rounds, and `--scontrol-jobs` with `--gpu-constrained-nodes` can tell them apart. It is the
 same when the rows of the job are empty or contradict each other. A job whose
 own row shows `gres/shard` or `gres/mps` holds a GPU that way and is not
 mentioned. A job number that `sacct` does not list on the node gets a note too:
@@ -714,7 +724,12 @@ Unverified lines alone give a note that names `--login-domain` and exit 0, so
 that a forged line cannot make a run incomplete. The exception is a run with
 no verified login at all in which no login matches a job user as written, as at
 a site with text logs only that all carry a domain: that is `degraded` too. In
-such a run one forged line is enough for that.
+such a run one forged line is enough for that. The other way round, one forged
+line with a job user's exact name ends the `degraded` state. The exit code is
+then 0, and a note says that no login of this run is verified, so these lines
+could hide that the rule judged little. With jobs and no login at all,
+one line with a job user's exact name is likewise enough to turn exit 3 into
+exit 0.
 Names that differ in any other way get the note and nothing more.
 
 A note also says when 10 or more users log in from one network, since a proxy
