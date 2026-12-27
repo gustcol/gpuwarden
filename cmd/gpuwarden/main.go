@@ -354,6 +354,41 @@ func printSlurmQuieted(out, warn io.Writer, o rules.Options, resources []model.R
 	}
 }
 
+// kubernetesScanFlags are read by a --dir or --live scan and by no other.
+var kubernetesScanFlags = []string{"include-system", "metrics-namespaces", "namespace", "openshift",
+	"platform", "platform-namespaces", "profile", "slurm-namespaces", "system-namespaces"}
+
+// unusedScanFlag says why a flag that was given would not be read, or "". Such a
+// flag is refused: ignored, it would look as if it had been applied. A flag
+// left at its default asks for nothing and passes.
+func unusedScanFlag(given map[string]bool) string {
+	saved := ""
+	for _, source := range []string{"slurm", "slurm-dir", "fabric-dir", "ufm-dir", "nfs-dir", "lustre-dir", "nvlink-dir", "bluefield-dir"} {
+		if given[source] {
+			saved = source
+		}
+	}
+	if saved != "" {
+		for _, name := range kubernetesScanFlags {
+			if given[name] {
+				return "--" + name + " does not apply to a scan with --" + saved + ": use it with --dir or --live"
+			}
+		}
+	}
+	switch {
+	case given["cli"] && !given["live"]:
+		return "--cli only works with --live"
+	case given["ssh-admins"] && !given["slurm-dir"]:
+		return "--ssh-admins needs --slurm-dir"
+	case given["defectdojo-partial"] && !given["defectdojo"]:
+		return "--defectdojo-partial needs --defectdojo"
+	}
+	return ""
+}
+
+// seeScanFlags lets a test list every flag of scan.
+var seeScanFlags = func(*flag.FlagSet) {}
+
 func scan(args []string) (code int) {
 	fs := flag.NewFlagSet(prog+" scan", flag.ExitOnError)
 	dir := fs.String("dir", "", "directory with manifests")
@@ -397,7 +432,11 @@ func scan(args []string) (code int) {
 	metrics := metricsFlags(fs, "scan")
 	var exp exports
 	exp.register(fs)
+	seeScanFlags(fs)
 	_ = fs.Parse(args)
+	// Taken now: the lists below are later merged with the config file.
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = f.Value.String() != f.DefValue })
 	defer func() { code = metrics.finish(code) }()
 	exp.namespace = *namespace
 	if err := distinct(*sarifPath, *jsonPath, *htmlPath); err != nil {
@@ -481,6 +520,10 @@ func scan(args []string) (code int) {
 		fmt.Fprintln(os.Stderr, "error: --sarif works with --dir only: a finding from a live cluster, Slurm, InfiniBand or an NFS server has no file and line to point at")
 		return 2
 	}
+	if why := unusedScanFlag(given); why != "" {
+		fmt.Fprintln(os.Stderr, "error:", why)
+		return 2
+	}
 	// A catalogue of the user's own may hold nothing for this source. Which of
 	// kubernetes and openshift applies is checked again once it is known.
 	if *rulesPath != "" {
@@ -554,14 +597,6 @@ func scan(args []string) (code int) {
 			metrics: metrics, exports: exp})
 	}
 	if *slurmLive || *slurmDir != "" {
-		if len(systemNS) > 0 {
-			fmt.Fprintln(os.Stderr, "error: --system-namespaces does not apply to a Slurm scan")
-			return 2
-		}
-		if len(sshAdmins) > 0 && *slurmDir == "" {
-			fmt.Fprintln(os.Stderr, "error: --ssh-admins needs --slurm-dir")
-			return 2
-		}
 		return scanSlurm(slurmScan{sshAdmins: sshAdmins, live: *slurmLive, dir: *slurmDir, otherSource: *dir != "" || *live,
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
 			metrics: metrics, exports: exp})

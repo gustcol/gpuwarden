@@ -241,6 +241,7 @@ func TestAICloudValidationStepWithoutAResult(t *testing.T) {
 		"no input":          {bin, []string{"--source=dir", "--input="}},
 		"unknown source":    {bin, []string{"--source=", bad}},
 		"partitions of k8s": {bin, []string{"--report=ib-partitions", "--source=dir", bad}},
+		"platform of slurm": {bin, []string{"--source=slurm-dir", "--input=../../test/fixtures/slurm/good", "--platform=openshift"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			o, code := aicvStep(t, c.bin, c.args...)
