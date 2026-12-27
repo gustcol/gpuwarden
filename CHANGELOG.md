@@ -43,6 +43,12 @@ the text of the GitHub release. The version rules are in
   tenants (GPW-088), and whether tenant GPUs are in the default partition
   (GPW-089). See [NVLink partitions](docs/GUIDE.md#nvlink-partitions). It was
   tried on simulated output only, not on a real system.
+- `gpuwarden send` delivers the file that `scan`, `anomaly` and `correlate`
+  write with `--ocsf` to an OpenTelemetry collector (OTLP/HTTP logs), to
+  Prometheus Alertmanager or to a webhook. Nothing is sent without a target.
+  See [Sending findings](docs/INTEGRATIONS.md#sending-findings).
+- The run record of an `--ocsf` file says in `unmapped.incomplete` whether the
+  run was incomplete, and in `unmapped.events` how many events it wrote.
 - `gpuwarden events` turns saved records into events: jobs from `sacct` and
   from Kubernetes API output, who created them from the audit log, accepted SSH
   logins, and process starts with their Slurm job. No rule reads them yet. See

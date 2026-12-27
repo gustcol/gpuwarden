@@ -930,8 +930,8 @@
         {
           "id": "int-otlp",
           "title": "OpenTelemetry output",
-          "summary": "Send findings as OpenTelemetry logs, so they reach whatever the operator already uses for search and alerts.",
-          "status": "later",
+          "summary": "gpuwarden send delivers findings as OpenTelemetry logs over OTLP/HTTP, with rule, severity and evidence, once in each run it is given. An OpenTelemetry Collector 0.167.0 received them in a test. No log backend behind it was tried.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "A collector receives each finding once, with its rule, severity and evidence."
@@ -1228,8 +1228,8 @@
         {
           "id": "alerts",
           "title": "Alert routing",
-          "summary": "Findings are printed today. Nothing notifies anyone.",
-          "status": "later",
+          "summary": "gpuwarden send delivers findings to Prometheus Alertmanager or to a webhook that you name. In a test, Alertmanager 0.35.1 passed them on to a receiver. Mail and chat receivers were not tried, and the Helm chart does not run send.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "A finding reaches an operator through a channel they chose."

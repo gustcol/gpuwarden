@@ -175,7 +175,7 @@ func runAnomaly(args []string) (code int) {
 			}
 		}
 		fmt.Fprintln(os.Stderr, "warning: "+safeText(why)+", so nothing was checked; exit 3 (incomplete)")
-		if err := anomalyOCSF(*ocsfPath, nil, anomaly.Assess(recs, d), nil,
+		if err := anomalyOCSF(*ocsfPath, true, nil, anomaly.Assess(recs, d), nil,
 			[]ocsf.Gap{{Code: "not_judged", About: "records", Title: "Nothing was checked", Detail: why + ", so nothing was checked"}}); err != nil {
 			fmt.Fprintln(os.Stderr, "error:", err)
 			return 2
@@ -264,7 +264,7 @@ func runAnomaly(args []string) (code int) {
 	if cover.XidReason != "" {
 		reasons[anomaly.IDXid] = cover.XidReason
 	}
-	if err := anomalyOCSF(*ocsfPath, findings, cover, reasons, unjudged); err != nil {
+	if err := anomalyOCSF(*ocsfPath, false, findings, cover, reasons, unjudged); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
 	}
@@ -322,12 +322,13 @@ func runAnomaly(args []string) (code int) {
 	return 0
 }
 
-// anomalyOCSF writes the events of an anomaly run, when asked for.
-func anomalyOCSF(path string, findings []anomaly.Finding, coverage anomaly.Coverage, reasons map[string]string, gaps []ocsf.Gap) error {
+// anomalyOCSF writes the events of an anomaly run, when asked for. incomplete
+// says that the command exits 3.
+func anomalyOCSF(path string, incomplete bool, findings []anomaly.Finding, coverage anomaly.Coverage, reasons map[string]string, gaps []ocsf.Gap) error {
 	if path == "" {
 		return nil
 	}
-	data, err := ocsf.Anomaly(findings, coverage, reasons, gaps, ocsf.Run{Version: version, At: time.Now()})
+	data, err := ocsf.Anomaly(findings, coverage, reasons, gaps, ocsf.Run{Version: version, At: time.Now(), Incomplete: incomplete})
 	return writeOCSF(path, data, err)
 }
 
