@@ -73,6 +73,12 @@ type Coverage struct {
 	// IdleRecreated are namespace/pod that were idle but were created again
 	// each time before one of them had been there for IdleAfter.
 	IdleRecreated []string
+	// UsageUnknown are the namespace/pod with usage values that the agent
+	// left out because the exporter had not measured them, so the rules that
+	// read usage did not judge them.
+	UsageUnknown []string
+	// UsageBlind are the nodes where no usage record holds a value.
+	UsageBlind []string
 	// XidReason says why ANM-009 did not judge everything, empty when it did.
 	XidReason string
 }
@@ -310,7 +316,32 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 		claims = min(claims, covPartial)
 	}
 
-	c := Coverage{IdleNotJudged: idle.notJudged, IdleSparse: idle.sparse, IdleRecreated: idle.recreated, XidReason: why}
+	var unknown []string
+	blind, seen := map[string]bool{}, map[string]bool{}
+	for _, r := range recs {
+		if r.Type == telemetry.TypeGPUUsage {
+			blind[r.Node] = blind[r.Node] || r.ZeroUnknown
+			seen[r.Node] = seen[r.Node] || r.FBUsedMiB != nil || r.GPUUtilPercent != nil
+		}
+		if r.Type == telemetry.TypeGPUUsage && r.ZeroUnknown && !ignored[r.Namespace] {
+			unknown = append(unknown, r.Namespace+"/"+r.Pod)
+		}
+	}
+	slices.Sort(unknown)
+	unknown = slices.Compact(unknown)
+	var blindNodes []string
+	for node, zeros := range blind {
+		if zeros && !seen[node] {
+			blindNodes = append(blindNodes, node)
+		}
+	}
+	slices.Sort(blindNodes)
+	if len(unknown) > 0 {
+		usageInv, baseline = min(usageInv, covPartial), min(baseline, covPartial)
+		claims = min(claims, covPartial)
+	}
+
+	c := Coverage{IdleNotJudged: idle.notJudged, IdleSparse: idle.sparse, IdleRecreated: idle.recreated, XidReason: why, UsageUnknown: unknown, UsageBlind: blindNodes}
 	for _, r := range []struct {
 		id    string
 		state coverState

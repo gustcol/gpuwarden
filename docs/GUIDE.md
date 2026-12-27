@@ -210,7 +210,9 @@ it must exist, and it is scanned even if it is a system namespace; with `--dir`
 it is only a filter on the files you give, and the scan exits 3 when no object
 is in that namespace), `--include-system` also checks system namespaces such as
 kube-system (a live scan skips them by default), `--system-namespaces` names
-the ones to leave out of a `--dir` scan, `--cli oc|kubectl` forces a CLI. If a
+the ones to leave out of a `--dir` scan, `--cli oc|kubectl` forces a CLI. A flag
+that a scan would not read, such as `--namespace` with `--slurm-dir`, is refused
+with exit 2. If a
 kind cannot be read (for example NetworkPolicy), the scan warns, skips the
 rules that need it or marks them as run on partial input, and exits 3. An API
 the cluster does not have is not a gap. On OpenShift, a login that can't
@@ -763,7 +765,7 @@ This has only run on synthetic recordings.
 
 ```
 gpuwarden correlate --telemetry agent.jsonl --flows flows.jsonl \
-  --sacct sacct-2026-03-02.txt --lists lists.yaml
+  --sacct sacct-2026-03-02.txt --lists lists.yaml --platform-namespaces gpu-operator
 ```
 
 The `sacct` file comes from the export script, see
@@ -966,7 +968,8 @@ else, say where: a `PATH=/opt/slurm/bin:/usr/bin:/bin` line in the crontab, or
 
 ```
 gpuwarden correlate --sacct sacct-2026-03-01.txt --sacct sacct-2026-03-02.txt \
-  --telemetry agent.jsonl --flows flows.jsonl --lists lists.yaml
+  --telemetry agent.jsonl --flows flows.jsonl --lists lists.yaml \
+  --platform-namespaces gpu-operator
 ```
 
 What the script does:

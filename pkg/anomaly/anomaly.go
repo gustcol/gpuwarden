@@ -201,7 +201,29 @@ func AnalyzeDeclared(recs []telemetry.Record, cfg Config) ([]Finding, []Platform
 		e.idleRound(r.t, r.node, r.recs)
 		e.xidRound(r.t, r.node, r.recs)
 	}
-	return e.results(), SortPlatformPods(e.declared)
+	return noteSharedLoad(e.results(), recs), SortPlatformPods(e.declared)
+}
+
+// noteSharedLoad says on a finding from GPU usage that the load may belong to
+// another pod of a shared GPU, see telemetry.Sharers.
+func noteSharedLoad(findings []Finding, recs []telemetry.Record) []Finding {
+	var sharers *telemetry.Sharers
+	for i := range findings {
+		f := &findings[i]
+		if f.Pod == "" || f.ID != IDUsageNoRequest {
+			continue
+		}
+		if sharers == nil {
+			sharers = telemetry.NewSharers()
+			for j := range recs {
+				sharers.Add(&recs[j])
+			}
+		}
+		if note := sharers.Note(f.Node, f.Namespace, f.Pod, f.FirstSeen, f.LastSeen); note != "" {
+			f.Reason += " " + note + "."
+		}
+	}
+	return findings
 }
 
 func (cfg Config) withIdleDefaults() Config {
@@ -313,6 +335,10 @@ func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {
 	for _, r := range recs {
 		switch r.Type {
 		case telemetry.TypeGPUUsage:
+			// Nothing was measured: it is no sample of 0 for the baselines.
+			if r.ZeroUnknown && r.FBUsedMiB == nil && r.GPUUtilPercent == nil {
+				continue
+			}
 			fb, util := val(r.FBUsedMiB), val(r.GPUUtilPercent)
 			a := perNS[r.Namespace]
 			if a == nil {

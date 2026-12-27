@@ -236,6 +236,14 @@ func runAnomaly(args []string) (code int) {
 			unjudged = append(unjudged, ocsf.Gap{Code: "not_judged", About: anomaly.IDIdle + "/" + n.about, Title: anomaly.IDIdle + " did not judge all pods", Detail: notes[len(notes)-1]})
 		}
 	}
+	if pods := cover.UsageUnknown; len(pods) > 0 {
+		notes = append(notes, fmt.Sprintf("%d pod(s) (%s) have usage values that are unknown, so the rules that read GPU usage did not judge them: the exporter gave 0 for them and wrote the GPU's load on a line without a pod.", len(pods), strings.Join(pods[:min(len(pods), 3)], ", ")))
+		unjudged = append(unjudged, ocsf.Gap{Code: "not_judged", About: "usage/unmeasured", Title: "GPU usage was unknown", Detail: notes[len(notes)-1]})
+	}
+	if nodes := cover.UsageBlind; len(nodes) > 0 {
+		notes = append(notes, fmt.Sprintf("every GPU usage value of %d node(s) is unknown (%s), so GPU use there was not checked at all and this is not a full check of them.", len(nodes), strings.Join(nodes[:min(len(nodes), 3)], ", ")))
+		unjudged = append(unjudged, ocsf.Gap{Code: "not_judged", About: "usage/blind-nodes", Title: "GPU usage of whole nodes was unknown", Detail: notes[len(notes)-1]})
+	}
 	hasUsage := slices.ContainsFunc(recs, func(r telemetry.Record) bool { return r.Type == telemetry.TypeGPUUsage })
 	idleReason := "no pod that held GPUs has " + idleAfter.String() + " of utilization samples in this recording. A shorter recording cannot show an idle pod."
 	hasGPUPod := slices.ContainsFunc(recs, func(r telemetry.Record) bool { return r.GPURequest != nil && *r.GPURequest > 0 })

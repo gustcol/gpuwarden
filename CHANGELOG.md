@@ -8,6 +8,33 @@ the text of the GitHub release. The version rules are in
 
 ### Before you upgrade
 
+- `correlate` without `--platform-namespaces` prints a `hint` line when
+  DaemonSet pods hold GPU devices without requesting one (`hints` in the JSON).
+  A program that checks the report against the old schema, which allows no
+  other field, needs the new one. No finding or exit code changes.
+- On a shared GPU where dcgm-exporter gives 0 for every pod it names and writes
+  the load on a line without a pod, the agent no longer records those zeros as
+  values. `anomaly` and `correlate` say in a note that they did not judge such
+  pods. XLR-003 can rate a large transfer of such a pod one step lower
+  than in 0.4.0, so `--fail-on` can pass where it failed. A note on the
+  finding says why. `correlate` exits 3 only when such a pod talks to a listed pool
+  ([zeros that are not a measurement](docs/TELEMETRY.md#zeros-that-are-not-a-measurement)).
+  Recordings made by an older agent are read as before.
+- `gpuwarden scan` and `verify` now exit 2 for a flag they used to ignore. A
+  command line that passed can fail. Remove the flag; it changed nothing.
+  - A scan of Slurm, InfiniBand, NFS, Lustre, NVLink or BlueField input refuses
+    `--namespace`, `--include-system`, `--platform`, `--openshift`,
+    `--platform-namespaces`, `--slurm-namespaces`, `--profile`,
+    `--metrics-namespaces` and, outside Slurm, `--system-namespaces`.
+  - `--ssh-admins` needs `--slurm-dir`, `--cli` needs `--live` and
+    `--defectdojo-partial` needs `--defectdojo`, whatever the source.
+  - `verify --docker` refuses the flags about a cluster, such as `--context` and
+    `--node`, and `verify` on a cluster refuses `--gpu` and
+    `--apparmor-unconfined`.
+
+  A flag left at its default is still accepted, and so is the same setting in a
+  `--config` file. The AI Cloud Validation step fails in the same way when
+  `scan_platform` is set for a source other than `dir` or `live`.
 - GPW-009 can report a container it did not before. A resource claim now
   excuses `NVIDIA_VISIBLE_DEVICES` only when the container is certain to get
   an NVIDIA GPU from it. A claim for a driver you added with `gpuDrivers` no
@@ -243,6 +270,10 @@ the text of the GitHub release. The version rules are in
   an ASCII character or at the start of a name. A keycap emoji shows that way.
   Old Hangul stays as it is, and so does braille text, except for a braille
   blank at the start of a name or right after an ordinary space.
+- The HTML report keeps a zero width joiner or non-joiner that stands between a
+  Khmer letter and a Khmer vowel sign or other mark. It writes
+  out the Khmer inherent vowels U+17B4 and U+17B5 after an ASCII character, and
+  always the code points that are invisible by default and have no character.
 - The JSON report, and the JSON of `verify`, `node-check`, `correlate` and
   `anomaly`, write DEL, C1 and bidirectional control characters as `\uXXXX`.
   The values a program reads are the same.
@@ -256,6 +287,7 @@ the text of the GitHub release. The version rules are in
   contradicts the processes. This needs the hostPID agent. 0.4.0 has the bug.
   Such pods are now named in a note instead
   ([when](docs/CORRELATE.md#shared-gpus-and-xlr-005)). Reproduced and checked
+  on made-up records. The rule has not run on a real shared GPU.
   on made-up records, not on a real shared GPU.
 - The agent could count a pod as holding a GPU when it did not, which can hide
   GPU use. In 0.4.0 this could happen for pods that had not started and for some

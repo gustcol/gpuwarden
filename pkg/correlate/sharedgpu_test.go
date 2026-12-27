@@ -33,7 +33,7 @@ func wantShared(t *testing.T, rep Report, names ...string) {
 	t.Helper()
 	none(t, rep, IDTelemetry)
 	note := sharedNotes(rep)
-	for _, n := range append(names, "shared GPU", "KUBERNETES_VIRTUAL_GPUS", "not tested") {
+	for _, n := range append(names, "shared GPU", "KUBERNETES_VIRTUAL_GPUS", "DCGM_EXPORTER_KUBERNETES_ENABLE_POD_UID") {
 		if !strings.Contains(note, n) {
 			t.Errorf("note lacks %q: %q", n, note)
 		}
