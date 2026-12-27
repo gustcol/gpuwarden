@@ -148,8 +148,12 @@ type Dataset struct {
 	// States are the source_state records. They are no rounds and no
 	// evidence, so the rules do not see them.
 	States []TRec
-	Jobs   []Job // from sacct only; pods are derived from Telemetry
-	Flows  []Flow
+	// Beats are the heartbeat records, kept apart like the states. Only
+	// XLR-040 reads them.
+	Beats    []TRec
+	badBeats int   // heartbeat records XLR-040 cannot read
+	Jobs     []Job // from sacct only; pods are derived from Telemetry
+	Flows    []Flow
 
 	sacctRead    bool // a sacct file was read, even if it held no job
 	sacctSkipped int  // sacct rows that could not be read and were left out
@@ -286,6 +290,14 @@ func (d *Dataset) LoadTelemetry(path string) error {
 func (d *Dataset) addRecord(r TRec) {
 	if r.Type == telemetry.TypeSourceState {
 		d.States = append(d.States, r)
+		return
+	}
+	if r.Type == telemetry.TypeHeartbeat {
+		if !beatReadable(r.Heartbeat) {
+			d.badBeats++
+		} else {
+			d.Beats = append(d.Beats, r)
+		}
 		return
 	}
 	d.Telemetry = append(d.Telemetry, r)
@@ -492,7 +504,7 @@ func (d *Dataset) Without(l Layer) *Dataset {
 		c.Flows = d.Flows
 	}
 	if l != Host {
-		c.States = d.States
+		c.States, c.Beats, c.badBeats = d.States, d.Beats, d.badBeats
 	}
 	for _, r := range d.Telemetry {
 		if !drop[r.Type] {
@@ -764,6 +776,10 @@ func readTelemetry(r io.Reader, src int) (out []TRec, truncated int, err error) 
 		}
 		switch rec.Type {
 		case telemetry.TypePod, telemetry.TypeGPUUsage, telemetry.TypeGPUProcess, telemetry.TypeSourceState:
+		case telemetry.TypeHeartbeat:
+			if beatTooLong(rec.Heartbeat) {
+				return nil, 0, fmt.Errorf("line %d: a field is too long", n)
+			}
 		default:
 			continue
 		}

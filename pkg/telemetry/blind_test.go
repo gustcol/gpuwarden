@@ -117,6 +117,9 @@ func TestAgentRecordsUnreadableProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if h := recs[len(recs)-1].Heartbeat; h == nil || h.Sources[SourceProc] != StatePartial {
+		t.Errorf("heartbeat %+v, want proc read in part", h)
+	}
 	st := states(recs)
 	if len(st) != 2 {
 		t.Fatalf("state records = %+v", st)

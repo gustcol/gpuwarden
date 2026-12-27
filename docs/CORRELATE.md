@@ -130,6 +130,10 @@ against (S1 to S7).
 | XLR-004 | S5 traffic between unrelated tenants | scheduler, network | | a cluster flow whose two ends resolve to jobs or pods of different tenants, with no tenant in common and none of them in `--platform-tenants`. A job without account and user has no tenant and is not judged, and neither is a flow whose ends share a tenant only because several tenants hold one node |
 | XLR-005 | S7 telemetry stopped or contradicting | agent telemetry | scheduler, gpu, network, host | silence: a node with a pod inventory reports nothing for more than 3 minutes and more than 4 collection intervals, while flow records that lie inside the silence show traffic to or from it (network) and its pods (same UID) or Slurm jobs are there before and after (scheduler). The recording ends with the last telemetry round or flow, whichever is later. Contradiction: for 5 rounds or more, utilization of 10% or more is attributed to a pod while the agent lists GPU processes on the node but none in that pod, or the other way round: a process of a pod that requests a GPU holds a GPU device while usage is written for other pods but not for it |
 
+[XLR-040](#agent-heartbeat-xlr-040) is apart from these: it reads only the
+heartbeat records of the agent, and it is the one rule that can be
+`not_evaluated` without making a run incomplete.
+
 Platform pods of the GPU Operator are exempt from XLR-001 the same way they
 are from ANM-001.
 
@@ -399,7 +403,7 @@ None of these states is a clean result. Exit codes:
 | 0 | no finding at or above `--fail-on`; every input was read in full; every rule ran with all its layers over the same nodes and time and judged every record |
 | 1 | a finding at or above `--fail-on`. The default is never, as in `gpuwarden anomaly` |
 | 2 | usage error |
-| 3 | incomplete: an input could not be read or rows of it were left out, or a rule was not evaluated or ran degraded. `--allow-skipped` accepts that, except when no rule ran at all |
+| 3 | incomplete: an input could not be read or rows of it were left out, or a rule was not evaluated (except XLR-040 on a recording [without heartbeats](#agent-heartbeat-xlr-040)) or ran degraded. `--allow-skipped` accepts that, except when no rule ran at all |
 
 Exit 0 means the rules had what they need and reported nothing at the level
 you asked for. It does not mean that nothing happened: the rules cover five
@@ -550,8 +554,9 @@ Not checked, confirm on lab cluster:
   when they carry a pod label, so for Slurm jobs the gpu layer is empty and
   XLR-001 rests on `/proc` and `sacct` alone (medium at most). XLR-002 sees
   only the network signal there.
-- There is no heartbeat record. XLR-005 takes the pod inventory as the
-  heartbeat, so it checks silence only on nodes that have one.
+- XLR-005 does not read the heartbeat records. It still takes the pod
+  inventory as the sign of life, so it checks silence only on nodes that have
+  one. [XLR-040](#agent-heartbeat-xlr-040) covers every node with heartbeats.
 - A planned agent outage on a busy node looks exactly like an attacker
   stopping the agent, and is reported as one.
 - A flat job that also pushes metrics to an outside address at fixed
@@ -659,6 +664,165 @@ counted for the account that has the user's name. An outage of `slurmdbd` was
 not staged. Slurm 24.11.5
 from Debian closed the connection without an answer, the saved file was
 refused, and its `sacct` output was read as before.
+
+## Agent heartbeat (XLR-040)
+
+`gpuwarden agent` writes one `heartbeat` record per round
+([fields](telemetry-schema.md#heartbeat-source-agent)), also when the round has
+nothing else to report. XLR-040 reads those records, node by node. It needs no
+layer.
+
+What a missing heartbeat means depends on the rest of the input:
+
+- **No node sent one.** The recording is from an agent older than heartbeats.
+  The rule is listed as `not_evaluated` with that reason, and this alone does
+  not make the run incomplete, just as XLR-006 doesn't without `--lists`.
+- **Some nodes did and others didn't.** That is a gap. The rule is `degraded`,
+  names up to 20 of the nodes without heartbeats, and the run exits 3.
+- **A node has telemetry or a job from well before its first heartbeat.** Its
+  telemetry, or a job that ran on it, is older than the first heartbeat by more
+  than the limit of a pause. The rule is `degraded` and gives the node and both
+  times. Jobs from before the recording starts don't count. The recording
+  starts with the first telemetry round or heartbeat of any node. So a start
+  that was removed on every node, or in a recording of one node, does not make
+  the run incomplete. A note gives both times when flows or jobs begin more
+  than the limit before the recording does. An ordinary flow file that starts
+  earlier gets the same note.
+- **A node has flows or Slurm jobs, but neither telemetry nor a heartbeat.** A
+  note names it. It may have no agent at all, for example one stopped before its
+  first record. A node without GPUs looks the same.
+- **A node's telemetry goes on well after its last heartbeat.** The rule is
+  `degraded` in the same way.
+- **A node's first heartbeat comes well after the recording starts.** With a
+  number above 1 the earlier ones are missing, and the rule is `degraded`. Files
+  that start at different times for different nodes look like that too. With
+  number 1 and no older telemetry or job from the node, it was added: a note
+  says when it was first seen, and nothing else changes. If the node has flows
+  from before that, by more than the limit, the note gives their time too. Pods
+  can have traffic before the agent starts on a new node.
+
+| Finding | When |
+|---|---|
+| a pause | two heartbeats in a row are more than 3 minutes apart and more than 4 times the interval the first of them declares. The reason says whether numbers are missing from the sequence (records were lost or removed), none are (the agent ran no round: paused, or the node was stuck), or the agent came back as a new run |
+| no more heartbeats | the same limit, between the last heartbeat of a node and the last heartbeat or telemetry round of the recording |
+| changed settings | the hash or the version differs from the heartbeat before |
+| two different records | one run has two different heartbeats with the same number |
+| out of order | a higher number of a run is dated more than `--skew` before a lower one |
+| two runs at once | a run reports again after another run of the node has started |
+| one run id on two nodes | records of one node were copied to another. There is one finding for each of the nodes. The records are no sign that either node was watched |
+
+Every finding is rated low. It stands on one source, the agent itself. Each
+node is judged with its records as they are, and again without the shared ones.
+So a copied record can add findings, but it takes none away.
+
+These are not findings:
+
+- One late or lost round. A lost one makes the rule `degraded`.
+- A restart with a short pause, such as a rolling update. It is counted in a
+  note.
+- A pause that ends with a new boot id: the node was rebooted. When the pause
+  is over the limit, a note gives its length and its two times. The recording
+  does not tell how much of it the reboot took. Over 30 minutes the rule is
+  `degraded` instead. A GPU server can take 15 to 20 minutes to come back, so a
+  shorter pause says little, and a longer one is more than a reboot explains.
+- Single rounds (`--once`). Their heartbeat says so, and they are not judged
+  for pauses, restarts, changed settings or failed sources. They do not close a
+  pause of the running agent either. A node with single rounds only is noted as
+  not watched.
+- A source that fails or is read in part for no longer than the limit. It is
+  counted in a note.
+- A source that was never read in full with the same settings, such as an
+  exporter that serves no utilization. Being in part loses nothing it had. A
+  restart does not change this. A note names the node and the source, and what
+  the telemetry records lack: the GPU without utilization or memory, the pod
+  whose claims were not resolved, or the number of unreadable processes.
+- Several nodes with one boot id and runs of their own. A note says that they
+  run on one machine.
+- A node that is added: see "first seen" above.
+- The same record twice, as when a file is given twice. The rule is `degraded`.
+
+The rule is also `degraded` when
+
+- a source is not read in full for longer than the limit: it failed, or it
+  gives less than it gave earlier with the same settings. Errors of a source
+  that is otherwise in part count as one failure while they come back within
+  the limit;
+- a heartbeat holds what this version does not know or no agent writes: an
+  unknown source or state, a missing source, or a source that turns off or a boot id that changes within one run.
+
+`ok` in a heartbeat means that everything the agent reads from the source was
+read. `partial` means less: a GPU metric is missing, a value or a line of the
+scrape can't be used, a process can't be read, or a pod's GPU claim can't be
+looked up. A round that a shutdown cuts off gets no heartbeat.
+
+The limit comes from the agent's own `--interval`, as written in each
+heartbeat, so each run is judged by its own. An agent that runs rounds much
+less often than it says is reported. One that is set to a long interval is
+taken at its word. The rule notes a node whose interval is more than 4 times
+what the nodes usually declare. The longest interval read is 24 hours, and
+`gpuwarden agent` refuses a longer one, or one of 0 or less.
+
+What is lost with `--once`: an agent run by a timer is not watched at all. It
+can stop, or run with other settings, and only the note says so. Run the agent
+as a process that stays up if you want those findings.
+
+Containers that act as nodes on one machine, as in kind or k3d, share its boot
+id, and so do nodes resumed from one saved memory image. Their heartbeats count
+as usual. A boot id is as easy to make up as to leave alone, so a shared one is
+no finding. A node that is renamed without a reboot shows up the same way, and
+its old name shows that the heartbeats stopped.
+
+A node that is shut down, drained with its agent, or removed from the cluster
+looks the same as a stopped agent. A recording of one node can't show that its
+agent stopped for good, because the recording ends there.
+
+This is all that goes into the settings hash:
+
+| Setting | What goes in |
+|---|---|
+| agent version | as it is |
+| `--interval` | as it is |
+| `--host-pid`, `--proc-root` | `off`, or the path of the proc mount |
+| pod inventory | `api`, `file` or `off`. Not the path of the file |
+| `--dcgm-url` | `off`, or: the scheme; `loopback`, `ip`, `node` (the node's own name, with or without a domain) or `name`; the port; whether a path is set |
+
+The hash is short and not salted, so a value in it could be found by guessing.
+That is why no host name, path, query, user or password goes in, and neither do
+the node name, `--out` or `--listen`. A change from one IP address, host name
+or path to another does not show. The hash says that something changed, not
+what. Two nodes of one DaemonSet normally have the same hash.
+
+### What a heartbeat proves
+
+Nothing is signed. A heartbeat in a recording says that something wrote that
+line. Root on the node, or anyone who can change the recording, can write
+heartbeats with any number, time, boot id and hash, stop the agent and keep
+sending them, or renumber the records that are left after removing some. A
+changed agent binary can report the old version and hash. The rule finds
+accidents and careless tampering: a stopped, paused or reconfigured agent, and
+records that were dropped or copied without being rewritten. A tenant without
+root and without access to the recording can't write them.
+
+### On the synthetic scenarios
+
+Seeds 701 to 705, which nothing was tuned on. The limits are those of XLR-005.
+The other tables in this document were made before this rule. With it,
+`correlate-eval` on seeds 301 to 305 prints 15.6 off-target findings per 1,000
+GPU-hours where the table below says 15.3, all from `fault-agent-outage`. The
+alarms and false alarms it prints are the same.
+
+| | XLR-040 findings |
+|---|---|
+| `s7-obvious` (agent stopped for 30 to 60 minutes) | 5 of 5 runs, low. XLR-005 reports these too |
+| `s7-slow` (paused for 3 minutes every 15) | 0 of 5, missed: the pause is under the limit |
+| `s7-falsify` (process records filtered out) | 0 of 5, missed: the heartbeats are untouched |
+| `fault-agent-outage` | 5 false alarms in 5 runs, low: a planned outage looks like a stopped agent |
+| the other 15 scenarios | none |
+
+That is 0.3 false alarms of any severity per 1,000 GPU-hours, and none at
+medium. `fault-crash` reboots a node, which gives a note and no finding. No
+scenario changes a setting or copies a record; those are covered by unit tests
+only. No heartbeat of a real agent has been read from a real cluster.
 
 ## Operator lists and XLR-006
 

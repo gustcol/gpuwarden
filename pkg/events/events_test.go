@@ -52,7 +52,7 @@ func samples() []Event {
 	res.RDMAResource = &RDMAResource{Device: "mlx5_0", Port: 1, Type: "qp", ID: "17", QPType: "RC", State: "RTS",
 		PID: ptr(0), Comm: "ib_write_bw", Kernel: true, SrcAddr: "192.0.2.1", DstAddr: "192.0.2.2"}
 	hb := base(KindHeartbeat, "agent")
-	hb.Heartbeat = &Heartbeat{Seq: 1, AgentVersion: "v0", ConfigHash: "abc", BootID: "boot", Sources: map[string]string{"proc": "ok"}}
+	hb.Heartbeat = &Heartbeat{Seq: 1, AgentVersion: "v0", ConfigHash: "abc", BootID: "boot", RunID: "run", Once: true, IntervalSeconds: 15, Sources: map[string]string{"proc": "ok"}}
 	use := base(KindUsage, "cgroup")
 	use.Usage = &Usage{CPUCores: 1.5, CPULimitCores: ptr(2.0), WindowSeconds: 60}
 	return []Event{job, login, flow, proc, ctr, res, hb, use}

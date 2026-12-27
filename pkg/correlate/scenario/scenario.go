@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/correlate"
+	"github.com/gustcol/gpuwarden/pkg/events"
 	"github.com/gustcol/gpuwarden/pkg/telemetry"
 )
 
@@ -184,6 +185,7 @@ type slurmJob struct {
 }
 
 type gen struct {
+	agents map[string]*agentState
 	rng    *rand.Rand
 	o      Options
 	out    Output
@@ -215,6 +217,7 @@ func Generate(o Options) (Output, error) {
 	}
 	g := &gen{
 		rng: rand.New(rand.NewSource(o.Seed*7919 + int64(len(o.Name))*104729 + hash(o.Name))), o: o,
+		agents: map[string]*agentState{},
 		offset: map[string]time.Duration{}, silent: map[string][][2]int{}, down: map[string][][2]int{},
 	}
 	for _, n := range append(append([]string{}, kubeNodes...), slurmNodes...) {
@@ -498,7 +501,47 @@ func (g *gen) nodeFlow(t int, node, ns, name string, f correlate.Flow) {
 	g.out.Flows = append(g.out.Flows, f)
 }
 
+// agentState is the agent of one node, for its heartbeats.
+type agentState struct {
+	run, boot int
+	seq       uint64
+	stopped   bool
+}
+
+// beats writes the heartbeat of every node whose agent runs in tick t. It
+// draws no random number, so the rest of a recording does not depend on it.
+func (g *gen) beats(t int) {
+	for _, node := range append(slices.Clip(kubeNodes), slurmNodes...) {
+		b := g.agents[node]
+		if b == nil {
+			b = &agentState{run: 1, boot: 1}
+			g.agents[node] = b
+		}
+		if in(t, g.silent[node]) {
+			b.stopped = true
+			continue
+		}
+		// In s7-slow the process is paused, not restarted.
+		if b.stopped && g.o.Name != "s7-slow" {
+			b.run, b.seq = b.run+1, 0
+			if len(g.down[node]) > 0 {
+				b.boot++
+			}
+		}
+		b.stopped = false
+		b.seq++
+		r := g.rec(t, node, telemetry.TypeHeartbeat, telemetry.SourceAgent)
+		r.Heartbeat = &events.Heartbeat{
+			Seq: b.seq, IntervalSeconds: tick.Seconds(), AgentVersion: "synthetic", ConfigHash: "0000000000000000",
+			BootID: fmt.Sprintf("%s-boot-%d", node, b.boot), RunID: fmt.Sprintf("%s-run-%d", node, b.run),
+			Sources: map[string]string{telemetry.SourceKube: telemetry.StateOK, telemetry.SourceDCGM: telemetry.StateOK, telemetry.SourceProc: telemetry.StateOK},
+		}
+		g.out.Telemetry = append(g.out.Telemetry, r)
+	}
+}
+
 func (g *gen) tick(t int) {
+	g.beats(t)
 	rng := g.rng
 	for _, p := range g.pods {
 		if t < p.from || t > p.to {

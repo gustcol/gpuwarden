@@ -6,8 +6,38 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Before you upgrade
+
+- `gpuwarden correlate` has a new rule, XLR-040, that reads heartbeat
+  records. On a recording without any, made by an older agent, it is listed as
+  "not evaluated" and the exit code does not change. When some nodes of the
+  input send heartbeats and others don't, the rule is `degraded`, names the
+  nodes without them, and the run exits 3. That can happen while you upgrade
+  the agents of a cluster one by one.
+- XLR-040 makes a run that exited 0 exit 3 only when something is missing: a
+  source not read in full for more than 3 minutes (longer for a slow
+  interval), a reboot followed by more than 30 minutes without the agent, a
+  node with telemetry and no heartbeat for that time, or records that were
+  copied or lost. A single failed scrape, an exporter without utilization and
+  an agent run by a timer with `--once` only add a note.
+- A node added in mid-recording only adds a note if its first heartbeat has
+  number 1 and no job or telemetry record of it is older by more than the limit
+  of a pause. Such a record makes the run exit 3. Flows from before the agent
+  started there are only named in the note. Files that start at different
+  times for different nodes also exit 3 when the later ones begin with a number
+  above 1.
+- `gpuwarden agent` now refuses an `--interval` of 0 or less, or over 24h.
+- Read recordings of the new agent with the same release or a newer one. An
+  older `anomaly` counts a heartbeat as a record, so it can report a file that
+  holds nothing but heartbeats as checked, with exit 0.
+
 ### Added
 
+- The agent writes a `heartbeat` record every round, with a sequence number, a
+  run id, the node's boot id, its version, a hash of its settings and the state
+  of each source (`ok`, `partial`, `error` or `off`). `correlate` reports a pause, a restart after a pause, a
+  changed setting and copied records as XLR-040 (rated low). The records are
+  not signed: see [what a heartbeat proves](docs/CORRELATE.md#agent-heartbeat-xlr-040).
 - `gpuwarden scan --nvlink-dir` checks the saved NVLink partitions of one
   NVLink domain of a rack-scale system: whether one partition holds GPUs of two
   tenants (GPW-088), and whether tenant GPUs are in the default partition

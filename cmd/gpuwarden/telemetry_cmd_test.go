@@ -6,6 +6,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/gustcol/gpuwarden/pkg/telemetry"
@@ -60,7 +61,29 @@ func TestAgentCommandOnce(t *testing.T) {
 	}
 	defer f.Close()
 	recs, err := telemetry.ReadAll(f)
-	if err != nil || len(recs) != 1 || recs[0].Pod != "p" {
-		t.Errorf("recs=%+v err=%v", recs, err)
+	if err != nil || len(recs) != 2 || recs[0].Pod != "p" {
+		t.Fatalf("recs=%+v err=%v", recs, err)
+	}
+	h := recs[1].Heartbeat
+	if h == nil || !h.Once || h.Seq != 1 || h.RunID == "" || h.AgentVersion != version || h.ConfigHash == "" || h.Sources["kube"] != "ok" || h.Sources["dcgm"] != "off" {
+		t.Errorf("heartbeat=%+v", h)
+	}
+	// A file with heartbeats alone says nothing about the node.
+	only := filepath.Join(t.TempDir(), "hb.jsonl")
+	data, _ := os.ReadFile(out)
+	lines := strings.SplitAfter(string(data), "\n")
+	if err := os.WriteFile(only, []byte(lines[1]), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := runAnomaly([]string{"--in", only}); got != 3 {
+		t.Errorf("heartbeats only: exit %d, want 3", got)
+	}
+}
+
+func TestAgentCommandInterval(t *testing.T) {
+	for _, v := range []string{"0s", "-5s", "48h"} {
+		if got := runAgent([]string{"--node", "n", "--once", "--host-pid", "--interval", v, "--out", filepath.Join(t.TempDir(), "o")}); got != 2 {
+			t.Errorf("--interval %s: exit %d, want 2", v, got)
+		}
 	}
 }
