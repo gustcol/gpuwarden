@@ -141,6 +141,7 @@ type Job struct {
 	Namespace, Pod   string
 	UID              string
 	UnresolvedClaims int
+	Shared           bool // holds shards or MPS, which sacct does not count as GPUs
 	OwnerKind        string
 	// notDaemonSet is set when a record of the pod does not say that a
 	// DaemonSet owns it; otherOwner is what the first such record says.
@@ -1163,7 +1164,7 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 		}
 		j := Job{
 			Kind: "slurm", ID: id, Name: strings.ToValidUTF8(name, "?"), User: get("user"), Tenant: get("account"),
-			Nodes: names, GPUs: tresGPUs(get("alloctres")), Start: start, End: end, State: state, Ref: Ref{src, n}, Cluster: get("cluster"),
+			Nodes: names, GPUs: tresGPUs(get("alloctres")), Shared: tresShared(get("alloctres")), Start: start, End: end, State: state, Ref: Ref{src, n}, Cluster: get("cluster"),
 			Partition: get("partition"),
 		}
 		j.Account = j.Tenant
@@ -1331,6 +1332,11 @@ func tresGPUs(tres string) int {
 		return 0
 	}
 	return -1
+}
+
+// tresShared reports whether an AllocTRES value names shards or MPS.
+func tresShared(tres string) bool {
+	return strings.Contains(tres, "gres/shard") || strings.Contains(tres, "gres/mps")
 }
 
 // sameRun reports whether two rows describe one run of one job: the same

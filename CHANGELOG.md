@@ -31,6 +31,14 @@ the text of the GitHub release. The version rules are in
   started there are only named in the note. Files that start at different
   times for different nodes also exit 3 when the later ones begin with a number
   above 1.
+- On a Slurm node without `--scontrol-jobs`, `gpuwarden correlate` now reports
+  a process in no job cgroup that holds a GPU while a job holds the node
+  (XLR-001, medium). It used to be silent. A process of a job that `sacct`
+  gives no GPU gets a note. Where no job cgroup was recognized on a node, host processes seen in 3
+  or more rounds are now not judged and the run exits 3. NVIDIA's daemons at
+  their usual paths only get a note
+  ([details](docs/CORRELATE.md#a-slurm-node-without-scontrol)). Not tried on a
+  real GPU node.
 - `gpuwarden agent` now refuses an `--interval` of 0 or less, or over 24h.
 - Read recordings of the new agent with the same release or a newer one. An
   older `anomaly` counts a heartbeat as a record, so it can report a file that
