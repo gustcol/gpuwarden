@@ -30,7 +30,8 @@ the text of the GitHub release. The version rules are in
 
 - `--ocsf`, `--openreports` and `--policyreport` recognize their own file at any
   size. Before, one over 256 MiB, which tenants could cause with enough
-  workloads, made every later run stop with exit 2.
+  workloads, made every later run stop with exit 2. Every record in the file is
+  still checked, whatever its size.
 - The lab script for confidential GPUs took the driver's `not-ready` for ready,
   so it did not set the ready state.
 - `correlate --sacct` read the last row of a cut file, so `gres/gpu=16` could
