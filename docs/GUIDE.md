@@ -3103,6 +3103,324 @@ the file saved here may not be the one in use. So does
 a saved table that doesn't match `partitions.conf`, and a file with more than
 4096 partitions (only the first 4096 are judged).
 
+A scan is incomplete (exit 3 without findings at or above `--fail-on`) when a
+file is missing, too large or not understood, when `partitions.conf` names a
+GUID that `tenants.yaml` doesn't list, when a P_Key table named in
+`tenants.yaml` is missing, or when a saved table is not listed there. Size limits are 4 MiB for `partitions.conf` and 1 MiB for
+each other file.
+
+Not covered:
+
+- Subnet managers from vendors. For UFM see
+  [the next section](#infiniband-through-nvidia-ufm); switch based SMs keep
+  their settings elsewhere. Options that upstream OpenSM doesn't have, such as
+  `allowed_sm_guids` or per port M_Keys, are not judged.
+- What the running SM holds. The files may be newer or older than its
+  configuration, and only the saved P_Key tables show what a port really got.
+- Hosts where tenants have root and can reach the SM, virtual functions and
+  virtual GUIDs, GUIDs a tenant can change, SHARP, VS, CC and N2N keys, RoCE
+  and Ethernet.
+- Ports that are not channel adapters.
+
+## InfiniBand through NVIDIA UFM
+
+```
+export GPUWARDEN_UFM_USERNAME=... GPUWARDEN_UFM_PASSWORD=...    # or --credentials-file
+bin/gpuwarden collect-ufm --url https://ufm.example.net --ca-file ufm-ca.pem --out ufm-saved
+$EDITOR ufm-saved/tenants.yaml                                  # which port belongs to whom
+bin/gpuwarden scan --ufm-dir ufm-saved
+```
+
+**This has not run against a real UFM.** It was written from the NVIDIA UFM
+Enterprise REST API Guide v6.27.1 and tried on a simulated UFM only, a local
+test server with synthetic answers. Expect to find differences, and please report them.
+
+`collect-ufm` sends GET requests and nothing else:
+
+| Request | Used for |
+| --- | --- |
+| `GET /ufmRest/app/ufm_version` | whether the version is one this was written for (6.15 to 6.27) |
+| `GET /ufmRest/resources/pkeys?guids_data=true` | partitions, their members and full or limited membership |
+| `GET /ufmRest/resources/ports?page_number=N&rpp=1000` | host ports, to find any that no tenant or partition accounts for |
+| `GET /ufmRest/resources/systems?type=switch` | which GUIDs are switches |
+| `GET /ufmRest/app/smconf?param_name` | subnet manager keys, protection level, partition enforcement |
+| `GET /ufmRest/app/smconf?param_name=<setting>` | `m_key_protection_level` or `part_enforce`, only when the request above left it out |
+
+The last one is only ever asked for those two settings, never for a key. The
+guide says the answer is "the value of the key" and shows no example, so a bare
+JSON value and an object that holds the name are both read.
+
+With an access token the prefix is `/ufmRestV3`.
+
+### What is saved
+
+Only an allowlist of fields is written, each with a fixed shape: the version
+number, P_Keys, port GUIDs, membership, port names (GUID and number) and port
+type, and the state of each subnet manager setting. UFM's answer about the
+subnet manager holds the fabric's keys. They are reduced to zero, default or
+set in memory, and the values are never written or printed. Partition names,
+host names and addresses are dropped. Port GUIDs still describe your fabric, so
+files are mode 600 and a new folder is mode 700.
+
+### Logging in
+
+Give the login in exactly one way:
+
+- `GPUWARDEN_UFM_USERNAME` and `GPUWARDEN_UFM_PASSWORD`, or `GPUWARDEN_UFM_TOKEN`
+- `--credentials-file` with `username=` and `password=` lines, or `token=`
+- `--client-cert` and `--client-key`, for UFM's client certificate login
+
+No flag takes a secret, and a secret file that others can read is refused. TLS
+is always verified; `--ca-file` names a private certificate authority, and
+there is no option to skip verification. Redirects are not followed, and no
+proxy is used.
+
+Use an account with as few rights as UFM allows. The user manual (v6.27.10)
+names four roles, and `Monitoring_Only` is the lowest ("view the fabric
+configuration"). Neither the manual nor the API guide says which role may call
+these requests, so we have not confirmed that it is enough. If an input
+says `HTTP 403`, that role can't read it. Avoid tokens where you can: the
+manual says only System Admin users can create them.
+
+### tenants.yaml
+
+It takes port GUIDs (not node GUIDs), written with `0x`:
+
+```yaml
+tenants:
+  team-a:
+    - guid: "0x0002c903000a0001"
+  team-b:
+    - guid: "0x0002c903000b0001"
+infrastructure:          # subnet manager, storage, gateways
+  - guid: "0x0002c90300000001"
+```
+
+List every host port that UFM shows, under a tenant or under `infrastructure`.
+One listed GUID accounts for one port. If two ports depend on the same GUID,
+both are reported as unaccounted for.
+A switch port needs no entry when UFM's system list also has its switch;
+calling itself a switch port is not enough. That covers the aggregated and plane
+ports of XDR switches, which UFM ties to their switch through `systemID`. The
+other side of this: a port that UFM itself ties to a switch, and lists in no
+partition, is not reported. A switch GUID that is a member of a partition does need an entry.
+Without this file GPW-201 can't be judged and the scan says so. A `pkeys` entry,
+which names a saved P_Key table for the OpenSM scan, is allowed and not read
+here: what UFM lists is what gets judged.
+
+### What is flagged
+
+| Rule | Severity | What it flags |
+| --- | --- | --- |
+| GPW-201 | high | a tenant port is a full member of the default partition (0x7fff); two tenants are in one other partition and at least one side is a full member |
+| GPW-202 | high | `m_key` is zero; `m_key` is set with `m_key_protection_level 0` |
+| GPW-202 | medium | `sm_key` or `sa_key` is zero or the public default 1; partition enforcement is off |
+| GPW-202 | low | `m_key_protection_level 1`; `part_enforce` is `in` or `out` only |
+
+Limited members can't reach each other, so tenants that share a partition as
+limited members are not flagged.
+
+The OpenSM scan also has a low GPW-201, for a partition file that gives new
+ports full membership while every listed tenant port is limited. UFM has no
+documented read request that says what membership a new port gets, so this scan
+can't report it.
+
+### Saved files
+
+The manifest records when the collection was made, which the scan prints, and a
+SHA-256 of each saved file. A file that doesn't match makes the scan incomplete.
+This catches mistakes, such as files of two runs in one folder. It does not
+catch tampering: whoever can change a file can change the manifest too.
+
+When UFM gives only part of an answer, the rules run on what there is and the
+report says that only part was read. `--metrics` works as with the other scans.
+
+A scan is incomplete (exit 3 without findings at or above `--fail-on`) when a
+request was refused or failed, an answer was not understood, paging stopped or
+did not add up, an answer repeated a key, the version is unknown, a member has no membership, the default
+partition or a tenant port in it is missing from the answer, UFM shows a port
+that `tenants.yaml` doesn't list, or a setting that matters is absent from the
+subnet manager answer, a saved file doesn't match the manifest, or an answer
+holds `site_name`, which UFM Prime and multi-site setups add. A single-site UFM
+with `expose_site_name` turned on adds it too, so it also exits 3. `collect-ufm`
+itself exits 3 when an input is not complete, a member without a membership and a
+missing default partition included. It stops at once when the login is rejected.
+
+The guide's example of the subnet manager answer has no
+`m_key_protection_level` and no `part_enforce`. If your UFM leaves them out too,
+GPW-202 stays incomplete, because assuming a value could hide a weak one.
+
+Not covered:
+
+- UFM's security profile (General, Bare Metal Cloud, Secured). The API guide
+  documents no read request that returns it. UFM's own IB security
+  verification is a POST request, so GPUWarden does not call it.
+- What the switches and hosts hold. These are UFM's records and settings, not
+  P_Key tables read from ports. UFM may also override `opensm.conf` values from
+  `gv.cfg`.
+- Logical environments and logical servers. `tenants.yaml` is the only source
+  of who owns a port.
+- Virtual ports, SHARP, the VS, CC and N2N keys, RoCE and Ethernet.
+- `partitions.conf.user_ext`, a file of extra partitions that UFM merges into
+  `partitions.conf`. The API may not show what is in it, so check it by hand.
+- UFM Prime setups with several sites.
+
+## NFS exports
+
+```bash
+bin/gpuwarden scan --nfs-dir test/fixtures/nfs/bad      # saved files, offline
+```
+
+This scan reads the export list of a Linux NFS server. GPUWarden never contacts
+the server. On the server, as root, save the output of `exportfs -v` into a
+folder under this name, and scan the folder:
+
+```bash
+exportfs -v > nfs-saved/exportfs-v.txt
+bin/gpuwarden scan --nfs-dir nfs-saved
+```
+
+`exportfs -v` prints the exports that are active, with their options, defaults
+included. `/etc/exports` is not read: it leaves defaults out, and it may not be
+what is active. A file that holds `/etc/exports` lines is not accepted.
+
+Optionally, list the machines that administer the data in `admin-hosts.yaml` in
+the same folder:
+
+```yaml
+adminHosts:
+  - 192.0.2.10
+  - backup.example.com
+  - 198.51.100.0/28
+```
+
+A client of the export list counts as one of them when it is written the same
+way, or when it is an address or network inside a listed one. Names are not
+resolved. A network wider than `/16` for IPv4 or `/48` for IPv6 is refused, and
+so is the whole file then. Every finding that an entry held back is listed with
+its export, under "What a passing setting does not cover" and in the report's
+`notes`.
+
+| ID | Severity | What is flagged |
+|---|---|---|
+| GPW-073 | high, medium when read only or group only | A client that is not an administration host can act as user 0 (`no_root_squash`, or `anonuid=0`), or gets the root group (`anongid=0`) |
+| GPW-074 | high for read and write by everyone, else medium | An export to everyone (`<world>` or `*`, or a `/0` network), or to a very wide network: IPv4 shorter than `/16`, IPv6 shorter than `/48`, or several networks that add up to a `/15` or a `/47`. The limits are GPUWarden's choice |
+| GPW-075 | low | `insecure`: requests without Kerberos may come from any source port |
+| GPW-076 | low | One finding for the server, listing the exports where `sec=sys` is accepted, also next to Kerberos. The server takes the user and group IDs the client sends. This is how NFS works without Kerberos and is not a leak by itself |
+| GPW-077 | medium | An exported directory holds another export, and gives some client more than that export does: write access, root, its own user IDs, a weaker security flavor, any source port or no TLS, or access that the inner export does not give at all. Declared administration hosts are left out |
+
+About GPW-077: exports(5) says that clients may reach files outside an exported
+subdirectory, and that options of nested exports may not be enforced as written.
+On a test server (Linux 6.12, nfs-utils 2.8.3, NFS 3 and 4.2), a client of the
+outer export wrote into an inner export that was read only and did not list it,
+when both were on one file system. An inner directory on a file system of its
+own stayed hidden from that client. The export list does not show file systems,
+so check that before you act.
+
+With `crossmnt` on the outer export, a file system of its own is no protection
+against a client that the inner export does not list: nfs-utils hands it out
+with the outer options. This was read in its source
+(`support/export/cache.c`, `path_matches`), not tried on a server.
+
+When several entries of one export match a client, GPUWarden follows
+`lookup_export` in the same file: one host first, then networks, name patterns,
+netgroups and `*`. Within a kind the first listed wins, not the narrowest
+network. `exportfs -v` keeps that order.
+
+What is not judged, and listed as such:
+
+- How many machines a netgroup (`@name`), a name pattern (`*.example.com`) or
+  the older `gss/krb5` form stands for.
+- Whether such an entry, or a host name, holds a client of a nested export,
+  where that changes the answer. No name is resolved.
+
+A scan is incomplete (exit 3 without findings at or above `--fail-on`) when the
+file is missing or holds no export, a line was not understood, the last line has
+no end, an option or security flavor is not known, or `admin-hosts.yaml` can't
+be read. A line with more than one client, or with one option given two values,
+is also reported, and the value that gives more counts. A list so large that not
+every nested export can be compared is incomplete too. A list that was cut off exactly at the end of an export looks complete,
+so compare the number of lines if in doubt.
+
+Not covered:
+
+- What the clients are. The scan does not know which addresses belong to which
+  tenant, and does not compare the list with Kubernetes volumes.
+- File permissions on the server, firewalls, NFSv4 ACLs, and whether Kerberos or
+  TLS is set up and working.
+- `subtree_check` findings, and exports that `crossmnt` adds by itself for file
+  systems mounted below an export.
+- Other NFS servers (NFS-Ganesha, appliances). Their lists have other formats.
+
+The format was taken from `utils/exportfs/exportfs.c` of
+[nfs-utils 2.8.4](https://www.kernel.org/pub/linux/utils/nfs-utils/2.8.4/) and
+recorded from nfs-utils 2.8.3. Older releases print the options in another order.
+That order is read too, but it was not recorded from a real old server. The
+client formats and options are those of
+[exports(5)](https://man7.org/linux/man-pages/man5/exports.5.html).
+
+## Lustre servers
+
+```bash
+bin/gpuwarden scan --lustre-dir test/fixtures/lustre/bad      # saved files, offline
+```
+
+This scan reads the settings of a Lustre file system that say what a client may
+do. GPUWarden never runs `lctl` and never contacts a server. On every metadata
+server (MDS), as root, save the output of this command into one folder, one file
+per server, and scan the folder:
+
+```bash
+lctl get_param version nodemap.active 'nodemap.*.*' 'mdt.*.root_squash' 'mdt.*.nosquash_nids' > lustre-saved/$(hostname).txt
+bin/gpuwarden scan --lustre-dir lustre-saved
+```
+
+Every file in the folder is read, except hidden ones and `admin-hosts.yaml`.
+That optional file has the format described under [NFS exports](#nfs-exports).
+Write addresses and networks in it, without `@tcp`.
+
+| ID | Severity | What is flagged |
+|---|---|---|
+| GPW-083 | high | Root on a client is root on the file system: nodemaps are off and root squash is off, or a client outside the administration hosts is in `nosquash_nids`, or a nodemap keeps user 0 (`admin=1`, or an idmap entry for user 0) without a fileset |
+| GPW-084 | medium | Lustre takes the user or group IDs a client sends, so root there can act as another tenant: nodemaps are off, or a nodemap has `trusted=1` or a `map_mode` that leaves IDs out, without a fileset |
+
+How the settings were read, tried on Lustre 2.17.0 with a client of its own:
+
+- With nodemaps off, the default, the server takes the IDs the client sends.
+  Root squash stops root itself, but root can still switch to a tenant's user ID
+  and read that tenant's files.
+- A NID in `nosquash_nids` is not squashed. `0@lo` is the server itself.
+- With nodemaps on, `admin=1` keeps user 0, and root squash still applies on
+  top. `trusted=1` takes the client's IDs, whatever `admin` is.
+- A fileset below the root keeps a nodemap to that folder, for the default
+  nodemap too. No finding is made for it.
+- With `admin=0`, client user 0 and group 0 go through the idmap, whatever
+  `trusted` and `map_mode` say. With an entry for user 0 and one for group 0
+  (any target), root keeps all of its powers when the user is not 0 and not the
+  `squash_uid`, with root squash on too. Mapped to user 0, root squash still
+  stops it. Without an entry for group 0, or mapped to the `squash_uid`, root
+  has no powers. It then acts as the mapped user at most.
+- `map_mode` without user IDs (such as `gid_only`) or without group IDs
+  (`uid_only`) takes those IDs from the client, even with `trusted=0`.
+- `enable_cap_mask` of type `set` gives its capabilities to every user of the
+  nodemap. With `cap_dac_read_search`, root and every other user read every
+  file. It is not judged: the scan names the capabilities and is incomplete.
+  `off`, `mask` and an empty set are fine.
+- A network such as `192.0.2.0/24@tcp` in `nosquash_nids` exempts all of it.
+- A nodemap with `deny_mount=1`, or with no NID range, gives nobody access.
+- A named nodemap whose ranges are all declared administration hosts is not
+  reported, and is listed under "What a passing setting does not cover".
+
+Where several metadata targets or several files differ, the value that gives
+clients more counts, and files that differ are reported. When one file says
+nodemaps are on and another that they are off, both are judged.
+
+Each file must be complete by itself: `nodemap.active`, at least one metadata
+target with `root_squash` and `nosquash_nids`, and, with nodemaps on, the
+default nodemap and `admin_nodemap`, `trusted_nodemap`, `map_mode`,
+`squash_uid`, `squash_gid` and `fileset` of every nodemap it names, plus
+`ranges` and `idmap` for a named one. So save the whole command into one file.
+
 A scan is incomplete (exit 3 without findings at or above `--fail-on`) when one
 of those is missing or not understood, when a file can't be read, holds an error
 line, an indented line that looks like a parameter, lines below a parameter that
