@@ -129,6 +129,49 @@ func TestHTMLShowsStrayJoiners(t *testing.T) {
 	}
 }
 
+// Marks between a joiner and ASCII do not hide it, and a variation selector,
+// U+034F or a blank letter with no character outside ASCII before it is written
+// out.
+func TestHTMLShowsInvisibleMarks(t *testing.T) {
+	page := func(name string) string {
+		var b bytes.Buffer
+		if err := report.RenderHTML(&b, report.Report{Source: report.Source{Location: name}}); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	for name, want := range map[string]string{
+		"te\ufe0f\u200d\ufe0fam":      "te\\ufe0f\\u200d\\ufe0fam",
+		"te\u034f\u200d\u034fam":      "te\\u034f\\u200d\\u034fam",
+		"te\u3164\u200d\u3164am":      "te\\u3164\\u200d\\u3164am",
+		"te\ufe0fam \U000e0100x":      "te\\ufe0fam \\U000e0100x",
+		"e\u0301\ufe0f":               "e\u0301\\ufe0f",
+		"\ufe0fteam":                  "\\ufe0fteam",
+		"é\u200d\ufe0f":               "é\\u200d\\ufe0f",
+		"é\u200d\u0301 1\ufe0f\u20e3": "é\\u200d\u0301 1\\ufe0f\u20e3",
+		"te\u115fam te\u1160am":       "te\\u115fam te\\u1160am",
+		"te\uffa0am te\u2800\u2800am": "te\\uffa0am te\\u2800\\u2800am",
+		"te\u115f\u1160am":            "te\\u115f\\u1160am",
+		"\u2800team é\u3164\uffa0":    "\\u2800team é\u3164\\uffa0",
+	} {
+		if got := page(name); !strings.Contains(got, want) {
+			t.Errorf("%q: %s is not in the page", name, want)
+		}
+	}
+	// Ordinary text in other scripts stays as it is.
+	for _, name := range []string{
+		"می\u200cخواهم", "क\u094d\u200dष", "র\u200d\u09cdয", "ක\u094d\u200dෂ", "葛\U000e0100城", "ᠠ\u180b",
+		"\u05d1\u05b7\u034f\u05b4", "\u1112\u3164", "❤\ufe0f\u200d🔥", "🏳\ufe0f\u200d🌈", "👨\u200d⚕\ufe0f", "👩🏽\u200d💻", "©\ufe0f",
+		// Old Hangul in jamo, with and without fillers, and braille.
+		"\u1112\u119e\u11ab\u302e", "\u115f\u1161", "\u115f\u1160\u11a8", "\u1100\u1160\u11a8", "\u1112\u1161\u115f\u1175",
+		"\u2813\u280a\u2800\u281e\u2813\u2800\u2800\u2817",
+	} {
+		if !strings.Contains(page(name), name) {
+			t.Errorf("%q changed", name)
+		}
+	}
+}
+
 // What some scripts are written with stays, and a verify report gets the same
 // treatment as the scan.
 func TestHTMLKeepsJoinersAndCleansVerifyValues(t *testing.T) {

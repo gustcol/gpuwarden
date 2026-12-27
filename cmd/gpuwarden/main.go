@@ -381,6 +381,8 @@ func scan(args []string) (code int) {
 	fs.Var(&systemNS, "system-namespaces", "namespaces to leave out as system namespaces, names or globs; comma list, repeatable")
 	slurmLive := fs.Bool("slurm", false, "scan a Slurm cluster with scontrol (read only)")
 	slurmDir := fs.String("slurm-dir", "", "directory with saved scontrol output and cgroup.conf/gres.conf")
+	var sshAdmins nameList
+	fs.Var(&sshAdmins, "ssh-admins", "users and groups who may log in to compute nodes without a job, as access.conf names them: GPW-120 and 121 take them as admins (--slurm-dir only); comma list, repeatable")
 	fabricDir := fs.String("fabric-dir", "", "directory with saved InfiniBand files: partitions.conf, opensm.conf, tenants.yaml and smpquery-pkeys-*.txt")
 	ufmDir := fs.String("ufm-dir", "", "folder saved by gpuwarden collect-ufm, with tenants.yaml")
 	lustreDir := fs.String("lustre-dir", "", "directory with saved output of lctl get_param from Lustre metadata servers or of aws fsx describe-file-systems and, optionally, "+collect.NFSFileAdminHosts)
@@ -556,7 +558,11 @@ func scan(args []string) (code int) {
 			fmt.Fprintln(os.Stderr, "error: --system-namespaces does not apply to a Slurm scan")
 			return 2
 		}
-		return scanSlurm(slurmScan{live: *slurmLive, dir: *slurmDir, otherSource: *dir != "" || *live,
+		if len(sshAdmins) > 0 && *slurmDir == "" {
+			fmt.Fprintln(os.Stderr, "error: --ssh-admins needs --slurm-dir")
+			return 2
+		}
+		return scanSlurm(slurmScan{sshAdmins: sshAdmins, live: *slurmLive, dir: *slurmDir, otherSource: *dir != "" || *live,
 			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
 			metrics: metrics, exports: exp})
 	}

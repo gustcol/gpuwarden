@@ -245,7 +245,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 						own, listed, shares := false, false, false
 						for _, j := range jobs {
 							if j.ID == r.SlurmJob {
-								listed, shares = true, shares || j.Shared
+								listed, shares = true, shares || j.Shared && !j.Conflict
 								own = own || j.GPUs > 0 && !j.Conflict
 							}
 						}
@@ -290,6 +290,14 @@ func ruleOutsideJob(ix *index) ruleOut {
 					}
 					break
 				}
+				// A share of a GPU is an allocation for the processes of the
+				// job that has it. It covers nothing outside that job. Rows
+				// that contradict each other say nothing about it.
+				shares := func(j *Job) bool { return !j.Conflict && (j.Shared || slurm.sharedOn(j, r.Node)) }
+				if r.SlurmJob != "" && slices.ContainsFunc(jobs, func(j *Job) bool { return shares(j) && slurm.named(j, r.SlurmJob) }) {
+					continue
+				}
+				held := slices.ContainsFunc(jobs, shares)
 				if disputed {
 					conflict++
 					continue
@@ -306,6 +314,9 @@ func ruleOutsideJob(ix *index) ruleOut {
 				switch {
 				case len(jobs) > 0:
 					reason = fmt.Sprintf("the Slurm job(s) that hold %s at that time (%s) were allocated no GPU", r.Node, jobIDs(jobs))
+					if !ix.ds.scontrol.given && !held {
+						reason += " by sacct; a shard or MPS job looks the same when AccountingStorageTRES does not list gres/shard and gres/mps: add them there, or give --scontrol-jobs"
+					}
 					refs, found = []Ref{jobs[0].Ref}, true
 					// A job with a GPU may be missing, unless the cgroup of
 					// the process names one of these.
@@ -440,7 +451,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 		for at, rounds := range unprovenRounds {
 			names = append(names, fmt.Sprintf("%s in %d round(s)", at, len(rounds)))
 		}
-		out.notes = append(out.notes, fmt.Sprintf("%d record(s) of job processes hold a GPU beside a GPU job, and sacct does not show that their job was given one: either use outside the allocation, or a shard or MPS job that the accounting does not record; --scontrol-jobs settles it (%s)", unproven, examples(names)))
+		out.notes = append(out.notes, fmt.Sprintf("%d record(s) of job processes hold a GPU beside a GPU job, and sacct does not show that their job was given one: either use outside the allocation, or a shard or MPS job that the accounting does not record; --scontrol-jobs with --gpu-constrained-nodes can tell them apart (%s)", unproven, examples(names)))
 	}
 	// Fewer rounds than a finding needs could not have been one.
 	unplaced, briefUnplaced := 0, 0

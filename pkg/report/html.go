@@ -81,32 +81,90 @@ func RenderHTMLWithVerify(w io.Writer, r Report, v *verify.Report) error {
 // and other format characters, and line separators, each as \uXXXX. It works on
 // the finished page, so no value can be left out. html/template passes them
 // through, and none of them is markup. Line ends and tabs are the template's
-// own. A zero width joiner or non-joiner stays between two characters outside
-// ASCII, where some scripts and emoji need it. Next to ASCII, or at the end of
-// a name, it only makes one name look like another, so it is written out.
+// own. Some scripts and emoji need the zero width joiner and non-joiner,
+// variation selectors and the like, and Hangul and braille have blank letters,
+// so those stay where they can have that use: otherwise they only make one name
+// look like another.
 func visible(page []byte) []byte {
 	var b bytes.Buffer
 	b.Grow(len(page))
 	runes := []rune(string(page))
-	for i, r := range runes {
-		switch {
-		case r == '\n' || r == '\t' || (r == '\u200c' || r == '\u200d') && i > 0 && i+1 < len(runes) && joinable(runes[i-1]) && joinable(runes[i+1]):
-		case unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp):
-			if r > 0xffff {
-				fmt.Fprintf(&b, `\U%08x`, r)
-			} else {
-				fmt.Fprintf(&b, `\u%04x`, r)
-			}
-			continue
+	// next[i] is the first character after i that is not a mark, and past[i]
+	// the first one that is not a filler of a Hangul syllable, or 0.
+	next, past := make([]rune, len(runes)), make([]rune, len(runes))
+	for i, after, vowel := len(runes)-1, rune(0), rune(0); i >= 0; i-- {
+		next[i], past[i] = after, vowel
+		if r := runes[i]; !unicode.Is(unicode.M, r) {
+			after = r
 		}
-		b.WriteRune(r)
+		if r := runes[i]; r != choseongFiller && r != jungseongFiller {
+			vowel = r
+		}
+	}
+	before := rune(0) // the last character that was not a mark
+	cell := rune(0)   // the same, and not a braille blank either
+	for i, r := range runes {
+		hidden := false
+		switch {
+		case r == '\n' || r == '\t':
+		case r == '\u200c' || r == '\u200d':
+			// It joins two characters outside ASCII.
+			hidden = !joinable(before) || !joinable(next[i])
+		case unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp):
+			hidden = true
+		case r == brailleBlank:
+			// Braille text has it between words, also twice in a row.
+			hidden = !joinable(cell)
+		case r == choseongFiller || r == jungseongFiller:
+			// Old Hangul writes a syllable with a part missing with them.
+			hidden = !joinable(before) && !conjoiningJamo(past[i])
+		case unicode.Is(unicode.Variation_Selector, r) || r == combiningGraphemeJoiner || r == hangulFiller || r == halfwidthFiller:
+			// It belongs to the character before it.
+			hidden = !joinable(before)
+		}
+		switch {
+		case !hidden:
+			b.WriteRune(r)
+		case r > 0xffff:
+			fmt.Fprintf(&b, `\U%08x`, r)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		}
+		if !unicode.Is(unicode.M, r) {
+			before = r
+			if r != brailleBlank {
+				cell = r
+			}
+		}
 	}
 	return b.Bytes()
 }
 
-// joinable reports a character that a zero width joiner can join.
+// None of these shows, though Unicode counts them as a mark, letters and a
+// symbol.
+const (
+	combiningGraphemeJoiner = '\u034f'
+	choseongFiller          = '\u115f'
+	jungseongFiller         = '\u1160'
+	brailleBlank            = '\u2800'
+	hangulFiller            = '\u3164'
+	halfwidthFiller         = '\uffa0'
+)
+
+// joinable reports a character outside ASCII that takes room of its own and
+// shows, so a joiner, a selector or a blank next to it can have a use.
 func joinable(r rune) bool {
+	switch r {
+	case choseongFiller, jungseongFiller, brailleBlank, hangulFiller, halfwidthFiller:
+		return false
+	}
 	return r > 0x7f && !unicode.In(r, unicode.C, unicode.Z)
+}
+
+// conjoiningJamo reports a Hangul vowel or final consonant that joins into a
+// syllable.
+func conjoiningJamo(r rune) bool {
+	return r > jungseongFiller && r <= 0x11ff || r >= 0xd7b0 && r <= 0xd7ff
 }
 
 const (

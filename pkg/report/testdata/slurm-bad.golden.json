@@ -14,11 +14,11 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 23,
+    "ruleCount": 26,
     "bySeverity": {
       "critical": 1,
-      "high": 7,
-      "low": 2,
+      "high": 9,
+      "low": 3,
       "medium": 13
     },
     "rules": [
@@ -223,6 +223,36 @@
         "check": "pyxis-runtime-path"
       },
       {
+        "id": "GPW-120",
+        "title": "A user with no job on a node can log in over ssh",
+        "severity": "high",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true,
+        "check": "slurm-ssh-open"
+      },
+      {
+        "id": "GPW-121",
+        "title": "An ssh session on a compute node can run outside the user's job",
+        "severity": "high",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true,
+        "check": "slurm-ssh-outside-job"
+      },
+      {
+        "id": "GPW-122",
+        "title": "pam_slurm_adopt lets a login in when it fails",
+        "severity": "low",
+        "platforms": [
+          "slurm"
+        ],
+        "applied": true,
+        "check": "slurm-ssh-fail-open"
+      },
+      {
         "id": "GPW-123",
         "title": "GPU shards have no device memory limit",
         "severity": "medium",
@@ -255,12 +285,12 @@
     ]
   },
   "summary": {
-    "resources": 14,
-    "findings": 21,
+    "resources": 15,
+    "findings": 24,
     "bySeverity": {
       "critical": 1,
-      "high": 7,
-      "low": 2,
+      "high": 9,
+      "low": 3,
       "medium": 11
     }
   },
@@ -408,6 +438,42 @@
         "tenant-isolation/storage"
       ],
       "fingerprint": "v1:9af855d5b1c9a1a3e7dba7bc7dc573094515674838a9c30c93bec7234e0cab14"
+    },
+    {
+      "ruleId": "GPW-120",
+      "severity": "high",
+      "title": "A user with no job on a node can log in over ssh",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmSSHLogin",
+        "namespace": "",
+        "name": "sshd",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "a user with no job on the node can log in over ssh: pam_slurm_adopt has action_no_jobs=ignore and no later line refuses the user",
+      "remediation": "On compute nodes set UsePAM yes in sshd_config and add \"account required pam_slurm_adopt.so action_adopt_failure=deny action_generic_failure=deny\" as the last account line of /etc/pam.d/sshd. Remove earlier sufficient lines such as pam_localuser. If administrators are let in with pam_access, end access.conf with \"-:ALL:ALL\". Keep a root session open while you test.",
+      "controls": [
+        "tenant-isolation/access"
+      ],
+      "fingerprint": "v1:83cab517c91ec383b92a1ce909eb4c63ac507539c03bdab8b7a0a6608a4a7182"
+    },
+    {
+      "ruleId": "GPW-121",
+      "severity": "high",
+      "title": "An ssh session on a compute node can run outside the user's job",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmSSHLogin",
+        "namespace": "",
+        "name": "sshd",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "the session stack of sshd runs pam_systemd, which moves the session out of the job's cgroup into one of its own",
+      "remediation": "Use pam_slurm_adopt and not the older pam_slurm, remove pam_systemd and pam_elogind from every file the sshd stack includes, do not set action_unknown=allow, and take keyboard-interactive out of AuthenticationMethods. See https://slurm.schedmd.com/pam_slurm_adopt.html.",
+      "controls": [
+        "tenant-isolation/process"
+      ],
+      "fingerprint": "v1:3b654281edaaf81b770de50d12e7625bf776e022b92e10e0d25eccdebbac03f2"
     },
     {
       "ruleId": "GPW-101",
@@ -624,6 +690,24 @@
         "tenant-isolation/cleanup"
       ],
       "fingerprint": "v1:cbc9f3100f33e9b35ba7555e7e5ee834629bfa4f75d96b59320b5815d4558166"
+    },
+    {
+      "ruleId": "GPW-122",
+      "severity": "low",
+      "title": "pam_slurm_adopt lets a login in when it fails",
+      "namespace": "",
+      "resource": {
+        "kind": "SlurmSSHLogin",
+        "namespace": "",
+        "name": "sshd",
+        "apiVersion": "slurm/v1"
+      },
+      "message": "pam_slurm_adopt is set to let a login in when it fails (action_adopt_failure is allow, the default). Not reproduced in a test",
+      "remediation": "Add action_adopt_failure=deny and action_generic_failure=deny to the pam_slurm_adopt line, as Slurm advises for production. Test logins first and keep a root session open, since a failing module then refuses every user but root.",
+      "controls": [
+        "tenant-isolation/access"
+      ],
+      "fingerprint": "v1:b4893fcd668f010008746883de36eeb91f3bf84978dd15f111bc4336ce2644fc"
     },
     {
       "ruleId": "GPW-130",

@@ -1389,6 +1389,11 @@ func mergeCounted(jobs []Job) (out []*Job, steps int) {
 		j := jobs[i] // a copy: the dataset keeps what was read
 		steps++
 		k := run{j.ID, j.Tenant, strings.Join(j.Nodes, ","), j.Start.UnixNano(), j.GPUs}
+		// One run that one row gives shards or MPS and another does not:
+		// which row comes first must not decide.
+		if e := byRun[k]; e != nil && e.Shared != j.Shared {
+			conflict[j.ID] = true
+		}
 		switch e := byRun[k]; {
 		case e == nil:
 			byRun[k] = &j

@@ -155,6 +155,9 @@ func newIndex(ds *Dataset, cfg Config, has func(Layer) bool) *index {
 		UID string
 	}
 	insts := map[inst]*Job{}
+	// lost holds the smallest number of unresolved claims a pod had in the
+	// records that say it lost one.
+	lost := map[*Job]int{}
 	for _, i := range order {
 		r := &recs[i]
 		n := ix.node(r.Node)
@@ -196,12 +199,23 @@ func newIndex(ds *Dataset, cfg Config, has func(Layer) bool) *index {
 		if r.UnresolvedClaims > j.UnresolvedClaims {
 			j.UnresolvedClaims = r.UnresolvedClaims
 		}
+		if r.LostClaims > 0 {
+			if n, ok := lost[j]; !ok || r.UnresolvedClaims < n {
+				lost[j] = r.UnresolvedClaims
+			}
+		}
 		if r.OwnerKind != "" {
 			j.OwnerKind = r.OwnerKind
 		}
 		if r.OwnerKind != "DaemonSet" && !j.notDaemonSet {
 			j.notDaemonSet, j.otherOwner = true, r.OwnerKind
 		}
+	}
+
+	// A claim that was unresolved before it was taken away must not keep the
+	// pod from being judged.
+	for j, n := range lost {
+		j.UnresolvedClaims = n
 	}
 
 	// A round dated far from the node's other rounds (a broken clock, or a
