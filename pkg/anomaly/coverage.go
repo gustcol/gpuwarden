@@ -181,6 +181,7 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 		}
 	}
 
+	cut := cutRounds(recs)
 	// Look at each node round by round.
 	silentUsage, silentProc, stopped := false, false, false
 	lostUsageInv, lostProcInv := false, false
@@ -209,7 +210,7 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 			if gpuPod[k] && !hadGPUPod {
 				starting = StartRounds
 			}
-			hadGPUPod = gpuPod[k] || (hadGPUPod && !inv[k])
+			hadGPUPod = gpuPod[k] || (hadGPUPod && (!inv[k] || cut[nodeAt{node, t}]))
 			missing := gpuPod[k] && !usage[k]
 			if missing {
 				gaps++
@@ -314,6 +315,18 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 	if telemetry.ProcGaps(recs).Rounds > 0 {
 		procInv, holder = min(procInv, covPartial), min(holder, covPartial)
 		claims = min(claims, covPartial)
+	}
+
+	// DRA claims the agent could not read: a pod may have been judged without
+	// them, as unresolved where it should have been a finding.
+	if slices.ContainsFunc(recs, func(r telemetry.Record) bool {
+		return r.Type == telemetry.TypeSourceState && r.Source == telemetry.SourceKube && r.State != telemetry.StateOK
+	}) {
+		usageInv, procInv, claims = min(usageInv, covPartial), min(procInv, covPartial), min(claims, covPartial)
+	}
+	// A pod that a cut list does not have is not judged.
+	if len(cut) > 0 {
+		holder = min(holder, covPartial)
 	}
 
 	var unknown []string

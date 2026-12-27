@@ -66,6 +66,38 @@ func (g Gaps) String() string {
 	return s
 }
 
+// KubeGapNote is one sentence about the rounds in which the agent did not get
+// the whole inventory from the API server, from its source_state records,
+// empty when there are none: a cut pod list, "partial" for DRA claims or pods
+// that were not read,
+// anything else but "ok" for the pod list. The node names come from the
+// recording.
+func KubeGapNote(recs []Record) string {
+	claims, pods, cut := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, r := range recs {
+		switch {
+		case r.Type != TypeSourceState || r.Source != SourceKube || r.State == StateOK:
+		case r.State != StatePartial:
+			pods[r.Node] = true
+		case r.PodListCut:
+			cut[r.Node] = true
+		default:
+			claims[r.Node] = true
+		}
+	}
+	var out []string
+	if len(pods) > 0 {
+		out = append(out, fmt.Sprintf("the agent could not list the pods in some rounds on %s, so GPU use there was not judged against them.", some(slices.Sorted(maps.Keys(pods)))))
+	}
+	if len(cut) > 0 {
+		out = append(out, fmt.Sprintf("the pod list was cut short in some rounds on %s, so a pod that is not on it was not judged there unless a complete round next to it lists it.", some(slices.Sorted(maps.Keys(cut)))))
+	}
+	if len(claims) > 0 {
+		out = append(out, fmt.Sprintf("the agent could not read all pods or DRA claims in some rounds on %s, so pods with claims there were not judged in full.", some(slices.Sorted(maps.Keys(claims)))))
+	}
+	return strings.Join(out, " ")
+}
+
 // platformRank puts the pods of platform namespaces last. It only orders
 // names: nothing is left out or judged by it.
 func platformRank(pod string) int {
@@ -108,4 +140,34 @@ func some(names []string) string {
 		return strings.Join(names[:3], ", ") + ", ..."
 	}
 	return strings.Join(names, ", ")
+}
+
+// maxNotes is the most objects LargeNotes names.
+const maxNotes = 20
+
+// LargeNotes has one sentence for each pod and claim that was left out for its
+// size, as an ordinary workload has no use for one that large. The names come
+// from the recording.
+func LargeNotes(recs []Record) []string {
+	found := map[string]bool{}
+	for _, r := range recs {
+		if r.Type != TypePod {
+			continue
+		}
+		if r.PodNotRead == notReadLarge {
+			found["pod "+r.Namespace+"/"+r.Pod+" on "+r.Node] = true
+		}
+		for _, c := range r.LargeClaims {
+			found["DRA claim or template "+c+" on "+r.Node] = true
+		}
+	}
+	names := slices.Sorted(maps.Keys(found))
+	var out []string
+	for _, n := range names[:min(len(names), maxNotes)] {
+		out = append(out, "not read because it is too large: "+n+". Check it by hand.")
+	}
+	if more := len(names) - maxNotes; more > 0 {
+		out = append(out, fmt.Sprintf("%d more object(s) were not read because they are too large", more))
+	}
+	return out
 }

@@ -149,6 +149,8 @@ type DRAIndex struct {
 	copies map[claimKey][]claimCopy
 	// gpuSpread says that a GPU ResourceSlice names no single node.
 	gpuSpread bool
+	// names holds the class and request names of the objects given to Add.
+	names map[string]string
 }
 
 type claimKey struct {
@@ -297,11 +299,32 @@ func allocatedRequests(claim Resource) map[string]bool {
 // https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu/tree/main/deployments/helm/dra-driver-nvidia-gpu/templates
 // A class without such a selector says nothing.
 func selectsNVIDIA(class Resource) bool {
-	raw, _ := Map(class, "spec")["selectors"].([]any)
-	return slices.ContainsFunc(raw, func(item any) bool {
-		s, _ := item.(map[string]any)
-		return slices.ContainsFunc(andTerms(Str(s, "cel", "expression")), isNVIDIADriverTerm)
+	return anySelectsNVIDIA(selectorExpressions(class))
+}
+
+func selectorExpressions(class Resource) []string {
+	var out []string
+	for _, s := range Slice(Map(class, "spec"), "selectors") {
+		out = append(out, Str(s, "cel", "expression"))
+	}
+	return out
+}
+
+func anySelectsNVIDIA(expressions []string) bool {
+	return slices.ContainsFunc(expressions, func(e string) bool {
+		return slices.ContainsFunc(andTerms(e), isNVIDIADriverTerm)
 	})
+}
+
+func (x *DRAIndex) addClass(name string, expressions []string, isDRA bool) {
+	gpu := x.looksGPUDriver(name) || slices.ContainsFunc(expressions, x.looksGPUDriver)
+	if gpu {
+		x.gpuClasses[name] = true
+	}
+	if isDRA {
+		before, seen := x.nvidiaClasses[name]
+		x.nvidiaClasses[name] = anySelectsNVIDIA(expressions) && (before || !seen)
+	}
 }
 
 const nvidiaGPUDriver = "gpu.nvidia.com"
@@ -446,20 +469,7 @@ func NewDRAIndexDrivers(all []Resource, drivers []string) *DRAIndex {
 		isDRA := strings.HasPrefix(r.APIVersion(), DRAAPIGroup+"/")
 		switch r.Kind() {
 		case "DeviceClass":
-			gpu := x.looksGPUDriver(r.Name())
-			for _, s := range Slice(Map(r, "spec"), "selectors") {
-				expr := Str(s, "cel", "expression")
-				if x.looksGPUDriver(expr) {
-					gpu = true
-				}
-			}
-			if gpu {
-				x.gpuClasses[r.Name()] = true
-			}
-			if isDRA {
-				before, seen := x.nvidiaClasses[r.Name()]
-				x.nvidiaClasses[r.Name()] = selectsNVIDIA(r) && (before || !seen)
-			}
+			x.addClass(r.Name(), selectorExpressions(r), isDRA)
 		case "ResourceClaim":
 			x.claims[r.Namespace()+"/"+r.Name()] = requestClasses(ClaimSpecOf(r))
 			if isDRA {

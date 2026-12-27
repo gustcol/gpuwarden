@@ -217,7 +217,7 @@ func ruleRDMAOrphan(ix *index) ruleOut {
 			case !ix.inventory(e.Node) || len(n.byUID) == 0:
 				noSched++
 				continue
-			case !ix.listedAround(n, e.Time):
+			case cutAround(n, e.Time) || !ix.listedAround(n, e.Time):
 				noInventory++ // the pod may be newer or older than what was listed
 				continue
 			}
@@ -589,7 +589,7 @@ func (ix *index) listedAround(n *nodeIdx, t time.Time) bool {
 	w := max(3*n.Interval, ix.cfg.GapMin)
 	before, after := false, false
 	for _, rd := range n.Rounds {
-		if len(rd.Pods) == 0 {
+		if len(rd.Pods) == 0 || rd.Cut {
 			continue
 		}
 		before = before || (!rd.T.After(t) && t.Sub(rd.T) <= w)

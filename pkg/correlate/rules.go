@@ -1163,7 +1163,8 @@ func (ix *index) coverShared(shared *sharedNode, k wkey, l podLoad) ([]time.Time
 			continue
 		}
 		if _, holds := rd.ProcPods[k]; holds {
-			if ix.shared(shared, rd, k, false) == shareExcused {
+			// In a cut round the check can only say that it does not know.
+			if v := ix.shared(shared, rd, k, false); v == shareExcused || rd.Cut && v == shareUnknown {
 				values = append(values, rd.T)
 			}
 		} else if n.FirstProc != (Ref{}) && ix.idleOnShared(shared, rd, k) {
@@ -1194,11 +1195,13 @@ func (ix *index) idleOnShared(n *sharedNode, rd *round, k wkey) bool {
 	for p := range rd.Pods {
 		asked += requests(p)
 	}
-	if requests(k) == 0 || asked <= n.gpus {
+	// A cut list does not give the sum, nor the request of every pod.
+	if requests(k) == 0 || !rd.Cut && asked <= n.gpus {
 		return false
 	}
 	for g := range n.gpus {
-		if p, ok := n.first[unix][strconv.Itoa(g)]; !ok || p == k || requests(p) == 0 {
+		p, ok := n.first[unix][strconv.Itoa(g)]
+		if !ok || p == k || requests(p) == 0 && !(rd.Cut && ix.podAt(p, rd.T) == nil) {
 			return false
 		}
 	}
@@ -2037,16 +2040,17 @@ func ruleTelemetry(ix *index) ruleOut {
 				}
 			}
 			sort.Strings(names)
-			if after != nil {
+			// A cut list does not show that a pod had gone.
+			if held, then := wholeFor(n, before, -1), wholeFor(n, after, 1); held != nil && then != nil {
 				var ks []wkey
-				for k, uid := range before.PodUID {
-					if _, ok := after.Pods[k]; ok && after.PodUID[k] == uid {
+				for k, uid := range held.PodUID {
+					if _, ok := then.Pods[k]; ok && then.PodUID[k] == uid {
 						ks = append(ks, k)
 					}
 				}
 				sort.Slice(ks, func(i, j int) bool { return ks[i].String() < ks[j].String() })
 				for _, k := range ks {
-					jrefs = append(jrefs, before.Pods[k], after.Pods[k])
+					jrefs = append(jrefs, held.Pods[k], then.Pods[k])
 					names = append(names, k.Namespace+"/"+k.Pod)
 				}
 			}
@@ -2100,11 +2104,22 @@ func ruleTelemetry(ix *index) ruleOut {
 			note(m, k, rd.T, r)
 		}
 	}
+	// Pods that a cut list did not have, and whose processes may be among
+	// those that no pod is known for.
+	unmatched := map[wkey]bool{}
+	allNameless := ix.namelessProcs()
 	for _, name := range ix.names {
+		nameless := allNameless[name]
 		for _, rd := range ix.nodes[name].Rounds {
 			if rd.Procs > 0 {
 				for k, u := range rd.Usage {
 					if _, ok := rd.ProcAny[k]; !ok && u.Has[0] && u.Util >= activeUtil {
+						// A pod that no round lists, or a new one of its name,
+						// has processes that carry only its UID.
+						if _, listed := rd.Pods[k]; rd.Cut && !listed && (len(ix.pods[k]) == 0 || nameless[rd.T.Unix()]) {
+							unmatched[k] = true
+							continue
+						}
 						judge(noProc, rd, k, u.Ref, true)
 					}
 				}
@@ -2141,6 +2156,18 @@ func ruleTelemetry(ix *index) ruleOut {
 	ix.reportUnmeasured(&out, ix.unmeasured())
 	if pods := leftOut(maybeShared); len(pods) > 0 {
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d pod(s) on what may be a shared GPU were not judged, because the GPU request of a pod there is unknown: %s", len(pods), someShared(pods)))
+	}
+	if len(unmatched) > 0 {
+		var pods []string
+		for k := range unmatched {
+			pods = append(pods, k.Namespace+"/"+k.Pod)
+		}
+		sort.Strings(pods)
+		list := strings.Join(pods[:min(len(pods), 10)], ", ")
+		if len(pods) > 10 {
+			list += ", ..."
+		}
+		out.unjudged = append(out.unjudged, fmt.Sprintf("GPU usage of %d pod(s) that a cut pod list did not have was not compared with the processes: %s", len(pods), SafeText(list)))
 	}
 	emit := func(m map[wkey]*acc, build func(k wkey, a *acc) []Evidence) {
 		keys := make([]wkey, 0, len(m))

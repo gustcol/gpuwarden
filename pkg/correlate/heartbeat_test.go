@@ -114,6 +114,22 @@ func TestHeartbeat(t *testing.T) {
 				}
 			})
 		}, nil, "the dcgm source on n1 was not read in full from", StatusDegraded},
+		{"pods not listed from the start", func(w *world) {
+			w.run(0, 60, n, "a", 1)
+			edit(w, func(_ int, h *events.Heartbeat) { h.Sources["kube"] = "error" })
+		}, nil, "the kube source on n1 was not read in full from", StatusDegraded},
+		{"inventory not read from the start", func(w *world) {
+			w.run(0, 60, n, "a", 1)
+			edit(w, func(_ int, h *events.Heartbeat) { h.Sources["kube"] = "partial" })
+			for _, r := range w.recs {
+				w.recs = append(w.recs, telemetry.Record{SchemaVersion: telemetry.SchemaVersion, Type: telemetry.TypeSourceState,
+					Source: telemetry.SourceKube, State: telemetry.StatePartial, Node: r.Node, Time: r.Time})
+			}
+		}, nil, "the kube source on n1 was not read in full from", StatusDegraded},
+		{"claims unresolved from the start", func(w *world) {
+			w.run(0, 60, n, "a", 1)
+			edit(w, func(_ int, h *events.Heartbeat) { h.Sources["kube"] = "partial" })
+		}, nil, "61 heartbeat(s) say that the kube source on n1", StatusEvaluated},
 		{"read in part from the start", func(w *world) {
 			w.run(0, 60, n, "a", 1)
 			edit(w, func(_ int, h *events.Heartbeat) { h.Sources["dcgm"] = "partial" })
