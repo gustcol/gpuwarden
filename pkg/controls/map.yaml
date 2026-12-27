@@ -744,6 +744,10 @@ controls:
         ids: [B2, B3]
         why: They test whether a tenant can read a file that another tenant left in shared memory or scratch space.
         not: They use their own pods on one node, not your volumes or stored data.
+      - &image_reuse
+        ids: [GPW-091]
+        why: A tenant that starts another tenant's private image can read what was built into it.
+        not: It reads settings and pod specs, and does not try to start an image.
       - &host_memory
         ids: [GPW-001, GPW-007]
         why: Host IPC and host /dev/shm let pods reach shared memory that other pods use.
@@ -831,6 +835,7 @@ controls:
     entries:
       - *gpu_memory
       - *left_files
+      - *image_reuse
       - *host_memory
       - *host_paths
       - *shared_gpu
@@ -927,6 +932,7 @@ controls:
     entries:
       - *gpu_memory
       - *left_files
+      - *image_reuse
       - *host_memory
       - *host_paths
       - *shared_gpu
@@ -1008,6 +1014,7 @@ controls:
     entries:
       - *gpu_memory
       - *left_files
+      - *image_reuse
       - *host_memory
       - *host_paths
       - *shared_gpu
@@ -1043,6 +1050,7 @@ controls:
     entries:
       - *gpu_memory
       - *left_files
+      - *image_reuse
       - *host_memory
       - *host_paths
       - *shared_gpu

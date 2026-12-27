@@ -1,0 +1,50 @@
+# Two tenants. job pods start transfers, store and web receive them. Every pod
+# is the same small image with socat.
+apiVersion: v1
+kind: Namespace
+metadata: {name: tenant-a}
+---
+apiVersion: v1
+kind: Namespace
+metadata: {name: tenant-b}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: job-0, namespace: tenant-a}
+spec:
+  nodeSelector: {lab: a}
+  terminationGracePeriodSeconds: 1
+  containers:
+    - {name: c, image: TOOL_IMAGE, command: ["sleep", "infinity"], resources: {limits: {cpu: "2", memory: 256Mi}}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: store-0, namespace: tenant-a}
+spec:
+  nodeSelector: {lab: b}
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: c
+      image: TOOL_IMAGE
+      command: ["socat", "-u", "TCP-LISTEN:8080,fork,reuseaddr", "/dev/null"]
+      resources: {limits: {cpu: "2", memory: 256Mi}}
+---
+apiVersion: v1
+kind: Pod
+metadata: {name: web, namespace: tenant-b}
+spec:
+  nodeSelector: {lab: b}
+  terminationGracePeriodSeconds: 1
+  containers:
+    - name: c
+      image: TOOL_IMAGE
+      command: ["socat", "TCP-LISTEN:8080,fork,reuseaddr", "SYSTEM:head -c 204800 /dev/zero"]
+      resources: {limits: {cpu: "1", memory: 256Mi}}
+---
+# user-a may work in tenant-a and nowhere else.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: user-a, namespace: tenant-a}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: edit}
+subjects:
+  - {apiGroup: rbac.authorization.k8s.io, kind: User, name: user-a}

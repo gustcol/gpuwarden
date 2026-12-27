@@ -494,6 +494,9 @@ func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
 		if x.UnlistedNames > 0 {
 			parts = append(parts, strconv.Itoa(x.UnlistedNames))
 		}
+		if x.User != "" { // only then, so that the uids of other findings stay
+			parts = append(parts, x.User)
+		}
 		uid := identity(parts...)
 		if taken[uid] {
 			uid = identity(append(parts, f.Window.Start.UTC().Format(time.RFC3339Nano))...)
@@ -553,6 +556,9 @@ func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
 		if x.UnlistedNames > 0 {
 			e.Unmapped["unlisted_names"] = x.UnlistedNames
 		}
+		if x.User != "" {
+			e.Unmapped["user"] = x.User
+		}
 		if n := texts(f.Notes); len(n) > 0 {
 			e.Unmapped["notes"] = n
 		}
@@ -601,6 +607,12 @@ func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
 		notEvaluated = append(notEvaluated, correlate.IDOverShare)
 		add("not_evaluated", correlate.IDOverShare, correlate.IDOverShare+" was not evaluated",
 			[]string{"it needs agreed GPU shares, given with --lists"})
+	}
+	// So is the account rule without --events.
+	if !slices.ContainsFunc(rep.Rules, func(r correlate.RuleStatus) bool { return r.ID == correlate.IDNewSource }) {
+		notEvaluated = append(notEvaluated, correlate.IDNewSource)
+		add("not_evaluated", correlate.IDNewSource, correlate.IDNewSource+" was not evaluated",
+			[]string{"it needs login and job events, given with --events"})
 	}
 	// So are the RDMA rules without --rdma.
 	for _, id := range []string{correlate.IDRDMAOrphan, correlate.IDRDMAErrors, correlate.IDRDMALink} {
