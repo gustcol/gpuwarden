@@ -106,8 +106,8 @@ What `/proc` shows depends on the pod:
   A name elsewhere gives `cgroup: unjudged`: it is neither a pod nor a plain
   host process. ANM-006 reports it at medium, `--host-allow` does not cover
   it, and no job or pod is named for it. A cluster run inside a Docker
-  container looks like this from the host. A name below `user.slice` is
-  ignored. So the real pods of a rootless cluster whose cgroups are there count
+  container looks like this from the host. A name below the node's
+  `user.slice`, the first directory of the path, is ignored. So the real pods of a rootless cluster whose cgroups are there count
   as host processes and lose their pod link. A process of a Slurm job stays the
   job's, whatever names it made below its cgroup. A path with `kubepods` in a pod's place but no
   UID the inventory knows is an unknown pod (ANM-006). Other layouts count as
