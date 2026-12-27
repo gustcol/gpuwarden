@@ -817,11 +817,12 @@ follows the usual rule:
 | What there is | Severity |
 |---|---|
 | a listed pool or a listed process, alone | low |
-| two layers, such as a listed pool and a listed process, or a listed pool and flat GPU load | medium |
+| two layers, such as a listed pool and a listed process, or a listed pool and [a busy GPU](CORRELATE.md#gpu-miners) | medium |
 | three layers | high |
 
 A list never removes or lowers a finding. `--known-peers` and `--host-allow`
-do not apply to the lists.
+do not apply to the lists. A pool that is also in `--known-peers` still counts,
+and a note says that the two disagree.
 
 A finding about a node, not a pod, names a Slurm job and its account only from
 records that carry a name, and only when nothing in them or in the `sacct`

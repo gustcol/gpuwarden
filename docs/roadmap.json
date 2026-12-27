@@ -629,8 +629,8 @@
         {
           "id": "abuse-gpu-miner",
           "title": "GPU miners",
-          "summary": "Steady GPU load with a small footprint plus a connection to a listed pool or a regular beacon.",
-          "status": "active",
+          "summary": "Steady GPU load plus a connection to a listed pool or a regular beacon. Steady honest training stays quiet once its tracker is named in --known-peers.",
+          "status": "done",
           "scenarios": [
             "S2"
           ],

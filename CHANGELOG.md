@@ -40,6 +40,17 @@ the text of the GitHub release. The version rules are in
   ([details](docs/CORRELATE.md#a-slurm-node-without-scontrol)). Not tried on a
   real GPU node.
 - `gpuwarden agent` now refuses an `--interval` of 0 or less, or over 24h.
+- XLR-002 with `--lists`: a pod that keeps talking to listed pools while its
+  GPU is busy is now medium, also when the load has dips. It was low. Short
+  pods of one namespace on one node are counted together,
+  also when they come back in batches with pauses between.
+- XLR-002 is `degraded`, and the run exits 3, when GPU load can't be judged:
+  a pod with a GPU goes 30 minutes without a utilization value, the collection
+  interval is over 3 minutes, or pods that talk to listed pools have no values. A pod
+  that holds a GPU device without requesting one, as a GPU exporter does, is
+  only named in a note unless it talks to a listed pool. So is a
+  pod on a shared GPU that the exporter does not name: a miner there with a pool
+  on none of your lists is not found.
 - Read recordings of the new agent with the same release or a newer one. An
   older `anomaly` counts a heartbeat as a record, so it can report a file that
   holds nothing but heartbeats as checked, with exit 0.
@@ -84,6 +95,11 @@ the text of the GitHub release. The version rules are in
   of each source (`ok`, `partial`, `error` or `off`). `correlate` reports a pause, a restart after a pause, a
   changed setting and copied records as XLR-040 (rated low). The records are
   not signed: see [what a heartbeat proves](docs/CORRELATE.md#agent-heartbeat-xlr-040).
+- XLR-002 GPU evidence says how much GPU memory the load used
+  ([GPU miners](docs/CORRELATE.md#gpu-miners)). When regular flows mostly send,
+  as a push to a tracker does, a note gives both counts and how many workloads
+  and namespaces do so, to check before you name the peer in `--known-peers`. A
+  peer on both that option and your pool list still counts, with a note.
 - `gpuwarden scan --nvlink-dir` checks the saved NVLink partitions of one
   NVLink domain of a rack-scale system: whether one partition holds GPUs of two
   tenants (GPW-088), and whether tenant GPUs are in the default partition
