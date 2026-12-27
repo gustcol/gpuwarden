@@ -13,6 +13,10 @@ the text of the GitHub release. The version rules are in
   tenants (GPW-088), and whether tenant GPUs are in the default partition
   (GPW-089). See [NVLink partitions](docs/GUIDE.md#nvlink-partitions). It was
   tried on simulated output only, not on a real system.
+- `gpuwarden events` turns saved records into events: jobs from `sacct` and
+  from Kubernetes API output, who created them from the audit log, accepted SSH
+  logins, and process starts with their Slurm job. No rule reads them yet. See
+  [Saved records](docs/events-schema.md#saved-records).
 - `gpuwarden scan --lustre-dir` checks settings saved from Lustre metadata
   servers: whether root on a client is root on the file system (GPW-083), and
   whether the server trusts the user IDs a client sends (GPW-084). See
