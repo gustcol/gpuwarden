@@ -4205,6 +4205,22 @@ settingsRef:
   name: default
 ```
 
+Each rule gives one result, pass or fail, named after the profile and the
+rule, such as `gpuwarden-gpw-001`:
+
+```bash
+oc get compliancescan gpuwarden -n openshift-compliance
+oc get compliancecheckresults -n openshift-compliance \
+  -l compliance.openshift.io/scan-name=gpuwarden
+```
+
+The `default` ScanSetting scans on a schedule. To scan again now:
+
+```bash
+oc annotate compliancescan gpuwarden -n openshift-compliance \
+  compliance.openshift.io/rescan=
+```
+
 ### When a policy can't be evaluated
 
 `failurePolicy` says what happens then. The files ship with `Ignore`.
@@ -4361,16 +4377,16 @@ Kubernetes 1.30 to 1.34 were not tried.
 with the CEL library cel-go, and `make check` runs it. It does not stand in for
 a cluster.
 
-**Not tested: OpenShift, the Compliance Operator itself, real GPUs, and a
-cluster with the GPU Operator.** The Compliance Operator objects were accepted
-by the CustomRule and TailoredProfile CRDs of release 1.9.2, and their
-expressions were evaluated with the CEL library that release uses
-([compliance-sdk](https://github.com/ComplianceAsCode/compliance-sdk)) against
-the `caught` and `pass` fixtures, read back from a kind cluster one object at a
-time. Each got the answer the scan gives. ReplicaSets and
-ReplicationControllers were left out, since these rules don't read them. The
-annotation check was added to GPW-009 after that run. The CRD still accepts the
-rule, and it has been evaluated with cel-go only.
+The Compliance Operator rules ran on a single-node OKD 4.20 cluster, with the
+operator installed from its 1.9.2 catalog. That catalog points at `latest`
+images, and the operator that ran reported 1.8.0-dev. Each rule failed on the
+objects of the `caught` fixture and passed on the `pass` fixture. The bad
+objects were also scanned one at a time. A ReplicaSet and a
+ReplicationController with no replicas passed, since these rules read them
+through their pods, and failed with one pod. The `dra` fixture was not run.
+
+**Not tested: Red Hat OpenShift, the first two files on OpenShift or OKD, real
+GPUs, a cluster with the GPU Operator, and a cluster of more than one node.**
 
 ## Roadmap
 
