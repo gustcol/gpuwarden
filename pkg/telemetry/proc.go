@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1037,8 +1038,10 @@ func realUID(status []byte) *int {
 	for _, line := range strings.Split(string(status), "\n") {
 		if v, ok := strings.CutPrefix(line, "Uid:"); ok {
 			if f := strings.Fields(v); len(f) > 0 {
-				if n, err := strconv.ParseUint(f[0], 10, 32); err == nil {
-					return ip(int(n))
+				// An ID that does not fit an int, on a 32-bit system, is not
+				// read rather than turned into another one.
+				if n, err := strconv.Atoi(f[0]); err == nil && n >= 0 && int64(n) <= math.MaxUint32 {
+					return ip(n)
 				}
 			}
 			break
