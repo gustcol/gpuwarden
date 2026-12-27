@@ -20,6 +20,7 @@ type slurmScan struct {
 	live         bool   // --slurm
 	dir          string // --slurm-dir
 	otherSource  bool   // --dir or --live was also given
+	sshAdmins    nameList
 	rulesPath    string
 	jsonPath     string
 	htmlPath     string
@@ -62,6 +63,9 @@ func scanSlurm(s slurmScan) int {
 		res, err = collect.Slurm(collect.SlurmOptions{})
 	} else {
 		res, err = collect.SlurmFromDir(s.dir)
+		if err == nil {
+			collect.SetSSHAdmins(res, s.sshAdmins)
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)

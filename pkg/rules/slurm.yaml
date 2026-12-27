@@ -162,6 +162,30 @@ rules:
     controls: ["tenant-isolation/storage"]
     remediation: Remove runtime_path from the Pyxis line in plugstack.conf to use /run/pyxis, or point it into a directory only root can write.
 
+  - id: GPW-120
+    title: A user with no job on a node can log in over ssh
+    severity: high
+    check: slurm-ssh-open
+    platforms: [slurm]
+    controls: ["tenant-isolation/access"]
+    remediation: On compute nodes set UsePAM yes in sshd_config and add "account required pam_slurm_adopt.so action_adopt_failure=deny action_generic_failure=deny" as the last account line of /etc/pam.d/sshd. Remove earlier sufficient lines such as pam_localuser. If administrators are let in with pam_access, end access.conf with "-:ALL:ALL". Keep a root session open while you test.
+
+  - id: GPW-121
+    title: An ssh session on a compute node can run outside the user's job
+    severity: high
+    check: slurm-ssh-outside-job
+    platforms: [slurm]
+    controls: ["tenant-isolation/process"]
+    remediation: Use pam_slurm_adopt and not the older pam_slurm, remove pam_systemd and pam_elogind from every file the sshd stack includes, do not set action_unknown=allow, and take keyboard-interactive out of AuthenticationMethods. See https://slurm.schedmd.com/pam_slurm_adopt.html.
+
+  - id: GPW-122
+    title: pam_slurm_adopt lets a login in when it fails
+    severity: low
+    check: slurm-ssh-fail-open
+    platforms: [slurm]
+    controls: ["tenant-isolation/access"]
+    remediation: Add action_adopt_failure=deny and action_generic_failure=deny to the pam_slurm_adopt line, as Slurm advises for production. Test logins first and keep a root session open, since a failing module then refuses every user but root.
+
   - id: GPW-123
     title: GPU shards have no device memory limit
     severity: medium

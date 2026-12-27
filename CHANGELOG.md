@@ -100,6 +100,11 @@ the text of the GitHub release. The version rules are in
   `mlxconfig` and reports BlueField cards that trust their host (GPW-085), are
   in NIC mode (GPW-086) or leave RShim to a restricted host (GPW-087). Not
   tried on a real card. See [BlueField cards](docs/GUIDE.md#bluefield-cards).
+- `gpuwarden scan --slurm-dir` reads `pam.d`, `sshd_config` and `access.conf`
+  saved from a compute node and reports logins without a job (GPW-120), sessions
+  that can run outside the job (GPW-121) and a `pam_slurm_adopt` that lets users
+  in when it fails (GPW-122, low). `--ssh-admins` names the admin groups. See
+  [SSH logins on compute nodes](docs/GUIDE.md#ssh-logins-on-compute-nodes).
 - The agent writes a `heartbeat` record every round, with a sequence number, a
   run id, the node's boot id, its version, a hash of its settings and the state
   of each source (`ok`, `partial`, `error` or `off`). `correlate` reports a pause, a restart after a pause, a
@@ -183,6 +188,10 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- XLR-001 no longer reports the processes of a Slurm job whose `sacct` row shows
+  `gres/shard` or `gres/mps`, or whose `scontrol` record shows shards, as use on
+  a node whose jobs were allocated no GPU. Where the accounting records neither,
+  the finding now says so and how to settle it.
 - `gpuwarden verify b6` no longer passes when an egress NetworkPolicy in
   `tenant-b` is what keeps the client from the exporter. Where an egress policy
   selects the client and none allows all egress, the result is "could not tell".
@@ -208,7 +217,11 @@ the text of the GitHub release. The version rules are in
   could put a raw escape sequence into the file or show in another order. The
   zero width joiner and non-joiner stay between characters outside ASCII, which
   some scripts and emoji need. Next to ASCII or at the end of a name they are
-  written out too.
+  written out too, also with marks in between. So are variation selectors,
+  U+034F and the blank letters U+115F, U+1160, U+2800, U+3164 and U+FFA0 after
+  an ASCII character or at the start of a name. A keycap emoji shows that way.
+  Old Hangul stays as it is, and so does braille text, except for a braille
+  blank at the start of a name or right after an ordinary space.
 - The JSON report, and the JSON of `verify`, `node-check`, `correlate` and
   `anomaly`, write DEL, C1 and bidirectional control characters as `\uXXXX`.
   The values a program reads are the same.
