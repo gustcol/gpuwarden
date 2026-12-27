@@ -222,6 +222,10 @@ the text of the GitHub release. The version rules are in
   an ASCII character or at the start of a name. A keycap emoji shows that way.
   Old Hangul stays as it is, and so does braille text, except for a braille
   blank at the start of a name or right after an ordinary space.
+- The HTML report keeps a zero width joiner or non-joiner that stands between a
+  Khmer letter and a Khmer vowel sign or other mark. It writes
+  out the Khmer inherent vowels U+17B4 and U+17B5 after an ASCII character, and
+  always the code points that are invisible by default and have no character.
 - The JSON report, and the JSON of `verify`, `node-check`, `correlate` and
   `anomaly`, write DEL, C1 and bidirectional control characters as `\uXXXX`.
   The values a program reads are the same.
