@@ -155,7 +155,9 @@ the text of the GitHub release. The version rules are in
 - XLR-002 GPU evidence says how much GPU memory the load used
   ([GPU miners](docs/CORRELATE.md#gpu-miners)). When regular flows mostly send,
   as a push to a tracker does, a note gives both counts and how many workloads
-  and namespaces do so, to check before you name the peer in `--known-peers`. A
+  and namespaces do so, to check before you name the peer in `--known-peers`.
+  Name only an address that is yours alone: behind a CDN or a hosted service, a
+  miner on the same address drops to low too. A
   peer on both that option and your pool list still counts, with a note.
 - `gpuwarden scan --nvlink-dir` checks the saved NVLink partitions of one
   NVLink domain of a rack-scale system: whether one partition holds GPUs of two

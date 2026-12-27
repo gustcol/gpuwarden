@@ -76,7 +76,8 @@ names the line and does not quote it.
 gpuwarden flows --from netobserv --in export.jsonl --out flows.jsonl \
   --cluster-cidr 10.128.0.0/14,172.30.0.0/16,192.168.10.0/24 \
   --external-cidr 0.0.0.0/0,::/0
-gpuwarden correlate --telemetry agent.jsonl --flows flows.jsonl
+gpuwarden correlate --telemetry agent.jsonl --flows flows.jsonl \
+  --platform-namespaces gpu-operator
 ```
 
 The command is offline and read only. It was written from the sources below
@@ -138,7 +139,7 @@ gpuwarden flows --from netobserv --in export.jsonl --out flows.jsonl \
   --cluster-cidr <pod range>,<service range>,<every range a node has an address in> \
   --external-cidr 0.0.0.0/0,::/0 --node-traffic ignore
 gpuwarden correlate --telemetry node-a.jsonl --telemetry node-b.jsonl --flows flows.jsonl \
-  --platform-tenants kube-system,netobserv
+  --platform-tenants kube-system,netobserv --platform-namespaces gpu-operator
 ```
 
 - The telemetry files are the output of `gpuwarden agent`, which records the

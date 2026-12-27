@@ -86,7 +86,9 @@ rule details and known limits.
 - To find GPU miners, XLR-002 looks for a flat load, small flows at regular
   intervals, contacts with pools on your lists and processes that start late.
   A small training job with a steady load that pushes to a tracker looks the
-  same, so it is rated medium until you name the tracker with `--known-peers`
+  same, so it is rated medium until you name the tracker with `--known-peers`.
+  Name only an address that is yours alone: behind a CDN or a hosted service, a
+  miner on the same address drops to low too
   ([GPU miners](CORRELATE.md#gpu-miners)). In the code, not in a release yet: a
   busy GPU that keeps talking to a listed pool is medium also when its load has
   dips, short pods are counted together, and the run exits 3 when a load can't

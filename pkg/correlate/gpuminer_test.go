@@ -716,3 +716,34 @@ func TestGPUMinerIdleOnSharedGPU(t *testing.T) {
 		t.Errorf("pool in peerName: %+v", s)
 	}
 }
+
+// --known-peers covers everybody who sends to the address. A miner behind the
+// same shared front as an honest job is medium until the address is named, and
+// low after, which is why the docs say to name only an address of your own.
+func TestGPUMinerBehindANamedSharedPeer(t *testing.T) {
+	const front = "198.51.100.7"
+	w := &world{}
+	for _, ns := range []string{"team-a", "team-miner"} {
+		w.pod(0, 120, "n1", ns, "p", 1)
+		w.usage(0, 120, "n1", ns, "p", flat(96))
+		for i := 0; i <= 120; i++ {
+			w.flow(i, "n1", ns, "p", 30000, func(f *Flow) { f.Peer, f.PeerPort, f.BytesIn = front, 443, 900 })
+		}
+	}
+	miner := func(cfg Config) string {
+		for _, f := range findings(Analyze(w.ds(t), cfg), IDHiddenMiner) {
+			if f.Entities.Namespace == "team-miner" {
+				return string(f.Severity)
+			}
+		}
+		return ""
+	}
+	if got := miner(DefaultConfig()); got != "medium" {
+		t.Errorf("unnamed: %q, want medium", got)
+	}
+	cfg := DefaultConfig()
+	cfg.KnownPeers = []string{front + ":443"}
+	if got := miner(cfg); got != "low" {
+		t.Errorf("named: %q, want low", got)
+	}
+}

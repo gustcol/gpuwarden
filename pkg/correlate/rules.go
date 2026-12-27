@@ -815,7 +815,7 @@ func notePushes(out *ruleOut) {
 		}
 		return fmt.Sprintf("%d workload(s) send such flows there, %s", len(s.workloads), from)
 	}
-	const check = "Check who runs this address. Only if it is your own tracker or metrics server, declare it with --known-peers"
+	const check = "Check who runs this address. Only if it is your own tracker or metrics server, and the address is yours alone, declare it with --known-peers: a miner behind the same address would be rated low too"
 	for i := range out.findings {
 		f := &out.findings[i]
 		told := map[string]bool{}
