@@ -54,6 +54,11 @@ the text of the GitHub release. The version rules are in
   `aws fsx describe-file-systems`, and GPW-083 checks the root squash of Amazon
   FSx for Lustre. See [Lustre on AWS](docs/GUIDE.md#lustre-on-aws). Built from
   AWS's documentation and not run on a real AWS file system.
+- GPW-091 (medium) reports tenants whose private images another tenant can
+  start from a node: pods with `imagePullSecrets` on a cluster where a kubelet
+  does not check credentials and `AlwaysPullImages` is not seen.
+  `--kubelet-config` reads saved kubelet settings, with `--dir` or `--live`
+  ([how it judges](docs/GUIDE.md#private-images-reused-across-tenants-gpw-091)).
 - The agent writes a `heartbeat` record every round, with a sequence number, a
   run id, the node's boot id, its version, a hash of its settings and the state
   of each source (`ok`, `partial`, `error` or `off`). `correlate` reports a pause, a restart after a pause, a
@@ -131,6 +136,12 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- XLR-005 reported healthy pods on a time sliced or MPS GPU: dcgm-exporter
+  names one pod per shared GPU, and the other pods looked like telemetry that
+  contradicts the processes. This needs the hostPID agent. 0.4.0 has the bug.
+  Such pods are now named in a note instead
+  ([when](docs/CORRELATE.md#shared-gpus-and-xlr-005)). Reproduced and checked
+  on made-up records, not on a real shared GPU.
 - GPW-047 no longer reports a pod that gets its NVIDIA GPU through a resource
   claim and has no GPU resource request. The admission policies still report
   such a pod. Not tried on a real DRA driver.

@@ -26,6 +26,10 @@ var notPodAnnotations = []string{
 	"deviceclass.resource.kubernetes.io/",
 	// The taint key slurm-bridge puts on a node (GPW-081).
 	bridgeTaint,
+	// Registry hosts inside OpenShift, and the labels of control-plane nodes
+	// (GPW-091).
+	"image-registry.openshift-image-registry.", "docker-registry.default.",
+	"node-role.kubernetes.io/control-plane", "node-role.kubernetes.io/master",
 	// Labels of slurm-bridge (GPW-081).
 	bridgeExternalNode, bridgeJobLabel,
 	// Resource names of the Intel device plugin (GPW-081).

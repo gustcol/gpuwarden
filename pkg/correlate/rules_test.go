@@ -6,6 +6,7 @@ package correlate
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -59,6 +60,19 @@ func (w *world) proc(from, to int, node, ns, pod, comm string) {
 			r.Cgroup = "host"
 		}
 		w.recs = append(w.recs, r)
+	}
+}
+
+// onGPU moves the usage and the processes of a pod to another GPU.
+func (w *world) onGPU(pod string, gpu int) {
+	for i := range w.recs {
+		switch r := &w.recs[i]; {
+		case r.Pod != pod:
+		case r.Type == telemetry.TypeGPUUsage:
+			r.GPU = strconv.Itoa(gpu)
+		case r.Type == telemetry.TypeGPUProcess:
+			r.Devices = []string{fmt.Sprintf("/dev/nvidia%d", gpu), "/dev/nvidiactl"}
+		}
 	}
 }
 
@@ -602,6 +616,7 @@ func TestTelemetryContradiction(t *testing.T) {
 	w.pod(0, 120, "n1", "team-b", "quiet", 1)
 	w.usage(0, 30, "n1", "team-b", "quiet", bumpy)
 	w.proc(0, 120, "n1", "team-b", "quiet", "python3")
+	w.onGPU("quiet", 1) // its own GPU: two pods of a node on one GPU is sharing
 	w.flow(60, "n1", "team-b", "quiet", 1000, nil)
 	f = one(t, run(t, w.ds(t)), IDTelemetry)
 	if f.Severity != anomaly.High || layers(f) != "gpu,network,host" {

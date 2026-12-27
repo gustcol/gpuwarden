@@ -234,6 +234,9 @@ type Finding struct {
 	// NoObject marks a finding about the whole cluster; Resource is then only
 	// the object that showed the problem first.
 	NoObject bool `json:"-"`
+	// Affected is the namespace the rule named, for the title of a finding
+	// without an object.
+	Affected string `json:"-"`
 }
 
 // Input is everything Build needs. Times are passed in so tests can fix them.
@@ -327,7 +330,7 @@ func Build(in Input) Report {
 			Resource:  Resource{Kind: f.Kind, Namespace: f.Namespace, Name: f.Name, APIVersion: f.APIVersion},
 			Message:   f.Message, Remediation: f.Remediation, Controls: controls,
 			Evidence:    f.Evidence,
-			Fingerprint: fingerprint(f), Unconfirmed: f.Unconfirmed, NoObject: f.NoObject,
+			Fingerprint: fingerprint(f), Unconfirmed: f.Unconfirmed, NoObject: f.NoObject, Affected: f.AffectedNamespace,
 			DifferingPods: f.Differing,
 		})
 	}

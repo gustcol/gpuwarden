@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 88,
+    "ruleCount": 89,
     "bySeverity": {
       "critical": 10,
       "high": 40,
       "low": 7,
-      "medium": 31
+      "medium": 32
     },
     "rules": [
       {
@@ -829,6 +829,17 @@
         ],
         "applied": true,
         "check": "kubevirt-passthrough"
+      },
+      {
+        "id": "GPW-091",
+        "title": "Private images can be reused by another tenant",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "image-reuse"
       },
       {
         "id": "GPW-300",

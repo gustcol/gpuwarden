@@ -342,3 +342,16 @@ func TestDefectDojoClusterFindingsDoNotFollowTheObject(t *testing.T) {
 		t.Errorf("impact must name the object: %q, %q", one["impact"], two["impact"])
 	}
 }
+
+// A finding without an object is named after the namespace it is about.
+func TestDefectDojoTitleNamesTheAffectedNamespace(t *testing.T) {
+	rs, err := rules.Default()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := rules.Finding{RuleID: "GPW-091", Severity: "medium", Kind: "Namespace", Name: "tenant-a", AffectedNamespace: "tenant-a", NoObject: true, Message: "m"}
+	r := report.Build(report.Input{Rules: rs, Findings: []rules.Finding{f}, Resources: 1})
+	if got := dojo(t, r, report.DefectDojoOptions{AllowUnchecked: true}).Findings[0]["title"]; got != "GPW-091 on namespace tenant-a" {
+		t.Errorf("title: %v", got)
+	}
+}

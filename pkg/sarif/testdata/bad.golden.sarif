@@ -1659,6 +1659,28 @@
               }
             },
             {
+              "id": "GPW-091",
+              "shortDescription": {
+                "text": "Private images can be reused by another tenant"
+              },
+              "fullDescription": {
+                "text": "Turn on the AlwaysPullImages admission plugin, or set imagePullCredentialsVerificationPolicy AlwaysVerify on every kubelet of 1.35 or newer. The default policy does not protect images that were on a node before the check was turned on, so remove those if you keep it. Setting imagePullPolicy Always on your own pods does not protect their images."
+              },
+              "help": {
+                "text": "Turn on the AlwaysPullImages admission plugin, or set imagePullCredentialsVerificationPolicy AlwaysVerify on every kubelet of 1.35 or newer. The default policy does not protect images that were on a node before the check was turned on, so remove those if you keep it. Setting imagePullPolicy Always on your own pods does not protect their images."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "tenant-isolation/node"
+                ],
+                "security-severity": "5.5"
+              }
+            },
+            {
               "id": "GPW-300",
               "shortDescription": {
                 "text": "Pod in a confidential namespace does not use a confidential runtime class"
@@ -2023,7 +2045,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 22
+                  "startLine": 23
                 }
               }
             }
@@ -2098,7 +2120,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 44
+                  "startLine": 45
                 }
               }
             }
@@ -2223,7 +2245,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 60
+                  "startLine": 61
                 }
               }
             }
@@ -2623,7 +2645,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 22
+                  "startLine": 23
                 }
               }
             }
@@ -2773,7 +2795,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 82
+                  "startLine": 83
                 }
               }
             }
@@ -4473,7 +4495,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 88
+                  "startLine": 91
                 }
               }
             }
@@ -4623,7 +4645,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 63
+                  "startLine": 66
                 }
               }
             }
@@ -4823,7 +4845,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 97
+                  "startLine": 100
                 }
               }
             }
@@ -4835,7 +4857,7 @@
         },
         {
           "ruleId": "GPW-302",
-          "ruleIndex": 77,
+          "ruleIndex": 78,
           "level": "error",
           "message": {
             "text": "Pod tenant-cc/cc-override: confidential pod sets these Kata options by annotation: kernel; whether the node accepts them depends on its Kata configuration, which was not read (evidence: configured)"
@@ -4860,7 +4882,7 @@
         },
         {
           "ruleId": "GPW-305",
-          "ruleIndex": 80,
+          "ruleIndex": 81,
           "level": "error",
           "message": {
             "text": "Pod tenant-cc/cc-gpu: confidential GPU pod runs on node \"cc-node-off\", which reports the confidential computing state \"off\" (evidence: reported by the node)"
@@ -5098,7 +5120,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 63
+                  "startLine": 66
                 }
               }
             }
@@ -5198,7 +5220,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 44
+                  "startLine": 45
                 }
               }
             }
@@ -5223,7 +5245,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 60
+                  "startLine": 61
                 }
               }
             }
@@ -6198,7 +6220,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 63
+                  "startLine": 66
                 }
               }
             }
@@ -6473,7 +6495,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 22
+                  "startLine": 23
                 }
               }
             }
@@ -6498,7 +6520,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 44
+                  "startLine": 45
                 }
               }
             }
@@ -6523,7 +6545,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 60
+                  "startLine": 61
                 }
               }
             }
@@ -6548,7 +6570,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 82
+                  "startLine": 83
                 }
               }
             }
@@ -7248,7 +7270,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 63
+                  "startLine": 66
                 }
               }
             }
@@ -7523,7 +7545,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 22
+                  "startLine": 23
                 }
               }
             }
@@ -7548,7 +7570,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 44
+                  "startLine": 45
                 }
               }
             }
@@ -7573,7 +7595,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 60
+                  "startLine": 61
                 }
               }
             }
@@ -7598,7 +7620,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 82
+                  "startLine": 83
                 }
               }
             }
@@ -9359,8 +9381,33 @@
           }
         },
         {
+          "ruleId": "GPW-091",
+          "ruleIndex": 75,
+          "level": "warning",
+          "message": {
+            "text": "Namespace tenant-bad: pods here use imagePullSecrets (registry.access.redhat.com/ubi9/ubi-minimal), and on 1 of 7 nodes the kubelet does not check who may use an image that is already there, so another tenant's pod can start it: mig-node (kubelet v1.33.4); whether AlwaysPullImages is on could not be seen, because the API server is not a pod the scan read (check its --enable-admission-plugins, or the settings of your provider) (affects namespace tenant-bad)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/tenant.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "b17cdafd419bd552e599c1673d714e88d4440b14eb4642c5d3a511a0989d3008",
+            "primaryLocationLineHash": "30bd1a48976be52646d09d276ed6a88f:1"
+          }
+        },
+        {
           "ruleId": "GPW-301",
-          "ruleIndex": 76,
+          "ruleIndex": 77,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-dev: runtime class \"kata-qemu-coco-dev\" uses handler \"kata-qemu-coco-dev\", a development class that runs without a trusted execution environment (evidence: configured)"
@@ -9385,7 +9432,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 78,
+          "ruleIndex": 79,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-dev: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -9410,7 +9457,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 78,
+          "ruleIndex": 79,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-override: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -9435,7 +9482,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 78,
+          "ruleIndex": 79,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-gpu: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -9460,7 +9507,7 @@
         },
         {
           "ruleId": "GPW-304",
-          "ruleIndex": 79,
+          "ruleIndex": 80,
           "level": "warning",
           "message": {
             "text": "Node cc-node-failed: GPU node reports a failed confidential computing mode change (evidence: reported by the node)"
@@ -9485,7 +9532,7 @@
         },
         {
           "ruleId": "GPW-306",
-          "ruleIndex": 81,
+          "ruleIndex": 82,
           "level": "warning",
           "message": {
             "text": "ClusterPolicy cc-cluster-policy: Kata sandbox workloads are on and ccManager is not enabled, so the operator does not set the GPU confidential computing mode (evidence: configured)"
@@ -9510,7 +9557,7 @@
         },
         {
           "ruleId": "GPW-307",
-          "ruleIndex": 82,
+          "ruleIndex": 83,
           "level": "warning",
           "message": {
             "text": "Node cc-node-shared: GPU node reports confidential computing mode on together with 4 replicas per GPU (evidence: reported by the node)"
@@ -9535,7 +9582,7 @@
         },
         {
           "ruleId": "GPW-308",
-          "ruleIndex": 83,
+          "ruleIndex": 84,
           "level": "warning",
           "message": {
             "text": "KbsConfig trustee-operator-system/kbsconfig: a key broker runs in the cluster that also runs confidential workloads, so whoever administers this cluster controls which keys are released (evidence: configured)"
@@ -9560,7 +9607,7 @@
         },
         {
           "ruleId": "GPW-309",
-          "ruleIndex": 84,
+          "ruleIndex": 85,
           "level": "warning",
           "message": {
             "text": "Node cc-node-shared: node in confidential computing mode offers both nvidia.com/pgpu and nvidia.com/gpu (evidence: reported by the node)"
@@ -9585,7 +9632,7 @@
         },
         {
           "ruleId": "GPW-320",
-          "ruleIndex": 85,
+          "ruleIndex": 86,
           "level": "warning",
           "message": {
             "text": "APIServer cluster: the cluster stores Secrets in etcd without encryption (spec.encryption.type is not set or identity) (evidence: configured)"
@@ -10273,7 +10320,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 63
+                  "startLine": 66
                 }
               }
             }
@@ -10548,7 +10595,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 22
+                  "startLine": 23
                 }
               }
             }
@@ -10573,7 +10620,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 44
+                  "startLine": 45
                 }
               }
             }
@@ -10598,7 +10645,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 60
+                  "startLine": 61
                 }
               }
             }
@@ -10623,7 +10670,7 @@
                   "uriBaseId": "%SRCROOT%"
                 },
                 "region": {
-                  "startLine": 82
+                  "startLine": 83
                 }
               }
             }
@@ -10685,7 +10732,7 @@
         },
         {
           "ruleId": "GPW-321",
-          "ruleIndex": 86,
+          "ruleIndex": 87,
           "level": "note",
           "message": {
             "text": "StorageClass longhorn-plain: tenant volumes use a StorageClass of provisioner \"driver.longhorn.io\" that does not turn on volume encryption; used by namespaces tenant-bad (evidence: configured)"
@@ -10710,7 +10757,7 @@
         },
         {
           "ruleId": "GPW-322",
-          "ruleIndex": 87,
+          "ruleIndex": 88,
           "level": "note",
           "message": {
             "text": "ConfigMap kube-system/cilium-config: Cilium transparent encryption is off (neither WireGuard nor IPsec is enabled), so pod traffic between nodes is not encrypted by the network plugin (evidence: configured)"
