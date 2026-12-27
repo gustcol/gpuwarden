@@ -6,6 +6,8 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+## 0.5.0 - 2026-12-27
+
 ### Before you upgrade
 
 - The agent can now read its Node by default: `deploy/agent/02-rbac.yaml` and the
@@ -70,9 +72,11 @@ the text of the GitHub release. The version rules are in
   (XLR-001, medium). It used to be silent. A process of a job that `sacct`
   gives no GPU gets a note. Where no job cgroup was recognized on a node, host processes seen in 3
   or more rounds are now not judged and the run exits 3. NVIDIA's daemons at
-  their usual paths only get a note
-  ([details](docs/CORRELATE.md#a-slurm-node-without-scontrol)). Not tried on a
-  real GPU node.
+  their usual paths get a note while a GPU job holds the node. At other times
+  they are a finding: name them with `--host-allow`
+  ([details](docs/CORRELATE.md#a-slurm-node-without-scontrol)). Checked on
+  recordings from two lab nodes with an A100 each, made with a development build
+  of the agent.
 - `gpuwarden agent` now refuses an `--interval` of 0 or less, or over 24h.
 - XLR-002 with `--lists`: a pod that keeps talking to listed pools while its
   GPU is busy is now medium, also when the load has dips. It was low. Short
@@ -275,14 +279,21 @@ the text of the GitHub release. The version rules are in
   use every GPU the daemon holds, and on a Slurm node beside a GPU job without
   `--scontrol-jobs`. On a node with a free GPU the finding stays, as in 0.4.0,
   because the agent does not record the use of a GPU without a pod yet; name the
-  daemon with `--host-allow` there. The daemon must also have run from the start
+  daemon with `--host-allow` there. A GPU that has no usage records for a few
+  minutes, such as between two pods or while the exporter is down, counts as free
+  for that time. The daemon must also have run from the start
   of the recording, one process under its path, and a Slurm node needs agent
   heartbeats. [All conditions](docs/CORRELATE.md#a-slurm-node-without-scontrol).
 - The HTML report writes control characters, bidirectional overrides and other
   invisible format characters from scanned names as `\uXXXX`. Before, a name
-  could put a raw escape sequence into the file or show in another order.
-- The JSON report writes DEL, C1 and bidirectional control characters as
-  `\uXXXX`. The values a program reads are the same.
+  could put a raw escape sequence into the file or show in another order. The
+  zero width joiner and non-joiner stay between characters outside ASCII, which
+  some scripts and emoji need. Next to ASCII or at the end of a name they are
+  written out too, also with marks in between. So are variation selectors,
+  U+034F and the blank letters U+115F, U+1160, U+2800, U+3164 and U+FFA0 after
+  an ASCII character or at the start of a name. A keycap emoji shows that way.
+  Old Hangul stays as it is, and so does braille text, except for a braille
+  blank at the start of a name or right after an ordinary space.
 - `node-check` no longer follows an `Include` line that Slurm refuses, such as
   an indented one or one with words after the file name. It could report `gpu-fencing`
   as OK from a file Slurm would not load. It is now UNKNOWN.
@@ -298,14 +309,6 @@ the text of the GitHub release. The version rules are in
   GPW-103 is rated high, not medium, when an `Include` can change
   `ConstrainDevices`, so an accepted GPW-103 can come back with a new
   fingerprint and turn a passing run into exit 1.
-  could put a raw escape sequence into the file or show in another order. The
-  zero width joiner and non-joiner stay between characters outside ASCII, which
-  some scripts and emoji need. Next to ASCII or at the end of a name they are
-  written out too, also with marks in between. So are variation selectors,
-  U+034F and the blank letters U+115F, U+1160, U+2800, U+3164 and U+FFA0 after
-  an ASCII character or at the start of a name. A keycap emoji shows that way.
-  Old Hangul stays as it is, and so does braille text, except for a braille
-  blank at the start of a name or right after an ordinary space.
 - The HTML report keeps a zero width joiner or non-joiner that stands between a
   Khmer letter and a Khmer vowel sign or other mark. It writes
   out the Khmer inherent vowels U+17B4 and U+17B5 after an ASCII character, and
@@ -324,7 +327,6 @@ the text of the GitHub release. The version rules are in
   Such pods are now named in a note instead
   ([when](docs/CORRELATE.md#shared-gpus-and-xlr-005)). Reproduced and checked
   on made-up records. The rule has not run on a real shared GPU.
-  on made-up records, not on a real shared GPU.
 - The agent could count a pod as holding a GPU when it did not, which can hide
   GPU use. In 0.4.0 this could happen for pods that had not started and for some
   DRA claims and DRA-backed extended resources. Now a GPU request counts once

@@ -1150,7 +1150,7 @@
         {
           "id": "lab-gpu",
           "title": "One GPU node",
-          "summary": "Stand-ins for hidden mining and GPU use outside a job ran on two Slurm nodes with an A100 each, next to normal training. GPU use outside a job was reported as medium. The GPU miner stand-in was reported as low only, and training had no finding once the metrics server was named. Still to do: rate the GPU miner higher without touching honest jobs.",
+          "summary": "Stand-ins for hidden mining and GPU use outside a job ran on two Slurm nodes with an A100 each, next to normal training. GPU use outside a job was reported as medium. The GPU miner stand-in was reported as low only, and training had no finding once the metrics server and NVIDIA's daemons were named. Still to do: rate the GPU miner higher without touching honest jobs.",
           "status": "active",
           "scenarios": [
             "S2",
