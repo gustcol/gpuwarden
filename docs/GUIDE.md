@@ -20,7 +20,8 @@ rule details and known limits.
   computing, checks that claim against the settings (see
   [Confidential computing checks](#confidential-computing-checks)).
 - `gpuwarden scan --slurm` does the same kind of check for a Slurm cluster, see
-  [Slurm](#slurm) below. It has run on a real Slurm in a lab without GPUs, see
+  [Slurm](#slurm) below. It has run on a real Slurm, in a lab without GPUs
+  and on two nodes with an A100 each, see
   [What has run on a real Slurm](#what-has-run-on-a-real-slurm).
 - `gpuwarden scan --fabric-dir` checks saved InfiniBand partition and subnet
   manager settings, see [InfiniBand](#infiniband) below. It has not run against
@@ -101,7 +102,7 @@ rule details and known limits.
   it can't see a job's process that uses another job's GPU,
   and it judges nothing where Slurm makes no job cgroups
   ([details](CORRELATE.md#a-slurm-node-without-scontrol)). In the code, not in a
-  release yet, and not tried on a real GPU node.
+  release yet. Tried on recordings from two nodes with an A100 each.
 - `gpuwarden attest` checks an AMD SEV-SNP report and an NVIDIA attestation
   token offline against your own nonce, see
   [Attestation evidence](#attestation-evidence). It has checked real
@@ -2944,6 +2945,11 @@ One more check used a real GPU: a single node with Slurm 25.11.9 and an A100. A
 job submitted without `--gres` could open the GPU with `ConstrainDevices=no`
 and could not with `yes`. GPW-100 and `node-check`, run in the job's Epilog,
 agreed with what the job could do.
+
+On 2026-12-27 the scan ran on Slurm 25.11.9 with two nodes that had an A100 each.
+GPW-100 to 112 and 114 reported a wrong configuration and were quiet on the right
+one. `correlate` judged a recording of the jobs there
+([results](CORRELATE.md#what-ran-on-a-slurm-lab-with-gpus)).
 
 ### Metrics without a login
 

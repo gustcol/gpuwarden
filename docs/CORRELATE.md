@@ -1,8 +1,8 @@
 # Cross-layer rules (`gpuwarden correlate`)
 
-This is a first version. It has run on synthetic recordings, and on job records
-of a real Slurm next to made-up GPU and network records. No rule and
-no threshold in it was checked against a real cluster, and there is no
+This is a first version. It has run on synthetic recordings and on one recording
+of a small Slurm lab with real GPUs ([what ran](#what-ran-on-a-slurm-lab-with-gpus)).
+No threshold in it was checked against a production cluster, and there is no
 collector for network flows. `gpuwarden flows` converts NetObserv exports,
 and it has run on those of a small lab cluster
 ([what ran](flows-schema.md#what-has-run)). Read the numbers below as a test
@@ -1503,7 +1503,8 @@ alarms and false alarms it prints are the same.
 That is 0.3 false alarms of any severity per 1,000 GPU-hours, and none at
 medium. `fault-crash` reboots a node, which gives a note and no finding. No
 scenario changes a setting or copies a record; those are covered by unit tests
-only. No heartbeat of a real agent has been read from a real cluster.
+only. Heartbeats of a development build were read from two Slurm nodes over two
+hours, with no gap reported.
 
 ## Node records
 
@@ -1710,6 +1711,34 @@ operator knows.
 | `s7-obvious`, `s7-slow`, `s7-falsify` | the agent is stopped for 30 to 60 minutes; paused three minutes every 15; the process records of one pod are filtered out for two hours |
 
 The attacks other than the faults run on top of the mixed benign load.
+
+## What ran on a Slurm lab with GPUs
+
+On 2026-12-27 we recorded two hours on Slurm 25.11.9: two nodes with one A100
+each (driver 580.196.07) and a controller that also ran jobs, all on Ubuntu
+24.04. Two made-up tenants ran 12 jobs. The miners were our own programs that
+contacted an address of ours, which was on the pool list. The agent was a
+development build. The recording was judged with the main branch shortly before
+0.5.0.
+
+- Two SSH sessions that opened a GPU outside a job: XLR-001, medium. With
+  `pam_slurm_adopt` the same logins were refused.
+- A stand-in for a CPU miner that ran for two hours: XLR-030, medium, with its
+  job and tenant.
+- A stand-in for a GPU miner, and a job with a second process that started late:
+  XLR-002, low, from the contact with the listed pool alone. For the first one no
+  job was named, because another job had ended on the node seconds before. The GPU
+  load of Slurm jobs is not judged ([limits](#limits)).
+- The honest jobs (training, bursty work, an idle holder, CPU data preparation)
+  had no finding when the metrics server was named with `--known-peers` and
+  NVIDIA's daemons with `--host-allow`. Without the first, the metrics address
+  was reported as low. Without the second, the daemons were reported as medium.
+- In a separate short recording, two jobs that shared a GPU as shards were
+  reported with `sacct` alone, because `gres/shard` was not in
+  `AccountingStorageTRES`. With `--scontrol-jobs` they were not.
+
+This is one run with a few jobs. It says nothing about how often the rules are
+wrong on a real cluster.
 
 ## Evaluation
 

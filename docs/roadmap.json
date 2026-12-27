@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-26",
+  "updated": "2026-12-27",
   "phases": [
     {
       "id": "config",
@@ -708,8 +708,8 @@
         {
           "id": "abuse-lab",
           "title": "Resource abuse stand-ins in the lab",
-          "summary": "Harmless synthetic loads that imitate each pattern: a load loop and a client that talks to a sink inside the lab. No miner software and no real pool.",
-          "status": "blocked",
+          "summary": "Harmless loads that imitate a miner ran on a lab with two A100 nodes and talked to a sink inside the lab. No miner software and no real pool. The CPU stand-in was reported as medium with its job, the GPU stand-in as low without one.",
+          "status": "active",
           "scenarios": [
             "S2"
           ],
@@ -1150,8 +1150,8 @@
         {
           "id": "lab-gpu",
           "title": "One GPU node",
-          "summary": "Hidden mining with a harmless load tool and a beacon to a lab sink, and GPU use outside a job.",
-          "status": "blocked",
+          "summary": "Stand-ins for hidden mining and GPU use outside a job ran on two Slurm nodes with an A100 each, next to normal training. GPU use outside a job was reported as medium. The GPU miner stand-in was reported as low only, and training had no finding once the metrics server was named. Still to do: rate the GPU miner higher without touching honest jobs.",
+          "status": "active",
           "scenarios": [
             "S2",
             "S3",
@@ -1167,8 +1167,8 @@
         {
           "id": "lab-slurm",
           "title": "Real Slurm cluster",
-          "summary": "Stolen account and GPU use outside a job on Slurm, with test accounts only.",
-          "status": "blocked",
+          "summary": "Two nodes with an A100 each ran Slurm 25.11.9 for some hours, with test accounts only. GPU use outside a job was reported both times, and pam_slurm_adopt refused the same logins. Still to do: a stolen account, which needs a history of the user.",
+          "status": "active",
           "scenarios": [
             "S1",
             "S3"
