@@ -817,11 +817,12 @@ follows the usual rule:
 | What there is | Severity |
 |---|---|
 | a listed pool or a listed process, alone | low |
-| two layers, such as a listed pool and a listed process, or a listed pool and flat GPU load | medium |
+| two layers, such as a listed pool and a listed process, or a listed pool and [a busy GPU](CORRELATE.md#gpu-miners) | medium |
 | three layers | high |
 
 A list never removes or lowers a finding. `--known-peers` and `--host-allow`
-do not apply to the lists.
+do not apply to the lists. A pool that is also in `--known-peers` still counts,
+and a note says that the two disagree.
 
 A finding about a node, not a pod, names a Slurm job and its account only from
 records that carry a name, and only when nothing in them or in the `sacct`
@@ -1268,18 +1269,21 @@ claims are recognized:
   there, also in a dump saved from a cluster. The finding says so.
 - The class is `gpu.nvidia.com`, `mig.nvidia.com` or `vfio.gpu.nvidia.com`, or
   another collected DeviceClass that selects the `gpu.nvidia.com` driver. A
-  collected class wins over its name. It counts when every selector has
+  collected class wins over its name. It counts when one of its selectors has
   `device.driver == 'gpu.nvidia.com'` as the whole expression or as one term of
-  an `&&` chain, as NVIDIA's own classes do. An `||` or `?:` outside brackets,
-  a comment or a backslash makes the expression not count, as does any other
-  way of writing the comparison.
+  an `&&` chain, as NVIDIA's own classes do. A device has to match every
+  selector, so the others only narrow the match. An `||` or `?:` outside
+  brackets, a comment or a backslash makes an expression not count, as does any
+  other way of writing the comparison.
 - Claims, templates and classes are `resource.k8s.io` objects.
 
 Drivers you add with `gpuDrivers` do not count here, since
 `NVIDIA_VISIBLE_DEVICES` and the NVIDIA runtime hand out NVIDIA GPUs. A claim
 or template that is not in the input does not count, and the finding stays. Of
 two objects or two pod entries with one name, all have to count. In a live scan
-the claim that was made for a running pod is read, not its template.
+the claim that was made for a running pod is read, not its template. A
+template has no status, so a Deployment whose template asks for `All` stays
+reported even when its pods hold GPUs.
 NVIDIA's driver sets `NVIDIA_VISIBLE_DEVICES=void` for the devices it hands
 out ([vfio](https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu/blob/main/cmd/gpu-kubelet-plugin/vfio-cdi.go),
 [CDI library](https://github.com/NVIDIA/nvidia-container-toolkit/blob/main/pkg/nvcdi/lib_test.go)).
@@ -2501,7 +2505,7 @@ section of `scontrol show config` stands in for `cgroup.conf`.
 | `scontrol-show-partition.txt` | `scontrol show partition -a -o` |
 | `scontrol-show-node.txt` | `scontrol show node -a -o` |
 | `cgroup.conf` | the file (optional if the config shows the cgroup section) |
-| `gres.conf` | the file (optional, an extra hint about which nodes have GPUs) |
+| `gres.conf` | the file (optional: an extra hint about which nodes have GPUs, and GPW-123 reads `DmemRegion` in it) |
 | `namespace.yaml` | the file (needed when `NamespaceType` is `namespace/linux`) |
 | `apptainer.conf`, `singularity.conf`, `enroot.conf`, `enroot.conf.d/`, `plugstack.conf`, `plugstack.conf.d/` | optional, from the nodes (see [Container tools on the nodes](#container-tools-on-the-nodes)) |
 
@@ -2592,7 +2596,12 @@ happens when:
 - the meaning of a line left out when unset depends on the release, and the
   release is unreadable, newer than 26.11 or, for `Epilog`, older than 24.05;
 - a setting left out of `cgroup.conf` is on a release newer than 26.11. On an
-  unreadable release the default, `no` on every checked release, still applies.
+  unreadable release the default, `no` on every checked release, still applies;
+- `cgroup.conf` has an `Include` line that can change a setting. The included
+  files are not read. A setting written after the last `Include` line is judged,
+  since the last value wins, and so is one that the cgroup section of
+  `scontrol show config` prints. To judge a saved folder, save that section, or
+  put the included lines into the copy of `cgroup.conf`.
 
 These cases are printed
 under "Settings not judged" and appear in `notes` with reason
@@ -2649,9 +2658,16 @@ and driver are not seen. It does not cover `mps`, and it gives no fault
 isolation, so GPW-110 stays.
 
 With `CgroupPlugin=autodetect`, which is the default, the files don't show
-whether a node runs cgroup/v2. An `Include` line in `cgroup.conf` is not
-followed. In both cases the scan lists the rule as not covered, so it does not
-read as passed. Set `CgroupPlugin=cgroup/v2` to say what the nodes run.
+whether a node runs cgroup/v2. Without `gres.conf`, or with an `Include` line in
+it, `DmemRegion=off` could be where the scan does not look. In these cases the
+scan lists the rule as not covered, so it does not read as passed. Set
+`CgroupPlugin=cgroup/v2` to say what the nodes run. A setting that an `Include`
+line of `cgroup.conf` can change is not judged, as for GPW-100.
+
+`DmemRegion=off` on any GPU of a node with shards is reported, also on a GPU
+that carries no shards. GPW-110 reports shards with the words "no memory or
+fault isolation" whatever the settings are. From 26.11 the memory limit above
+can apply, and faults are still not isolated.
 
 Slurm lists limits of its own. Unified memory, such as from
 `cudaMallocManaged()`, is not counted against the limit, so a job can get
@@ -3086,7 +3102,9 @@ does, with the labels the operators set. The ports are 6817, 6819 and 6820, or
 for Soperator those of `spec.slurmNodes.*.port`. A port that cannot be read is
 listed as not judged.
 A policy that names the namespaces it admits, such as that of the operator, is
-not reported. A note names the tenant namespaces among them. Cilium and admin
+not reported. A note names the tenant namespaces among them. In files and with
+`--namespace`, the other Namespace objects may be missing, so a note also says
+when a policy selects namespaces by label. Cilium and admin
 policies are not evaluated, and the finding or the note says so.
 
 What these rules do not cover, so a quiet result does not rule it out:
@@ -3873,6 +3891,74 @@ The layout is the one of the
 section 4.2. Other NVOS releases may print more, and what is not understood
 leaves the scan incomplete.
 
+## BlueField cards
+
+```
+bin/gpuwarden scan --bluefield-dir test/fixtures/bluefield/bad    # saved files, offline
+```
+
+A BlueField card can keep tenants apart on the network only if the host it sits
+in can't change it. The scan reads the saved output of two NVIDIA tools and
+runs nothing. It takes a folder with two files per card, where `<card>` is a
+name you pick, such as the server and the device:
+
+| File | Command |
+| --- | --- |
+| `mlxprivhost-<card>.txt` | `mlxprivhost -d /dev/mst/<device> q --full` on the card's Arm side |
+| `mlxconfig-<card>.txt` | `mlxconfig -d /dev/mst/<device> -e q` |
+
+Use `-e`. Without it `mlxconfig` shows only the value for the next boot, not
+the mode the card runs in now, and the scan does not judge the card.
+
+| Rule | Severity | What it flags |
+| --- | --- | --- |
+| GPW-085 | high | a host column is `PRIVILEGED`, one of the three owner settings is `EXT_HOST_PF`, or the card is in separated host mode |
+| GPW-086 | high | the card runs in NIC mode, or is set to it from the next boot |
+| GPW-087 | high | a `RESTRICTED` host still has RShim (`disable_rshim` is `FALSE`) |
+
+A card gives no finding when every host is `RESTRICTED` with `disable_rshim
+TRUE`, `INTERNAL_CPU_OFFLOAD_ENGINE` is `ENABLED(0)` (DPU mode), and
+`INTERNAL_CPU_PAGE_SUPPLIER`, `INTERNAL_CPU_ESWITCH_MANAGER` and
+`INTERNAL_CPU_IB_VPORT0` are `ECPF(0)`, both now and for the next boot. A card that runs in NIC mode and stays in it is reported by
+GPW-086 only.
+
+**Where to collect.** Someone with root on the host can edit anything the host
+prints or saves. Run both commands on the card's Arm side, reached over its
+management network or BMC, and keep the files away from the tenant's machine.
+Output collected on the host of a machine a tenant has had can be forged: a
+finding in it is still worth a look, but a quiet result from it proves nothing.
+Even then, a quiet result says what the card reported at that moment. It does
+not show which rules the card enforces, and it does not check the card's BMC,
+its Arm operating system or the switches.
+
+**What is not judged.** The scan is incomplete (exit 3 without findings at or
+above `--fail-on`) when one of the two files of a card is missing, can't be
+read, is cut, holds an `-E-` line of a tool or a value that is not listed here,
+when the `mlxprivhost` file has no `host index` line (the query was not run with
+`--full`) or not one level and one of each port function per host, when the
+`mlxconfig` file is not the output for exactly one BlueField device, or shows no
+current values or not all four settings above,
+or when the folder holds a file with another name (files starting with a dot
+are skipped). A card with no file at all is not known to the scan, so compare
+the count with your inventory.
+
+**Limits.**
+
+- This has not been run against a real BlueField card. The formats come from
+  the [mstflint sources](https://github.com/Mellanox/mstflint/tree/master/mlxconfig)
+  and NVIDIA's pages on [mlxprivhost](https://docs.nvidia.com/networking/display/mftv4250/mlxprivhost+-+nic+configuration+by+the+host+restriction+tool+(zero+trust+mode))
+  and [BlueField modes](https://networking-docs.nvidia.com/bluefieldbmc/26.07/bluefield-modes-of-operation-configuration).
+  The sample files in `test/fixtures/bluefield` were written by hand.
+- `mlxprivhost` prints `PRIVILEGED` also when its own read of the setting
+  fails, so GPW-085 can report a card that is restricted. Check such a card
+  with the tool.
+- A new restriction can need a reset or power cycle before it applies.
+  `disable_rshim TRUE` may show before the RShim is gone.
+- The other port functions (`disable_tracer`, `disable_counter_rd`,
+  `disable_port_owner`) are not judged.
+- Settings made over Redfish or on the BMC are seen only as far as the two
+  tools show them.
+
 ## Known-vulnerable versions
 
 GPW-056 and GPW-113 compare versions with a list built into the binary,
@@ -4320,7 +4406,11 @@ and `--timeout` (default 2s).
   without SEV-SNP or TDX in use. They have not run on a host with SEV-SNP or TDX,
   in a confidential guest or with a GPU in CC mode.
 - `gpu-fencing` reads the configuration. It does not prove the kernel filter is
-  attached, and it does not read included files or `gres.conf`.
+  attached, and it does not read `gres.conf`. It follows `Include` lines where
+  it can read the file, and neither the file nor a folder on the way to it is
+  writable by everybody. It reads up to 8 deep, 1024 files and 8 MiB in all.
+  A file it cannot follow gives UNKNOWN only when it comes after the setting.
+  `Include` patterns with `*` are not followed, as Slurm does not either.
 - Finding jobs needs `slurmstepd` in the job cgroups: cgroup v2 with
   `proctrack/cgroup` or `task/cgroup`, or cgroup v1 with `proctrack/cgroup`.
   Otherwise leftovers are reported as UNKNOWN. A `slurmd` set to run job steps

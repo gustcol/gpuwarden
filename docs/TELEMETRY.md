@@ -19,7 +19,10 @@ Output of dcgm-exporter 4.8.4 and 4.10.0 was recorded separately, see
   `--node` (default `$NODE_NAME`, then the host name). `--once` collects one
   round and exits. `--kube auto|on|off` says whether to read the pod inventory
   from the API server, by default only inside a cluster. `--proc-root` is the
-  proc mount that `--host-pid` scans (default `/proc`).
+  proc mount that `--host-pid` scans (default `/proc`). If you collect GPU
+  usage for [`correlate`](CORRELATE.md), keep the interval at 3 minutes or
+  less: XLR-002 needs 10 utilization values in 30 minutes, and is `degraded`
+  above that.
 - `gpuwarden anomaly --in telemetry.jsonl`: runs the anomaly model over a
   recording and prints findings (`--format text|json`, `--fail-on low|medium|high`).
   Exit codes: 0 done (also with high findings, unless `--fail-on` is set: the
@@ -52,6 +55,9 @@ A GPU request counts NVIDIA GPUs only, the kind the DCGM exporter reports use
 of, and resources the scheduler backed with a DRA claim. A pod with `nodeName`
 can ask for a resource its node does not have, so a name alone does not prove a
 GPU.
+
+A request counts once a container of the pod has started, or in a round that
+attributes GPU use to the pod: a kubelet can hold a pod that never starts.
 
 - With node access the agent counts an NVIDIA GPU name only when its node
   offers it.
@@ -329,8 +335,25 @@ ANM-002, ANM-005 and ANM-007 only evaluated when the round has a pod inventory f
 | ANM-001 | a pod that requests no GPU has GPU memory or utilization attributed to it |
 | ANM-002 | a process in a pod that requests no GPU holds `/dev/nvidia*` open |
 | ANM-006 | a process holds an NVIDIA device but its pod UID is not in the node's inventory (static pod, pod created after the inventory read, forged cgroup): medium, "GPU device held by a process in an unknown pod (uid ...)". A process whose cgroup names a pod where no kubelet puts pods: medium, and the reason says it was not judged. A process outside any `kubepods` cgroup is a host process: low, unless its comm or exe is in `--host-allow` |
-| ANM-007 | a pod that requests no GPU uses one (memory, utilization, or a process holding `/dev/nvidia*`), and it has DRA claims (`spec.resourceClaims`) that could not be resolved to a device class: medium, "may or may not be backed by a GPU claim". The agent resolves claims through `resource.k8s.io`; without that API or the RBAC for it no claim is credited as a GPU, so a pod with a harmless claim cannot hide unaccounted GPU use behind it. A claim that resolves to a non-GPU class is not unresolved, and ANM-001 still applies |
+| ANM-007 | a pod that requests no GPU uses one (memory, utilization, or a process holding `/dev/nvidia*`), and it has DRA claims that may or may not give it one: medium, "may or may not be backed by a GPU claim". The agent reads claims through `resource.k8s.io` and counts one as a GPU request only when a container of the pod has started (the kubelet prepares claims first), a container takes the claim, and the allocation in the claim's status shows a `gpu.nvidia.com` device for what it takes. This also holds for the claim behind a DRA-backed extended resource (`status.extendedResourceClaimStatus`). Unresolved are a claim or made claim that cannot be read, one that could give a GPU and has no allocation, a GPU no container takes, and everything without that API or the RBAC for it. A pod that has not started counts no GPU request, of any kind, and is not unresolved, except in a round that attributes GPU use to it. A claim that cannot give a GPU, or whose allocation holds no NVIDIA device, is not a request and not unresolved: ANM-001 applies. A GPU claim is also unresolved when its allocation is not tied to this node by name (devices of another node, of several nodes or of any node), or when it was created after the pod was scheduled or is another object than the one seen before. When a claim of a running pod is missing from the claim list, or is another object than before, in two rounds in a row, it was removed or replaced by hand (a claim in use has a finalizer). It then gives the pod nothing, `lostClaims` counts it, and ANM-001 and ANM-002 say so |
 | ANM-005 | a namespace has GPU usage on a node where it has no pod with a GPU request, and the usage is attributed to a pod that is not on the node's pod list |
+
+Limits of the claim checks:
+
+- Before the second round without the claim, the finding is ANM-007. An agent
+  run with `--once` keeps nothing between rounds, so it stays at ANM-007. After
+  a restart the agent sees a claim that is missing, but not one that was
+  replaced before it could see the first: that one stays unresolved.
+- A claim for devices that a driver publishes for several nodes, or for all of
+  them, is always unresolved.
+- A claim is compared with the time its pod was scheduled. Both times come
+  from the API server. With several API servers whose clocks differ, a healthy
+  pod can give ANM-007. A pod with `nodeName` has no scheduler: its time comes
+  from the node's clock.
+- Times have whole seconds, and a claim made in the same second counts. A claim
+  swapped within that second is only seen by an agent that saw the first one.
+- A pod with `nodeName` can start before its claim exists. Its claim is then
+  unresolved.
 
 Statistical checks, per (node, namespace, metric) series, with the metrics
 `gpu_fb_used_mib` (sum over the namespace's pods) and `gpu_util_percent` (max).

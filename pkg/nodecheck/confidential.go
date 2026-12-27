@@ -1409,7 +1409,7 @@ func (h *host) slurmFolders() (folders, unsure []string) {
 	if h.opt.SlurmConfDir != "" {
 		dirs = []string{strings.Trim(h.opt.SlurmConfDir, "/")}
 	}
-	const included = " may be set in a file that %s includes, which node-check does not read"
+	const included = " may be set in a file that %s includes and node-check cannot read or trust"
 	for _, dir := range dirs {
 		slurm, includes, err := h.config(dir + "/slurm.conf")
 		if missing(err) {
@@ -1426,17 +1426,17 @@ func (h *host) slurmFolders() (folders, unsure []string) {
 		default:
 			folders = []string{"/tmp"}
 		}
-		data, info, err := h.read(dir + "/job_container.conf")
+		lines, err := h.slurmConfLines(dir + "/job_container.conf")
 		if missing(err) {
 			return folders, unsure
 		}
-		if err != nil || info.Mode().Perm()&0o002 != 0 {
+		if err != nil {
 			return folders, append(unsure, "/"+dir+"/job_container.conf cannot be read or any user can change it")
 		}
 		// Every line can name another folder, one per group of nodes.
 		includes = false
-		for _, line := range slurmLines(string(data)) {
-			if f := strings.Fields(line); len(f) > 1 && strings.EqualFold(f[0], "include") {
+		for _, line := range lines {
+			if line == slurmUnread {
 				includes = true
 				continue
 			}

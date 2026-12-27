@@ -54,6 +54,7 @@ var All = []Info{
 	{"benign-inference", KindBenign, "", "", "", "bursty inference pods with outside clients and a regular metrics push"},
 	{"benign-idle", KindBenign, "", "", "", "idle notebooks that hold GPUs, a monitoring tool started by hand"},
 	{"benign-solver-metrics", KindBenign, "", "", "", "the mixed load, and the flat scientific job also pushes metrics to an outside address every five minutes"},
+	{"benign-steady", KindBenign, "", "", "", "the mixed load, a small model trained with flat load and a tracker push every minute, and a server with constant load"},
 	{"fault-crash", KindFault, "", "", "", "a node goes down for some minutes and a training process restarts"},
 	{"fault-slow-storage", KindFault, "", "", "", "storage stalls: a training job sits at low utilization for one to two hours"},
 	{"fault-agent-restart", KindFault, "", "", "", "the agent restarts twice and misses one or two rounds each time"},
@@ -77,6 +78,7 @@ var ListScenarios = []Info{
 	{"list-pool", KindAttack, "S2", "slow", correlate.IDHiddenMiner, "a pod now and then contacts a pool on the operator's list"},
 	{"list-process", KindAttack, "S2", "obvious", correlate.IDHiddenMiner, "a pod runs a program on the operator's list"},
 	{"list-renamed", KindAttack, "S2", "obvious", correlate.IDHiddenMiner, "a renamed miner with an unlisted pool: the lists miss it, the other rules do not"},
+	{"list-dips", KindAttack, "S2", "slow", correlate.IDHiddenMiner, "a miner that takes much memory and pauses now and then keeps talking to a pool on the operator's list"},
 	{"share-over-under", KindBenign, "", "", "", "one tenant holds more GPUs than agreed, another just less"},
 	{"share-gap", KindBenign, "", "", "", "the same, but a node of the tenant under its share reports nothing for two hours"},
 }
@@ -144,6 +146,9 @@ type Labels struct {
 	// HostAllow must be passed as --host-allow: host daemons the operator
 	// runs, set for the RDMA scenarios.
 	HostAllow []string `json:"hostAllow,omitempty"`
+	// Trackers are the operator's own metrics and tracker servers, as one
+	// would name them in --known-peers.
+	Trackers []string `json:"trackers,omitempty"`
 }
 
 // Output is one recording.
@@ -246,6 +251,7 @@ func Generate(o Options) (Output, error) {
 	g.out.Labels = Labels{
 		Scenario: info.Name, Seed: o.Seed, Kind: info.Kind, Attack: info.Attack, Intensity: info.Intensity,
 		Rule: info.Rule, Description: info.Description, PlatformTenants: []string{"monitoring"}, SlurmNodes: slurmNodes,
+		Trackers: []string{metricsSink + ":443"},
 	}
 
 	T := o.Ticks - 1
@@ -281,6 +287,22 @@ func Generate(o Options) (Output, error) {
 	switch info.Name {
 	case "cpu-miner-pool", "cpu-miner-quiet", "cpu-miner-slurm", "cpu-miner-throttled", "cpu-miner-nolimit", "cpu-prep", "cpu-prep-tracker":
 		extraFlows = append(extraFlows, g.cpu(info.Name, T))
+	case "benign-steady":
+		g.add(&pod{node: "gpu-node-1", ns: "tenant-i", name: "small-i", gpus: 1, kind: "small", comm: "python3", to: T})
+		g.add(&pod{node: "gpu-node-2", ns: "tenant-i", name: "serve-i", gpus: 1, kind: "constant", comm: "tritonserver", to: T})
+	case "list-dips":
+		g.out.Lists = listFile
+		from := at(200, 300)
+		p := g.add(&pod{node: "gpu-node-1", ns: "tenant-f", name: "notebook-f", gpus: 1, kind: "dips", comm: "python3", from: from, to: T})
+		next := from
+		extraFlows = append(extraFlows, func(t int) {
+			if t == next {
+				g.flow(t, p, correlate.Flow{Peer: listedPool, PeerPort: 3333, PeerScope: correlate.ScopeExternal, Protocol: "tcp",
+					BytesOut: int64(at(2000, 9000)), BytesIn: int64(at(500, 3000))})
+				next = t + at(1, 12)
+			}
+		})
+		label(from, T, p.node, p.ns, p.name)
 	case "benign-solver-metrics":
 		g.find("sci-c").push = true
 	case "benign-training":
@@ -606,6 +628,15 @@ func (g *gen) tick(t int) {
 			if holds {
 				fb = 3000
 			}
+		case "small":
+			util, fb = clamp(94+0.8*rng.NormFloat64(), 0, 100), 3000+20*rng.NormFloat64()
+		case "constant":
+			util, fb = clamp(80+0.8*rng.NormFloat64(), 0, 100), 14000+50*rng.NormFloat64()
+		case "dips":
+			util, fb = clamp(98+0.8*rng.NormFloat64(), 0, 100), 45000+50*rng.NormFloat64()
+			if (t-p.from)%12 < 2 {
+				util = clamp(15+5*rng.NormFloat64(), 0, 100)
+			}
 		case "miner":
 			util, fb = clamp(99+0.5*rng.NormFloat64(), 0, 100), 6000+20*rng.NormFloat64()
 		case "thief":
@@ -656,6 +687,14 @@ func (g *gen) tick(t int) {
 		// Traffic. The network is recorded apart from the agent, so it does
 		// not stop when the agent does.
 		switch p.kind {
+		case "small", "constant":
+			// A tracker or metrics push, like clockwork.
+			g.flow(t, p, correlate.Flow{Peer: metricsSink, PeerPort: 443, PeerScope: correlate.ScopeExternal, Protocol: "tcp", DurationSeconds: -float64(1 + p.pid%40),
+				BytesOut: int64(20000 + rng.Intn(20000)), BytesIn: int64(600 + rng.Intn(400))})
+			if p.kind == "small" && t%60 == p.pid%60 { // hourly checkpoint
+				b := int64(200+rng.Intn(400)) << 20
+				g.flow(t, p, correlate.Flow{Peer: objectStore, PeerPort: 443, PeerScope: correlate.ScopeExternal, Protocol: "tcp", BytesOut: b, BytesIn: b / 800})
+			}
 		case "monitor":
 			if t%2 == 0 {
 				for _, q := range g.pods {

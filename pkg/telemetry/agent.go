@@ -77,6 +77,32 @@ func NewAgent(cfg Config) *Agent {
 	return a
 }
 
+// reportWaiting gives a pod that had not started its GPU request, and marks its
+// claims as unresolved, when this round attributes GPU use to it: the pod list
+// may be a moment older than the reading. It changes recs in place.
+func reportWaiting(recs []Record, byName map[[2]string]PodInfo, sources map[string]string) {
+	used := map[[2]string]bool{}
+	for _, r := range recs {
+		if r.Type == TypeGPUProcess || r.Type == TypeGPUUsage {
+			used[[2]string{r.Namespace, r.Pod}] = true
+		}
+	}
+	for i := range recs {
+		key := [2]string{recs[i].Namespace, recs[i].Pod}
+		if recs[i].Type != TypePod || !used[key] {
+			continue
+		}
+		p := byName[key]
+		if p.WaitingGPUs > 0 {
+			recs[i].GPURequest = ip(p.GPURequest + p.WaitingGPUs)
+		}
+		if p.WaitingClaims > 0 {
+			recs[i].UnresolvedClaims += p.WaitingClaims
+			sources[SourceKube] = StatePartial
+		}
+	}
+}
+
 // Collect runs one collection round and returns the records. The heartbeat of
 // the round is not among them: Run writes it after them. A source that
 // fails is logged and counted in the metrics; the other sources still report.
@@ -123,6 +149,7 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 				r.GPURequest = ip(p.GPURequest)
 				r.OwnerKind = p.OwnerKind
 				r.UnresolvedClaims = p.UnresolvedClaims
+				r.LostClaims = p.LostClaims
 				recs = append(recs, r)
 			}
 		}
@@ -246,6 +273,9 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 		state.Type, state.Source, state.State = TypeSourceState, SourceDCGM, StateOK
 		recs = append(recs, state)
 	}
+
+	// Both GPU sources were read by now.
+	reportWaiting(recs, byName, sources)
 
 	// Kept apart from recs: a round with nothing to report has a heartbeat
 	// and no records.

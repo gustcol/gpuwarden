@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Names of external objects the GPU rules depend on. They come from the NVIDIA
@@ -142,6 +143,8 @@ type DRAIndex struct {
 	// nvidiaClasses holds every collected class name: true when each object
 	// of that name selects NVIDIA's DRA driver and nothing else.
 	nvidiaClasses map[string]bool
+	// objects says which object each collected claim is, by namespace/name.
+	objects map[string]ClaimObject
 	// copies holds every claim or template object read under one name.
 	copies map[claimKey][]claimCopy
 	// gpuSpread says that a GPU ResourceSlice names no single node.
@@ -159,6 +162,56 @@ type claimKey struct {
 type claimCopy struct {
 	requests  []claimRequest
 	allocated map[string]bool
+	// hasAllocation says that the status shows an allocation at all.
+	hasAllocation bool
+}
+
+// ClaimObject says which object a collected ResourceClaim is.
+type ClaimObject struct {
+	UID     string
+	Created time.Time // zero when not readable
+	// Node is the one node the allocation is for, "" when it names none, or
+	// more than one, or cannot be judged.
+	Node string
+}
+
+// ClaimObject returns the collected ResourceClaim ns/name of the DRA API.
+func (x *DRAIndex) ClaimObject(ns, name string) (ClaimObject, bool) {
+	if x == nil {
+		return ClaimObject{}, false
+	}
+	o, ok := x.objects[ns+"/"+name]
+	return o, ok
+}
+
+func claimObject(r Resource) ClaimObject {
+	created, err := time.Parse(time.RFC3339, Str(r, "metadata", "creationTimestamp"))
+	if err != nil {
+		created = time.Time{}
+	}
+	return ClaimObject{UID: Str(r, "metadata", "uid"), Created: created, Node: allocationNode(r)}
+}
+
+// allocationNode reads status.allocation.nodeSelector. The terms are ORed, so
+// every one has to pin the same node by name, which is what the scheduler
+// writes for devices of one node.
+func allocationNode(claim Resource) string {
+	node := ""
+	terms := Slice(claim, "status", "allocation", "nodeSelector", "nodeSelectorTerms")
+	for _, term := range terms {
+		pinned := ""
+		for _, f := range Slice(term, "matchFields") {
+			values, _ := Map(f)["values"].([]any)
+			if Str(f, "key") == "metadata.name" && Str(f, "operator") == "In" && len(values) == 1 {
+				pinned, _ = values[0].(string)
+			}
+		}
+		if pinned == "" || node != "" && pinned != node {
+			return ""
+		}
+		node = pinned
+	}
+	return node
 }
 
 // claimRequest is one request of a claim with every way it can be met. A
@@ -223,33 +276,32 @@ func claimRequests(claimSpec map[string]any) []claimRequest {
 }
 
 // allocatedRequests names the requests that status.allocation of a claim shows
-// a device of NVIDIA's driver for. A subrequest counts for its request.
+// a device of NVIDIA's driver for. A subrequest is named both as
+// "request/subrequest" and as its request.
 func allocatedRequests(claim Resource) map[string]bool {
 	out := map[string]bool{}
 	for _, d := range Slice(claim, "status", "allocation", "devices", "results") {
 		if Str(d, "driver") == nvidiaGPUDriver {
-			request, _, _ := strings.Cut(Str(d, "request"), "/")
-			out[request] = true
+			full := Str(d, "request")
+			request, _, _ := strings.Cut(full, "/")
+			out[request], out[full] = true, true
 		}
 	}
 	return out
 }
 
 // selectsNVIDIA reports whether a DeviceClass can only match devices of
-// NVIDIA's GPU driver. Every selector has to compare device.driver with it, as
-// the whole expression or as one term of a chain of &&: the other terms only
-// narrow the match. NVIDIA's own classes are written that way:
+// NVIDIA's GPU driver. One selector has to compare device.driver with it, as
+// the whole expression or as one term of a chain of &&. A device has to match
+// every selector, so the other selectors and terms only narrow the match. NVIDIA's own classes are written that way:
 // https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu/tree/main/deployments/helm/dra-driver-nvidia-gpu/templates
-// Any other expression, and no selector, says nothing.
+// A class without such a selector says nothing.
 func selectsNVIDIA(class Resource) bool {
 	raw, _ := Map(class, "spec")["selectors"].([]any)
-	for _, item := range raw {
+	return slices.ContainsFunc(raw, func(item any) bool {
 		s, _ := item.(map[string]any)
-		if !slices.ContainsFunc(andTerms(Str(s, "cel", "expression")), isNVIDIADriverTerm) {
-			return false
-		}
-	}
-	return len(raw) > 0
+		return slices.ContainsFunc(andTerms(Str(s, "cel", "expression")), isNVIDIADriverTerm)
+	})
 }
 
 const nvidiaGPUDriver = "gpu.nvidia.com"
@@ -387,6 +439,7 @@ func NewDRAIndexDrivers(all []Resource, drivers []string) *DRAIndex {
 
 		nvidiaClasses: map[string]bool{},
 		copies:        map[claimKey][]claimCopy{},
+		objects:       map[string]ClaimObject{},
 	}
 	for _, r := range all {
 		// Only objects of the DRA API can excuse a finding.
@@ -411,7 +464,8 @@ func NewDRAIndexDrivers(all []Resource, drivers []string) *DRAIndex {
 			x.claims[r.Namespace()+"/"+r.Name()] = requestClasses(ClaimSpecOf(r))
 			if isDRA {
 				k := claimKey{false, r.Namespace() + "/" + r.Name()}
-				x.copies[k] = append(x.copies[k], claimCopy{claimRequests(ClaimSpecOf(r)), allocatedRequests(r)})
+				x.objects[k.name] = claimObject(r)
+				x.copies[k] = append(x.copies[k], claimCopy{claimRequests(ClaimSpecOf(r)), allocatedRequests(r), Map(r, "status", "allocation") != nil})
 			}
 		case "ResourceClaimTemplate":
 			x.templates[r.Namespace()+"/"+r.Name()] = requestClasses(ClaimSpecOf(r))
@@ -533,6 +587,32 @@ func (x *DRAIndex) AlwaysHolds(ns string, ref ClaimRef, request string, liveStat
 		}
 	}
 	return len(x.copies[key]) > 0
+}
+
+// LiveClaim says what a claim of a started pod in ns gives its containers.
+// takes holds, per container that names the claim, the request it asks for,
+// "" for the whole claim. Only the allocation in the claim's status gives a
+// GPU: gpu when a container takes a request with an NVIDIA device. unsure means
+// it may or may not: the claim cannot be read, has no allocation yet although
+// it could give a GPU, or no container takes its NVIDIA device. Only for
+// objects read from a cluster: a status in a file is whatever its author wrote.
+func (x *DRAIndex) LiveClaim(ns string, ref ClaimRef, takes []string) (gpu, unsure bool) {
+	if !x.ClaimKnown(ns, ref) {
+		return false, true
+	}
+	copies := x.copies[claimKey{false, ns + "/" + ref.Claim}]
+	if ref.Template != "" || len(copies) == 0 || slices.ContainsFunc(copies, func(c claimCopy) bool { return !c.hasAllocation }) {
+		return false, x.ClaimsUseGPU(ns, []ClaimRef{ref})
+	}
+	if !slices.ContainsFunc(copies, func(c claimCopy) bool { return len(c.allocated) > 0 }) {
+		return false, false
+	}
+	held := slices.ContainsFunc(takes, func(request string) bool {
+		return !slices.ContainsFunc(copies, func(c claimCopy) bool {
+			return len(c.allocated) == 0 || request != "" && !c.allocated[request]
+		})
+	})
+	return held, !held
 }
 
 // ClaimKnown reports whether the claim or template a reference names was

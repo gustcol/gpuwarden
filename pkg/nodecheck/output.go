@@ -10,6 +10,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/gustcol/gpuwarden/internal/unseen"
 )
 
 // The output formats.
@@ -133,5 +135,5 @@ func clean(s string, max int) string {
 // JSON is the json format.
 func JSON(rep Report) ([]byte, error) {
 	data, err := json.MarshalIndent(rep, "", "  ")
-	return append(data, '\n'), err
+	return append(unseen.JSON(data), '\n'), err
 }

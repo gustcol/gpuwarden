@@ -12,11 +12,11 @@ import (
 )
 
 const draPods = `{"items":[
- {"metadata":{"uid":"1","name":"shared","namespace":"t"},"spec":{"nodeName":"n1","containers":[{"resources":{"limits":{"nvidia.com/gpu.shared":"1"}}}]},"status":{"phase":"Running"}},
- {"metadata":{"uid":"2","name":"dra-tpl","namespace":"t"},"spec":{"nodeName":"n1","containers":[{}],"resourceClaims":[{"name":"g","resourceClaimTemplateName":"one-gpu"}]},"status":{"phase":"Running"}},
- {"metadata":{"uid":"3","name":"dra-claim","namespace":"t"},"spec":{"nodeName":"n1","containers":[{}],"resourceClaims":[{"name":"g","resourceClaimName":"my-gpu"}]},"status":{"phase":"Running"}},
- {"metadata":{"uid":"4","name":"nic","namespace":"t"},"spec":{"nodeName":"n1","containers":[{}],"resourceClaims":[{"name":"n","resourceClaimName":"my-nic"}]},"status":{"phase":"Running"}},
- {"metadata":{"uid":"5","name":"cpu","namespace":"t"},"spec":{"nodeName":"n1","containers":[{}]},"status":{"phase":"Running"}}]}`
+ {"metadata":{"uid":"1","name":"shared","namespace":"t"},"spec":{"nodeName":"n1","containers":[{"resources":{"limits":{"nvidia.com/gpu.shared":"1"}}}]},"status":{"startTime":"2026-01-01T00:00:01Z","phase":"Running","containerStatuses":[{"state":{"running":{}}}]}},
+ {"metadata":{"uid":"2","name":"dra-tpl","namespace":"t"},"spec":{"nodeName":"n1","containers":[{"resources":{"claims":[{"name":"g"}]}}],"resourceClaims":[{"name":"g","resourceClaimTemplateName":"one-gpu"}]},"status":{"startTime":"2026-01-01T00:00:01Z","phase":"Running","resourceClaimStatuses":[{"name":"g","resourceClaimName":"dra-tpl-g"}],"containerStatuses":[{"state":{"running":{}}}]}},
+ {"metadata":{"uid":"3","name":"dra-claim","namespace":"t"},"spec":{"nodeName":"n1","containers":[{"resources":{"claims":[{"name":"g"}]}}],"resourceClaims":[{"name":"g","resourceClaimName":"my-gpu"}]},"status":{"startTime":"2026-01-01T00:00:01Z","phase":"Running","containerStatuses":[{"state":{"running":{}}}]}},
+ {"metadata":{"uid":"4","name":"nic","namespace":"t"},"spec":{"nodeName":"n1","containers":[{"resources":{"claims":[{"name":"n"}]}}],"resourceClaims":[{"name":"n","resourceClaimName":"my-nic"}]},"status":{"startTime":"2026-01-01T00:00:01Z","phase":"Running","containerStatuses":[{"state":{"running":{}}}]}},
+ {"metadata":{"uid":"5","name":"cpu","namespace":"t"},"spec":{"nodeName":"n1","containers":[{}]},"status":{"startTime":"2026-01-01T00:00:01Z","phase":"Running","containerStatuses":[{"state":{"running":{}}}]}}]}`
 
 const draObjects = `
 apiVersion: resource.k8s.io/v1
@@ -36,8 +36,15 @@ spec: {spec: {devices: {requests: [{name: g, exactly: {deviceClassName: gpu.nvid
 ---
 apiVersion: resource.k8s.io/v1
 kind: ResourceClaim
-metadata: {name: my-gpu, namespace: t}
+metadata: {name: my-gpu, namespace: t, creationTimestamp: "2026-01-01T00:00:00Z"}
 spec: {devices: {requests: [{name: g, exactly: {deviceClassName: gpu.nvidia.com}}]}}
+status: {allocation: {nodeSelector: {nodeSelectorTerms: [{matchFields: [{key: metadata.name, operator: In, values: [n1]}]}]}, devices: {results: [{request: g, driver: gpu.nvidia.com, pool: p, device: d0}]}}}
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaim
+metadata: {name: dra-tpl-g, namespace: t, creationTimestamp: "2026-01-01T00:00:00Z"}
+spec: {devices: {requests: [{name: g, exactly: {deviceClassName: gpu.nvidia.com}}]}}
+status: {allocation: {nodeSelector: {nodeSelectorTerms: [{matchFields: [{key: metadata.name, operator: In, values: [n1]}]}]}, devices: {results: [{request: g, driver: gpu.nvidia.com, pool: p, device: d0}]}}}
 ---
 apiVersion: resource.k8s.io/v1
 kind: ResourceClaim
