@@ -781,7 +781,7 @@
           "id": "collect-command",
           "title": "Collect command and manifests",
           "summary": "One command that runs the collectors and writes event files, with deployment manifests that grant no write access.",
-          "status": "active",
+          "status": "done",
           "scenarios": [
             "S1",
             "S2",

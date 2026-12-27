@@ -54,7 +54,7 @@ func ReadTree(dir string, now time.Time, st *Stats) (Tree, error) {
 	if s, err := readSmall(dir, cpusetFile); err == nil {
 		all = cpuCount(s)
 	}
-	dirs := 0
+	dirs, known := 0, false
 	err := fs.WalkDir(root, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			if p == "." {
@@ -69,6 +69,9 @@ func ReadTree(dir string, now time.Time, st *Stats) (Tree, error) {
 		if dirs++; dirs > maxDirs {
 			return errTooBig
 		}
+		// Where the kubelet and Slurm put their cgroups.
+		base := path.Base(p)
+		known = known || base == "kubepods" || strings.HasSuffix(base, "kubepods.slice") || strings.HasSuffix(base, "slurmstepd.scope")
 		g, ok, why := workload(p)
 		if why != "" {
 			st.skip(why)
@@ -113,6 +116,11 @@ func ReadTree(dir string, now time.Time, st *Stats) (Tree, error) {
 		t.Groups[p] = g
 		return fs.SkipDir // the counters include everything below
 	})
+	// A node without pods or jobs still has these, so without them the root is
+	// probably not the one of the node.
+	if err == nil && !known && len(t.Groups) == 0 {
+		st.skip("no cgroup of Kubernetes or Slurm was found below --cgroup-root, so nothing is known about pods and jobs")
+	}
 	return t, err
 }
 

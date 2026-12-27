@@ -30,6 +30,15 @@ var errLine = regexp.MustCompile(`^line [0-9]+`)
 // flow records join the network layer, and login and job records feed XLR-007.
 // Other kinds are counted and not used.
 func (d *Dataset) LoadEvents(path string) error {
+	// Whoever names a file asks for the rules that read events.
+	d.askAccounts, d.askCPU = true, true
+	return d.LoadCollectedEvents(path)
+}
+
+// LoadCollectedEvents reads an event file of a collection. A collection holds
+// what somebody collects anyway, so the file alone asks for no rule: see
+// ExpectLogins and ExpectUsage.
+func (d *Dataset) LoadCollectedEvents(path string) error {
 	d.given["events"] = true
 	name := SafeText(filepath.Base(path))
 	fail := func(err error) error {
@@ -57,7 +66,7 @@ func (d *Dataset) LoadEvents(path string) error {
 // AddEvents adds records that are already in memory (tests and the synthetic
 // scenarios). Line numbers count from 1 in the order given.
 func (d *Dataset) AddEvents(label string, evs []events.Event) error {
-	d.given["events"] = true
+	d.given["events"], d.askAccounts, d.askCPU = true, true, true
 	return d.addEvents(d.source(label), evs)
 }
 

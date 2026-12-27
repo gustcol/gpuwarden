@@ -123,7 +123,8 @@ a pod to its Job needs the audit log to hold the response object, or a pod name
 in the record: at level `Metadata` a pod that the job controller made with
 `generateName` never gets its Job's `jobId`. A Job made
 by a CronJob has the CronJob controller. `gpus` is -1 for DRA claims, whose
-devices are not in the pod. A create that is in the audit log but not in the
+devices are not in the pod. That is noted and does not make the output
+incomplete. A quantity that cannot be read gives -1 too, and exit 3. A create that is in the audit log but not in the
 saved objects, such as a deleted pod, is written with `source` `kube_audit` and
 `gpus` -1, and noted.
 
