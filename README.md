@@ -89,7 +89,7 @@ podman run --rm --network none --read-only --cap-drop all \
 | NVIDIA AI Cluster Runtime | GPUWarden as a validator, run in AICR v1.5.0 on kind without GPUs |
 | NetObserv | `gpuwarden flows` converts its Kafka or Loki export for `correlate`. Tried on a lab cluster |
 | NVIDIA AI Cloud Validation Suite | GPUWarden as a step in the suite |
-| Kubernetes admission, Kyverno, Compliance Operator | [Five single-object checks](docs/GUIDE.md#admission-and-compliance-policies) as policies. The first two tried on kind, the third not run by the operator |
+| Kubernetes admission, Kyverno, Compliance Operator | [Five single-object checks](docs/GUIDE.md#admission-and-compliance-policies) as policies. The first two tried on kind, the third on a single-node OKD 4.20 cluster |
 | Meta GCM | `node-check` as a [GCM health check](docs/INTEGRATIONS.md#inside-meta-gcm), tried in a container with made-up node data |
 | Your own Go program | The [`pkg/scan`](docs/EMBEDDING.md) package |
 

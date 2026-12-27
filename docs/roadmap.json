@@ -966,12 +966,10 @@
         {
           "id": "int-policy-pack-openshift",
           "title": "Policies for the OpenShift Compliance Operator",
-          "summary": "The same five checks for the OpenShift Compliance Operator. The rules load, but the operator has not run them yet.",
-          "status": "next",
+          "summary": "The same five checks for the OpenShift Compliance Operator. On a single-node OKD 4.20 cluster each failed on the bad examples and passed on the good ones. Not run on Red Hat OpenShift.",
+          "status": "done",
           "scenarios": [],
-          "needs": [
-            "OpenShift lab cluster"
-          ],
+          "needs": [],
           "done_when": "The operator runs the five rules on OpenShift. Each fails on the bad examples and passes on the good ones."
         },
         {
