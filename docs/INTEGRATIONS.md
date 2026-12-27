@@ -1551,7 +1551,8 @@ matter, and one foreign record anywhere in it is enough to leave it alone.
 ```
 gpuwarden scan --live --ocsf scan.jsonl
 gpuwarden anomaly --in telemetry.jsonl --ocsf anomaly.jsonl
-gpuwarden correlate --telemetry telemetry.jsonl --flows flows.jsonl --ocsf correlate.jsonl
+gpuwarden correlate --telemetry telemetry.jsonl --flows flows.jsonl --ocsf correlate.jsonl \
+  --platform-namespaces gpu-operator
 ```
 
 Why 1.3.0: Amazon Security Lake

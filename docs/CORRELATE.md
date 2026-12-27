@@ -195,7 +195,9 @@ run incomplete.
 reads only the login and job events of `--events`.
 
 Platform pods of the GPU Operator are exempt from XLR-001 the same way they
-are from ANM-001.
+are from ANM-001. The exemption goes by namespace and pod name, so reserve both
+`gpu-operator` and `nvidia-gpu-operator` with an admission policy, also the one
+you don't use: a tenant who can create it can copy the names.
 
 A device plugin or exporter installed in another namespace, such as
 `kube-system`, is reported. If tenants cannot create pods there, name it with
@@ -203,8 +205,9 @@ A device plugin or exporter installed in another namespace, such as
 namespace then is no XLR-001 evidence, as long as every record of the pod says
 that a DaemonSet owns it. A note names the pods, and `declaredPlatformPods` in
 the JSON report lists all of them. GPU usage
-attributed to the pod still counts, and no other rule changes. This option is
-about pods; `--platform-tenants` is about who may talk to whom (XLR-004).
+attributed to the pod still counts. XLR-005 reads the declaration too, when it
+looks at who holds a [shared GPU](#shared-gpus-and-xlr-005). No other rule
+changes. This option is about pods; `--platform-tenants` is about who may talk to whom (XLR-004).
 [TELEMETRY.md](TELEMETRY.md#anomaly-model) says what the declaration trusts.
 
 `--host-allow` names host processes that may hold a GPU outside a job. An
@@ -1102,7 +1105,8 @@ Not checked, confirm on lab cluster:
 - A flat job that also pushes metrics to an outside address at fixed intervals
   has two of the three mining signals and is reported at medium.
   `--known-peers` takes the metrics address out; nothing else tells the two
-  apart.
+  apart. Name it only if the address is yours alone, see
+  [GPU miners](#gpu-miners).
 - With `--scontrol-jobs`, short bursts are weak evidence. A job that uses
   another job's GPU for less than `--min-rounds` rounds at a time gets at most
   a low finding, which `--fail-on medium` lets through, and use in no job that
@@ -1144,8 +1148,17 @@ receive, the finding says how much was sent and received, and how many
 workloads of how many namespaces send such flows there. It changes nothing: a
 miner can pad what it sends at no cost. So check who runs the address. Only if
 it is your own tracker or metrics server, declare it with `--known-peers`, which
-takes it out of the regular flows. A DNS name that is on none of your lists
-reads `unlisted-name`, so look the name up in your flow records.
+takes it out of the regular flows and lowers such a finding to low. A DNS name that is
+on none of your lists reads `unlisted-name`, so look the name up in your flow
+records.
+
+**Name only an address that is yours alone.** `--known-peers` covers everybody
+who sends to it. Behind a shared front, such as a CDN or a hosted tracking
+service, a miner can use the same address as your jobs, and naming it drops the
+miner to low too: the test `TestGPUMinerBehindANamedSharedPeer` shows it on a
+made-up recording. With such an address, leave it unnamed and accept the medium finding, or send your
+metrics through a proxy of your own that forwards to your tracker and nowhere
+else, and name the proxy.
 
 A pool on your [lists](GUIDE.md#operator-lists) counts also when it is in
 `--known-peers`, and a note says that the two disagree.

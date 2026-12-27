@@ -101,7 +101,8 @@ required. Every input flag may be repeated.
   --known-peers peers you expect, as address or address:port. XLR-002 leaves them out, and
                XLR-004 does not count one without a pod or node as an end it could not resolve.
                Name your trackers and metrics servers here: a steady job that pushes to one
-               looks like a miner to XLR-002 (docs/CORRELATE.md#gpu-miners).
+               looks like a miner to XLR-002. Name only an address that is yours alone: a
+               miner behind the same address drops to low (docs/CORRELATE.md#gpu-miners).
   --platform-namespaces namespaces you declare to be platform components, as for scan. XLR-001
                then does not take the GPU process of a DaemonSet pod there, such as a device
                plugin or exporter, as use without an allocation; a note names the pod. GPU usage
