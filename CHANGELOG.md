@@ -79,7 +79,8 @@ the text of the GitHub release. The version rules are in
   run was incomplete, and in `unmapped.events` how many events it wrote.
 - `gpuwarden events` turns saved records into events: jobs from `sacct` and
   from Kubernetes API output, who created them from the audit log, accepted SSH
-  logins, and process starts with their Slurm job. No rule reads them yet. See
+  logins, and process starts with their Slurm job. XLR-007 reads the jobs and
+  logins, and no rule reads the process starts yet. See
   [Saved records](docs/events-schema.md#saved-records).
 - `gpuwarden events --from rdma` reads the RDMA port counters of a node and the owner
   of each queue pair from saved `rdma resource show -j` output, and `correlate

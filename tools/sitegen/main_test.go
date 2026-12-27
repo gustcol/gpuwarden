@@ -75,6 +75,19 @@ func TestEveryCatalogueReachesTheSite(t *testing.T) {
 	}
 }
 
+// README.md says how many rules there are, in the badge and in the text.
+func TestRuleCountInReadme(t *testing.T) {
+	const old = `<img src="https://img.shields.io/badge/rules-9-d42a20" alt="9 rules">` + "\n24 hours, settings against 9 rules."
+	got, err := readmeRules([]byte(old), 124)
+	want := strings.ReplaceAll(strings.ReplaceAll(old, "9 rules", "124 rules"), "rules-9-", "rules-124-")
+	if err != nil || string(got) != want {
+		t.Errorf("got %s, %v", got, err)
+	}
+	if _, err := readmeRules([]byte("settings against 9 rules"), 124); err == nil {
+		t.Error("a README without the badge passed")
+	}
+}
+
 // The page's descriptions say how many rules there are.
 func TestRuleCountInDescriptions(t *testing.T) {
 	rows, err := ruleRows()
