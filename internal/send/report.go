@@ -137,6 +137,19 @@ func (f fields) namespace() string {
 	return ""
 }
 
+// group is whose share of the limit a finding takes: its namespace, and
+// without one the tenant it names, which for a Slurm job is its account or
+// user. The NUL keeps a tenant apart from a namespace of the same name.
+func (f fields) group() string {
+	if ns := f.namespace(); ns != "" {
+		return ns
+	}
+	if tenant := f.unmapped("tenant"); tenant != "" {
+		return "\x00" + tenant
+	}
+	return ""
+}
+
 // Report is what one file holds.
 type Report struct {
 	Command, Version string
@@ -371,7 +384,7 @@ func Read(in io.Reader) (Report, error) {
 					rank = ranks - 1
 				}
 				e.uid = f.FindingInfo.UID
-				kept.add(rank, f.namespace(), e)
+				kept.add(rank, f.group(), e)
 			case KindNotJudged:
 				r.NotJudged++
 				kept.add(rankOther, "", e)
