@@ -125,7 +125,7 @@ func TestReadAnomalyAndCorrelate(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := read(t, data)
-	if r.Command != "correlate" || r.Findings != 1 || r.NotJudged != 4 || !r.Complete() { // XLR-006 has no lists and XLR-020 to XLR-022 no RDMA records, which is no gap for the exit code
+	if r.Command != "correlate" || r.Findings != 1 || r.NotJudged != 5 || !r.Complete() { // XLR-006 has no lists, XLR-020 to XLR-022 no RDMA records and XLR-030 no events, which is no gap for the exit code
 		t.Fatalf("correlate: %+v", r)
 	}
 	// The rules that had no input raise no alert: only the finding does.
@@ -138,7 +138,7 @@ func TestReadAnomalyAndCorrelate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if quiet := read(t, data); quiet.NotJudged != 4 || len(bodies(t, alertmanagerRequests(quiet, Meta{Now: runAt}, time.Hour))) != 0 {
+	if quiet := read(t, data); quiet.NotJudged != 5 || len(bodies(t, alertmanagerRequests(quiet, Meta{Now: runAt}, time.Hour))) != 0 {
 		t.Errorf("a complete run without findings: %+v", quiet)
 	}
 	body := string(bodies(t, otlpRequests(r, Meta{Now: runAt}))[0])

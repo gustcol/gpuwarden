@@ -112,7 +112,8 @@ type Flow struct {
 	PeerPod       string  `json:"peerPod,omitempty"`
 	PeerTenant    string  `json:"peerTenant,omitempty"`
 	Verdict       string  `json:"verdict,omitempty"` // forwarded, dropped
-	Bytes         *uint64 `json:"bytes,omitempty"`   // nil when the source has no byte count
+	Bytes         *uint64 `json:"bytes,omitempty"`   // sent to the destination; nil when the source has no byte count
+	BytesReceived *uint64 `json:"bytesReceived,omitempty"`
 	Packets       *uint64 `json:"packets,omitempty"`
 	Connections   int     `json:"connections,omitempty"`
 	WindowSeconds int     `json:"windowSeconds,omitempty"`

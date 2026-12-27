@@ -491,6 +491,9 @@ func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
 		if x.PodUID != "" {
 			parts = append(parts, "podUid", x.PodUID)
 		}
+		if x.UnlistedNames > 0 {
+			parts = append(parts, strconv.Itoa(x.UnlistedNames))
+		}
 		uid := identity(parts...)
 		if taken[uid] {
 			uid = identity(append(parts, f.Window.Start.UTC().Format(time.RFC3339Nano))...)
@@ -547,6 +550,9 @@ func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
 		if x.PID != nil {
 			e.Unmapped["pid"] = *x.PID
 		}
+		if x.UnlistedNames > 0 {
+			e.Unmapped["unlisted_names"] = x.UnlistedNames
+		}
 		if n := texts(f.Notes); len(n) > 0 {
 			e.Unmapped["notes"] = n
 		}
@@ -602,6 +608,12 @@ func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
 			notEvaluated = append(notEvaluated, id)
 			add("not_evaluated", id, id+" was not evaluated", []string{"it needs RDMA records, given with --rdma"})
 		}
+	}
+	// So is the CPU rule without --events.
+	if !slices.ContainsFunc(rep.Rules, func(r correlate.RuleStatus) bool { return r.ID == correlate.IDCPUMiner }) {
+		notEvaluated = append(notEvaluated, correlate.IDCPUMiner)
+		add("not_evaluated", correlate.IDCPUMiner, correlate.IDCPUMiner+" was not evaluated",
+			[]string{"it needs CPU use records, given with --events"})
 	}
 	for _, l := range rep.Layers {
 		said := texts(append([]string{l.Reason}, l.Notes...))

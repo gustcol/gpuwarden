@@ -24,6 +24,9 @@ const eventsUsage = `usage: gpuwarden events --from <source> --in <file>... --ou
                         [--sacct-tz UTC] [--log-year n] [--log-tz UTC] [--allow-skipped]
        gpuwarden events --from rdma --node <name> --out <rdma.jsonl>
                         [--qp <qp.json>] [--cm-id <cmid.json>] [--root /]
+       gpuwarden events --from node --node <name> --out <events.jsonl> [--cadvisor <file>]...
+                        [--cgroup-root /sys/fs/cgroup [--interval 60s] [--samples 2]]
+                        [--ss <time>=<file>]... [--cluster-cidr list]... [--allow-skipped]
 
 Turns saved scheduler and host output into event records (docs/events-schema.md,
 "Saved records"). It reads the files it is given and contacts nothing. No
@@ -39,16 +42,31 @@ has run on the output of a real cluster.
           rdma           the RDMA port counters of this node and, from saved
                          iproute2 output, the owner of each queue pair and
                          connection ID
-  --in        may be repeated, except for ps. Not used with rdma
+          node           CPU use per pod and Slurm job, bytes sent per pod and
+                         connections of one node (docs/CORRELATE.md#node-records).
+                         Numbers, addresses and Kubernetes names only
+  --in        may be repeated, except for ps. Not used with rdma and node
   --audit     Kubernetes audit log (JSON lines), with --from kube
-  --node      the node a ps or auditd file was saved on, or this node for rdma,
-              spelled as in the other inputs
+  --node      the node a ps or auditd file was saved on or the node records are
+              of, or this node for rdma, spelled as in the other inputs
   --listpids  scontrol listpids output of the same node and moment, with --from ps
   --log-year  year of the first line of an sshd-log file without a year
   --out       where to write, or - for stdout. A regular file, readable by you only (0600)
   --qp        saved output of rdma resource show qp -j
   --cm-id     saved output of rdma resource show cm_id -j
   --root      the root folder of the node, to read sys and proc below it (default /)
+
+For --from node, give at least one of these:
+
+  --cadvisor      saved answer of the kubelet's /metrics/cadvisor. Give two or more,
+                  taken at different times
+  --cgroup-root   a cgroup v2 root, read --samples times, --interval apart
+  --ss            output of: ss -tniO --cgroup, as time=file, for example
+                  2026-03-02T06:00:00Z=ss-0600.txt. Give two or more. In a pod
+                  network namespace that is the sockets of the pod only. Connections
+                  that open and close between two polls are not seen
+  --cluster-cidr  address ranges inside the cluster, so that peers in them are not
+                  "outside"
 
 For --from rdma, run on the node, in the host PID namespace, one after another:
 
@@ -85,6 +103,13 @@ func runEvents(args []string) int {
 	logTZ := fs.String("log-tz", "UTC", "")
 	logYear := fs.Int("log-year", 0, "")
 	allowSkipped := fs.Bool("allow-skipped", false, "")
+	var src nodeSources
+	fs.Var(&src.cadvisor, "cadvisor", "")
+	fs.Var(&src.ss, "ss", "")
+	fs.Var(&src.cluster, "cluster-cidr", "")
+	fs.StringVar(&src.cgroupRoot, "cgroup-root", "", "")
+	fs.DurationVar(&src.interval, "interval", time.Minute, "")
+	fs.IntVar(&src.samples, "samples", 2, "")
 	usageError := func(msg string) int {
 		fmt.Fprintln(os.Stderr, "error:", safeText(msg))
 		fmt.Fprintln(os.Stderr, asProg(eventsUsage))
@@ -98,16 +123,27 @@ func runEvents(args []string) int {
 		return usageError(err.Error())
 	}
 	live := *from == "rdma"
-	hostFile := *from == "ps" || *from == "auditd" || live
+	noIn := live || *from == "node"
+	hostFile := *from == "ps" || *from == "auditd" || noIn
+	nodeFlag := false
+	fs.Visit(func(f *flag.Flag) {
+		nodeFlag = nodeFlag || slices.Contains([]string{"cadvisor", "ss", "cluster-cidr", "cgroup-root", "interval", "samples"}, f.Name)
+	})
 	switch {
-	case fs.NArg() > 0 || (len(in) == 0) != live || *out == "":
-		return usageError("--from and --out are required, and --in except with --from rdma")
+	case fs.NArg() > 0 || (len(in) == 0) != noIn || *out == "":
+		return usageError("--from and --out are required, and --in except with --from rdma and node")
+	case nodeFlag && *from != "node":
+		return usageError("--cadvisor, --cgroup-root, --interval, --samples, --ss and --cluster-cidr go with --from node")
+	case *from == "node" && len(src.cadvisor) == 0 && len(src.ss) == 0 && src.cgroupRoot == "":
+		return usageError("--from node needs --cadvisor, --cgroup-root or --ss")
+	case src.interval < time.Second || src.interval > time.Hour || src.samples < 2 || src.samples > 10_000:
+		return usageError("--interval is from 1s to 1h, and --samples from 2 to 10000")
 	case !live && (*qp != "" || *cmid != "" || *root != ""):
 		return usageError("--qp, --cm-id and --root go with --from rdma")
 	case len(audit) > 0 && *from != "kube":
 		return usageError("--audit goes with --from kube")
 	case hostFile != (*node != "") || len(*node) > 253:
-		return usageError("--node is required with --from ps, auditd and rdma, and only there")
+		return usageError("--node is required with --from ps, auditd, rdma and node, and only there")
 	case *listpids != "" && *from != "ps":
 		return usageError("--listpids goes with --from ps")
 	case *from == "ps" && len(in) != 1:
@@ -175,6 +211,11 @@ func runEvents(args []string) int {
 	if failed != "" {
 		return fail(failed, err)
 	}
+	if *from == "node" {
+		if what, err := src.check(*out); err != nil {
+			return fail(what, err)
+		}
+	}
 
 	var evs []events.Event
 	var st records.Stats
@@ -200,8 +241,13 @@ func runEvents(args []string) int {
 			*root = "/"
 		}
 		evs, st.NotJudged = rdma.Collect(rdma.Input{Root: *root, Node: *node, QP: *qp, CMID: *cmid, Version: version, CollectNow: time.Now().UTC()})
+	case "node":
+		var what string
+		if evs, st, what, err = src.records(*node); err != nil {
+			return fail(what, err)
+		}
 	default:
-		return usageError("--from must be sacct, kube, sshd-journal, sshd-log, ps, auditd or rdma")
+		return usageError("--from must be sacct, kube, sshd-journal, sshd-log, ps, auditd, rdma or node")
 	}
 	if err != nil {
 		return fail(*from, err)

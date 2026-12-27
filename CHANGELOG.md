@@ -74,9 +74,32 @@ the text of the GitHub release. The version rules are in
   [Lustre servers](docs/GUIDE.md#lustre-servers). The scan is incomplete when
   a file does not hold the whole command output or a setting can't be judged,
   such as an ID offset or capabilities set with `enable_cap_mask`.
+- `gpuwarden events --from node` writes records of one node: CPU use per pod and
+  Slurm job (saved kubelet metrics or a cgroup v2 tree), bytes sent per pod,
+  and connections from saved `ss` output. `gpuwarden correlate --events` reads
+  them. See [node records](docs/CORRELATE.md#node-records). Not tried on a
+  production node.
+- New rule XLR-030: a pod or Slurm job without a GPU that keeps its CPUs at
+  their limit and has a connection to a pool on your list, or a long quiet one
+  to outside. Where no limit is known, a core or more for that long counts with
+  the same connections. A static pod that contacts a listed pool is a low
+  XLR-002 finding on its node. XLR-030 runs only with `--events`. A data preparation job that keeps an
+  idle connection to a tracker is reported too, as low.
+- A flow record can carry the DNS name of its peer (`peerName`), which is
+  matched against your pool list.
 
 ### Changed
 
+- `correlate` no longer shows a DNS name from the input unless it is on your
+  pool list or in `--known-peers`. Other names are counted and read
+  `unlisted-name`. A listed name is shown in lower case, and an address without
+  its IPv6 zone.
+- A flow record without `bytesOut` or `bytesIn` now means "unknown", not 0.
+  When no record says what was sent, XLR-003 is not evaluated. XLR-002 no
+  longer checks a flow without both counts for regular small traffic, and says
+  how many there were.
+- Every `correlate --ocsf` run without `--events` has one more event, which
+  says that XLR-030 was not evaluated.
 - `gpuwarden attest verify` has now checked a real NVIDIA token, with claims
   version 4.0, from a rented VM with a confidential GPU. The code did not need a
   change. See [the lab notes](docs/GPU-LAB.md#session-3-confidential-gpu-vm).

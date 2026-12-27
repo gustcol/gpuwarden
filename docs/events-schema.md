@@ -6,13 +6,21 @@ The machine readable schema is [events.schema.json](events.schema.json), and
 the Go types are in `pkg/events`.
 
 `gpuwarden events` writes `job`, `login` and `proc` events from saved files
-([Saved records](#saved-records)), and `rdma_counter`, `rdma_resource` and
+([Saved records](#saved-records)), `rdma_counter`, `rdma_resource` and
 `heartbeat` events with `--from rdma`
-([RDMA records](CORRELATE.md#rdma-records)). The agent puts the `heartbeat`
-payload in its
+([RDMA records](CORRELATE.md#rdma-records)), and `usage` and `flow` events with
+`--from node` ([node records](CORRELATE.md#node-records)). The agent puts the
+`heartbeat` payload in its
 [telemetry records](telemetry-schema.md#heartbeat-source-agent), with a `runId`
 that is new each time the agent starts. Nothing writes the other kinds yet, and
 no rule reads `job`, `login` or `proc` events yet. The examples below are made up.
+
+`gpuwarden correlate --events` reads `usage` and `flow` events. In both, `time`
+is the end of the window of `windowSeconds`. In a `flow` event, `bytes` is what
+the source sent to the destination and `bytesReceived` what came back. A count
+that is left out is unknown, not 0. A `usage` or `flow` event of source `cgroup`
+or `ss` that has no `pod`, `podUid` or `jobId` is of a pod that cannot be named
+(a static pod).
 
 ## Common fields
 

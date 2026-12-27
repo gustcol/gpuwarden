@@ -27,7 +27,7 @@ type multiFlag []string
 func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
-const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]... [--sacct <sacct.txt>]... [--flows <flows.jsonl>]...
+const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]... [--sacct <sacct.txt>]... [--flows <flows.jsonl>]... [--events <events.jsonl>]...
                            [--scontrol-jobs <jobs.txt>]... [--scontrol-pids node=<pids.txt>]... [--gpu-index-nodes list]
                            [--gpu-constrained-nodes list]
                            [--skew 30s] [--sacct-tz UTC] [--sacct-span S/E] [--slurm-metrics <file>]... [--platform-tenants a,b] [--slurm-nodes list] [--host-allow /path,name]
@@ -39,7 +39,7 @@ const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]..
 
 Joins saved records from four layers and runs the cross-layer rules XLR-001 to
 XLR-005 (docs/CORRELATE.md), XLR-006 when --lists holds GPU shares, XLR-020 to
-XLR-022 with --rdma, and XLR-040 on the heartbeat records of the agent. It
+XLR-022 with --rdma, XLR-030 with --events, and XLR-040 on the heartbeat records of the agent. It
 reads the files it is given and contacts nothing. At least one input is
 required. Every input flag may be repeated.
 
@@ -58,6 +58,8 @@ required. Every input flag may be repeated.
                the sacct output does not lack running jobs (docs/CORRELATE.md#slurm-metrics).
   --flows      flow records, JSON lines (docs/flows-schema.md). gpuwarden flows converts NetObserv exports.
   --rdma       RDMA records of gpuwarden events --from rdma (port counters and resource owners).
+  --events     records of gpuwarden events --from node (docs/events-schema.md): CPU use per pod and
+               job (XLR-030) and connections.
   --scontrol-jobs saved output of: scontrol -d show job --json (Slurm 24.11 or later; the
                text form is refused). With --sacct, XLR-001 then judges GPU use per job on Slurm.
   --scontrol-pids saved output of scontrol listpids on one node, as node=file. It names the job
@@ -104,8 +106,9 @@ func runCorrelate(args []string) (code int) {
 	fs.SetOutput(io.Discard)
 	var telem multiFlag
 	fs.Var(&telem, "telemetry", "")
-	var sacct, flows, rdmaFiles multiFlag
+	var sacct, flows, rdmaFiles, eventFiles multiFlag
 	fs.Var(&rdmaFiles, "rdma", "")
+	fs.Var(&eventFiles, "events", "")
 	fs.Var(&sacct, "sacct", "")
 	fs.Var(&flows, "flows", "")
 	var slurmMetrics multiFlag
@@ -147,7 +150,7 @@ func runCorrelate(args []string) (code int) {
 		fmt.Fprintln(os.Stderr, asProg(correlateUsage))
 		return 2
 	}
-	if fs.NArg() > 0 || (len(telem) == 0 && len(sacct) == 0 && len(flows) == 0 && len(rdmaFiles) == 0) || (*format != "text" && *format != "json") {
+	if fs.NArg() > 0 || (len(telem) == 0 && len(sacct) == 0 && len(flows) == 0 && len(rdmaFiles) == 0 && len(eventFiles) == 0) || (*format != "text" && *format != "json") {
 		fmt.Fprintln(os.Stderr, asProg(correlateUsage))
 		return 2
 	}
@@ -221,7 +224,7 @@ func runCorrelate(args []string) (code int) {
 		return 2
 	}
 
-	inputs := slices.Concat(telem, rdmaFiles, sacct, slurmMetrics, flows, scontrolJobs, listFiles, multiFlag{*jsonPath, *metrics.path})
+	inputs := slices.Concat(telem, rdmaFiles, sacct, slurmMetrics, flows, eventFiles, scontrolJobs, listFiles, multiFlag{*jsonPath, *metrics.path})
 	for _, v := range scontrolPids {
 		_, file, _ := strings.Cut(v, "=")
 		inputs = append(inputs, file)
@@ -312,6 +315,9 @@ func runCorrelate(args []string) (code int) {
 	}
 	for _, p := range rdmaFiles {
 		warn(ds.LoadRDMA(p))
+	}
+	for _, p := range eventFiles {
+		warn(ds.LoadEvents(p))
 	}
 	for _, p := range scontrolJobs {
 		warn(ds.LoadScontrolJobs(p, loc))

@@ -421,7 +421,7 @@ func ruleHiddenMiner(ix *index) ruleOut {
 		Port int
 	}
 	byPeer := map[peerKey][]int{}
-	known := 0
+	known, noSize := 0, 0
 	for i, f := range ix.flows {
 		// A sampled record holds about one byte in N of what was sent.
 		small := ix.cfg.BeaconMaxBytes
@@ -429,6 +429,11 @@ func ruleHiddenMiner(ix *index) ruleOut {
 			small /= *s
 		}
 		if f.PeerScope != ScopeExternal || f.Peer == "" || f.BytesOut+f.BytesIn > small {
+			continue
+		}
+		// Without both counts a flow cannot be called small.
+		if f.NoOut || f.NoIn {
+			noSize++
 			continue
 		}
 		if ix.knownPeer(f) {
@@ -450,6 +455,9 @@ func ruleHiddenMiner(ix *index) ruleOut {
 			listed := false
 			if l := ix.cfg.Lists; l != nil {
 				_, listed = l.Peer(pk.Peer, pk.Port)
+				if !listed {
+					_, listed = l.Peer(ix.flows[idx[0]].PeerName, pk.Port)
+				}
 			}
 			s.regular = !listed
 			add(pk.wkey, s)
@@ -472,6 +480,7 @@ func ruleHiddenMiner(ix *index) ruleOut {
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
 	var out ruleOut
+	out.unjudged = addCount(out.unjudged, noSize, "outside flow record(s) have no byte count, so they were not checked for regular small traffic")
 	if known > 0 {
 		out.notes = append(out.notes, fmt.Sprintf("%d small flows to declared known peers were not checked for regularity", known))
 	}
@@ -495,6 +504,8 @@ func ruleHiddenMiner(ix *index) ruleOut {
 		ix.addListSignals(&out)
 	}
 	ix.nameNodeFindings(out.findings)
+	// After the naming: a static pod's records are never a job's.
+	out.findings = append(out.findings, ix.staticPoolFindings()...)
 	return out
 }
 
@@ -825,7 +836,7 @@ func ruleOutflow(ix *index) ruleOut {
 	win := ix.cfg.OutflowWindow
 	limit := float64(ix.cfg.OutflowBytes)
 	var out ruleOut
-	burst := 0
+	burst, noSize := 0, 0
 	owner := ix.attribution(ix.sacctSeen())
 	for _, k := range keys {
 		// A record no longer than the window counts in full at its start. A
@@ -834,7 +845,9 @@ func ruleOutflow(ix *index) ruleOut {
 		// leaves a window only when its interval has.
 		var short, long []int
 		for _, i := range ix.bySrc[k] {
-			if f := ix.flows[i]; f.PeerScope == ScopeExternal && f.BytesOut > 0 {
+			if f := ix.flows[i]; f.PeerScope == ScopeExternal && f.NoOut {
+				noSize++
+			} else if f.PeerScope == ScopeExternal && f.BytesOut > 0 {
 				if flowEnd(f).Sub(f.Time) > win {
 					long = append(long, i)
 				} else {
@@ -945,6 +958,7 @@ func ruleOutflow(ix *index) ruleOut {
 			}
 		}
 	}
+	out.unjudged = addCount(out.unjudged, noSize, "outside flow record(s) have no count of bytes sent, so what they sent is not in any total")
 	if burst > 0 {
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d flow record(s) cover more than %s and hold %s or more each; spread evenly they stay under the limit, but a burst inside them cannot be ruled out", burst, dur(win), gib(ix.cfg.OutflowBytes)))
 	}
@@ -1060,7 +1074,7 @@ func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, f
 
 // knownPeer reports whether the operator declared the peer of f.
 func (ix *index) knownPeer(f Flow) bool {
-	return contains(ix.cfg.KnownPeers, f.Peer) || contains(ix.cfg.KnownPeers, fmt.Sprintf("%s:%d", f.Peer, f.PeerPort))
+	return knownName(ix.cfg.KnownPeers, f.Peer, f.PeerPort)
 }
 
 // ---- XLR-004: traffic between jobs of unrelated tenants (S5) ----
@@ -1098,6 +1112,7 @@ func jobIDs(js []*Job) string {
 }
 
 func ruleCrossTenant(ix *index) ruleOut {
+	noSize := 0
 	type pair struct{ a, b string }
 	type acc struct {
 		src, dst               wkey
@@ -1184,6 +1199,9 @@ func ruleCrossTenant(ix *index) ruleOut {
 			}
 		}
 		a.flows++
+		if f.NoOut || f.NoIn {
+			noSize++
+		}
 		a.bytes = addBytes(a.bytes, addBytes(f.BytesOut, f.BytesIn))
 		a.refs = append(a.refs, f.Ref)
 		a.last = f.Time
@@ -1193,6 +1211,7 @@ func ruleCrossTenant(ix *index) ruleOut {
 		}
 	}
 	var out ruleOut
+	out.unjudged = addCount(out.unjudged, noSize, "cluster flow(s) between tenants have no byte count, so a small contact cannot be told from a large one by its size")
 	for _, p := range order {
 		a := accs[p]
 		st, dt := strings.Join(tenantsOf(a.srcJobs), ", "), strings.Join(tenantsOf(a.dstJobs), ", ")
