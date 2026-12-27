@@ -33,6 +33,15 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- `gpuwarden correlate` has a new rule, XLR-007, for stolen accounts: a job at
+  an unusual hour or size shortly after a login from a new source. It reads
+  `--events` files, keeps a small history with `--baseline` and takes your
+  `--known-sources` and `--login-domain`
+  ([how it works](docs/CORRELATE.md#stolen-accounts-xlr-007)).
+  Alone it rates `low`; with a finding of XLR-001 to 003 on the same job or user
+  it rates `medium`. Tried on synthetic data only.
+- `gpuwarden events --from kube` also writes a login event for the create
+  requests of the audit log that have a source address.
 - The agent writes a `heartbeat` record every round, with a sequence number, a
   run id, the node's boot id, its version, a hash of its settings and the state
   of each source (`ok`, `partial`, `error` or `off`). `correlate` reports a pause, a restart after a pause, a

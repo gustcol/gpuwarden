@@ -515,8 +515,8 @@
         {
           "id": "s1-rules",
           "title": "Stolen account rules",
-          "summary": "Rules that flag a job at an unusual time or size shortly after a login from a new source.",
-          "status": "active",
+          "summary": "A rule that flags a job at an unusual time or size shortly after a login from a new source. It misses an intruder who logs in quietly for three weeks first, and a job started long after the login.",
+          "status": "done",
           "scenarios": [
             "S1"
           ],

@@ -491,6 +491,9 @@ func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
 		if x.PodUID != "" {
 			parts = append(parts, "podUid", x.PodUID)
 		}
+		if x.User != "" { // only then, so that the uids of other findings stay
+			parts = append(parts, x.User)
+		}
 		uid := identity(parts...)
 		if taken[uid] {
 			uid = identity(append(parts, f.Window.Start.UTC().Format(time.RFC3339Nano))...)
@@ -546,6 +549,9 @@ func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
 			"process", x.Process, "peer", x.Peer, "peer_tenant", x.PeerTenant, "peer_job", x.PeerJob)
 		if x.PID != nil {
 			e.Unmapped["pid"] = *x.PID
+		}
+		if x.User != "" {
+			e.Unmapped["user"] = x.User
 		}
 		if n := texts(f.Notes); len(n) > 0 {
 			e.Unmapped["notes"] = n

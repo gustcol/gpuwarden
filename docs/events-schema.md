@@ -87,6 +87,11 @@ counted and the rest is written.
 out. Jobs that never started, such as pending ones, are not written; the
 summary counts them. `gpus` is -1 when `sacct` did not say.
 
+**Logins from the audit log.** Each create request of a pod or job with
+`sourceIPs` also gives a login event of its user (`kube-apiserver`, source
+`kube_audit`), from the last address listed, one per user, address and hour.
+The controllers and nodes of the cluster are left out.
+
 **Pods and Jobs.** `gpus` adds up the containers and sidecars, as the
 scheduler does. The API objects do not say who created them. That comes from
 the

@@ -153,7 +153,10 @@ type Dataset struct {
 	Beats    []TRec
 	badBeats int   // heartbeat records XLR-040 cannot read
 	Jobs     []Job // from sacct only; pods are derived from Telemetry
-	Flows    []Flow
+	// Events are the login and job records of LoadEvents, for XLR-007.
+	Events    []AccountRecord
+	badEvents string // why a file of events was not read
+	Flows     []Flow
 
 	sacctRead    bool // a sacct file was read, even if it held no job
 	sacctSkipped int  // sacct rows that could not be read and were left out

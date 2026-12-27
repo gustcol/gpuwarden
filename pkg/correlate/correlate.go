@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/anomaly"
+	"github.com/gustcol/gpuwarden/pkg/baseline"
 	"github.com/gustcol/gpuwarden/pkg/lists"
 )
 
@@ -57,6 +58,7 @@ const (
 	IDCrossTenant = "XLR-004" // S5: traffic between jobs of unrelated tenants
 	IDTelemetry   = "XLR-005" // S7: telemetry stopped or contradicting other layers
 	IDOverShare   = "XLR-006" // waste: more GPUs allocated than agreed; only with Config.Lists
+	IDNewSource   = "XLR-007" // S1: an unusual job shortly after a login from a new source
 	IDHeartbeat   = "XLR-040" // S7: the agent heartbeat shows a gap or a change
 
 	// Only with RDMA input.
@@ -97,6 +99,7 @@ type Entities struct {
 	Peer       string `json:"peer,omitempty"`
 	PeerTenant string `json:"peerTenant,omitempty"`
 	PeerJob    string `json:"peerJob,omitempty"`
+	User       string `json:"user,omitempty"` // XLR-007 only
 }
 
 // Window is the time span the evidence covers.
@@ -120,8 +123,11 @@ type Finding struct {
 	Evidence     []Evidence `json:"evidence"`
 	Notes        []string   `json:"notes,omitempty"`
 
-	thin      bool // the evidence is thin, so the severity is capped at low
-	ambiguous bool // the join to a job was not unique
+	thin       bool     // the evidence is thin, so the severity is capped at low
+	unverified bool     // XLR-007: the login is from a text log
+	jobs       []string // XLR-007: the jobs the finding is about
+	account    string   // XLR-007: the user as users are compared
+	ambiguous  bool     // the join to a job was not unique
 	// To put a finding about a node on a job: the host records a list matched,
 	// whether listed flows and regular ones are part of it, and whether a list
 	// alone made it.
@@ -293,6 +299,15 @@ type Config struct {
 	// process entries only ever add evidence or findings to XLR-002. With GPU
 	// shares in them, XLR-006 runs.
 	Lists *lists.Lists
+
+	// XLR-007, which reads the login and job events of Dataset.LoadEvents.
+	// History keeps what is learned about each user; Analyze adds to it.
+	// Nil means that only the events of this run are the history.
+	History      *baseline.Store
+	KnownSources []KnownSource
+	// LoginDomains are removed, with their "@", from the end of login names,
+	// where the logins spell a user otherwise than the jobs do.
+	LoginDomains []string
 }
 
 // DefaultConfig returns the defaults documented in docs/CORRELATE.md. They are
@@ -461,7 +476,7 @@ type RuleInfo struct{ ID, Scenario, Title string }
 // Rules lists the rules in id order.
 func Rules() []RuleInfo {
 	var out []RuleInfo
-	for _, d := range slices.Concat(ruleDefs, []ruleDef{shareRule}, rdmaRules, []ruleDef{heartbeatRule(&Dataset{})}) {
+	for _, d := range slices.Concat(ruleDefs, []ruleDef{shareRule, accountRule(&Dataset{})}, rdmaRules, []ruleDef{heartbeatRule(&Dataset{})}) {
 		out = append(out, RuleInfo{d.id, d.scenario, d.title})
 	}
 	return out
@@ -491,10 +506,15 @@ func Analyze(ds *Dataset, cfg Config) Report {
 	if cfg.Lists != nil && len(cfg.Lists.Shares()) > 0 {
 		defs = append(slices.Clip(defs), shareRule)
 	}
+	if ds.given["events"] {
+		defs = append(slices.Clip(defs), accountRule(ds))
+	}
 	if ds.given["rdma"] {
 		defs = append(slices.Clip(defs), rdmaRules...)
 	}
 	defs = append(slices.Clip(defs), heartbeatRule(ds))
+	// With events alone nobody asked for the rules that read the layers.
+	eventsOnly := ds.given["events"] && !ds.given["telemetry"] && !ds.given["sacct"] && !ds.given["flows"] && !ds.given["rdma"]
 	for _, d := range defs {
 		st := RuleStatus{ID: d.id, Scenario: d.scenario, Title: d.title}
 		st.Status, st.Reason = d.avail(has)
@@ -508,7 +528,7 @@ func Analyze(ds *Dataset, cfg Config) Report {
 			continue
 		}
 		if st.Status == StatusNotEvaluated {
-			st.optional = d.optional
+			st.optional = d.optional || eventsOnly && d.id != IDNewSource
 			var why []string
 			for _, l := range Layers {
 				if s := state[l]; !has(l) {
@@ -549,6 +569,7 @@ func Analyze(ds *Dataset, cfg Config) Report {
 		rep.Rules = append(rep.Rules, st)
 		rep.Findings = append(rep.Findings, fs...)
 	}
+	corroborate(ix, rep.Findings, cfg.Skew)
 	sort.SliceStable(rep.Findings, func(i, j int) bool {
 		a, b := rep.Findings[i], rep.Findings[j]
 		if a.Severity.Rank() != b.Severity.Rank() {
@@ -566,8 +587,10 @@ func Analyze(ds *Dataset, cfg Config) Report {
 }
 
 func entityKey(e Entities) string {
-	return strings.Join([]string{e.Node, e.Namespace, e.Pod, e.Job, e.Process, e.Peer, e.PeerJob, e.GPU, e.Device, e.Counter, e.PodUID}, "\x00")
+	return strings.Join([]string{e.Node, e.Namespace, e.Pod, e.Job, e.Process, e.Peer, e.PeerJob, e.GPU, e.Device, e.Counter, e.PodUID, e.User}, "\x00")
 }
+
+const thinNote = "the evidence is thin, so the severity is capped at low"
 
 // rate sets severity and confidence from the number of layers that contribute
 // evidence: one layer is low, two are medium, three or more are high. Thin
@@ -596,7 +619,7 @@ func rate(f *Finding) {
 	}
 	if f.thin {
 		if f.Severity != anomaly.Low {
-			f.Notes = append(f.Notes, "the evidence is thin, so the severity is capped at low")
+			f.Notes = append(f.Notes, thinNote)
 		}
 		f.Severity = anomaly.Low
 		f.Confidence = min(f.Confidence, 0.4)

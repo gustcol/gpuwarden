@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/anomaly"
+	"github.com/gustcol/gpuwarden/pkg/baseline"
 	"github.com/gustcol/gpuwarden/pkg/correlate"
 	"github.com/gustcol/gpuwarden/pkg/lists"
 	"github.com/gustcol/gpuwarden/pkg/ocsf"
@@ -38,8 +39,9 @@ const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]..
                            [--metrics <file> [--metrics-namespaces]]
 
 Joins saved records from four layers and runs the cross-layer rules XLR-001 to
-XLR-005 (docs/CORRELATE.md), XLR-006 when --lists holds GPU shares, XLR-020 to
-XLR-022 with --rdma, and XLR-040 on the heartbeat records of the agent. It
+XLR-005 (docs/CORRELATE.md), XLR-006 when --lists holds GPU shares, XLR-007 on
+--events, XLR-020 to XLR-022 with --rdma, and XLR-040 on the heartbeat records
+of the agent. It
 reads the files it is given and contacts nothing. At least one input is
 required. Every input flag may be repeated.
 
@@ -77,6 +79,17 @@ required. Every input flag may be repeated.
                that was not evaluated is listed as such and reports no count, and the run is
                marked incomplete, also with --allow-skipped. --metrics-namespaces adds counts
                by tenant namespace, which anyone who can read the metrics then sees.
+  --events     login and job events (gpuwarden events). XLR-007 flags a job at an unusual hour
+               or size shortly after a login from a source that is new for the user.
+  --baseline   a file that keeps what XLR-007 learns: user names, networks (/24 or /48), the
+               days they logged in, and the hours and GPU counts of jobs. Made and rewritten
+               by the run, mode 0600. Without it only the events of this run are the history.
+               Run one at a time on one file.
+  --baseline-days how long the history is kept (30 to 366, default 90).
+  --login-domain  a domain to remove, with its "@", from the end of login names, when
+               logins say user@domain and jobs say user. It may be repeated.
+  --known-sources a file of sources you vouch for, lines of: user address-or-prefix
+               ("*" as the user means everybody).
   --lists      your own lists of mining pool endpoints, process names and agreed GPU shares
                (YAML, docs/GUIDE.md). A match only adds to the findings. Nothing is downloaded.
   --known-peers peers you expect, as address or address:port. XLR-002 leaves them out, and
@@ -104,8 +117,14 @@ func runCorrelate(args []string) (code int) {
 	fs.SetOutput(io.Discard)
 	var telem multiFlag
 	fs.Var(&telem, "telemetry", "")
-	var sacct, flows, rdmaFiles multiFlag
+	var sacct, flows, rdmaFiles, eventFiles multiFlag
 	fs.Var(&rdmaFiles, "rdma", "")
+	fs.Var(&eventFiles, "events", "")
+	historyPath := fs.String("baseline", "", "")
+	historyDays := fs.Int("baseline-days", 90, "")
+	knownSources := fs.String("known-sources", "", "")
+	var loginDomains multiFlag
+	fs.Var(&loginDomains, "login-domain", "")
 	fs.Var(&sacct, "sacct", "")
 	fs.Var(&flows, "flows", "")
 	var slurmMetrics multiFlag
@@ -147,7 +166,19 @@ func runCorrelate(args []string) (code int) {
 		fmt.Fprintln(os.Stderr, asProg(correlateUsage))
 		return 2
 	}
-	if fs.NArg() > 0 || (len(telem) == 0 && len(sacct) == 0 && len(flows) == 0 && len(rdmaFiles) == 0) || (*format != "text" && *format != "json") {
+	if slices.ContainsFunc(loginDomains, func(d string) bool { return d == "" || strings.Contains(d, "@") }) {
+		fmt.Fprintln(os.Stderr, "error: --login-domain takes a domain, without the \"@\"")
+		return 2
+	}
+	if len(eventFiles) == 0 && (*historyPath != "" || *knownSources != "" || len(loginDomains) > 0) {
+		fmt.Fprintln(os.Stderr, "error: --baseline, --known-sources and --login-domain need --events")
+		return 2
+	}
+	if *historyDays < 30 || *historyDays > 366 {
+		fmt.Fprintln(os.Stderr, "error: --baseline-days must be between 30 and 366")
+		return 2
+	}
+	if fs.NArg() > 0 || (len(telem) == 0 && len(sacct) == 0 && len(flows) == 0 && len(rdmaFiles) == 0 && len(eventFiles) == 0) || (*format != "text" && *format != "json") {
 		fmt.Fprintln(os.Stderr, asProg(correlateUsage))
 		return 2
 	}
@@ -221,7 +252,8 @@ func runCorrelate(args []string) (code int) {
 		return 2
 	}
 
-	inputs := slices.Concat(telem, rdmaFiles, sacct, slurmMetrics, flows, scontrolJobs, listFiles, multiFlag{*jsonPath, *metrics.path})
+	inputs := slices.Concat(telem, rdmaFiles, sacct, slurmMetrics, flows, scontrolJobs, listFiles, eventFiles,
+		multiFlag{*jsonPath, *metrics.path, *historyPath, *knownSources})
 	for _, v := range scontrolPids {
 		_, file, _ := strings.Cut(v, "=")
 		inputs = append(inputs, file)
@@ -320,7 +352,35 @@ func runCorrelate(args []string) (code int) {
 		node, path, _ := strings.Cut(v, "=")
 		warn(ds.LoadListPids(node, path))
 	}
+	for _, p := range eventFiles {
+		warn(ds.LoadEvents(p))
+	}
+	if *knownSources != "" {
+		// Configuration, as the lists are.
+		if cfg.KnownSources, err = correlate.LoadKnownSources(*knownSources); err != nil {
+			fmt.Fprintln(os.Stderr, "error: --known-sources:", correlate.SafeText(err.Error()))
+			return 2
+		}
+	}
+	cfg.LoginDomains = loginDomains
+	if *historyPath != "" {
+		// A history that cannot be read must not be written over.
+		if _, serr := os.Stat(*historyPath); errors.Is(serr, os.ErrNotExist) {
+			fmt.Fprintf(os.Stderr, "note: %s does not exist, so a new history is started\n", correlate.SafeText(*historyPath))
+		}
+		if cfg.History, err = baseline.Load(*historyPath); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", correlate.SafeText(err.Error()))
+			return 2
+		}
+	}
 	rep := correlate.Analyze(ds, cfg)
+	if *historyPath != "" {
+		ds.PruneHistory(cfg.History, time.Duration(*historyDays)*24*time.Hour, time.Now())
+		if err := cfg.History.Save(*historyPath); err != nil {
+			fmt.Fprintln(os.Stderr, "error:", correlate.SafeText(err.Error()))
+			return 2
+		}
+	}
 	metrics.set(correlateRun(ds, rep))
 	out := correlateJSON{Report: rep, Tool: toolInfo{"gpuwarden", version}}
 
@@ -457,6 +517,7 @@ func entityText(e correlate.Entities) string {
 			parts = append(parts, k+"="+v)
 		}
 	}
+	add("user", e.User)
 	add("node", e.Node)
 	add("tenant", e.Tenant)
 	add("job", e.Job)

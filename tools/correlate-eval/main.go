@@ -50,6 +50,16 @@ func main() {
 		os.Exit(2)
 	}
 	evaluate.WriteText(os.Stdout, res)
+	if len(names) == 0 {
+		accounts, err := evaluate.RunAccounts(seeds)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			os.Exit(2)
+		}
+		fmt.Println("\nXLR-007, the highest severity per seed:")
+		fmt.Println()
+		evaluate.WriteAccounts(os.Stdout, accounts)
+	}
 	if *jsonOut != "" {
 		data, err := json.MarshalIndent(res, "", "  ")
 		if err == nil {

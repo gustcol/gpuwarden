@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -212,7 +213,36 @@ func Kube(objects, audit []io.Reader) ([]events.Event, Stats, error) {
 			return nil, st, err
 		}
 	}
-	return out, st, nil
+	logins, err := apiLogins(creates.all, &st)
+	if err != nil {
+		return nil, st, err
+	}
+	return append(out, logins...), st, nil
+}
+
+// apiLogins gives one login per user, source address and hour of the create
+// requests. The controllers of the cluster are not logins of anybody.
+func apiLogins(all []*create, st *Stats) ([]events.Event, error) {
+	var out []events.Event
+	seen := map[string]bool{}
+	for _, c := range all {
+		if c.source == "" || strings.HasPrefix(c.user, "system:kube-") || strings.HasPrefix(c.user, "system:node:") ||
+			strings.HasPrefix(c.user, "system:serviceaccount:kube-system:") {
+			continue
+		}
+		key := c.user + "\x00" + c.source + "\x00" + c.received.UTC().Format("2006-01-02T15")
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		var err error
+		out, err = add(out, events.Event{Kind: events.KindLogin, Source: "kube_audit", Time: c.received, User: c.user,
+			Login: &events.Login{Service: "kube-apiserver", Outcome: "accepted", Source: c.source, SourceNet: events.SourceNet(c.source)}}, st)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 // jobControllers are the names the job controller of the cluster signs in as:
@@ -459,6 +489,7 @@ func objectEvent(o kubeObject, st *Stats) (e events.Event, resource string, ok b
 type create struct {
 	resource, namespace, objName, uid string
 	user, asUser                      string
+	source                            string // the address the request came from
 	received, done                    time.Time
 	used                              bool
 }
@@ -497,9 +528,11 @@ type auditEvent struct {
 	Response *struct {
 		Code int `json:"code"`
 	} `json:"responseStatus"`
-	Object   json.RawMessage `json:"responseObject"`
-	Received time.Time       `json:"requestReceivedTimestamp"`
-	Done     time.Time       `json:"stageTimestamp"`
+	// All but the last entry are what the client sent in headers.
+	SourceIPs []string        `json:"sourceIPs"`
+	Object    json.RawMessage `json:"responseObject"`
+	Received  time.Time       `json:"requestReceivedTimestamp"`
+	Done      time.Time       `json:"stageTimestamp"`
 }
 
 func readAudit(logs []io.Reader, st *Stats) (creates, error) {
@@ -561,6 +594,11 @@ func readAudit(logs []io.Reader, st *Stats) (creates, error) {
 			}
 			n := &create{resource: o.Resource, namespace: text(o.Namespace), objName: text(o.Name), uid: text(obj.Metadata.UID),
 				user: text(a.User.Username), received: a.Received, done: a.Done}
+			if len(a.SourceIPs) > 0 {
+				if addr, err := netip.ParseAddr(a.SourceIPs[len(a.SourceIPs)-1]); err == nil {
+					n.source = addr.WithZone("").Unmap().String()
+				}
+			}
 			if a.Impersonated != nil {
 				n.asUser = text(a.Impersonated.Username)
 			}
