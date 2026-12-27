@@ -21,6 +21,7 @@ Read the version first and refuse versions you do not know.
 | `layers` | array | one entry per layer, in the order scheduler, gpu, network, host |
 | `rules` | array | one entry per rule, in id order. XLR-006 is there only when `--lists` holds GPU shares, and its `scenario` is `waste`. XLR-020 to XLR-022 are there only with `--rdma`; the `scenario` of XLR-022 is `fault`. XLR-007 and XLR-030 are there only with `--events`. XLR-040 reads heartbeat records and is `not_evaluated` without them |
 | `findings` | array | most severe first; empty when there are none |
+| `hints` | array of strings | only when there is something to say: how a setting of the run could be wrong. No finding, no change of the exit code |
 
 A layer has `layer`, `status` (`present`, `degraded`, `absent`, `empty`,
 `unreadable`), `records`, and optionally `sources` (which of `telemetry`,

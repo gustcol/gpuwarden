@@ -41,6 +41,7 @@ GPU use attributed to a pod by the DCGM exporter.
 | `gpuUuid` | string | optional |
 | `fbUsedMiB` | number | MiB, from `DCGM_FI_DEV_FB_USED_BYTES` (converted) or `DCGM_FI_DEV_FB_USED` |
 | `gpuUtilPercent` | number | percent, 0 to 100, from `DCGM_FI_DEV_GPU_UTIL_RATIO` (times 100) or `DCGM_FI_DEV_GPU_UTIL` (both capped at 100) |
+| `zeroUnknown` | boolean | the exporter gave 0 for a value it did not measure for this pod, so `fbUsedMiB`, `gpuUtilPercent` or both are left out and unknown ([when](TELEMETRY.md#zeros-that-are-not-a-measurement)) |
 
 At least one of the two values is present. A missing value was not served, it
 is not zero. See [DCGM metric names](TELEMETRY.md#dcgm-metric-names).

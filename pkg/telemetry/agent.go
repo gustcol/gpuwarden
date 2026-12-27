@@ -189,7 +189,7 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 				r.Type, r.Source = TypeGPUUsage, SourceDCGM
 				r.Namespace, r.Pod, r.Container = u.Namespace, u.Pod, u.Container
 				r.GPU, r.GPUUUID = u.GPU, u.UUID
-				r.FBUsedMiB, r.GPUUtilPercent = u.FBUsedMiB, u.UtilPercent
+				r.FBUsedMiB, r.GPUUtilPercent, r.ZeroUnknown = u.FBUsedMiB, u.UtilPercent, u.ZeroUnknown
 				if p, ok := byName[[2]string{u.Namespace, u.Pod}]; ok {
 					r.PodUID = p.UID
 				}

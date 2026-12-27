@@ -15,8 +15,9 @@ import (
 )
 
 // On a shared GPU (time slicing or MPS) the processes of several pods hold one
-// device, but dcgm-exporter writes its samples for only one of them unless
-// KUBERNETES_VIRTUAL_GPUS is set:
+// device, but by default dcgm-exporter writes its samples for only one of
+// them. KUBERNETES_VIRTUAL_GPUS names them all, and their values are only right
+// with more settings (docs/TELEMETRY.md, values per pod on a shared GPU):
 // https://github.com/NVIDIA/dcgm-exporter/blob/4.9.0/internal/pkg/transformation/kubernetes_enrichment.go
 // XLR-005 must not read that as the two layers contradicting each other.
 //
@@ -49,7 +50,7 @@ const maxSharedNamed = 10
 
 // sharingCause is on every contradiction finding, because the exception above
 // cannot see every shared GPU.
-const sharingCause = "a shared GPU (time slicing or MPS) can cause this honestly: dcgm-exporter names one pod per shared GPU unless KUBERNETES_VIRTUAL_GPUS is set. A platform pod that holds the GPU without a request must be in a namespace given with --platform-namespaces, or this finding stays"
+const sharingCause = "a shared GPU (time slicing or MPS) can cause this honestly: dcgm-exporter names one pod per shared GPU, not always the one that computes. A platform pod that holds the GPU without a request must be in a namespace given with --platform-namespaces, or this finding stays"
 
 func (ix *index) sharedNodes() map[string]*sharedNode {
 	nodes := map[string]*sharedNode{}

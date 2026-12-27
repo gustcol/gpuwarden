@@ -52,6 +52,9 @@ type DCGMUsage struct {
 	GPU, UUID                 string
 	Namespace, Pod, Container string
 	FBUsedMiB, UtilPercent    *float64
+	// ZeroUnknown says that the exporter gave 0 where it did not measure the
+	// pod, and that the value was left out. See dropUnmeasured.
+	ZeroUnknown bool
 }
 
 // DCGMScrape is what one scrape of the exporter held.
@@ -147,6 +150,40 @@ type dcgmSlot struct {
 	u                 DCGMUsage
 	instance          string // GPU_I_ID, "" for a whole GPU
 	newFB, newUtilPct bool   // the value came from a new name
+	fbDropped         bool   // see dropUnmeasured
+}
+
+// gpuLoad is what the samples without a pod label say about one GPU or MIG
+// instance.
+type gpuLoad struct{ util, fb bool }
+
+// dropUnmeasured removes zeros that are no measurement: the exporter wrote
+// load for the GPU on a line without a pod, and 0 for every pod it named on
+// that GPU. dcgm-exporter does that on a shared GPU with
+// KUBERNETES_VIRTUAL_GPUS=true, with and without hostPID, seen with 4.9.0
+// (image 4.7.0-4.9.0), time slicing and MPS on one A100: it named both pods
+// with utilization 0 and memory 0, and the busy GPU's values stood on a third
+// line without a pod. With time slicing each pod got its own values only with
+// DCGM_EXPORTER_KUBERNETES_ENABLE_POD_UID=true, hostPID and the right to list
+// pods as well. An idle pod's 0 then stays, as another pod shows the load.
+// Each metric is judged by itself.
+func dropUnmeasured(slots []*dcgmSlot, load map[[2]string]gpuLoad) {
+	type gpu = [2]string // GPU and GPU_I_ID
+	utilSeen, fbSeen := map[gpu]bool{}, map[gpu]bool{}
+	for _, s := range slots {
+		k := gpu{s.u.GPU, s.instance}
+		utilSeen[k] = utilSeen[k] || s.u.UtilPercent != nil && *s.u.UtilPercent > 0
+		fbSeen[k] = fbSeen[k] || s.u.FBUsedMiB != nil && *s.u.FBUsedMiB > 0
+	}
+	for _, s := range slots {
+		k := gpu{s.u.GPU, s.instance}
+		if load[k].util && !utilSeen[k] && s.u.UtilPercent != nil {
+			s.u.UtilPercent, s.u.ZeroUnknown = nil, true
+		}
+		if load[k].fb && !fbSeen[k] && s.u.FBUsedMiB != nil {
+			s.u.FBUsedMiB, s.u.ZeroUnknown, s.fbDropped = nil, true, true
+		}
+	}
 }
 
 // mergeInstances makes one usage per pod, container and GPU. Memory is the sum
@@ -159,6 +196,7 @@ func mergeInstances(slots []*dcgmSlot) []DCGMUsage {
 	type total struct {
 		u            DCGMUsage
 		whole, parts *float64 // memory without and with GPU_I_ID
+		fbDropped    bool     // a part is missing, so there is no sum
 	}
 	m := map[key]*total{}
 	for _, s := range slots {
@@ -169,6 +207,8 @@ func mergeInstances(slots []*dcgmSlot) []DCGMUsage {
 			t.u.FBUsedMiB, t.u.UtilPercent = nil, nil
 			m[k] = t
 		}
+		t.u.ZeroUnknown = t.u.ZeroUnknown || s.u.ZeroUnknown
+		t.fbDropped = t.fbDropped || s.fbDropped
 		if v := s.u.UtilPercent; v != nil && (t.u.UtilPercent == nil || *v > *t.u.UtilPercent) {
 			t.u.UtilPercent = v
 		}
@@ -189,6 +229,9 @@ func mergeInstances(slots []*dcgmSlot) []DCGMUsage {
 		if t.parts != nil {
 			t.u.FBUsedMiB = t.parts
 		}
+		if t.fbDropped {
+			t.u.FBUsedMiB = nil
+		}
 		out = append(out, t.u)
 	}
 	return out
@@ -206,6 +249,7 @@ func UsageFromSamples(samples []Sample) DCGMScrape {
 	var slots []*dcgmSlot // in the order first seen
 	var sc DCGMScrape
 	xids := xidSamples{}
+	load := map[[2]string]gpuLoad{}
 	for _, s := range samples {
 		if s.Name == metricXid || s.Name == metricXidNew {
 			if !xids.add(s) {
@@ -231,6 +275,14 @@ func UsageFromSamples(samples []Sample) DCGMScrape {
 		ctr := firstLabel(s.Labels, "container", "exported_container")
 		if pod == "" || ns == "" {
 			sc.Unattributed++
+			g := [2]string{s.Labels["gpu"], s.Labels["GPU_I_ID"]}
+			l := load[g]
+			if isFB {
+				l.fb = l.fb || v > 0
+			} else {
+				l.util = l.util || v > 0
+			}
+			load[g] = l
 			continue
 		}
 		k := key{s.Labels["gpu"], s.Labels["GPU_I_ID"], ns, pod, ctr}
@@ -250,6 +302,7 @@ func UsageFromSamples(samples []Sample) DCGMScrape {
 		}
 		*dst, *fromNew = &v, isNew
 	}
+	dropUnmeasured(slots, load)
 	out := mergeInstances(slots)
 	sort.Slice(out, func(i, j int) bool {
 		a, b := out[i], out[j]

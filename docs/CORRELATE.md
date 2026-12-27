@@ -13,7 +13,7 @@ cases and lists what each rule caught.
 ## What it is
 
 `gpuwarden correlate` reads saved records from four layers, joins them, and
-runs five expert rules over the joined view. It is offline and read only: it
+runs expert [rules](#rules) over the joined view. It is offline and read only: it
 opens the files you name and contacts nothing. There is no machine learning,
 no language model and no response action in it.
 
@@ -49,10 +49,21 @@ its own period ([how to set it up](GUIDE.md#the-sacct-file)). The report says
 when each one was saved, since jobs that reached `slurmdbd` later are not in it:
 
 ```
-gpuwarden correlate --telemetry agent.jsonl --sacct sacct-2026-03-02.txt --flows flows.jsonl
-gpuwarden correlate --telemetry node-a.jsonl --telemetry node-b.jsonl --format json
-gpuwarden correlate --telemetry agent.jsonl --flows flows.jsonl --json report.json --fail-on high
+gpuwarden correlate --telemetry agent.jsonl --sacct sacct-2026-03-02.txt --flows flows.jsonl \
+  --platform-namespaces gpu-operator
+gpuwarden correlate --telemetry node-a.jsonl --telemetry node-b.jsonl --format json \
+  --platform-namespaces gpu-operator
+gpuwarden correlate --telemetry agent.jsonl --flows flows.jsonl --json report.json --fail-on high \
+  --platform-namespaces gpu-operator
 ```
+
+On Kubernetes, name the namespace of the GPU Operator with
+`--platform-namespaces`. Without it a healthy node can end in exit 3 with
+XLR-005 findings on the tenants of a shared GPU, for example when the operator
+runs in a namespace other than `gpu-operator` or `nvidia-gpu-operator`. Declare a namespace only if
+tenants cannot create pods in it. When the option is missing and DaemonSet pods
+hold GPU devices without requesting one, the report says so in a `hint` line at
+its top (`hints` in the JSON). The hint changes no finding and no exit code.
 
 By hand it is:
 
@@ -96,6 +107,41 @@ layer is then degraded and the run incomplete, with that reason. If the name
 is the last column a `|` in it cannot shift the other fields, because a row
 is split into exactly as many fields as the header has; in any other position
 a row with too many fields is ambiguous and is left out and counted.
+
+### A collection
+
+Input files with the same content are read once, whatever they are called,
+with a note that names both. This holds for every record file, not for
+`--lists`, and not for `--sacct` files with a stated `--sacct-span`.
+
+`--collection <run folder>` reads one run of [`gpuwarden collect`](COLLECT.md):
+its flow, event and RDMA files, checked against the manifest. It may be repeated,
+once for each run. A run given twice counts once; two folders with one run id
+and different content are an error (exit 2). A source that failed or is partial, a file that is missing or
+changed, a file the manifest does not name, a folder without a manifest, and a
+gap between runs that state how often they happen each mark the layers
+concerned, and the run is incomplete (exit 3) even if every rule could run.
+What was read is still used. Each source gets a note with the runs it was read
+in and the time its records cover.
+
+Its event files are read as with `--events`: logins and jobs for XLR-007, and
+node records for XLR-030 and the network layer. With a collection both rules
+are always listed. XLR-007 needs an `sshd` source (read in full with no login
+in it, it counts as evaluated) or logins from somewhere else, such as a
+Kubernetes audit log. XLR-030 needs a `node` source. Without one the rule reads
+`not evaluated: this collection has no login source` (or node source), and that
+alone does not change the exit code. It was not checked.
+
+Runs are compared per collector. A source that a collector had and then does
+not have, also when it comes back later, marks the layers concerned as
+degraded. A source that was added is only a note, `judged from <time> on`. A
+collector that stops altogether shows as a gap, with `every` and only where
+another collector ran later.
+
+They are no scheduler layer, so
+give `sacct` output with `--sacct` too for the rules that need one. When a
+source of logins or jobs is missing, XLR-007 is degraded or not evaluated and
+says why.
 
 ## How the layers are joined
 
@@ -249,8 +295,8 @@ None of this has run on a real GPU node.
 
 ### Shared GPUs and XLR-005
 
-With time slicing or MPS several pods hold one GPU, and dcgm-exporter writes
-its samples for only one of them unless `KUBERNETES_VIRTUAL_GPUS` is set
+With time slicing or MPS several pods hold one GPU, and by default dcgm-exporter
+writes its samples for only one of them, not always the one that computes
 ([4.9.0 source](https://github.com/NVIDIA/dcgm-exporter/blob/4.9.0/internal/pkg/transformation/kubernetes_enrichment.go)).
 The others look like pods that hold a GPU and have no usage, and the named one
 can look like a pod with usage and no process. Neither is a finding when all of
@@ -281,15 +327,23 @@ Two limits. When the node's pods ask for no more GPUs than it has and two of
 them still share one, the finding stays. Every finding of this kind says that
 sharing can be the honest cause. The device plugin
 [spreads replicas over the GPUs](https://github.com/NVIDIA/k8s-device-plugin/blob/v0.20.2/internal/rm/allocate.go)
-by default, so this should be rare. And none of this has been tried on a real
-shared GPU. `KUBERNETES_VIRTUAL_GPUS=true` should give every pod its own
-samples, with `hostPID` for the exporter. That is read from the source and not
-tested, and `hostPID` gives a privileged exporter root on the node.
+by default, so this should be rare. The rule itself has not run on a real
+shared GPU. The exporter was, see
+[values per pod on a shared GPU](TELEMETRY.md#values-per-pod-on-a-shared-gpu).
 
 One finding can also get lost. A pod is named for its GPU and its process is not
 seen, another pod with a request has opened that same GPU, and the node's pods
 ask for more GPUs than it has. The records then look like the healthy case of a
 named pod that has no process yet, and nothing is reported.
+
+A pod whose usage record says
+[`zeroUnknown`](TELEMETRY.md#zeros-that-are-not-a-measurement) has no known
+load for that time. XLR-001, XLR-002 and XLR-005 do not judge it and say so in
+a note. They are `degraded` only when the pod talks to a listed pool and its
+utilization was never measured, or not for 30 minutes in total. XLR-003 counts
+an idle GPU during a large transfer toward the severity. It cannot do that with
+unknown values, so such a finding can be one step lower than in 0.4.0, and a
+note on it says why.
 
 ### Slurm: which job holds which GPU
 
@@ -1087,13 +1141,12 @@ nothing else shows, looks the same and is named in the note too.
 A pod that talks to a listed pool still counts as not judged, also when only the
 DNS name next to the address is listed.
 
-Do not count on `KUBERNETES_VIRTUAL_GPUS=true` for this. It was measured once, on
-one A100 with time slicing (driver 580.196.07, dcgm-exporter 4.7.0-4.9.0) and two
-pods, one busy and one idle. By default the exporter named one pod, and it was
-the idle one, so the load showed on the wrong pod. With the setting, and without
-`hostPID`, it named both pods with utilization 0 and memory 0, while a line
-without a pod showed the load. The setting alone can report 0 for every pod on a
-shared GPU.
+Do not count on `KUBERNETES_VIRTUAL_GPUS=true` alone for this: it can report 0
+for every pod on a shared GPU, while a line without a pod shows the load. The
+agent marks such zeros as not measured, see
+[zeros that are not a measurement](TELEMETRY.md#zeros-that-are-not-a-measurement).
+What it takes to get values per pod is in
+[values per pod on a shared GPU](TELEMETRY.md#values-per-pod-on-a-shared-gpu).
 
 **What can't be judged.** XLR-002 judges load from utilization values. A pod
 has a GPU when the pod inventory, a process that holds one or a usage record says

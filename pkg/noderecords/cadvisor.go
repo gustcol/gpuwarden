@@ -224,6 +224,13 @@ func seriesUID(id string) (string, bool) {
 // samples, and a flow record with the bytes it sent. A counter that went back
 // gives no record for that stretch.
 func (c *Cadvisor) Events(node string) []events.Event {
+	two := false
+	for _, stamps := range c.cpu {
+		two = two || len(stamps) > 1
+	}
+	if len(c.cpu) > 0 && !two {
+		c.Stats.skip("no series has two samples, so nothing is known about CPU use (answers taken at two different times are needed)")
+	}
 	var out []events.Event
 	for _, k := range sortedKeys(c.cpu, func(a, b seriesKey) bool { return a.less(b) }) {
 		samples := map[int64]float64{}
