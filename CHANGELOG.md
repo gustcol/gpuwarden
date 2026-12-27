@@ -119,6 +119,11 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- The HTML report writes control characters, bidirectional overrides and other
+  invisible format characters from scanned names as `\uXXXX`. Before, a name
+  could put a raw escape sequence into the file or show in another order.
+- The JSON report writes DEL, C1 and bidirectional control characters as
+  `\uXXXX`. The values a program reads are the same.
 - GPW-047 no longer reports a pod that gets its NVIDIA GPU through a resource
   claim and has no GPU resource request. The admission policies still report
   such a pod. Not tried on a real DRA driver.
