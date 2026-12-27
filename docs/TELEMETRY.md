@@ -376,7 +376,10 @@ name, GPU index and UUID, PID, device file names, memory and utilization, and
 how many processes of a pod could not be read. The
 agent reads, for processes that hold a GPU device, the short process name
 (`/proc/<pid>/comm`) and the executable path (the `/proc/<pid>/exe` link), so
-that host processes can be allowlisted. It does not read command lines,
+that host processes can be allowlisted. It also records their user ID and mount
+namespace as numbers, never a user name. The user ID is as the agent's user
+namespace shows it, and on a Slurm node it can point to one person, so give
+records with it the same care as the job accounting. It does not read command lines,
 environment variables, file contents, network traffic, logs or workload data. Pod names and namespaces can still say
 something about a tenant's project, so treat the output as internal. It is
 not anonymized. Retention is up to whatever collects stdout or the file.

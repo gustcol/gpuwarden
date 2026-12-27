@@ -40,8 +40,12 @@
     "slurmJob": { "type": "string", "description": "gpu_process: the Slurm job cgroup of the process, a job id or a SLUID." },
     "gpuMinors": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "gpu_process: device numbers of the GPUs held, from stat. Only outside pods." },
     "capMinors": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "gpu_process: device numbers of the nvidia-caps devices held, from stat. Only outside pods." },
+    "uid": { "type": "integer", "minimum": 0, "maximum": 4294967295, "description": "gpu_process: real user ID, a number as the agent's user namespace shows it. Omitted when not read, which is not 0." },
+    "systemdUnit": { "type": "string", "pattern": "\\.service$", "description": "gpu_process: the service of the node's systemd, when the cgroup is exactly /system.slice/<name>.service. Omitted in every other case." },
+    "mountNs": { "type": "integer", "minimum": 1, "maximum": 4294967295, "description": "gpu_process: number of the mount namespace, from /proc/<pid>/ns/mnt. Omitted when not read." },
     "state": { "enum": ["ok", "error"], "description": "source_state: ok = everything was read in this round, error = it was not." },
     "unreadableProcesses": { "type": "integer", "minimum": 1, "description": "source_state: processes whose open files could not be read, of the node, or of the pod when the record names one. Omitted when the whole scan failed." },
+    "hostMountNs": { "type": "integer", "minimum": 1, "maximum": 4294967295, "description": "source_state of proc, the record of the node: number of the mount namespace of the node's PID 1. Omitted when PID 1 is not known to be the node's init or cannot be read." },
     "heartbeat": {
       "type": "object",
       "description": "heartbeat: the payload of the heartbeat event, see events.schema.json.",

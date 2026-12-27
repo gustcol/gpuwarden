@@ -88,10 +88,105 @@ device number (character device, major 195 or an NVIDIA major from
 | `slurmJob` | string | the Slurm job cgroup of the process: the job id of a `job_<id>` directory, or the SLUID (`s` and 13 characters) that names it from Slurm 26.05 on. Optional, only for processes outside pods |
 | `gpuMinors` | integer[] | device numbers of the GPUs held, from `stat`, without `nvidiactl` (255) and `nvidia-modeset` (254). Optional, only for processes whose cgroup was read and is not a pod's; absent when `stat` failed and in older recordings |
 | `capMinors` | integer[] | device numbers of the `nvidia-caps` devices held, from `stat`: 1 is the MIG configuration and 2 the monitor capability, higher ones belong to MIG instances. Same conditions as `gpuMinors` |
+| `uid` | integer | real user ID from `/proc/<pid>/status`, as the agent's user namespace shows it. A setuid program keeps the ID of who ran it. Optional: absent means not read, and 0 is root. Since 0.6.0 |
+| `mountNs` | integer | number of the mount namespace, from the `/proc/<pid>/ns/mnt` link. Processes with different numbers can see different files at one path. Optional. Since 0.6.0 |
+| `systemdUnit` | string | the service of the node's systemd, only when the cgroup is exactly `/system.slice/<name>.service`, see [below](#systemd-unit). Optional. Since 0.6.0 |
 | `podUid`, `containerId` | string | parsed from `/proc/<pid>/cgroup`; empty for host processes and when the cgroup has no pod UID |
 | `namespace`, `pod` | string | set when `podUid` matches a pod in the inventory |
 
+See [User ID and mount namespace](#user-id-and-mount-namespace).
+
 Command lines, environment and file contents are never read.
+
+### User ID and mount namespace
+
+Neither `uid` nor `mountNs` shows on its own that a process can be trusted.
+Root in a container has `uid` 0 and can usually take any other number, so a
+pod's `uid` never names a person or a service of the node. Any user who may make
+user namespaces can also make a new mount namespace.
+
+A `mountNs` equal to `hostMountNs` does not show that the process sees the
+node's files, or that `exe` is the node's file at that path. A user who may make
+user namespaces can change the root directory without a new mount namespace, or
+start a program from a file opened in another one, and `exe` then shows the path
+it had there. Do not trust `exe` because the two numbers are equal.
+
+A round takes a moment. The agent reads the start time of each process when it
+first reads it and again after the last field. If the process ended or its PID
+was taken again in between, the record keeps the device, pod and job fields,
+which keeps a pod's process from being reported as the host's, and leaves out
+`comm`, `exe`, `uid`, `mountNs` and `systemdUnit`. `uid` is also left out when
+it changed while the process was read. So a process that ends just before the
+last read has no name or path in that round, and `--host-allow` can't match it
+there.
+
+The kernel gives the number of a namespace that is gone to a new one, so compare
+numbers within one round only. No rule reads these fields yet, and records
+without them stay valid.
+
+`uid` is the number as the agent's user namespace shows it; an agent in a user
+namespace of its own would report mapped numbers. No user or group name is
+looked up. On a Slurm node the number can point to one person, so give records
+with it the same care as the job accounting.
+
+Reading a `/proc/<pid>/ns/` link needs ptrace access to the process, the
+`PTRACE_MODE_READ_FSCREDS` check of
+[ptrace(2)](https://man7.org/linux/man-pages/man2/ptrace.2.html). `status`
+needs none. The agent asks for nothing new: the default deployment has no
+hostPID, no root and no capability, and writes none of this. The
+[hostPID variant](TELEMETRY.md#hostpid-variant-opt-in) already runs as root with
+`CAP_SYS_PTRACE` and `CAP_DAC_READ_SEARCH`, and on SELinux nodes as `spc_t`.
+With the default AppArmor profile of containerd or Docker the links of processes
+under another profile cannot be read, PID 1 included. A field that cannot be
+read is left out, without an error, and the process is not counted as
+unreadable for it.
+
+`hostMountNs` is left out without `--host-pid` and when the agent is in a PID
+namespace of its own, where PID 1 is a container's first process. It is also
+left out on a node that is itself a container, such as a kind node, and
+under WSL 2, which runs a distribution in a PID namespace of its own. That `hostMountNs` is written on a
+real node was checked on one lab node with an A100 (cgroup v2, systemd 255).
+
+### systemd unit
+
+`systemdUnit` is read from `/proc/<pid>/cgroup`, which the agent reads anyway,
+on cgroup v2 and on the `name=systemd` hierarchy of v1. It needs no extra
+right. Where it finds a unit it reads the file once more after the other
+fields, and leaves the unit out if the process has ended or moved in between.
+An ordinary user cannot put a process directly into a service of
+`system.slice`, apart from the account a delegated service runs as. It is left
+out for everything else: a cgroup below the service (a service with
+`Delegate=` can make those), a sub slice such as that of a template instance,
+`user.slice`, a scope, a pod, and a systemd inside a container. It is also
+left out when PID 1 is not the node's init in `init.scope`, so in the same
+places as `hostMountNs`. An agent in a cgroup namespace of its own inside
+`system.slice` (started with `docker run`, say) records none either, since it
+can't tell those paths from a container's. One run as a systemd service has no
+such namespace and records them.
+
+It was checked on one lab node with an A100 (cgroup v2, systemd 255):
+`nvidia-persistenced` had its unit, and a user's process under the daemon's
+name, a Slurm job and a `dcgm-exporter` container had none. The delegated sub
+group, nested `system.slice`, template instance and scope cases were tried with
+systemd 257 in a container. cgroup v1 was not tried.
+
+A unit name is not proof of what the process is. A service keeps everything it
+starts: a user's cron job sits in `cron.service`, and a login without
+`pam_systemd` stays in `sshd.service`. On cgroup v1 the process of a Slurm job
+can show `slurmd.service`, so look at `slurmJob` first. Only a daemon's own
+unit says something, together with its `uid`. No rule reads the field yet.
+
+The NVIDIA daemons and their units, as NVIDIA's own files name them (read
+2026-12-27; a distribution can package them differently):
+
+| Daemon | Unit | Runs as |
+|---|---|---|
+| `nvidia-persistenced` | [`nvidia-persistenced.service`](https://github.com/NVIDIA/nvidia-persistenced/blob/main/init/systemd/nvidia-persistenced.service.template) | the user the packager passes with `--user` |
+| `nv-hostengine` (DCGM) | [`nvidia-dcgm.service`](https://github.com/NVIDIA/DCGM/blob/master/config-files/systemd/nvidia-dcgm.service.in), alias `dcgm.service` | started as root with `--service-account nvidia-dcgm` |
+| `dcgm-exporter` | [`nvidia-dcgm-exporter.service`](https://github.com/NVIDIA/dcgm-exporter/blob/main/packaging/config-files/systemd/nvidia-dcgm-exporter.service) | root |
+| MIG manager | [`nvidia-mig-manager.service`](https://github.com/NVIDIA/mig-parted/blob/main/deployments/systemd/nvidia-mig-manager.service), runs once | root |
+| CDI refresh | [`nvidia-cdi-refresh.service`](https://github.com/NVIDIA/nvidia-container-toolkit/blob/main/deployments/systemd/nvidia-cdi-refresh.service), runs once | root |
+| Fabric Manager | `nvidia-fabricmanager.service`, the name in the [HGX software guide](https://docs.nvidia.com/datacenter/tesla/hgx-software-guide/index.html); the unit file comes with the driver packages | not checked |
 
 ## `source_state` (source `proc`, `dcgm` or `kube`)
 
@@ -108,6 +203,7 @@ the rules on gaps are about `proc`.
 |---|---|---|
 | `state` | string | `ok` or `error`, as in the agent heartbeat of [events-schema.md](events-schema.md). A reader treats any other value than `ok` as not read |
 | `unreadableProcesses` | integer | with `error`: processes whose open files were not all read, of the node, or of the pod when the record has a `podUid`. Absent when the whole scan failed |
+| `hostMountNs` | integer | with `proc`, on the record of the node only: the number of the mount namespace of the node's PID 1, to compare with `mountNs` of the same round. Present only when PID 1 is in the kernel's first PID namespace and both of its `ns` links could be read, see [below](#user-id-and-mount-namespace). Since 0.6.0 |
 | `podUid`, `namespace`, `pod` | string | only on the per pod records, from the cgroup of the unreadable processes; `namespace` and `pod` when the inventory knows the UID |
 
 A round with a gap has one record without `podUid`, the total of the node, and

@@ -251,7 +251,7 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 			}
 			if scan.Unreadable > 0 {
 				r := state
-				r.UnreadableProcesses = scan.Unreadable
+				r.UnreadableProcesses, r.HostMountNS = scan.Unreadable, scan.HostMountNS
 				recs = append(recs, r)
 				for _, uid := range slices.Sorted(maps.Keys(scan.UnreadablePods)) {
 					r := state
@@ -270,6 +270,7 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 				r.PodUID, r.ContainerID = h.PodUID, h.ContainerID
 				r.Match, r.Cgroup, r.Comm, r.Exe = h.Match, h.Cgroup, h.Comm, h.Exe
 				r.SlurmJob, r.GPUMinors, r.CapMinors = h.SlurmJob, h.GPUMinors, h.CapMinors
+				r.UID, r.MountNS, r.SystemdUnit = h.UID, h.MountNS, h.SystemdUnit
 				if p, ok := byUID[h.PodUID]; ok && h.PodUID != "" {
 					r.Namespace, r.Pod = p.Namespace, p.Name
 				}
@@ -278,7 +279,7 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 			// Says that the node was checked. Not alone: a round with
 			// nothing else must not look like one with records.
 			if scan.Unreadable == 0 && len(recs) > 0 {
-				state.State = StateOK
+				state.State, state.HostMountNS = StateOK, scan.HostMountNS
 				recs = append(recs, state)
 			}
 		}

@@ -121,12 +121,24 @@ type Record struct {
 	// CapMinors are the device numbers of the nvidia-caps devices held, from
 	// stat. Both lists are written only for a process outside pods.
 	CapMinors []int `json:"capMinors,omitempty"`
+	// UID is the real user ID of the process, a number only. It is nil when
+	// it was not read, which is not the same as 0.
+	UID *int `json:"uid,omitempty"`
+	// MountNS is the number of the mount namespace of the process.
+	MountNS uint64 `json:"mountNs,omitempty"`
+	// SystemdUnit is the service of the node's systemd whose cgroup, directly
+	// in system.slice, holds the process.
+	SystemdUnit string `json:"systemdUnit,omitempty"`
 
 	// source_state
 	State string `json:"state,omitempty"` // "ok", or "error": the source could not be read in full
 	// UnreadableProcesses is the number of processes whose open files could
 	// not be read: of the node, or of the pod when the record names one.
 	UnreadableProcesses int `json:"unreadableProcesses,omitempty"`
+
+	// HostMountNS, also source_state with source proc, is the number of the
+	// mount namespace of the node's PID 1. Only on the record of the node.
+	HostMountNS uint64 `json:"hostMountNs,omitempty"`
 
 	// heartbeat, the payload of the event format (docs/events-schema.md)
 	Heartbeat *events.Heartbeat `json:"heartbeat,omitempty"`
