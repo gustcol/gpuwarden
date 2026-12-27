@@ -169,6 +169,7 @@ func allSkips(ctx context.Context, rs []Rule, resources []model.Resource, o Opti
 		func() []Skip { return SettingNotes(rs, resources, o) },
 		func() []Skip { return ClusterSlurmNotes(rs, resources, o) },
 		func() []Skip { return ContainerNotes(rs, resources, o) },
+		func() []Skip { return SSHNotes(rs, resources, o) },
 		func() []Skip { return VGPUNotes(rs, resources, o) },
 		func() []Skip { return VolumeNotes(rs, resources, o) },
 		func() []Skip { return InferenceNotes(rs, resources, o) },

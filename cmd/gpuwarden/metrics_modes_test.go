@@ -20,6 +20,12 @@ func copyWithout(t *testing.T, src, skip string) string {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
+		if e.IsDir() {
+			if err := os.CopyFS(filepath.Join(dir, e.Name()), os.DirFS(filepath.Join(src, e.Name()))); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		if e.Name() == skip {
 			continue
 		}

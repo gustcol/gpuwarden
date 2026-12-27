@@ -100,6 +100,11 @@ the text of the GitHub release. The version rules are in
   `mlxconfig` and reports BlueField cards that trust their host (GPW-085), are
   in NIC mode (GPW-086) or leave RShim to a restricted host (GPW-087). Not
   tried on a real card. See [BlueField cards](docs/GUIDE.md#bluefield-cards).
+- `gpuwarden scan --slurm-dir` reads `pam.d`, `sshd_config` and `access.conf`
+  saved from a compute node and reports logins without a job (GPW-120), sessions
+  that can run outside the job (GPW-121) and a `pam_slurm_adopt` that lets users
+  in when it fails (GPW-122, low). `--ssh-admins` names the admin groups. See
+  [SSH logins on compute nodes](docs/GUIDE.md#ssh-logins-on-compute-nodes).
 - The agent writes a `heartbeat` record every round, with a sequence number, a
   run id, the node's boot id, its version, a hash of its settings and the state
   of each source (`ok`, `partial`, `error` or `off`). `correlate` reports a pause, a restart after a pause, a
