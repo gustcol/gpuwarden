@@ -974,7 +974,8 @@ script of your own: pass its exit code and its output through unchanged.
   GPUWarden could never pass it.
 - `K8sNetworkPolicyCheck` reads no step output. It creates its own pods and
   policies and measures them, which is a better test of enforcement than a scan.
-- The DPU checks: GPUWarden has no rule for DPUs yet.
+- The DPU checks: GPUWarden reads BlueField mode and host restriction from
+  saved files (`scan --bluefield-dir`, GPW-085 to 087), not through this tool.
 
 A pass of `IbTenantIsolationCheck` needs a list of partitions that each belong
 to one tenant. The scan does not export that list, and saved settings would not

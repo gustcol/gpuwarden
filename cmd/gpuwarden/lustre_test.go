@@ -45,6 +45,33 @@ func TestScanLustreDir(t *testing.T) {
 	}
 }
 
+// --kubelet-config is refused with every saved source, not ignored.
+func TestKubeletConfigWithSavedSources(t *testing.T) {
+	dir := t.TempDir()
+	for _, source := range []string{"--slurm-dir", "--fabric-dir", "--ufm-dir", "--nfs-dir", "--lustre-dir", "--nvlink-dir", "--bluefield-dir"} {
+		args := []string{"scan", source, dir, "--kubelet-config", dir}
+		code, _, errOut := capture(t, func() int { return run(args) })
+		if code != 2 || !strings.Contains(errOut, "--kubelet-config goes with --dir or --live") {
+			t.Errorf("%s: exit %d, %q", source, code, errOut)
+		}
+	}
+}
+
+// Two saved sources in one call are refused: none is dropped without a word.
+// So are the tenant flags, which only a Kubernetes scan reads.
+func TestSavedSourcesTogether(t *testing.T) {
+	dir := t.TempDir()
+	sources := []string{"--slurm-dir", "--fabric-dir", "--ufm-dir", "--nfs-dir", "--lustre-dir", "--nvlink-dir", "--bluefield-dir"}
+	for i, one := range sources {
+		for _, two := range append(sources[i+1:], "--tenant-label") {
+			args := []string{"scan", one, dir, two, dir}
+			if code, _, _ := capture(t, func() int { return run(args) }); code != 2 {
+				t.Errorf("%s with %s: exit %d, want 2", one, two, code)
+			}
+		}
+	}
+}
+
 // The messages of an NFS scan read as before.
 func TestSavedScanMessages(t *testing.T) {
 	const nfs, lustre = "../../test/fixtures/nfs/good", "../../test/fixtures/lustre/good"

@@ -319,10 +319,29 @@ request whose sender closed, and dcgm-exporter 4.8.4 to 4.10.0 then answer
 with nothing. No redirect is followed. A connection that opens proves the port
 is reachable, whatever comes back. A port counts as dropped only when two
 connects time out, and that only means blocked when something shows that the
-exporter serves there. The probe takes the pod's `readinessProbe` (`httpGet`
-or `tcpSocket`) for that: the kubelet reaches the port and the pod is Ready.
+exporter serves there. The probe takes two things for that: the pod's
+`readinessProbe` (`httpGet` or `tcpSocket`), since the kubelet reaches the port
+and the pod is Ready, or a control pod that read the port (see below).
 The exporter's container is the one whose image name ends in `dcgm-exporter`;
 in a pod with no such image no port counts as shown.
+
+**The control pod.** Before the client runs, a pod in `gpuwarden-e4` fetches
+`/metrics` from each address. It counts an address when it gets GPU metrics, or
+a 401 from a pod where the exporter was identified, and it prints only the
+address. It tries what it did not read again for 10 seconds. Then it stays and
+connects to those addresses about once a second while the client runs. The
+client is put on the same node. An address that did not open once, two rounds
+that took more than 4 seconds together, or a control pod that could not be
+followed to the end make the result "could not tell". It can only read where
+nothing stops `gpuwarden-e4` from reaching the exporter. With no policy on the
+exporter that is already so. With one, you have to allow it (below).
+
+The client calls a port refused only when two connects some seconds apart are
+refused. That gap is 5 seconds, or twice what two rounds of the control pod
+took if that is longer, up to 60 seconds. Where two rounds take longer than
+about 30 seconds, a refusal can't be judged. Only a refusal needs the control
+pod to keep watching: a timeout on a port that is known to serve counts
+without it.
 
 The client looks twice. A network plugin can apply a policy late on a new pod,
 so it first tries up to 16 addresses right after it starts, and then does all of
@@ -354,11 +373,19 @@ PASS needs all of this. What is not known to hold counts as not holding.
   container.
 - Every address was tried on the second look. The first look tries at most 16,
   and a PASS says how many when there are more.
-- Every one either timed out twice on a port the kubelet probes, or asked for a
-  password (401) in a pod where the exporter was identified.
-- After a timeout, the same client also reached a stub in `gpuwarden-e4`.
-- The pods, their addresses and their deletion marks were the same when the
-  list was read again.
+- Every one either timed out twice on a port that is known to serve, or was
+  refused on a port the control pod watched, or asked for a password (401) in a
+  pod where the exporter was identified.
+- On the host network only the password counts. A node may let its own pods and
+  the kubelet in and drop or refuse the rest, so what one caller sees says
+  nothing about another.
+- After a timeout or a refusal, the same client also reached a stub in
+  `gpuwarden-e4`, and no egress NetworkPolicy of `tenant-b` limits it: either
+  none selects pods for egress, or one with `podSelector: {}` allows all egress.
+  Other kinds of policy (Cilium, Calico, AdminNetworkPolicy, a firewall) are
+  not read, and one that limits the client can still give a wrong PASS.
+- The pods, their addresses, their restart counts and their deletion marks were
+  the same when the list was read again.
 
 The detail names the pods that were tested. A PASS is about the pod network
 only: node ports and load balancers are not looked up. It also says nothing
@@ -385,17 +412,40 @@ tell" when the exporter is blocked:
   `kubectl set env`.
 - **dcgm-exporter chart 4.10.0, default setup included.** It sets the config
   file too, and its readiness probe is on a health port, 9401. Setting the
-  variable settles the port, but still nothing shows that 9400 is live. It can
-  then pass only if the exporter asks for a password on 9400 and the network
-  drops 9401, which answers 404 to `/metrics` when it is reachable.
-- **The upstream plain YAML** has no readiness probe, so nothing shows that
-  9400 is live.
+  variable settles the port. Then 9400 counts when a control pod reads it or it
+  asks for a password, and 9401, which answers 404 to `/metrics` when it is
+  reachable, has to be dropped by the network.
+- **The upstream plain YAML** has no readiness probe, so only a control pod can
+  show that 9400 is live.
 
 The same goes for any pod that declares more ports than the one the kubelet
-probes. A network plugin that rejects a connection instead of dropping it gives
-a refused connection, which looks the same as nothing listening. The built-in
-network policy controller of k3s does that (seen on v1.35.3), so B6 cannot
-pass there on a network policy alone: with an ingress policy on the exporter it says it could not tell.
+probes. A control pod that reads a port is enough to show that the port
+serves. It does not settle an uncertain listen port, and it cannot show
+anything about a port with no GPU metrics on it, such as a health port.
+
+**Where the network refuses.** Some network plugins reject a blocked connection
+instead of dropping it: the built-in network policy controller of k3s (seen on
+v1.35.3), and Calico with
+[`iptablesFilterDenyAction: Reject`](https://docs.tigera.io/calico/latest/reference/resources/felixconfig).
+A refused connection looks the same as nothing listening, and the kubelet's
+probe is not enough to tell them apart: readiness can stay true for a while
+after an exporter stopped listening. So a refusal counts only for a port the
+control pod read and kept watching while the client ran. Your ingress policy on the exporter has to
+let `gpuwarden-e4` in for the run. Add this to its `from` list and remove it
+afterwards:
+
+```
+- namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: gpuwarden-e4}}
+```
+
+Without it the result stays "could not tell". The rule opens the exporter to
+one namespace only. `gpuwarden-e4` is labeled privileged for Pod Security, so
+make sure no tenant can create pods there, and remove the rule after the run.
+An exporter that stops listening for less than the gap (5 seconds, more with
+many ports; the output names it), between two reads of the control pod, is not
+seen. Every refused port has to be one the control pod
+can read, so an exporter pod with another port, such as the health port of
+chart 4.10.0, still cannot pass where the network refuses.
 
 The client reads the answer as a stream and keeps none of it. Only the address,
 a three digit status and the yes or no about other namespaces reach the logs,

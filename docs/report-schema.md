@@ -280,6 +280,14 @@ rule ids GPW-088 and GPW-089. `source.type` is `dir`. In a finding,
 `namespace` is empty. The `nvlink` value of `platform` and of a rule's
 `platforms` was added without changing `schemaVersion`.
 
+## BlueField scans
+
+`gpuwarden scan --bluefield-dir` uses the same layout with `platform:
+"bluefield"` and rule ids GPW-085 to GPW-087. `source.type` is `dir`. In a
+finding, `resource.kind` is `BlueFieldCard` and the name is the `<card>` part
+of the file names. `namespace` is empty. The `bluefield` value of `platform`
+and of a rule's `platforms` was added without changing `schemaVersion`.
+
 ## Skipped rules
 
 `skippedRules` has three kinds of entries. It means "did not run".

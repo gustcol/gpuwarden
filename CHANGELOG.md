@@ -90,6 +90,16 @@ the text of the GitHub release. The version rules are in
   does not check credentials and `AlwaysPullImages` is not seen.
   `--kubelet-config` reads saved kubelet settings, with `--dir` or `--live`
   ([how it judges](docs/GUIDE.md#private-images-reused-across-tenants-gpw-091)).
+- `gpuwarden verify b6` can pass where the network refuses blocked connections
+  instead of dropping them. A control pod in `gpuwarden-e4` on the same node reads
+  the exporter and watches the port while the tenant's client runs, so a closed
+  port still never passes.
+  Your exporter policy has to let that namespace in for the run. See
+  [B6](docs/VERIFY.md#b6-gpu-metrics).
+- `gpuwarden scan --bluefield-dir` reads saved output of `mlxprivhost` and
+  `mlxconfig` and reports BlueField cards that trust their host (GPW-085), are
+  in NIC mode (GPW-086) or leave RShim to a restricted host (GPW-087). Not
+  tried on a real card. See [BlueField cards](docs/GUIDE.md#bluefield-cards).
 - The agent writes a `heartbeat` record every round, with a sequence number, a
   run id, the node's boot id, its version, a hash of its settings and the state
   of each source (`ok`, `partial`, `error` or `off`). `correlate` reports a pause, a restart after a pause, a
@@ -173,6 +183,11 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- `gpuwarden verify b6` no longer passes when an egress NetworkPolicy in
+  `tenant-b` is what keeps the client from the exporter. Where an egress policy
+  selects the client and none allows all egress, the result is "could not tell".
+- `gpuwarden verify b6` no longer passes on dropped connections to an exporter
+  on the host network. The node may let its own pods in and drop other nodes.
 - The HTML report writes control characters, bidirectional overrides and other
   invisible format characters from scanned names as `\uXXXX`. Before, a name
   could put a raw escape sequence into the file or show in another order.

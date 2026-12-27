@@ -240,6 +240,9 @@ controls:
       - ids: [GPW-060]
         why: A trusted or unchecked SR-IOV virtual function can send traffic that crosses the separation of the network.
         not: It reads the network definition, not the state of the network card or the switch.
+      - ids: [GPW-085, GPW-086, GPW-087]
+        why: A BlueField card that its host controls cannot hold the separation of the network against root on that host.
+        not: It reads saved tool output, not the card or its rules, and does not know whether the card is meant to enforce isolation.
       - ids: [GPW-067]
         why: Open GPU metrics carry the names of other tenants' namespaces and pods to a tenant pod.
         not: It reads the configuration and does not fetch the metrics.
@@ -516,6 +519,9 @@ controls:
       - ids: [GPW-060]
         why: A trusted or unchecked SR-IOV virtual function can send traffic that crosses the separation of the network.
         not: It reads the network definition, not the state of the card or the switch.
+      - ids: [GPW-085, GPW-086, GPW-087]
+        why: A BlueField card that its host controls cannot hold the separation of the network against root on that host.
+        not: It reads saved tool output, not the card or its rules, and does not know whether the card is meant to enforce isolation.
       - ids: [GPW-067]
         why: Open GPU metrics let a tenant pod reach data about other tenants.
         not: It reads the configuration and does not fetch the metrics.
@@ -650,6 +656,9 @@ controls:
       - ids: [GPW-060]
         why: A trusted or unchecked SR-IOV virtual function can send traffic that crosses the separation of the network.
         not: It reads the network definition, not the state of the card or the switch.
+      - ids: [GPW-085, GPW-086, GPW-087]
+        why: A BlueField card that its host controls cannot hold the separation of the network against root on that host.
+        not: It reads saved tool output, not the card or its rules, and does not know whether the card is meant to enforce isolation.
       - ids: [GPW-201]
         why: InfiniBand partitions are what keeps tenants apart on the fabric.
         not: It reads saved files and sends no traffic.
@@ -954,6 +963,10 @@ controls:
       - *secondary_network
       - *fabric
       - *nvlink
+      - &dpu_cards
+        ids: [GPW-085, GPW-086, GPW-087]
+        why: A BlueField card that its host controls cannot hold the separation of the network against root on that host.
+        not: It reads saved tool output, not the card or its rules, and does not know whether the card is meant to enforce isolation.
       - *devices
       - *slurm_keys
       - *slurm_ports
@@ -1074,6 +1087,7 @@ controls:
       - *secondary_network
       - *fabric
       - *nvlink
+      - *dpu_cards
       - *devices
       - *slurm_keys
       - *slurm_ports
