@@ -64,7 +64,7 @@ thead{display:table-header-group}
 <dt>Platform</dt><dd>unknown <span class="muted">(decided by undetermined)</span></dd>
 <dt>Scan started</dt><dd><time>2026-01-02T03:04:05Z</time></dd>
 <dt>Scan finished</dt><dd><time>2026-01-02T03:04:07Z</time></dd>
-<dt>Scanned</dt><dd>134 resources, 89 rules, 351 findings</dd>
+<dt>Scanned</dt><dd>136 resources, 90 rules, 355 findings</dd>
 <dt>Exit codes</dt><dd>
 <table aria-label="Exit code meaning" style="width:auto">
 <thead><tr><th scope="col">Code</th><th scope="col">Meaning</th></tr></thead>
@@ -81,18 +81,18 @@ thead{display:table-header-group}
 <div class="cards">
 <div class="cardbox sev-critical"><div class="n">23</div><div class="l">critical</div></div>
 <div class="cardbox sev-high"><div class="n">93</div><div class="l">high</div></div>
-<div class="cardbox sev-medium"><div class="n">190</div><div class="l">medium</div></div>
-<div class="cardbox sev-low"><div class="n">45</div><div class="l">low</div></div>
+<div class="cardbox sev-medium"><div class="n">192</div><div class="l">medium</div></div>
+<div class="cardbox sev-low"><div class="n">47</div><div class="l">low</div></div>
 </div>
 <div class="charts">
 <figure>
 <figcaption>Findings by severity</figcaption>
-<svg role="img" aria-label="Findings by severity: critical 23, high 93, medium 190, low 45" viewBox="0 0 570 112" width="570" height="112">
-<title>Findings by severity: critical 23, high 93, medium 190, low 45</title>
+<svg role="img" aria-label="Findings by severity: critical 23, high 93, medium 192, low 47" viewBox="0 0 570 112" width="570" height="112">
+<title>Findings by severity: critical 23, high 93, medium 192, low 47</title>
 <g class="sev-critical"><text x="0" y="20">critical</text><rect class="bar" x="150" y="4" width="43" height="18"></rect><text x="199" y="20">23</text></g>
-<g class="sev-high"><text x="0" y="46">high</text><rect class="bar" x="150" y="30" width="176" height="18"></rect><text x="332" y="46">93</text></g>
-<g class="sev-medium"><text x="0" y="72">medium</text><rect class="bar" x="150" y="56" width="360" height="18"></rect><text x="516" y="72">190</text></g>
-<g class="sev-low"><text x="0" y="98">low</text><rect class="bar" x="150" y="82" width="85" height="18"></rect><text x="241" y="98">45</text></g>
+<g class="sev-high"><text x="0" y="46">high</text><rect class="bar" x="150" y="30" width="174" height="18"></rect><text x="330" y="46">93</text></g>
+<g class="sev-medium"><text x="0" y="72">medium</text><rect class="bar" x="150" y="56" width="360" height="18"></rect><text x="516" y="72">192</text></g>
+<g class="sev-low"><text x="0" y="98">low</text><rect class="bar" x="150" y="82" width="88" height="18"></rect><text x="244" y="98">47</text></g>
 </svg>
 </figure>
 <figure>
@@ -790,6 +790,25 @@ thead{display:table-header-group}
 </table>
 </section>
 <section class="nsgroup">
+<h3>Namespace: <span class="mono">tenant-pool</span> <span class="muted">(4)</span></h3>
+<h4 class="sev-medium"><span class="sev">medium</span></h4>
+<table>
+<thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
+<tbody>
+<tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Deployment</td><td class="mono wrap">tenant-pool</td><td class="mono wrap">vllm-shared</td><td class="wrap">container vllm does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Deployment</td><td class="mono wrap">tenant-pool</td><td class="mono wrap">vllm-shared</td><td class="wrap">container vllm does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
+</tbody>
+</table>
+<h4 class="sev-low"><span class="sev">low</span></h4>
+<table>
+<thead><tr><th scope="col">Rule</th><th scope="col">Title</th><th scope="col">Kind</th><th scope="col">Namespace</th><th scope="col">Name</th><th scope="col">Message</th><th scope="col">Remediation</th></tr></thead>
+<tbody>
+<tr class="f"><th scope="row" class="mono">GPW-017</th><td>Service account token mounted into a tenant pod</td><td>Deployment</td><td class="mono wrap">tenant-pool</td><td class="mono wrap">vllm-shared</td><td class="wrap">neither the pod nor ServiceAccount default sets automountServiceAccountToken to false</td><td class="wrap">Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-092</th><td>Tenants share the prompt cache of an inference server</td><td>Deployment</td><td class="mono wrap">tenant-pool</td><td class="mono wrap">vllm-shared</td><td class="wrap">container vllm serves vLLM with its prompt cache on, and NetworkPolicy vllm-shared-callers lets tenant-blue, tenant-red call it: tenants share one cache, and response times can show one what another sent. A cache_salt that a client sends or a gateway adds is not seen. Declare a gateway or monitoring namespace with --platform-namespaces, or it counts as a tenant</td><td class="wrap">Run one server for each tenant, or let a gateway add a salt for each tenant to every request and keep tenants from reaching the server past it. vLLM itself does not call the salt an isolation boundary. Declare the namespace of a gateway or of monitoring with --platform-namespaces. Turning the cache off (--no-enable-prefix-caching for vLLM, --disable-radix-cache for SGLang) ends the sharing too, and costs speed.</td></tr>
+</tbody>
+</table>
+</section>
+<section class="nsgroup">
 <h3>Namespace: <span class="mono">tenant-psa-baseline</span> <span class="muted">(3)</span></h3>
 <h4 class="sev-high"><span class="sev">high</span></h4>
 <table>
@@ -882,7 +901,7 @@ thead{display:table-header-group}
 <tr class="f"><th scope="row" class="mono">GPW-012</th><td>Container can run as root</td><td>Deployment</td><td class="mono wrap">tenant-serving</td><td class="mono wrap">vllm-open</td><td class="wrap">container vllm does not set runAsNonRoot or a non-zero runAsUser</td><td class="wrap">Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-013</th><td>Container allows privilege escalation</td><td>Deployment</td><td class="mono wrap">tenant-serving</td><td class="mono wrap">vllm-open</td><td class="wrap">container vllm does not set allowPrivilegeEscalation to false</td><td class="wrap">Set allowPrivilegeEscalation to false on every container.</td></tr>
 <tr class="f"><th scope="row" class="mono">GPW-022</th><td>Namespace without Pod Security Admission enforce label</td><td>Namespace</td><td class="mono wrap"></td><td class="mono wrap">tenant-serving</td><td class="wrap">namespace has no pod-security.kubernetes.io/enforce label</td><td class="wrap">Label the namespace pod-security.kubernetes.io/enforce=restricted (or baseline at the least). On OpenShift, SCC admission is the main control and this rule does not run when the platform is known.</td></tr>
-<tr class="f"><th scope="row" class="mono">GPW-066</th><td>Inference server that other tenants can call without authentication</td><td>Deployment</td><td class="mono wrap">tenant-serving</td><td class="mono wrap">vllm-open</td><td class="wrap">container vllm serves vLLM on port 8000 with no --api-key or VLLM_API_KEY, and the namespace has no NetworkPolicy</td><td class="wrap">Allow ingress to the server only from the callers that need it, with a NetworkPolicy, or bind it to loopback behind an authenticating proxy. A key helps too (--api-key, VLLM_API_KEY, API_KEY), but vLLM&#39;s covers only the /v1, /v2, /inference and /cohere paths, so keep the NetworkPolicy. Ollama has no key at all.</td></tr>
+<tr class="f"><th scope="row" class="mono">GPW-066</th><td>Inference server that other tenants can call without authentication</td><td>Deployment</td><td class="mono wrap">tenant-serving</td><td class="mono wrap">vllm-open</td><td class="wrap">container vllm serves vLLM on port 8000 with no --api-key or VLLM_API_KEY, and the namespace has no NetworkPolicy. Those callers also share one prompt cache, so response times can show one what another sent</td><td class="wrap">Allow ingress to the server only from the callers that need it, with a NetworkPolicy, or bind it to loopback behind an authenticating proxy. A key helps too (--api-key, VLLM_API_KEY, API_KEY), but vLLM&#39;s covers only the /v1, /v2, /inference and /cohere paths, so keep the NetworkPolicy. Ollama has no key at all.</td></tr>
 </tbody>
 </table>
 <h4 class="sev-low"><span class="sev">low</span></h4>
@@ -960,7 +979,7 @@ thead{display:table-header-group}
 
 <section aria-labelledby="catalogue">
 <h2 id="catalogue">Appendix: rule catalogue</h2>
-<p class="muted">89 rules. </p>
+<p class="muted">90 rules. </p>
 <table>
 <thead><tr><th scope="col">Rule</th><th scope="col">Severity</th><th scope="col">Platforms</th><th scope="col">Ran</th><th scope="col">Findings</th><th scope="col">Title</th></tr></thead>
 <tbody>
@@ -975,12 +994,12 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-009</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>5</td><td>GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES, a device mount or a CDI annotation</td></tr>
 <tr><th scope="row" class="mono">GPW-010</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>10</td><td>Tenant namespace without NetworkPolicy</td></tr>
 <tr><th scope="row" class="mono">GPW-011</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>11</td><td>Tenant namespace without ResourceQuota</td></tr>
-<tr><th scope="row" class="mono">GPW-012</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>43</td><td>Container can run as root</td></tr>
-<tr><th scope="row" class="mono">GPW-013</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>42</td><td>Container allows privilege escalation</td></tr>
+<tr><th scope="row" class="mono">GPW-012</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>44</td><td>Container can run as root</td></tr>
+<tr><th scope="row" class="mono">GPW-013</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>43</td><td>Container allows privilege escalation</td></tr>
 <tr><th scope="row" class="mono">GPW-014</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Container uses a hostPort</td></tr>
 <tr><th scope="row" class="mono">GPW-015</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Container sets procMount Unmasked</td></tr>
 <tr><th scope="row" class="mono">GPW-016</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Seccomp profile is Unconfined</td></tr>
-<tr><th scope="row" class="mono">GPW-017</th><td class="sev-low"><span class="sev">low</span></td><td>kubernetes, openshift</td><td>yes</td><td>41</td><td>Service account token mounted into a tenant pod</td></tr>
+<tr><th scope="row" class="mono">GPW-017</th><td class="sev-low"><span class="sev">low</span></td><td>kubernetes, openshift</td><td>yes</td><td>42</td><td>Service account token mounted into a tenant pod</td></tr>
 <tr><th scope="row" class="mono">GPW-018</th><td class="sev-critical"><span class="sev">critical</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Container runtime socket mounted from the host</td></tr>
 <tr><th scope="row" class="mono">GPW-019</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>GPU requested without a limit</td></tr>
 <tr><th scope="row" class="mono">GPW-020</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>2</td><td>Container overrides shared GPU environment settings</td></tr>
@@ -1039,6 +1058,7 @@ thead{display:table-header-group}
 <tr><th scope="row" class="mono">GPW-081</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Slurm jobs can use GPUs that Kubernetes gives to other pods</td></tr>
 <tr><th scope="row" class="mono">GPW-082</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Any pod can request a GPU that is permitted for KubeVirt passthrough</td></tr>
 <tr><th scope="row" class="mono">GPW-091</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Private images can be reused by another tenant</td></tr>
+<tr><th scope="row" class="mono">GPW-092</th><td class="sev-low"><span class="sev">low</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Tenants share the prompt cache of an inference server</td></tr>
 <tr><th scope="row" class="mono">GPW-300</th><td class="sev-high"><span class="sev">high</span></td><td>kubernetes, openshift</td><td>yes</td><td>0</td><td>Pod in a confidential namespace does not use a confidential runtime class</td></tr>
 <tr><th scope="row" class="mono">GPW-301</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Pod uses a development or debug confidential runtime class</td></tr>
 <tr><th scope="row" class="mono">GPW-302</th><td class="sev-medium"><span class="sev">medium</span></td><td>kubernetes, openshift</td><td>yes</td><td>1</td><td>Confidential pod overrides the guest by annotation</td></tr>

@@ -364,7 +364,7 @@ func scan(args []string) (code int) {
 	platformFlag := fs.String("platform", "auto", "kubernetes, openshift or auto")
 	openshift := fs.Bool("openshift", false, "alias for --platform openshift")
 	var platformNS nameList
-	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081, 082 and 091, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047, 052 and 081; comma list, repeatable")
+	fs.Var(&platformNS, "platform-namespaces", "namespaces you declare to be platform components (policy engine, cert-manager): scanned, but not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081, 082, 091 and 092, and GPU sharing configs in them count for GPW-009, 035 to 038, 045, 047, 052 and 081; comma list, repeatable")
 	var platformSubjects nameList
 	fs.Var(&platformSubjects, "platform-subjects", "users and groups you declare to belong to the platform, as User:name or Group:name, exact names: their grants don't stop --tenant-label from being used; comma list, repeatable")
 	var slurmNS nameList
@@ -629,7 +629,7 @@ func scan(args []string) (code int) {
 	var ignored *report.IgnoredFiles
 	podsCut := false // a live scan that has none of the pods
 	if len(opts.PlatformNamespaces) > 0 {
-		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081, 082 and 091: %s\n",
+		fmt.Fprintf(os.Stderr, "platform namespaces declared with --platform-namespaces, not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056 to 066, 068, 072, 078, 079, 081, 082, 091 and 092: %s\n",
 			strings.Join(opts.PlatformNamespaces, ", "))
 	}
 	source, sourceType, sourceLoc := "dir:"+*dir, "dir", *dir

@@ -164,6 +164,7 @@ var checkNeeds = map[string][]string{
 	"secnet-no-policy":       {kindNetDef, kindMultiNetPolicy, "Pod"},
 	"gpu-share-tenants":      {"Pod"},
 	"inference-open-server":  {"NetworkPolicy", kindCiliumPolicy, kindCiliumClusterPol},
+	"inference-shared-cache": {"NetworkPolicy"},
 	"gpu-metrics-open":       {"NetworkPolicy", kindCiliumPolicy, kindCiliumClusterPol},
 }
 
@@ -211,6 +212,8 @@ var checkPartial = map[string][]string{
 	// The Namespace object says that a file holds the namespace's policies,
 	// and admin policies turn a finding into a note.
 	"inference-open-server": {"Namespace", "AdminNetworkPolicy", "BaselineAdminNetworkPolicy", "ClusterNetworkPolicy"},
+	// Its labels say which namespaces a policy admits.
+	"inference-shared-cache": {"Namespace", "AdminNetworkPolicy", "BaselineAdminNetworkPolicy", "ClusterNetworkPolicy"},
 	// Services publish an exporter beyond its pod, and the exporter's config
 	// file is in a ConfigMap.
 	"gpu-metrics-open": {"Namespace", "AdminNetworkPolicy", "BaselineAdminNetworkPolicy", "ClusterNetworkPolicy", "Service", "ConfigMap"},
@@ -325,7 +328,9 @@ func Incomplete(skips []Skip) bool {
 // scope is what checks get besides the object: who counts as a tenant, the
 // platform, and the owner index.
 type scope struct {
-	kubelet  *model.KubeletConfigs
+	kubelet *model.KubeletConfigs
+	// openRule says that GPW-066 is among the rules of the scan.
+	openRule bool
 	platform string
 	owners   *ownerIndex
 	// fromCluster mirrors Options.FromCluster.
