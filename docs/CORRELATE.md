@@ -131,7 +131,7 @@ against (S1 to S7).
 | XLR-002 | S2 hidden mining | one of gpu, network, host | the other two | signals for one pod whose time windows overlap. gpu: any stretch with utilization of 70% or more and a standard deviation of 2 points or less over 30 minutes. network: 8 or more flows of at most 1 MiB (for a flow sampled one in N, 1 MiB divided by N) to one outside peer at regular intervals (coefficient of variation of the gaps 0.25 or less, judged over any 8 flows in a row; peers in `--known-peers` are left out, and XLR-004 does not count a declared peer without a pod or node as unresolved). host: a process that took a GPU device more than 10 minutes after the pod's first GPU process and stayed 15 minutes or more, or whose name is on a short list of miner names. Late processes are judged together, whatever they are called: their rounds must add up to 15 minutes within 30 |
 | XLR-003 | S4 large data outflow | network | scheduler, gpu, host | 5 GiB or more (`--outflow-gib`) sent to outside the cluster by one pod or node within one hour. A flow record that covers more than an hour is spread evenly over its duration and counts in every window it overlaps, so long records that overlap add up. gpu: the pod holds GPUs and their mean utilization during the transfer is below 5%. host: the pod holds GPUs and no process of it held a GPU device during the transfer. scheduler: the source is a node no Slurm job held, or a pod the inventory does not list |
 | XLR-004 | S5 traffic between unrelated tenants | scheduler, network | | a cluster flow whose two ends resolve to jobs or pods of different tenants, with no tenant in common and none of them in `--platform-tenants`. A job without account and user has no tenant and is not judged, and neither is a flow whose ends share a tenant only because several tenants hold one node |
-| XLR-005 | S7 telemetry stopped or contradicting | agent telemetry | scheduler, gpu, network, host | silence: a node with a pod inventory reports nothing for more than 3 minutes and more than 4 collection intervals, while flow records that lie inside the silence show traffic to or from it (network) and its pods (same UID) or Slurm jobs are there before and after (scheduler). The recording ends with the last telemetry round or flow, whichever is later. Contradiction: for 5 rounds or more, utilization of 10% or more is attributed to a pod while the agent lists GPU processes on the node but none in that pod, or the other way round: a process of a pod that requests a GPU holds a GPU device while usage is written for other pods but not for it |
+| XLR-005 | S7 telemetry stopped or contradicting | agent telemetry | scheduler, gpu, network, host | silence: a node with a pod inventory reports nothing for more than 3 minutes and more than 4 collection intervals, while flow records that lie inside the silence show traffic to or from it (network) and its pods (same UID) or Slurm jobs are there before and after (scheduler). The recording ends with the last telemetry round or flow, whichever is later. Contradiction: for 5 rounds or more, utilization of 10% or more is attributed to a pod while the agent lists GPU processes on the node but none in that pod, or the other way round: a process of a pod that requests a GPU holds a GPU device while usage is written for other pods but not for it. A [shared GPU](#shared-gpus-and-xlr-005) is left out of this |
 | XLR-030 | S2 CPU-only mining. Only with `--events` | CPU use records, scheduler, network | `--lists` | a pod or Slurm job used 90% of its CPU limit or more for 2 hours inside 6 hours (pauses do not reset this), held no GPU (no request or allocation, and no GPU process), and in that time either contacted a pool on your list (medium), or kept a connection to one outside address for an hour or longer that moved no more than 20 MiB an hour both ways (low). Without a known limit, a core or more for that long counts the same, only with one of those two connections, and pinned time too short by itself counts toward it. Busy CPUs alone are never reported |
 
 [XLR-040](#agent-heartbeat-xlr-040) is apart from these: it reads only the
@@ -162,6 +162,50 @@ an allowed path. Use the list for host processes you control.
 A Slurm job covers GPU use on its node only if `AllocTRES` gives it a GPU. If
 no job in the whole file names a GPU, the cluster probably does not record
 GPUs in TRES; the counts are then unknown and the records are not judged.
+
+### Shared GPUs and XLR-005
+
+With time slicing or MPS several pods hold one GPU, and dcgm-exporter writes
+its samples for only one of them unless `KUBERNETES_VIRTUAL_GPUS` is set
+([4.9.0 source](https://github.com/NVIDIA/dcgm-exporter/blob/4.9.0/internal/pkg/transformation/kubernetes_enrichment.go)).
+The others look like pods that hold a GPU and have no usage, and the named one
+can look like a pod with usage and no process. Neither is a finding when all of
+this is so in that round:
+
+- the pods of the node ask for more GPUs together than the node has, counted
+  from the pod records and the GPUs seen in usage and process records;
+- the pod itself asked for a GPU;
+- the GPU in question shows the sharing itself. For a pod that holds GPUs and
+  has no usage, another pod that asked for a GPU is named for every one of
+  them. For a named pod without a process, another such pod holds every GPU it
+  is named for. The exporter's GPU index is taken to be the device number;
+- every pod that holds the same GPU asked for one. For a pod that is named and
+  has no process, every pod that holds any GPU of the node. Platform pods are
+  left out: the GPU Operator's DaemonSets in `gpu-operator` and
+  `nvidia-gpu-operator`, and DaemonSet pods in a namespace given with
+  `--platform-namespaces`;
+- no two pods are named for one GPU (then the exporter names every pod), and
+  the node has no MIG instances.
+
+A pod whose request is unknown (an unresolved DRA claim) on such a GPU makes it
+"not judged", and the run is incomplete. Otherwise a note names the pods that
+were left out, up to 10, and the exit code does not change. So a shared GPU is
+not checked for this disagreement: a real loss of one pod's samples there is
+not seen.
+
+Two limits. When the node's pods ask for no more GPUs than it has and two of
+them still share one, the finding stays. Every finding of this kind says that
+sharing can be the honest cause. The device plugin
+[spreads replicas over the GPUs](https://github.com/NVIDIA/k8s-device-plugin/blob/v0.20.2/internal/rm/allocate.go)
+by default, so this should be rare. And none of this has been tried on a real
+shared GPU. `KUBERNETES_VIRTUAL_GPUS=true` should give every pod its own
+samples, with `hostPID` for the exporter. That is read from the source and not
+tested, and `hostPID` gives a privileged exporter root on the node.
+
+One finding can also get lost. A pod is named for its GPU and its process is not
+seen, another pod with a request has opened that same GPU, and the node's pods
+ask for more GPUs than it has. The records then look like the healthy case of a
+named pod that has no process yet, and nothing is reported.
 
 ### Slurm: which job holds which GPU
 
