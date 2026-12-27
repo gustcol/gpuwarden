@@ -136,6 +136,11 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- The HTML report writes control characters, bidirectional overrides and other
+  invisible format characters from scanned names as `\uXXXX`. Before, a name
+  could put a raw escape sequence into the file or show in another order.
+- The JSON report writes DEL, C1 and bidirectional control characters as
+  `\uXXXX`. The values a program reads are the same.
 - XLR-005 reported healthy pods on a time sliced or MPS GPU: dcgm-exporter
   names one pod per shared GPU, and the other pods looked like telemetry that
   contradicts the processes. This needs the hostPID agent. 0.4.0 has the bug.
