@@ -72,6 +72,11 @@ delete the rule for `nodes` in `deploy/agent/02-rbac.yaml`. The agent then asks
 for its Node once, logs that it was refused and goes on. Up to 0.4.0 node access
 was off by default, and `helm upgrade --reuse-values` keeps it off.
 
+When a device plugin stops or the kubelet restarts, the name stays on the Node
+and requests still count. If a Node object is deleted and registered again while
+the plugin is away, the name is gone, and ANM-001 can report a GPU pod that kept
+running until the plugin is back.
+
 What `/proc` shows depends on the pod:
 
 - Without hostPID (the default), `/proc` only has the agent's own container.

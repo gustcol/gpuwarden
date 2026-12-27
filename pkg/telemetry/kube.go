@@ -70,7 +70,8 @@ func (f FilePods) Pods(context.Context) ([]PodInfo, error) {
 }
 
 // KubePods lists pods with spec.nodeName=Node through the API server. It only
-// issues GET requests on /api/v1/pods.
+// issues GET requests: on the pods, on its Node, and on the DRA kinds when a pod
+// has claims.
 type KubePods struct {
 	Node   string
 	Base   string // for example https://10.0.0.1:443

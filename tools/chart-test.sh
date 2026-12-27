@@ -77,6 +77,19 @@ done
 lacks agent-only '^kind: CronJob'
 lacks nonodes-agent 'resources: \["nodes"\]'
 want agent-only 'resources: \["nodes"\]'
+# What an admin reads after an install names the same right. helm template leaves
+# the notes out, so a copy of the chart renders them as an object.
+cp -R "$chart" "$work/noteschart"
+{
+  echo '{{ define "notes" }}'
+  cat "$chart/templates/NOTES.txt"
+  printf '{{ end }}\nkind: ConfigMap\napiVersion: v1\nmetadata: {name: notes}\ndata: {notes: {{ include "notes" . | quote }}}\n'
+} >"$work/noteschart/templates/notes.yaml"
+template "$work/noteschart" "$work/render-notes/on" "${images[@]}" --set agent.enabled=true
+template "$work/noteschart" "$work/render-notes/off" "${images[@]}" --set agent.enabled=true --set agent.nodeAccess=false
+grep -q 'get any Node by name' "$work/render-notes/on/all.yaml" || { echo "the notes do not name node access"; exit 1; }
+grep -q 'Its token can get' "$work/render-notes/off/all.yaml" || { echo "no notes for the agent"; exit 1; }
+! grep -q 'any Node' "$work/render-notes/off/all.yaml" || { echo "the notes name node access when it is off"; exit 1; }
 # nodeAccess (on by default) and appArmorUnconfined are separate: all four ways.
 for s in agent-hostpid:yes:no nonodes-hostpid:no:no apparmor-hostpid:yes:yes nonodes-apparmor-hostpid:no:yes; do
   IFS=: read -r name nodes apparmor <<<"$s"
