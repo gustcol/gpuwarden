@@ -48,6 +48,11 @@ type ProcHit struct {
 	SlurmJob    string // Slurm job cgroup, see ParseSlurmCgroup
 	GPUMinors   []int  // device numbers of the GPUs held, from stat
 	CapMinors   []int  // device numbers of the nvidia-caps devices held
+	// UID is the real user ID, from /proc/<pid>/status, nil if not read. The
+	// real one, so that a setuid program keeps the ID of who ran it.
+	UID *int
+	// MountNS is the number of the mount namespace, 0 if not read.
+	MountNS uint64
 }
 
 // ProcScan is the result of one pass over /proc.
@@ -59,7 +64,14 @@ type ProcScan struct {
 	// cgroup, which stays readable.
 	UnreadablePods map[string]int
 	Scanned        int
+	// HostMountNS is the number of the mount namespace of the node's init,
+	// 0 if PID 1 is not known to be that init or cannot be read.
+	HostMountNS uint64
 }
+
+// initPIDNS is the link target of the first PID namespace of a kernel, fixed
+// as PROC_PID_INIT_INO (0xEFFFFFFC) in include/linux/proc_ns.h.
+const initPIDNS = "pid:[4026531836]"
 
 // DevNode is what stat says about a file: whether it is a character device
 // and, if so, its major number.
@@ -407,6 +419,13 @@ func ScanProcWith(root string, opt ScanOptions) (ProcScan, error) {
 		}
 	}
 	sort.Slice(res.Hits, func(i, j int) bool { return res.Hits[i].PID < res.Hits[j].PID })
+	// In a PID namespace of its own, PID 1 is a container's first process.
+	// Its number must not pass for the node's.
+	if ns, err := opt.Readlink(filepath.Join(root, "1", "ns", "pid")); err == nil && ns == initPIDNS {
+		if mnt, err := opt.Readlink(filepath.Join(root, "1", "ns", "mnt")); err == nil {
+			res.HostMountNS = mountNS(mnt)
+		}
+	}
 	return res, nil
 }
 
@@ -487,6 +506,9 @@ type scanner struct {
 }
 
 type process struct {
+	// start is the start time of the process when it was first read, "" if it
+	// could not be read.
+	start             string
 	pid               int
 	uid, container    string
 	slurmJob          string
@@ -506,6 +528,8 @@ func (s *scanner) dir(p *process) string { return filepath.Join(s.root, strconv.
 // cgroup keeps what the cgroup says, not its text. Only the cgroup says what
 // a pod is: names and claims are the tenant's.
 func (s *scanner) cgroup(p *process) {
+	// Before anything else of the process is read, see hit.
+	p.start = s.startTime(p)
 	data, err := s.opt.ReadFile(filepath.Join(s.dir(p), "cgroup"))
 	if err != nil {
 		return
@@ -849,6 +873,10 @@ func (s *scanner) hit(p *process) ProcHit {
 			}
 		}
 	}
+	// The pod, job and device fields keep what was read earlier in the round,
+	// also when the process is gone by now: without them the process of a pod
+	// or job would be reported as one of the host.
+	uid := s.uid(p)
 	if b, err := s.opt.ReadFile(filepath.Join(s.dir(p), "comm")); err == nil {
 		hit.Comm = strings.TrimSpace(string(b))
 	}
@@ -856,7 +884,72 @@ func (s *scanner) hit(p *process) ProcHit {
 		hit.Exe = exe
 		s.names += len(exe)
 	}
+	if ns, err := s.opt.Readlink(filepath.Join(s.dir(p), "ns", "mnt")); err == nil {
+		hit.MountNS = mountNS(ns)
+	}
+	// The ID can change without a new process, by an execve or setuid.
+	if again := s.uid(p); uid != nil && again != nil && *again == *uid {
+		hit.UID = uid
+	}
+	// Last. A start time that differs means that the process ended and its PID
+	// was taken again, so what was read here may be another process's.
+	if p.start == "" || s.startTime(p) != p.start {
+		hit.Comm, hit.Exe, hit.UID, hit.MountNS = "", "", nil, 0
+	}
 	return hit
+}
+
+func (s *scanner) uid(p *process) *int {
+	b, err := s.opt.ReadFile(filepath.Join(s.dir(p), "status"))
+	if err != nil {
+		return nil
+	}
+	return realUID(b)
+}
+
+// startTime reads field 22 of /proc/<pid>/stat, "" if it can't be read. An
+// execve keeps it; a process that takes over the PID has its own. The name in
+// field 2 may hold spaces and parentheses, so the fields count from the last ")".
+func (s *scanner) startTime(p *process) string {
+	b, err := s.opt.ReadFile(filepath.Join(s.dir(p), "stat"))
+	if err != nil {
+		return ""
+	}
+	i := bytes.LastIndexByte(b, ')')
+	if f := bytes.Fields(b[i+1:]); i >= 0 && len(f) > 19 {
+		return string(f[19])
+	}
+	return ""
+}
+
+// realUID reads the first ID of the Uid line of /proc/<pid>/status. The kernel
+// escapes newlines in the process name, so a name cannot add such a line.
+func realUID(status []byte) *int {
+	for _, line := range strings.Split(string(status), "\n") {
+		if v, ok := strings.CutPrefix(line, "Uid:"); ok {
+			if f := strings.Fields(v); len(f) > 0 {
+				if n, err := strconv.ParseUint(f[0], 10, 32); err == nil {
+					return ip(int(n))
+				}
+			}
+			break
+		}
+	}
+	return nil
+}
+
+// mountNS reads the number of a "mnt:[4026531840]" link target.
+func mountNS(target string) uint64 {
+	v, ok := strings.CutPrefix(target, "mnt:[")
+	v, closed := strings.CutSuffix(v, "]")
+	if !ok || !closed {
+		return 0
+	}
+	n, err := strconv.ParseUint(v, 10, 32)
+	if err != nil {
+		return 0
+	}
+	return n
 }
 
 func sortedKeys(m map[int]bool) []int {

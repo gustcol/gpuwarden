@@ -6,6 +6,21 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Added
+
+- The agent's `gpu_process` records carry the process's user ID (`uid`) and
+  mount namespace number (`mountNs`), and with `--host-pid` the node's `proc`
+  `source_state` record carries that of PID 1 (`hostMountNs`). Numbers only, no
+  user name. No rule reads them yet. On a Slurm node a `uid` can point to one
+  person, so treat the records like job accounting
+  ([fields](docs/telemetry-schema.md#user-id-and-mount-namespace)).
+
+### Changed
+
+- A `gpu_process` record of a process that ends, or whose PID is taken again,
+  while the agent reads it no longer has `comm` or `exe`, so `--host-allow`
+  can't match it in that round.
+
 ## 0.5.0 - 2026-12-27
 
 ### Before you upgrade
