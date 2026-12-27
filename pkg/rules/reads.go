@@ -40,7 +40,7 @@ var extraReads = []struct {
 		[][]string{workloadKinds}},
 	{[]string{"gpu-env-bypass"}, [][]string{workloadKinds, gpuNameKinds, draKinds,
 		{"Node", "RuntimeClass", "PersistentVolume", "PersistentVolumeClaim"}}},
-	{[]string{"gpu-nvidia-runtime"}, [][]string{workloadKinds, gpuNameKinds, {"DeviceClass", "Node"}}},
+	{[]string{"gpu-nvidia-runtime"}, [][]string{workloadKinds, gpuNameKinds, draKinds, {"Node"}}},
 	{[]string{"mig-capability"}, [][]string{workloadKinds}},
 	{[]string{"gpu-queue-bypass"}, [][]string{workloadKinds, gpuNameKinds, {"Namespace"}}},
 	{[]string{"gpu-no-quota"}, [][]string{workloadKinds, gpuNameKinds, {"ClusterQueue", "LocalQueue"}}},

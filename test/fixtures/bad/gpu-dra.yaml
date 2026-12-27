@@ -70,6 +70,76 @@ spec:
     - name: gpu
       resourceClaimTemplateName: one-gpu
 ---
+# A claim that may end up without a GPU does not excuse
+# NVIDIA_VISIBLE_DEVICES (GPW-009).
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: gpu-and-nic
+  namespace: tenant-dra
+spec:
+  spec:
+    devices:
+      requests:
+        - name: gpu
+          exactly:
+            deviceClassName: gpu.nvidia.com
+        - name: nic
+          exactly:
+            deviceClassName: nic.example.com
+---
+apiVersion: resource.k8s.io/v1
+kind: ResourceClaimTemplate
+metadata:
+  name: gpu-or-nic
+  namespace: tenant-dra
+spec:
+  spec:
+    devices:
+      requests:
+        - name: device
+          firstAvailable:
+            - name: gpu
+              deviceClassName: gpu.nvidia.com
+            - name: nic
+              deviceClassName: nic.example.com
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dra-takes-nic
+  namespace: tenant-dra
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      env: [{name: NVIDIA_VISIBLE_DEVICES, value: all}]
+      resources:
+        claims:
+          - {name: devices, request: nic}
+  resourceClaims:
+    - name: devices
+      resourceClaimTemplateName: gpu-and-nic
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: dra-gpu-or-nic
+  namespace: tenant-dra
+spec:
+  containers:
+    - name: c
+      image: registry.access.redhat.com/ubi9/ubi-minimal
+      command: ["sleep", "3600"]
+      env: [{name: NVIDIA_VISIBLE_DEVICES, value: all}]
+      resources:
+        claims:
+          - {name: devices}
+  resourceClaims:
+    - name: devices
+      resourceClaimTemplateName: gpu-or-nic
+---
 apiVersion: v1
 kind: Namespace
 metadata:

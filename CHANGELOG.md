@@ -8,6 +8,11 @@ the text of the GitHub release. The version rules are in
 
 ### Before you upgrade
 
+- GPW-009 can report a container it did not before. A resource claim now
+  excuses `NVIDIA_VISIBLE_DEVICES` only when the container is certain to get
+  an NVIDIA GPU from it. A claim for a driver you added with `gpuDrivers` no
+  longer excuses it, since the variable hands out NVIDIA GPUs. A scan that
+  passed can fail ([how claims count](docs/GUIDE.md#rules)).
 - `gpuwarden correlate` has a new rule, XLR-040, that reads heartbeat
   records. On a recording without any, made by an older agent, it is listed as
   "not evaluated" and the exit code does not change. When some nodes of the
@@ -70,6 +75,12 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- GPW-047 no longer reports a pod that gets its NVIDIA GPU through a resource
+  claim and has no GPU resource request. The admission policies still report
+  such a pod. Not tried on a real DRA driver.
+- GPW-009 no longer accepts every claim with a GPU class in it as a reason for
+  `NVIDIA_VISIBLE_DEVICES`. A container that took only another device of the
+  claim, or whose claim could be met by another device, was not reported.
 - `--ocsf`, `--openreports` and `--policyreport` recognize their own file at any
   size. Before, one over 256 MiB, which tenants could cause with enough
   workloads, made every later run stop with exit 2. Every record in the file is
