@@ -1418,6 +1418,8 @@ func ruleTelemetry(ix *index) ruleOut {
 		times []time.Time
 	}
 	noProc, noUsage := map[wkey]*acc{}, map[wkey]*acc{}
+	// Rounds left out because the GPU is shared, or may be.
+	onShared, maybeShared := map[wkey]int{}, map[wkey]int{}
 	note := func(m map[wkey]*acc, k wkey, t time.Time, r Ref) {
 		a := m[k]
 		if a == nil {
@@ -1426,12 +1428,23 @@ func ruleTelemetry(ix *index) ruleOut {
 		}
 		a.refs, a.times = append(a.refs, r), append(a.times, t)
 	}
+	shared := ix.sharedNodes()
+	judge := func(m map[wkey]*acc, rd *round, k wkey, r Ref, named bool) {
+		switch ix.shared(shared[k.Node], rd, k, named) {
+		case shareExcused:
+			onShared[k]++
+		case shareUnknown:
+			maybeShared[k]++
+		default:
+			note(m, k, rd.T, r)
+		}
+	}
 	for _, name := range ix.names {
 		for _, rd := range ix.nodes[name].Rounds {
 			if rd.Procs > 0 {
 				for k, u := range rd.Usage {
 					if _, ok := rd.ProcAny[k]; !ok && u.Has[0] && u.Util >= activeUtil {
-						note(noProc, k, rd.T, u.Ref)
+						judge(noProc, rd, k, u.Ref, true)
 					}
 				}
 			}
@@ -1439,12 +1452,33 @@ func ruleTelemetry(ix *index) ruleOut {
 				for k, ref := range rd.ProcPods {
 					if j := ix.podAt(k, rd.T); j != nil && j.GPUs > 0 {
 						if _, ok := rd.Usage[k]; !ok {
-							note(noUsage, k, rd.T, ref)
+							judge(noUsage, rd, k, ref, false)
 						}
 					}
 				}
 			}
 		}
+	}
+	// A pod is named in the note when what was left out could have made a finding.
+	leftOut := func(m map[wkey]int) (pods []wkey) {
+		for k, n := range m {
+			reported := 0
+			for _, a := range []*acc{noProc[k], noUsage[k]} {
+				if a != nil {
+					reported = max(reported, len(a.times))
+				}
+			}
+			if reported < ix.cfg.MismatchRounds && n+reported >= ix.cfg.MismatchRounds {
+				pods = append(pods, k)
+			}
+		}
+		return pods
+	}
+	if pods := leftOut(onShared); len(pods) > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("%d pod(s) on a shared GPU were not checked for a disagreement between GPU usage and processes: %s. The pods of the node ask for more GPUs than it has, and dcgm-exporter then names one pod per GPU unless KUBERNETES_VIRTUAL_GPUS=true (with hostPID, read from its source, not tested on a GPU yet)", len(pods), someShared(pods)))
+	}
+	if pods := leftOut(maybeShared); len(pods) > 0 {
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d pod(s) on what may be a shared GPU were not judged, because the GPU request of a pod there is unknown: %s", len(pods), someShared(pods)))
 	}
 	emit := func(m map[wkey]*acc, build func(k wkey, a *acc) []Evidence) {
 		keys := make([]wkey, 0, len(m))
@@ -1462,6 +1496,7 @@ func ruleTelemetry(ix *index) ruleOut {
 				Window:       Window{a.times[0], a.times[len(a.times)-1]},
 				DetectableAt: a.times[ix.cfg.MismatchRounds-1],
 				Evidence:     build(k, a),
+				Notes:        []string{sharingCause},
 			}
 			var refs []Ref
 			for _, i := range ix.bySrc[k] {

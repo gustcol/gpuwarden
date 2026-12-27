@@ -12,8 +12,9 @@ the Go types are in `pkg/events`.
 `--from node` ([node records](CORRELATE.md#node-records)). The agent puts the
 `heartbeat` payload in its
 [telemetry records](telemetry-schema.md#heartbeat-source-agent), with a `runId`
-that is new each time the agent starts. Nothing writes the other kinds yet, and
-no rule reads `job`, `login` or `proc` events yet. The examples below are made up.
+that is new each time the agent starts. Nothing writes the other kinds yet.
+[XLR-007](CORRELATE.md#stolen-accounts-xlr-007) reads `job` and `login` events,
+and no rule reads `proc` events yet. The examples below are made up.
 
 `gpuwarden correlate --events` reads `usage` and `flow` events. In both, `time`
 is the end of the window of `windowSeconds`. In a `flow` event, `bytes` is what

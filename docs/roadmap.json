@@ -50,6 +50,15 @@
           "done_when": "A scan of a real Slurm cluster matches what an administrator sees in its settings."
         },
         {
+          "id": "rule-image-reuse",
+          "title": "Private images reused across tenants",
+          "summary": "gpuwarden reports when one tenant can start another tenant's private image from a node. The leak and both fixes were reproduced on test clusters. Not yet run on a managed platform.",
+          "status": "done",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The rule reports a setup where the leak was reproduced and is quiet where it was closed."
+        },
+        {
           "id": "report",
           "title": "Reports",
           "summary": "JSON output with a published schema and a single-page HTML report with the GPU inventory.",
@@ -1109,8 +1118,8 @@
         {
           "id": "lab-k8s",
           "title": "CPU-only Kubernetes lab",
-          "summary": "Stolen account through the audit log, data theft, tenant contact and silenced monitoring, with traffic that stays inside the lab.",
-          "status": "active",
+          "summary": "All four cases were flagged on a kind cluster: silenced monitoring high, tenant contact medium, data theft and the stolen account low. The stolen account needs a history, here one with moved dates, and is not judged without it. 0 false alarms in a short clean period.",
+          "status": "done",
           "scenarios": [
             "S1",
             "S4",

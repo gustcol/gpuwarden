@@ -7,10 +7,14 @@
 package report
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
@@ -234,6 +238,9 @@ type Finding struct {
 	// NoObject marks a finding about the whole cluster; Resource is then only
 	// the object that showed the problem first.
 	NoObject bool `json:"-"`
+	// Affected is the namespace the rule named, for the title of a finding
+	// without an object.
+	Affected string `json:"-"`
 }
 
 // Input is everything Build needs. Times are passed in so tests can fix them.
@@ -327,7 +334,7 @@ func Build(in Input) Report {
 			Resource:  Resource{Kind: f.Kind, Namespace: f.Namespace, Name: f.Name, APIVersion: f.APIVersion},
 			Message:   f.Message, Remediation: f.Remediation, Controls: controls,
 			Evidence:    f.Evidence,
-			Fingerprint: fingerprint(f), Unconfirmed: f.Unconfirmed, NoObject: f.NoObject,
+			Fingerprint: fingerprint(f), Unconfirmed: f.Unconfirmed, NoObject: f.NoObject, Affected: f.AffectedNamespace,
 			DifferingPods: f.Differing,
 		})
 	}
@@ -501,5 +508,27 @@ func Marshal(r Report) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(data, '\n'), nil
+	return append(escapeUnseen(data), '\n'), nil
+}
+
+// escapeUnseen writes DEL, the C1 controls and the bidirectional controls of
+// an encoded document as \uXXXX, since people read the file in a terminal and
+// encoding/json leaves them as they are. They can only stand inside a string,
+// so a reader decodes the same values.
+func escapeUnseen(data []byte) []byte {
+	unseen := func(r rune) bool { return r >= 0x7f && r <= 0x9f || unicode.Is(unicode.Bidi_Control, r) }
+	if bytes.IndexFunc(data, unseen) < 0 {
+		return data
+	}
+	out := make([]byte, 0, len(data))
+	for len(data) > 0 {
+		r, n := utf8.DecodeRune(data)
+		if unseen(r) {
+			out = fmt.Appendf(out, `\u%04x`, r)
+		} else {
+			out = append(out, data[:n]...)
+		}
+		data = data[n:]
+	}
+	return out
 }

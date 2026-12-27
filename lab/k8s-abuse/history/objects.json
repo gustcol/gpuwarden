@@ -1,0 +1,4386 @@
+{
+  "apiVersion": "v1",
+  "kind": "List",
+  "items": [
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-12T06:02:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "batch.kubernetes.io/job-name": "train-1",
+          "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "job-name": "train-1"
+        },
+        "name": "train-1-d15",
+        "namespace": "tenant-a",
+        "resourceVersion": "1965",
+        "uid": "a7069cc7-6976-4701-91cc-857aef18438b-d15"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "batch.kubernetes.io/job-name": "train-1",
+              "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "job-name": "train-1"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-12T06:02:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-12T06:03:12Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "batch.kubernetes.io/job-name": "train-2",
+          "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "job-name": "train-2"
+        },
+        "name": "train-2-d15",
+        "namespace": "tenant-a",
+        "resourceVersion": "2025",
+        "uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2-d15"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "batch.kubernetes.io/job-name": "train-2",
+              "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "job-name": "train-2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-12T06:03:12Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-12T06:03:32Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "batch.kubernetes.io/job-name": "train-3",
+          "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "job-name": "train-3"
+        },
+        "name": "train-3-d15",
+        "namespace": "tenant-a",
+        "resourceVersion": "2086",
+        "uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0-d15"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "batch.kubernetes.io/job-name": "train-3",
+              "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "job-name": "train-3"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-12T06:03:32Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-12T06:03:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "batch.kubernetes.io/job-name": "train-big",
+          "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "job-name": "train-big"
+        },
+        "name": "train-big-d15",
+        "namespace": "tenant-a",
+        "resourceVersion": "2144",
+        "uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc-d15"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "batch.kubernetes.io/job-name": "train-big",
+              "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "job-name": "train-big"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "4"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-12T06:03:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-13T06:02:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "batch.kubernetes.io/job-name": "train-1",
+          "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "job-name": "train-1"
+        },
+        "name": "train-1-d14",
+        "namespace": "tenant-a",
+        "resourceVersion": "1965",
+        "uid": "a7069cc7-6976-4701-91cc-857aef18438b-d14"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "batch.kubernetes.io/job-name": "train-1",
+              "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "job-name": "train-1"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-13T06:02:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-13T06:03:12Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "batch.kubernetes.io/job-name": "train-2",
+          "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "job-name": "train-2"
+        },
+        "name": "train-2-d14",
+        "namespace": "tenant-a",
+        "resourceVersion": "2025",
+        "uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2-d14"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "batch.kubernetes.io/job-name": "train-2",
+              "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "job-name": "train-2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-13T06:03:12Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-13T06:03:32Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "batch.kubernetes.io/job-name": "train-3",
+          "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "job-name": "train-3"
+        },
+        "name": "train-3-d14",
+        "namespace": "tenant-a",
+        "resourceVersion": "2086",
+        "uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0-d14"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "batch.kubernetes.io/job-name": "train-3",
+              "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "job-name": "train-3"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-13T06:03:32Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-13T06:03:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "batch.kubernetes.io/job-name": "train-big",
+          "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "job-name": "train-big"
+        },
+        "name": "train-big-d14",
+        "namespace": "tenant-a",
+        "resourceVersion": "2144",
+        "uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc-d14"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "batch.kubernetes.io/job-name": "train-big",
+              "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "job-name": "train-big"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "4"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-13T06:03:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-14T06:02:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "batch.kubernetes.io/job-name": "train-1",
+          "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "job-name": "train-1"
+        },
+        "name": "train-1-d13",
+        "namespace": "tenant-a",
+        "resourceVersion": "1965",
+        "uid": "a7069cc7-6976-4701-91cc-857aef18438b-d13"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "batch.kubernetes.io/job-name": "train-1",
+              "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "job-name": "train-1"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-14T06:02:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-14T06:03:12Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "batch.kubernetes.io/job-name": "train-2",
+          "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "job-name": "train-2"
+        },
+        "name": "train-2-d13",
+        "namespace": "tenant-a",
+        "resourceVersion": "2025",
+        "uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2-d13"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "batch.kubernetes.io/job-name": "train-2",
+              "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "job-name": "train-2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-14T06:03:12Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-14T06:03:32Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "batch.kubernetes.io/job-name": "train-3",
+          "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "job-name": "train-3"
+        },
+        "name": "train-3-d13",
+        "namespace": "tenant-a",
+        "resourceVersion": "2086",
+        "uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0-d13"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "batch.kubernetes.io/job-name": "train-3",
+              "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "job-name": "train-3"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-14T06:03:32Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-14T06:03:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "batch.kubernetes.io/job-name": "train-big",
+          "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "job-name": "train-big"
+        },
+        "name": "train-big-d13",
+        "namespace": "tenant-a",
+        "resourceVersion": "2144",
+        "uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc-d13"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "batch.kubernetes.io/job-name": "train-big",
+              "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "job-name": "train-big"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "4"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-14T06:03:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-15T06:02:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "batch.kubernetes.io/job-name": "train-1",
+          "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "job-name": "train-1"
+        },
+        "name": "train-1-d12",
+        "namespace": "tenant-a",
+        "resourceVersion": "1965",
+        "uid": "a7069cc7-6976-4701-91cc-857aef18438b-d12"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "batch.kubernetes.io/job-name": "train-1",
+              "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "job-name": "train-1"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-15T06:02:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-15T06:03:12Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "batch.kubernetes.io/job-name": "train-2",
+          "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "job-name": "train-2"
+        },
+        "name": "train-2-d12",
+        "namespace": "tenant-a",
+        "resourceVersion": "2025",
+        "uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2-d12"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "batch.kubernetes.io/job-name": "train-2",
+              "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "job-name": "train-2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-15T06:03:12Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-15T06:03:32Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "batch.kubernetes.io/job-name": "train-3",
+          "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "job-name": "train-3"
+        },
+        "name": "train-3-d12",
+        "namespace": "tenant-a",
+        "resourceVersion": "2086",
+        "uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0-d12"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "batch.kubernetes.io/job-name": "train-3",
+              "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "job-name": "train-3"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-15T06:03:32Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-15T06:03:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "batch.kubernetes.io/job-name": "train-big",
+          "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "job-name": "train-big"
+        },
+        "name": "train-big-d12",
+        "namespace": "tenant-a",
+        "resourceVersion": "2144",
+        "uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc-d12"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "batch.kubernetes.io/job-name": "train-big",
+              "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "job-name": "train-big"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "4"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-15T06:03:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-16T06:02:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "batch.kubernetes.io/job-name": "train-1",
+          "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "job-name": "train-1"
+        },
+        "name": "train-1-d11",
+        "namespace": "tenant-a",
+        "resourceVersion": "1965",
+        "uid": "a7069cc7-6976-4701-91cc-857aef18438b-d11"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "batch.kubernetes.io/job-name": "train-1",
+              "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "job-name": "train-1"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-16T06:02:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-16T06:03:12Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "batch.kubernetes.io/job-name": "train-2",
+          "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "job-name": "train-2"
+        },
+        "name": "train-2-d11",
+        "namespace": "tenant-a",
+        "resourceVersion": "2025",
+        "uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2-d11"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "batch.kubernetes.io/job-name": "train-2",
+              "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "job-name": "train-2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-16T06:03:12Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-16T06:03:32Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "batch.kubernetes.io/job-name": "train-3",
+          "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "job-name": "train-3"
+        },
+        "name": "train-3-d11",
+        "namespace": "tenant-a",
+        "resourceVersion": "2086",
+        "uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0-d11"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "batch.kubernetes.io/job-name": "train-3",
+              "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "job-name": "train-3"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-16T06:03:32Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-16T06:03:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "batch.kubernetes.io/job-name": "train-big",
+          "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "job-name": "train-big"
+        },
+        "name": "train-big-d11",
+        "namespace": "tenant-a",
+        "resourceVersion": "2144",
+        "uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc-d11"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "batch.kubernetes.io/job-name": "train-big",
+              "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "job-name": "train-big"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "4"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-16T06:03:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-17T06:02:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "batch.kubernetes.io/job-name": "train-1",
+          "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "job-name": "train-1"
+        },
+        "name": "train-1-d10",
+        "namespace": "tenant-a",
+        "resourceVersion": "1965",
+        "uid": "a7069cc7-6976-4701-91cc-857aef18438b-d10"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "batch.kubernetes.io/job-name": "train-1",
+              "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "job-name": "train-1"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-17T06:02:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-17T06:03:12Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "batch.kubernetes.io/job-name": "train-2",
+          "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "job-name": "train-2"
+        },
+        "name": "train-2-d10",
+        "namespace": "tenant-a",
+        "resourceVersion": "2025",
+        "uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2-d10"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "batch.kubernetes.io/job-name": "train-2",
+              "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "job-name": "train-2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-17T06:03:12Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-17T06:03:32Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "batch.kubernetes.io/job-name": "train-3",
+          "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "job-name": "train-3"
+        },
+        "name": "train-3-d10",
+        "namespace": "tenant-a",
+        "resourceVersion": "2086",
+        "uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0-d10"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "batch.kubernetes.io/job-name": "train-3",
+              "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "job-name": "train-3"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-17T06:03:32Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-17T06:03:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "batch.kubernetes.io/job-name": "train-big",
+          "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "job-name": "train-big"
+        },
+        "name": "train-big-d10",
+        "namespace": "tenant-a",
+        "resourceVersion": "2144",
+        "uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc-d10"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "batch.kubernetes.io/job-name": "train-big",
+              "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "job-name": "train-big"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "4"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-17T06:03:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-18T06:02:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "batch.kubernetes.io/job-name": "train-1",
+          "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "job-name": "train-1"
+        },
+        "name": "train-1-d9",
+        "namespace": "tenant-a",
+        "resourceVersion": "1965",
+        "uid": "a7069cc7-6976-4701-91cc-857aef18438b-d9"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "batch.kubernetes.io/job-name": "train-1",
+              "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "job-name": "train-1"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-18T06:02:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-18T06:03:12Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "batch.kubernetes.io/job-name": "train-2",
+          "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "job-name": "train-2"
+        },
+        "name": "train-2-d9",
+        "namespace": "tenant-a",
+        "resourceVersion": "2025",
+        "uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2-d9"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "batch.kubernetes.io/job-name": "train-2",
+              "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "job-name": "train-2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-18T06:03:12Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-18T06:03:32Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "batch.kubernetes.io/job-name": "train-3",
+          "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "job-name": "train-3"
+        },
+        "name": "train-3-d9",
+        "namespace": "tenant-a",
+        "resourceVersion": "2086",
+        "uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0-d9"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "batch.kubernetes.io/job-name": "train-3",
+              "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "job-name": "train-3"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-18T06:03:32Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-18T06:03:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "batch.kubernetes.io/job-name": "train-big",
+          "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "job-name": "train-big"
+        },
+        "name": "train-big-d9",
+        "namespace": "tenant-a",
+        "resourceVersion": "2144",
+        "uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc-d9"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "batch.kubernetes.io/job-name": "train-big",
+              "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "job-name": "train-big"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "4"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-18T06:03:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-19T06:02:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "batch.kubernetes.io/job-name": "train-1",
+          "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "job-name": "train-1"
+        },
+        "name": "train-1-d8",
+        "namespace": "tenant-a",
+        "resourceVersion": "1965",
+        "uid": "a7069cc7-6976-4701-91cc-857aef18438b-d8"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "batch.kubernetes.io/job-name": "train-1",
+              "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "job-name": "train-1"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-19T06:02:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-19T06:03:12Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "batch.kubernetes.io/job-name": "train-2",
+          "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "job-name": "train-2"
+        },
+        "name": "train-2-d8",
+        "namespace": "tenant-a",
+        "resourceVersion": "2025",
+        "uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2-d8"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "batch.kubernetes.io/job-name": "train-2",
+              "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "job-name": "train-2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-19T06:03:12Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-19T06:03:32Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "batch.kubernetes.io/job-name": "train-3",
+          "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "job-name": "train-3"
+        },
+        "name": "train-3-d8",
+        "namespace": "tenant-a",
+        "resourceVersion": "2086",
+        "uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0-d8"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "batch.kubernetes.io/job-name": "train-3",
+              "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "job-name": "train-3"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-19T06:03:32Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-19T06:03:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "batch.kubernetes.io/job-name": "train-big",
+          "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "job-name": "train-big"
+        },
+        "name": "train-big-d8",
+        "namespace": "tenant-a",
+        "resourceVersion": "2144",
+        "uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc-d8"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "batch.kubernetes.io/job-name": "train-big",
+              "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "job-name": "train-big"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "4"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-19T06:03:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-20T06:02:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "batch.kubernetes.io/job-name": "train-1",
+          "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "job-name": "train-1"
+        },
+        "name": "train-1-d7",
+        "namespace": "tenant-a",
+        "resourceVersion": "1965",
+        "uid": "a7069cc7-6976-4701-91cc-857aef18438b-d7"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "batch.kubernetes.io/job-name": "train-1",
+              "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "job-name": "train-1"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-20T06:02:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-20T06:03:12Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "batch.kubernetes.io/job-name": "train-2",
+          "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "job-name": "train-2"
+        },
+        "name": "train-2-d7",
+        "namespace": "tenant-a",
+        "resourceVersion": "2025",
+        "uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2-d7"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "batch.kubernetes.io/job-name": "train-2",
+              "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "job-name": "train-2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-20T06:03:12Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-20T06:03:32Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "batch.kubernetes.io/job-name": "train-3",
+          "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "job-name": "train-3"
+        },
+        "name": "train-3-d7",
+        "namespace": "tenant-a",
+        "resourceVersion": "2086",
+        "uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0-d7"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "batch.kubernetes.io/job-name": "train-3",
+              "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "job-name": "train-3"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-20T06:03:32Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-20T06:03:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "batch.kubernetes.io/job-name": "train-big",
+          "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "job-name": "train-big"
+        },
+        "name": "train-big-d7",
+        "namespace": "tenant-a",
+        "resourceVersion": "2144",
+        "uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc-d7"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "batch.kubernetes.io/job-name": "train-big",
+              "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "job-name": "train-big"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "4"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-20T06:03:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-21T06:02:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "batch.kubernetes.io/job-name": "train-1",
+          "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "job-name": "train-1"
+        },
+        "name": "train-1-d6",
+        "namespace": "tenant-a",
+        "resourceVersion": "1965",
+        "uid": "a7069cc7-6976-4701-91cc-857aef18438b-d6"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "batch.kubernetes.io/job-name": "train-1",
+              "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "job-name": "train-1"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-21T06:02:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-21T06:03:12Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "batch.kubernetes.io/job-name": "train-2",
+          "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "job-name": "train-2"
+        },
+        "name": "train-2-d6",
+        "namespace": "tenant-a",
+        "resourceVersion": "2025",
+        "uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2-d6"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "batch.kubernetes.io/job-name": "train-2",
+              "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "job-name": "train-2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-21T06:03:12Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-21T06:03:32Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "batch.kubernetes.io/job-name": "train-3",
+          "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "job-name": "train-3"
+        },
+        "name": "train-3-d6",
+        "namespace": "tenant-a",
+        "resourceVersion": "2086",
+        "uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0-d6"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "batch.kubernetes.io/job-name": "train-3",
+              "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "job-name": "train-3"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-21T06:03:32Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-21T06:03:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "batch.kubernetes.io/job-name": "train-big",
+          "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "job-name": "train-big"
+        },
+        "name": "train-big-d6",
+        "namespace": "tenant-a",
+        "resourceVersion": "2144",
+        "uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc-d6"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "batch.kubernetes.io/job-name": "train-big",
+              "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "job-name": "train-big"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "4"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-21T06:03:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-22T06:02:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "batch.kubernetes.io/job-name": "train-1",
+          "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "job-name": "train-1"
+        },
+        "name": "train-1-d5",
+        "namespace": "tenant-a",
+        "resourceVersion": "1965",
+        "uid": "a7069cc7-6976-4701-91cc-857aef18438b-d5"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "batch.kubernetes.io/job-name": "train-1",
+              "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "job-name": "train-1"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-22T06:02:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-22T06:03:12Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "batch.kubernetes.io/job-name": "train-2",
+          "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "job-name": "train-2"
+        },
+        "name": "train-2-d5",
+        "namespace": "tenant-a",
+        "resourceVersion": "2025",
+        "uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2-d5"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "batch.kubernetes.io/job-name": "train-2",
+              "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "job-name": "train-2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-22T06:03:12Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-22T06:03:32Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "batch.kubernetes.io/job-name": "train-3",
+          "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "job-name": "train-3"
+        },
+        "name": "train-3-d5",
+        "namespace": "tenant-a",
+        "resourceVersion": "2086",
+        "uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0-d5"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "batch.kubernetes.io/job-name": "train-3",
+              "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "job-name": "train-3"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-22T06:03:32Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-22T06:03:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "batch.kubernetes.io/job-name": "train-big",
+          "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "job-name": "train-big"
+        },
+        "name": "train-big-d5",
+        "namespace": "tenant-a",
+        "resourceVersion": "2144",
+        "uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc-d5"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "batch.kubernetes.io/job-name": "train-big",
+              "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "job-name": "train-big"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "4"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-22T06:03:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-23T06:02:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "batch.kubernetes.io/job-name": "train-1",
+          "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "job-name": "train-1"
+        },
+        "name": "train-1-d4",
+        "namespace": "tenant-a",
+        "resourceVersion": "1965",
+        "uid": "a7069cc7-6976-4701-91cc-857aef18438b-d4"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "batch.kubernetes.io/job-name": "train-1",
+              "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "job-name": "train-1"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-23T06:02:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-23T06:03:12Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "batch.kubernetes.io/job-name": "train-2",
+          "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "job-name": "train-2"
+        },
+        "name": "train-2-d4",
+        "namespace": "tenant-a",
+        "resourceVersion": "2025",
+        "uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2-d4"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "batch.kubernetes.io/job-name": "train-2",
+              "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "job-name": "train-2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-23T06:03:12Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-23T06:03:32Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "batch.kubernetes.io/job-name": "train-3",
+          "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "job-name": "train-3"
+        },
+        "name": "train-3-d4",
+        "namespace": "tenant-a",
+        "resourceVersion": "2086",
+        "uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0-d4"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "batch.kubernetes.io/job-name": "train-3",
+              "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "job-name": "train-3"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-23T06:03:32Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-23T06:03:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "batch.kubernetes.io/job-name": "train-big",
+          "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "job-name": "train-big"
+        },
+        "name": "train-big-d4",
+        "namespace": "tenant-a",
+        "resourceVersion": "2144",
+        "uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc-d4"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "batch.kubernetes.io/job-name": "train-big",
+              "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "job-name": "train-big"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "4"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-23T06:03:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-24T06:02:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "batch.kubernetes.io/job-name": "train-1",
+          "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "job-name": "train-1"
+        },
+        "name": "train-1-d3",
+        "namespace": "tenant-a",
+        "resourceVersion": "1965",
+        "uid": "a7069cc7-6976-4701-91cc-857aef18438b-d3"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "batch.kubernetes.io/job-name": "train-1",
+              "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "job-name": "train-1"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-24T06:02:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-24T06:03:12Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "batch.kubernetes.io/job-name": "train-2",
+          "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "job-name": "train-2"
+        },
+        "name": "train-2-d3",
+        "namespace": "tenant-a",
+        "resourceVersion": "2025",
+        "uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2-d3"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "batch.kubernetes.io/job-name": "train-2",
+              "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "job-name": "train-2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-24T06:03:12Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-24T06:03:32Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "batch.kubernetes.io/job-name": "train-3",
+          "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "job-name": "train-3"
+        },
+        "name": "train-3-d3",
+        "namespace": "tenant-a",
+        "resourceVersion": "2086",
+        "uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0-d3"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "batch.kubernetes.io/job-name": "train-3",
+              "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "job-name": "train-3"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-24T06:03:32Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-24T06:03:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "batch.kubernetes.io/job-name": "train-big",
+          "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "job-name": "train-big"
+        },
+        "name": "train-big-d3",
+        "namespace": "tenant-a",
+        "resourceVersion": "2144",
+        "uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc-d3"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "batch.kubernetes.io/job-name": "train-big",
+              "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "job-name": "train-big"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "4"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-24T06:03:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-25T06:02:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "batch.kubernetes.io/job-name": "train-1",
+          "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "job-name": "train-1"
+        },
+        "name": "train-1-d2",
+        "namespace": "tenant-a",
+        "resourceVersion": "1965",
+        "uid": "a7069cc7-6976-4701-91cc-857aef18438b-d2"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "batch.kubernetes.io/job-name": "train-1",
+              "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "job-name": "train-1"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-25T06:02:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-25T06:03:12Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "batch.kubernetes.io/job-name": "train-2",
+          "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "job-name": "train-2"
+        },
+        "name": "train-2-d2",
+        "namespace": "tenant-a",
+        "resourceVersion": "2025",
+        "uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2-d2"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "batch.kubernetes.io/job-name": "train-2",
+              "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "job-name": "train-2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-25T06:03:12Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-25T06:03:32Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "batch.kubernetes.io/job-name": "train-3",
+          "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "job-name": "train-3"
+        },
+        "name": "train-3-d2",
+        "namespace": "tenant-a",
+        "resourceVersion": "2086",
+        "uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0-d2"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "batch.kubernetes.io/job-name": "train-3",
+              "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "job-name": "train-3"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-25T06:03:32Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-25T06:03:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "batch.kubernetes.io/job-name": "train-big",
+          "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "job-name": "train-big"
+        },
+        "name": "train-big-d2",
+        "namespace": "tenant-a",
+        "resourceVersion": "2144",
+        "uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc-d2"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "batch.kubernetes.io/job-name": "train-big",
+              "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "job-name": "train-big"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "4"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-25T06:03:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-26T06:02:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "batch.kubernetes.io/job-name": "train-1",
+          "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+          "job-name": "train-1"
+        },
+        "name": "train-1-d1",
+        "namespace": "tenant-a",
+        "resourceVersion": "1965",
+        "uid": "a7069cc7-6976-4701-91cc-857aef18438b-d1"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "batch.kubernetes.io/job-name": "train-1",
+              "controller-uid": "a7069cc7-6976-4701-91cc-857aef18438b",
+              "job-name": "train-1"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-26T06:02:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-26T06:03:12Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "batch.kubernetes.io/job-name": "train-2",
+          "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+          "job-name": "train-2"
+        },
+        "name": "train-2-d1",
+        "namespace": "tenant-a",
+        "resourceVersion": "2025",
+        "uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2-d1"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "batch.kubernetes.io/job-name": "train-2",
+              "controller-uid": "36807008-dc81-4cbf-9d4a-0f87f9cfaab2",
+              "job-name": "train-2"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-26T06:03:12Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-26T06:03:32Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "batch.kubernetes.io/job-name": "train-3",
+          "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+          "job-name": "train-3"
+        },
+        "name": "train-3-d1",
+        "namespace": "tenant-a",
+        "resourceVersion": "2086",
+        "uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0-d1"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "batch.kubernetes.io/job-name": "train-3",
+              "controller-uid": "2b938f18-9ee6-44fd-8ec5-0636955865a0",
+              "job-name": "train-3"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "1"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-26T06:03:32Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    },
+    {
+      "apiVersion": "batch/v1",
+      "kind": "Job",
+      "metadata": {
+        "creationTimestamp": "2026-12-26T06:03:52Z",
+        "generation": 1,
+        "labels": {
+          "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "batch.kubernetes.io/job-name": "train-big",
+          "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+          "job-name": "train-big"
+        },
+        "name": "train-big-d1",
+        "namespace": "tenant-a",
+        "resourceVersion": "2144",
+        "uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc-d1"
+      },
+      "spec": {
+        "backoffLimit": 6,
+        "completionMode": "NonIndexed",
+        "completions": 1,
+        "manualSelector": false,
+        "parallelism": 1,
+        "podReplacementPolicy": "TerminatingOrFailed",
+        "selector": {
+          "matchLabels": {
+            "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc"
+          }
+        },
+        "suspend": false,
+        "template": {
+          "metadata": {
+            "labels": {
+              "batch.kubernetes.io/controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "batch.kubernetes.io/job-name": "train-big",
+              "controller-uid": "c38e04aa-f0a3-4c7f-8848-aed611dd84fc",
+              "job-name": "train-big"
+            }
+          },
+          "spec": {
+            "containers": [
+              {
+                "command": [
+                  "true"
+                ],
+                "image": "alpine/socat:1.8.0.3",
+                "imagePullPolicy": "IfNotPresent",
+                "name": "c",
+                "resources": {
+                  "limits": {
+                    "nvidia.com/gpu": "4"
+                  }
+                },
+                "terminationMessagePath": "/dev/termination-log",
+                "terminationMessagePolicy": "File"
+              }
+            ],
+            "dnsPolicy": "ClusterFirst",
+            "restartPolicy": "Never",
+            "schedulerName": "default-scheduler",
+            "securityContext": {},
+            "terminationGracePeriodSeconds": 30
+          }
+        }
+      },
+      "status": {
+        "active": 1,
+        "ready": 0,
+        "startTime": "2026-12-26T06:03:52Z",
+        "terminating": 0,
+        "uncountedTerminatedPods": {}
+      }
+    }
+  ]
+}
