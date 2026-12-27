@@ -151,9 +151,18 @@ the text of the GitHub release. The version rules are in
 
 - The HTML report writes control characters, bidirectional overrides and other
   invisible format characters from scanned names as `\uXXXX`. Before, a name
-  could put a raw escape sequence into the file or show in another order.
-- The JSON report writes DEL, C1 and bidirectional control characters as
-  `\uXXXX`. The values a program reads are the same.
+  could put a raw escape sequence into the file or show in another order. The
+  zero width joiner and non-joiner stay between characters outside ASCII, which
+  some scripts and emoji need. Next to ASCII or at the end of a name they are
+  written out too.
+- The JSON report, and the JSON of `verify`, `node-check`, `correlate` and
+  `anomaly`, write DEL, C1 and bidirectional control characters as `\uXXXX`.
+  The values a program reads are the same.
+- GPW-080 names the tenant namespaces that a NetworkPolicy lets in by their
+  name also when their Namespace objects are not read, as in a scan with
+  `--namespace` or of files. It notes there that a selector by label may let in
+  more. A scan of a whole cluster also names a namespace that does not exist
+  yet: whoever creates it is let in.
 - XLR-005 reported healthy pods on a time sliced or MPS GPU: dcgm-exporter
   names one pod per shared GPU, and the other pods looked like telemetry that
   contradicts the processes. This needs the hostPID agent. 0.4.0 has the bug.

@@ -3086,7 +3086,9 @@ does, with the labels the operators set. The ports are 6817, 6819 and 6820, or
 for Soperator those of `spec.slurmNodes.*.port`. A port that cannot be read is
 listed as not judged.
 A policy that names the namespaces it admits, such as that of the operator, is
-not reported. A note names the tenant namespaces among them. Cilium and admin
+not reported. A note names the tenant namespaces among them. In files and with
+`--namespace`, the other Namespace objects may be missing, so a note also says
+when a policy selects namespaces by label. Cilium and admin
 policies are not evaluated, and the finding or the note says so.
 
 What these rules do not cover, so a quiet result does not rule it out:
