@@ -660,7 +660,7 @@ func slurmAdmitted(c *scanInput, cl model.SlurmCluster, d slurmDaemon) {
 		if !kubernetesPolicy(p) || !selectorMatches(model.Map(p, "spec", "podSelector"), d.labels) {
 			continue
 		}
-		admitted := map[string]bool{}
+		admitted, byLabel := map[string]bool{}, false
 		for _, rule := range ingressRules(p) {
 			if !rulePortHolds(rule, d) {
 				continue
@@ -670,16 +670,9 @@ func slurmAdmitted(c *scanInput, cl model.SlurmCluster, d slurmDaemon) {
 				if !ok {
 					continue
 				}
-				for name, obj := range ix.nsObject {
-					if name == ns || !c.sc.grantee(name) {
-						continue
-					}
-					labels := map[string]string{}
-					for k, v := range model.Map(obj, "metadata", "labels") {
-						labels[k] = fmt.Sprint(v)
-					}
-					labels[metadataNameLabel] = name
-					if selectorMatches(sel, labels) {
+				byLabel = byLabel || selectsByLabel(sel)
+				for _, name := range selectedNamespaces(sel, ix) {
+					if name != ns && c.sc.grantee(name) {
 						admitted["namespace "+name] = true
 					}
 				}
@@ -687,6 +680,12 @@ func slurmAdmitted(c *scanInput, cl model.SlurmCluster, d slurmDaemon) {
 		}
 		if len(admitted) > 0 {
 			c.sc.unknown("%s: NetworkPolicy %s lets %s reach %s, which is not reported", clusterName(cl), p.Name(), strings.Join(sortedKeys(admitted), ", "), d.name)
+		}
+		// Only the Namespace objects in the input have labels to match, and
+		// files or a scan with --namespace may hold few of them.
+		if byLabel && (!c.sc.fromCluster || len(c.sc.namespaces) > 0) {
+			c.sc.unknown("%s: NetworkPolicy %s selects the namespaces that may reach %s by label, and only the Namespace objects "+
+				"in the input can be matched, so it may let in tenants that are not named", clusterName(cl), p.Name(), d.name)
 		}
 	}
 }

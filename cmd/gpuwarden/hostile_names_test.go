@@ -6,14 +6,18 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/gustcol/gpuwarden/pkg/nodecheck"
+	"github.com/gustcol/gpuwarden/pkg/verify"
 	"gopkg.in/yaml.v3"
 )
 
@@ -127,6 +131,57 @@ spec: {hostPID: true, containers: [{name: c, image: i}]}
 			if !strings.Contains(outputs[name], want) {
 				t.Errorf("%s: %q is not in the page", name, want)
 			}
+		}
+	}
+}
+
+// The JSON that verify, node-check, correlate and anomaly write holds the name
+// escaped, and a reader gets it back as it is.
+func TestHostileNameInOtherJSON(t *testing.T) {
+	var name string
+	if err := yaml.Unmarshal([]byte(`"`+hostileName+`"`), &name); err != nil {
+		t.Fatal(err)
+	}
+	quoted, err := json.Marshal(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	for i := range 12 {
+		for _, rest := range []string{
+			`"type":"pod","source":"kube","gpuRequest":0`,
+			`"type":"gpu_usage","source":"dcgm","gpu":"0","gpuUtilPercent":50`,
+			`"type":"gpu_process","source":"proc","pid":7,"devices":["/dev/nvidia0"]`,
+		} {
+			fmt.Fprintf(&b, `{"schemaVersion":"1",%s,"time":"2026-03-01T00:%02d:00Z","node":%s,"namespace":"team-a","pod":%s}`+"\n", rest, i, quoted, quoted)
+		}
+	}
+	dir := t.TempDir()
+	writeFile(t, dir, "t.jsonl", b.String())
+	in := filepath.Join(dir, "t.jsonl")
+	outputs := map[string]string{}
+	for _, cmd := range [][]string{{"correlate", "--telemetry", in, "--allow-skipped"}, {"anomaly", "--in", in}} {
+		_, stdout, stderr := capture(t, func() int { return run(append(cmd, "--format", "json")) })
+		if stdout == "" {
+			t.Fatalf("%s wrote nothing: %s", cmd[0], stderr)
+		}
+		outputs[cmd[0]] = stdout
+	}
+	data, err := verify.Marshal(verify.Report{Node: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	outputs["verify"] = string(data)
+	if data, err = nodecheck.JSON(nodecheck.Report{Version: name}); err != nil {
+		t.Fatal(err)
+	}
+	outputs["node-check"] = string(data)
+	for kind, text := range outputs {
+		if got := rawControls(text); len(got) != 0 {
+			t.Errorf("%s: %d raw characters, first %U", kind, len(got), got[0])
+		}
+		if !slices.ContainsFunc(decodedStrings(t, kind, text), func(v string) bool { return strings.Contains(v, name) }) {
+			t.Errorf("%s: the name does not come back as it was: %.300s", kind, text)
 		}
 	}
 }

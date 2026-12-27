@@ -355,6 +355,7 @@ func TestSharedPromptCacheTwoServers(t *testing.T) {
 		"off where two call":    {server(keyed+" --no-enable-prefix-caching", one), policy(two, "team-c"), 0, ""},
 		"both shared":           {server(keyed, one), policy(two, two), 2, ""},
 		"one of them shared":    {server(keyed, one), policy(two, "team-c"), 1, ""},
+		"only the second":       {server(keyed, one), policy("team-c", two), 1, ""},
 		"a port not read":       {server(keyed, "--api-key k --port $P"), policy(two, two), 1, "port of one of them is not read"},
 		"one port, they differ": {server(keyed, keyed+" --no-enable-prefix-caching"), policy(two, two), 0, "may be on"},
 	} {
@@ -375,6 +376,14 @@ func TestSharedPromptCacheTwoServers(t *testing.T) {
 		}
 		if len(prints) != c.findings || !strings.Contains(notes, c.note) {
 			t.Errorf("%s: %d findings, want %d; notes %q", name, len(prints), c.findings, notes)
+		}
+		// The finding names the port that is shared, and not the other one.
+		if name == "only the second" {
+			for _, f := range out.Findings {
+				if f.RuleID == "GPW-092" && (!strings.Contains(f.Message, "on port 8001 ") || strings.Contains(f.Message, "8000")) {
+					t.Errorf("%s: %s", name, f.Message)
+				}
+			}
 		}
 	}
 	// GPW-066 speaks of the open server only, and of the cache only when that
