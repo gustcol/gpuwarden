@@ -29,7 +29,7 @@ func TestPagesNameTheReleasedVersion(t *testing.T) {
 	if newest == nil {
 		t.Fatal("no released version in CHANGELOG.md")
 	}
-	for _, name := range []string{"index.html", "roadmap.html"} {
+	for _, name := range []string{"index.html", "roadmap.html", "features.html"} {
 		page, err := os.ReadFile("../../site/" + name)
 		if err != nil {
 			t.Fatal(err)

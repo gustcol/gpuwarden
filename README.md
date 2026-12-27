@@ -65,6 +65,9 @@ podman run --rm --network none --read-only --cap-drop all \
 
 ## What it does
 
+The website explains [every feature](https://www.gpuwarden.com/features), with what
+each one can't see. In short:
+
 | Command | What you get |
 |---|---|
 | `scan` | Checks Kubernetes, OpenShift, Slurm, InfiniBand, NVLink partition, NFS export, Lustre and BlueField settings against 133 rules. Read only. Writes text, JSON or a single HTML page. |

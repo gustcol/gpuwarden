@@ -429,6 +429,51 @@
           "done_when": "The agent runs on a GPU host and matches processes to devices. This is met on one host, outside a cluster."
         },
         {
+          "id": "agent-node-access",
+          "title": "GPU requests checked against the node",
+          "summary": "Since 0.5.0 the agent reads which GPU names its node offers, so a pod that asks for a made-up name can no longer hide its GPU use.",
+          "status": "done",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "A pod that asks for a GPU name its node does not offer is reported when it uses one. This is met."
+        },
+        {
+          "id": "agent-slurm-gpu",
+          "title": "GPU use of Slurm jobs",
+          "summary": "The agent records GPU load and memory for each Slurm job, so the rules can judge Slurm nodes as they judge Kubernetes. Being reviewed, planned for 0.6.0.",
+          "status": "active",
+          "scenarios": [
+            "S2",
+            "S3"
+          ],
+          "needs": [],
+          "done_when": "On a recording from Slurm nodes, a GPU miner stand-in is reported with its job and normal training is not."
+        },
+        {
+          "id": "agent-process-owner",
+          "title": "Who runs a GPU process",
+          "summary": "The agent records the user ID and the system service of each process that holds a GPU. Written and reviewed, planned for 0.6.0. No rule reads it yet.",
+          "status": "active",
+          "scenarios": [
+            "S3"
+          ],
+          "needs": [],
+          "done_when": "The fields are in a release and a rule uses them to tell a system daemon from a user program."
+        },
+        {
+          "id": "agent-mig-load",
+          "title": "Load of a GPU slice",
+          "summary": "Judge the load of one MIG slice. The exporter reports it in another way than for a whole GPU.",
+          "status": "later",
+          "scenarios": [
+            "S2"
+          ],
+          "needs": [
+            "GPU node with MIG"
+          ],
+          "done_when": "The load rules give the right answer on a recording from a GPU split with MIG."
+        },
+        {
           "id": "anomaly",
           "title": "GPU anomaly rules",
           "summary": "Seven offline rules flag GPU use without a request and unusual load, from an agent recording.",
@@ -1165,6 +1210,17 @@
           "done_when": "Both stand-ins are flagged on a GPU node and a normal training job is not."
         },
         {
+          "id": "lab-shared-gpu",
+          "title": "Shared GPUs in the correlate lab",
+          "summary": "Two tenants on one shared GPU in a kind cluster, with simulated GPU metrics, to test what the rules say when nobody can tell whose load it is.",
+          "status": "active",
+          "scenarios": [
+            "S2"
+          ],
+          "needs": [],
+          "done_when": "The lab runs with one command and its results are in the repository."
+        },
+        {
           "id": "lab-slurm",
           "title": "Real Slurm cluster",
           "summary": "Two nodes with an A100 each ran Slurm 25.11.9 for some hours, with test accounts only. GPU use outside a job was reported both times, and pam_slurm_adopt refused the same logins. Still to do: a stolen account, which needs a history of the user.",
@@ -1231,9 +1287,9 @@
         },
         {
           "id": "streaming",
-          "title": "Streaming detection",
-          "summary": "Run the rules on records as they arrive, not only on saved files.",
-          "status": "later",
+          "title": "Follow records as they arrive",
+          "summary": "gpuwarden correlate keeps reading while records come in, so a finding does not wait for a saved file. Being built, planned for 0.6.0.",
+          "status": "active",
           "scenarios": [
             "S1",
             "S2",
