@@ -276,6 +276,11 @@ func TestFencing(t *testing.T) {
 		"no task": {"ConstrainDevices=yes\n", "task/affinity", Critical},
 		"short":   {"ConstrainDevices=yes\n", "affinity,cgroup", OK},
 		"include": {"Include other.conf\n", "task/cgroup", Unknown},
+		// The included file can change what is set before the line.
+		"on, then include":  {"ConstrainDevices=yes\nInclude other.conf\n", "task/cgroup", Unknown},
+		"off, then include": {"ConstrainDevices=no\nInclude other.conf\n", "task/cgroup", Unknown},
+		"include, then on":  {"Include other.conf\nConstrainDevices=yes\n", "task/cgroup", OK},
+		"include, then off": {"Include other.conf\nConstrainDevices=no\n", "task/cgroup", Critical},
 	} {
 		n := newNode(t)
 		n.slurm(tc.cgroupConf, tc.plugin)
@@ -296,6 +301,89 @@ func TestFencing(t *testing.T) {
 	if err := os.RemoveAll(n.path("etc/slurm")); err != nil {
 		t.Fatal(err)
 	}
+	want(t, Run(n.options()), "gpu-fencing", Unknown)
+}
+
+// Included files that can be read and trusted are part of the configuration.
+func TestFencingIncludes(t *testing.T) {
+	const on, task = "ConstrainDevices=yes\n", "TaskPlugin=task/cgroup\n"
+	for name, tc := range map[string]struct {
+		slurm, cgroup string
+		files         map[string]string
+		state         State
+	}{
+		"nodes at the end of slurm.conf": {task + "Include nodes.conf\n", on, map[string]string{"etc/slurm/nodes.conf": "NodeName=a\n"}, OK},
+		"absolute path":                  {task, "Include /opt/c.conf\n", map[string]string{"opt/c.conf": on}, OK},
+		"the included file turns it off": {task, on + "Include c.conf\n", map[string]string{"etc/slurm/c.conf": "ConstrainDevices=no\n"}, Critical},
+		"relative to slurm.conf":         {task, "Include sub/a.conf\n", map[string]string{"etc/slurm/sub/a.conf": "Include b.conf\n", "etc/slurm/b.conf": on}, OK},
+		"cluster name":                   {"ClusterName=GPU\nInclude /opt/%c.conf\n", on, map[string]string{"opt/gpu.conf": task}, OK},
+		"missing, before the setting":    {task, "Include gone.conf\n" + on, nil, OK},
+		"missing, after the setting":     {task, on + "Include gone.conf\n", nil, Unknown},
+		"loop":                           {task, on + "Include c.conf\n", map[string]string{"etc/slurm/c.conf": "Include c.conf\n"}, Unknown},
+		"pattern":                        {task, on + "Include d/*.conf\n", nil, Unknown},
+		"no cluster name":                {task, on + "Include %c.conf\n", nil, Unknown},
+		"a folder":                       {task, on + "Include .\n", nil, Unknown},
+	} {
+		n := newNode(t)
+		n.slurm(tc.cgroup, "task/cgroup")
+		n.file("etc/slurm/slurm.conf", tc.slurm, 0o644)
+		n.file("dev/nvidia0", "", 0o666)
+		for p, data := range tc.files {
+			n.file(p, data, 0o644)
+		}
+		if r := result(t, Run(n.options()), "gpu-fencing"); r.State != tc.state {
+			t.Errorf("%s: %s %s, want %s", name, r.State, r.Message, tc.state)
+		}
+	}
+
+	// A file that any user can change is not trusted.
+	n := newNode(t)
+	n.slurm(on+"Include c.conf\n", "task/cgroup")
+	n.file("dev/nvidia0", "", 0o666)
+	n.file("etc/slurm/c.conf", "#\n", 0o644)
+	want(t, Run(n.options()), "gpu-fencing", OK)
+	if err := os.Chmod(n.path("etc/slurm/c.conf"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	want(t, Run(n.options()), "gpu-fencing", Unknown)
+}
+
+// Whoever can write a folder on the way to an included file can swap the file.
+func TestFencingIncludeFolders(t *testing.T) {
+	for name, mode := range map[string]os.FileMode{"writable": 0o777, "sticky": 0o777 | os.ModeSticky} {
+		n := newNode(t)
+		n.slurm("Include d/e/x.conf\n", "task/cgroup")
+		n.file("dev/nvidia0", "", 0o666)
+		n.file("etc/slurm/d/e/x.conf", "ConstrainDevices=yes\n", 0o644)
+		want(t, Run(n.options()), "gpu-fencing", OK)
+		if err := os.Chmod(n.path("etc/slurm/d"), mode); err != nil {
+			t.Fatal(err)
+		}
+		if r := result(t, Run(n.options()), "gpu-fencing"); r.State != Unknown {
+			t.Errorf("%s: %s %s", name, r.State, r.Message)
+		}
+	}
+}
+
+// A file for each partition is ordinary; Slurm has no limit on them.
+func TestFencingManyIncludes(t *testing.T) {
+	n := newNode(t)
+	n.slurm("ConstrainDevices=yes\n", "task/cgroup")
+	n.file("dev/nvidia0", "", 0o666)
+	conf := "TaskPlugin=task/cgroup\n"
+	for i := range 200 {
+		conf += fmt.Sprintf("Include p%d.conf\n", i)
+		n.file(fmt.Sprintf("etc/slurm/p%d.conf", i), "PartitionName=p\n", 0o644)
+	}
+	n.file("etc/slurm/slurm.conf", conf, 0o644)
+	want(t, Run(n.options()), "gpu-fencing", OK)
+
+	// Files that include each other many times over end quickly.
+	for level := range slurmIncludeDepth {
+		n.file(fmt.Sprintf("etc/slurm/l%d.conf", level), strings.Repeat(fmt.Sprintf("Include l%d.conf\n", level+1), 50), 0o644)
+	}
+	n.file(fmt.Sprintf("etc/slurm/l%d.conf", slurmIncludeDepth), "#\n", 0o644)
+	n.file("etc/slurm/slurm.conf", "TaskPlugin=task/cgroup\nInclude l0.conf\n", 0o644)
 	want(t, Run(n.options()), "gpu-fencing", Unknown)
 }
 

@@ -203,6 +203,10 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- XLR-001 no longer reports the processes of a Slurm job whose `sacct` row shows
+  `gres/shard` or `gres/mps`, or whose `scontrol` record shows shards, as use on
+  a node whose jobs were allocated no GPU. Where the accounting records neither,
+  the finding now says so and how to settle it.
 - `gpuwarden verify b6` no longer passes when an egress NetworkPolicy in
   `tenant-b` is what keeps the client from the exporter. Where an egress policy
   selects the client and none allows all egress, the result is "could not tell".
@@ -213,12 +217,51 @@ the text of the GitHub release. The version rules are in
   could put a raw escape sequence into the file or show in another order.
 - The JSON report writes DEL, C1 and bidirectional control characters as
   `\uXXXX`. The values a program reads are the same.
+- A `cgroup.conf` with an `Include` line is no longer judged as if the line were
+  not there. A `ConstrainDevices`, `ConstrainCores` or `ConstrainRAMSpace` that
+  the included file can change now makes the scan incomplete (exit 3), unless
+  `scontrol show config` prints the value. Before, GPW-100 and GPW-111 could
+  report a setting that was on, or pass one that was off.
+  `node-check` now reads the included files of `slurm.conf`, `cgroup.conf` and
+  `job_container.conf`, so `gpu-fencing` and `cc-disk` see what they set. Where
+  it can't read or trust one, a value before that line no longer counts and the
+  check reports UNKNOWN.
+  GPW-103 is rated high, not medium, when an `Include` can change
+  `ConstrainDevices`, so an accepted GPW-103 can come back with a new
+  fingerprint and turn a passing run into exit 1.
+  could put a raw escape sequence into the file or show in another order. The
+  zero width joiner and non-joiner stay between characters outside ASCII, which
+  some scripts and emoji need. Next to ASCII or at the end of a name they are
+  written out too, also with marks in between. So are variation selectors,
+  U+034F and the blank letters U+115F, U+1160, U+2800, U+3164 and U+FFA0 after
+  an ASCII character or at the start of a name. A keycap emoji shows that way.
+  Old Hangul stays as it is, and so does braille text, except for a braille
+  blank at the start of a name or right after an ordinary space.
+- The JSON report, and the JSON of `verify`, `node-check`, `correlate` and
+  `anomaly`, write DEL, C1 and bidirectional control characters as `\uXXXX`.
+  The values a program reads are the same.
+- GPW-080 names the tenant namespaces that a NetworkPolicy lets in by their
+  name also when their Namespace objects are not read, as in a scan with
+  `--namespace` or of files. It notes there that a selector by label may let in
+  more. A scan of a whole cluster also names a namespace that does not exist
+  yet: whoever creates it is let in.
 - XLR-005 reported healthy pods on a time sliced or MPS GPU: dcgm-exporter
   names one pod per shared GPU, and the other pods looked like telemetry that
   contradicts the processes. This needs the hostPID agent. 0.4.0 has the bug.
   Such pods are now named in a note instead
   ([when](docs/CORRELATE.md#shared-gpus-and-xlr-005)). Reproduced and checked
   on made-up records, not on a real shared GPU.
+- The agent could count a pod as holding a GPU when it did not, which can hide
+  GPU use. In 0.4.0 this could happen for pods that had not started and for some
+  DRA claims and DRA-backed extended resources. Now a GPU request counts once
+  the pod has started, or when the exporter or the process scan names it. A DRA
+  claim counts only when a container takes it and its allocation holds an NVIDIA
+  GPU on this node for this pod. An unsure claim is
+  unresolved and gives ANM-007. A claim that was removed or replaced under a
+  running pod gives it nothing from the second round on
+  ([how](docs/TELEMETRY.md#anomaly-model)).
+- A DeviceClass counts as NVIDIA when one of its selectors names the driver,
+  also when the others say something else.
 - A Lustre scan now says when a saved AWS list holds no Lustre file system next
   to the output of `lctl`, and recognizes a file with a byte order mark as the AWS
   list it is, whatever its name.

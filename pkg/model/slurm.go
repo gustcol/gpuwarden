@@ -25,6 +25,12 @@ const (
 	KindSlurmNamespaceConf = "SlurmNamespaceConf"
 )
 
+// SlurmIncludeKey is set in the spec of cgroup.conf and gres.conf when the file
+// has Include lines. In cgroup.conf a setting that is not in the spec is then
+// not known. No setting of
+// Slurm has a "#" in its name.
+const SlurmIncludeKey = "#include"
+
 // NewSlurm builds a Slurm resource.
 func NewSlurm(kind, name string, spec map[string]any) Resource {
 	return Resource{

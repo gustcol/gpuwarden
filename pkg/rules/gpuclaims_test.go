@@ -240,6 +240,9 @@ func TestClaimedGPUNeedsADevice(t *testing.T) {
 		{"two classes, the other last", byTemplate + template(big) + class("big", plain) + class("big", driver), true},
 		{"known name, another driver", byTemplate + template(gpuEx) + class(nvidia, driver), true},
 		{"known name, no selector", byTemplate + template(gpuEx) + class(nvidia), true},
+		{"driver and type in two selectors", byTemplate + template(big) + class("big", plain, "device.attributes['gpu.nvidia.com'].type == 'gpu'"), false},
+		{"driver in the second selector", byTemplate + template(big) + class("big", "1 == 1", plain), false},
+		{"no selector names the driver", byTemplate + template(big) + class("big", "1 == 1", driver), true},
 		{"known name, as the chart ships it", byTemplate + template(gpuEx) + class(nvidia, gpuTyp), false},
 
 		{"template of another API", byTemplate + strings.Replace(template(gpuEx), "resource.k8s.io/v1", "example.com/v1", 1), true},
