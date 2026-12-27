@@ -164,7 +164,8 @@ type Dataset struct {
 	named, bare  bool           // sacct files with and without their cluster
 	refused      error          // why no sacct file is used
 	skippedAt    []string
-	truncated    int // gpu_process records with a comm, exe or device path that was cut
+	sacctCut     []string // sacct files whose last line was not used, see readSacct
+	truncated    int      // gpu_process records with a comm, exe or device path that was cut
 	problems     map[Layer]string
 	scontrol     scontrolData // only with scontrol input
 	metrics      []metricsSnapshot
@@ -319,6 +320,9 @@ func (d *Dataset) LoadSacct(path string, loc *time.Location) error {
 
 // addHint keeps what one file says about -D.
 func (d *Dataset) addHint(src int, hint dupHint) {
+	if hint.cut {
+		d.sacctCut = append(d.sacctCut, d.Sources[src])
+	}
 	switch {
 	case hint.proof:
 		if d.proven == nil {
@@ -396,7 +400,7 @@ func (d *Dataset) refuseSacct(why error) {
 // dropSacct forgets what every sacct file said.
 func (d *Dataset) dropSacct() {
 	d.Jobs, d.spans, d.hidden, d.proven, d.exported = nil, nil, nil, nil, nil
-	d.sacctRead, d.sacctName, d.sacctSkipped, d.skippedAt = false, false, 0, nil
+	d.sacctRead, d.sacctName, d.sacctSkipped, d.skippedAt, d.sacctCut = false, false, 0, nil, nil
 }
 
 // LoadFlows reads a flow file.
@@ -453,7 +457,7 @@ func (d *Dataset) AddSacct(label, text string, loc *time.Location) error {
 // had never been collected. The evaluation uses it for the ablation.
 func (d *Dataset) Without(l Layer) *Dataset {
 	c := &Dataset{
-		Sources: d.Sources, sacctRead: d.sacctRead, sacctSkipped: d.sacctSkipped, sacctName: d.sacctName, skippedAt: d.skippedAt, truncated: d.truncated, scontrol: d.scontrol,
+		Sources: d.Sources, sacctRead: d.sacctRead, sacctSkipped: d.sacctSkipped, sacctName: d.sacctName, skippedAt: d.skippedAt, sacctCut: d.sacctCut, truncated: d.truncated, scontrol: d.scontrol,
 		problems: map[Layer]string{}, given: d.given, removed: map[Layer]bool{l: true},
 	}
 	for k, v := range d.problems {
@@ -466,7 +470,7 @@ func (d *Dataset) Without(l Layer) *Dataset {
 	switch l {
 	case Scheduler:
 		drop[telemetry.TypePod] = true
-		c.sacctRead, c.sacctSkipped, c.sacctName, c.skippedAt = false, 0, false, nil
+		c.sacctRead, c.sacctSkipped, c.sacctName, c.skippedAt, c.sacctCut = false, 0, false, nil, nil
 		c.scontrol = scontrolData{}
 	case GPU:
 		drop[telemetry.TypeGPUUsage] = true
@@ -539,6 +543,10 @@ func (d *Dataset) Status(l Layer) LayerStatus {
 	case d.problems[l] != "":
 		// Something was read for the layer, but not everything that was given.
 		st.Status, st.Reason = LayerDegraded, "an input was not readable: "+d.problems[l]
+	case st.Records == 0 && l == Scheduler && d.sacctSkipped > 0:
+		// Rows were there and none could be used, which is not an empty day.
+		st.Status, st.Reason = LayerUnreadable, d.skippedNote()
+		st.Notes = append(st.Notes, st.Reason)
 	case st.Records == 0:
 		st.Status = LayerEmpty
 		switch l {
@@ -591,7 +599,7 @@ func (d *Dataset) Status(l Layer) LayerStatus {
 			}
 		}
 		if l == Scheduler && d.sacctSkipped > 0 {
-			note := fmt.Sprintf("%d row(s) of the sacct output could not be read and were left out (%s), so a job may be missing", d.sacctSkipped, strings.Join(d.skippedAt, ", "))
+			note := d.skippedNote()
 			degrade(note)
 			st.Notes = append(st.Notes, note)
 		}
@@ -627,6 +635,15 @@ func (d *Dataset) Status(l Layer) LayerStatus {
 		}
 	}
 	return st
+}
+
+// skippedNote says which sacct rows were left out.
+func (d *Dataset) skippedNote() string {
+	note := fmt.Sprintf("%d row(s) of the sacct output could not be read and were left out (%s), so a job may be missing", d.sacctSkipped, strings.Join(d.skippedAt, ", "))
+	if len(d.sacctCut) > 0 {
+		note += fmt.Sprintf("; the last line of %s has no line break, so it may be cut off and was not used", strings.Join(d.sacctCut[:min(len(d.sacctCut), 5)], ", "))
+	}
+	return note
 }
 
 // droppedNote says how many GPU values were left out, and where the first of
@@ -869,7 +886,12 @@ func ReadSacct(r io.Reader, src int, loc *time.Location) ([]Job, error) {
 type dupHint struct {
 	single []string // requeued jobs with one run only
 	proof  bool     // a job with two runs
+	// cut is set when the last line could not be proven whole.
+	cut bool
 }
+
+// sacctColumns are the columns readSacct reads.
+var sacctColumns = []string{"jobid", "jobname", "user", "account", "partition", "state", "start", "end", "nodelist", "alloctres", "cluster", "restarts"}
 
 // readSacct reads sacct output with a header line. Columns are found by
 // name, in any order and any case. JobID, State, Start, End and NodeList are
@@ -892,6 +914,14 @@ type dupHint struct {
 // skipped, because one job name must not cost every other job. The caller
 // has to treat the result as incomplete then. A missing header, a line that
 // is too long and too many node entries fail the file.
+//
+// A file that was cut can end in a row that still reads, with another GPU
+// count (16 cut to 1). sacct ends every line with a line break, so a last line
+// without one is left out, unless it can be proven whole: with --parsable
+// every line also ends with the delimiter, and a row that has it and all its
+// fields was written to the end. And when the last column is one that is not
+// read here, a row with all its delimiters has every column that is read. In
+// any other --parsable2 row nothing shows where the last field ends.
 func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []int, named bool, hint dupHint, err error) {
 	// A job is told apart by its number, user, account and cluster.
 	type jobKey struct{ id, user, account, cluster string }
@@ -902,7 +932,14 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 	}
 	var col map[string]int
 	ncol, trailing, nameLast, nodes := 0, false, false, 0
+	spare := false // the last column is one that is not read
 	sc := lineScanner(r, maxSacctLine)
+	unterminated := false // the line just read has no line break
+	sc.Split(func(data []byte, atEOF bool) (int, []byte, error) {
+		adv, token, err := bufio.ScanLines(data, atEOF)
+		unterminated = adv > 0 && data[adv-1] != '\n'
+		return adv, token, err
+	})
 	n := 0
 	for sc.Scan() {
 		n++
@@ -935,6 +972,18 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 			if i, ok := col["jobname"]; ok {
 				named, nameLast = true, i == ncol-1
 			}
+			spare = !slices.Contains(sacctColumns, strings.ToLower(strings.TrimSpace(names[ncol-1])))
+			if unterminated && !trailing {
+				// No row follows a header that was cut.
+				hint.cut = true
+				skipped = append(skipped, n)
+			}
+			continue
+		}
+		whole := trailing && strings.HasSuffix(line, "|") || spare && strings.Count(line, "|") >= ncol-1
+		if unterminated && !whole {
+			hint.cut = true
+			skipped = append(skipped, n)
 			continue
 		}
 		if len(skipped) >= maxRecords {

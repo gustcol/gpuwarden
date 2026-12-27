@@ -121,6 +121,20 @@ func isTableName(name string) bool {
 		!strings.ContainsAny(name, `/\`)
 }
 
+// unendedLine says whether a file does not end with a line break, and then
+// returns the last text outside comments and white space.
+func unendedLine(data []byte) (last string, open bool) {
+	if len(data) == 0 || data[len(data)-1] == '\n' {
+		return "", false
+	}
+	lines := strings.Split(string(data), "\n")
+	for i := len(lines) - 1; i >= 0 && last == ""; i-- {
+		last, _, _ = strings.Cut(lines[i], "#")
+		last = strings.Trim(last, " \t\r")
+	}
+	return last, true
+}
+
 // readFabricFile reads one saved file. The error never holds file content.
 func readFabricFile(dir, name string, limit int64) ([]byte, error) {
 	path := filepath.Join(dir, name)
@@ -177,6 +191,8 @@ func FabricFromDir(dir string) (*Result, error) {
 	if smErr == nil {
 		if sm, smErr = ParseOpenSMConf(data); smErr != nil {
 			smErr = fmt.Errorf("%s: %w", FabricFileOpenSM, smErr)
+		} else if last, open := unendedLine(data); open && last != "" {
+			sm.Gaps = append(sm.Gaps, "the last line has no end, so the file may be cut off")
 		}
 	}
 	if sm != nil && sm.PartitionFile != "" {
@@ -212,6 +228,11 @@ func FabricFromDir(dir string) (*Result, error) {
 			err = fmt.Errorf("%s: %w (OpenSM gives every port full membership when it cannot parse this file)", FabricFilePartitions, err)
 		} else {
 			havePartitions = true
+			// OpenSM ends a definition with ';', which shows that a line was
+			// written to the end. Without it the line break has to.
+			if last, open := unendedLine(data); open && !strings.HasSuffix(last, ";") {
+				partGaps.add("%s: the last line has no end, so it may be cut off", FabricFilePartitions)
+			}
 			for _, gap := range p.Gaps {
 				partGaps.add("%s: %s", FabricFilePartitions, gap)
 			}

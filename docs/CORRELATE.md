@@ -69,6 +69,22 @@ so a name could add a row that was never a job. The other columns are set by
 Slurm or by the administrator (user, account and partition names, state,
 times, node list, TRES).
 
+### A cut sacct file
+
+A file that was cut off can end in a row that still reads, with a smaller GPU
+count. `sacct` ends every line with a line break, so a last line without one is
+left out, the report names the file and is incomplete. Two kinds of row are
+used all the same, because every column that is read was written to the end:
+
+- with `--parsable` (every line ends with `|`), a row that ends with `|`;
+- a row with all its delimiters when the last column is one that is not read,
+  such as `Comment`.
+
+Some editors and copy tools drop the final line break of a healthy `-P` file.
+Add it back if you know the file is complete. A file cut exactly after a line
+break cannot be told from a whole one. The export script can, because it writes
+a row count and a checksum at the end.
+
 A file that has a `JobName` column still loads, by header, but the scheduler
 layer is then degraded and the run incomplete, with that reason. If the name
 is the last column a `|` in it cannot shift the other fields, because a row

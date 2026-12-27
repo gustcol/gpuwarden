@@ -2327,6 +2327,10 @@ closed to your groups, unless you are a Slurm operator or administrator, and a
 partition that is not in the file cannot be checked. Files saved without `-o`,
 with a record over several lines, are read too.
 
+A last line without a line break in one of the three `scontrol` files may be
+cut off. It is not used, and the rules that read that file are reported as
+partly judged.
+
 A source that is missing or fails skips only the rules that need it. The scan
 then exits 3 unless you pass `--allow-skipped`, as on Kubernetes. Exit codes,
 `--fail-on`, `--rules` and `--json` work as for the other scans. The JSON
@@ -3122,6 +3126,10 @@ Not covered:
   virtual GUIDs, GUIDs a tenant can change, SHARP, VS, CC and N2N keys, RoCE
   and Ethernet.
 - Ports that are not channel adapters.
+
+A `partitions.conf` or `opensm.conf` without a final line break may be cut off,
+and the scan says so and is incomplete. A `partitions.conf` whose last
+definition ends with `;` is taken as whole.
 
 ## InfiniBand through NVIDIA UFM
 

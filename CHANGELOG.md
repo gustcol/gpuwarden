@@ -25,6 +25,14 @@ the text of the GitHub release. The version rules are in
 
 - The lab script for confidential GPUs took the driver's `not-ready` for ready,
   so it did not set the ready state.
+- `correlate --sacct` read the last row of a cut file, so `gres/gpu=16` could
+  count as 1. A last row without a line break is now left out and the report is
+  incomplete, unless the row can be proven whole
+  ([which rows](docs/CORRELATE.md#a-cut-sacct-file)).
+- A `sacct` file in which no row could be read showed the scheduler layer as
+  empty. It is now unreadable.
+- `scan --slurm-dir` and `scan --fabric-dir` now say so when the last line of a
+  saved `scontrol` output, `partitions.conf` or `opensm.conf` may be cut off.
 
 ## 0.4.0 - 2026-12-25
 

@@ -59,6 +59,7 @@ func SlurmFromDir(dir string) (*Result, error) {
 	}
 	in := map[string][]byte{}
 	problems := map[string]string{}
+	cut := map[string]string{}
 	for key, name := range map[string]string{
 		"config": SlurmFileConfig, "partition": SlurmFilePartition, "node": SlurmFileNode,
 		"cgroup": SlurmFileCgroup, "gres": SlurmFileGres,
@@ -66,14 +67,45 @@ func SlurmFromDir(dir string) (*Result, error) {
 		data, err := readLimited(filepath.Join(dir, name), sourceLimit(key))
 		switch {
 		case err == nil:
+			// scontrol ends every line with a line break. A last line without
+			// one may be cut and is not used. cgroup.conf and gres.conf are
+			// files people edit, where that is normal.
+			if key != "cgroup" && key != "gres" && len(data) > 0 && data[len(data)-1] != '\n' {
+				data = data[:bytes.LastIndexByte(data, '\n')+1]
+				cut[key] = fmt.Sprintf("the last line of %s has no end, so it may be cut off and was not used", name)
+			}
 			in[key] = data
 		case errors.Is(err, errTooLarge):
 			problems[key] = fmt.Sprintf("%s is larger than %d MiB and was not parsed", name, sourceLimit(key)>>20)
 		}
 	}
 	res := buildSlurm(in, problems)
+	markCut(res, cut)
 	res.Resources = append(res.Resources, containerConfigs(dir)...)
 	return res, nil
+}
+
+// markCut marks the kinds of the outputs whose last line was left out: partly
+// read, or not collected when nothing else was there.
+func markCut(res *Result, cut map[string]string) {
+	kinds := map[string][]string{"config": {model.KindSlurmConfig}, "partition": {model.KindSlurmPartition}, "node": {model.KindSlurmNode}}
+	// Without cgroup.conf the settings come from the running config.
+	for _, r := range res.Resources {
+		if r.Kind() == model.KindSlurmCgroup && r.Setting("source") == "scontrol show config" {
+			kinds["config"] = append(kinds["config"], model.KindSlurmCgroup)
+		}
+	}
+	for key, why := range cut {
+		for _, kind := range kinds[key] {
+			if !res.NotCollected[kind] {
+				if res.PartlyRead == nil {
+					res.PartlyRead = map[string]bool{}
+				}
+				res.PartlyRead[kind] = true
+			}
+			res.Details[kind] = why
+		}
+	}
 }
 
 var errTooLarge = errors.New("file is over the size limit")
