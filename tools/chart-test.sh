@@ -141,11 +141,12 @@ echo "== kubeconform"
 # Pinned commits of the schema repositories.
 k8s_schemas=https://raw.githubusercontent.com/yannh/kubernetes-json-schema/d1c4696e4196b30341bd6831f1eaead0585ce936
 crd_schemas=https://raw.githubusercontent.com/datreeio/CRDs-catalog/949aa8790a8382b195262b7b0655f7c91989fb62
-# A download that failed is tried again, up to three times in all. What did
-# download stays in the cache. Anything else fails at once, also next to a
+# A download that failed is tried again, up to six times in all, with longer
+# waits, because the host can refuse for a minute or more. What did download
+# stays in the cache. Anything else fails at once, also next to a
 # download that failed.
 mkdir "$work/schemas"
-for try in 1 2 3; do
+for try in 1 2 3 4 5 6; do
   status=0
   "$kubeconform" -strict -summary -cache "$work/schemas" -kubernetes-version 1.33.0 \
     -schema-location "$k8s_schemas/{{.NormalizedKubernetesVersion}}-standalone{{.StrictSuffix}}/{{.ResourceKind}}{{.KindSuffix}}.json" \
@@ -153,12 +154,12 @@ for try in 1 2 3; do
     "$work"/render/*/all.yaml >"$work/kubeconform.txt" || status=$?
   cat "$work/kubeconform.txt"
   [ "$status" -ne 0 ] || break
-  [ "$try" -lt 3 ] && grep -q 'failed downloading schema' "$work/kubeconform.txt" &&
+  [ "$try" -lt 6 ] && grep -q 'failed downloading schema' "$work/kubeconform.txt" &&
     grep -q 'Invalid: 0,' "$work/kubeconform.txt" &&
     ! grep 'failed validation' "$work/kubeconform.txt" | grep -qv 'failed downloading schema' ||
     exit "$status"
   echo "a schema download failed, trying again"
-  sleep "$((try * 5))"
+  sleep "$((try * 15))"
 done
 grep -q 'Skipped: 0$' "$work/kubeconform.txt" || { echo "kubeconform skipped objects"; exit 1; }
 
