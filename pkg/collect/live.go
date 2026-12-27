@@ -302,7 +302,7 @@ func (o Options) list(ctx context.Context, k kindSpec, trim func([]model.Resourc
 			return res, msg, err
 		}
 		fmt.Fprintf(o.Warn, "note: could not read %s a page at a time (%s); reading them in one call, which needs much more memory\n",
-			k.arg, firstLine(msg))
+			k.arg, logLine(msg))
 	}
 	res, msg, err := o.get(ctx, k.arg, "", k.clusterScoped)
 	if err != nil {
@@ -576,7 +576,7 @@ func Live(o Options) (*Result, error) {
 			// tenants lack their input: they must not pass for "nothing found".
 			out.NotCollected[k.kind] = true
 			fmt.Fprintf(o.Warn, "warning: could not read %s in every namespace (%s); the rules that compare tenants are skipped\n",
-				k.arg, firstLine(msg))
+				k.arg, logLine(msg))
 			res, msg, err = o.list(ctx, k, trim)
 		}
 		switch {
@@ -593,7 +593,7 @@ func Live(o Options) (*Result, error) {
 			// judged, and the rules that read pods say they lack them.
 			out.NotCollected[k.kind], out.PodsCut = true, true
 			fmt.Fprintf(o.Warn, "warning: could not read %s to the end (%s); no pod was checked and the scan is incomplete\n",
-				k.arg, firstLine(msg))
+				k.arg, logLine(msg))
 		case k.required:
 			return nil, err
 		case k.optionalAPI && apiMissing(msg):
@@ -603,11 +603,11 @@ func Live(o Options) (*Result, error) {
 		case k.ownerOnly:
 			out.NotCollected[k.kind] = true
 			fmt.Fprintf(o.Warn, "warning: could not read %s (%s); duplicate findings will not be merged and their templates are not checked\n",
-				k.arg, firstLine(msg))
+				k.arg, logLine(msg))
 		default:
 			out.NotCollected[k.kind] = true
 			fmt.Fprintf(o.Warn, "warning: could not read %s (%s); rules that need them are skipped\n",
-				k.arg, firstLine(msg))
+				k.arg, logLine(msg))
 		}
 	}
 	if out.OpenShift && !out.NotCollected[sccKind] && MissingSCCs(out.Resources) {
@@ -660,7 +660,7 @@ func (o Options) namespaces(ctx context.Context) (out []model.Resource, partly b
 			if o.Namespace != "" {
 				return res, false, nil
 			}
-			fmt.Fprintf(o.Warn, "warning: could not list namespaces (%s); read the projects this login can see instead, which may not be all of them. A complete scan needs permission to list namespaces in the whole cluster (list on namespaces)\n", nsErr)
+			fmt.Fprintf(o.Warn, "warning: could not list namespaces (%s); read the projects this login can see instead, which may not be all of them. A complete scan needs permission to list namespaces in the whole cluster (list on namespaces)\n", logLine(fmt.Sprint(nsErr)))
 			return res, true, nil
 		}
 		if o.Namespace != "" && notFound(msg) {
@@ -670,7 +670,7 @@ func (o Options) namespaces(ctx context.Context) (out []model.Resource, partly b
 			nsErr = firstLine(msg)
 		}
 	}
-	fmt.Fprintf(o.Warn, "warning: could not read namespaces or projects (%s); rules that need them are skipped\n", nsErr)
+	fmt.Fprintf(o.Warn, "warning: could not read namespaces or projects (%s); rules that need them are skipped\n", logLine(fmt.Sprint(nsErr)))
 	return nil, false, nil
 }
 
@@ -688,6 +688,20 @@ func asNamespaces(res []model.Resource) {
 func firstLine(s string) string {
 	if i := strings.IndexByte(s, '\n'); i >= 0 {
 		s = s[:i]
+	}
+	return s
+}
+
+// maxLogText bounds what a log line quotes from the CLI or the API server.
+const maxLogText = 300
+
+// logLine makes the first line of an error of the CLI safe for a log: control
+// characters and CI markers are escaped, and it is cut. Only the error text is
+// given to it, never the body of an answer, which could hold a secret.
+func logLine(s string) string {
+	s = Escaped(firstLine(s))
+	if len(s) > maxLogText {
+		s = strings.ToValidUTF8(s[:maxLogText], "") + "..."
 	}
 	return s
 }

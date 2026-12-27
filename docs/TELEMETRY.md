@@ -128,7 +128,7 @@ What `/proc` shows depends on the pod:
 
 A round in which the agent could not read all open files of every process, or
 could not scan `/proc` at all, gets `source_state`
-[records](telemetry-schema.md#source_state-source-proc) with the state `error`:
+[records](telemetry-schema.md#source_state-source-proc-or-dcgm) with the state `error`:
 one with the number for the node, and one for each pod whose processes were
 among them, found through `/proc/<pid>/cgroup`, which stays readable. A
 process that exited during the scan is not counted. A process also counts when the agent

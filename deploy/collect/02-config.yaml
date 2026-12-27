@@ -1,0 +1,19 @@
+# What the scheduled run collects (docs/COLLECT.md). Saved files, such as sacct
+# output or a flow export, need a volume of your own in 04-cronjob.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gpuwarden-collect
+  namespace: gpuwarden-system
+  labels:
+    app.kubernetes.io/name: gpuwarden-collect
+data:
+  collect.yaml: |
+    # Keep in step with the schedule of the CronJob.
+    every: 1h
+    # One name for each cluster or place that collects.
+    collector: cluster
+    sources:
+      - name: jobs
+        type: kube
+        live: true

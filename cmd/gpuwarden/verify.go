@@ -76,6 +76,18 @@ func verifySignals(parent context.Context) (context.Context, context.CancelFunc)
 	return signal.NotifyContext(parent, sigs...)
 }
 
+// The flags of verify that only one of its two modes reads. Every other flag is
+// read by both.
+var (
+	dockerOnlyVerifyFlags  = []string{"apparmor-unconfined", "gpu"}
+	clusterOnlyVerifyFlags = []string{"cli", "context", "gpu-resource", "image-base", "image-net",
+		"kubeconfig", "metrics-target", "node", "reader-tries", "runtime-class", "schedule", "timeout",
+		"toleration", "yes"}
+)
+
+// seeVerifyFlags lets a test list every flag of verify.
+var seeVerifyFlags = func(*flag.FlagSet) {}
+
 func verifyCmd(args []string) int {
 	fs := flag.NewFlagSet("verify", flag.ContinueOnError)
 	fs.Usage = func() { fmt.Fprintln(os.Stderr, asProg(verifyUsage)) }
@@ -104,6 +116,8 @@ func verifyCmd(args []string) int {
 	metricsTarget := fs.String("metrics-target", "", "B6: exporter to fetch, as host:port")
 	allowFault := fs.Bool("allow-fault", false, "B7: make an invalid memory access on the shared GPU")
 	allowBusy := fs.Bool("allow-busy-gpu", false, "B7: run the memory part while other pods hold a GPU")
+
+	seeVerifyFlags(fs)
 
 	// Probe names and flags may be mixed: parse, take one name, parse again.
 	var names []string
@@ -149,6 +163,22 @@ func verifyCmd(args []string) int {
 	}
 	if *docker && (len(probes) != 1 || probes[0].ID != "B1") {
 		fmt.Fprintln(os.Stderr, asProg("error: --docker works with b1 only: gpuwarden verify b1 --docker"))
+		return verify.ExitUsage
+	}
+	// A flag of the other mode is refused: ignored, it would look as if it had
+	// been applied.
+	ignored, why := dockerOnlyVerifyFlags, "needs --docker"
+	if *docker {
+		ignored, why = clusterOnlyVerifyFlags, "is about a cluster and does not apply with --docker"
+	}
+	unused := ""
+	fs.Visit(func(f *flag.Flag) {
+		if unused == "" && f.Value.String() != f.DefValue && slices.Contains(ignored, f.Name) {
+			unused = f.Name
+		}
+	})
+	if unused != "" {
+		fmt.Fprintf(os.Stderr, "error: --%s %s\n", unused, why)
 		return verify.ExitUsage
 	}
 	fmt.Fprintln(os.Stderr, asProg("gpuwarden verify runs active probes. Use it only on a lab cluster you operate or may test."))

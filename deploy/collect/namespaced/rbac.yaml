@@ -1,0 +1,33 @@
+# Instead of the ClusterRole of ../01-rbac.yaml: apply this once for every
+# namespace to read, with NAMESPACE set, and list the same namespaces under
+# `namespaces:` in ../02-config.yaml. Keep the ServiceAccount of ../01-rbac.yaml.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: gpuwarden-collect
+  namespace: NAMESPACE
+  labels:
+    app.kubernetes.io/name: gpuwarden-collect
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: gpuwarden-collect
+  namespace: NAMESPACE
+  labels:
+    app.kubernetes.io/name: gpuwarden-collect
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: gpuwarden-collect
+subjects:
+  - kind: ServiceAccount
+    name: gpuwarden-collect
+    namespace: gpuwarden-system

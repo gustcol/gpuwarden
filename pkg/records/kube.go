@@ -479,8 +479,20 @@ func objectEvent(o kubeObject, st *Stats) (e events.Event, resource string, ok b
 			}
 		}
 	}
-	if j.GPUs < 0 {
-		st.notJudged("pods or jobs whose GPU count is unknown, such as with DRA claims (gpus is -1)")
+	// A count that a claim holds is not missing from the input: the record says
+	// that it is unknown, and that is all the input says.
+	spec := o.Spec.kubePodSpec
+	if o.Kind == "Job" {
+		spec = o.Spec.Template.Spec
+	}
+	claims := spec.Claims
+	spec.Claims = nil // to see whether the rest can be read
+	switch {
+	case j.GPUs >= 0:
+	case len(claims) > 0 && spec.gpus() >= 0:
+		st.note("pods or jobs with DRA claims: their GPU count is not known (gpus is -1)")
+	default:
+		st.notJudged("pods or jobs whose GPU count cannot be read (gpus is -1)")
 	}
 	return e, resource, true
 }

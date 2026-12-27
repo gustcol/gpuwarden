@@ -30,6 +30,23 @@ rule details and known limits.
   against a real UFM.
 - `gpuwarden scan --nfs-dir` checks the export list saved from a Linux NFS
   server, see [NFS exports](#nfs-exports) below.
+- Three more kinds of saved files. `scan --nvlink-dir` checks the NVLink
+  partitions of a rack-scale system ([NVLink partitions](#nvlink-partitions)),
+  `scan --lustre-dir` the settings of Lustre servers
+  ([Lustre servers](#lustre-servers)), and `scan --bluefield-dir` whether a
+  BlueField card trusts the host it sits in
+  ([BlueField cards](#bluefield-cards)). All three are in the code, not in a
+  release yet. A scan sees what the saved files say, not what the hardware or
+  server does. The BlueField files and the NVLink output were never taken from
+  real hardware.
+- On GPU sharing, `scan` reports time slicing and MPS between tenants, sharing
+  through HAMi, Volcano vGPU or KAI fractions, and Slurm `shard` and `mps`
+  GRES. It reads settings. It can't see whether the GPU or driver keeps two
+  users apart, which is what `verify b7` tries. GPW-123, for Slurm shards
+  without a device memory limit on 26.11, is in the code, not in a release yet.
+- A saved `cgroup.conf` may pull in other files with `Include`, which a
+  `--slurm-dir` scan does not read. A setting they can change is left unjudged
+  and the scan exits 3 ([Slurm](#slurm)). In the code, not in a release yet.
 - `gpuwarden verify` runs active probes for GPU memory (B1), shared memory
   (B2), scratch (B3), network (B4), GPU access without a request (B5) and the
   GPU metrics exporter (B6). Each has a positive control that must
@@ -50,8 +67,10 @@ rule details and known limits.
   [idle GPUs](TELEMETRY.md#idle-gpus-anm-008) (ANM-008, reported as waste) and
   [driver faults](TELEMETRY.md#driver-faults-anm-009) (ANM-009).
 - `gpuwarden correlate` joins saved scheduler, GPU, network and host records
-  offline and runs eight cross-layer rules (XLR-001 to XLR-006, and XLR-007 and
-  XLR-030 with `--events`), and XLR-040 on the agent's heartbeat records. A finding
+  offline and runs the cross-layer rules XLR-001 to XLR-006. XLR-007 (stolen
+  accounts) and XLR-030 (mining on CPUs) with `--events`, XLR-020 to XLR-022
+  with `--rdma`, and XLR-040 on the agent's heartbeat records are in the code,
+  not in a release yet. A finding
   lists its evidence per layer, and a rule that lacks a layer is reported as
   not evaluated. It has run on synthetic recordings and on job records of a
   real Slurm. GPUWarden has no flow collector of its own (see `flows` below). On Slurm, saved `scontrol -d show job --json` output
@@ -60,20 +79,45 @@ rule details and known limits.
   [docs/CORRELATE.md](CORRELATE.md). It takes `--platform-namespaces` too, with
   the same meaning as for `anomaly`. With your own lists it also matches
   mining pools and process names and compares each tenant's GPU allocation
-  with the agreed share, see [Operator lists](#operator-lists). With
-  `--rdma` records of `gpuwarden events --from rdma` it runs three rules on RDMA
-  resources and port counters, see
-  [RDMA records](CORRELATE.md#rdma-records). Those have run on made-up data
+  with the agreed share, see [Operator lists](#operator-lists). The RDMA rules
+  read records of `gpuwarden events --from rdma`, see
+  [RDMA records](CORRELATE.md#rdma-records). They have run on made-up data
   only.
+- To find GPU miners, XLR-002 looks for a flat load, small flows at regular
+  intervals, contacts with pools on your lists and processes that start late.
+  A small training job with a steady load that pushes to a tracker looks the
+  same, so it is rated medium until you name the tracker with `--known-peers`
+  ([GPU miners](CORRELATE.md#gpu-miners)). In the code, not in a release yet: a
+  busy GPU that keeps talking to a listed pool is medium also when its load has
+  dips, short pods are counted together, and the run exits 3 when a load can't
+  be judged. A miner that uses an unlisted pool and varies its load, or runs as
+  short pods, is missed. So can one on a shared GPU that the exporter does not
+  name. No real miner was tried.
+- On a Slurm node without `--scontrol-jobs`, XLR-001 reports a process outside
+  every job cgroup that holds a GPU while a job holds the node. It does not say
+  whose GPU it was, it can't see a job's process that uses another job's GPU,
+  and it judges nothing where Slurm makes no job cgroups
+  ([details](CORRELATE.md#a-slurm-node-without-scontrol)). In the code, not in a
+  release yet, and not tried on a real GPU node.
 - `gpuwarden attest` checks an AMD SEV-SNP report and an NVIDIA attestation
   token offline against your own nonce, see
   [Attestation evidence](#attestation-evidence). It has checked real
   SEV-SNP reports and one real NVIDIA token.
 - `gpuwarden events` turns saved `sacct` output, Kubernetes objects and audit
-  log, SSH logins and process lists into [event records](events-schema.md#saved-records).
-  `correlate` reads the jobs and logins to look for
+  log, SSH logins, process lists, RDMA output and node records into
+  [event records](events-schema.md#saved-records). `correlate` reads the jobs
+  and logins to look for
   [stolen accounts](CORRELATE.md#stolen-accounts-xlr-007). No rule reads the
-  process starts yet.
+  process starts yet. It only knows what is in the files you saved. In the code,
+  not in a release yet.
+- `gpuwarden send` delivers the `--ocsf` file of `scan`, `anomaly` or
+  `correlate` to an OpenTelemetry collector, Alertmanager or a webhook. It
+  sends nothing without a target, and its exit code says whether delivery
+  worked, not what was found ([Send findings](#send-findings)). In the code,
+  not in a release yet.
+- `gpuwarden node-check` checks one GPU node for the health check of a
+  scheduler, and `gpuwarden controls` shows which published controls a saved
+  result is evidence toward ([Controls](#controls)).
 - `gpuwarden flows --from netobserv` converts flow logs of the Network
   Observability operator (Kafka or Loki JSON) for `correlate --flows`. Offline
   and read only. It has run on exports of a small lab cluster. Sampled data is
@@ -166,7 +210,9 @@ it must exist, and it is scanned even if it is a system namespace; with `--dir`
 it is only a filter on the files you give, and the scan exits 3 when no object
 is in that namespace), `--include-system` also checks system namespaces such as
 kube-system (a live scan skips them by default), `--system-namespaces` names
-the ones to leave out of a `--dir` scan, `--cli oc|kubectl` forces a CLI. If a
+the ones to leave out of a `--dir` scan, `--cli oc|kubectl` forces a CLI. A flag
+that a scan would not read, such as `--namespace` with `--slurm-dir`, is refused
+with exit 2. If a
 kind cannot be read (for example NetworkPolicy), the scan warns, skips the
 rules that need it or marks them as run on partial input, and exits 3. An API
 the cluster does not have is not a gap. On OpenShift, a login that can't
@@ -2879,6 +2925,14 @@ here says anything about a GPU or its driver.
 - On 25.11.9: `correlate` with `scontrol -d show job --json` and `scontrol
   listpids`, the Prolog, Epilog and health check hooks, and NHC.
 
+`Include` lines were tried on 26.11.1, built from source, with `slurmctld` in a
+container: relative and nested paths (read from the folder of `slurm.conf`),
+`%c` (the cluster name in lower case), an include that changes `TaskPlugin`, one
+in `cgroup.conf`, a missing file and lines Slurm refuses. Where Slurm started,
+the live scan, the saved scan and `node-check` agreed with `scontrol show
+config`. A saved folder without the cgroup section left the settings that an
+include can change as not judged.
+
 Not run: the export under a real cron or systemd timer, the NHC line that only
 logs, and private `/dev/shm` or `/tmp` (`job_container/tmpfs`,
 `namespace/tmpfs`) with jobs running.
@@ -4509,6 +4563,8 @@ and `--timeout` (default 2s).
   it can read the file, and neither the file nor a folder on the way to it is
   writable by everybody. It reads up to 8 deep, 1024 files and 8 MiB in all.
   A file it cannot follow gives UNKNOWN only when it comes after the setting.
+  An `Include` line Slurm refuses (indented, written with `=`, or with more than
+  a file name after it) gives UNKNOWN wherever it is.
   `Include` patterns with `*` are not followed, as Slurm does not either.
 - Finding jobs needs `slurmstepd` in the job cgroups: cgroup v2 with
   `proctrack/cgroup` or `task/cgroup`, or cgroup v1 with `proctrack/cgroup`.
@@ -4837,6 +4893,18 @@ through their pods, and failed with one pod. The `dra` fixture was not run.
 
 **Not tested: Red Hat OpenShift, the first two files on OpenShift or OKD, real
 GPUs, a cluster with the GPU Operator, and a cluster of more than one node.**
+
+## Collect on a schedule
+
+`gpuwarden collect` runs the converters and a read-only read of pods and Jobs
+from one configuration file, and writes a folder per run with a manifest of
+what is complete. See [COLLECT.md](COLLECT.md). The manifests in
+`deploy/collect/` grant get and list on pods and Jobs and nothing else.
+
+```bash
+gpuwarden collect --config collect.yaml --out runs
+gpuwarden correlate --collection runs/run-20260302T060700Z-1a2b3c4d --sacct sacct.txt
+```
 
 ## Roadmap
 
