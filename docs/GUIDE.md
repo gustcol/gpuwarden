@@ -2504,6 +2504,7 @@ section of `scontrol show config` stands in for `cgroup.conf`.
 | `cgroup.conf` | the file (optional if the config shows the cgroup section) |
 | `gres.conf` | the file (optional, an extra hint about which nodes have GPUs) |
 | `namespace.yaml` | the file (needed when `NamespaceType` is `namespace/linux`) |
+| `pam.d/`, `sshd_config`, `sshd_config.d/`, `access.conf`, `access.d/` | optional, from a compute node (see [SSH logins on compute nodes](#ssh-logins-on-compute-nodes)) |
 | `apptainer.conf`, `singularity.conf`, `enroot.conf`, `enroot.conf.d/`, `plugstack.conf`, `plugstack.conf.d/` | optional, from the nodes (see [Container tools on the nodes](#container-tools-on-the-nodes)) |
 
 Save with `-a`. Without it, `scontrol` leaves out hidden partitions, and those
@@ -2544,6 +2545,9 @@ The Slurm rules live in `pkg/rules/slurm.yaml` and are numbered from GPW-100:
 | GPW-117 | high | `ENROOT_DATA_PATH` is one directory for every user |
 | GPW-118 | high | `ENROOT_CACHE_PATH` or `ENROOT_CONFIG_PATH` is one directory for every user |
 | GPW-119 | medium | Pyxis has its `runtime_path` under a directory every user can write |
+| GPW-120 | high | a user with no job on a compute node can log in over ssh (see [SSH logins on compute nodes](#ssh-logins-on-compute-nodes)) |
+| GPW-121 | high | a user with a job can get an ssh session outside it |
+| GPW-122 | low | `pam_slurm_adopt` lets a login in when it fails |
 | GPW-123 | medium | From Slurm 26.11: nodes have `shard` GRES and `ConstrainDeviceMemory` or `ConstrainDevices` is not `yes`, or `TaskPlugin` has no `task/cgroup`. One finding for each node ([isolation settings](#slurm-isolation-settings)) |
 | GPW-124 | medium | `NamespaceType=namespace/linux` and `namespace.yaml` leaves `/tmp` or `/dev/shm` shared on a node ([isolation settings](#slurm-isolation-settings)) |
 | GPW-130 | low | no TLS for Slurm's own traffic (see [Encryption settings](#encryption-settings)) |
@@ -2922,6 +2926,100 @@ source. The guide describes 26.05 and newer. The 25.11 behavior, where
 The rule cannot see a firewall or network policy in front of the slurmctld
 port, so a finding means Slurm itself asks for no login. It was not tested
 against a running controller.
+
+### SSH logins on compute nodes
+
+A user with a job on a node should be able to ssh there and land inside the
+job. Everybody else should be refused.
+[`pam_slurm_adopt`](https://slurm.schedmd.com/pam_slurm_adopt.html) does both,
+when the PAM stack of sshd lets it. Save these from one compute node into the
+`--slurm-dir` folder:
+
+```bash
+cp -rL /etc/pam.d DIR/pam.d          # -L: links must be followed
+cp /etc/ssh/sshd_config DIR/
+cp -r /etc/ssh/sshd_config.d DIR/
+cp /etc/security/access.conf DIR/    # and access.d, if pam_access is used
+```
+
+The scan runs the account and session stacks the way Linux-PAM does, with
+their control values, `include`, `@include` and `substack` lines. It asks what
+happens to a tenant: a user with a uid of 1000 or more, once as an account of
+`/etc/passwd` and once as an account that only a directory has. A module the
+scan does not know may return anything, so the scan tries every result that the
+line treats apart. `pam_sss` and `pam_ldap` are taken not to know the accounts
+of `/etc/passwd`: they return `user_unknown` for them, or `ignore` with
+`ignore_unknown_user`. `pam_env` has an account function that only fails.
+
+What the users and groups in `access.conf` and `pam_succeed_if` are is decided
+by what the stack does. If a user with a job and on none of the lists gets in,
+the lists name admins, and nothing else is read into them. If that user is
+refused, the lists are the gate and a tenant can be on them: a user with no job
+who gets in through them is GPW-120, also when that takes more than one group.
+Name your admins to say which names that is fine for:
+
+```bash
+gpuwarden scan --slurm-dir DIR --ssh-admins wheel,ops
+```
+
+| Rule | Reports |
+| --- | --- |
+| GPW-120 | a user with no job can log in: `UsePAM` is not yes, the module is missing, an earlier line such as `sufficient pam_localuser.so` ends the stack before it, its refusal is discarded (`optional`, `sufficient`), `action_no_jobs=ignore`, `service=` is not sshd, or `access.conf` lets everybody in |
+| GPW-121 | a user with a job can get a session outside it: the session stack runs `pam_systemd` or `pam_elogind`, only the older `pam_slurm` is used, `action_unknown=allow`, or `AuthenticationMethods` has `keyboard-interactive` |
+| GPW-122 | `action_adopt_failure` or `action_generic_failure` lets the login in when the module fails. Both do by default |
+
+`PrologFlags`, `ProctrackType` and `TaskPlugin`, which the module needs too, are
+judged by GPW-108, GPW-101 and GPW-102.
+
+Without `sshd_config` and `pam.d` the three rules are listed as skipped and the
+exit code does not change. With one of them, what is missing or not understood
+makes the scan incomplete: a file that an include names, a link that leads out
+of the folder, `access.conf` when `pam_access` decides, or a module the scan
+does not know when the answer depends on it. The same goes for these:
+
+- `pam_access` with `fieldsep=`, `listsep=` or `accessfile=`, and netgroups,
+  hosts or origins other than `ALL`, `LOCAL`, `cron`, `crond` and `atd` in
+  `access.conf`.
+- `pam_succeed_if` with a test other than `uid`, `service`, `user`, `name` or
+  `login`, and `pam_localuser` with `file=`.
+- `pam_listfile` with `onerr=succeed`, `apply=` or an item other than `user` or
+  `group`.
+- A control value in brackets that Linux-PAM would not parse.
+
+One `Include` of the stock `sshd_config` of RHEL,
+`/etc/crypto-policies/back-ends/opensshserver.config`, is taken to set
+algorithms only and is not read. The scan notes that.
+
+Limits:
+
+- The files are one node's. Nodes that differ need a scan each. Files of a
+  login node will give findings that do not matter there.
+- No login is tried, and it is not checked that the module files are installed.
+  A line that starts with `-` is read as if its module were there.
+- Who is in the groups that `access.conf`, `pam_succeed_if`, `pam_listfile` and
+  `sepermit.conf` name is not checked. The scan lists this as not covered. So
+  where the lists name admins, a tenant who is in one of those groups is not
+  found.
+- Where the lists are the gate and the way in needs a `pam_listfile` list, the
+  scan says it cannot judge it: the list is not read.
+- `/etc/nologin` is taken not to exist.
+- A `Match` block that sets `AuthenticationMethods` with
+  `keyboard-interactive` makes the scan incomplete: who it matches is not
+  judged. `sshd` does not allow `UsePAM` in a `Match` block.
+- A node with the module's default options and no other problem gives only
+  GPW-122, which is low. The failures it is about were not reproduced on a real
+  node. `action_generic_failure` is used when the module finds no node name.
+  Slurm 23.02 and older do not fall back to the host name there, so by their
+  source a node whose name is not in `slurm.conf` lets everybody in. That was
+  not run.
+- `AuthenticationMethods` is judged only where it names
+  `keyboard-interactive`. `KbdInteractiveAuthentication yes` alone is not.
+
+The rules were compared with logins on a test node: Debian 13 in a container,
+OpenSSH 10.0, Slurm 24.11.5. No production cluster, no other distribution and
+no other release was tried. The findings for `action_adopt_failure`,
+`action_generic_failure`, `action_unknown` and `keyboard-interactive` follow
+the module's source and documentation; those failures were not reproduced.
 
 ## Slurm on Kubernetes
 

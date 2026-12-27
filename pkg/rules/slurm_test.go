@@ -4,6 +4,7 @@
 package rules_test
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,7 +16,7 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
-var slurmRuleIDs = []string{"GPW-100", "GPW-101", "GPW-102", "GPW-103", "GPW-104", "GPW-105", "GPW-106", "GPW-107", "GPW-108", "GPW-109", "GPW-110", "GPW-111", "GPW-112", "GPW-113", "GPW-114", "GPW-115", "GPW-116", "GPW-117", "GPW-118", "GPW-119", "GPW-123", "GPW-124", "GPW-130"}
+var slurmRuleIDs = []string{"GPW-100", "GPW-101", "GPW-102", "GPW-103", "GPW-104", "GPW-105", "GPW-106", "GPW-107", "GPW-108", "GPW-109", "GPW-110", "GPW-111", "GPW-112", "GPW-113", "GPW-114", "GPW-115", "GPW-116", "GPW-117", "GPW-118", "GPW-119", "GPW-120", "GPW-121", "GPW-122", "GPW-123", "GPW-124", "GPW-130"}
 
 const slurmFixtures = "../../test/fixtures/slurm/"
 
@@ -43,22 +44,26 @@ func slurmScan(t *testing.T, dir string) (ids []string, skips []rules.Skip) {
 func copyFixture(t *testing.T, name string, edit func(file, text string) string) string {
 	t.Helper()
 	dst := t.TempDir()
-	entries, err := os.ReadDir(slurmFixtures + name)
+	src := os.DirFS(slurmFixtures + name)
+	err := fs.WalkDir(src, ".", func(file string, e fs.DirEntry, err error) error {
+		if err != nil || e.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(src, file)
+		if err != nil {
+			return err
+		}
+		text := edit(file, string(b))
+		if text == "" {
+			return nil
+		}
+		if err := os.MkdirAll(filepath.Join(dst, filepath.Dir(file)), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dst, file), []byte(text), 0o644)
+	})
 	if err != nil {
 		t.Fatal(err)
-	}
-	for _, e := range entries {
-		b, err := os.ReadFile(filepath.Join(slurmFixtures+name, e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		text := edit(e.Name(), string(b))
-		if text == "" {
-			continue
-		}
-		if err := os.WriteFile(filepath.Join(dst, e.Name()), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
 	}
 	return dst
 }
@@ -180,7 +185,7 @@ func TestSlurmNoGPUsNoGPURules(t *testing.T) {
 	// Strip every GPU from the bad fixture: only the rules that do not depend
 	// on GPUs may remain.
 	ids, _ := slurmScan(t, copyFixture(t, "bad", bare))
-	if got := strings.Join(ids, ","); got != "GPW-101,GPW-102,GPW-106,GPW-107,GPW-108,GPW-109,GPW-111,GPW-113,GPW-114,GPW-115,GPW-116,GPW-117,GPW-118,GPW-119,GPW-130" {
+	if got := strings.Join(ids, ","); got != "GPW-101,GPW-102,GPW-106,GPW-107,GPW-108,GPW-109,GPW-111,GPW-113,GPW-114,GPW-115,GPW-116,GPW-117,GPW-118,GPW-119,GPW-120,GPW-121,GPW-122,GPW-130" {
 		t.Errorf("got %s", got)
 	}
 }

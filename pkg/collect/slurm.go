@@ -84,6 +84,7 @@ func SlurmFromDir(dir string) (*Result, error) {
 	res := buildSlurm(in, problems)
 	markCut(res, cut)
 	res.Resources = append(res.Resources, containerConfigs(dir)...)
+	res.Resources = append(res.Resources, sshLogin(dir)...)
 	return res, nil
 }
 
