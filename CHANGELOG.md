@@ -38,6 +38,9 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- A lab under `lab/k8s-abuse/` acts out four abuse cases on a kind cluster,
+  keeps the recordings and lists what `gpuwarden correlate` caught
+  ([results](lab/k8s-abuse/README.md)).
 - `gpuwarden correlate` has a new rule, XLR-007, for stolen accounts: a job at
   an unusual hour or size shortly after a login from a new source. It reads
   `--events` files, keeps a small history with `--baseline` and takes your

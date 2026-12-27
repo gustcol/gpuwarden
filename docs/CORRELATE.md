@@ -7,7 +7,8 @@ collector for network flows. `gpuwarden flows` converts NetObserv exports,
 and it has run on those of a small lab cluster
 ([what ran](flows-schema.md#what-has-run)). Read the numbers below as a test
 that the code does what the rules say. They are not evidence that it detects a real
-attack.
+attack. A [small Kubernetes lab](../lab/k8s-abuse/README.md) acts out four
+cases and lists what each rule caught.
 
 ## What it is
 
