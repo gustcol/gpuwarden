@@ -217,7 +217,11 @@ the text of the GitHub release. The version rules are in
   could put a raw escape sequence into the file or show in another order. The
   zero width joiner and non-joiner stay between characters outside ASCII, which
   some scripts and emoji need. Next to ASCII or at the end of a name they are
-  written out too.
+  written out too, also with marks in between. So are variation selectors,
+  U+034F and the blank letters U+115F, U+1160, U+2800, U+3164 and U+FFA0 after
+  an ASCII character or at the start of a name. A keycap emoji shows that way.
+  Old Hangul stays as it is, and so does braille text, except for a braille
+  blank at the start of a name or right after an ordinary space.
 - The JSON report, and the JSON of `verify`, `node-check`, `correlate` and
   `anomaly`, write DEL, C1 and bidirectional control characters as `\uXXXX`.
   The values a program reads are the same.
