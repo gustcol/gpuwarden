@@ -176,6 +176,14 @@ type Dataset struct {
 	// Events are the login and job records of --events, for XLR-007.
 	Events    []AccountRecord
 	badEvents string // why a file of events was not read
+	// accountsGap says which login or job records are known to be missing.
+	accountsGap string
+	// askAccounts and askCPU ask for XLR-007 and XLR-030. loginsRead says that
+	// a source of logins was read in full, even if it held none.
+	askAccounts, askCPU, loginsRead bool
+	// collected says that a collection was given: XLR-007 and XLR-030 are then
+	// always listed. loginSource and nodeSource say that it has their source.
+	collected, loginSource, nodeSource bool
 	// records of --events that no rule reads
 	eventTotals, eventOther int
 	eventNode               int // CPU use and flow records of --events
@@ -201,7 +209,8 @@ type Dataset struct {
 	sacctCut       []string // sacct files whose last line was not used, see readSacct
 	truncated      int      // gpu_process records with a comm, exe or device path that was cut
 	problems       map[Layer]string
-	scontrol       scontrolData // only with scontrol input
+	notes          map[Layer][]string // see Note
+	scontrol       scontrolData       // only with scontrol input
 	metrics        []metricsSnapshot
 	metricsGiven   bool
 	given          map[string]bool // "telemetry", "sacct", "flows": an input was given
@@ -502,7 +511,7 @@ func (d *Dataset) AddSacct(label, text string, loc *time.Location) error {
 func (d *Dataset) Without(l Layer) *Dataset {
 	c := &Dataset{
 		Sources: d.Sources, sacctRead: d.sacctRead, sacctSkipped: d.sacctSkipped, sacctName: d.sacctName, skippedAt: d.skippedAt, sacctCut: d.sacctCut, truncated: d.truncated, scontrol: d.scontrol,
-		problems: map[Layer]string{}, given: d.given, removed: map[Layer]bool{l: true}, rdma: d.rdma.without(l),
+		problems: map[Layer]string{}, notes: d.notes, given: d.given, removed: map[Layer]bool{l: true}, rdma: d.rdma.without(l),
 	}
 	for k, v := range d.problems {
 		c.problems[k] = v
@@ -532,6 +541,8 @@ func (d *Dataset) Without(l Layer) *Dataset {
 	}
 	// Logins and jobs are not a layer.
 	c.Events, c.badEvents, c.eventNode = d.Events, d.badEvents, d.eventNode
+	c.accountsGap, c.askAccounts, c.askCPU, c.loginsRead = d.accountsGap, d.askAccounts, d.askCPU, d.loginsRead
+	c.collected, c.loginSource, c.nodeSource = d.collected, d.loginSource, d.nodeSource
 	if l != Host {
 		c.States, c.Beats, c.badBeats = d.States, d.Beats, d.badBeats
 		c.Usage = d.Usage
@@ -546,7 +557,7 @@ func (d *Dataset) Without(l Layer) *Dataset {
 
 // Status says what was read for a layer.
 func (d *Dataset) Status(l Layer) LayerStatus {
-	st := LayerStatus{Layer: l}
+	st := LayerStatus{Layer: l, Notes: slices.Clone(d.notes[l])}
 	count := func(typ string) int {
 		n := 0
 		for _, r := range d.Telemetry {
@@ -1446,4 +1457,59 @@ func ExpandNodeList(list string) ([]string, error) {
 		return nil, nil
 	}
 	return expandNodes(strings.TrimSpace(list))
+}
+
+// Incomplete marks layers whose input is known to be missing or not whole, as
+// the manifest of a collection says. input is the input name of the layers,
+// such as "flows", when a file was expected there, or "".
+func (d *Dataset) Incomplete(input, what string, layers []Layer, reason string) {
+	if input != "" {
+		d.given[input] = true
+	}
+	d.fail(what, layers, errors.New(reason))
+}
+
+// IncompleteRDMA marks the RDMA records as known to be missing or not whole.
+// The RDMA rules then say so.
+func (d *Dataset) IncompleteRDMA(what, reason string) {
+	d.given["rdma"] = true
+	if d.rdma.problem == "" {
+		d.rdma.problem = what + ": " + reason
+	}
+}
+
+// IncompleteAccounts marks the login and job records as known to be missing
+// or not whole. XLR-007 then says so.
+func (d *Dataset) IncompleteAccounts(what, reason string) {
+	if d.accountsGap == "" {
+		d.accountsGap = what + ": " + reason
+	}
+}
+
+// Collected says that a collection was given. XLR-007 and XLR-030 are then
+// listed, and without a source for them they are not evaluated, which alone
+// does not make the report incomplete.
+func (d *Dataset) Collected() { d.collected = true }
+
+// ExpectLogins says that there is a source of logins, so XLR-007 is asked
+// for. read is set when it was read in full: no login in it then means that
+// there was none.
+func (d *Dataset) ExpectLogins(read bool) {
+	d.loginSource = true
+	d.loginsRead = d.loginsRead || read
+}
+
+// ExpectNode says that there is a source of node records.
+func (d *Dataset) ExpectNode() { d.nodeSource = true }
+
+// ExpectUsage asks for XLR-030 although there may be no CPU use record, such
+// as when the source of them failed or is gone.
+func (d *Dataset) ExpectUsage() { d.askCPU = true }
+
+// Note adds a note to the status of a layer.
+func (d *Dataset) Note(l Layer, note string) {
+	if d.notes == nil {
+		d.notes = map[Layer][]string{}
+	}
+	d.notes[l] = append(d.notes[l], note)
 }

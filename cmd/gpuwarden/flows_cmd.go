@@ -79,7 +79,11 @@ func (p *prefixFlag) Set(v string) error {
 	return nil
 }
 
-func runFlows(args []string) int {
+func runFlows(args []string) int { return flowsRun(args, os.Stderr, new(bool)) }
+
+// flowsRun is runFlows with its messages sent to msg. incomplete is set when
+// something in the input is not in the output.
+func flowsRun(args []string, msg io.Writer, incomplete *bool) int {
 	fs := flag.NewFlagSet("flows", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	from := fs.String("from", "", "")
@@ -102,8 +106,8 @@ func runFlows(args []string) int {
 			fmt.Println(asProg(flowsUsage))
 			return 0
 		}
-		fmt.Fprintln(os.Stderr, "error:", safeText(err.Error()))
-		fmt.Fprintln(os.Stderr, asProg(flowsUsage))
+		fmt.Fprintln(msg, "error:", safeText(err.Error()))
+		fmt.Fprintln(msg, asProg(flowsUsage))
 		return 2
 	}
 	node := *nodeTraffic
@@ -112,18 +116,18 @@ func runFlows(args []string) int {
 		*sampling < 0 || *sampling > 1<<30 || *skew < 0 || *skew > time.Hour ||
 		!(*serviceGiB >= 0 && *serviceGiB <= 1<<20) ||
 		*maxRecords < 1 || *maxRecords > 20_000_000 { // correlate reads no more
-		fmt.Fprintln(os.Stderr, asProg(flowsUsage))
+		fmt.Fprintln(msg, asProg(flowsUsage))
 		return 2
 	}
 
 	fail := func(path string, err error) int {
-		fmt.Fprintf(os.Stderr, "error: %s: %s\n", safeText(path), safeText(err.Error()))
+		fmt.Fprintf(msg, "error: %s: %s\n", safeText(path), safeText(err.Error()))
 		return 2
 	}
 	c := netobserv.New(netobserv.Options{ClusterCIDRs: cluster, ExternalCIDRs: external, Sampling: *sampling,
 		NodeTraffic: node, Slack: *skew, MaxRecords: *maxRecords, KnownBackends: known, ServiceLimit: int64(*serviceGiB * (1 << 30))})
 	if slices.ContainsFunc(known, func(p netip.Prefix) bool { return p.Bits() == 0 }) {
-		fmt.Fprintln(os.Stderr, "--known-backend must name hosts you know, not every address")
+		fmt.Fprintln(msg, "--known-backend must name hosts you know, not every address")
 		return 2
 	}
 	if err := checkOutput(*out); err != nil {
@@ -141,13 +145,15 @@ func runFlows(args []string) int {
 	if err := writeFlows(*out, flows); err != nil {
 		return fail(*out, err)
 	}
-	printFlowStats(os.Stderr, st, known)
+	// Nothing written is not by itself incomplete: an export can hold nothing.
+	*incomplete = st.Partial() || st.Sampled > 0 || st.UnknownSampling > 0
+	printFlowStats(msg, st, known)
 	switch {
 	case st.Written == 0:
-		fmt.Fprintln(os.Stderr, "error: no flow record was written, so there is no network layer; exit 3 (incomplete)")
+		fmt.Fprintln(msg, "error: no flow record was written, so there is no network layer; exit 3 (incomplete)")
 		return 3
 	case st.Incomplete() && !*allowSkipped:
-		fmt.Fprintln(os.Stderr, "error: the output is not the whole traffic, so a clean correlate result proves nothing for the rest; exit 3 (use --allow-skipped to accept that)")
+		fmt.Fprintln(msg, "error: the output is not the whole traffic, so a clean correlate result proves nothing for the rest; exit 3 (use --allow-skipped to accept that)")
 		return 3
 	}
 	return 0

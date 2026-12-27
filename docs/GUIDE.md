@@ -4736,6 +4736,18 @@ through their pods, and failed with one pod. The `dra` fixture was not run.
 **Not tested: Red Hat OpenShift, the first two files on OpenShift or OKD, real
 GPUs, a cluster with the GPU Operator, and a cluster of more than one node.**
 
+## Collect on a schedule
+
+`gpuwarden collect` runs the converters and a read-only read of pods and Jobs
+from one configuration file, and writes a folder per run with a manifest of
+what is complete. See [COLLECT.md](COLLECT.md). The manifests in
+`deploy/collect/` grant get and list on pods and Jobs and nothing else.
+
+```bash
+gpuwarden collect --config collect.yaml --out runs
+gpuwarden correlate --collection runs/run-20260302T060700Z-1a2b3c4d --sacct sacct.txt
+```
+
 ## Roadmap
 
 1. Scanner: more rules (service account level settings). Rules, platform
