@@ -37,9 +37,9 @@ func samples() []Event {
 	job := base(KindJob, "sacct")
 	job.Job = &Job{State: "completed", Name: "train", Partition: "gpu", Submit: ptr(t0), Start: ptr(t0.Add(time.Second)),
 		End: ptr(t0.Add(time.Hour)), Nodes: []string{"node-1"}, GPUs: 2, CPUs: 8, TimeLimitSeconds: 3600,
-		RDMARequested: ptr(false), DeclaredType: "training"}
+		RDMARequested: ptr(false), DeclaredType: "training", AsUser: "user-b"}
 	login := base(KindLogin, "sshd")
-	login.Login = &Login{Service: "sshd", Method: "publickey", Outcome: "accepted", Source: "192.0.2.7", SourceNet: "192.0.2.0/24"}
+	login.Login = &Login{Service: "sshd", Method: "publickey", Outcome: "accepted", Source: "192.0.2.7", SourceNet: "192.0.2.0/24", Unverified: true}
 	flow := base(KindFlow, "hubble")
 	flow.Flow = &Flow{Direction: "egress", Proto: "tcp", SrcIP: "192.0.2.1", DstIP: "198.51.100.2", SrcPort: 40000, DstPort: 443,
 		DstClass: "public", DstName: "host.test", OpenSeconds: 10, PeerNamespace: "tenant-b", PeerPod: "p", PeerTenant: "tenant-b",

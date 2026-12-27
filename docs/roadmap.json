@@ -708,7 +708,7 @@
           "id": "collect-scheduler",
           "title": "Scheduler records",
           "summary": "Jobs from Slurm accounting and from the Kubernetes API, plus who created them from the Kubernetes audit log.",
-          "status": "next",
+          "status": "done",
           "scenarios": [
             "S1",
             "S3",
@@ -734,7 +734,7 @@
           "id": "collect-host",
           "title": "Host records",
           "summary": "Accepted logins with their source, process starts, and the job a process belongs to on Slurm nodes.",
-          "status": "next",
+          "status": "done",
           "scenarios": [
             "S1",
             "S2",

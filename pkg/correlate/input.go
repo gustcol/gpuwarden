@@ -109,6 +109,8 @@ type Job struct {
 	Ref    Ref
 	// Cluster is the Cluster column of sacct.
 	Cluster string
+	// Partition is the Partition column of sacct. No rule reads it.
+	Partition string
 	// Account is the Account column of sacct, which may be empty. Tenant
 	// falls back to the user; this does not. hasAccount says that the file
 	// had the column.
@@ -149,29 +151,32 @@ type Dataset struct {
 	Jobs   []Job // from sacct only; pods are derived from Telemetry
 	Flows  []Flow
 
-	sacctRead    bool           // a sacct file was read, even if it held no job
-	sacctSkipped int            // sacct rows that could not be read and were left out
-	sacctName    bool           // a sacct file has a JobName column
-	mergedJobs   []*Job         // Jobs after mergeJobs, made on first use
-	mergedFrom   int            // len(Jobs) when mergedJobs was made
-	conflicts    int            // job ids whose rows contradict each other
-	lastSacct    int            // source of the sacct file read last
-	spans        []statedSpan   // periods stated for the sacct files
-	hidden       map[int]string // by source: requeued jobs that may hide a run
-	proven       map[int]bool   // by source: files that show -D was used
-	exported     map[int]export // by source: the header of an export
-	cluster      string         // the first cluster a sacct or scontrol file names
-	named, bare  bool           // sacct files with and without their cluster
-	refused      error          // why no sacct file is used
-	skippedAt    []string
-	sacctCut     []string // sacct files whose last line was not used, see readSacct
-	truncated    int      // gpu_process records with a comm, exe or device path that was cut
-	problems     map[Layer]string
-	scontrol     scontrolData // only with scontrol input
-	metrics      []metricsSnapshot
-	metricsGiven bool
-	given        map[string]bool // "telemetry", "sacct", "flows": an input was given
-	removed      map[Layer]bool
+	sacctRead    bool // a sacct file was read, even if it held no job
+	sacctSkipped int  // sacct rows that could not be read and were left out
+	sacctName    bool // a sacct file has a JobName column
+	// sacctUnstarted counts the rows of jobs that never started.
+	sacctUnstarted int
+	sacctLost      int
+	mergedJobs     []*Job         // Jobs after mergeJobs, made on first use
+	mergedFrom     int            // len(Jobs) when mergedJobs was made
+	conflicts      int            // job ids whose rows contradict each other
+	lastSacct      int            // source of the sacct file read last
+	spans          []statedSpan   // periods stated for the sacct files
+	hidden         map[int]string // by source: requeued jobs that may hide a run
+	proven         map[int]bool   // by source: files that show -D was used
+	exported       map[int]export // by source: the header of an export
+	cluster        string         // the first cluster a sacct or scontrol file names
+	named, bare    bool           // sacct files with and without their cluster
+	refused        error          // why no sacct file is used
+	skippedAt      []string
+	sacctCut       []string // sacct files whose last line was not used, see readSacct
+	truncated      int      // gpu_process records with a comm, exe or device path that was cut
+	problems       map[Layer]string
+	scontrol       scontrolData // only with scontrol input
+	metrics        []metricsSnapshot
+	metricsGiven   bool
+	given          map[string]bool // "telemetry", "sacct", "flows": an input was given
+	removed        map[Layer]bool
 }
 
 // NewDataset returns an empty dataset.
@@ -323,6 +328,7 @@ func (d *Dataset) addHint(src int, hint dupHint) {
 	if hint.cut {
 		d.sacctCut = append(d.sacctCut, d.Sources[src])
 	}
+	d.countUnwritten(hint)
 	switch {
 	case hint.proof:
 		if d.proven == nil {
@@ -874,6 +880,35 @@ const SacctFormat = "JobID,User,Account,Partition,State,Start,End,NodeList,Alloc
 
 const sacctTime = "2006-01-02T15:04:05"
 
+// SacctJobs returns the jobs of all sacct files, with repeated rows merged.
+// A job with Conflict set has rows that contradict each other.
+func (d *Dataset) SacctJobs() []*Job { return d.merged() }
+
+// SacctUnstarted is the number of sacct rows of jobs that never started,
+// which are no jobs for the rules.
+func (d *Dataset) SacctUnstarted() int { return d.sacctUnstarted }
+
+// SacctLost is the number of rows without a start or a node list whose state
+// says the job ran.
+func (d *Dataset) SacctLost() int { return d.sacctLost }
+
+func (d *Dataset) countUnwritten(hint dupHint) {
+	d.sacctUnstarted += hint.unstarted
+	d.sacctLost += hint.lost
+}
+
+// ranState says whether a job in this state has run.
+func ranState(state string) bool {
+	switch strings.ToUpper(state) {
+	case "RUNNING", "COMPLETING", "COMPLETED", "SUSPENDED", "TIMEOUT", "OUT_OF_MEMORY", "PREEMPTED":
+		return true
+	}
+	return false
+}
+
+// SacctSkipped is the number of sacct rows that could not be read.
+func (d *Dataset) SacctSkipped() int { return d.sacctSkipped }
+
 // ReadSacct reads `sacct --parsable2` (or --parsable) output with a header
 // line. See readSacct; rows that are skipped there are skipped silently here.
 func ReadSacct(r io.Reader, src int, loc *time.Location) ([]Job, error) {
@@ -888,6 +923,10 @@ type dupHint struct {
 	proof  bool     // a job with two runs
 	// cut is set when the last line could not be proven whole.
 	cut bool
+	// unstarted counts the rows of jobs that never started.
+	unstarted int
+	// lost counts those of a job that ran all the same.
+	lost int
 }
 
 // sacctColumns are the columns readSacct reads.
@@ -1044,6 +1083,11 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 		}
 		nodelist := get("nodelist")
 		if !started || nodelist == "" || strings.EqualFold(nodelist, "None assigned") {
+			if ranState(state) {
+				hint.lost++
+			} else {
+				hint.unstarted++
+			}
 			continue
 		}
 		names, err := expandNodes(nodelist)
@@ -1054,13 +1098,14 @@ func readSacct(r io.Reader, src int, loc *time.Location) (out []Job, skipped []i
 		j := Job{
 			Kind: "slurm", ID: id, Name: strings.ToValidUTF8(name, "?"), User: get("user"), Tenant: get("account"),
 			Nodes: names, GPUs: tresGPUs(get("alloctres")), Start: start, End: end, State: state, Ref: Ref{src, n}, Cluster: get("cluster"),
+			Partition: get("partition"),
 		}
 		j.Account = j.Tenant
 		_, j.hasAccount = col["account"]
 		if j.Tenant == "" {
 			j.Tenant = j.User
 		}
-		if err != nil || (!end.IsZero() && end.Before(start)) || tooLong(j.User, j.Tenant, j.State, j.Cluster) {
+		if err != nil || (!end.IsZero() && end.Before(start)) || tooLong(j.User, j.Tenant, j.State, j.Cluster, j.Partition) {
 			skipped = append(skipped, n)
 			continue
 		}

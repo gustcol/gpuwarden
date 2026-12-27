@@ -566,6 +566,10 @@
         "declaredType": {
           "type": "string",
           "description": "training, inference, notebook or batch; set by the tenant, untrusted"
+        },
+        "asUser": {
+          "type": "string",
+          "description": "user the create request impersonated; user is the authenticated one"
         }
       },
       "additionalProperties": false
@@ -596,6 +600,10 @@
         "sourceNet": {
           "type": "string",
           "description": "IPv4 /24 or IPv6 /48, or h:<hex>"
+        },
+        "unverified": {
+          "type": "boolean",
+          "description": "set when any local user could have written the source line"
         }
       },
       "additionalProperties": false

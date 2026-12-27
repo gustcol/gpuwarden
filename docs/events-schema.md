@@ -5,7 +5,9 @@ JSON object per line, UTF-8, like the [telemetry format](telemetry-schema.md).
 The machine readable schema is [events.schema.json](events.schema.json), and
 the Go types are in `pkg/events`.
 
-No collector writes this format yet. The examples below are made up.
+`gpuwarden events` writes `job`, `login` and `proc` events from saved files
+([Saved records](#saved-records)). Nothing writes the other kinds yet, and no
+rule reads events yet. The examples below are made up.
 
 ## Common fields
 
@@ -13,7 +15,7 @@ No collector writes this format yet. The examples below are made up.
 |---|---|---|
 | `schemaVersion` | string | `"1"`, required |
 | `kind` | string | required, names the payload |
-| `source` | string | required: `sacct`, `kube`, `kube_audit`, `sshd`, `hubble`, `cadvisor`, `cgroup`, `ss`, `tetragon`, `proc`, `rdma_sysfs`, `rdma_tool`, `agent` |
+| `source` | string | required: `sacct`, `kube`, `kube_audit`, `sshd`, `hubble`, `cadvisor`, `cgroup`, `ss`, `tetragon`, `proc`, `auditd`, `rdma_sysfs`, `rdma_tool`, `agent` |
 | `time` | string | required, RFC 3339, UTC |
 | `node` | string | node name |
 | `tenant`, `user`, `account` | string | join keys, left out when the source does not know them |
@@ -38,6 +40,111 @@ The payload fields and their values are listed in the schema.
 Command lines, environment variables and file contents are never stored. Job
 names, pod names, process names and `declaredType` come from tenants: treat
 them as untrusted.
+
+## Saved records
+
+`gpuwarden events --from <source>` reads saved files and writes events. It
+contacts nothing. It keeps no command line, environment variable or
+annotation.
+
+```bash
+gpuwarden events --from sacct --in sacct.txt --out jobs.jsonl
+kubectl get pods,jobs -A -o json > objects.json
+gpuwarden events --from kube --in objects.json --audit audit.log --out jobs.jsonl
+journalctl -o json --all SYSLOG_IDENTIFIER=sshd SYSLOG_IDENTIFIER=sshd-session > ssh.jsonl
+gpuwarden events --from sshd-journal --in ssh.jsonl --out logins.jsonl
+gpuwarden events --from sshd-log --in /var/log/secure --log-year 2026 --out logins.jsonl
+TZ=UTC0 LC_ALL=C ps -e -ww -o pid=,ppid=,uid=,lstart=,cgroup= > ps.txt
+scontrol listpids > listpids.txt
+gpuwarden events --from ps --node gpu01 --in ps.txt --listpids listpids.txt --out procs.jsonl
+gpuwarden events --from auditd --node gpu01 --in audit.log --out procs.jsonl
+```
+
+The exit code is 3 when something could not be read, is cut, or contradicts
+itself, and the summary says what and how often. A last line without a line
+break is read only where it can be proven whole: a JSON line that parses, a
+`listpids` row with all its fields, and a `sacct` row that
+[`correlate` also takes](CORRELATE.md#a-cut-sacct-file). In the
+other cases it may be cut off, so it is not read and is counted; add the line
+break if the file is complete. A record that is there twice, as when a file is
+given twice, is read once and noted. A record with a time that cannot be used is
+counted and the rest is written.
+
+**Jobs from `sacct`.** Read like `correlate --sacct`. The job name is left
+out. Jobs that never started, such as pending ones, are not written; the
+summary counts them. `gpus` is -1 when `sacct` did not say.
+
+**Pods and Jobs.** `gpus` adds up the containers and sidecars, as the
+scheduler does. The API objects do not say who created them. That comes from
+the
+[audit log](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/):
+`user` is the user the API server authenticated for the create request, and
+`job.asUser` the user it impersonated, if any. Annotations are never read. A
+record is matched by uid, or, at audit level `Metadata`, by name and creation
+time. When none or two different requests fit, `user` stays empty. A create of
+a generated name has no name at level `Metadata`: it is not matched, and when
+it is the only one that fits a saved object it is not written a second time. A
+dry run is a request whose decoded query has the key `dryRun`. Records are
+dropped as repeats only when the whole line is the same, because a client
+chooses the audit id. A pod made by a controller has the controller as `user`.
+Whoever creates a pod writes its owner references, so a pod gets the `jobId`
+of a Job only when that `batch/v1` Job is known in the same namespace and the
+audit log shows that the job controller made the pod. Otherwise the `jobId` is
+the pod's own. That is an error (exit 3) when the audit log contradicts the
+owner, and a note when there is no create record for the pod at all. So linking
+a pod to its Job needs the audit log to hold the response object, or a pod name
+in the record: at level `Metadata` a pod that the job controller made with
+`generateName` never gets its Job's `jobId`. A Job made
+by a CronJob has the CronJob controller. `gpus` is -1 for DRA claims, whose
+devices are not in the pod. A create that is in the audit log but not in the
+saved objects, such as a deleted pod, is written with `source` `kube_audit` and
+`gpus` -1, and noted.
+
+A live cluster always has objects older than its audit log. An object created
+before the first record of the given logs has no `user`, which means its
+creator is not known, and the summary notes how many. An object created after
+that without a create record is counted and ends in exit 3.
+
+**SSH logins.** Only accepted logins are read. A user chooses the name of a
+failed login, so the whole message has to be one that sshd writes for an
+accepted one, from its first word. Any local user can also write a message
+under the name sshd. From the journal, an entry counts only when the fields
+journald sets itself show root, `sshd` and an ssh unit of the host, so an sshd
+in a container or one started by hand is left out and counted. A syslog text
+file does not keep who wrote a line: every login from `sshd-log` has
+`"unverified": true`, and a rule must not trust one to show that a source is
+known. Traditional time stamps need `--log-year` (the year of the first line)
+and `--log-tz`. The year is taken as given: it is not compared with
+the times of the files. Give rotated files oldest first. A time that goes back by 300 days or more
+starts the next year. A step back of two days to 300 days is not judged, also
+when it crosses New Year backwards: up to 60 days only that line, and beyond it
+every later line. A new year that starts with the next file is used only when
+the files' own modification times prove their order: the file before was last
+written when its last line says, and the next one later. Rotation keeps those
+times; copy with `cp -p` or `rsync -t`. Without that the lines of the new year
+are not judged. The other way is to join them, oldest first
+(`cat auth.log.1 auth.log > joined.log`): within one file the order is that of
+its lines, so a new year there ends in exit 0. What is left: a host that was quiet for a year or more, a gap
+of about ten months that reads as a step back, and files given newest first
+whose times do not prove anything, when their months happen to run forward.
+A login that would be in the future is not read. A user name with a space is not read.
+
+**Processes.** `ps` gives the processes that ran at that moment, not the ones
+that came and went. The job comes from the cgroup, or from `listpids` saved at
+the same moment. A job that only `listpids` names, for a process whose cgroup
+is not a Slurm one, is written and counted. A pod is told only from a cgroup
+where the kubelet makes them. On cgroup v1 `ps` joins several paths with
+commas, which cannot be split safely, so only `listpids` names the job there. The job id is
+the raw Slurm id, which for array tasks and heterogeneous jobs is not the form
+`sacct` prints. `auditd` needs an audit rule for `execve`, gives every start
+with its program path, and names no job. Its `EXECVE` and `PROCTITLE` records,
+which hold command lines, are not read. A record that names another node than
+`--node` is not read. One object file holds at most 1,000,000 objects of at
+most 8 MiB each.
+
+What has run: the journal reader and the `ps` reader on one Linux host without
+Slurm (procps-ng 4.0.4). The other readers have only run on made-up files. None
+of them has run on a Slurm node, a Kubernetes audit log or an auditd log.
 
 ## What a reader checks
 

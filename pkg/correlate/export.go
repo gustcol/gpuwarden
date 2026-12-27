@@ -182,6 +182,7 @@ func (d *Dataset) addSacctFrom(src int, f io.Reader, loc *time.Location) error {
 		return nil
 	}
 	d.addJobs(src, jobs, skipped, named)
+	d.countUnwritten(hint)
 	if d.exported == nil {
 		d.exported = map[int]export{}
 	}
