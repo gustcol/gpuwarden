@@ -14,11 +14,11 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 89,
+    "ruleCount": 90,
     "bySeverity": {
       "critical": 10,
       "high": 40,
-      "low": 7,
+      "low": 8,
       "medium": 32
     },
     "rules": [
@@ -840,6 +840,17 @@
         ],
         "applied": true,
         "check": "image-reuse"
+      },
+      {
+        "id": "GPW-092",
+        "title": "Tenants share the prompt cache of an inference server",
+        "severity": "low",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "inference-shared-cache"
       },
       {
         "id": "GPW-300",

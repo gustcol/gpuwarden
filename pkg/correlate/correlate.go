@@ -128,6 +128,7 @@ type Finding struct {
 	Evidence     []Evidence `json:"evidence"`
 	Notes        []string   `json:"notes,omitempty"`
 
+	pushes     []pushed // peers of regular flows that mostly send
 	thin       bool     // the evidence is thin, so the severity is capped at low
 	unverified bool     // XLR-007: the login is from a text log
 	jobs       []string // XLR-007: the jobs the finding is about

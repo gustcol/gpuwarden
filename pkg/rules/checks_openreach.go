@@ -395,9 +395,12 @@ type namespacePolicies struct {
 // openCache keeps what GPW-066 reads again for every pod. The counters tell a
 // test how much work was done.
 type openCache struct {
-	policies     map[string]*namespacePolicies
-	admin        map[string][]model.Resource
-	views        map[string]*podView
+	policies map[string]*namespacePolicies
+	admin    map[string][]model.Resource
+	views    map[string]*podView
+	// callers and named are what GPW-092 has read, and its work.
+	callers      map[callerKey]callers
+	named        map[string]int
 	spent        map[string]int
 	shaped, read int
 }
@@ -405,7 +408,8 @@ type openCache struct {
 func (sc *scope) openCache() *openCache {
 	if sc.open == nil {
 		sc.open = &openCache{policies: map[string]*namespacePolicies{}, admin: map[string][]model.Resource{},
-			views: map[string]*podView{}, spent: map[string]int{}}
+			views: map[string]*podView{}, spent: map[string]int{},
+			callers: map[callerKey]callers{}, named: map[string]int{}}
 	}
 	return sc.open
 }
@@ -782,24 +786,15 @@ func judgeContainer(all []model.Resource, ns string, pod *podView, spec, c map[s
 	if image == "" && len(found) == 0 && cc.hidden == "" {
 		return out
 	}
-	var unread string
-	switch {
-	case more && len(found) == maxLaunches:
+	if more && len(found) == maxLaunches {
 		return append(out, outcome{kind: outcomeNote, container: name, server: server, reason: overBudget})
+	}
+	unread, notServer := cc.commandGap(c, image, server, found, unknown, more)
+	switch {
 	case covered:
-	case len(found) > 0 && (unknown || more || cc.unread):
-		unread = "part of the command is not understood and may start another server"
-	case unknown || more || cc.unread:
-		unread = notInCommand(server)
-	case len(found) > 0:
-	case len(cc.segments) > 0 && len(model.Strings(c, "command")) > 0:
-		return append(out, outcome{kind: outcomeNotServer, container: name, server: server, reason: "its command starts no server"})
-	case len(cc.segments) > 0 && !slices.ContainsFunc(cc.segments, func(s shellSegment) bool { return !harmless(cc.words[s.from:s.to]) }):
-		return append(out, outcome{kind: outcomeNotServer, container: name, server: server, reason: "its arguments start no server"})
-	case cc.impliedHarmless(image):
-		return append(out, outcome{kind: outcomeNotServer, container: name, server: server, reason: "its arguments start no server"})
-	default:
-		unread = notInCommand(server)
+		unread = ""
+	case notServer != "":
+		return append(out, outcome{kind: outcomeNotServer, container: name, server: server, reason: notServer})
 	}
 	if unread != "" {
 		// Which port it would use is not known.
@@ -808,6 +803,26 @@ func judgeContainer(all []model.Resource, ns string, pod *podView, spec, c map[s
 		}
 	}
 	return out
+}
+
+// commandGap says what of the command of a container is not read, or why it
+// starts no server at all.
+func (cc *containerCommand) commandGap(c map[string]any, image, server string, found []launched, unknown, more bool) (unread, notServer string) {
+	switch {
+	case len(found) > 0 && (unknown || more || cc.unread):
+		return "part of the command is not understood and may start another server", ""
+	case unknown || more || cc.unread:
+		return notInCommand(server), ""
+	case len(found) > 0:
+		return "", ""
+	case len(cc.segments) > 0 && len(model.Strings(c, "command")) > 0:
+		return "", "its command starts no server"
+	case len(cc.segments) > 0 && !slices.ContainsFunc(cc.segments, func(s shellSegment) bool { return !harmless(cc.words[s.from:s.to]) }):
+		return "", "its arguments start no server"
+	case cc.impliedHarmless(image):
+		return "", "its arguments start no server"
+	}
+	return notInCommand(server), ""
 }
 
 func notInCommand(server string) string {
@@ -979,6 +994,9 @@ func checkOpenServer(res model.Resource, all []model.Resource, sc *scope) []stri
 		}
 		text := fmt.Sprintf("container %s serves %s on %s with %s, and %s",
 			o.container, o.server, strings.Join(o.ports, " and "), strings.Join(o.auth, " and "), o.why)
+		if slices.ContainsFunc(model.Containers(spec), func(c map[string]any) bool { return cname(c) == o.container && sharesCache(spec, c, o.server, o.ports) }) {
+			text += ". Those callers also share one prompt cache, so response times can show one what another sent"
+		}
 		if o.unconfirmed {
 			text += ". Unconfirmed: a Cilium or other policy that is not evaluated might block those callers"
 		}

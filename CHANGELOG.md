@@ -31,7 +31,26 @@ the text of the GitHub release. The version rules are in
   started there are only named in the note. Files that start at different
   times for different nodes also exit 3 when the later ones begin with a number
   above 1.
+- On a Slurm node without `--scontrol-jobs`, `gpuwarden correlate` now reports
+  a process in no job cgroup that holds a GPU while a job holds the node
+  (XLR-001, medium). It used to be silent. A process of a job that `sacct`
+  gives no GPU gets a note. Where no job cgroup was recognized on a node, host processes seen in 3
+  or more rounds are now not judged and the run exits 3. NVIDIA's daemons at
+  their usual paths only get a note
+  ([details](docs/CORRELATE.md#a-slurm-node-without-scontrol)). Not tried on a
+  real GPU node.
 - `gpuwarden agent` now refuses an `--interval` of 0 or less, or over 24h.
+- XLR-002 with `--lists`: a pod that keeps talking to listed pools while its
+  GPU is busy is now medium, also when the load has dips. It was low. Short
+  pods of one namespace on one node are counted together,
+  also when they come back in batches with pauses between.
+- XLR-002 is `degraded`, and the run exits 3, when GPU load can't be judged:
+  a pod with a GPU goes 30 minutes without a utilization value, the collection
+  interval is over 3 minutes, or pods that talk to listed pools have no values. A pod
+  that holds a GPU device without requesting one, as a GPU exporter does, is
+  only named in a note unless it talks to a listed pool. So is a
+  pod on a shared GPU that the exporter does not name: a miner there with a pool
+  on none of your lists is not found.
 - Read recordings of the new agent with the same release or a newer one. An
   older `anomaly` counts a heartbeat as a record, so it can report a file that
   holds nothing but heartbeats as checked, with exit 0.
@@ -50,6 +69,13 @@ the text of the GitHub release. The version rules are in
   it rates `medium`. Tried on synthetic data only.
 - `gpuwarden events --from kube` also writes a login event for the create
   requests of the audit log that have a source address.
+- New rule GPW-092 (low): vLLM or SGLang with prompt caching on that two or
+  more tenants may call, so response times can show one what another sent. It
+  also covers servers in platform namespaces, and reports each server once.
+  Where GPW-066 already reports the server, its message now says it instead
+  ([shared prompt cache](docs/GUIDE.md#shared-prompt-cache-gpw-092)).
+- The list of known flaws has GHSA-v4m4-rqwx-8x3x for vLLM 0.22.0 to 0.32,
+  which matters where requests carry `cache_salt`.
 - Two rules for Slurm: GPU shards without a device memory limit on 26.11
   (GPW-123), and a `namespace.yaml` that leaves `/tmp` or `/dev/shm` shared
   (GPW-124). `gpuwarden scan --slurm-dir` reads `namespace.yaml`, and a site
@@ -79,6 +105,11 @@ the text of the GitHub release. The version rules are in
   of each source (`ok`, `partial`, `error` or `off`). `correlate` reports a pause, a restart after a pause, a
   changed setting and copied records as XLR-040 (rated low). The records are
   not signed: see [what a heartbeat proves](docs/CORRELATE.md#agent-heartbeat-xlr-040).
+- XLR-002 GPU evidence says how much GPU memory the load used
+  ([GPU miners](docs/CORRELATE.md#gpu-miners)). When regular flows mostly send,
+  as a push to a tracker does, a note gives both counts and how many workloads
+  and namespaces do so, to check before you name the peer in `--known-peers`. A
+  peer on both that option and your pool list still counts, with a note.
 - `gpuwarden scan --nvlink-dir` checks the saved NVLink partitions of one
   NVLink domain of a rack-scale system: whether one partition holds GPUs of two
   tenants (GPW-088), and whether tenant GPUs are in the default partition
@@ -168,6 +199,9 @@ the text of the GitHub release. The version rules are in
   Such pods are now named in a note instead
   ([when](docs/CORRELATE.md#shared-gpus-and-xlr-005)). Reproduced and checked
   on made-up records, not on a real shared GPU.
+- A Lustre scan now says when a saved AWS list holds no Lustre file system next
+  to the output of `lctl`, and recognizes a file with a byte order mark as the AWS
+  list it is, whatever its name.
 - GPW-047 no longer reports a pod that gets its NVIDIA GPU through a resource
   claim and has no GPU resource request. The admission policies still report
   such a pod. Not tried on a real DRA driver.
