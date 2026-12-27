@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/events"
 )
 
 // Config configures an Agent. Empty optional fields turn that source off.
@@ -31,6 +33,7 @@ type Config struct {
 	Client   *http.Client
 	Now      func() time.Time
 	Logf     func(format string, args ...any)
+	Version  string // agent version, written in every heartbeat
 }
 
 // Agent collects telemetry for one node.
@@ -48,6 +51,8 @@ type Agent struct {
 	budgetSaid bool        // the processes left out by the budget were logged
 	// nodeNotice is the last notice of the pod source, see KubePods.
 	nodeNotice string
+	beat       events.Heartbeat // Seq is that of the last round
+	heartbeat  Record           // of the last round
 }
 
 // NewAgent returns an Agent.
@@ -65,13 +70,15 @@ func NewAgent(cfg Config) *Agent {
 		cfg.Logf = func(string, ...any) {}
 	}
 	a := &Agent{cfg: cfg, Metrics: NewMetrics()}
+	a.beat = events.Heartbeat{AgentVersion: cfg.Version, ConfigHash: configHash(cfg), BootID: bootID(cfg.ProcRoot), RunID: runID(cfg.Now()), IntervalSeconds: cfg.Interval.Seconds()}
 	if cfg.Out != nil {
 		a.w = NewWriter(cfg.Out)
 	}
 	return a
 }
 
-// Collect runs one collection round and returns the records. A source that
+// Collect runs one collection round and returns the records. The heartbeat of
+// the round is not among them: Run writes it after them. A source that
 // fails is logged and counted in the metrics; the other sources still report.
 // The error is non-nil only when every enabled source failed.
 func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
@@ -79,11 +86,13 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 	base := Record{SchemaVersion: SchemaVersion, Time: now, Node: a.cfg.Node}
 	var recs []Record
 	enabled, failed := 0, 0
+	sources := map[string]string{SourceKube: StateOff, SourceDCGM: StateOff, SourceProc: StateOff}
 
 	byUID := map[string]PodInfo{}
 	byName := map[[2]string]PodInfo{}
 	if a.cfg.Pods != nil {
 		enabled++
+		sources[SourceKube] = StateOK
 		pods, err := a.cfg.Pods.Pods(ctx)
 		if n, ok := a.cfg.Pods.(interface{ NodeNotice() string }); ok && n.NodeNotice() != a.nodeNotice {
 			a.nodeNotice = n.NodeNotice()
@@ -93,6 +102,7 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 		}
 		if err != nil {
 			failed++
+			sources[SourceKube] = StateError
 			a.fail(SourceKube, err)
 		} else {
 			sort.Slice(pods, func(i, j int) bool {
@@ -102,6 +112,9 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 				return pods[i].Name < pods[j].Name
 			})
 			for _, p := range pods {
+				if p.UnresolvedClaims > 0 {
+					sources[SourceKube] = StatePartial
+				}
 				byUID[p.UID] = p
 				byName[[2]string{p.Namespace, p.Name}] = p
 				r := base
@@ -120,6 +133,14 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 		enabled++
 		sc, err := FetchDCGM(ctx, a.cfg.Client, a.cfg.DCGMURL)
 		a.dcgmCoverage(sc, err)
+		switch {
+		case err != nil:
+			sources[SourceDCGM] = StateError
+		case !sc.HasFB || !sc.HasUtil || sc.Invalid > 0 || sc.Malformed > 0:
+			sources[SourceDCGM] = StatePartial
+		default:
+			sources[SourceDCGM] = StateOK
+		}
 		// A fault counts also when the scrape held no usage metric.
 		for _, x := range sc.Xids {
 			r := base
@@ -159,6 +180,13 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 		opt.Turn = a.turn
 		a.turn++
 		scan, err := ScanProcWith(a.cfg.ProcRoot, opt)
+		sources[SourceProc] = StateOK
+		switch {
+		case err != nil:
+			sources[SourceProc] = StateError
+		case scan.Unreadable > 0:
+			sources[SourceProc] = StatePartial
+		}
 		if err != nil {
 			failed++
 			a.fail(SourceProc, err)
@@ -218,6 +246,15 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 		state.Type, state.Source, state.State = TypeSourceState, SourceDCGM, StateOK
 		recs = append(recs, state)
 	}
+
+	// Kept apart from recs: a round with nothing to report has a heartbeat
+	// and no records.
+	a.beat.Seq++
+	beat := a.beat
+	beat.Sources = sources
+	hb := base
+	hb.Type, hb.Source, hb.Heartbeat = TypeHeartbeat, SourceAgent, &beat
+	a.heartbeat = hb
 
 	a.Metrics.Inc("gpuwarden_agent_collections_total", nil)
 	a.Metrics.SetGauge("gpuwarden_agent_last_collection_timestamp_seconds", float64(now.Unix()))
@@ -327,6 +364,13 @@ func (a *Agent) Run(ctx context.Context, once bool) error {
 		recs, err := a.Collect(ctx)
 		if err != nil {
 			a.cfg.Logf("collection: %v", err)
+		}
+		a.heartbeat.Heartbeat.Once = once
+		// A round cut off by a shutdown says nothing about the sources, so it
+		// gets no heartbeat.
+		if ctx.Err() == nil {
+			recs = append(recs, a.heartbeat)
+			a.Metrics.Inc("gpuwarden_agent_records_total", map[string]string{"type": TypeHeartbeat})
 		}
 		if werr := a.emit(recs); werr != nil {
 			return fmt.Errorf("writing telemetry: %w", werr)

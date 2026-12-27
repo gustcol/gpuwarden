@@ -6,8 +6,8 @@
   "required": ["schemaVersion", "type", "source", "time", "node"],
   "properties": {
     "schemaVersion": { "const": "1" },
-    "type": { "enum": ["pod", "gpu_usage", "gpu_process", "source_state", "gpu_xid"] },
-    "source": { "enum": ["kube", "dcgm", "proc"] },
+    "type": { "enum": ["pod", "gpu_usage", "gpu_process", "source_state", "gpu_xid", "heartbeat"] },
+    "source": { "enum": ["kube", "dcgm", "proc", "agent"] },
     "time": { "type": "string", "format": "date-time", "description": "Start of the collection round, UTC. All records of one round share it." },
     "node": { "type": "string" },
     "namespace": { "type": "string" },
@@ -35,7 +35,23 @@
     "gpuMinors": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "gpu_process: device numbers of the GPUs held, from stat. Only outside pods." },
     "capMinors": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "description": "gpu_process: device numbers of the nvidia-caps devices held, from stat. Only outside pods." },
     "state": { "enum": ["ok", "error"], "description": "source_state: ok = everything was read in this round, error = it was not." },
-    "unreadableProcesses": { "type": "integer", "minimum": 1, "description": "source_state: processes whose open files could not be read, of the node, or of the pod when the record names one. Omitted when the whole scan failed." }
+    "unreadableProcesses": { "type": "integer", "minimum": 1, "description": "source_state: processes whose open files could not be read, of the node, or of the pod when the record names one. Omitted when the whole scan failed." },
+    "heartbeat": {
+      "type": "object",
+      "description": "heartbeat: the payload of the heartbeat event, see events.schema.json.",
+      "required": ["seq", "runId", "intervalSeconds", "agentVersion", "configHash", "sources"],
+      "properties": {
+        "seq": { "type": "integer", "minimum": 1, "description": "1 for the first round of a run, then one more per round." },
+        "runId": { "type": "string", "description": "New each time the agent starts." },
+        "intervalSeconds": { "type": "number", "exclusiveMinimum": 0, "maximum": 86400, "description": "The pause the agent is set to make between rounds (--interval)." },
+        "once": { "type": "boolean", "description": "The agent ran a single round (--once)." },
+        "agentVersion": { "type": "string" },
+        "configHash": { "type": "string", "description": "Hash of the settings that change what the agent sees." },
+        "bootId": { "type": "string", "description": "Boot id of the node's kernel. Omitted when it cannot be read." },
+        "sources": { "type": "object", "description": "kube, dcgm and proc, each ok, partial, error or off.", "additionalProperties": { "enum": ["ok", "partial", "error", "off"] } }
+      },
+      "additionalProperties": false
+    }
   },
   "allOf": [
     {
@@ -57,6 +73,10 @@
     {
       "if": { "properties": { "type": { "const": "source_state" } } },
       "then": { "required": ["state"] }
+    },
+    {
+      "if": { "properties": { "type": { "const": "heartbeat" } } },
+      "then": { "required": ["heartbeat"] }
     }
   ],
   "additionalProperties": false

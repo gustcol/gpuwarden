@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/correlate/scenario"
 )
@@ -168,7 +169,7 @@ func TestCorrelateUnreadableAndEmptyInput(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, out, errOut = correlateCode(t, "--telemetry", empty, "--allow-skipped")
-	if code != 3 || !strings.Contains(errOut, "no rule could be evaluated") || strings.Count(out, "NOT EVALUATED") != 5 {
+	if code != 3 || !strings.Contains(errOut, "no rule could be evaluated") || strings.Count(out, "NOT EVALUATED") != 6 {
 		t.Errorf("empty telemetry: exit %d, stderr %q\n%s", code, errOut, out)
 	}
 	if code, _, _ = correlateCode(t, "--flows", filepath.Join(dir, "nope"), "--allow-skipped"); code != 3 {
@@ -470,5 +471,131 @@ func TestCorrelateSlurmMetricsFlag(t *testing.T) {
 	}
 	if code != 3 || !strings.Contains(out, "slurmctld counted more running jobs") {
 		t.Errorf("%d %s", code, out)
+	}
+}
+
+// No heartbeat at all is an older agent and keeps exit 0. A node without
+// heartbeats next to one with them is a gap and exit 3.
+func TestCorrelateHeartbeatExit(t *testing.T) {
+	rec := func(node string, minute int, rest string) string {
+		return fmt.Sprintf(`{"schemaVersion":"1","time":"2026-03-01T12:%02d:00Z","node":%q,%s}`+"\n", minute, node, rest)
+	}
+	const who = `"namespace":"t","pod":"p","podUid":"u",`
+	var old, beats, flows, once, ordinary strings.Builder
+	for i := range 20 {
+		for _, node := range []string{"n1", "n2"} {
+			old.WriteString(rec(node, i, `"type":"pod","source":"kube",`+who+`"gpuRequest":1`))
+			old.WriteString(rec(node, i, `"type":"gpu_usage","source":"dcgm",`+who+`"gpu":"0","gpuUtilPercent":50`))
+			old.WriteString(rec(node, i, `"type":"gpu_process","source":"proc",`+who+`"pid":7,"devices":["/dev/nvidia0"]`))
+			flows.WriteString(rec(node, i, `"type":"flow","namespace":"t","pod":"p","peer":"192.0.2.9","peerScope":"external","bytesOut":1,"bytesIn":1,"durationSeconds":60,"sampling":1`))
+		}
+		for _, node := range []string{"n1", "n2"} {
+			// A timer that runs --once.
+			once.WriteString(rec(node, i, fmt.Sprintf(`"type":"heartbeat","source":"agent","heartbeat":{"seq":1,"runId":"%s-%d","intervalSeconds":60,"once":true,"sources":{"kube":"ok","dcgm":"ok","proc":"ok"}}`, node, i)))
+			// An exporter without utilization, and one failed scrape.
+			dcgm := "partial"
+			if i == 7 {
+				dcgm = "error"
+			}
+			ordinary.WriteString(rec(node, i, fmt.Sprintf(`"type":"heartbeat","source":"agent","heartbeat":{"seq":%d,"runId":"%s","intervalSeconds":60,"sources":{"kube":"ok","dcgm":"%s","proc":"ok"}}`, i+1, node, dcgm)))
+		}
+		beats.WriteString(rec("n1", i, fmt.Sprintf(`"type":"heartbeat","source":"agent","heartbeat":{"seq":%d,"runId":"r","intervalSeconds":60,"sources":{"kube":"ok","dcgm":"ok","proc":"ok"}}`, i+1)))
+	}
+	write := func(name, data string) string {
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	flowPath := write("flows.jsonl", flows.String())
+	for _, c := range []struct {
+		name, data string
+		code       int
+		want       string
+	}{
+		{"old", old.String(), 0, "XLR-040 NOT EVALUATED"},
+		{"mixed", old.String() + beats.String(), 3, "have no heartbeat while others do (n2)"},
+		{"once", old.String() + once.String(), 0, "not watched"},
+		{"ordinary", old.String() + ordinary.String(), 0, "say that the dcgm source on n1 failed or was read in part"},
+	} {
+		code, out, errOut := correlateCode(t, "--telemetry", write(c.name+".jsonl", c.data), "--flows", flowPath)
+		if code != c.code || !strings.Contains(out, c.want) {
+			t.Errorf("%s: exit %d, stderr %q\n%s", c.name, code, errOut, out)
+		}
+	}
+}
+
+// One ordinary week: the agents are upgraded one node after the other, one
+// node reboots, and a node is added. All of it ends in exit 0.
+func TestCorrelateHeartbeatOrdinaryWeek(t *testing.T) {
+	const step = 5 * time.Minute
+	const ticks = 7 * 24 * 12
+	start := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	var telem, flows strings.Builder
+	for _, node := range []string{"n1", "n2", "n3"} {
+		var seq int
+		run, boot, version := 1, 1, "v1"
+		for i := range ticks {
+			switch {
+			case node == "n3" && i >= 990 && i < 1000: // its pods have traffic before the agent starts
+				fmt.Fprintf(&flows, `{"schemaVersion":"1","time":%q,"node":"n3","type":"flow","namespace":"t","pod":"p-n3","peer":"192.0.2.9","peerScope":"external","bytesOut":1,"bytesIn":1,"durationSeconds":60,"sampling":1}`+"\n", start.Add(time.Duration(i)*step).Format(time.RFC3339))
+				continue
+			case node == "n3" && i < 1000: // not there yet
+				continue
+			case node == "n2" && i >= 700 && i < 704: // reboots, 25 minutes without a heartbeat
+				if i == 700 {
+					run, boot, seq = run+1, boot+1, 0
+				}
+				continue
+			case i == 500 && node == "n1" || i == 502 && node == "n2": // rolling update
+				run, seq, version = run+1, 0, "v2"
+			}
+			seq++
+			rec := func(to *strings.Builder, rest string) {
+				fmt.Fprintf(to, `{"schemaVersion":"1","time":%q,"node":%q,%s}`+"\n", start.Add(time.Duration(i)*step).Format(time.RFC3339), node, rest)
+			}
+			who := fmt.Sprintf(`"namespace":"t","pod":"p-%s","podUid":"u-%s",`, node, node)
+			rec(&telem, `"type":"pod","source":"kube",`+who+`"gpuRequest":1`)
+			rec(&telem, `"type":"gpu_usage","source":"dcgm",`+who+`"gpu":"0","gpuUtilPercent":50`)
+			rec(&telem, `"type":"gpu_process","source":"proc",`+who+`"pid":7,"devices":["/dev/nvidia0"]`)
+			rec(&telem, fmt.Sprintf(`"type":"heartbeat","source":"agent","heartbeat":{"seq":%d,"runId":"%s-%d","bootId":"%s-%d","agentVersion":%q,"configHash":%q,"intervalSeconds":300,"sources":{"kube":"ok","dcgm":"ok","proc":"ok"}}`,
+				seq, node, run, node, boot, version, "hash-"+version))
+			rec(&flows, fmt.Sprintf(`"type":"flow","namespace":"t","pod":"p-%s","peer":"192.0.2.9","peerScope":"external","bytesOut":1,"bytesIn":1,"durationSeconds":60,"sampling":1`, node))
+		}
+	}
+	dir := t.TempDir()
+	for name, data := range map[string]string{"t.jsonl": telem.String(), "f.jsonl": flows.String()} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, errOut := correlateCode(t, "--telemetry", filepath.Join(dir, "t.jsonl"), "--flows", filepath.Join(dir, "f.jsonl"))
+	for _, want := range []string{"XLR-040 EVALUATED", "n3 first seen at", "it has flow records from", "came back with a new boot id", "the version went from v1 to v2"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q", want)
+		}
+	}
+	if code != 0 {
+		t.Errorf("exit %d, stderr %q\n%.4000s", code, errOut, out)
+	}
+}
+
+// Two container nodes on one machine, as in kind, report one boot id.
+func TestCorrelateHeartbeatOneMachine(t *testing.T) {
+	var b strings.Builder
+	for i := range 20 {
+		for _, node := range []string{"kind-worker", "kind-worker2"} {
+			fmt.Fprintf(&b, `{"schemaVersion":"1","time":"2026-03-01T12:%02d:00Z","node":%q,"type":"heartbeat","source":"agent","heartbeat":{"seq":%d,"runId":%q,"bootId":"same","intervalSeconds":60,"sources":{"kube":"ok","dcgm":"ok","proc":"ok"}}}`+"\n",
+				i, node, i+1, node)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "t.jsonl")
+	if err := os.WriteFile(path, []byte(b.String()), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut := correlateCode(t, "--telemetry", path, "--allow-skipped")
+	if code != 0 || !strings.Contains(out, "run on one machine") || !strings.Contains(out, "XLR-040 EVALUATED") {
+		t.Errorf("exit %d, stderr %q\n%.4000s", code, errOut, out)
 	}
 }

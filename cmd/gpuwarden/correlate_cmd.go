@@ -38,7 +38,8 @@ const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]..
                            [--metrics <file> [--metrics-namespaces]]
 
 Joins saved records from four layers and runs the cross-layer rules XLR-001 to
-XLR-005 (docs/CORRELATE.md), and XLR-006 when --lists holds GPU shares. It
+XLR-005 (docs/CORRELATE.md), XLR-006 when --lists holds GPU shares, and
+XLR-040 on the heartbeat records of the agent. It
 reads the files it is given and contacts nothing. At least one input is
 required. Every input flag may be repeated.
 

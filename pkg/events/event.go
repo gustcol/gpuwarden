@@ -154,11 +154,18 @@ type RDMAResource struct {
 
 // Heartbeat is written by the agent once per collection round.
 type Heartbeat struct {
-	Seq          uint64            `json:"seq"`
-	AgentVersion string            `json:"agentVersion"`
-	ConfigHash   string            `json:"configHash"`
-	BootID       string            `json:"bootId,omitempty"`
-	Sources      map[string]string `json:"sources"` // source name to ok, error or off
+	Seq          uint64 `json:"seq"`
+	AgentVersion string `json:"agentVersion"`
+	ConfigHash   string `json:"configHash"`
+	BootID       string `json:"bootId,omitempty"`
+	// RunID is new each time the agent starts, so that a restart, which
+	// starts Seq at 1 again, is not read as a gap.
+	RunID string `json:"runId,omitempty"`
+	// IntervalSeconds is the pause the agent is set to make between rounds.
+	IntervalSeconds float64 `json:"intervalSeconds,omitempty"`
+	// Once is set when the agent was started to run a single round.
+	Once    bool              `json:"once,omitempty"`
+	Sources map[string]string `json:"sources"` // source name to ok, partial, error or off
 }
 
 // Validate checks that the time and source are set and that the event carries

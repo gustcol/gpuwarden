@@ -800,12 +800,24 @@
         "bootId": {
           "type": "string"
         },
+        "runId": {
+          "type": "string",
+          "description": "new each time the agent starts"
+        },
+        "intervalSeconds": {
+          "type": "number",
+          "description": "the pause the agent is set to make between rounds"
+        },
+        "once": {
+          "type": "boolean",
+          "description": "the agent ran a single round"
+        },
         "sources": {
           "type": "object",
           "additionalProperties": {
             "type": "string"
           },
-          "description": "source name to ok, error or off"
+          "description": "source name to ok, partial, error or off"
         }
       },
       "additionalProperties": false

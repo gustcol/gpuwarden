@@ -13,8 +13,8 @@ seconds) and `node`. The anomaly model uses that pair as the round.
 | Field | Type | Notes |
 |---|---|---|
 | `schemaVersion` | string | `"1"` |
-| `type` | string | `pod`, `gpu_usage`, `gpu_process`, `source_state` or `gpu_xid` |
-| `source` | string | `kube`, `dcgm` or `proc` |
+| `type` | string | `pod`, `gpu_usage`, `gpu_process`, `source_state`, `gpu_xid` or `heartbeat` |
+| `source` | string | `kube`, `dcgm`, `proc` or `agent` |
 | `time` | string | RFC 3339, UTC |
 | `node` | string | node name (`--node`, `$NODE_NAME` or hostname) |
 | `namespace`, `pod`, `podUid`, `container` | string | names only, see privacy in TELEMETRY.md |
@@ -111,6 +111,27 @@ total, so do not add them up with it. A round without a gap has one `ok` record
 when it has other records, and none otherwise. See
 [TELEMETRY.md](TELEMETRY.md#when-processes-cannot-be-read).
 
+## `heartbeat` (source `agent`)
+
+One per round, after the other records, also when there is no other record. A
+round cut off by a shutdown has none.
+Its `heartbeat` object is the payload of the `heartbeat` event of
+[events-schema.md](events-schema.md). Recordings of agents before 0.5.0 have
+none.
+
+| Field | Type | Notes |
+|---|---|---|
+| `seq` | integer | 1 for the first round of a run, then one more per round |
+| `runId` | string | random, new each time the agent starts |
+| `bootId` | string | the node kernel's boot id, omitted when it can't be read |
+| `intervalSeconds` | number | the agent's `--interval` |
+| `once` | boolean | the agent was started with `--once`; left out otherwise |
+| `agentVersion` | string | |
+| `configHash` | string | hash of the settings that change what the agent sees, see [what goes in](CORRELATE.md#agent-heartbeat-xlr-040) |
+| `sources` | object | `kube`, `dcgm` and `proc`, each `ok` (all read), `partial` (answered, but not all was read), `error` (failed) or `off` |
+
+The record is not signed. `gpuwarden anomaly` skips it.
+
 ## Example
 
 ```json
@@ -118,6 +139,7 @@ when it has other records, and none otherwise. See
 {"schemaVersion":"1","type":"gpu_usage","source":"dcgm","time":"2026-03-01T12:00:00Z","node":"gpu-1","namespace":"team-a","pod":"web-0","container":"main","gpu":"0","fbUsedMiB":4096,"gpuUtilPercent":30}
 {"schemaVersion":"1","type":"gpu_process","source":"proc","time":"2026-03-01T12:00:00Z","node":"gpu-1","namespace":"team-a","pod":"web-0","podUid":"6f1c...","pid":4242,"devices":["/dev/nvidia0","/dev/nvidiactl"]}
 {"schemaVersion":"1","type":"source_state","source":"proc","time":"2026-03-01T12:00:00Z","node":"gpu-1","state":"error","unreadableProcesses":14}
+{"schemaVersion":"1","type":"heartbeat","source":"agent","time":"2026-03-01T12:00:00Z","node":"gpu-1","heartbeat":{"seq":7,"runId":"3f1a9c0d5b2e4a71","intervalSeconds":15,"agentVersion":"0.5.0","configHash":"9f2c1b7a4e8d0c35","bootId":"0f9c2d4e-1111-2222-3333-444455556666","sources":{"dcgm":"ok","kube":"ok","proc":"partial"}}}
 ```
 
 ## Changes
