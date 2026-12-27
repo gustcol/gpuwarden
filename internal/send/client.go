@@ -259,10 +259,10 @@ func partialSuccess(header http.Header, answer []byte) (int, string, error) {
 			return 0, "", bad
 		}
 		// More than any request holds, and it fits an int on every platform.
-		if v > math.MaxInt32 {
-			v = math.MaxInt32
+		rejected = math.MaxInt32
+		if v < math.MaxInt32 {
+			rejected = int(v)
 		}
-		rejected = int(v)
 	}
 	return rejected, partial.Message, nil
 }
