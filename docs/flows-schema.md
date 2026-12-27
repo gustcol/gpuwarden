@@ -27,13 +27,14 @@ of a conversation may be written, the rules merge them.
 | `node` | string | node of the source, required. Spell it as the agent and `sacct` do |
 | `namespace`, `pod` | string | the source pod. Both or neither |
 | `peer` | string | address or name of the other end. Needed for the beacon check of XLR-002 |
+| `peerName` | string | optional, the DNS name of the peer when the source knows it. It is matched against the pool list of `--lists`. A name that is on no list is counted and not kept, in `peerName` and in `peer` alike. `gpuwarden flows` does not fill it |
 | `peerPort` | integer | 0 to 65535 |
 | `peerScope` | string | `cluster` or `external`, required. The collector decides, for example from the pod and node address ranges |
 | `peerNode` | string | for a cluster peer, its node |
 | `peerNamespace`, `peerPod` | string | for a cluster peer that is a pod. Both or neither |
 | `protocol` | string | for example `tcp` |
-| `bytesOut` | integer | bytes from the source to the peer, 0 to 2^50, required |
-| `bytesIn` | integer | bytes from the peer to the source, required |
+| `bytesOut` | integer | bytes from the source to the peer, 0 to 2^50. Leave it out when the source does not count bytes: it then means unknown, not 0 |
+| `bytesIn` | integer | bytes from the peer to the source, the same |
 | `sampling` | integer | optional. `1`: every packet was counted. Above 1: one packet or record in that many, so the counters are lower bounds and whole flows may be missing. `0`: the writer does not know. Left out: nothing is stated, and the record is taken as it is. Up to 2^30 |
 | `partial` | boolean | optional. A converter sets it when it could not use some of its input |
 
@@ -384,3 +385,11 @@ Other reasons listed in the summary, such as multicast peers, still give exit 3.
 
 Adding an optional field keeps version 1. Renaming, removing or changing the
 meaning of a field bumps `schemaVersion`.
+
+## Names and addresses in a report
+
+A report shows an address without its IPv6 zone, and a listed DNS name in
+lower case without the trailing dot. A DNS name that is on none of your lists
+reads `unlisted-name`, and the finding says how many different ones the
+workload contacted (`unlistedNames`). One more name makes it another finding.
+One name swapped for another cannot be seen.

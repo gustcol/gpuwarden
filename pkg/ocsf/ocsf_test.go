@@ -355,6 +355,21 @@ func TestAnomaly(t *testing.T) {
 	}
 }
 
+func TestCorrelateUIDCountsUnlistedNames(t *testing.T) {
+	uid := func(names int) any {
+		f := correlate.Finding{ID: correlate.IDOutflow, Title: "t", Severity: anomaly.Low, Entities: correlate.Entities{Node: "n1", Peer: "unlisted-name", UnlistedNames: names},
+			Window: correlate.Window{Start: start, End: start}, DetectableAt: start}
+		data, err := ocsf.Correlate(correlate.Report{Findings: []correlate.Finding{f}}, ocsf.Run{Version: "1", At: start})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return at(events(t, data)[0], "finding_info", "uid")
+	}
+	if uid(1) == uid(2) {
+		t.Error("one more name, the same uid")
+	}
+}
+
 func TestCorrelate(t *testing.T) {
 	f := correlate.Finding{ID: correlate.IDOutsideJob, Title: "GPU use outside a job", Severity: anomaly.Medium, Confidence: 0.55,
 		Entities: correlate.Entities{Node: "n1", Namespace: "a", Pod: "p"}, Window: correlate.Window{Start: start, End: start.Add(time.Minute)},
@@ -378,7 +393,7 @@ func TestCorrelate(t *testing.T) {
 		t.Fatal(err)
 	}
 	es := events(t, data)
-	if len(es) != 11 {
+	if len(es) != 12 {
 		t.Fatalf("%d events", len(es))
 	}
 	if es[0]["severity_id"] != 3.0 || es[0]["confidence_score"] != 55.0 || es[0]["start_time"] != float64(start.UnixMilli()) {
@@ -395,7 +410,7 @@ func TestCorrelate(t *testing.T) {
 			t.Errorf("%s: %v", uid, e)
 		}
 	}
-	for _, uid := range []string{"gpuwarden/not_evaluated/XLR-006", "gpuwarden/not_evaluated/XLR-020", "gpuwarden/run/correlate"} {
+	for _, uid := range []string{"gpuwarden/not_evaluated/XLR-006", "gpuwarden/not_evaluated/XLR-020", "gpuwarden/not_evaluated/XLR-030", "gpuwarden/run/correlate"} {
 		if find(es, uid) == nil {
 			t.Errorf("no %s", uid)
 		}

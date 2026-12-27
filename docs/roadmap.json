@@ -581,8 +581,8 @@
         {
           "id": "abuse-cpu-data",
           "title": "CPU use per pod and job",
-          "summary": "CPU-only miners hold no GPU, so the agent does not see them today. This collector records CPU use per pod and per Slurm job, numbers only.",
-          "status": "next",
+          "summary": "CPU-only miners hold no GPU, so the agent does not see them today. This collector records CPU use per pod and per Slurm job, numbers only. Tested on saved output of a kind cluster, not on a production node.",
+          "status": "done",
           "scenarios": [
             "S2"
           ],
@@ -592,8 +592,8 @@
         {
           "id": "abuse-dns",
           "title": "Pool names in network records",
-          "summary": "Match outside connections against the operator's pool list by DNS name. Names that do not match are counted, not stored.",
-          "status": "next",
+          "summary": "Match outside connections against the operator's pool list by DNS name. Names that do not match are counted, not stored. The records need a name: the NetObserv converter and the socket reader do not write one.",
+          "status": "done",
           "scenarios": [
             "S2"
           ],
@@ -614,8 +614,8 @@
         {
           "id": "abuse-cpu-miner",
           "title": "CPU-only miners",
-          "summary": "CPU pinned at its limit for a long time, no GPU held, and a pool connection or a long, quiet outside connection.",
-          "status": "next",
+          "summary": "CPU pinned at its limit for a long time, no GPU held, and a pool connection or a long, quiet outside connection. It is XLR-030, tested on synthetic data only, where data preparation with an idle tracker connection is reported as low.",
+          "status": "done",
           "scenarios": [
             "S2"
           ],
@@ -638,7 +638,7 @@
         {
           "id": "abuse-weak-signals",
           "title": "Process names and hashes as supporting evidence",
-          "summary": "A process name or executable hash on the operator's list adds evidence but never rates above low alone, because both are easy to change.",
+          "summary": "A process name or executable hash on the operator's list adds evidence but never rates above low alone, because both are easy to change. The name part works. Hashes are not matched yet.",
           "status": "next",
           "scenarios": [
             "S2"
@@ -720,8 +720,8 @@
         {
           "id": "collect-network",
           "title": "Network flow records",
-          "summary": "Who talks to whom from a flow export, bytes sent per pod from node metrics, and socket polling on nodes without a flow tool.",
-          "status": "next",
+          "summary": "Who talks to whom from a flow export, bytes sent per pod from node metrics, and socket polling on nodes without a flow tool. Tested on saved output of a kind cluster and made-up input, not on a production node.",
+          "status": "done",
           "scenarios": [
             "S2",
             "S4",

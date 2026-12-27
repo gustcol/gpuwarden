@@ -5,7 +5,6 @@ package correlate
 
 import (
 	"fmt"
-	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -117,12 +116,13 @@ func (ix *index) poolSignals(l *lists.Lists, sigs map[wkey][]signal, out *ruleOu
 	hits := map[key][]int{}
 	var order []key
 	entries := map[key]lists.Entry{}
-	named := false
 	for i, f := range ix.flows {
-		if _, err := netip.ParseAddr(f.Peer); err != nil && f.Peer != "" {
-			named = true
-		}
+		// The address, or else the name the source gave for it. A match shows
+		// the operator's entry, never the name as the input wrote it.
 		e, ok := l.Peer(f.Peer, f.PeerPort)
+		if !ok {
+			e, ok = l.Peer(f.PeerName, f.PeerPort)
+		}
 		if !ok {
 			continue
 		}
@@ -184,7 +184,7 @@ func (ix *index) poolSignals(l *lists.Lists, sigs map[wkey][]signal, out *ruleOu
 			from = to
 		}
 	}
-	if n := l.NameEntries(); n > 0 && !named {
+	if n := l.NameEntries(); n > 0 && !ix.namedPeers {
 		out.notes = append(out.notes, fmt.Sprintf("%d entry(s) of the pool list are host names and no flow record carries a name as its peer, so they matched nothing; names are not resolved", n))
 	}
 }

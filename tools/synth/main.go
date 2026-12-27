@@ -25,6 +25,7 @@ import (
 	"slices"
 
 	"github.com/gustcol/gpuwarden/pkg/correlate/scenario"
+	"github.com/gustcol/gpuwarden/pkg/events"
 	"github.com/gustcol/gpuwarden/pkg/telemetry"
 )
 
@@ -38,7 +39,7 @@ func main() {
 	flag.Parse()
 
 	if *list {
-		for _, s := range slices.Concat(scenario.All, scenario.ListScenarios, scenario.RDMAScenarios) {
+		for _, s := range slices.Concat(scenario.All, scenario.ListScenarios, scenario.RDMAScenarios, scenario.CPUScenarios) {
 			fmt.Printf("%-20s %-7s %s\n", s.Name, s.Kind, s.Description)
 		}
 		return
@@ -109,6 +110,22 @@ func writeScenario(name string, seed int64, dir string) error {
 	}
 	if err := lines("flows.jsonl", len(o.Flows), func(i int) any { return o.Flows[i] }); err != nil {
 		return err
+	}
+	if len(o.Events) > 0 {
+		f, err := os.Create(filepath.Join(dir, "events.jsonl"))
+		if err != nil {
+			return err
+		}
+		w := events.NewWriter(f)
+		for _, e := range o.Events {
+			if err := w.Write(e); err != nil {
+				f.Close()
+				return err
+			}
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "sacct.txt"), []byte(o.Sacct), 0o644); err != nil {
 		return err

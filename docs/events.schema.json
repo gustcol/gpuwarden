@@ -661,6 +661,11 @@
           "minimum": 0,
           "description": "absent when the source has no byte count"
         },
+        "bytesReceived": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "absent when the source has no byte count"
+        },
         "packets": {
           "type": "integer",
           "minimum": 0

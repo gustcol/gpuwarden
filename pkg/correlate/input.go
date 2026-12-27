@@ -83,6 +83,23 @@ type Flow struct {
 	Sampling *int64 `json:"sampling,omitempty"`
 	// Partial is set by a converter that could not use some of its input.
 	Partial bool `json:"partial,omitempty"`
+	// PeerName is the DNS name the source knows for Peer. It is only kept in
+	// a report when it is on one of the operator's lists.
+	PeerName string `json:"peerName,omitempty"`
+
+	// NoOut and NoIn are set when the source has no byte count for that
+	// direction. The counter is then 0 and means nothing.
+	NoOut bool `json:"-"`
+	NoIn  bool `json:"-"`
+	// JobID and PodUID name the source when the record has no pod name, and
+	// Polled says it comes from polling sockets. Only --events sets them.
+	JobID  string `json:"-"`
+	PodUID string `json:"-"`
+	Polled bool   `json:"-"`
+	// unplaced is a peer that is not known to be inside or outside.
+	unplaced bool
+	// unknownPod is a socket of a pod that cannot be named.
+	unknownPod bool
 
 	Ref Ref `json:"-"`
 }
@@ -154,6 +171,9 @@ type Dataset struct {
 	badBeats int   // heartbeat records XLR-040 cannot read
 	Jobs     []Job // from sacct only; pods are derived from Telemetry
 	Flows    []Flow
+	Usage    []UsageRec // CPU use records of --events
+	// records of --events that no rule reads
+	eventTotals, eventOther int
 
 	sacctRead    bool // a sacct file was read, even if it held no job
 	sacctSkipped int  // sacct rows that could not be read and were left out
@@ -503,9 +523,11 @@ func (d *Dataset) Without(l Layer) *Dataset {
 	}
 	if l != Network {
 		c.Flows = d.Flows
+		c.eventTotals, c.eventOther = d.eventTotals, d.eventOther
 	}
 	if l != Host {
 		c.States, c.Beats, c.badBeats = d.States, d.Beats, d.badBeats
+		c.Usage = d.Usage
 	}
 	for _, r := range d.Telemetry {
 		if !drop[r.Type] {
@@ -541,6 +563,10 @@ func (d *Dataset) Status(l Layer) LayerStatus {
 	case Network:
 		st.Records = len(d.Flows)
 		input = []string{"flows"}
+		// An events file is a network input only when it holds connections.
+		if len(d.Flows) > 0 || d.problems[Network] != "" {
+			input = append(input, "events")
+		}
 	}
 	given := false
 	for _, in := range input {
@@ -603,6 +629,9 @@ func (d *Dataset) Status(l Layer) LayerStatus {
 			}
 			st.Notes = append(st.Notes, gap)
 		}
+	}
+	if l == Network && !d.removed[l] {
+		st.Notes = append(st.Notes, d.eventNotes()...)
 	}
 	// Also for a day without jobs, which leaves the layer empty.
 	if l == Scheduler && !d.removed[l] {
@@ -840,9 +869,23 @@ func ReadFlows(r io.Reader, src int) ([]Flow, error) {
 		if len(line) == 0 {
 			continue
 		}
-		var f Flow
-		if err := json.Unmarshal(line, &f); err != nil {
+		// The byte counters are read through pointers: a record without one
+		// has an unknown count, not a count of 0.
+		var rec struct {
+			Flow
+			BytesOut *int64 `json:"bytesOut"`
+			BytesIn  *int64 `json:"bytesIn"`
+		}
+		if err := json.Unmarshal(line, &rec); err != nil {
 			return nil, fmt.Errorf("line %d: %s", n, jsonErr(err))
+		}
+		f := rec.Flow
+		f.NoOut, f.NoIn = rec.BytesOut == nil, rec.BytesIn == nil
+		if !f.NoOut {
+			f.BytesOut = *rec.BytesOut
+		}
+		if !f.NoIn {
+			f.BytesIn = *rec.BytesIn
 		}
 		if err := checkFlow(f); err != nil {
 			return nil, fmt.Errorf("line %d: %w", n, err)
@@ -880,7 +923,7 @@ func checkFlow(f Flow) error {
 		return errors.New("peerPort must be between 0 and 65535")
 	case (f.Pod == "") != (f.Namespace == ""), (f.PeerPod == "") != (f.PeerNamespace == ""):
 		return errors.New("namespace and pod must be given together")
-	case tooLong(f.Node, f.Namespace, f.Pod, f.Peer, f.PeerNode, f.PeerNamespace, f.PeerPod, f.Protocol):
+	case tooLong(f.Node, f.Namespace, f.Pod, f.Peer, f.PeerNode, f.PeerNamespace, f.PeerPod, f.PeerName, f.Protocol):
 		return errors.New("a field is too long")
 	}
 	return nil
