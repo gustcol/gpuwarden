@@ -1118,8 +1118,8 @@
         {
           "id": "lab-k8s",
           "title": "CPU-only Kubernetes lab",
-          "summary": "Stolen account through the audit log, data theft, tenant contact and silenced monitoring, with traffic that stays inside the lab.",
-          "status": "active",
+          "summary": "All four cases were flagged on a kind cluster: silenced monitoring high, tenant contact medium, data theft and the stolen account low. The stolen account needs a history, here one with moved dates, and is not judged without it. 0 false alarms in a short clean period.",
+          "status": "done",
           "scenarios": [
             "S1",
             "S4",

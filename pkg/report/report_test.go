@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"flag"
 	"os"
+	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/gustcol/gpuwarden/pkg/collect"
 	"github.com/gustcol/gpuwarden/pkg/report"
@@ -255,5 +257,43 @@ func TestVersionNoteGoesToNotes(t *testing.T) {
 	}}})
 	if len(rep.SkippedRules) != 0 || len(rep.Notes) != 1 || rep.Notes[0].Namespaces == nil || len(rep.Notes[0].Namespaces) != 0 {
 		t.Fatalf("skipped=%v notes=%v", rep.SkippedRules, rep.Notes)
+	}
+}
+
+// DEL, C1 and bidirectional controls are escaped, the decoded values are the
+// ones that went in, and a report without them is what encoding/json writes.
+func TestMarshalEscapesUnseenCharacters(t *testing.T) {
+	const name = "a\x1b\x7f\u0080\u009b\u061c\u200e\u200f\u202a\u202e\u2066\u2069z-\u200c\u200d-näme-東京\U0001f4bb \\u202e"
+	for _, value := range []string{name, "plain näme-東京 <a&b> \\ \""} {
+		r := report.Report{Source: report.Source{Location: value}, Findings: []report.Finding{{Message: value}}}
+		data, err := report.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got report.Report
+		if err := json.Unmarshal(data, &got); err != nil {
+			t.Fatal(err)
+		}
+		if got.Source.Location != value || got.Findings[0].Message != value {
+			t.Errorf("decoded %q, want %q", got.Source.Location, value)
+		}
+		plain, err := json.MarshalIndent(r, "", "  ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if value != name {
+			if string(data) != string(plain)+"\n" {
+				t.Errorf("changed:\n%s", data)
+			}
+			continue
+		}
+		for _, c := range string(data) {
+			if c >= 0x7f && c <= 0x9f || unicode.Is(unicode.Bidi_Control, c) {
+				t.Errorf("raw %U", c)
+			}
+		}
+		if !strings.Contains(string(data), `\u007f\u0080\u009b\u061c\u200e\u200f\u202a\u202e\u2066\u2069z-`+"\u200c\u200d-näme-東京") {
+			t.Errorf("escapes:\n%s", data)
+		}
 	}
 }

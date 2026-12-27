@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/gustcol/gpuwarden/pkg/report"
+	"github.com/gustcol/gpuwarden/pkg/verify"
 )
 
 func render(t *testing.T, r report.Report) []byte {
@@ -114,5 +115,24 @@ func TestHTMLFromJSONMatchesModel(t *testing.T) {
 	}
 	if !bytes.Equal(render(t, rep), render(t, back)) {
 		t.Fatal("HTML from JSON differs from HTML from the model")
+	}
+}
+
+// What some scripts are written with stays, and a verify report gets the same
+// treatment as the scan.
+func TestHTMLKeepsJoinersAndCleansVerifyValues(t *testing.T) {
+	var b strings.Builder
+	r := report.Report{Source: report.Source{Location: "می\u200cخواهم 👩\u200d💻 \u200f\ufeff\U000e0041\r\xff"}}
+	v := &verify.Report{RunID: "run\x1b]0;x\a\u202e"}
+	if err := report.RenderHTMLWithVerify(&b, r, v); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"می\u200cخواهم 👩\u200d💻 ", `\u200f\ufeff\U000e0041\u000d`, `run\u001b]0;x\u0007\u202e`} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("%q is not in the page", want)
+		}
+	}
+	if strings.ContainsAny(b.String(), "\x1b\r\a\u200f\ufeff\u202e") {
+		t.Error("a raw control character is in the page")
 	}
 }
