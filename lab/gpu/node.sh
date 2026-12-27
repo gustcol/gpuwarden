@@ -2,7 +2,9 @@
 # One node of the two node session: two-node.sh runs this on both VMs, on the
 # second one over SSH. Run as root.
 #   node.sh info | prereqs | driver | fetch | toolkit | wg-key | wg-up ADDR PEERKEY PEERIP
-#   node.sh firewall PEERIP | firewall-keep | firewall-off
+#   node.sh wg-mesh ADDR[,ADDR] "PUBKEY|PEERIP|ALLOWED"...   (ALLOWED: comma list)
+#   node.sh firewall PEERIP[,PEERIP] | firewall-keep | firewall-check | firewall-off
+#     SSH_FROM=CIDR[,CIDR] also limits SSH to those and the peers.
 #   node.sh k3s-agent SERVER NODEIP NAME   (the join token on stdin)
 #   node.sh pull | import FILE
 set -euo pipefail
@@ -84,14 +86,38 @@ node_wg_up() { # ADDR PEERKEY PEERIP
   ip link set "$WG_IF" mtu 1420 up
 }
 
+# A full mesh for more than two machines (slurm-cluster.sh).
+node_wg_mesh() { # ADDR[,ADDR] "PUBKEY|PEERIP|ALLOWED"...
+  local addrs="$1" a spec key ip allowed
+  shift
+  if ! ip link show "$WG_IF" >/dev/null 2>&1; then
+    if [ "${WG_USERSPACE:-0}" = 1 ]; then wireguard-go "$WG_IF"; else ip link add "$WG_IF" type wireguard; fi
+  fi
+  for a in $(printf '%s' "$addrs" | tr , ' '); do
+    case "$a" in 10.231.0.*) ip addr replace "$a/24" dev "$WG_IF" ;; *) ip addr replace "$a/32" dev "$WG_IF" ;; esac
+  done
+  wg set "$WG_IF" listen-port "$WG_PORT" private-key "$LAB_HOME/wg/key"
+  for spec in "$@"; do
+    # A public key may hold "/", so split from the right.
+    allowed="${spec##*|}"; spec="${spec%|*}"; ip="${spec##*|}"; key="${spec%|*}"
+    wg set "$WG_IF" peer "$key" allowed-ips "$allowed" endpoint "$ip:$WG_PORT" persistent-keepalive 25
+  done
+  ip link set "$WG_IF" mtu 1420 up
+  for spec in "$@"; do
+    allowed="${spec##*|}"
+    for a in $(printf '%s' "$allowed" | tr , ' '); do ip route replace "$a" dev "$WG_IF"; done
+  done
+}
+
 # Everything that comes in from outside is dropped but SSH, and the tunnel from
 # the other node. The hook is before NAT, so a NodePort or a hostPort is closed
 # too. It takes itself away after FW_REVERT_S unless firewall-keep says that a
 # new SSH connection still worked.
-node_firewall() { # PEERIP
-  local peer="$1" dev ssh_port
-  dev="$(public_if "$peer")"
-  [ -n "$dev" ] || die "no route to $peer"
+node_firewall() { # PEERIP[,PEERIP]
+  local peers="$1" dev ssh_port from=""
+  dev="$(public_if "${peers%%,*}")"
+  [ -n "$dev" ] || die "no route to ${peers%%,*}"
+  [ -z "${SSH_FROM:-}" ] || from="ip saddr { $SSH_FROM, $peers }"
   ssh_port="$(sshd -T 2>/dev/null | awk '$1 == "port" {print $2}' | paste -sd, - || true)"
   nft -f - <<NFT
 table inet $FW_TABLE
@@ -102,14 +128,21 @@ table inet $FW_TABLE {
     iifname != "$dev" accept
     ct state established,related accept
     meta l4proto { icmp, ipv6-icmp } accept
-    tcp dport { ${ssh_port:-22} } accept
+    $from tcp dport { ${ssh_port:-22} } accept
     udp dport { 68, 546 } accept
-    ip saddr $peer udp dport $WG_PORT accept
+    ip saddr { $peers } udp dport $WG_PORT accept
     counter drop
+  }
+  chain output {
+    type filter hook output priority 0; policy accept;
+    # With the tunnel down these addresses would leave by the public interface.
+    ip daddr 10.231.0.0/16 oifname != { "$WG_IF", "lo" } counter drop
   }
 }
 NFT
   if [ -d /run/systemd/system ]; then
+    # A second load within the time limit finds the first timer still there.
+    systemctl stop gpw-fw-revert.timer 2>/dev/null || true
     systemctl reset-failed gpw-fw-revert.service gpw-fw-revert.timer 2>/dev/null || true
     systemd-run --quiet --unit=gpw-fw-revert --on-active="$FW_REVERT_S" "$(command -v nft)" delete table inet "$FW_TABLE"
   else
@@ -124,6 +157,16 @@ node_firewall_keep() {
     kill -- "-$(cat "$LAB_HOME/fw-revert.pid")"
   fi
   nft list table inet "$FW_TABLE"
+}
+# The firewall is there, and nothing is left that would take it away.
+node_firewall_check() {
+  nft list table inet "$FW_TABLE" >/dev/null 2>&1 || die "no lab firewall on this machine"
+  ! systemctl is-active -q gpw-fw-revert.timer 2>/dev/null || die "the firewall still removes itself"
+  if [ -f "$LAB_HOME/fw-revert.pid" ] && kill -0 -- "-$(cat "$LAB_HOME/fw-revert.pid")" 2>/dev/null; then
+    die "the firewall still removes itself"
+  fi
+  # The agent's /metrics, while it records, is for this machine only.
+  ! ss -Hltn 'sport = :9402' | awk '{print $4}' | grep -v '^127\.0\.0\.1:' >/dev/null || die "port 9402 listens beyond loopback"
 }
 node_firewall_off() { nft delete table inet "$FW_TABLE"; }
 
@@ -163,8 +206,10 @@ case "$cmd" in
   toolkit) (step_toolkit) ;;
   wg-key) node_wg_key ;;
   wg-up) node_wg_up "$@" ;;
+  wg-mesh) node_wg_mesh "$@" ;;
   firewall) node_firewall "$@" ;;
   firewall-keep) node_firewall_keep ;;
+  firewall-check) node_firewall_check ;;
   firewall-off) node_firewall_off ;;
   k3s-config) node_k3s_config "$@" ;;
   k3s-agent) node_k3s_agent "$@" ;;

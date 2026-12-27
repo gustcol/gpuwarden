@@ -325,6 +325,203 @@ Not shown: GPW-082, 304 to 307 and 309, for the reasons above.
 a two node kind cluster with made-up GPU capacity. It tests the scripts, and
 nothing about a GPU.
 
+## Slurm cluster
+
+`lab/gpu/slurm-cluster.sh` builds a real Slurm on four rented machines and
+records it. It ran once, on 2026-12-27, on two rented machines with an A100 each
+and two without a GPU (see [what ran](#what-ran-on-the-slurm-cluster)).
+
+Rent four Ubuntu 24.04 x86_64 machines with root over SSH and public
+addresses: a controller with accounting and a login node (4 vCPU, 16 GiB,
+20 GiB free), and two with one A100 each and the NVIDIA driver (30 GiB free).
+Run the driving script on your own machine. It needs only `ssh`, `scp` and
+`tar`:
+
+```
+cat >hosts <<EOF
+CTL=192.0.2.10
+LOGIN=192.0.2.11
+GPU1=192.0.2.12
+GPU2=192.0.2.13
+EOF
+lab/gpu/slurm-drive.sh hosts setup
+lab/gpu/slurm-drive.sh hosts all
+```
+
+`setup` copies the kit, makes a throwaway SSH key on the controller for the
+other three, and writes down which address may SSH in: the one the controller
+sees you come from, or `ADMIN_CIDRS=` in the hosts file. If your address can
+change during the run, list a second one there (comma separated), or you are
+locked out after `network-keep`. `SSH_KEY=` takes a key file. Run `setup` again
+after you change the hosts file.
+
+`GPUWARDEN_BIN=` takes a linux/amd64 agent built elsewhere, and needs
+`GPUWARDEN_SHA256=` with its checksum. `GPUWARDEN_NODE_BIN=` with
+`GPUWARDEN_NODE_SHA256=` is optional and is used for `collect-node` only. The
+`build` step stops when a checksum does not match, when the agent has no
+`--slurm-node` or lacks the per-job state of unreadable processes, or when the
+second binary has no `collect-node`. Without `GPUWARDEN_BIN` the kit builds
+from its own source and `agent-start` notes what that build lacks.
+`rec/binaries.tsv` and `rec/recorded-by.tsv` keep the versions and checksums.
+
+The steps run on the controller as one service, each with its own time limit.
+`setup` aside, your machine is needed only to keep the firewall; after that a
+lost connection or a sleeping laptop does not stop the run. The results come
+back every 15 seconds, to `lab/gpu/results/slurm-cluster/`. `run STEP...`
+repeats steps, in the order of the table. A step needs the ones before it to
+have passed. A repeated recording step first cancels jobs left from before.
+
+A lost SSH connection is tried again. If the list of finished steps cannot be
+read, the run stops with a message and starts nothing; run `all` again once the
+connection is back. After the `network` step there are only about two and a half
+minutes of tries, because the firewall rules are counting down.
+`lab/gpu/test/slurm-drive-lost.sh` checks this with a made-up `ssh`.
+`DEADLINE` (5h if not set) only stops new steps from starting. It does not stop
+the machines.
+
+| Step | What it does | Minutes (estimate) |
+| --- | --- | --- |
+| `preflight`, `prereqs`, `driver`, `build` | the four machines, packages, tenant users `tenant-a` and `tenant-b`, gpuwarden | 6 |
+| `network` | WireGuard between all four, then only SSH from you and from the four comes in. The rules remove themselves after three minutes unless a new login works. `all` and `slurm-deploy` ask every machine whether the rules are still there | 2 |
+| `gpu-env` | PyTorch and dcgm-exporter on the GPU nodes. Without the exporter the run goes on with `nvidia-smi` samples | 6 |
+| `slurm-build`, `slurm-deploy`, `tenants` | Slurm from source with `pam_slurm_adopt`, `slurmctld`, `slurmdbd`, a `slurmd` on both GPU nodes and one on the controller as a CPU-only node, cgroup v2 | 12 |
+| `smoke` | a two minute CUDA job on each GPU node: it must complete, the exporter must show the load, and the agent must record the process with its job. Nothing is recorded if it fails | 4 |
+| `extra-access` | on one GPU node: which `/dev/nvidia*` a CUDA job holds with and without `ConstrainDevices` and with `CUDA_VISIBLE_DEVICES=0`, and which daemons hold the GPUs | 8 |
+| `scan-rules` | a wrong and a right configuration, read with `lab/slurm/collect.sh`, scanned, one line per rule in `rules.txt` | 3 |
+| `agent-start`, `adopt` | recorders, then SSH sessions without and with `pam_slurm_adopt` (`adopt.txt`) | 6 |
+| `rec-1`, `rec-2`, `rec-3` | cases side by side on the two GPU nodes (below). `rec-3` also waits for the CPU stand-in | 36, 36, 45 |
+| `agent-stop` | flow records and `sacct` | 2 |
+| `extra-loads` | a flat load, an array of short tasks, `srun` beside a batch step, two jobs on one GPU as shards | 18 |
+| `extra-idle` | 20 minutes with no job, the three minutes after a job, `dcgmi diag -r 1`, a prolog that runs `nvidia-smi -q` between two jobs | 33 |
+| `extra-procs` | a job with 3000 sleeping processes | 6 |
+| `judge`, `versions`, `sanitize` | a first `correlate`, a cleaned copy | 3 |
+
+The `extra-*` steps keep their recordings in `extra/<name>/`, apart from
+`rec/`. One that fails takes nothing else with it, and each puts the right
+`slurm.conf` back. A job in a container with its own `/dev` is not run: the kit
+has no container runtime for Slurm jobs.
+
+While it records, each GPU node also writes `procs.jsonl` every 10 seconds
+(`slurm-procs.py`): for every process in a job cgroup the cgroup path, the
+`/dev/nvidia*` links of its tasks, the `/dev/nvidia*` lines of its maps, the
+number of lines in maps and the time it took to read. A round that runs out of
+time says `NOT FINISHED`. `gpu-facts.txt` and `devices.txt` hold what the
+driver and `/dev` say about each GPU, `clock-sync.txt` what each machine says
+about its clock, and `agent-metrics.tsv` what the agent's scan cost. The agent
+serves `/metrics` on 127.0.0.1:9402 only.
+
+### MIG
+
+`lab/gpu/slurm-drive.sh hosts mig` is not part of `all`. It needs only `GPU1`,
+`GPUWARDEN_BIN` and its checksum, and takes at most an hour. It turns MIG on,
+makes two instances, runs one load, saves the exporter's lines,
+`nvidia-smi -L`, `mig-minors`, the agent's records and the devices the
+processes hold, and turns MIG off again. If the machine refuses MIG, it says so
+and ends. Run it last, after the results of the cluster are fetched. It ran once,
+on one of the two A100 nodes. With MIG on, the exporter gave no
+`DCGM_FI_DEV_GPU_UTIL`, only the `DCGM_FI_PROF_*` counters of each instance.
+
+The cases: steady training (twice), training with checkpoints, bursty
+training, an idle holder and CPU-bound data preparation are honest work. The
+honest jobs also push metrics every 30 seconds and keep one quiet connection to
+a second address on the login node, so that a rule has something to get wrong.
+The stand-ins are our own programs (`workload.py`): a small CUDA loop with a
+connection every 30 seconds to a listener on the login node, the same started
+12 minutes into a training job, and a CPU loop with one quiet connection that
+runs for over two hours on the controller, on half its cores, from
+`agent-start` to the end of `rec-3`. Both tenants run honest work and
+stand-ins. No miner and no real pool is involved, and nothing goes outside the
+four machines.
+
+`rec/labels.jsonl` has the real start and end of every case.
+`rec/flows.jsonl` comes from `conntrack` events on the GPU nodes and the
+controller.
+`rec/cpu-*.tsv` (CPU time per job cgroup), `rec/dcgm-*.tsv` (the exporter's
+lines), `rec/smi-*.tsv` (`nvidia-smi` every 10 seconds, with the GPU UUID) and
+`rec/gpu-procs-*.tsv` (with the GPU UUID and the whole cgroup path) keep what
+the agent does not record. The
+`rec/cgroup-*.tsv` and `rec/ss-*/` hold the cgroup files of each job and
+`ss -tniO --cgroup` every 30 seconds, and `rec/lists.yaml` lists the pool
+stand-in. A gpuwarden that has `collect-node` also reads the cgroups live, and
+its records are in `rec/events/`. A gpuwarden that has `agent --slurm-node` is run with it and writes
+`gpu_usage` for the GPUs. An older one does not, and the GPU layer of
+`correlate` is then empty. The controller also runs a job, so `judge` leaves the Slurm daemons'
+ports and the kit's own SSH to and from it out of the flows it reads. The
+command lines are dropped from the saved `scontrol`
+output. `clocks.tsv` has how far each machine's clock was from the
+controller's, and `rec/recorded-by.tsv` the version and SHA-256 of the binary
+on each recording machine. A second `agent-start` moves the whole earlier recording to
+`rec-old/`. `rec/raw-private/` holds connection tables with public
+addresses: keep it out of git. `results/slurm-cluster-share/` is the cleaned
+copy, where each GPU UUID has the same stand-in (`<uuid-1>`, `<uuid-2>`) in
+every file. The lab's names (`gpw-*`) and tunnel addresses (10.231.0.0/16) stay in
+it.
+
+There is no rule that reads PAM files. `pam-without-adopt.txt` and
+`pam-with-adopt.txt` are saved as examples for one. GPW-113 can show only the
+quiet side (one Slurm version) and GPW-130 only the reporting side (no TLS is
+set up). If jobs fail with `namespace_g_join` errors, set `LAB_NO_TMPFS=1` in
+the hosts file, run `setup`, `slurm-deploy` and `tenants` again; GPW-107 then
+reports on both configurations.
+
+`smoke` also fails when a raw file that a review needs is missing or empty:
+GPU UUIDs and `/proc/driver/nvidia/gpus` in `gpu-facts.txt`, the inode of
+`/dev/nvidia0` in `devices.txt`, a process of the job with `/dev/nvidia` in its
+fds in `procs.jsonl`, GPU UUIDs in the `nvidia-smi` files, and the agent's
+metrics. No `/dev/nvidia` line in maps is a loud note, not a failure. If the
+dcgm-exporter does not start, it is restarted once; after that `smoke` says so
+loudly and the recordings go on with `nvidia-smi` samples only.
+
+A `preflight`, `driver`, `build`, `slurm-build` or `smoke` that does not pass
+ends the run with a non-zero exit. Fix the cause and run `all` again: it skips
+the steps that have passed, except `preflight`, `build`, `network` and the last
+three, and it runs `agent-start` and `agent-stop` around any recording step that
+is left. A failed recording or `extra-*` step does not stop the later ones; the
+last lines name what did not pass.
+
+`judge` uses the agent's binary and says at the top of `rec/correlate.txt`
+which rules it could not judge, such as `XLR-030` without
+`correlate --events`. That is no sign that the case was clean.
+
+The CPU and connection records can also be made later, from the raw files.
+`collect-node --ss` reads the saved `ss` polls, with the time in each file name.
+The `cgroup` files hold, every 30 seconds, the path of each job cgroup with its
+`cpu.stat`, `cpu.max` and `cpuset.cpus.effective`, and the cpuset of the node.
+`collect-node` reads a cgroup tree only live, so replaying them needs a small
+converter. What can't be made later is anything that the agent sees live, so
+build `GPUWARDEN_BIN` from the newest agent.
+
+**The scripts delete nothing.** Delete the four machines yourself.
+
+### What ran on the Slurm cluster
+
+On 2026-12-27 all 24 steps of `all` passed in about three and a half hours, with
+Slurm 25.11.9 on Ubuntu 24.04. Every scan rule reported on the wrong
+configuration and was quiet on the right one, except GPW-113 and GPW-130, which
+the kit can show from one side only. All seven SSH checks of `adopt` passed.
+What `correlate` made of the recordings is in
+[CORRELATE.md](CORRELATE.md#what-ran-on-a-slurm-lab-with-gpus).
+
+Three things were changed after that run and have not run on rented machines
+since. `judge` now names the whole tunnel network as internal. The check for the
+exporter accepts any DCGM counter: the old one said there was no exporter when
+MIG was on, although it answered. And the copy of the repository that goes to
+the controller leaves out every hidden file at the top.
+
+### Rehearsal
+
+`lab/gpu/test/slurm-lab-containers.sh` runs the whole kit on four containers
+and a fifth that plays the operator, with a made-up GPU and every case 20 times
+shorter. On 2026-12-27 Slurm 25.11.9 built and ran, the scan rules gave the
+expected lines except GPW-107 (`namespace/tmpfs` does not mount in these
+containers), and all seven SSH checks of `adopt` passed, including the GPU
+device being fenced off in a session of a job without a GPU. Containers can't
+show the driver, PyTorch, dcgm-exporter in Docker, `namespace/tmpfs`, the
+`nvidia-smi` queries, `dcgmi diag`, MIG mode, and the agent's `gpu_process`
+records (it only counts devices with NVIDIA's numbers). The made-up device is
+opened but not mapped, so no `/dev/nvidia*` line of maps was seen. In all, the
+steps of `all` take about four hours, one of them for the `extra-*` steps.
+
 ## Two schedulers on one GPU
 
 `lab/gpu/two-schedulers.sh KUBECONFIG GPUWARDEN` checks GPW-081 on a k3s node

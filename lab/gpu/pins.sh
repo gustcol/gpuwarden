@@ -80,3 +80,9 @@ APPTAINER_SUID_SHA=58b88438a43b6e5104d9163caed7e33471cbc3bb97c733792facab3a56e6e
 ENROOT_VERSION=4.2.1
 ENROOT_URL="https://github.com/NVIDIA/enroot/releases/download/v$ENROOT_VERSION/enroot_$ENROOT_VERSION-1_amd64.deb"
 ENROOT_SHA=5955c51e88df0c5ed538d87abb5264609d4bad55fa8570745ed5d4ec66c8ab91
+
+# For slurm-cluster.sh. PyTorch from its own index (pip resolves the rest, so
+# the wheels are pinned by version only), dcgm-exporter by digest.
+TORCH_VERSION=2.9.1
+TORCH_INDEX="https://download.pytorch.org/whl/cu126"
+IMAGE_DCGM_EXPORTER="nvcr.io/nvidia/k8s/dcgm-exporter:4.6.1-4.8.4-distroless@sha256:148b0c025e5f2850256816fa33754fbf4733b7a086697a95613fc0ba3db5b003"

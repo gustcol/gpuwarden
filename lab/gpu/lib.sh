@@ -315,7 +315,7 @@ run_one() {
   t0=$SECONDS
   # After its limit a step still has this long to undo what it changed: turning
   # MIG off again takes minutes, and 20s would leave it on.
-  case "$name" in mig | mig-cross | mig-state) grace=720 ;; time-slicing | sharing | dra | hami) grace=300 ;; *) grace=30 ;; esac
+  case "$name" in mig | mig-cross | mig-state) grace=720 ;; extra-*) grace=300 ;; time-slicing | sharing | dra | hami) grace=300 ;; *) grace=30 ;; esac
   set +e
   STEP_DIR="$dir" RESULTS="$RESULTS" timeout -k "$grace" "$limit" bash "$SESSION_SCRIPT" --run-step "$name" </dev/null 2>&1 | tee "$dir/output.log"
   rc=${PIPESTATUS[0]}
@@ -408,8 +408,11 @@ run_session() {
     case "$v" in PASS) ;; FAIL) n_fail=$((n_fail + 1)) ;; *) n_cant=$((n_cant + 1)) ;; esac
     if [ "${STEP_FLAGS[$i]}" = gate ] && [ "$v" != PASS ]; then
       log ""
-      log "STOP: this machine is not usable for this session. Fix what the note says and run the"
-      log "script again, or delete the VM now."
+      if [ -n "${GATE_STOP_MSG:-}" ]; then log "$GATE_STOP_MSG"
+      else
+        log "STOP: this machine is not usable for this session. Fix what the note says and run the"
+        log "script again, or delete the VM now."
+      fi
       sed 's/^/  /' "$(step_dir "$name")/notes"
       end_hold
       give_back
