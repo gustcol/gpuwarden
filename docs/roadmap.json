@@ -790,7 +790,7 @@
           "id": "collect-nvlink",
           "title": "NVLink partitions",
           "summary": "Read the NVLink partitions of rack-scale systems and check that two tenants are never in the same one.",
-          "status": "later",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "Against a simulated switch, a partition shared by two tenants gives a finding and separate ones stay quiet."

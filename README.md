@@ -6,7 +6,7 @@
   <a href="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml"><img src="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="https://github.com/gustcol/gpuwarden/releases/latest"><img src="https://img.shields.io/github/v/release/gustcol/gpuwarden?color=14191a" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-14191a" alt="Apache 2.0 license"></a>
-  <img src="https://img.shields.io/badge/rules-121-d42a20" alt="121 rules">
+  <img src="https://img.shields.io/badge/rules-123-d42a20" alt="123 rules">
   <img src="https://img.shields.io/badge/Kubernetes%20%7C%20OpenShift%20%7C%20Slurm-14191a" alt="Kubernetes, OpenShift and Slurm">
 </p>
 
@@ -67,7 +67,7 @@ podman run --rm --network none --read-only --cap-drop all \
 
 | Command | What you get |
 |---|---|
-| `scan` | Checks Kubernetes, OpenShift, Slurm, InfiniBand, NFS export and Lustre settings against 121 rules. Read only. Writes text, JSON or a single HTML page. |
+| `scan` | Checks Kubernetes, OpenShift, Slurm, InfiniBand, NVLink partition, NFS export and Lustre settings against 123 rules. Read only. Writes text, JSON or a single HTML page. |
 | `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network, a GPU it never asked for or the GPU metrics exporter. `verify b7`, run by name, tries it on a shared GPU. Lab only. |
 | `collect-ufm` | Saves InfiniBand partitions, ports, switches and subnet manager settings from NVIDIA UFM with GET requests, for `scan`. |
 | `agent` | Records which pod uses each GPU on a node. Read only. |
@@ -108,6 +108,7 @@ GPUWarden.
   operator in Kubernetes
 - NFS exports that are open to everyone or let a client act as root
 - Lustre settings that let a client act as root or as another tenant
+- NVLink partitions of a rack-scale system that two tenants share
 - GPU software versions with known security flaws
 
 Run `bin/gpuwarden rules` for the full list, or
@@ -140,6 +141,7 @@ list of what is in it.
 | `correlate` | Synthetic records, `sacct`, `scontrol` and metrics output of Slurm labs, and network records of a small lab cluster | Real GPU records next to them, a cluster of real size |
 | Apptainer, Enroot and Pyxis settings | All five rules on a one node Slurm 25.11.2 lab with Apptainer 1.6.1, Enroot 4.2.1 and Pyxis 0.24.0, no GPU. Apptainer in a lab VM showed that the default lets the kernel mount a user's encrypted image | A production cluster, GPU nodes, SingularityCE |
 | InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |
+| NVLink partition rules | Simulated switch output only | A real rack-scale system |
 | NFS export rules | Saved files, and `exportfs -v` of a Linux NFS server in a test VM | A production server, older nfs-utils releases, other NFS servers |
 | Lustre rules | Saved files, and a Lustre 2.17.0 server with a separate client in test VMs | A production cluster, older releases, several metadata servers |
 | `collect-ufm` | A local test server with synthetic answers | A real UFM |
