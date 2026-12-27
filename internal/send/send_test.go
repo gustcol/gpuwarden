@@ -271,6 +271,23 @@ func TestOTLPPartialSuccessAndWrongServer(t *testing.T) {
 	}
 }
 
+// A collector can answer with any 64-bit number. No more is rejected than was
+// sent, and nothing counts as delivered.
+func TestOTLPRejectsMoreThanWasSent(t *testing.T) {
+	for _, n := range []string{"4294967296", "9223372036854775807"} {
+		s := &sink{answer: func(_ int, w http.ResponseWriter) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"partialSuccess":{"rejectedLogRecords":"` + n + `"}}`))
+		}}
+		srv := httptest.NewServer(s)
+		res, err := deliver(t, OTLP, srv.URL, "", read(t, scanFile(t, false)))
+		srv.Close()
+		if err == nil || res.Sent != 0 || res.Rejected <= 0 || res.Rejected > 1000 {
+			t.Errorf("%s rejected: %+v %v", n, res, err)
+		}
+	}
+}
+
 func TestRetries(t *testing.T) {
 	r := read(t, scanFile(t, false))
 	for _, tc := range []struct {

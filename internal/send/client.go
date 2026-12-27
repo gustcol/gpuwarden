@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"mime"
 	"net"
@@ -208,9 +209,9 @@ func (c *Client) Send(ctx context.Context, t Target, r Report, m Meta, ttl time.
 			}
 			if rejected > 0 {
 				// Not sent again: the specification forbids it.
-				rejected = min(rejected, int64(count))
-				res.Rejected += int(rejected)
-				count -= int(rejected)
+				rejected = min(rejected, count)
+				res.Rejected += rejected
+				count -= rejected
 				said = t.redact(message)
 			} else if message != "" {
 				res.Warning = t.redact(message)
@@ -230,7 +231,7 @@ func (c *Client) Send(ctx context.Context, t Target, r Report, m Meta, ttl time.
 // A login page and an error document also answer 200. So the answer has to be
 // an empty JSON object or one with partialSuccess. Field names are the
 // lowerCamelCase ones only, as the specification asks.
-func partialSuccess(header http.Header, answer []byte) (int64, string, error) {
+func partialSuccess(header http.Header, answer []byte) (int, string, error) {
 	kind, _, _ := mime.ParseMediaType(header.Get("Content-Type"))
 	bad := errors.New("the answer is not an OTLP response in JSON, so this may not be a collector's /v1/logs")
 	var fields map[string]json.RawMessage
@@ -251,13 +252,17 @@ func partialSuccess(header http.Header, answer []byte) (int64, string, error) {
 	if json.Unmarshal(raw, &partial) != nil {
 		return 0, "", bad
 	}
-	var rejected int64
+	rejected := 0
 	if n := strings.Trim(string(partial.Rejected), `"`); n != "" && n != "null" {
 		v, err := strconv.ParseInt(n, 10, 64) // a 64-bit number is a string or a number
 		if err != nil || v < 0 {
 			return 0, "", bad
 		}
-		rejected = v
+		// More than any request holds, and it fits an int on every platform.
+		if v > math.MaxInt32 {
+			v = math.MaxInt32
+		}
+		rejected = int(v)
 	}
 	return rejected, partial.Message, nil
 }
