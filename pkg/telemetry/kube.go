@@ -4,6 +4,7 @@
 package telemetry
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -40,6 +41,13 @@ type PodInfo struct {
 	// LostClaims counts the claims of a started pod that were removed or
 	// replaced while it ran. They give it nothing and are not unresolved.
 	LostClaims int
+	// NotRead says why the pod's spec was not read, "" when it was. Such a pod
+	// counts one unresolved claim, so that nothing takes it for a pod without
+	// a GPU.
+	NotRead string
+	// LargeClaims and UnreadClaims name, as namespace/name, the claims and
+	// templates of the pod that were too large or were not reached.
+	LargeClaims, UnreadClaims []string
 	// WaitingGPUs is what GPURequest would be for such a pod. A kubelet can
 	// hold a pod that never starts, so it counts only when the same round
 	// attributes GPU use to the pod, which shows that it has started.
@@ -80,15 +88,23 @@ type KubePods struct {
 
 	notice string
 	// refused stops asking for the Node once RBAC has said no.
-	refused bool
-	watch   claimWatch
+	refused     bool
+	watch       claimWatch
+	claimNotice string
+	listCut     bool // the last pod list is not whole
+	// apiTime is apiTime when 0; tests set it.
+	apiTime time.Duration
+	// draVersion is the version of the DRA API that last answered.
+	draVersion string
 }
 
 // claimWatch remembers the claims of the pods of one KubePods between rounds.
 type claimWatch struct {
-	// complete says that the last list of ResourceClaims was read.
-	complete bool
-	pods     map[string]map[string]*claimSeen // pod, then claim entry
+	// read holds the claims, by namespace/name, that the last round could
+	// ask for. One it could not ask for is not known to be gone.
+	read map[string]bool
+	pods map[string]map[string]*claimSeen // pod, then claim entry
+	cut  bool                             // the pod list of this round is not whole
 }
 
 type claimSeen struct {
@@ -103,7 +119,7 @@ type claimSeen struct {
 // after the pod started, so it is not remembered as the pod's. count is false
 // while the pod has not started. A pod that is being deleted counts like any
 // other: it can be kept running for as long as its owner likes.
-func (w *claimWatch) lost(pod, entry string, o model.ClaimObject, found, younger, count bool) bool {
+func (w *claimWatch) lost(pod, entry string, o model.ClaimObject, found, known, younger, count bool) bool {
 	if w == nil {
 		return false
 	}
@@ -123,7 +139,7 @@ func (w *claimWatch) lost(pod, entry string, o model.ClaimObject, found, younger
 	}
 	switch {
 	case s.lost || !count:
-	case !w.complete:
+	case !known:
 		s.misses = 0
 	case !found || s.uid != "" && o.UID != s.uid:
 		s.misses++
@@ -146,13 +162,30 @@ func (w *claimWatch) replaced(pod, entry, uid string) bool {
 	return s != nil && s.uid != "" && s.uid != uid
 }
 
+// partial makes the next keep forget nothing.
+func (w *claimWatch) partial() *claimWatch {
+	w.cut = true
+	return w
+}
+
 // keep forgets the pods that are not listed any more.
 func (w *claimWatch) keep(pods map[string]bool) {
-	if w == nil {
+	if w == nil || w.cut {
+		if w != nil {
+			w.cut = false
+		}
 		return
 	}
 	maps.DeleteFunc(w.pods, func(pod string, _ map[string]*claimSeen) bool { return !pods[pod] })
 }
+
+// ClaimNotice says why the last Pods call could not read the claims, "" when
+// it could, or when the cluster has no DRA API or does not let the agent use it.
+func (k *KubePods) ClaimNotice() string { return k.claimNotice }
+
+// PodListCut says that the last Pods call returned only a part of the pod
+// list, so that a pod it does not have may well be on the node.
+func (k *KubePods) PodListCut() bool { return k.listCut }
 
 // NodeNotice says why the last Pods call could not use what the node offers,
 // "" when it could.
@@ -233,48 +266,69 @@ func InClusterPods(node string) (*KubePods, error) {
 	}, nil
 }
 
-// Pods implements PodSource.
-func (k *KubePods) Pods(ctx context.Context) ([]PodInfo, error) {
-	q := url.Values{"fieldSelector": {"spec.nodeName=" + k.Node}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.Base+"/api/v1/pods?"+q.Encode(), nil)
+// Pods implements PodSource. The requests of one call share a deadline.
+func (k *KubePods) Pods(parent context.Context) ([]PodInfo, error) {
+	k.claimNotice, k.listCut = "", false
+	limit := cmp.Or(k.apiTime, apiTime)
+	ctx, cancel := context.WithTimeout(parent, limit)
+	defer cancel()
+	nodeCtx, cancelNode := context.WithTimeout(ctx, nodeTime)
+	defer cancelNode()
+	offered := k.offered(nodeCtx)
+	var why []string
+	pl, err := k.pods(ctx)
 	if err != nil {
-		return nil, err
-	}
-	if k.Token != nil {
-		tok, err := k.Token()
-		if err != nil {
+		// What was read before the list broke off still counts.
+		if parent.Err() != nil || len(pl.Items) == 0 {
 			return nil, err
 		}
-		req.Header.Set("Authorization", "Bearer "+tok)
+		k.listCut = true
+		if ctx.Err() != nil {
+			why = append(why, fmt.Sprintf("the pods were not all read within %s", limit))
+		} else {
+			why = append(why, "the pod list broke off: "+err.Error())
+		}
 	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := k.Client.Do(req)
+	var claims claimRead
+	k.watch.read = map[string]bool{}
+	if hasResourceClaims(pl) {
+		claims = k.draIndex(ctx, claimRefs(pl))
+	}
+	if claims.failed != nil {
+		why = append(why, claims.failed.Error())
+	}
+	large := 0
+	for _, m := range claims.missed {
+		if m == notReadLarge {
+			large++
+		}
+	}
+	if large > 0 {
+		why = append(why, fmt.Sprintf("%d claim(s) are too large to keep", large))
+	}
+	unread := 0
+	for i := range pl.Items {
+		if pl.Items[i].notRead != "" {
+			unread++
+		}
+	}
+	if unread > 0 {
+		why = append(why, fmt.Sprintf("%d pod(s) are too large to keep", unread))
+	}
+	if why != nil {
+		k.claimNotice = "not everything could be read, so some pods may be unresolved (" + strings.Join(why, "; ") + ")"
+	}
+	watch := &k.watch
 	if err != nil {
-		return nil, err
+		// A pod that was not listed is not gone.
+		return podInfos(pl, k.Node, claims, offered, watch.partial()), nil
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("listing pods: %s", resp.Status)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 256<<20))
-	if err != nil {
-		return nil, err
-	}
-	var idx *model.DRAIndex
-	k.watch.complete = false
-	if hasResourceClaims(body) {
-		idx = k.draIndex(ctx)
-	}
-	return parsePodList(body, k.Node, idx, k.offered(ctx), &k.watch)
+	return podInfos(pl, k.Node, claims, offered, watch), nil
 }
 
 // hasResourceClaims reports whether any pod in the list has a DRA claim, so
 // the agent only reads the DRA kinds when it needs them.
-func hasResourceClaims(data []byte) bool {
-	var pl podList
-	if json.Unmarshal(data, &pl) != nil {
-		return false
-	}
+func hasResourceClaims(pl *podList) bool {
 	for _, p := range pl.Items {
 		if len(p.Spec.ResourceClaims) > 0 || p.Status.ExtendedClaims.Claim != "" {
 			return true
@@ -283,132 +337,58 @@ func hasResourceClaims(data []byte) bool {
 	return false
 }
 
-// draKinds are the resource.k8s.io kinds the agent reads to tell a GPU claim
-// from another one: plural name and kind.
-var draKinds = []struct{ plural, kind string }{
-	{"deviceclasses", "DeviceClass"},
-	{"resourceclaims", "ResourceClaim"},
-	{"resourceclaimtemplates", "ResourceClaimTemplate"},
+func (p *podItem) finished() bool {
+	return p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed"
 }
 
-// draVersions are tried in order: v1 is GA, the beta ones are older clusters.
-var draVersions = []string{"v1", "v1beta2", "v1beta1"}
-
-// draIndex builds the DRA index with GET requests on resource.k8s.io. The API
-// is optional: a cluster without it, or a service account that may not read
-// it, gives a kind that is simply missing. When no kind could be read the
-// result is nil, and the pod's claims stay unresolved. It never fails the
-// pod inventory.
-func (k *KubePods) draIndex(ctx context.Context) *model.DRAIndex {
-	var all []model.Resource
-	read := 0
-	for _, dk := range draKinds {
-		for _, v := range draVersions {
-			items, ok := k.listKind(ctx, "/apis/resource.k8s.io/"+v+"/"+dk.plural, dk.kind)
-			// The items of a list carry no apiVersion either.
-			for _, it := range items {
-				it["apiVersion"] = model.DRAAPIGroup + "/" + v
-			}
-			if ok {
-				all = append(all, items...)
-				read++
-				if dk.kind == "ResourceClaim" {
-					k.watch.complete = true
-				}
-				break
-			}
-		}
-	}
-	if read == 0 {
-		return nil
-	}
-	return model.NewDRAIndex(all)
-}
-
-// listKind GETs a list endpoint and returns its items with the kind set (the
-// items of a list carry none). ok is false on any error or non-200 answer.
-func (k *KubePods) listKind(ctx context.Context, path, kind string) ([]model.Resource, bool) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, k.Base+path, nil)
-	if err != nil {
-		return nil, false
-	}
-	if k.Token != nil {
-		tok, err := k.Token()
-		if err != nil {
-			return nil, false
-		}
-		req.Header.Set("Authorization", "Bearer "+tok)
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := k.Client.Do(req)
-	if err != nil {
-		return nil, false
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, false
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
-	if err != nil {
-		return nil, false
-	}
-	var list struct {
-		Items []map[string]any `json:"items"`
-	}
-	if json.Unmarshal(body, &list) != nil {
-		return nil, false
-	}
-	out := make([]model.Resource, 0, len(list.Items))
-	for _, it := range list.Items {
-		it["kind"] = kind
-		out = append(out, model.Resource(it))
-	}
-	return out, true
+type podOwner struct {
+	Kind       string `json:"kind"`
+	Controller *bool  `json:"controller"`
 }
 
 type podList struct {
-	Items []struct {
-		Metadata struct {
-			UID       string `json:"uid"`
-			Name      string `json:"name"`
-			Namespace string `json:"namespace"`
-			Owners    []struct {
-				Kind       string `json:"kind"`
-				Controller *bool  `json:"controller"`
-			} `json:"ownerReferences"`
-		} `json:"metadata"`
-		Spec struct {
-			NodeName       string      `json:"nodeName"`
-			Containers     []container `json:"containers"`
-			InitContainers []container `json:"initContainers"`
-			// ResourceClaims are the pod's DRA claims (spec.resourceClaims).
-			ResourceClaims []struct {
-				Name                      string `json:"name"`
-				ResourceClaimName         string `json:"resourceClaimName"`
-				ResourceClaimTemplateName string `json:"resourceClaimTemplateName"`
-			} `json:"resourceClaims"`
-		} `json:"spec"`
-		Status struct {
-			Phase      string `json:"phase"`
-			StartTime  string `json:"startTime"`
-			Conditions []struct {
-				Type   string `json:"type"`
-				Status string `json:"status"`
-				At     string `json:"lastTransitionTime"`
-			} `json:"conditions"`
-			ExtendedClaims struct {
-				Claim    string         `json:"resourceClaimName"`
-				Mappings []claimMapping `json:"requestMappings"`
-			} `json:"extendedResourceClaimStatus"`
-			// MadeClaims names the claim made from each template.
-			MadeClaims []struct {
-				Name              string `json:"name"`
-				ResourceClaimName string `json:"resourceClaimName"`
-			} `json:"resourceClaimStatuses"`
-			Containers     []containerStatus `json:"containerStatuses"`
-			InitContainers []containerStatus `json:"initContainerStatuses"`
-		} `json:"status"`
-	} `json:"items"`
+	Items []podItem `json:"items"`
+}
+
+type podItem struct {
+	notRead  string // why only the name and owner were kept
+	Metadata struct {
+		UID       string     `json:"uid"`
+		Name      string     `json:"name"`
+		Namespace string     `json:"namespace"`
+		Owners    []podOwner `json:"ownerReferences"`
+	} `json:"metadata"`
+	Spec struct {
+		NodeName       string      `json:"nodeName"`
+		Containers     []container `json:"containers"`
+		InitContainers []container `json:"initContainers"`
+		// ResourceClaims are the pod's DRA claims (spec.resourceClaims).
+		ResourceClaims []struct {
+			Name                      string `json:"name"`
+			ResourceClaimName         string `json:"resourceClaimName"`
+			ResourceClaimTemplateName string `json:"resourceClaimTemplateName"`
+		} `json:"resourceClaims"`
+	} `json:"spec"`
+	Status struct {
+		Phase      string `json:"phase"`
+		StartTime  string `json:"startTime"`
+		Conditions []struct {
+			Type   string `json:"type"`
+			Status string `json:"status"`
+			At     string `json:"lastTransitionTime"`
+		} `json:"conditions"`
+		ExtendedClaims struct {
+			Claim    string         `json:"resourceClaimName"`
+			Mappings []claimMapping `json:"requestMappings"`
+		} `json:"extendedResourceClaimStatus"`
+		// MadeClaims names the claim made from each template.
+		MadeClaims []struct {
+			Name              string `json:"name"`
+			ResourceClaimName string `json:"resourceClaimName"`
+		} `json:"resourceClaimStatuses"`
+		Containers     []containerStatus `json:"containerStatuses"`
+		InitContainers []containerStatus `json:"initContainerStatuses"`
+	} `json:"status"`
 }
 
 type claimMapping struct {
@@ -477,13 +457,24 @@ func parsePodList(data []byte, node string, dra *model.DRAIndex, offered map[str
 	if err := json.Unmarshal(data, &pl); err != nil {
 		return nil, err
 	}
+	return podInfos(&pl, node, claimRead{idx: dra}, offered, watch), nil
+}
+
+// podInfos is parsePodList with the pods and claims already decoded.
+func podInfos(pl *podList, node string, claims claimRead, offered map[string]string, watch *claimWatch) []PodInfo {
+	dra := claims.idx
 	var out []PodInfo
 	listed := map[string]bool{}
 	for _, p := range pl.Items {
 		if node != "" && p.Spec.NodeName != node {
 			continue
 		}
-		if p.Status.Phase == "Succeeded" || p.Status.Phase == "Failed" {
+		if p.finished() {
+			continue
+		}
+		if p.notRead != "" {
+			listed[p.Metadata.Namespace+"/"+p.Metadata.Name+"/"+p.Metadata.UID] = true
+			out = append(out, PodInfo{UID: p.Metadata.UID, Namespace: p.Metadata.Namespace, Name: p.Metadata.Name, OwnerKind: p.ownerKind(), UnresolvedClaims: 1, NotRead: p.notRead})
 			continue
 		}
 		// The kubelet prepares every claim before it starts a container. A
@@ -520,7 +511,7 @@ func parsePodList(data []byte, node string, dra *model.DRAIndex, offered map[str
 				return false
 			}
 			o, found, younger := object(name)
-			if !watch.lost(podKey, entry, o, found, younger, started) {
+			if !watch.lost(podKey, entry, o, found, watch != nil && watch.read[p.Metadata.Namespace+"/"+name], younger, started) {
 				return false
 			}
 			lostClaims++
@@ -574,6 +565,16 @@ func parsePodList(data []byte, node string, dra *model.DRAIndex, offered map[str
 			sum = maxInit
 		}
 		unresolved := 0
+		var largeClaims, unreadClaims []string
+		if len(p.Status.ExtendedClaims.Mappings) > 0 {
+			key := draRef{plural: "resourceclaims", namespace: p.Metadata.Namespace, name: extClaim.Claim}
+			switch claims.missed[key.key()] {
+			case notReadLarge:
+				largeClaims = append(largeClaims, p.Metadata.Namespace+"/"+key.name)
+			case notReadBudget:
+				unreadClaims = append(unreadClaims, p.Metadata.Namespace+"/"+key.name)
+			}
+		}
 		if extUnsure {
 			unresolved++
 		}
@@ -598,6 +599,16 @@ func parsePodList(data []byte, node string, dra *model.DRAIndex, offered map[str
 			if lost(c.Name, ref.Claim) {
 				continue
 			}
+			key := draRef{plural: "resourceclaims", namespace: p.Metadata.Namespace, name: ref.Claim}
+			if ref.Claim == "" {
+				key.plural, key.name = "resourceclaimtemplates", ref.Template
+			}
+			switch claims.missed[key.key()] {
+			case notReadLarge:
+				largeClaims = append(largeClaims, p.Metadata.Namespace+"/"+key.name)
+			case notReadBudget:
+				unreadClaims = append(unreadClaims, p.Metadata.Namespace+"/"+key.name)
+			}
 			switch gpu, unsure := judge(c.Name, ref, takes); {
 			case gpu && started:
 				sum++
@@ -610,17 +621,19 @@ func parsePodList(data []byte, node string, dra *model.DRAIndex, offered map[str
 			unresolved, waiting = 0, unresolved
 			sum, waitingGPUs = 0, sum
 		}
-		owner := "None"
-		for _, o := range p.Metadata.Owners {
-			if o.Controller != nil && *o.Controller {
-				owner = o.Kind
-				break
-			}
-		}
-		out = append(out, PodInfo{UID: p.Metadata.UID, Namespace: p.Metadata.Namespace, Name: p.Metadata.Name, GPURequest: sum, OwnerKind: owner, UnresolvedClaims: unresolved, WaitingClaims: waiting, WaitingGPUs: waitingGPUs, LostClaims: lostClaims})
+		out = append(out, PodInfo{UID: p.Metadata.UID, Namespace: p.Metadata.Namespace, Name: p.Metadata.Name, GPURequest: sum, OwnerKind: p.ownerKind(), UnresolvedClaims: unresolved, WaitingClaims: waiting, WaitingGPUs: waitingGPUs, LostClaims: lostClaims, LargeClaims: largeClaims, UnreadClaims: unreadClaims})
 	}
 	watch.keep(listed)
-	return out, nil
+	return out
+}
+
+func (p *podItem) ownerKind() string {
+	for _, o := range p.Metadata.Owners {
+		if o.Controller != nil && *o.Controller {
+			return o.Kind
+		}
+	}
+	return "None"
 }
 
 // nodeCounts says whether a resource name is an NVIDIA GPU, the only kind the

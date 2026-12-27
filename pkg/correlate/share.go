@@ -236,7 +236,8 @@ func (ix *index) addPods(a *allocation, reqs map[roundPod]podReq) {
 		}
 		var covered time.Duration
 		for i, rd := range rs {
-			if from, to := within(rd.T, rd.T.Add(steps[i]), a.t0, a.t1); to.After(from) {
+			// A cut list counts what it has and covers no time.
+			if from, to := within(rd.T, rd.T.Add(steps[i]), a.t0, a.t1); to.After(from) && !rd.Cut {
 				covered += to.Sub(from)
 			}
 			keys := make([]wkey, 0, len(rd.Pods))

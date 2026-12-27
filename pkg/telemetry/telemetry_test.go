@@ -313,7 +313,7 @@ func TestSchemaMatchesRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	full := Record{SchemaVersion: "1", Type: "x", Source: "x", Node: "n", GPURequest: ip(1), FBUsedMiB: fp(1), GPUUtilPercent: fp(1), ZeroUnknown: true,
-		PID: ip(1), Devices: []string{"d"}, Namespace: "n", Pod: "p", PodUID: "u", Container: "c", GPU: "0", GPUUUID: "g", ContainerID: "c", OwnerKind: "DaemonSet", UnresolvedClaims: 1, LostClaims: 1, Match: "device", Cgroup: "host", Comm: "c", Exe: "/x", SlurmJob: "1", GPUMinors: []int{0}, CapMinors: []int{12}, State: StateError, UnreadableProcesses: 1, GPUInstance: "1", GPUComputeInstance: "0", Xid: ip(0), Heartbeat: &events.Heartbeat{}}
+		PID: ip(1), Devices: []string{"d"}, Namespace: "n", Pod: "p", PodUID: "u", Container: "c", GPU: "0", GPUUUID: "g", ContainerID: "c", OwnerKind: "DaemonSet", UnresolvedClaims: 1, LostClaims: 1, PodListCut: true, PodNotRead: "too large", LargeClaims: []string{"n/c"}, UnreadClaims: []string{"n/c"}, Match: "device", Cgroup: "host", Comm: "c", Exe: "/x", SlurmJob: "1", GPUMinors: []int{0}, CapMinors: []int{12}, State: StateError, UnreadableProcesses: 1, GPUInstance: "1", GPUComputeInstance: "0", Xid: ip(0), Heartbeat: &events.Heartbeat{}}
 	raw, _ := json.Marshal(full)
 	var fields map[string]any
 	_ = json.Unmarshal(raw, &fields)
@@ -373,7 +373,7 @@ func TestKubePodsResolvesClaimsThroughDRAAPI(t *testing.T) {
 				http.Error(w, "read only", 405)
 			case r.URL.Path == "/api/v1/pods":
 				fmt.Fprint(w, claimPodList)
-			case serveDRA && r.URL.Path == "/apis/resource.k8s.io/v1/resourceclaims":
+			case serveDRA && strings.HasSuffix(r.URL.Path, "/resourceclaims"):
 				fmt.Fprint(w, claims)
 			case serveDRA && strings.HasPrefix(r.URL.Path, "/apis/resource.k8s.io/v1/"):
 				fmt.Fprint(w, `{"items":[]}`)

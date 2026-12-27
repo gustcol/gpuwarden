@@ -246,6 +246,20 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- In 0.4.0 the agent could run out of memory when a cluster has very many or
+  very large DRA claims. Upgrading fixes it. The agent now limits what it keeps,
+  first for each pod and claim and then for the round, and it reads from the API
+  server for at most 30 seconds in a round. A pod it read only in
+  part is marked on its record, never counted as a pod without a GPU, and named
+  by `anomaly`, which also says when a finding may be rated too low for that
+  reason. A pod that a cut list never reached has no record. If something can't be read, the agent logs why and writes a
+  `source_state` record, also when it can't list the pods, `anomaly` says so in
+  a note, and XLR-040 reports a gap when it lasts. An answer that is not a
+  list is an error, not an empty list. A round
+  with only a part of the pod list, or none, proves nothing about a pod that is
+  not in it: `anomaly` and `correlate` make no finding from its absence and say
+  what they did not judge. Upgrade `anomaly` and
+  `correlate` together with the agents.
 - XLR-001 no longer reports the processes of a Slurm job whose `sacct` row shows
   `gres/shard` or `gres/mps`, or whose `scontrol` record shows shards, as use on
   a node whose jobs were allocated no GPU. Where the accounting records neither,

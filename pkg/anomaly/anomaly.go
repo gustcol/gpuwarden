@@ -78,6 +78,7 @@ type Finding struct {
 	FirstSeen time.Time `json:"firstSeen"`
 	LastSeen  time.Time `json:"lastSeen"`
 	Count     int       `json:"count"`
+	unread    bool      // Reason names something that was not read
 }
 
 // Config tunes the model. Use DefaultConfig and change fields.
@@ -196,7 +197,10 @@ func AnalyzeDeclared(recs []telemetry.Record, cfg Config) ([]Finding, []Platform
 		e.ignore[ns] = true
 	}
 
-	for _, r := range byRound(recs) {
+	rounds, cut := byRound(recs), cutRounds(recs)
+	fillCut(rounds, cut)
+	for _, r := range rounds {
+		e.listCut = cut[nodeAt{r.node, r.t.UnixNano()}]
 		e.tick(r.t, r.node, r.recs)
 		e.idleRound(r.t, r.node, r.recs)
 		e.xidRound(r.t, r.node, r.recs)
@@ -284,7 +288,8 @@ type podEntry struct {
 	// notDaemonSet is the owner of the first record of the pod in this round
 	// that does not say DaemonSet, or nil when all do.
 	notDaemonSet *string
-	lost         int // claims removed or replaced while the pod ran
+	lost         int    // claims removed or replaced while the pod ran
+	unread       string // what of the pod was not read, see unreadNote
 }
 
 // platformOwner is the owner that decides whether a declaration covers the pod.
@@ -296,6 +301,7 @@ func (p podEntry) platformOwner() string {
 }
 
 type engine struct {
+	listCut   bool // the round being looked at has a part of the pod list
 	cfg       Config
 	ignore    map[string]bool
 	hostAllow map[string]bool
@@ -311,19 +317,22 @@ type engine struct {
 
 func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {
 	inv := map[podKey]podEntry{}
-	nsHasGPUPod := map[string]bool{}
+	nsHasGPUPod, nsUnread := map[string]bool{}, map[string]bool{}
 	for _, r := range recs {
 		if r.Type != telemetry.TypePod || r.GPURequest == nil {
 			continue
 		}
 		k := podKey{r.Namespace, r.Pod}
-		ent := podEntry{req: *r.GPURequest, owner: r.OwnerKind, unresolved: r.UnresolvedClaims, lost: r.LostClaims}
+		ent := podEntry{req: *r.GPURequest, owner: r.OwnerKind, unresolved: r.UnresolvedClaims, lost: r.LostClaims, unread: unreadNote(r)}
 		if prev, ok := inv[k]; ok && prev.notDaemonSet != nil {
 			ent.notDaemonSet = prev.notDaemonSet
 		} else if r.OwnerKind != "DaemonSet" {
 			ent.notDaemonSet = &r.OwnerKind
 		}
 		inv[k] = ent
+		if r.PodNotRead != "" {
+			nsUnread[r.Namespace] = true
+		}
 		if *r.GPURequest > 0 {
 			nsHasGPUPod[r.Namespace] = true
 		}
@@ -356,13 +365,23 @@ func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {
 			case known && req == 0 && e.exempt(r.Namespace, r.Pod, ent.owner):
 				// a platform DaemonSet, see Config.Exemptions
 			case known && req == 0 && ent.unresolved > 0:
-				e.add(e.unresolvedFinding(node, r.Namespace, r.Pod, ent.unresolved,
+				e.add(e.unresolvedFinding(node, r.Namespace, r.Pod, ent,
 					fmt.Sprintf("uses %.0f MiB of GPU memory and %.0f%% GPU utilization", fb, util), "gpu_fb_used_mib", fb), t)
 			case known && req == 0:
 				e.add(Finding{
 					ID: IDUsageNoRequest, Severity: High, Score: 100,
 					Reason: fmt.Sprintf("Pod %s/%s uses %.0f MiB of GPU memory and %.0f%% GPU utilization on node %s, but it requests no GPU. "+
 						"It is getting GPU time that the scheduler and quotas do not account for.", r.Namespace, r.Pod, fb, util, node) + lostNote(ent.lost),
+					Node: node, Namespace: r.Namespace, Pod: r.Pod, Metric: "gpu_fb_used_mib", Value: fb,
+				}, t)
+			case !known && e.listCut:
+				// A pod that a cut list does not have, see fillCut.
+			case !known && !nsHasGPUPod[r.Namespace] && nsUnread[r.Namespace]:
+				e.add(Finding{
+					ID: IDOtherNode, Severity: Medium, Score: 50,
+					Reason: fmt.Sprintf("Namespace %s uses %.0f MiB of GPU memory on node %s, attributed to pod %q, which is not on this node's pod list. "+
+						"A pod of the namespace there was not read, so it is not known whether the namespace has a GPU request on the node. "+
+						"The severity can be lower than it should be for that reason. Check the node by hand.", r.Namespace, fb, node, r.Pod),
 					Node: node, Namespace: r.Namespace, Pod: r.Pod, Metric: "gpu_fb_used_mib", Value: fb,
 				}, t)
 			case !known && !nsHasGPUPod[r.Namespace]:
@@ -384,7 +403,7 @@ func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {
 			}
 			ent, ok := inv[podKey{r.Namespace, r.Pod}]
 			if ok && ent.req == 0 && ent.unresolved > 0 {
-				e.add(e.unresolvedFinding(node, r.Namespace, r.Pod, ent.unresolved,
+				e.add(e.unresolvedFinding(node, r.Namespace, r.Pod, ent,
 					"has a process holding "+quoteList(r.Devices)+" open", "", 0), t)
 			} else if ok && ent.req == 0 {
 				if DeclaredPlatformPod(e.cfg.PlatformNamespaces, r.Namespace, ent.platformOwner()) {
@@ -435,13 +454,49 @@ func lostNote(claims int) string {
 // has DRA claims that may or may not give it one, so the use may be backed by a
 // GPU claim or may not be. It is not ANM-001 (a certain violation) and not
 // silence either.
-func (e *engine) unresolvedFinding(node, ns, pod string, claims int, what, metric string, value float64) Finding {
+func (e *engine) unresolvedFinding(node, ns, pod string, ent podEntry, what, metric string, value float64) Finding {
+	why := fmt.Sprintf("It requests no GPU, but it has %d DRA claim(s) that may or may not give it one "+
+		"(not readable, not allocated, not taken by a container, or taken in part), so the use may or may not be backed by a GPU claim.", ent.unresolved)
+	if ent.unread != "" {
+		why = ent.unread
+	}
 	return Finding{
 		ID: IDUnresolvedClaims, Severity: Medium, Score: 60,
-		Reason: fmt.Sprintf("Pod %s/%s %s on node %s. It requests no GPU, but it has %d DRA claim(s) that may or may not give it one "+
-			"(not readable, not allocated, not taken by a container, or taken in part), so the use may or may not be backed by a GPU claim.", ns, pod, what, node, claims),
-		Node: node, Namespace: ns, Pod: pod, Metric: metric, Value: value,
+		Reason: fmt.Sprintf("Pod %s/%s %s on node %s. %s", ns, pod, what, node, why),
+		Node:   node, Namespace: ns, Pod: pod, Metric: metric, Value: value,
+		unread: ent.unread != "",
 	}
+}
+
+// unreadNote says what of a pod was not read, "" when all of it was. The
+// finding is only medium because of that, so it names what to look at.
+func unreadNote(r telemetry.Record) string {
+	const lower = " The severity can be lower than it should be for that reason."
+	if r.PodNotRead != "" {
+		why := "it is too large"
+		if r.PodNotRead != "too large" {
+			why = "it was not reached"
+		}
+		return "The pod was not read because " + why + ", so it is not known whether it requests a GPU." + lower + " Check the pod by hand."
+	}
+	var parts []string
+	for _, g := range []struct {
+		claims []string
+		why    string
+	}{{r.LargeClaims, "too large to read"}, {r.UnreadClaims, "not reached in this round"}} {
+		if n := len(g.claims); n > 0 {
+			names := strings.Join(g.claims[:min(n, 4)], ", ")
+			if n > 4 {
+				names += fmt.Sprintf(" and %d more", n-4)
+			}
+			parts = append(parts, names+" ("+g.why+")")
+		}
+	}
+	if parts == nil {
+		return ""
+	}
+	return "It requests no GPU, and it is not known whether a DRA claim gives it one, because these were not read: " +
+		strings.Join(parts, "; ") + "." + lower + " Check them by hand."
 }
 
 // exempt reports whether the pod is a platform pod that may use a GPU without
@@ -472,6 +527,9 @@ func (e *engine) unmatched(t time.Time, node string, r telemetry.Record) {
 		uid := r.PodUID
 		if uid == "" {
 			uid = "unknown"
+		}
+		if e.listCut {
+			return // the pod may just not have been reached, see fillCut
 		}
 		e.add(Finding{
 			ID: IDUnknownHolder, Severity: Medium, Score: 70, Subject: "pod-uid:" + uid,
@@ -596,6 +654,10 @@ func (e *engine) add(f Finding, t time.Time) *Finding {
 	if cur, ok := e.found[k]; ok {
 		cur.Count++
 		cur.LastSeen = t
+		// What was not read in any round stays said.
+		if f.unread && !cur.unread {
+			cur.Reason, cur.unread = f.Reason, true
+		}
 		if f.Score > cur.Score {
 			cur.Score, cur.Reason, cur.Value, cur.Median, cur.MAD = f.Score, f.Reason, f.Value, f.Median, f.MAD
 			if f.Severity.Rank() > cur.Severity.Rank() {

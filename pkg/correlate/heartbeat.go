@@ -774,6 +774,15 @@ func (b *beatCheck) oldest(name string, rounds []*round, start, before time.Time
 // this. Errors of such a source stay one failure while they come back before
 // the source has been in part for longer than the limit.
 func (b *beatCheck) sources(beats []*TRec, limit func(*TRec) time.Duration) {
+	unread := map[string]map[int64]bool{} // rounds with an incomplete inventory
+	for i := range b.ix.ds.States {
+		if r := &b.ix.ds.States[i]; r.Source == telemetry.SourceKube && r.State == telemetry.StatePartial {
+			if unread[r.Node] == nil {
+				unread[r.Node] = map[int64]bool{}
+			}
+			unread[r.Node][r.Time.UnixNano()] = true
+		}
+	}
 	for _, source := range []string{telemetry.SourceKube, telemetry.SourceDCGM, telemetry.SourceProc} {
 		whole := map[string]bool{} // settings that once read the source in full
 		var since, until *TRec
@@ -790,7 +799,10 @@ func (b *beatCheck) sources(beats []*TRec, limit func(*TRec) time.Duration) {
 				whole[r.Heartbeat.ConfigHash] = true
 				closeStreak()
 			case telemetry.StateError, telemetry.StatePartial:
-				if state == telemetry.StatePartial && !whole[r.Heartbeat.ConfigHash] {
+				// The agent writes a source_state record when it could not
+				// read the inventory, which is a failure from the first round
+				// on.
+				if state == telemetry.StatePartial && !whole[r.Heartbeat.ConfigHash] && !(source == telemetry.SourceKube && unread[r.Node][r.Time.UnixNano()]) {
 					if since != nil && r.Time.Sub(until.Time) > limit(until) {
 						closeStreak()
 					}

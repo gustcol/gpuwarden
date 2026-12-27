@@ -78,6 +78,16 @@ type Record struct {
 	// LostClaims is the number of DRA claims of the running pod that were
 	// removed or replaced. Omitted when 0.
 	LostClaims int `json:"lostClaims,omitempty"`
+	// PodListCut, on a source_state record of kube, says that the round does
+	// not have the whole pod list: it was cut short or could not be read.
+	PodListCut bool `json:"podListCut,omitempty"`
+	// PodNotRead says that the pod's spec was not read, "too large" or "not
+	// reached". unresolvedClaims is then 1.
+	PodNotRead string `json:"podNotRead,omitempty"`
+	// LargeClaims and UnreadClaims name, as namespace/name, the claims and
+	// templates of the pod that were too large or were not reached.
+	LargeClaims  []string `json:"largeClaims,omitempty"`
+	UnreadClaims []string `json:"unreadClaims,omitempty"`
 
 	// gpu_usage
 	GPU            string   `json:"gpu,omitempty"`

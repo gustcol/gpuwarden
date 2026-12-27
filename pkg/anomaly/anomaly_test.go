@@ -144,3 +144,21 @@ func TestQuoteListEscapesControlCharacters(t *testing.T) {
 		t.Fatalf("newline leaked into reason: %q", got)
 	}
 }
+
+// A finding that is only medium because something was not read says so.
+func TestUnreadNote(t *testing.T) {
+	for _, tc := range []struct {
+		r    telemetry.Record
+		want string
+	}{
+		{telemetry.Record{UnresolvedClaims: 1}, ""},
+		{telemetry.Record{PodNotRead: "too large"}, "because it is too large"},
+		{telemetry.Record{LargeClaims: []string{"t/a"}}, "t/a (too large to read)"},
+		{telemetry.Record{UnreadClaims: []string{"t/a", "t/b", "t/c", "t/d", "t/e"}}, "t/d and 1 more (not reached in this round)"},
+	} {
+		got := unreadNote(tc.r)
+		if tc.want == "" && got != "" || tc.want != "" && (!strings.Contains(got, tc.want) || !strings.Contains(got, "severity can be lower")) {
+			t.Errorf("%+v: %q", tc.r, got)
+		}
+	}
+}

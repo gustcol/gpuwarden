@@ -130,7 +130,24 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 			failed++
 			sources[SourceKube] = StateError
 			a.fail(SourceKube, err)
+			// A round cut off by a shutdown says nothing about the sources.
+			if ctx.Err() == nil {
+				state := base
+				state.Type, state.Source, state.State, state.PodListCut = TypeSourceState, SourceKube, StateError, true
+				recs = append(recs, state)
+			}
 		} else {
+			if n, ok := a.cfg.Pods.(interface{ ClaimNotice() string }); ok && n.ClaimNotice() != "" && ctx.Err() == nil {
+				sources[SourceKube] = StatePartial
+				a.fail(SourceKube, errors.New(n.ClaimNotice()))
+				// Says in the records that this round's inventory is not to
+				// be taken as complete.
+				state := base
+				state.Type, state.Source, state.State = TypeSourceState, SourceKube, StatePartial
+				cut, ok := a.cfg.Pods.(interface{ PodListCut() bool })
+				state.PodListCut = ok && cut.PodListCut()
+				recs = append(recs, state)
+			}
 			sort.Slice(pods, func(i, j int) bool {
 				if pods[i].Namespace != pods[j].Namespace {
 					return pods[i].Namespace < pods[j].Namespace
@@ -150,6 +167,7 @@ func (a *Agent) Collect(ctx context.Context) ([]Record, error) {
 				r.OwnerKind = p.OwnerKind
 				r.UnresolvedClaims = p.UnresolvedClaims
 				r.LostClaims = p.LostClaims
+				r.PodNotRead, r.LargeClaims, r.UnreadClaims = p.NotRead, p.LargeClaims, p.UnreadClaims
 				recs = append(recs, r)
 			}
 		}

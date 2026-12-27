@@ -29,6 +29,9 @@ This is the reference the anomaly rules compare usage against.
 | `gpuRequest` | integer | sum over containers of their GPU resources (limit, else request), see [what counts](TELEMETRY.md#what-it-sees); an init container counts if it is larger than the sum. 0 is written explicitly, also for a pod none of whose containers has started, unless the same round attributes GPU use to it. |
 | `lostClaims` | integer | number of DRA claims of the running pod that were removed or replaced ([when](TELEMETRY.md#anomaly-model)). Omitted when 0. Optional, older recordings lack it. |
 | `unresolvedClaims` | integer | number of the pod's DRA claims that may or may not give it a GPU, so they are not counted in `gpuRequest` ([when](TELEMETRY.md#anomaly-model)). Omitted when 0. Optional, older recordings lack it. |
+| `podNotRead` | string | `too large` or `not reached`: only the name and owner of the pod were read. `unresolvedClaims` is then 1, so that the pod is not taken for one without a GPU. Omitted otherwise. |
+| `largeClaims` | string[] | `namespace/name` of the claims and templates of the pod that were too large to read. Omitted when empty. |
+| `unreadClaims` | string[] | `namespace/name` of the claims and templates of the pod that were not reached in this round. Omitted when empty. |
 | `ownerKind` | string | kind of the owner with `controller: true` (for example `DaemonSet`), `None` if there is none. Optional, older recordings lack it. |
 
 ## `gpu_usage` (source `dcgm`)
@@ -90,7 +93,7 @@ device number (character device, major 195 or an NVIDIA major from
 
 Command lines, environment and file contents are never read.
 
-## `source_state` (source `proc` or `dcgm`)
+## `source_state` (source `proc`, `dcgm` or `kube`)
 
 Says whether `/proc` was read in full in a round. Since 0.2.0; a recording
 without any for `proc` was made by an older agent or without `--host-pid`.
@@ -112,6 +115,12 @@ one per pod that has unreadable processes. The pod counts are part of the
 total, so do not add them up with it. A round without a gap has one `ok` record
 when it has other records, and none otherwise. See
 [TELEMETRY.md](TELEMETRY.md#when-processes-cannot-be-read).
+
+With source `kube`, `podListCut` is true when the round does not have the whole
+pod list: it was cut short or could not be read. With source `kube` and the state `partial`, the agent could not read every pod
+of the node or every DRA claim its pods name, so pods may be missing or unresolved.
+`anomaly` says so in a note. The state `error` says that the pods could not be listed. It reports ANM-001, ANM-002 and ANM-007 as run over part of the data in
+`--ocsf` and the metrics.
 
 ## `heartbeat` (source `agent`)
 
