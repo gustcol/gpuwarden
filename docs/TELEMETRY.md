@@ -37,10 +37,10 @@ Output of dcgm-exporter 4.8.4 and 4.10.0 was recorded separately, see
 Every round ends with a `heartbeat` record, also when there is nothing else to
 write ([XLR-040](CORRELATE.md#agent-heartbeat-xlr-040)).
 
-The agent writes nothing to the cluster. Its RBAC is `get`/`list` on pods, plus
-`get`/`list` on `deviceclasses`, `resourceclaims` and `resourceclaimtemplates`
-in `resource.k8s.io`, which it reads only when a pod on its node has DRA
-claims. A unit test checks that the manifests grant no write verb and no other
+The agent writes nothing to the cluster. Its RBAC is `get`/`list` on pods, `get`
+on nodes, plus `get`/`list` on `deviceclasses`, `resourceclaims` and
+`resourceclaimtemplates` in `resource.k8s.io`, which it reads only when a pod on
+its node has DRA claims. A unit test checks that the manifests grant no write verb and no other
 resource. See [RBAC scope](#rbac-scope).
 
 ## What it sees
@@ -59,17 +59,18 @@ GPU.
 A request counts once a container of the pod has started, or in a round that
 attributes GPU use to the pod: a kubelet can hold a pod that never starts.
 
-- With node access the agent counts an NVIDIA GPU name only when its node
+- With node access, which is the default, the agent counts an NVIDIA GPU name only when its node
   offers it.
-- Without node access, which is the default, it takes these names on trust:
+- Without node access it takes these names on trust:
   `nvidia.com/gpu`, MIG profiles, either with `.shared`, and `nvidia.com/gpu.*`.
   **The limit:** a request the node cannot serve can still count as a GPU
   request, and then ANM-001 is not raised for that pod. Other renamed resources
   and vGPU names count as no request, which can raise ANM-001 where none is due.
 
-Node access is opt-in: `agent.nodeAccess=true` in the Helm chart, or the
-commented block in `deploy/agent/02-rbac.yaml`. Without it the agent asks for
-its Node once, logs that it was refused and goes on.
+To take node access away, set `agent.nodeAccess=false` in the Helm chart, or
+delete the rule for `nodes` in `deploy/agent/02-rbac.yaml`. The agent then asks
+for its Node once, logs that it was refused and goes on. Up to 0.4.0 node access
+was off by default, and `helm upgrade --reuse-values` keeps it off.
 
 What `/proc` shows depends on the pod:
 
@@ -715,9 +716,10 @@ service account token could list all pods. Treat a compromise of the agent as
 a read of all pod specs, and protect the token accordingly (the pod runs with
 a projected, rotating token and no extra mounts).
 
-With node access (opt-in, see [What it sees](#what-it-sees)) the ClusterRole
-also has `get` on `nodes`. RBAC cannot limit that to the agent's own node, so
-the token can read any Node object by name.
+The ClusterRole also has `get` on `nodes`, unless you
+[take it away](#what-it-sees). RBAC cannot limit that to the agent's own node, so
+the token can read any Node object by name: its labels, addresses, capacity and
+the images on it. It can't list nodes or change them.
 
 A narrower option for later is to not use the API server for the inventory:
 the kubelet's PodResources API (a local unix socket) lists the pods and

@@ -94,12 +94,25 @@ func agentRules(t *testing.T) any {
 	return find(t, docs(t, root+"deploy/agent/02-rbac.yaml"), "ClusterRole", "")["rules"]
 }
 
+// withoutNodes takes out the rule that agent.nodeAccess adds in the chart: get,
+// and nothing else, on nodes. It must be there once.
+func withoutNodes(t *testing.T, rules any) any {
+	t.Helper()
+	node := object{"apiGroups": []any{""}, "resources": []any{"nodes"}, "verbs": []any{"get"}}
+	all := rules.([]any)
+	out := slices.DeleteFunc(slices.Clone(all), func(r any) bool { return reflect.DeepEqual(r, node) })
+	if len(out) != len(all)-1 {
+		t.Fatalf("%d rule(s) for nodes in %v, want one", len(all)-len(out), all)
+	}
+	return out
+}
+
 func TestChartFilesMatchDeploy(t *testing.T) {
 	files := root + "charts/gpuwarden/files/"
 	if !reflect.DeepEqual(ruleList(t, files+"scanner-rules.yaml"), scannerRules(t)) {
 		t.Error("the chart's scanner rules differ from deploy/scanner-rbac.yaml")
 	}
-	if !reflect.DeepEqual(ruleList(t, files+"agent-rules.yaml"), agentRules(t)) {
+	if !reflect.DeepEqual(ruleList(t, files+"agent-rules.yaml"), withoutNodes(t, agentRules(t))) {
 		t.Error("the chart's agent rules differ from deploy/agent/02-rbac.yaml")
 	}
 	board, err := os.ReadFile(files + "dashboard.json")
@@ -241,10 +254,8 @@ func TestRenderedRulesMatchDeploy(t *testing.T) {
 			want := scannerRules(t)
 			if dig(d, "metadata", "labels", "app.kubernetes.io/component") == "agent" {
 				want = agentRules(t)
-				if name == "agent-nodes" || strings.HasPrefix(name, "nodes-") {
-					// The one opt-in: get, and nothing else, on nodes.
-					want = append(slices.Clone(want.([]any)), map[string]any{
-						"apiGroups": []any{""}, "resources": []any{"nodes"}, "verbs": []any{"get"}})
+				if strings.HasPrefix(name, "nonodes-") {
+					want = withoutNodes(t, want)
 				}
 			}
 			seen++

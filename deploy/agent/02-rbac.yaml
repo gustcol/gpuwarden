@@ -20,12 +20,13 @@ rules:
   - apiGroups: ["resource.k8s.io"]
     resources: ["deviceclasses", "resourceclaims", "resourceclaimtemplates"]
     verbs: ["get", "list"]
-  # Opt-in: to let the agent read its Node and count only the GPU resources the
-  # node offers, uncomment the three lines below. RBAC cannot limit this to one
-  # node. See "RBAC scope" in docs/TELEMETRY.md.
-  # - apiGroups: [""]
-  #   resources: ["nodes"]
-  #   verbs: ["get"]
+  # GET /api/v1/nodes/<node>, so that the agent counts only the GPU resources its
+  # node offers. RBAC cannot limit this to one node. Without this rule the agent
+  # still runs and takes GPU names on trust. See "RBAC scope" in
+  # docs/TELEMETRY.md.
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

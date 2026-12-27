@@ -8,6 +8,13 @@ the text of the GitHub release. The version rules are in
 
 ### Before you upgrade
 
+- The agent can now read its Node by default: `deploy/agent/02-rbac.yaml` and the
+  Helm chart add `get` on `nodes`. RBAC cannot limit that to one node. It closes a
+  gap in 0.4.0, where a running pod that asked for a GPU name its node does not
+  offer could hide its GPU use, so ANM-001 can report pods it missed. To
+  keep the old behavior, set `agent.nodeAccess=false` in the chart or delete the
+  rule. `helm upgrade --reuse-values` keeps node access off, so set it to `true`
+  there ([what the agent sees](docs/TELEMETRY.md#what-it-sees)).
 - `correlate` without `--platform-namespaces` prints a `hint` line when
   DaemonSet pods hold GPU devices without requesting one (`hints` in the JSON).
   A program that checks the report against the old schema, which allows no

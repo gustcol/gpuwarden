@@ -43,9 +43,9 @@ render agent-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID
 render owncpu-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true --set agent.resources.limits.cpu=250m
 want_cpu=250m
 render apparmor-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true --set agent.appArmorUnconfined=true
-render agent-nodes "${images[@]}" --set agent.enabled=true --set agent.nodeAccess=true
-render nodes-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true --set agent.nodeAccess=true
-render nodes-apparmor-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true --set agent.nodeAccess=true --set agent.appArmorUnconfined=true
+render nonodes-agent "${images[@]}" --set agent.enabled=true --set agent.nodeAccess=false
+render nonodes-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true --set agent.nodeAccess=false
+render nonodes-apparmor-hostpid "${images[@]}" --set agent.enabled=true --set agent.hostPID=true --set agent.nodeAccess=false --set agent.appArmorUnconfined=true
 render openshift "${images[@]}" "${everything[@]}" --set platform=openshift
 # lint takes no --api-versions.
 template "$chart" "$work/render/openshift-auto" "${images[@]}" --api-versions security.openshift.io/v1
@@ -75,10 +75,10 @@ for s in openshift openshift-auto openshift-hostpid; do
   lacks "$s" 'SecurityContextConstraints$'
 done
 lacks agent-only '^kind: CronJob'
-want agent-nodes 'resources: \["nodes"\]'
-lacks everything 'resources: \["nodes"\]'
-# nodeAccess and appArmorUnconfined are separate opt-ins: all four ways.
-for s in agent-hostpid:no:no nodes-hostpid:yes:no apparmor-hostpid:no:yes nodes-apparmor-hostpid:yes:yes; do
+lacks nonodes-agent 'resources: \["nodes"\]'
+want agent-only 'resources: \["nodes"\]'
+# nodeAccess (on by default) and appArmorUnconfined are separate: all four ways.
+for s in agent-hostpid:yes:no nonodes-hostpid:no:no apparmor-hostpid:yes:yes nonodes-apparmor-hostpid:no:yes; do
   IFS=: read -r name nodes apparmor <<<"$s"
   want "$name" 'cpu: 500m'
   if [ "$nodes" = yes ]; then want "$name" 'resources: \["nodes"\]'; else lacks "$name" 'resources: \["nodes"\]'; fi

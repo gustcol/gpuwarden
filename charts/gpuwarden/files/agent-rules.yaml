@@ -1,4 +1,5 @@
-# Kept equal to the ClusterRole in deploy/agent/02-rbac.yaml. A test checks it.
+# Kept equal to the ClusterRole in deploy/agent/02-rbac.yaml, without its rule
+# for nodes, which agent.nodeAccess adds. A test checks it.
 # Used today: GET /api/v1/pods?fieldSelector=spec.nodeName=<node>
 - apiGroups: [""]
   resources: ["pods"]
