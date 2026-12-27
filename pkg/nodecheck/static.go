@@ -306,7 +306,8 @@ func (h *host) config(rel string) (values map[string]string, includes bool, err 
 	return values, includes, nil
 }
 
-// slurmUnread stands for an included file that was not read.
+// slurmUnread stands for an included file that was not read, or for a line
+// that makes Slurm refuse the file.
 const slurmUnread = "\x00unread"
 
 // Bounds on include lines.
@@ -325,6 +326,7 @@ func (h *host) slurmConfLines(rel string) ([]string, error) {
 	var out []string
 	var open []string // the files being read, to stop a loop
 	files, size, cluster, slurmDir := 0, 0, "", path.Dir(rel)
+	refused := false // Slurm does not load a file with such a line
 	var read func(rel string) error
 	read = func(rel string) error {
 		if len(open) > slurmIncludeDepth || files > slurmIncludeFiles || size > slurmIncludeBytes {
@@ -359,6 +361,14 @@ func (h *host) slurmConfLines(rel string) ([]string, error) {
 		defer func() { open = open[:len(open)-1] }()
 		for _, line := range slurmLines(string(data)) {
 			f := strings.Fields(line)
+			// Slurm takes an include only at the start of a line, with one
+			// name after it.
+			if len(f) > 0 && (strings.HasPrefix(strings.ToLower(f[0]), "include=") ||
+				strings.EqualFold(f[0], "include") && len(f) > 1 &&
+					(len(f) > 2 || !strings.HasPrefix(line, f[0]))) {
+				refused = true
+				continue
+			}
 			if len(f) < 2 || !strings.EqualFold(f[0], "include") {
 				if m := slurmPairRe.FindStringSubmatch(line); m != nil && strings.EqualFold(m[1], "clustername") {
 					cluster = strings.ToLower(m[2] + m[3])
@@ -386,6 +396,9 @@ func (h *host) slurmConfLines(rel string) ([]string, error) {
 	}
 	if err := read(rel); err != nil {
 		return nil, err
+	}
+	if refused {
+		out = append(out, slurmUnread)
 	}
 	return out, nil
 }
@@ -495,7 +508,7 @@ func (h *host) gpuFencing() Result {
 		case len(problems) > 0:
 			return Result{State: Critical, Message: "jobs are not fenced to their own GPUs: " + strings.Join(problems, " and ")}
 		case unsure:
-			return unknown("an included file that node-check cannot read or trust may change the setting")
+			return unknown("an Include line that node-check cannot follow or Slurm refuses may change the setting")
 		}
 		return Result{State: OK}
 	}

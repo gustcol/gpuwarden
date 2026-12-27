@@ -16,7 +16,7 @@ import (
 // node does not have. Counting it would hide GPU use nobody accounted for.
 func TestAgentCountsWhatTheNodeOffers(t *testing.T) {
 	pod := func(name, res string) string {
-		return `{"metadata":{"uid":"` + name + `","name":"` + name + `","namespace":"t"},"spec":{"nodeName":"n1","containers":[{"resources":{"limits":{"` + res + `":"1"}}}]}}`
+		return `{"metadata":{"uid":"` + name + `","name":"` + name + `","namespace":"t"},"spec":{"nodeName":"n1","containers":[{"resources":{"limits":{"` + res + `":"1"}}}]},"status":{"containerStatuses":[{"state":{"running":{}}}]}}`
 	}
 	pods := `{"items":[` + strings.Join([]string{pod("gpu", "nvidia.com/gpu"), pod("fake", "nvidia.com/mig-none"),
 		pod("mig", "nvidia.com/mig-1g.5gb"), pod("vgpu", "nvidia.com/vgpu"), pod("amd", "amd.com/gpu"),

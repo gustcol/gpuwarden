@@ -457,6 +457,31 @@ func TestNewSourceForgedSpellingQuietDay(t *testing.T) {
 	}
 }
 
+// Without a verified login, a forged line with a job user's own name turns the
+// degraded run into an evaluated one. It cannot remove the note that says so.
+func TestNewSourceForgedExactName(t *testing.T) {
+	const sentence = "no login of this run is verified"
+	spelled := accountLoginEvent("user-a@x", otherAddr, accountNight, false)
+	exact := accountLoginEvent("user-a", otherAddr, accountNight, false)
+	admin := accountLoginEvent("admin", officeAddr, accountNight, true)
+	cron := accountPod("user-a", "nightly", accountNight, 1)
+	for _, c := range []struct {
+		logins []events.Event
+		status string
+		said   bool
+	}{
+		{[]events.Event{spelled}, StatusDegraded, false},
+		{[]events.Event{spelled, exact}, StatusEvaluated, true},
+		{[]events.Event{spelled, exact, admin}, StatusEvaluated, false},
+	} {
+		rep, _ := accountReport(t, append(c.logins, cron))
+		st := status(rep, IDNewSource)
+		if st.Status != c.status || strings.Contains(strings.Join(st.Notes, " "), sentence) != c.said {
+			t.Errorf("%d login(s): %s %q %v", len(c.logins), st.Status, st.Reason, st.Notes)
+		}
+	}
+}
+
 // --events feeds two rules. A file for one of them must not leave the run
 // incomplete because of the other.
 func TestEventsForOneRuleOnly(t *testing.T) {

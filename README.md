@@ -6,7 +6,7 @@
   <a href="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml"><img src="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="https://github.com/gustcol/gpuwarden/releases/latest"><img src="https://img.shields.io/github/v/release/gustcol/gpuwarden?color=14191a" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-14191a" alt="Apache 2.0 license"></a>
-  <img src="https://img.shields.io/badge/rules-130-d42a20" alt="130 rules">
+  <img src="https://img.shields.io/badge/rules-133-d42a20" alt="133 rules">
   <img src="https://img.shields.io/badge/Kubernetes%20%7C%20OpenShift%20%7C%20Slurm-14191a" alt="Kubernetes, OpenShift and Slurm">
 </p>
 
@@ -67,12 +67,12 @@ podman run --rm --network none --read-only --cap-drop all \
 
 | Command | What you get |
 |---|---|
-| `scan` | Checks Kubernetes, OpenShift, Slurm, InfiniBand, NVLink partition, NFS export, Lustre and BlueField settings against 130 rules. Read only. Writes text, JSON or a single HTML page. |
+| `scan` | Checks Kubernetes, OpenShift, Slurm, InfiniBand, NVLink partition, NFS export, Lustre and BlueField settings against 133 rules. Read only. Writes text, JSON or a single HTML page. The NVLink, Lustre and BlueField scans are not in 0.4.0 yet. |
 | `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network, a GPU it never asked for or the GPU metrics exporter. `verify b7`, run by name, tries it on a shared GPU. Lab only. |
 | `collect-ufm` | Saves InfiniBand partitions, ports, switches and subnet manager settings from NVIDIA UFM with GET requests, for `scan`. |
 | `agent` | Records which pod uses each GPU on a node. Read only. |
 | `anomaly` | Looks through those records for GPU use that nobody requested, GPUs held and left idle, and GPU driver faults. |
-| `correlate` | Joins scheduler, GPU, network and host records to look for hidden mining, data theft, stolen accounts and silenced monitoring. Experimental. The rules for stolen accounts and CPU mining are not in 0.4.0 yet. |
+| `correlate` | Joins scheduler, GPU, network and host records to look for hidden mining, data theft, stolen accounts and silenced monitoring. Experimental. The rules for stolen accounts, CPU mining, RDMA and agent heartbeats are not in 0.4.0 yet. |
 | `events` | Reads Slurm accounting, Kubernetes audit logs, SSH logins, process starts and RDMA records you already keep, for `correlate`. Not in 0.4.0 yet. |
 | `flows` | Turns a saved network flow export into records for `correlate`. |
 | `send` | Delivers findings to an OpenTelemetry collector, Prometheus Alertmanager or a webhook. Nothing is sent until you name a target. Not in 0.4.0 yet. |
@@ -115,9 +115,26 @@ GPUWarden.
 - NVLink partitions of a rack-scale system that two tenants share
 - BlueField cards that trust the host they sit in
 - GPU software versions with known security flaws
+- Jobs that look like they are mining on a GPU they were given (`correlate`)
 
 Run `bin/gpuwarden rules` for the full list, or
 [search the rules on the website](https://www.gpuwarden.com/#catalogue).
+
+## In the code, not in a release yet
+
+Build from the main branch to use these. The [changelog](CHANGELOG.md) has the
+rest.
+
+| What | What it does | What it can't see |
+|---|---|---|
+| [GPU miners](docs/CORRELATE.md#gpu-miners) | A busy GPU that keeps talking to a pool on your list is medium, also with a load that dips. Short pods are counted together. A load that can't be judged makes the run exit 3 | A miner on an unlisted pool that varies its load or runs as short pods. A steady job that pushes to your own tracker looks like a miner until you name it with `--known-peers` |
+| [XLR-001 on Slurm without `scontrol`](docs/CORRELATE.md#a-slurm-node-without-scontrol) | Reports a process outside every job that holds a GPU on a node that a job holds | Whose GPU it was, or a job's process that uses another job's GPU |
+| [Slurm `Include` lines](docs/GUIDE.md#slurm) | A setting that an included file can change is left unjudged, not guessed | What the included files of a saved folder say |
+| [BlueField cards](docs/GUIDE.md#bluefield-cards) | Reports cards that trust their host, run in NIC mode or leave RShim to a restricted host | What the card enforces, its BMC or the switches. Never run on a real card |
+| [NVLink partitions](docs/GUIDE.md#nvlink-partitions) and [Lustre servers](docs/GUIDE.md#lustre-servers) | Tenants that share a partition, and Lustre settings that trust the client | Anything outside the saved output |
+| [Slurm GPU shards](docs/GUIDE.md#slurm-isolation-settings) | Shards without a device memory limit on 26.11 | Whether the limit holds, and faults are still shared |
+| [`events`](docs/events-schema.md#saved-records) | Turns accounting, audit logs, logins and process starts you already keep into records for `correlate` | What you did not save. No rule reads process starts yet |
+| [`send`](docs/INTEGRATIONS.md#sending-findings) | Delivers findings to an OpenTelemetry collector, Alertmanager or a webhook | Whether anybody is told: no mail or chat was behind them in the tests |
 
 ## A test that can fail
 

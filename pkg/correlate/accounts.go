@@ -650,7 +650,13 @@ func otherNames(h *baseline.Store, logins []accountLogin, jobs []*accountJob) (n
 	if sure > 0 || !anyVerified && without == len(users) {
 		return note, true
 	}
-	return note + " (only unverified lines say so; if a domain makes the difference, --login-domain removes it)", false
+	note += " (only unverified lines say so; if a domain makes the difference, --login-domain removes it)"
+	// Anyone can write a line with a job user's own name, which is what
+	// keeps a run like this from being degraded.
+	if !anyVerified {
+		note += "; no login of this run is verified, so these lines could hide that the rule judged little"
+	}
+	return note, false
 }
 
 // sharedSource says when so many users come from one network that it may be a

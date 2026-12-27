@@ -187,13 +187,10 @@
         {
           "id": "rule-pam-adopt",
           "title": "Slurm SSH sessions tied to jobs",
-          "summary": "A check that SSH sessions on compute nodes are adopted into the user's job or refused, through pam_slurm_adopt.",
-          "status": "active",
+          "summary": "A check that SSH sessions on compute nodes are adopted into the user's job or refused, through pam_slurm_adopt. Tried in a container with a real sshd and Slurm, not on a production node.",
+          "status": "done",
           "scenarios": [
             "S3"
-          ],
-          "needs": [
-            "Real Slurm cluster"
           ],
           "done_when": "The check reads the PAM file of a real compute node and matches what an administrator sees."
         },
