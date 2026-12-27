@@ -208,6 +208,20 @@ The NVIDIA trust anchor is taken from NVIDIA's key set during the run, which is
 trust in that TLS connection and no more. Set `NVIDIA_ROOT=<pem>` to use a
 certificate you kept. See [Attestation evidence](GUIDE.md#attestation-evidence).
 
+Result of the run on December 27, 2026, on a rented VM with 30 vCPUs of an AMD
+EPYC (Turin) and one RTX PRO 6000 Blackwell Server Edition, driver 595.112.07:
+
+- The image came with CC on, persistence mode on and the GPU not ready.
+  `node-check` reported exactly that, and OK once the ready state was set.
+- The CPU report and the token (claims version 4.0) carried our nonce and were
+  verified offline, 4 seconds after the nonce was made.
+- A different nonce, one changed character in a signature and a wrong GPU count
+  were each refused with the expected reason.
+- The kit first took the driver's `not-ready` for ready and skipped setting the
+  state. That is fixed, and the step passed when it was repeated.
+
+The run took under two minutes. It was one VM, one GPU and one token.
+
 ## Two nodes
 
 `lab/gpu/two-node.sh` takes two Ubuntu 22.04 or 24.04 x86_64 VMs with one GPU
@@ -339,7 +353,7 @@ of that name.
 
 ## What has been tried
 
-Sessions 1 and 2 on real hardware, as above. In session 1's byte sweep none of
+Sessions 1, 2 and 3 on real hardware, as above. In session 1's byte sweep none of
 the 1184 changes was accepted: 626 were rejected and 558 could not be judged.
 Session 1 ran before the later changes to the kit and has not been repeated.
 
@@ -361,8 +375,7 @@ Without a GPU or SEV-SNP, on an Ubuntu 24.04 VM under KVM:
 - With made-up parts: sessions 1 and 3 with a fake `nvidia-smi`, and
   `snpguest`, `nvattest` and `gpuwarden` replaced by a test binary that signs
   evidence with test keys. The verify code was the real one.
-- Never: a real NVIDIA token, a GPU in confidential mode, the kit installing a
-  driver.
+- Never: the kit installing a driver.
 
 `lab/gpu/test/` holds the fake `nvidia-smi`. Point `NVIDIA_SMI` at it to walk
 through steps; its results mean nothing.

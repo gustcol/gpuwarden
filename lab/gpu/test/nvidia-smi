@@ -40,7 +40,7 @@ case "$*" in
     echo "    CC GPUs Ready State        : $(get ready 'Not Ready')" ;;
   "conf-compute -d") echo "DevTools Mode: OFF" ;;
   "conf-compute -f") echo "CC status: ON" ;;
-  "conf-compute -grs") echo "Confidential Compute GPUs Ready state: $(get ready 'Not Ready' )" ;;
+  "conf-compute -grs") echo "Confidential Compute GPUs Ready state: $(get ready not-ready)" ;;
   "conf-compute -srs 1") echo Ready >"$dir/ready" ;;
   *) echo "fake nvidia-smi: unknown arguments: $*" >&2; exit 2 ;;
 esac

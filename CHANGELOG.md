@@ -15,6 +15,17 @@ the text of the GitHub release. The version rules are in
   a file does not hold the whole command output or a setting can't be judged,
   such as an ID offset or capabilities set with `enable_cap_mask`.
 
+### Changed
+
+- `gpuwarden attest verify` has now checked a real NVIDIA token, with claims
+  version 4.0, from a rented VM with a confidential GPU. The code did not need a
+  change. See [the lab notes](docs/GPU-LAB.md#session-3-confidential-gpu-vm).
+
+### Fixed
+
+- The lab script for confidential GPUs took the driver's `not-ready` for ready,
+  so it did not set the ready state.
+
 ## 0.4.0 - 2026-12-25
 
 This release makes live scans of large clusters fit in less memory, gives

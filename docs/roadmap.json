@@ -823,7 +823,7 @@
         {
           "id": "cc-node",
           "title": "Confidential computing state on a node",
-          "summary": "The node check reads local files and reports what the node says about memory encryption, guest type, Kata settings, GPU binding, swap and disks. Results are marked as reported by the node. Not tried yet on a host with this hardware.",
+          "summary": "The node check reads local files and reports what the node says about memory encryption, guest type, Kata settings, GPU binding, swap and disks. Results are marked as reported by the node. Tried inside one confidential VM with a GPU, not on a host that runs such VMs.",
           "status": "done",
           "scenarios": [],
           "needs": [
@@ -855,13 +855,10 @@
         {
           "id": "attestation",
           "title": "Confidential GPU attestation evidence",
-          "summary": "Collect an NVIDIA attestation token with our own nonce on a confidential GPU, verify it, and check the node's reported GPU mode against it.",
-          "status": "blocked",
+          "summary": "An NVIDIA attestation token was collected with our own nonce on a rented confidential GPU and verified offline, together with the CPU report. Wrong nonces and changed tokens were refused. One VM with one GPU; no claim in the token says that confidential mode is on, so that part is what the driver reports.",
+          "status": "done",
           "scenarios": [],
-          "needs": [
-            "Confidential GPU hardware",
-            "Owner approval"
-          ],
+          "needs": [],
           "done_when": "A token from a real confidential GPU verifies against our nonce and its age is reported, and the report says what the token does not prove."
         }
       ]
