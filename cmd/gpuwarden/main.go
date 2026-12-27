@@ -165,7 +165,7 @@ Usage:
   gpuwarden send --in <ocsf file> --otlp|--webhook|--alertmanager <url>
                                            send the findings of a --ocsf file (see gpuwarden send -h)
   gpuwarden events --from <source> --in <file> --out <jsonl>
-                                           turn saved job, pod, audit, login and process records into events
+                                           turn saved scheduler and host records, or a node's RDMA state, into events
                                            (see gpuwarden events -h)
   gpuwarden aicr [--fail-on <sev>] [--platform-namespaces <list>] [--tenant-namespaces <list>]
                  [--platform <name>] [--profile <name>]

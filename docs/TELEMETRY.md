@@ -96,8 +96,20 @@ What `/proc` shows depends on the pod:
   and then `pod<uid>`, is a pod. A `pod<uid>` anywhere else does not count, so
   a cgroup made inside a pod cannot pass for another pod. A privileged
   container can write the node's cgroups and so pass as another pod, but it
-  already controls the node. Both drivers were seen on kind. A path with
-  `kubepods` but no
+  already controls the node. Both drivers were seen on kind. A `kubepods`
+  name counts as a pod's only where kubelet puts pods: not below a service, a
+  scope or a container's cgroup. Pods directly below the units of containerd,
+  k3s or RKE2 are read; no real node was seen with the k3s and RKE2 layouts.
+  When the runtime's cgroup driver differs from the kubelet's below the unit
+  of MicroK8s or `k0sworker.service`, or a kind node shares the host's cgroup
+  namespace (cgroup v1), a real pod shows as `unjudged`.
+  A name elsewhere gives `cgroup: unjudged`: it is neither a pod nor a plain
+  host process. ANM-006 reports it at medium, `--host-allow` does not cover
+  it, and no job or pod is named for it. A cluster run inside a Docker
+  container looks like this from the host. A name below `user.slice` is
+  ignored. So the real pods of a rootless cluster whose cgroups are there count
+  as host processes and lose their pod link. A process of a Slurm job stays the
+  job's, whatever names it made below its cgroup. A path with `kubepods` in a pod's place but no
   UID the inventory knows is an unknown pod (ANM-006). Other layouts count as
   host processes, which are reported at low severity unless allowlisted.
 - For a process in a Slurm job cgroup the agent also records the job
@@ -316,7 +328,7 @@ ANM-002, ANM-005 and ANM-007 only evaluated when the round has a pod inventory f
 |---|---|
 | ANM-001 | a pod that requests no GPU has GPU memory or utilization attributed to it |
 | ANM-002 | a process in a pod that requests no GPU holds `/dev/nvidia*` open |
-| ANM-006 | a process holds an NVIDIA device but its pod UID is not in the node's inventory (static pod, pod created after the inventory read, forged cgroup): medium, "GPU device held by a process in an unknown pod (uid ...)". A process outside any `kubepods` cgroup is a host process: low, unless its comm or exe is in `--host-allow` |
+| ANM-006 | a process holds an NVIDIA device but its pod UID is not in the node's inventory (static pod, pod created after the inventory read, forged cgroup): medium, "GPU device held by a process in an unknown pod (uid ...)". A process whose cgroup names a pod where no kubelet puts pods: medium, and the reason says it was not judged. A process outside any `kubepods` cgroup is a host process: low, unless its comm or exe is in `--host-allow` |
 | ANM-007 | a pod that requests no GPU uses one (memory, utilization, or a process holding `/dev/nvidia*`), and it has DRA claims (`spec.resourceClaims`) that could not be resolved to a device class: medium, "may or may not be backed by a GPU claim". The agent resolves claims through `resource.k8s.io`; without that API or the RBAC for it no claim is credited as a GPU, so a pod with a harmless claim cannot hide unaccounted GPU use behind it. A claim that resolves to a non-GPU class is not unresolved, and ANM-001 still applies |
 | ANM-005 | a namespace has GPU usage on a node where it has no pod with a GPU request, and the usage is attributed to a pod that is not on the node's pod list |
 

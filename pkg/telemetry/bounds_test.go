@@ -424,3 +424,104 @@ func TestKeepTheFirstName(t *testing.T) {
 		t.Errorf("kept %v, blind %v", p.seen, p.blind)
 	}
 }
+
+// A kubepods name made below another unit is not a pod, and a name below a
+// pod does not replace it.
+func TestParseCgroupNested(t *testing.T) {
+	const fake = "kubepods-pod11111111_2222_3333_4444_555555555555.slice"
+	for _, path := range []string{
+		"/system.slice/slurmstepd.scope/job_5/step_0/user/task_0/" + fake,
+		"/system.slice/docker-abc.scope/" + fake,
+		"/machine.slice/libpod-abc.scope/" + fake,
+		"/system.slice/x.service/" + fake,
+		"/user.slice/user-1.slice/" + fake,
+		"/../../user.slice/" + fake,
+		"/kubepods.slice/kubepods-pod0123456789abcdef0123456789abcdef.slice/cri-containerd-x.scope/" + fake,
+	} {
+		if uid, _ := ParseCgroup("0::" + path + "\n"); uid != "" {
+			t.Errorf("%s: pod %s", path, uid)
+		}
+	}
+	// Where kind puts its pods.
+	kind := "/kubelet.slice/kubelet-kubepods.slice/kubelet-kubepods-pod0f1e2d3c_4b5a_6978_8796_a5b4c3d2e1f0.slice/cri-containerd-x.scope"
+	if uid, _ := ParseCgroup("0::" + kind + "\n"); uid != "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0" {
+		t.Errorf("kind pod: %s", uid)
+	}
+	real := "/kubepods.slice/kubepods-pod0f1e2d3c_4b5a_6978_8796_a5b4c3d2e1f0.slice/cri-containerd-x.scope/" + fake
+	if uid, _ := ParseCgroup("0::" + real + "\n"); uid != "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0" {
+		t.Errorf("real pod: %s", uid)
+	}
+	const id = "0f1e2d3c_4b5a_6978_8796_a5b4c3d2e1f0"
+	for _, unit := range []string{"k3s", "k3s-agent", "rke2-agent", "rke2-server"} {
+		for _, rest := range []string{"kubepods-burstable-pod" + id + ".slice:cri-containerd:abc", "kubepods/burstable/pod0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0/abc"} {
+			path := "/system.slice/" + unit + ".service/" + rest
+			if uid, _ := ParseCgroup("0::" + path + "\n"); uid != "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0" {
+				t.Errorf("%s: %q", path, uid)
+			}
+		}
+	}
+	real = "/system.slice/containerd.service/kubepods-pod0f1e2d3c_4b5a_6978_8796_a5b4c3d2e1f0.slice:cri-containerd:abc"
+	if uid, _ := ParseCgroup("0::" + real + "\n"); uid != "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0" {
+		t.Errorf("pod below containerd.service: %s", uid)
+	}
+}
+
+// The scanner keeps a nested kubepods name as an unknown pod, and does not let
+// one made inside a Slurm job take the job away.
+func TestScanProcNestedKubepods(t *testing.T) {
+	const fake = "kubepods-pod11111111_2222_3333_4444_555555555555.slice"
+	for path, want := range map[string][2]string{
+		"/system.slice/docker-abc.scope/kubelet.slice/kubelet-kubepods.slice/kubelet-" + fake + "/x": {CgroupUnjudged, ""},
+		"/system.slice/slurmstepd.scope/job_5/step_0/user/task_0/" + fake:                            {CgroupHost, "5"},
+	} {
+		root := fakeProc(t, map[int][]string{100: {"/dev/nvidia0"}}, map[int]string{100: "0::" + path + "\n"})
+		res, err := ScanProcWith(root, ScanOptions{Stat: statByTarget(map[string]DevNode{"/dev/nvidia0": {CharDev: true, Major: 195}})})
+		if err != nil || len(res.Hits) != 1 {
+			t.Fatalf("%s: %+v, %v", path, res, err)
+		}
+		if h := res.Hits[0]; h.PodUID != "" || [2]string{h.Cgroup, h.SlurmJob} != want {
+			t.Errorf("%s: cgroup %q, job %q, pod %q", path, h.Cgroup, h.SlurmJob, h.PodUID)
+		}
+	}
+}
+
+// Every place that reads a cgroup agrees on a name outside a kubelet's place.
+func TestPodCgroupKinds(t *testing.T) {
+	const fake = "kubepods-pod11111111_2222_3333_4444_555555555555.slice"
+	for path, want := range map[string]string{
+		"/system.slice/docker-abc.scope/" + fake:   CgroupUnjudged,
+		"/system.slice/containerd.service/" + fake: CgroupUnjudged,
+		"/docker/abc/kubepods/besteffort/pod1":     CgroupUnjudged,
+		"/user.slice/user-1.slice/x.scope/" + fake: "",
+		"/custom.slice/custom-kubepods.slice/x":    CgroupKubepods,
+		"/kubelet.slice/kubelet-kubepods.slice/x":  CgroupKubepods,
+		"/system.slice/k3s.service/kubepods/x":     CgroupKubepods,
+		"/system.slice/sshd.service":               "",
+	} {
+		if _, _, kind := PodCgroup("0::" + path + "\n"); kind != want {
+			t.Errorf("%s: %q, want %q", path, kind, want)
+		}
+		root := fakeProc(t, map[int][]string{100: {"/dev/nvidia0"}}, map[int]string{100: "0::" + path + "\n"})
+		res, err := ScanProcWith(root, ScanOptions{Stat: statByTarget(map[string]DevNode{"/dev/nvidia0": {CharDev: true, Major: 195}})})
+		if err != nil || len(res.Hits) != 1 {
+			t.Fatalf("%s: %+v, %v", path, res, err)
+		}
+		if want == "" {
+			want = CgroupHost
+		}
+		if got := res.Hits[0].Cgroup; got != want {
+			t.Errorf("%s: scanner says %q, want %q", path, got, want)
+		}
+	}
+}
+
+// A process whose cgroup is not judged may be a pod's, so it gets the closer
+// look at threads and maps that a pod gets.
+func TestScanProcLooksCloserAtAnUnjudgedCgroup(t *testing.T) {
+	root := fakeProc(t, map[int][]string{100: {}}, map[int]string{100: "0::/system.slice/docker-abc.scope/kubepods/x\n"})
+	setMaps(t, root, "100", nvMap)
+	res, err := ScanProc(root)
+	if err != nil || len(res.Hits) != 1 || res.Hits[0].Cgroup != CgroupUnjudged {
+		t.Errorf("scan = %+v, %v", res, err)
+	}
+}

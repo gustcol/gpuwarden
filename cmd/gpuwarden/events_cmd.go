@@ -15,12 +15,15 @@ import (
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/events"
+	"github.com/gustcol/gpuwarden/pkg/rdma"
 	"github.com/gustcol/gpuwarden/pkg/records"
 )
 
 const eventsUsage = `usage: gpuwarden events --from <source> --in <file>... --out <events.jsonl>
                         [--audit <audit.log>]... [--node name] [--listpids <file>]
                         [--sacct-tz UTC] [--log-year n] [--log-tz UTC] [--allow-skipped]
+       gpuwarden events --from rdma --node <name> --out <rdma.jsonl>
+                        [--qp <qp.json>] [--cm-id <cmid.json>] [--root /]
 
 Turns saved scheduler and host output into event records (docs/events-schema.md,
 "Saved records"). It reads the files it is given and contacts nothing. No
@@ -33,12 +36,31 @@ has run on the output of a real cluster.
           sshd-log       /var/log/secure or auth.log: accepted logins, marked unverified
           ps             output of: ` + records.PSCommand + `
           auditd         audit.log with a rule for execve: process starts
-  --in        may be repeated, except for ps
+          rdma           the RDMA port counters of this node and, from saved
+                         iproute2 output, the owner of each queue pair and
+                         connection ID
+  --in        may be repeated, except for ps. Not used with rdma
   --audit     Kubernetes audit log (JSON lines), with --from kube
-  --node      the node a ps or auditd file was saved on
+  --node      the node a ps or auditd file was saved on, or this node for rdma,
+              spelled as in the other inputs
   --listpids  scontrol listpids output of the same node and moment, with --from ps
   --log-year  year of the first line of an sshd-log file without a year
   --out       where to write, or - for stdout. A regular file, readable by you only (0600)
+  --qp        saved output of rdma resource show qp -j
+  --cm-id     saved output of rdma resource show cm_id -j
+  --root      the root folder of the node, to read sys and proc below it (default /)
+
+For --from rdma, run on the node, in the host PID namespace, one after another:
+
+  rdma resource show qp -j > qp.json
+  rdma resource show cm_id -j > cmid.json
+  gpuwarden events --from rdma --node node-1 --qp qp.json --cm-id cmid.json --out rdma-0900.jsonl
+
+A process is looked up by its PID, and a list saved more than 10 minutes before
+the run is not used. Run it at least twice over time, one file each, since a
+counter only says something by how much it grew, and pass each file to
+correlate with its own --rdma. It runs no program and was not tried on a real
+RDMA device (docs/CORRELATE.md#rdma-records).
 
 Exit codes:
   0  everything was read
@@ -56,6 +78,9 @@ func runEvents(args []string) int {
 	out := fs.String("out", "", "")
 	node := fs.String("node", "", "")
 	listpids := fs.String("listpids", "", "")
+	qp := fs.String("qp", "", "")
+	cmid := fs.String("cm-id", "", "")
+	root := fs.String("root", "", "")
 	sacctTZ := fs.String("sacct-tz", "UTC", "")
 	logTZ := fs.String("log-tz", "UTC", "")
 	logYear := fs.Int("log-year", 0, "")
@@ -72,14 +97,17 @@ func runEvents(args []string) int {
 		}
 		return usageError(err.Error())
 	}
-	hostFile := *from == "ps" || *from == "auditd"
+	live := *from == "rdma"
+	hostFile := *from == "ps" || *from == "auditd" || live
 	switch {
-	case fs.NArg() > 0 || len(in) == 0 || *out == "":
-		return usageError("--from, --in and --out are required")
+	case fs.NArg() > 0 || (len(in) == 0) != live || *out == "":
+		return usageError("--from and --out are required, and --in except with --from rdma")
+	case !live && (*qp != "" || *cmid != "" || *root != ""):
+		return usageError("--qp, --cm-id and --root go with --from rdma")
 	case len(audit) > 0 && *from != "kube":
 		return usageError("--audit goes with --from kube")
 	case hostFile != (*node != "") || len(*node) > 253:
-		return usageError("--node is required with --from ps and auditd, and only there")
+		return usageError("--node is required with --from ps, auditd and rdma, and only there")
 	case *listpids != "" && *from != "ps":
 		return usageError("--listpids goes with --from ps")
 	case *from == "ps" && len(in) != 1:
@@ -139,6 +167,11 @@ func runEvents(args []string) int {
 	if *listpids != "" {
 		pids = open([]string{*listpids})
 	}
+	for _, list := range []string{*qp, *cmid} {
+		if list != "" && sameFile(list, *out) {
+			return fail(list, errors.New("--out must not be an input"))
+		}
+	}
 	if failed != "" {
 		return fail(failed, err)
 	}
@@ -162,8 +195,13 @@ func runEvents(args []string) int {
 		evs, st, err = records.PS(*node, inputs[0], list)
 	case "auditd":
 		evs, st, err = records.Auditd(*node, inputs)
+	case "rdma":
+		if *root == "" {
+			*root = "/"
+		}
+		evs, st.NotJudged = rdma.Collect(rdma.Input{Root: *root, Node: *node, QP: *qp, CMID: *cmid, Version: version, CollectNow: time.Now().UTC()})
 	default:
-		return usageError("--from must be sacct, kube, sshd-journal, sshd-log, ps or auditd")
+		return usageError("--from must be sacct, kube, sshd-journal, sshd-log, ps, auditd or rdma")
 	}
 	if err != nil {
 		return fail(*from, err)

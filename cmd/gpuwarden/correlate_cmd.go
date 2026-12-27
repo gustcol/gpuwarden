@@ -33,13 +33,13 @@ const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]..
                            [--skew 30s] [--sacct-tz UTC] [--sacct-span S/E] [--slurm-metrics <file>]... [--platform-tenants a,b] [--slurm-nodes list] [--host-allow /path,name]
                            [--platform-namespaces a,b]
                            [--known-peers addr,addr:port] [--min-rounds 3] [--outflow-gib 5]
-                           [--lists <lists.yaml>]...
+                           [--lists <lists.yaml>]... [--rdma <rdma.jsonl>]...
                            [--format text|json] [--json <file>] [--ocsf <file>] [--fail-on low|medium|high] [--allow-skipped]
                            [--metrics <file> [--metrics-namespaces]]
 
 Joins saved records from four layers and runs the cross-layer rules XLR-001 to
-XLR-005 (docs/CORRELATE.md), XLR-006 when --lists holds GPU shares, and
-XLR-040 on the heartbeat records of the agent. It
+XLR-005 (docs/CORRELATE.md), XLR-006 when --lists holds GPU shares, XLR-020 to
+XLR-022 with --rdma, and XLR-040 on the heartbeat records of the agent. It
 reads the files it is given and contacts nothing. At least one input is
 required. Every input flag may be repeated.
 
@@ -57,6 +57,7 @@ required. Every input flag may be repeated.
                /metrics/jobs-users-accts of slurmctld (Slurm 25.11 or newer). Checks that
                the sacct output does not lack running jobs (docs/CORRELATE.md#slurm-metrics).
   --flows      flow records, JSON lines (docs/flows-schema.md). gpuwarden flows converts NetObserv exports.
+  --rdma       RDMA records of gpuwarden events --from rdma (port counters and resource owners).
   --scontrol-jobs saved output of: scontrol -d show job --json (Slurm 24.11 or later; the
                text form is refused). With --sacct, XLR-001 then judges GPU use per job on Slurm.
   --scontrol-pids saved output of scontrol listpids on one node, as node=file. It names the job
@@ -103,7 +104,8 @@ func runCorrelate(args []string) (code int) {
 	fs.SetOutput(io.Discard)
 	var telem multiFlag
 	fs.Var(&telem, "telemetry", "")
-	var sacct, flows multiFlag
+	var sacct, flows, rdmaFiles multiFlag
+	fs.Var(&rdmaFiles, "rdma", "")
 	fs.Var(&sacct, "sacct", "")
 	fs.Var(&flows, "flows", "")
 	var slurmMetrics multiFlag
@@ -145,7 +147,7 @@ func runCorrelate(args []string) (code int) {
 		fmt.Fprintln(os.Stderr, asProg(correlateUsage))
 		return 2
 	}
-	if fs.NArg() > 0 || (len(telem) == 0 && len(sacct) == 0 && len(flows) == 0) || (*format != "text" && *format != "json") {
+	if fs.NArg() > 0 || (len(telem) == 0 && len(sacct) == 0 && len(flows) == 0 && len(rdmaFiles) == 0) || (*format != "text" && *format != "json") {
 		fmt.Fprintln(os.Stderr, asProg(correlateUsage))
 		return 2
 	}
@@ -219,7 +221,7 @@ func runCorrelate(args []string) (code int) {
 		return 2
 	}
 
-	inputs := slices.Concat(telem, sacct, slurmMetrics, flows, scontrolJobs, listFiles, multiFlag{*jsonPath, *metrics.path})
+	inputs := slices.Concat(telem, rdmaFiles, sacct, slurmMetrics, flows, scontrolJobs, listFiles, multiFlag{*jsonPath, *metrics.path})
 	for _, v := range scontrolPids {
 		_, file, _ := strings.Cut(v, "=")
 		inputs = append(inputs, file)
@@ -307,6 +309,9 @@ func runCorrelate(args []string) (code int) {
 	}
 	for _, p := range flows {
 		warn(ds.LoadFlows(p))
+	}
+	for _, p := range rdmaFiles {
+		warn(ds.LoadRDMA(p))
 	}
 	for _, p := range scontrolJobs {
 		warn(ds.LoadScontrolJobs(p, loc))
@@ -458,8 +463,11 @@ func entityText(e correlate.Entities) string {
 	if e.Pod != "" {
 		add("pod", e.Namespace+"/"+e.Pod)
 	}
+	add("podUid", e.PodUID)
 	add("gpu", e.GPU)
 	add("process", e.Process)
+	add("device", e.Device)
+	add("counter", e.Counter)
 	if e.PID != nil {
 		add("pid", fmt.Sprint(*e.PID))
 	}

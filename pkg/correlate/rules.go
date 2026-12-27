@@ -32,6 +32,9 @@ func (ix *index) exempt(j *Job) bool {
 // comm, which the process sets itself, so it is accepted only when the
 // record carries no exe; byName is true then.
 func (ix *index) hostAllowed(r *TRec) (ok, byName bool) {
+	if r.Cgroup == telemetry.CgroupUnjudged {
+		return false, false // it may not be a host process at all
+	}
 	for _, a := range ix.cfg.HostAllow {
 		switch {
 		case a == "":
@@ -223,6 +226,9 @@ func ruleOutsideJob(ix *index) ruleOut {
 					continue
 				}
 				s = outsideSubject{wkey{Node: r.Node}, true}
+				if r.Cgroup == telemetry.CgroupUnjudged {
+					hint = "a process cgroup names a pod where no kubelet puts pods; it was not judged whether it is a pod's"
+				}
 				listed := seen.covers(r.Time, r.Time, ix.cfg.Skew)
 				switch {
 				case len(jobs) > 0:

@@ -4,6 +4,8 @@
 package anomaly
 
 import (
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -149,5 +151,42 @@ func TestExplicitIgnoreNamespaceStillWorks(t *testing.T) {
 	cfg.IgnoreNamespaces = []string{"ops"}
 	if fs := Analyze(recs, cfg); find(fs, IDUsageNoRequest, "ops") != nil {
 		t.Errorf("explicitly ignored namespace flagged: %s", ids(fs))
+	}
+}
+
+// A name outside a kubelet's place is neither a pod nor a host process, and
+// the allowlist does not cover it.
+func TestUnjudgedHolder(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.HostAllow = []string{"/tmp/miner"}
+	fs := Analyze([]telemetry.Record{proc(func(r *telemetry.Record) { r.Cgroup = "unjudged"; r.Comm = "miner"; r.Exe = "/tmp/miner" })}, cfg)
+	if len(fs) != 1 || fs[0].ID != IDUnknownHolder || fs[0].Severity != Medium || !strings.Contains(fs[0].Reason, "not judged") {
+		t.Errorf("findings = %+v", fs)
+	}
+}
+
+// An unjudged record raises its finding without any pod inventory. In the
+// coverage it counts as a host process does: it is not the reason that the
+// rule for processes in pods (ANM-002) is called partial.
+func TestUnjudgedHolderWithoutInventory(t *testing.T) {
+	record := func(cgroup string) telemetry.Record {
+		return proc(func(r *telemetry.Record) { r.Node, r.Cgroup, r.Comm = "bare-node", cgroup, "miner" })
+	}
+	fs := Analyze([]telemetry.Record{record(telemetry.CgroupUnjudged)}, DefaultConfig())
+	if len(fs) != 1 || fs[0].ID != IDUnknownHolder || fs[0].Severity != Medium {
+		t.Fatalf("findings = %s", ids(fs))
+	}
+	// Another node has an inventory, so ANM-002 has something to judge.
+	inv := podRec("team-a", "web", 0, "Deployment")
+	assess := func(cgroup string) Coverage {
+		return Assess([]telemetry.Record{inv, record(cgroup)}, DefaultConfig())
+	}
+	got, host, pod := assess(telemetry.CgroupUnjudged), assess(telemetry.CgroupHost), assess(telemetry.CgroupKubepods)
+	if !reflect.DeepEqual(got, host) || !slices.Contains(got.Evaluated, IDUnknownHolder) || slices.Contains(got.Partial, IDProcessNoRequest) {
+		t.Errorf("coverage = %+v, for a host process %+v", got, host)
+	}
+	// The test would see the difference: a pod's process there is one.
+	if !slices.Contains(pod.Partial, IDProcessNoRequest) {
+		t.Errorf("kubepods coverage = %+v", pod)
 	}
 }

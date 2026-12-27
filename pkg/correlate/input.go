@@ -181,6 +181,7 @@ type Dataset struct {
 	metricsGiven   bool
 	given          map[string]bool // "telemetry", "sacct", "flows": an input was given
 	removed        map[Layer]bool
+	rdma           rdmaData // only with RDMA input
 }
 
 // NewDataset returns an empty dataset.
@@ -476,7 +477,7 @@ func (d *Dataset) AddSacct(label, text string, loc *time.Location) error {
 func (d *Dataset) Without(l Layer) *Dataset {
 	c := &Dataset{
 		Sources: d.Sources, sacctRead: d.sacctRead, sacctSkipped: d.sacctSkipped, sacctName: d.sacctName, skippedAt: d.skippedAt, sacctCut: d.sacctCut, truncated: d.truncated, scontrol: d.scontrol,
-		problems: map[Layer]string{}, given: d.given, removed: map[Layer]bool{l: true},
+		problems: map[Layer]string{}, given: d.given, removed: map[Layer]bool{l: true}, rdma: d.rdma.without(l),
 	}
 	for k, v := range d.problems {
 		c.problems[k] = v

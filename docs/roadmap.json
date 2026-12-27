@@ -528,7 +528,7 @@
           "id": "s6-rules",
           "title": "RDMA misuse rules",
           "summary": "Rules that flag RDMA resources tied to no job and suspicious error counters, kept apart from ordinary faults.",
-          "status": "next",
+          "status": "done",
           "scenarios": [
             "S6"
           ],
@@ -747,7 +747,7 @@
           "id": "collect-rdma",
           "title": "RDMA records",
           "summary": "Port error counters and the owner of each RDMA resource on a node.",
-          "status": "next",
+          "status": "done",
           "scenarios": [
             "S6"
           ],

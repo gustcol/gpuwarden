@@ -484,6 +484,13 @@ func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
 			pid = strconv.Itoa(*x.PID)
 		}
 		parts := []string{f.ID, x.Node, x.Tenant, x.Job, x.Namespace, x.Pod, x.GPU, pid, x.Process, x.Peer, x.PeerTenant, x.PeerJob}
+		// Only findings that have them, so that other identities stay.
+		if x.Device != "" {
+			parts = append(parts, x.Device, x.Counter)
+		}
+		if x.PodUID != "" {
+			parts = append(parts, "podUid", x.PodUID)
+		}
 		uid := identity(parts...)
 		if taken[uid] {
 			uid = identity(append(parts, f.Window.Start.UTC().Format(time.RFC3339Nano))...)
@@ -588,6 +595,13 @@ func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
 		notEvaluated = append(notEvaluated, correlate.IDOverShare)
 		add("not_evaluated", correlate.IDOverShare, correlate.IDOverShare+" was not evaluated",
 			[]string{"it needs agreed GPU shares, given with --lists"})
+	}
+	// So are the RDMA rules without --rdma.
+	for _, id := range []string{correlate.IDRDMAOrphan, correlate.IDRDMAErrors, correlate.IDRDMALink} {
+		if !slices.ContainsFunc(rep.Rules, func(r correlate.RuleStatus) bool { return r.ID == id }) {
+			notEvaluated = append(notEvaluated, id)
+			add("not_evaluated", id, id+" was not evaluated", []string{"it needs RDMA records, given with --rdma"})
+		}
 	}
 	for _, l := range rep.Layers {
 		said := texts(append([]string{l.Reason}, l.Notes...))
