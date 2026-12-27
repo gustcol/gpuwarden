@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"io"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -270,13 +271,12 @@ func Auditd(node string, logs []io.Reader) ([]events.Event, Stats, error) {
 			ms, _ := strconv.Atoi(string(m[2]))
 			pid, err1 := strconv.Atoi(f["pid"])
 			ppid, err2 := strconv.Atoi(f["ppid"])
-			uid, err3 := strconv.ParseUint(f["uid"], 10, 32)
-			if err1 != nil || err2 != nil || err3 != nil || pid <= 0 || ppid < 0 {
+			uid, err3 := strconv.Atoi(f["uid"])
+			if err1 != nil || err2 != nil || err3 != nil || pid <= 0 || ppid < 0 || uid < 0 || int64(uid) > math.MaxUint32 {
 				st.notJudged("audit " + reasonBadLine)
 				return nil
 			}
-			u := int(uid)
-			p := &events.Proc{PID: pid, PPID: ppid, UID: &u}
+			p := &events.Proc{PID: pid, PPID: ppid, UID: &uid}
 			if exe, ok := auditString(f["exe"]); ok {
 				p.Binary = text(exe)
 			} else {

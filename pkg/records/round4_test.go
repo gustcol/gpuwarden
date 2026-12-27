@@ -111,3 +111,19 @@ func TestSyslogYearBetweenFiles(t *testing.T) {
 		t.Error("older second:", got, st.NotJudged)
 	}
 }
+
+// A user ID has 32 bits. More, or less than 0, is a line that cannot be read.
+func TestAuditdUserIDRange(t *testing.T) {
+	line := func(uid string) string {
+		return "type=SYSCALL msg=audit(1772366400.250:7): arch=c000003e syscall=59 success=yes ppid=1 pid=42 uid=" + uid + " exe=\"/a\"\n"
+	}
+	evs, st, err := Auditd("node-1", readers(line("4294967294")))
+	if err != nil || st.Incomplete() || len(evs) != 1 || evs[0].Proc == nil || evs[0].Proc.UID == nil || *evs[0].Proc.UID != 4294967294 {
+		t.Errorf("highest user ID: %+v %+v %v", evs, st, err)
+	}
+	for _, uid := range []string{"4294967296", "-1", "18446744073709551616"} {
+		if evs, st, err := Auditd("node-1", readers(line(uid))); err != nil || len(evs) != 0 || !st.Incomplete() {
+			t.Errorf("uid %s: %+v %+v %v", uid, evs, st, err)
+		}
+	}
+}
