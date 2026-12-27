@@ -8,6 +8,33 @@ the text of the GitHub release. The version rules are in
 
 ### Before you upgrade
 
+- `correlate` without `--platform-namespaces` prints a `hint` line when
+  DaemonSet pods hold GPU devices without requesting one (`hints` in the JSON).
+  A program that checks the report against the old schema, which allows no
+  other field, needs the new one. No finding or exit code changes.
+- On a shared GPU where dcgm-exporter gives 0 for every pod it names and writes
+  the load on a line without a pod, the agent no longer records those zeros as
+  values. `anomaly` and `correlate` say in a note that they did not judge such
+  pods. XLR-003 can rate a large transfer of such a pod one step lower
+  than in 0.4.0, so `--fail-on` can pass where it failed. A note on the
+  finding says why. `correlate` exits 3 only when such a pod talks to a listed pool
+  ([zeros that are not a measurement](docs/TELEMETRY.md#zeros-that-are-not-a-measurement)).
+  Recordings made by an older agent are read as before.
+- `gpuwarden scan` and `verify` now exit 2 for a flag they used to ignore. A
+  command line that passed can fail. Remove the flag; it changed nothing.
+  - A scan of Slurm, InfiniBand, NFS, Lustre, NVLink or BlueField input refuses
+    `--namespace`, `--include-system`, `--platform`, `--openshift`,
+    `--platform-namespaces`, `--slurm-namespaces`, `--profile`,
+    `--metrics-namespaces` and, outside Slurm, `--system-namespaces`.
+  - `--ssh-admins` needs `--slurm-dir`, `--cli` needs `--live` and
+    `--defectdojo-partial` needs `--defectdojo`, whatever the source.
+  - `verify --docker` refuses the flags about a cluster, such as `--context` and
+    `--node`, and `verify` on a cluster refuses `--gpu` and
+    `--apparmor-unconfined`.
+
+  A flag left at its default is still accepted, and so is the same setting in a
+  `--config` file. The AI Cloud Validation step fails in the same way when
+  `scan_platform` is set for a source other than `dir` or `live`.
 - GPW-009 can report a container it did not before. A resource claim now
   excuses `NVIDIA_VISIBLE_DEVICES` only when the container is certain to get
   an NVIDIA GPU from it. A claim for a driver you added with `gpuDrivers` no
@@ -100,6 +127,21 @@ the text of the GitHub release. The version rules are in
   `mlxconfig` and reports BlueField cards that trust their host (GPW-085), are
   in NIC mode (GPW-086) or leave RShim to a restricted host (GPW-087). Not
   tried on a real card. See [BlueField cards](docs/GUIDE.md#bluefield-cards).
+- `gpuwarden collect` runs the `events` and `flows` converters and a read-only
+  read of pods and Jobs from one configuration file, and writes a folder per
+  run with a manifest of what is complete (`docs/COLLECT.md`). Manifests in
+  `deploy/collect/` grant get and list on pods and Jobs only.
+- `gpuwarden events --from node` counts it as not judged, and so exits 3, when
+  no `--cadvisor` series has two samples or `--cgroup-root` holds no cgroup of
+  Kubernetes or Slurm. Before, both gave no record without saying why.
+- `gpuwarden correlate --collection <run folder>` reads such a run, its event
+  files too, and exits 3 when a source failed, is partial or is missing.
+- With a collection, XLR-007 and XLR-030 are always listed. Without a login or
+  node source they read `not evaluated`, which alone does not change the exit
+  code. A source that a collector loses between runs marks the run incomplete.
+- `gpuwarden correlate` reads input files with the same content once, and says
+  which. Before, a file given twice was counted twice.
+- Text of a `kubectl` error in a log is escaped and cut at 300 bytes.
 - `gpuwarden scan --slurm-dir` reads `pam.d`, `sshd_config` and `access.conf`
   saved from a compute node and reports logins without a job (GPW-120), sessions
   that can run outside the job (GPW-121) and a `pam_slurm_adopt` that lets users
@@ -173,6 +215,9 @@ the text of the GitHub release. The version rules are in
   how many there were.
 - Every `correlate --ocsf` run without `--events` has two more events, which
   say that XLR-007 and XLR-030 were not evaluated.
+- `gpuwarden events --from kube` no longer exits 3 for pods and Jobs with DRA
+  claims. Their `gpus` stays -1, which means unknown, and they are counted in a
+  note.
 - `gpuwarden attest verify` has now checked a real NVIDIA token, with claims
   version 4.0, from a rented VM with a confidential GPU. The code did not need a
   change. See [the lab notes](docs/GPU-LAB.md#session-3-confidential-gpu-vm).
@@ -202,6 +247,9 @@ the text of the GitHub release. The version rules are in
   could put a raw escape sequence into the file or show in another order.
 - The JSON report writes DEL, C1 and bidirectional control characters as
   `\uXXXX`. The values a program reads are the same.
+- `node-check` no longer follows an `Include` line that Slurm refuses, such as
+  an indented one or one with words after the file name. It could report `gpu-fencing`
+  as OK from a file Slurm would not load. It is now UNKNOWN.
 - A `cgroup.conf` with an `Include` line is no longer judged as if the line were
   not there. A `ConstrainDevices`, `ConstrainCores` or `ConstrainRAMSpace` that
   the included file can change now makes the scan incomplete (exit 3), unless
@@ -235,6 +283,7 @@ the text of the GitHub release. The version rules are in
   contradicts the processes. This needs the hostPID agent. 0.4.0 has the bug.
   Such pods are now named in a note instead
   ([when](docs/CORRELATE.md#shared-gpus-and-xlr-005)). Reproduced and checked
+  on made-up records. The rule has not run on a real shared GPU.
   on made-up records, not on a real shared GPU.
 - The agent could count a pod as holding a GPU when it did not, which can hide
   GPU use. In 0.4.0 this could happen for pods that had not started and for some

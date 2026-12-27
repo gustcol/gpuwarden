@@ -920,6 +920,7 @@ to, with the same read-only calls as `scan --live` and `scan --slurm`, and take
 no `input`. The live sources were not run through the suite or the script.
 `scan.yaml` also takes `scan_config` (a `--config` file), `scan_platform` and
 `gpuwarden_version`, which fails the step when the binary is another version.
+Set `scan_platform` only with `dir` or `live`.
 
 `infiniband.yaml` is for a folder saved by `gpuwarden collect-ufm` (`ufm-dir`,
 the default) or saved OpenSM files (`fabric-dir`).

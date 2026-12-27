@@ -1,0 +1,46 @@
+# The account of the scheduled `gpuwarden collect`: get and list on pods and
+# Jobs, nothing else. No Secrets, no logs, no exec, no write.
+#
+# This is read only, not harmless: a pod spec shows environment values that are
+# written in it. gpuwarden drops them as each page arrives.
+#
+# Needs the namespace gpuwarden-system (deploy/agent/00-namespace.yaml creates
+# it). To read only some namespaces, use namespaced/rbac.yaml instead of the
+# ClusterRole and ClusterRoleBinding here.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: gpuwarden-collect
+  namespace: gpuwarden-system
+  labels:
+    app.kubernetes.io/name: gpuwarden-collect
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gpuwarden-collect
+  labels:
+    app.kubernetes.io/name: gpuwarden-collect
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: gpuwarden-collect
+  labels:
+    app.kubernetes.io/name: gpuwarden-collect
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: gpuwarden-collect
+subjects:
+  - kind: ServiceAccount
+    name: gpuwarden-collect
+    namespace: gpuwarden-system

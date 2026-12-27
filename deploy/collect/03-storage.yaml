@@ -1,0 +1,15 @@
+# The run folders. They hold user names, pod names and addresses. A volume of
+# its own, not the one of the scan metrics. Whoever can create pods or exec in
+# gpuwarden-system can read it; encryption is up to the storage class.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gpuwarden-collect
+  namespace: gpuwarden-system
+  labels:
+    app.kubernetes.io/name: gpuwarden-collect
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 1Gi

@@ -29,7 +29,7 @@ type multiFlag []string
 func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
-const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]... [--sacct <sacct.txt>]... [--flows <flows.jsonl>]... [--events <events.jsonl>]...
+const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]... [--sacct <sacct.txt>]... [--flows <flows.jsonl>]... [--events <events.jsonl>]... [--collection <run folder>]...
                            [--scontrol-jobs <jobs.txt>]... [--scontrol-pids node=<pids.txt>]... [--gpu-index-nodes list]
                            [--gpu-constrained-nodes list]
                            [--skew 30s] [--sacct-tz UTC] [--sacct-span S/E] [--slurm-metrics <file>]... [--platform-tenants a,b] [--slurm-nodes list] [--host-allow /path,name]
@@ -65,6 +65,9 @@ required. Every input flag may be repeated.
                pod and job (XLR-030) and connections. Logins and jobs: XLR-007 flags a job at
                an unusual hour or size shortly after a login from a source that is new for the
                user. A file for one rule does not ask for the other.
+  --collection a run folder of gpuwarden collect, not the folder that holds the runs. Its
+               flow, event and RDMA files are read; a failed, partial or missing source makes
+               this run incomplete (docs/COLLECT.md).
   --scontrol-jobs saved output of: scontrol -d show job --json (Slurm 24.11 or later; the
                text form is refused). With --sacct, XLR-001 then judges GPU use per job on Slurm.
   --scontrol-pids saved output of scontrol listpids on one node, as node=file. It names the job
@@ -97,6 +100,8 @@ required. Every input flag may be repeated.
                (YAML, docs/GUIDE.md). A match only adds to the findings. Nothing is downloaded.
   --known-peers peers you expect, as address or address:port. XLR-002 leaves them out, and
                XLR-004 does not count one without a pod or node as an end it could not resolve.
+               Name your trackers and metrics servers here: a steady job that pushes to one
+               looks like a miner to XLR-002 (docs/CORRELATE.md#gpu-miners).
   --platform-namespaces namespaces you declare to be platform components, as for scan. XLR-001
                then does not take the GPU process of a DaemonSet pod there, such as a device
                plugin or exporter, as use without an allocation; a note names the pod. GPU usage
@@ -130,6 +135,8 @@ func runCorrelate(args []string) (code int) {
 	fs.Var(&loginDomains, "login-domain", "")
 	fs.Var(&sacct, "sacct", "")
 	fs.Var(&flows, "flows", "")
+	var collections multiFlag
+	fs.Var(&collections, "collection", "")
 	var slurmMetrics multiFlag
 	fs.Var(&slurmMetrics, "slurm-metrics", "")
 	var sacctSpans multiFlag
@@ -173,15 +180,15 @@ func runCorrelate(args []string) (code int) {
 		fmt.Fprintln(os.Stderr, "error: --login-domain takes a domain, without the \"@\"")
 		return 2
 	}
-	if len(eventFiles) == 0 && (*historyPath != "" || *knownSources != "" || len(loginDomains) > 0) {
-		fmt.Fprintln(os.Stderr, "error: --baseline, --known-sources and --login-domain need --events")
+	if len(eventFiles) == 0 && len(collections) == 0 && (*historyPath != "" || *knownSources != "" || len(loginDomains) > 0) {
+		fmt.Fprintln(os.Stderr, "error: --baseline, --known-sources and --login-domain need --events or --collection")
 		return 2
 	}
 	if *historyDays < 30 || *historyDays > 366 {
 		fmt.Fprintln(os.Stderr, "error: --baseline-days must be between 30 and 366")
 		return 2
 	}
-	if fs.NArg() > 0 || (len(telem) == 0 && len(sacct) == 0 && len(flows) == 0 && len(rdmaFiles) == 0 && len(eventFiles) == 0) || (*format != "text" && *format != "json") {
+	if fs.NArg() > 0 || (len(telem) == 0 && len(sacct) == 0 && len(flows) == 0 && len(rdmaFiles) == 0 && len(eventFiles) == 0 && len(collections) == 0) || (*format != "text" && *format != "json") {
 		fmt.Fprintln(os.Stderr, asProg(correlateUsage))
 		return 2
 	}
@@ -261,6 +268,12 @@ func runCorrelate(args []string) (code int) {
 		_, file, _ := strings.Cut(v, "=")
 		inputs = append(inputs, file)
 	}
+	runs, err := readCollections(collections)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", correlate.SafeText(err.Error()))
+		return 2
+	}
+	inputs = append(inputs, runs.files()...)
 	if err := prepareOCSF(*ocsfPath, inputs...); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		return 2
@@ -286,7 +299,11 @@ func runCorrelate(args []string) (code int) {
 			fmt.Fprintln(os.Stderr, "warning:", correlate.SafeText(err.Error()))
 		}
 	}
+	once := &inputsSeen{msg: os.Stderr}
 	for _, p := range telem {
+		if once.again("telemetry", p) {
+			continue
+		}
 		warn(ds.LoadTelemetry(p))
 	}
 	// An export of the script states its own period. --sacct-span is for the
@@ -294,6 +311,10 @@ func runCorrelate(args []string) (code int) {
 	perFile := len(spans) == len(sacct)
 	handMade, unread := 0, false
 	for i, p := range sacct {
+		// With --sacct-span each file has its own stated period.
+		if len(spans) == 0 && once.again("sacct", p) {
+			continue
+		}
 		if err := ds.LoadSacct(p, loc); err != nil {
 			warn(err)
 			unread = true
@@ -340,22 +361,40 @@ func runCorrelate(args []string) (code int) {
 		return 2
 	}
 	for _, p := range slurmMetrics {
+		if once.again("slurm-metrics", p) {
+			continue
+		}
 		warn(ds.LoadSlurmMetrics(p))
 	}
 	for _, p := range flows {
+		if once.again("flows", p) {
+			continue
+		}
 		warn(ds.LoadFlows(p))
 	}
 	for _, p := range rdmaFiles {
+		if once.again("rdma", p) {
+			continue
+		}
 		warn(ds.LoadRDMA(p))
 	}
 	for _, p := range eventFiles {
+		if once.again("events", p) {
+			continue
+		}
 		warn(ds.LoadEvents(p))
 	}
 	for _, p := range scontrolJobs {
+		if once.again("scontrol-jobs", p) {
+			continue
+		}
 		warn(ds.LoadScontrolJobs(p, loc))
 	}
 	for _, v := range scontrolPids {
 		node, path, _ := strings.Cut(v, "=")
+		if once.again("scontrol-pids "+node, path) {
+			continue
+		}
 		warn(ds.LoadListPids(node, path))
 	}
 	if *knownSources != "" {
@@ -376,6 +415,7 @@ func runCorrelate(args []string) (code int) {
 			return 2
 		}
 	}
+	collectionIncomplete := runs.load(ds, once, os.Stderr)
 	rep := correlate.Analyze(ds, cfg)
 	if *historyPath != "" {
 		ds.PruneHistory(cfg.History, time.Duration(*historyDays)*24*time.Hour, time.Now())
@@ -384,7 +424,13 @@ func runCorrelate(args []string) (code int) {
 			return 2
 		}
 	}
-	metrics.set(correlateRun(ds, rep))
+	run := correlateRun(ds, rep)
+	if collectionIncomplete {
+		// A rule counts as evaluated only when nothing is known to be missing,
+		// so that no alert is taken for resolved.
+		run.Complete, run.Partial, run.Evaluated = false, append(run.Partial, run.Evaluated...), nil
+	}
+	metrics.set(run)
 	out := correlateJSON{Report: rep, Tool: toolInfo{"gpuwarden", version}}
 
 	if *jsonPath != "" {
@@ -444,7 +490,7 @@ func runCorrelate(args []string) (code int) {
 	case rep.NothingEvaluated():
 		fmt.Fprintln(os.Stderr, "error: no rule could be evaluated, so nothing was checked; exit 3 (incomplete)")
 		return 3
-	case rep.Incomplete() && !*allowSkipped:
+	case (rep.Incomplete() || collectionIncomplete) && !*allowSkipped:
 		fmt.Fprintln(os.Stderr, "error: an input was not read in full, or some rules were not evaluated or ran degraded, so a clean result proves nothing for them; exit 3 (use --allow-skipped to accept that)")
 		return 3
 	}
@@ -479,7 +525,11 @@ func writeJSON(w io.Writer, v any) error {
 // printCorrelate writes the text report. Every string that comes from input
 // passes through safeText.
 func printCorrelate(w io.Writer, rep correlate.Report) {
-	fmt.Fprintf(w, "gpuwarden %s  correlate  skew=%gs\n\nLayers:\n", version, rep.SkewSeconds)
+	fmt.Fprintf(w, "gpuwarden %s  correlate  skew=%gs\n\n", version, rep.SkewSeconds)
+	for _, h := range rep.Hints {
+		fmt.Fprintf(w, "hint: %s\n\n", safeText(h))
+	}
+	fmt.Fprintln(w, "Layers:")
 	for _, l := range rep.Layers {
 		line := fmt.Sprintf("  %-10s %-10s %d records", l.Layer, l.Status, l.Records)
 		if l.Reason != "" {

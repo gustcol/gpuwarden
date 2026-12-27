@@ -54,6 +54,10 @@ dir | slurm-dir | fabric-dir | ufm-dir)
 	;;
 *) die "--source must be dir, live, slurm, slurm-dir, fabric-dir or ufm-dir" ;;
 esac
+case $source in
+dir | live) ;;
+*) case $platform in '' | auto) ;; *) die "--platform goes with --source=dir or live" ;; esac ;;
+esac
 
 command -v "$gpuwarden" >/dev/null 2>&1 || die "the gpuwarden binary was not found"
 version=$("$gpuwarden" version) || die "gpuwarden version did not run"

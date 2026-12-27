@@ -86,7 +86,12 @@ Exit codes:
   3  incomplete: something could not be read or cannot be told, or no event was
      written (--allow-skipped accepts the first, not the second)`
 
-func runEvents(args []string) int {
+func runEvents(args []string) int { return eventsRun(args, os.Stderr, nil, new(bool)) }
+
+// eventsRun is runEvents with its messages sent to msg. objects, when given,
+// are Kubernetes objects in memory, used in place of --in with --from kube.
+// incomplete is set when something in the input is not in the output.
+func eventsRun(args []string, msg io.Writer, objects []io.Reader, incomplete *bool) int {
 	fs := flag.NewFlagSet("events", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	from := fs.String("from", "", "")
@@ -110,9 +115,9 @@ func runEvents(args []string) int {
 	fs.StringVar(&src.cgroupRoot, "cgroup-root", "", "")
 	fs.DurationVar(&src.interval, "interval", time.Minute, "")
 	fs.IntVar(&src.samples, "samples", 2, "")
-	usageError := func(msg string) int {
-		fmt.Fprintln(os.Stderr, "error:", safeText(msg))
-		fmt.Fprintln(os.Stderr, asProg(eventsUsage))
+	usageError := func(what string) int {
+		fmt.Fprintln(msg, "error:", safeText(what))
+		fmt.Fprintln(msg, asProg(eventsUsage))
 		return 2
 	}
 	if err := fs.Parse(args); err != nil {
@@ -130,7 +135,7 @@ func runEvents(args []string) int {
 		nodeFlag = nodeFlag || slices.Contains([]string{"cadvisor", "ss", "cluster-cidr", "cgroup-root", "interval", "samples"}, f.Name)
 	})
 	switch {
-	case fs.NArg() > 0 || (len(in) == 0) != noIn || *out == "":
+	case fs.NArg() > 0 || *out == "" || (noIn && (len(in) > 0 || objects != nil)) || (!noIn && len(in) == 0 && objects == nil):
 		return usageError("--from and --out are required, and --in except with --from rdma and node")
 	case nodeFlag && *from != "node":
 		return usageError("--cadvisor, --cgroup-root, --interval, --samples, --ss and --cluster-cidr go with --from node")
@@ -160,7 +165,7 @@ func runEvents(args []string) int {
 		return usageError("--log-tz: " + err.Error())
 	}
 	fail := func(path string, err error) int {
-		fmt.Fprintf(os.Stderr, "error: %s: %s\n", safeText(path), safeText(err.Error()))
+		fmt.Fprintf(msg, "error: %s: %s\n", safeText(path), safeText(err.Error()))
 		return 2
 	}
 	if err := checkOutput(*out); err != nil {
@@ -198,7 +203,7 @@ func runEvents(args []string) int {
 		}
 		return rs
 	}
-	inputs, audits := open(in), open(audit)
+	inputs, audits := append(open(in), objects...), open(audit)
 	var pids []io.Reader
 	if *listpids != "" {
 		pids = open([]string{*listpids})
@@ -252,28 +257,29 @@ func runEvents(args []string) int {
 	if err != nil {
 		return fail(*from, err)
 	}
+	*incomplete = st.Incomplete()
 	events.SortByTime(evs)
 	if err := writeEvents(*out, evs); err != nil {
 		return fail(*out, err)
 	}
-	fmt.Fprintf(os.Stderr, "gpuwarden events: wrote %d\n", len(evs))
+	fmt.Fprintf(msg, "gpuwarden events: wrote %d\n", len(evs))
 	group := func(title string, m map[string]int) {
 		if len(m) == 0 {
 			return
 		}
-		fmt.Fprintln(os.Stderr, title)
+		fmt.Fprintln(msg, title)
 		for _, r := range slices.Sorted(maps.Keys(m)) {
-			fmt.Fprintf(os.Stderr, "  %8d  %s\n", m[r], safeText(r))
+			fmt.Fprintf(msg, "  %8d  %s\n", m[r], safeText(r))
 		}
 	}
 	group("not judged:", st.NotJudged)
 	group("notes:", st.Notes)
 	switch {
 	case len(evs) == 0:
-		fmt.Fprintln(os.Stderr, "error: no event was written; exit 3 (incomplete)")
+		fmt.Fprintln(msg, "error: no event was written; exit 3 (incomplete)")
 		return 3
 	case st.Incomplete() && !*allowSkipped:
-		fmt.Fprintln(os.Stderr, "error: the output is not everything in the input; exit 3 (use --allow-skipped to accept that)")
+		fmt.Fprintln(msg, "error: the output is not everything in the input; exit 3 (use --allow-skipped to accept that)")
 		return 3
 	}
 	return 0
