@@ -19,6 +19,10 @@ the text of the GitHub release. The version rules are in
   See [Sending findings](docs/INTEGRATIONS.md#sending-findings).
 - The run record of an `--ocsf` file says in `unmapped.incomplete` whether the
   run was incomplete, and in `unmapped.events` how many events it wrote.
+- `gpuwarden events` turns saved records into events: jobs from `sacct` and
+  from Kubernetes API output, who created them from the audit log, accepted SSH
+  logins, and process starts with their Slurm job. No rule reads them yet. See
+  [Saved records](docs/events-schema.md#saved-records).
 - `gpuwarden scan --lustre-dir` checks settings saved from Lustre metadata
   servers: whether root on a client is root on the file system (GPW-083), and
   whether the server trusts the user IDs a client sends (GPW-084). See
@@ -36,7 +40,8 @@ the text of the GitHub release. The version rules are in
 
 - `--ocsf`, `--openreports` and `--policyreport` recognize their own file at any
   size. Before, one over 256 MiB, which tenants could cause with enough
-  workloads, made every later run stop with exit 2.
+  workloads, made every later run stop with exit 2. Every record in the file is
+  still checked, whatever its size.
 - The lab script for confidential GPUs took the driver's `not-ready` for ready,
   so it did not set the ready state.
 - `correlate --sacct` read the last row of a cut file, so `gres/gpu=16` could

@@ -64,6 +64,9 @@ rule details and known limits.
   token offline against your own nonce, see
   [Attestation evidence](#attestation-evidence). It has checked real
   SEV-SNP reports and one real NVIDIA token.
+- `gpuwarden events` turns saved `sacct` output, Kubernetes objects and audit
+  log, SSH logins and process lists into [event records](events-schema.md#saved-records).
+  No rule reads them yet.
 - `gpuwarden flows --from netobserv` converts flow logs of the Network
   Observability operator (Kafka or Loki JSON) for `correlate --flows`. Offline
   and read only. It has run on exports of a small lab cluster. Sampled data is

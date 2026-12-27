@@ -80,6 +80,9 @@ type Job struct {
 	TimeLimitSeconds int64      `json:"timeLimitSeconds,omitempty"`
 	RDMARequested    *bool      `json:"rdmaRequested,omitempty"` // nil when unknown
 	DeclaredType     string     `json:"declaredType,omitempty"`  // training, inference, notebook, batch; set by the tenant, untrusted
+	// AsUser is the user the create request impersonated. User is the one
+	// the API server authenticated.
+	AsUser string `json:"asUser,omitempty"`
 }
 
 // Login is an authenticated session.
@@ -89,6 +92,9 @@ type Login struct {
 	Outcome   string `json:"outcome"`             // accepted, failed
 	Source    string `json:"source,omitempty"`    // address, or "h:<hex>" when hashed
 	SourceNet string `json:"sourceNet,omitempty"` // IPv4 /24 or IPv6 /48, or "h:<hex>"
+	// Unverified is set when any local user could have written the line the
+	// login was read from, as in a syslog text file.
+	Unverified bool `json:"unverified,omitempty"`
 }
 
 // Flow is traffic summed over a window.

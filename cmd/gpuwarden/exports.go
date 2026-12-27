@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"errors"
 	"flag"
@@ -120,7 +121,7 @@ func (e exports) prepare(rulesPath string, otherOutputs ...string) error {
 		if !strings.HasSuffix(strings.ToLower(e.dojo), ".json") {
 			return fmt.Errorf("--defectdojo %s: the file name must end in .json", e.dojo)
 		}
-		if err := replaceable("--defectdojo", e.dojo, report.IsDefectDojoExport, ""); err != nil {
+		if err := replaceable("--defectdojo", e.dojo, report.IsDefectDojoExport, nil); err != nil {
 			return err
 		}
 		if err := e.removeStale(); err != nil {
@@ -148,7 +149,7 @@ func prepareOCSF(path string, others ...string) error {
 	if err := distinct(path, others...); err != nil {
 		return err
 	}
-	if err := replaceable("--ocsf", path, ocsf.IsExport, jsonLines); err != nil {
+	if err := replaceable("--ocsf", path, ocsf.IsExport, bufio.ScanLines); err != nil {
 		return err
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -169,16 +170,21 @@ func writeOCSF(path string, data []byte, err error) error {
 }
 
 // A file of records, one after another, has no largest size: what tenants run
-// decides it. So a large one is recognized by the whole records in its first
-// and last ownWindow bytes, which are far longer than one record. A shorter file
-// is read whole.
-// It is a variable for the tests.
-var ownWindow int64 = 4 << 20
+// decides it. So it is checked one record at a time, all of it, and only one
+// record is held. maxRecord is far more than one record of an export: a report
+// object is cut at 512 KiB and the texts of an event are bounded.
+const maxRecord = 4 << 20
 
-const (
-	jsonLines     = "\n"      // OCSF events
-	yamlDocuments = "\n---\n" // report objects
-)
+// yamlDocuments splits report objects, each of which starts with a "---" line.
+func yamlDocuments(data []byte, atEOF bool) (int, []byte, error) {
+	if i := bytes.Index(data, []byte("\n---\n")); i >= 0 {
+		return i + 1, data[:i+1], nil
+	}
+	if atEOF && len(data) > 0 {
+		return len(data), data, nil
+	}
+	return 0, nil, nil
+}
 
 // maxOwnDocument is more than a file that is one document can be: DefectDojo
 // refuses to write one over 100 MB.
@@ -187,8 +193,8 @@ const maxOwnDocument = 256 << 20
 // replaceable refuses a path an export must not be written to: a symlink, a
 // directory or a device, behind which an old file would survive and look
 // current, and a file GPUWarden did not write. An empty file is free to use.
-// between parts the records of the format, and is empty for a single document.
-func replaceable(flagName, path string, ours func([]byte) bool, between string) error {
+// records parts a file of records, and is nil for a single document.
+func replaceable(flagName, path string, ours func([]byte) bool, records bufio.SplitFunc) error {
 	info, err := os.Lstat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
@@ -202,9 +208,9 @@ func replaceable(flagName, path string, ours func([]byte) bool, between string) 
 	}
 	own := false
 	switch {
-	case between != "" && info.Size() > 2*ownWindow:
-		own, err = endsAreOurs(path, info.Size(), ours, between)
-	case between != "" || info.Size() <= maxOwnDocument:
+	case records != nil:
+		own, err = recordsAreOurs(path, ours, records)
+	case info.Size() <= maxOwnDocument:
 		var data []byte
 		if data, err = os.ReadFile(path); err == nil {
 			own = ours(data)
@@ -219,24 +225,32 @@ func replaceable(flagName, path string, ours func([]byte) bool, between string) 
 	return fmt.Errorf("%s %s holds a file GPUWarden did not write: use another name, or remove it yourself", flagName, path)
 }
 
-// endsAreOurs checks the whole records at the start and at the end of a file.
-// The end shows what was added to a file of ours.
-func endsAreOurs(path string, size int64, ours func([]byte) bool, between string) (bool, error) {
+// recordsAreOurs says whether every record of the file is one of ours, and
+// there is one. It stops at the first that is not.
+func recordsAreOurs(path string, ours func([]byte) bool, records bufio.SplitFunc) (bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return false, err
 	}
 	defer f.Close()
-	head, tail := make([]byte, ownWindow), make([]byte, ownWindow)
-	if _, err := f.ReadAt(head, 0); err != nil {
-		return false, err
+	in := bufio.NewScanner(f)
+	in.Buffer(make([]byte, 64<<10), maxRecord)
+	in.Split(records)
+	n := 0
+	for in.Scan() {
+		record := in.Bytes()
+		if len(bytes.TrimSpace(record)) == 0 {
+			continue
+		}
+		if !ours(record) {
+			return false, nil
+		}
+		n++
 	}
-	if _, err := f.ReadAt(tail, size-ownWindow); err != nil {
-		return false, err
+	if errors.Is(in.Err(), bufio.ErrTooLong) {
+		return false, nil
 	}
-	// Both cuts fall after the line break that ends a record.
-	last, first := bytes.LastIndex(head, []byte(between)), bytes.Index(tail, []byte(between))
-	return last >= 0 && first >= 0 && ours(head[:last+1]) && ours(tail[first+1:]), nil
+	return n > 0, in.Err()
 }
 
 // distinct refuses one file for two outputs, however the path is spelled.
