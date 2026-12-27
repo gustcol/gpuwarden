@@ -68,7 +68,7 @@ func scanSlurm(s slurmScan) int {
 		return 2
 	}
 
-	opts := rules.Options{Platform: rules.PlatformSlurm, NotCollected: res.NotCollected, Details: res.Details}
+	opts := rules.Options{Platform: rules.PlatformSlurm, NotCollected: res.NotCollected, PartlyRead: res.PartlyRead, Details: res.Details}
 	run, err := rules.Run(context.Background(), rs, res.Resources, opts)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
