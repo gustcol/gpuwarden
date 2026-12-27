@@ -6,20 +6,68 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Before you upgrade
+
+- If you run the agent with `--slurm-node`, update the `gpuwarden` that reads
+  its records first. 0.5.0 and earlier do not know the records of a GPU without
+  a pod, and their `anomaly` reports ordinary jobs as a jump in a namespace with
+  no name.
+- With `--slurm-node`, `correlate` also judges GPU load. A long training job at
+  full load is flat: it is named in a note and is not a finding, unless the same
+  job also talks to a listed pool. A health check that runs after every job, or
+  every few minutes, can add up to an XLR-001 finding. Name its program with
+  `--host-allow` to have it rated low. The finding stays, so use
+  `--fail-on medium` if it must not fail a run.
+- An NVIDIA daemon that started after the recording did, such as after a
+  restart, is left out on a Slurm node only when the agent confirmed it: the
+  node's file at that path, outside every job and pod, run by root or by a
+  system account in the daemon's own service. A daemon in a container or in a
+  service with another name can be a finding until you name it with
+  `--host-allow`. Recordings made by an older agent confirm nothing, so they can
+  show such a finding too.
+  ([Which setups](docs/CORRELATE.md#a-slurm-node-without-scontrol)).
+
 ### Added
 
+- `gpuwarden agent --slurm-node` records GPU use on nodes without Kubernetes,
+  with no pod known. `gpuwarden correlate` judges a flat load in it (XLR-002),
+  puts it on a Slurm job only when the job cgroup of every process on the GPU
+  says so, and uses it for XLR-001. A flat load of a job alone is a note with
+  the job and tenant. Without `--host-pid` the agent records no processes, and a
+  flat load while jobs hold the node is a note too. Load on a GPU that no job
+  process explains, while a job holds the node, is a note with the GPU and the
+  time. The load is judged for each GPU whoever held it, so jobs one after
+  another do not hide it. For XLR-001, utilization alone counts only when it is
+  at 10% or more for 5 minutes within any 10. Shorter pieces of load add up when
+  they make 5 minutes within an hour. Such a load is a finding of its own, and
+  NVIDIA's daemons that held the GPU are named in it as present, not as the
+  cause. While no load is unexplained they are only named in a note, also after
+  a restart. See [Slurm nodes](docs/TELEMETRY.md#slurm-nodes).
+- With `--slurm-node` the agent also looks at the other threads and the mapped
+  devices of the processes of Slurm jobs, counts unread processes for each job,
+  and records the job step and the process start time. It gives the device
+  number of a GPU that a job process only maps, and counts the process as unread
+  when it cannot. See [the closer look](docs/TELEMETRY.md#the-closer-look-at-pods).
 - The agent's `gpu_process` records carry the process's user ID (`uid`) and
   mount namespace number (`mountNs`), and with `--host-pid` the node's `proc`
   `source_state` record carries that of PID 1 (`hostMountNs`). Numbers only, no
-  user name. No rule reads them yet. On a Slurm node a `uid` can point to one
+  user name. On a Slurm node a `uid` can point to one
   person, so treat the records like job accounting
   ([fields](docs/telemetry-schema.md#user-id-and-mount-namespace)).
 - The agent's `gpu_process` records name the systemd service of a process
-  (`systemdUnit`) when its cgroup is directly in `system.slice`. No rule reads
-  it yet ([which daemon runs where](docs/telemetry-schema.md#systemd-unit)).
+  (`systemdUnit`) when its cgroup is directly in `system.slice`. XLR-001 uses it
+  and `uid` to confirm NVIDIA's daemons
+  ([which daemon runs where](docs/telemetry-schema.md#systemd-unit)).
 
 ### Changed
 
+- XLR-001 also gives a note in place of a finding for NVIDIA's daemons on a
+  Slurm node with no GPU job whose agent records usage (`--slurm-node`). There,
+  and beside a GPU job, a daemon that started later counts too when the agent
+  confirmed it. One that is there from the start and not confirmed is a finding
+  on a node without a job once short pieces of load on its GPU add up to 5
+  minutes.
+  [All conditions](docs/CORRELATE.md#a-slurm-node-without-scontrol).
 - A `gpu_process` record of a process that ends, or whose PID is taken again,
   while the agent reads it no longer has `comm` or `exe`, so `--host-allow`
   can't match it in that round.

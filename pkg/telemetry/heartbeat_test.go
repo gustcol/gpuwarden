@@ -106,6 +106,7 @@ func TestConfigHash(t *testing.T) {
 		"proc root":      func(c *Config) { c.ProcRoot = "/tmp/proc" },
 		"pods file":      func(c *Config) { c.Pods = FilePods("x") },
 		"no pods":        func(c *Config) { c.Pods = nil },
+		"slurm node":     func(c *Config) { c.SlurmNode = true },
 	} {
 		if with(f) == same {
 			t.Errorf("%s did not change the hash", name)

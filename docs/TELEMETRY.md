@@ -136,7 +136,11 @@ A round in which the agent could not read all open files of every process, or
 could not scan `/proc` at all, gets `source_state`
 [records](telemetry-schema.md#source_state-source-proc-dcgm-or-kube) with the state `error`:
 one with the number for the node, and one for each pod whose processes were
-among them, found through `/proc/<pid>/cgroup`, which stays readable. A
+among them, found through `/proc/<pid>/cgroup`, which stays readable. With
+`--slurm-node` there is also one for each Slurm job, at most 256 a round, and
+the record of the node counts the rest in `unreadableJobsOmitted`. A process of
+a job that was read only in part is still written with its job and the device
+numbers that were seen; a device name over 256 bytes is cut there. A
 process that exited during the scan is not counted. A process also counts when the agent
 gave up on part of it: the time ran out, it has more device names than are kept
 (64 GPU nodes and 64 others), or one name is longer than 256 bytes. The agent
@@ -183,14 +187,33 @@ that shows no GPU there, the agent also reads:
   and without it every thread is read). This covers a thread that unshared its
   table, and a main thread that exited;
 - the `/dev/nvidia*` paths in `/proc/<pid>/maps`, which stay after a mapped
-  device is closed. A mapping does not name the device number, so only the path
-  can tell (`deviceMatch` is `path`).
+  device is closed. A mapping does not name the device number, so of a pod only
+  the path can tell (`deviceMatch` is `path`).
 
 A thread can hand a device to a new thread and exit. So the agent lists the
 threads right before it reads them, and lists them again afterwards. If a
 listed thread was gone before it could be read, it lists once more. After four
 listings that each lost a thread, the process counts as unreadable. A program
 that starts threads all the time shares one table among them, so it is read.
+
+With `--slurm-node` the processes of Slurm jobs get the same look. There it
+matters which GPU a job holds, so their other threads are read also when the
+main thread already shows a GPU, and their mappings are read always: a job can
+hold one GPU open and another only as a mapping, under any other name for one of
+the node's device files. A mapping names its file by
+file system and inode. The agent looks that file up among the node's
+`/dev/nvidia<N>`, as the first process sees them (`/proc/1/root/dev`), and among
+the device files that any process has open, and writes that GPU's number. A
+mapping of a `/dev/nvidia<N>` path that is none of these may be of any GPU: the
+record has the path only (`deviceMatch` is `path`), the process counts as
+unreadable, and `correlate` names no owner for load on that GPU. A container
+that makes its own `/dev` has device files of its own: a mapping of one is known
+only while some process has that file open.
+
+On two Slurm nodes with a real driver, the mappings of a CUDA job named the same
+file system and inode as the node's `/dev/nvidia0`. Each node had one GPU, so a
+job that holds one GPU open and maps another has been tested on a made-up
+`/proc` only.
 
 ### How much the agent reads
 
@@ -199,7 +222,8 @@ The agent reads fd and task directories 256 entries at a time and `maps` a
 line at a time, and it keeps only device names, within the limits above.
 
 The look at the fd directories of all processes has a budget of 4 seconds a
-round, and the closer look at pod processes has 2 seconds. Each pod, each Slurm
+round, and the closer look at pod processes (and at those of Slurm jobs with
+`--slurm-node`) has 2 seconds. Each pod, each Slurm
 job and the rest of the host get an equal part of the time that is left, and a
 different one goes first each round. What does not fit in its part gets another
 turn if the others left time. A process that still did not fit counts as
@@ -207,6 +231,12 @@ unreadable, is named with its pod, and is shown in
 `gpuwarden_agent_proc_budget_skipped_processes`. So a pod can make itself
 unreadable, which is reported, but it should not take the whole round from the
 others.
+
+With `--slurm-node`, reading the maps of job processes is what takes longest in
+the closer look. On a server, 64 job processes with 10,000 mappings each took
+about 0.4 s a round, and 128 with 40,000 each took 1.9 s, close to the budget.
+On a node that needs more than the 2 s, the processes that did not fit count as
+unreadable, so their jobs are not named as owners and nothing reads as clean.
 
 ### No unreadable process is not a complete view
 
@@ -217,8 +247,8 @@ saw every use of a GPU. It does not see:
   Unix socket;
 - a mapping of a device node whose path does not start with `/dev/nvidia`,
   after the descriptor is closed;
-- the other threads and the mappings of processes outside pods (host and Slurm
-  processes);
+- the other threads and the mappings of processes outside pods, except those of
+  Slurm jobs with `--slurm-node`;
 - a device opened and closed between two rounds;
 - a device passed along a chain of short processes, each gone before it is
   read. The list of processes is taken once, at the start of a round, and a
@@ -346,6 +376,23 @@ with a GPU request on the same GPU, a `correlate` finding from GPU usage names
 them and says that the value alone does not show which pod computed. Being
 named there is no sign against a pod. In `anomaly` only ANM-001 does this. Without the `hostPID` agent they are not known and
 nothing is said.
+
+## Slurm nodes
+
+On a node without Kubernetes, pass `--slurm-node` with `--kube off` and
+`--dcgm-url`. No GPU sample has a pod label there, so without the flag nothing
+about GPU use is written. With it each GPU is written as a `gpu_usage` record
+with `noPod`, plus the device number from the driver. The flag is refused with
+a pod source, and without `--dcgm-url`. An idle GPU on a Kubernetes node has no pod either, which is why
+the agent does not decide this by itself.
+
+The record names no job or user. `gpuwarden correlate` works that out from the
+job cgroup of the processes that hold the GPU, so run the agent with
+`--host-pid` as well, see [CORRELATE.md](CORRELATE.md#rules). The flag is new.
+It was tried with recorded and made-up exporter output, and for a few minutes on
+two Slurm 25.11.9 nodes with an A100 each. There, a job's load stayed in the
+exporter's answer for up to 27 s after the job ended, at its default interval of
+30 s. That is one measurement on one node.
 
 ## What it cannot see
 

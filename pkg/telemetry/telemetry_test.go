@@ -636,7 +636,7 @@ func TestSchemaMatchesRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	full := Record{SchemaVersion: "1", Type: "x", Source: "x", Node: "n", GPURequest: ip(1), FBUsedMiB: fp(1), GPUUtilPercent: fp(1), ZeroUnknown: true,
-		PID: ip(1), Devices: []string{"d"}, Namespace: "n", Pod: "p", PodUID: "u", Container: "c", GPU: "0", GPUUUID: "g", ContainerID: "c", OwnerKind: "DaemonSet", UnresolvedClaims: 1, LostClaims: 1, PodListCut: true, PodNotRead: "too large", LargeClaims: []string{"n/c"}, UnreadClaims: []string{"n/c"}, Match: "device", Cgroup: "host", Comm: "c", Exe: "/x", SlurmJob: "1", GPUMinors: []int{0}, CapMinors: []int{12}, UID: ip(0), MountNS: 4026531840, HostMountNS: 4026531840, SystemdUnit: "a.service", State: StateError, UnreadableProcesses: 1, GPUInstance: "1", GPUComputeInstance: "0", Xid: ip(0), Heartbeat: &events.Heartbeat{}}
+		PID: ip(1), Devices: []string{"d"}, Namespace: "n", Pod: "p", PodUID: "u", Container: "c", GPU: "0", GPUUUID: "g", ContainerID: "c", OwnerKind: "DaemonSet", UnresolvedClaims: 1, LostClaims: 1, PodListCut: true, PodNotRead: "too large", LargeClaims: []string{"n/c"}, UnreadClaims: []string{"n/c"}, Match: "device", Cgroup: "host", Comm: "c", Exe: "/x", ExeVerified: true, ExeMismatch: true, SlurmJob: "1", GPUMinors: []int{0}, CapMinors: []int{12}, State: StateError, UnreadableProcesses: 1, GPUInstance: "1", GPUComputeInstance: "0", Xid: ip(0), NoPod: true, MIG: true, SlurmStep: "0", SlurmReason: "conflict", ProcessStart: &time.Time{}, ReadTime: &time.Time{}, UnreadableJobsOmitted: 1, UID: ip(0), MountNS: 4026531840, HostMountNS: 4026531840, SystemdUnit: "a.service", Heartbeat: &events.Heartbeat{}}
 	raw, _ := json.Marshal(full)
 	var fields map[string]any
 	_ = json.Unmarshal(raw, &fields)

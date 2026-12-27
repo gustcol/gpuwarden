@@ -52,6 +52,8 @@ type DCGMUsage struct {
 	GPU, UUID                 string
 	Namespace, Pod, Container string
 	FBUsedMiB, UtilPercent    *float64
+	// MIG is set when a sample of the GPU was one of a MIG instance.
+	MIG bool
 	// ZeroUnknown says that the exporter gave 0 where it did not measure the
 	// pod, and that the value was left out. See dropUnmeasured.
 	ZeroUnknown bool
@@ -64,6 +66,10 @@ type DCGMScrape struct {
 	Unattributed int
 	// Malformed counts lines of the scrape that could not be parsed.
 	Malformed int
+	// Unowned is the usage of the GPUs that no sample labels with a pod, one
+	// entry for each GPU. The agent writes it only on a Slurm node. Job
+	// labels of the exporter, such as hpc_job, are not read.
+	Unowned []DCGMUsage
 	// Invalid counts samples under a known name whose value cannot be used.
 	Invalid int
 	// HasFB and HasUtil say whether any GPU had a usable value for memory and
@@ -247,6 +253,8 @@ func UsageFromSamples(samples []Sample) DCGMScrape {
 	type key struct{ gpu, instance, ns, pod, ctr string }
 	m := map[key]*dcgmSlot{}
 	var slots []*dcgmSlot // in the order first seen
+	var bare []*dcgmSlot  // those without a pod
+	named, mig := map[string]bool{}, map[string]bool{}
 	var sc DCGMScrape
 	xids := xidSamples{}
 	load := map[[2]string]gpuLoad{}
@@ -273,7 +281,10 @@ func UsageFromSamples(samples []Sample) DCGMScrape {
 		ns := firstLabel(s.Labels, "namespace", "exported_namespace")
 		pod := firstLabel(s.Labels, "pod", "exported_pod")
 		ctr := firstLabel(s.Labels, "container", "exported_container")
-		if pod == "" || ns == "" {
+		gpu := s.Labels["gpu"]
+		mig[gpu] = mig[gpu] || s.Labels["GPU_I_ID"] != ""
+		noPod := pod == "" || ns == ""
+		if noPod {
 			sc.Unattributed++
 			g := [2]string{s.Labels["gpu"], s.Labels["GPU_I_ID"]}
 			l := load[g]
@@ -283,14 +294,23 @@ func UsageFromSamples(samples []Sample) DCGMScrape {
 				l.util = l.util || v > 0
 			}
 			load[g] = l
-			continue
+			if gpu == "" {
+				continue
+			}
+			ns, pod, ctr = "", "", ""
+		} else {
+			named[gpu] = true
 		}
-		k := key{s.Labels["gpu"], s.Labels["GPU_I_ID"], ns, pod, ctr}
+		k := key{gpu, s.Labels["GPU_I_ID"], ns, pod, ctr}
 		e := m[k]
 		if e == nil {
 			e = &dcgmSlot{instance: k.instance, u: DCGMUsage{GPU: k.gpu, UUID: s.Labels["UUID"], Namespace: ns, Pod: pod, Container: ctr}}
 			m[k] = e
-			slots = append(slots, e)
+			if noPod {
+				bare = append(bare, e)
+			} else {
+				slots = append(slots, e)
+			}
 		}
 		isNew := s.Name == metricFBUsedBytes || s.Name == metricGPUUtilRatio
 		dst, fromNew := &e.u.UtilPercent, &e.newUtilPct
@@ -318,6 +338,13 @@ func UsageFromSamples(samples []Sample) DCGMScrape {
 		return a.GPU < b.GPU
 	})
 	sc.Usage = out
+	for _, u := range mergeInstances(bare) {
+		if !named[u.GPU] {
+			u.MIG = mig[u.GPU]
+			sc.Unowned = append(sc.Unowned, u)
+		}
+	}
+	slices.SortFunc(sc.Unowned, func(a, b DCGMUsage) int { return cmp.Compare(a.GPU, b.GPU) })
 	sc.Xids = xids.list()
 	return sc
 }

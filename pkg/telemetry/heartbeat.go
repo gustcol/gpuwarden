@@ -87,7 +87,12 @@ func configHash(cfg Config) string {
 	default:
 		pods = "other"
 	}
-	sum := sha256.Sum256(fmt.Appendf(nil, "version=%q\ninterval=%s\ndcgm=%q\nproc=%q\npods=%s\n",
-		cfg.Version, cfg.Interval, dcgm, proc, pods))
+	in := fmt.Appendf(nil, "version=%q\ninterval=%s\ndcgm=%q\nproc=%q\npods=%s\n",
+		cfg.Version, cfg.Interval, dcgm, proc, pods)
+	// Added only when set, so that the hash of other agents stays as it was.
+	if cfg.SlurmNode {
+		in = append(in, "slurm-node=true\n"...)
+	}
+	sum := sha256.Sum256(in)
 	return hex.EncodeToString(sum[:8])
 }

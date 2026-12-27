@@ -12,6 +12,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/gustcol/gpuwarden/pkg/telemetry"
 )
 
 // State is the outcome of one check or of the whole run.
@@ -30,7 +32,7 @@ const (
 // Defaults for Options.
 const (
 	DefaultTimeout = 2 * time.Second
-	DefaultMinUID  = 1000
+	DefaultMinUID  = telemetry.FirstUserUID
 )
 
 // Result is the outcome of one check.

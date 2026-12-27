@@ -32,6 +32,7 @@ func runAgent(args []string) int {
 	hostPID := fs.Bool("host-pid", false, "scan /proc for processes that hold /dev/nvidia* open (needs hostPID to see other pods)")
 	procRoot := fs.String("proc-root", "/proc", "proc mount to scan with --host-pid")
 	kube := fs.String("kube", "auto", "pod inventory from the API server: auto (when in a cluster), on, off")
+	slurmNode := fs.Bool("slurm-node", false, "this is a Slurm node and not in Kubernetes: also record the use of GPUs that no pod is named for")
 	podsFile := fs.String("pods-file", "", "read the pod inventory from a PodList JSON file instead of the API server")
 	once := fs.Bool("once", false, "collect one round and exit")
 	_ = fs.Parse(args)
@@ -70,9 +71,17 @@ func runAgent(args []string) int {
 		fmt.Fprintln(os.Stderr, "error: nothing to collect; set --dcgm-url, --host-pid or a pod inventory")
 		return 2
 	}
+	if *slurmNode && (*kube == "on" || pods != nil) {
+		fmt.Fprintln(os.Stderr, "error: --slurm-node is for a node with no pod inventory; leave out --kube on and --pods-file")
+		return 2
+	}
+	if *slurmNode && *dcgm == "" {
+		fmt.Fprintln(os.Stderr, "error: --slurm-node records GPU use from the DCGM exporter; set --dcgm-url")
+		return 2
+	}
 	a := telemetry.NewAgent(telemetry.Config{
 		Node: *node, Interval: *interval, DCGMURL: *dcgm, HostPID: *hostPID, ProcRoot: *procRoot,
-		Pods: pods, Out: w, Version: version,
+		Pods: pods, Out: w, Version: version, SlurmNode: *slurmNode,
 		Logf: func(f string, v ...any) { fmt.Fprintf(os.Stderr, "gpuwarden agent: "+f+"\n", v...) },
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

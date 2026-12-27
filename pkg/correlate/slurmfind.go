@@ -76,8 +76,8 @@ func (s *slurmGPU) lasting(hits []slurmHit, within time.Duration) (kept, brief [
 // known is false when the recording does not show how often the node is
 // collected: an agent without pods writes only when something holds a GPU, so
 // a few rounds, or irregular ones, say nothing about the interval.
-func (s *slurmGPU) roundGap(node string) (gap time.Duration, known bool) {
-	n := s.ix.nodes[node]
+func (ix *index) roundGap(node string) (gap time.Duration, known bool) {
+	n := ix.nodes[node]
 	if n == nil || len(n.Rounds) < minIntervalRounds || n.Interval <= 0 {
 		return minRoundGap, false
 	}
@@ -90,7 +90,7 @@ func (s *slurmGPU) roundGap(node string) (gap time.Duration, known bool) {
 	if 2*regular < len(n.Rounds)-1 {
 		return minRoundGap, false
 	}
-	gap = max(minRoundGap, time.Duration(s.ix.cfg.GapFactor*float64(n.Interval)))
+	gap = max(minRoundGap, time.Duration(ix.cfg.GapFactor*float64(n.Interval)))
 	return max(min(gap, maxRoundGap), n.Interval*3/2), true
 }
 
@@ -112,7 +112,7 @@ func (s *slurmGPU) findings() []Finding {
 	}
 	var out []Finding
 	add := func(node, job string, h []slurmHit) {
-		within, known := s.roundGap(node)
+		within, known := s.ix.roundGap(node)
 		kept, brief, first, bursts := s.lasting(h, within)
 		switch {
 		case len(kept) > 0:
@@ -140,7 +140,7 @@ func (s *slurmGPU) findings() []Finding {
 		}
 	}
 	for _, k := range order {
-		within, _ := s.roundGap(k.node)
+		within, _ := s.ix.roundGap(k.node)
 		// The GPU layer agrees with the processes only where it shows a GPU
 		// that they hold at that time. Other use is a finding of its own.
 		var held, main, rest []slurmHit
@@ -149,25 +149,65 @@ func (s *slurmGPU) findings() []Finding {
 				held = append(held, h)
 			}
 		}
-		main = held
+		var shown []slurmHit // the load of the GPUs they hold
 		for _, h := range hits[k] {
 			if h.r.Type != telemetry.TypeGPUUsage {
 				continue
 			}
 			gpu, err := strconv.Atoi(h.r.GPU)
+			if len(h.r.GPUMinors) == 1 {
+				gpu, err = h.r.GPUMinors[0], nil
+			}
 			same := err == nil && slices.ContainsFunc(held, func(p slurmHit) bool {
 				return p.r.Time.Sub(h.r.Time).Abs() <= within && slices.Contains(p.v.gpus, gpu)
 			})
 			if same {
-				main = append(main, h)
+				shown = append(shown, h)
 			} else {
 				rest = append(rest, h)
 			}
 		}
+		main = append(slices.Clone(held), s.heldLoad(shown)...)
+		slices.SortStableFunc(main, func(a, b slurmHit) int { return a.i - b.i })
 		add(k.node, k.job, main)
-		add(k.node, k.job, rest)
+		add(k.node, k.job, s.realLoad(rest))
 	}
 	return out
+}
+
+// heldLoad drops the samples of a held GPU that heldUse does not count.
+func (s *slurmGPU) heldLoad(hits []slurmHit) []slurmHit {
+	var recs []*TRec
+	for _, h := range hits {
+		recs = append(recs, h.r)
+	}
+	real := map[*TRec]bool{}
+	use := s.ix.heldUse(recs)
+	s.quiet.add(s.ix, recs, use)
+	for _, r := range use {
+		real[r] = true
+	}
+	return slices.DeleteFunc(slices.Clone(hits), func(h slurmHit) bool { return !real[h.r] })
+}
+
+// realLoad drops the samples of GPU use that no process explains and that are
+// too little, or too short, to be use.
+func (s *slurmGPU) realLoad(hits []slurmHit) []slurmHit {
+	var alone []*TRec
+	for _, h := range hits {
+		if h.r.Type == telemetry.TypeGPUUsage && h.r.NoPod {
+			alone = append(alone, h.r)
+		}
+	}
+	use, _ := s.ix.realUse(alone)
+	s.quiet.add(s.ix, alone, use)
+	real := map[*TRec]bool{}
+	for _, r := range use {
+		real[r] = true
+	}
+	return slices.DeleteFunc(slices.Clone(hits), func(h slurmHit) bool {
+		return h.r.Type == telemetry.TypeGPUUsage && h.r.NoPod && !real[h.r]
+	})
 }
 
 // finding builds one finding from hits in time order.

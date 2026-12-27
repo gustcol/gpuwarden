@@ -98,7 +98,10 @@ type slurmGPU struct {
 	brief     []string // one name per record of use that did not last
 	shared    bool     // some record holds shards or MPS
 	verdicts  map[int]slurmVerdict
+	toNode    map[int]bool                  // load with no pod that is left to the node rule
 	unjudged  [unjudgedKinds]map[int]string // record to the job, if known
+	// quiet counts GPU samples that were not real use.
+	quiet quietUse
 }
 
 // skip counts a record as not judged, with the job if one is known.
@@ -112,7 +115,7 @@ func (s *slurmGPU) skip(why slurmUnjudged, i int, job string) {
 func newSlurmGPU(ix *index, host *hostGPU) *slurmGPU {
 	s := &slurmGPU{
 		ix: ix, host: host, seen: ix.sacctSeen(), runs: map[*Job]*slurmRun{}, byRaw: map[string][]*Job{}, pids: map[string]map[int]uint32{},
-		declared: map[string]bool{}, confined: map[string]bool{}, aware: map[string]bool{}, migHeld: map[int]bool{}, unmatch: map[string][]*ScontrolJob{}, anyGPU: ix.sacctHasGPU, verdicts: map[int]slurmVerdict{},
+		declared: map[string]bool{}, confined: map[string]bool{}, aware: map[string]bool{}, migHeld: map[int]bool{}, toNode: map[int]bool{}, unmatch: map[string][]*ScontrolJob{}, anyGPU: ix.sacctHasGPU, verdicts: map[int]slurmVerdict{},
 	}
 	for _, n := range ix.cfg.GPUIndexNodes {
 		s.declared[n] = true
@@ -707,6 +710,8 @@ func (s *slurmGPU) judgeLoose(i int) {
 			return
 		}
 		gpus, mig = deviceGPUs(r)
+	} else if r.NoPod && len(r.GPUMinors) == 1 && r.GPUMinors[0] >= 0 && r.GPUMinors[0] < maxGPUs {
+		gpus = []int{r.GPUMinors[0]} // the driver's own number
 	} else if n, err := strconv.ParseUint(r.GPU, 10, 16); err == nil && n < maxGPUs {
 		gpus = []int{int(n)}
 	}
@@ -773,6 +778,13 @@ func (s *slurmGPU) judgeLoose(i int) {
 		}
 		refs = append(refs, run.ref)
 		ids = append(ids, j.ID)
+	}
+	// Where no job holds a GPU, the node rule reports the processes. It gets
+	// the load too, so that both layers make one finding.
+	if !process && r.NoPod && (len(jobs) == 0 || ix.sacctHasGPU) &&
+		!slices.ContainsFunc(jobs, func(j *Job) bool { return j.GPUs != 0 }) && len(held) == 0 {
+		s.toNode[i] = true
+		return
 	}
 	if !s.declared[r.Node] {
 		s.skip(undeclaredIndex, i, "")
@@ -952,6 +964,9 @@ func (s *slurmGPU) report() (notes, unjudged []string) {
 	}
 	if n := len(s.brief); n > 0 {
 		notes = append(notes, fmt.Sprintf("GPU use outside an allocation was seen but did not last --min-rounds (%d) rounds, so it is not a finding: %d record(s) (%s)", s.ix.cfg.MinRounds, n, examples(s.brief)))
+	}
+	if note := s.quiet.note(s.ix); note != "" {
+		notes = append(notes, note)
 	}
 	if s.unmatchN > 0 {
 		notes = append(notes, fmt.Sprintf("%d scontrol record(s) match no job of the sacct file (same id, start, user, account, nodes and GPU count) and were not used", s.unmatchN))

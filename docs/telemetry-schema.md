@@ -36,12 +36,16 @@ This is the reference the anomaly rules compare usage against.
 
 ## `gpu_usage` (source `dcgm`)
 
-GPU use attributed to a pod by the DCGM exporter.
+GPU use from the DCGM exporter: of a pod, or, on a Slurm node
+(`gpuwarden agent --slurm-node`), of a GPU with no pod known.
 
 | Field | Type | Notes |
 |---|---|---|
 | `gpu` | string | GPU index label of the exporter |
 | `gpuUuid` | string | optional |
+| `noPod` | boolean | no pod is known. `namespace` and `pod` are then absent. It says nothing about who used the GPU |
+| `mig` | boolean | with `noPod`: the GPU is cut into MIG instances |
+| `gpuMinors` | integer array | with `noPod`: the device number of the GPU, from the driver's `/proc/driver/nvidia/gpus/*/information`. Omitted when it cannot be read |
 | `fbUsedMiB` | number | MiB, from `DCGM_FI_DEV_FB_USED_BYTES` (converted) or `DCGM_FI_DEV_FB_USED` |
 | `gpuUtilPercent` | number | percent, 0 to 100, from `DCGM_FI_DEV_GPU_UTIL_RATIO` (times 100) or `DCGM_FI_DEV_GPU_UTIL` (both capped at 100) |
 | `zeroUnknown` | boolean | the exporter gave 0 for a value it did not measure for this pod, so `fbUsedMiB`, `gpuUtilPercent` or both are left out and unknown ([when](TELEMETRY.md#zeros-that-are-not-a-measurement)) |
@@ -49,8 +53,9 @@ GPU use attributed to a pod by the DCGM exporter.
 At least one of the two values is present. A missing value was not served, it
 is not zero. See [DCGM metric names](TELEMETRY.md#dcgm-metric-names).
 
-Samples without a pod label are not written, they are counted in
-`gpuwarden_agent_dcgm_unattributed_samples`.
+Without `--slurm-node`, samples without a pod label are not written, they are
+counted in `gpuwarden_agent_dcgm_unattributed_samples`. With it they are
+written with `noPod`, one record for each GPU.
 
 ## `gpu_xid` (source `dcgm`)
 
@@ -81,13 +86,19 @@ device number (character device, major 195 or an NVIDIA major from
 | Field | Type | Notes |
 |---|---|---|
 | `pid` | integer | PID as seen in the agent's `/proc` |
-| `devices` | string[] | fd link targets, and for a process in a pod also mapped `/dev/nvidia*` paths, for example `/dev/nvidia0`, `/dev/nvidiactl`. The name can be anything. |
+| `devices` | string[] | fd link targets, and for a process in a pod, or on a Slurm node in a job, also mapped `/dev/nvidia*` paths, for example `/dev/nvidia0`, `/dev/nvidiactl`. The name can be anything. |
 | `deviceMatch` | string | `device` (stat identified the device) or `path` (the `/dev/nvidia` prefix was used: stat failed, or the device was only mapped) |
 | `cgroup` | string | `kubepods` or `host`, from the cgroup path |
 | `comm`, `exe` | string | `/proc/<pid>/comm` and the `/proc/<pid>/exe` link target, optional |
+| `exeVerified` | boolean | with `--slurm-node`, for a program under `/usr/bin` outside every pod and job: `true` when the running program is the file at `exe` as the node's root (`/proc/1/root`) sees it. A program that is not that file, such as one in a container, does not pass. Absent means it was not shown, never that it passed |
+| `exeMismatch` | boolean | same processes: `true` when the file at `exe` was looked at and is not the running program, or is not there. With neither field it was not checked. No rule reads it yet |
 | `slurmJob` | string | the Slurm job cgroup of the process: the job id of a `job_<id>` directory, or the SLUID (`s` and 13 characters) that names it from Slurm 26.05 on. Optional, only for processes outside pods |
 | `gpuMinors` | integer[] | device numbers of the GPUs held, from `stat`, without `nvidiactl` (255) and `nvidia-modeset` (254). Optional, only for processes whose cgroup was read and is not a pod's; absent when `stat` failed and in older recordings |
 | `capMinors` | integer[] | device numbers of the `nvidia-caps` devices held, from `stat`: 1 is the MIG configuration and 2 the monitor capability, higher ones belong to MIG instances. Same conditions as `gpuMinors` |
+| `slurmStep` | string | only with `--slurm-node`: the step of the job cgroup, a number, `batch`, `extern` or `interactive`. Absent when the path names none |
+| `slurmReason` | string | only with `--slurm-node`: the cgroup looks like Slurm's but no job can be told. `conflict` = two hierarchies name different jobs, `unknown-layout` = not a place where Slurm creates job cgroups |
+| `processStartTime` | string | only with `--slurm-node`: when the process started, from `/proc/stat` and `/proc/<pid>/stat`, taking 100 clock ticks a second (amd64 and arm64) |
+| `readTime` | string | only with `--slurm-node`: when the scan of this round began. On a `gpu_usage` record with `noPod`, when the exporter was asked |
 | `uid` | integer | real user ID from `/proc/<pid>/status`, as the agent's user namespace shows it. A setuid program keeps the ID of who ran it. Optional: absent means not read, and 0 is root. Since 0.6.0 |
 | `mountNs` | integer | number of the mount namespace, from the `/proc/<pid>/ns/mnt` link. Processes with different numbers can see different files at one path. Optional. Since 0.6.0 |
 | `systemdUnit` | string | the service of the node's systemd, only when the cgroup is exactly `/system.slice/<name>.service`, see [below](#systemd-unit). Optional. Since 0.6.0 |
@@ -121,8 +132,9 @@ last read has no name or path in that round, and `--host-allow` can't match it
 there.
 
 The kernel gives the number of a namespace that is gone to a new one, so compare
-numbers within one round only. No rule reads these fields yet, and records
-without them stay valid.
+numbers within one round only. XLR-001 reads `uid` to confirm NVIDIA's daemons;
+no rule reads the mount namespace numbers. Records without these fields stay
+valid.
 
 `uid` is the number as the agent's user namespace shows it; an agent in a user
 namespace of its own would report mapped numbers. No user or group name is
@@ -144,8 +156,9 @@ unreadable for it.
 `hostMountNs` is left out without `--host-pid` and when the agent is in a PID
 namespace of its own, where PID 1 is a container's first process. It is also
 left out on a node that is itself a container, such as a kind node, and
-under WSL 2, which runs a distribution in a PID namespace of its own. That `hostMountNs` is written on a
-real node was checked on one lab node with an A100 (cgroup v2, systemd 255).
+under WSL 2, which runs a distribution in a PID namespace of its own. That
+`hostMountNs` is written on a real node was checked on one lab node with an A100
+(cgroup v2, systemd 255).
 
 ### systemd unit
 
@@ -174,7 +187,8 @@ A unit name is not proof of what the process is. A service keeps everything it
 starts: a user's cron job sits in `cron.service`, and a login without
 `pam_systemd` stays in `sshd.service`. On cgroup v1 the process of a Slurm job
 can show `slurmd.service`, so look at `slurmJob` first. Only a daemon's own
-unit says something, together with its `uid`. No rule reads the field yet.
+unit says something, together with its `uid`, and XLR-001 reads the two
+together ([which daemons count](CORRELATE.md#a-slurm-node-without-scontrol)).
 
 The NVIDIA daemons and their units, as NVIDIA's own files name them (read
 2026-12-27; a distribution can package them differently):
@@ -202,12 +216,15 @@ the rules on gaps are about `proc`.
 | Field | Type | Notes |
 |---|---|---|
 | `state` | string | `ok` or `error`, as in the agent heartbeat of [events-schema.md](events-schema.md). A reader treats any other value than `ok` as not read |
-| `unreadableProcesses` | integer | with `error`: processes whose open files were not all read, of the node, or of the pod when the record has a `podUid`. Absent when the whole scan failed |
+| `unreadableProcesses` | integer | with `error`: processes whose open files were not all read, of the node, or of the pod when the record has a `podUid`, or of the job when it has a `slurmJob`. Absent when the whole scan failed |
+| `slurmJob` | string | only on the per job records of a Slurm node |
+| `unreadableJobsOmitted` | integer | on the record of the node: jobs with unread processes that got no record of their own, because a round has at most 256 |
 | `hostMountNs` | integer | with `proc`, on the record of the node only: the number of the mount namespace of the node's PID 1, to compare with `mountNs` of the same round. Present only when PID 1 is in the kernel's first PID namespace and both of its `ns` links could be read, see [below](#user-id-and-mount-namespace). Since 0.6.0 |
 | `podUid`, `namespace`, `pod` | string | only on the per pod records, from the cgroup of the unreadable processes; `namespace` and `pod` when the inventory knows the UID |
 
-A round with a gap has one record without `podUid`, the total of the node, and
-one per pod that has unreadable processes. The pod counts are part of the
+A round with a gap has one record without `podUid` and `slurmJob`, the total of
+the node, and one per pod that has unreadable processes. With `--slurm-node`
+there is also one per job. The pod and job counts are part of the
 total, so do not add them up with it. A round without a gap has one `ok` record
 when it has other records, and none otherwise. See
 [TELEMETRY.md](TELEMETRY.md#when-processes-cannot-be-read).

@@ -59,6 +59,7 @@ type leftOut struct {
 	unchecked    map[int]bool // GPUs beside a job of whose usage nothing was recorded
 	unnamed      map[int]bool // GPUs with load the exporter could not put down to a pod
 	untied       map[int]bool // GPUs it held under load that may have no allocation
+	held         map[int]bool // the device numbers it held
 }
 
 // holder is a Slurm job or a pod on a node, by the ID the records give it.
@@ -101,11 +102,17 @@ type hostGPU struct {
 	excused  map[*TRec]excuse
 	usage    map[nodeGPU][]time.Time // the times of gpu_usage records
 	beats    map[string]bool         // nodes with heartbeats
+	noPod    map[string]bool         // nodes whose usage records say when no pod is named
+	noDCGM   map[string][]time.Time  // rounds in which the exporter gave nothing
 	asked    map[pathNode]bool       // where the rule was applied
+	// The load beside a job that nothing explains, by node and device number.
+	unexplained map[string]map[int]time.Duration
+	idleLoad    map[nodeGPU]time.Duration // see piecesAddUp
 }
 
 func newHostGPU(ix *index) *hostGPU {
-	h := &hostGPU{ix: ix, unknown: map[gpuAt]bool{}, usage: map[nodeGPU][]time.Time{}, held: map[holder]map[int]bool{}, excused: map[*TRec]excuse{}, rounds: map[string][]time.Time{}, ends: map[string][]ended{}, aware: map[string]bool{}, present: map[daemonProc]bool{}, allowed: map[pathNode]*leftOut{}, twice: map[pathNode]bool{}, loaded: map[gpuAt]bool{}, loose: map[gpuAt]bool{}, named: map[string]bool{}, asks: map[gpuAt]int{}, claims: map[gpuAt]bool{}, beats: map[string]bool{}, asked: map[pathNode]bool{}}
+	h := &hostGPU{ix: ix, unknown: map[gpuAt]bool{}, usage: map[nodeGPU][]time.Time{}, held: map[holder]map[int]bool{}, excused: map[*TRec]excuse{}, rounds: map[string][]time.Time{}, ends: map[string][]ended{}, aware: map[string]bool{}, present: map[daemonProc]bool{}, allowed: map[pathNode]*leftOut{}, twice: map[pathNode]bool{}, loaded: map[gpuAt]bool{}, loose: map[gpuAt]bool{}, named: map[string]bool{}, asks: map[gpuAt]int{}, claims: map[gpuAt]bool{}, beats: map[string]bool{}, noPod: map[string]bool{}, noDCGM: map[string][]time.Time{}, asked: map[pathNode]bool{}}
+	lasting := ix.lastingLoad()
 	// Every round counts, also one in which there was nothing to report:
 	// whoever comes first on an idle node was not there at the start.
 	times, starts, partial := map[string][]time.Time{}, map[string][]time.Time{}, map[string][]time.Time{}
@@ -115,8 +122,10 @@ func newHostGPU(ix *index) *hostGPU {
 		h.holds(r, ix.keys[i])
 		// A record without a value says nothing about the load, unless it says
 		// that there was load and not whose.
-		if r.Type == telemetry.TypeGPUUsage && (r.GPUUtilPercent != nil || r.FBUsedMiB != nil || r.ZeroUnknown) {
-			if gpu, err := strconv.Atoi(r.GPU); err == nil {
+		// One without a pod also shows that the GPU was sampled when it has no
+		// value; what that leaves unjudged is said by blankUse.
+		if r.Type == telemetry.TypeGPUUsage && (r.GPUUtilPercent != nil || r.FBUsedMiB != nil || r.ZeroUnknown || r.NoPod) {
+			if gpu, ok := usageGPU(r); ok {
 				k := nodeGPU{r.Node, gpu}
 				h.usage[k] = append(h.usage[k], r.Time)
 			}
@@ -124,9 +133,14 @@ func newHostGPU(ix *index) *hostGPU {
 		if r.Type == telemetry.TypeGPUProcess && r.SlurmJob != "" {
 			h.aware[r.Node] = true
 		}
+		h.noPod[r.Node] = h.noPod[r.Node] || r.Type == telemetry.TypeGPUUsage && r.NoPod
 		used := r.GPUUtilPercent != nil && *r.GPUUtilPercent >= ix.cfg.MinUtil || r.FBUsedMiB != nil && *r.FBUsedMiB >= max(ix.cfg.MinFBMiB, anomaly.BusyFBMiB)
+		// On a Slurm node, use that no pod is named for counts once it lasted.
+		if r.NoPod && !ix.inventory(r.Node) {
+			used = lasting[r]
+		}
 		if r.Type == telemetry.TypeGPUUsage && (used || r.ZeroUnknown) {
-			if gpu, err := strconv.Atoi(r.GPU); err == nil {
+			if gpu, ok := usageGPU(r); ok {
 				h.loaded[gpuAt{r.Node, gpu, r.Time.Unix()}] = true
 				if r.ZeroUnknown {
 					h.unknown[gpuAt{r.Node, gpu, r.Time.Unix()}] = true
@@ -157,6 +171,9 @@ func newHostGPU(ix *index) *hostGPU {
 		r := &ix.ds.Beats[i]
 		times[r.Node] = append(times[r.Node], r.Time)
 		h.beats[r.Node] = true
+		if r.Heartbeat.Sources[telemetry.SourceDCGM] == telemetry.StateError {
+			h.noDCGM[r.Node] = append(h.noDCGM[r.Node], r.Time)
+		}
 		if r.Heartbeat.Seq == 1 {
 			starts[r.Node] = append(starts[r.Node], r.Time)
 		}
@@ -166,6 +183,9 @@ func newHostGPU(ix *index) *hostGPU {
 		until[node] = startSpans(slices.Clone(ts), starts[node], partial[node])
 	}
 	h.collectEnds(times)
+	for _, down := range h.noDCGM {
+		slices.SortFunc(down, time.Time.Compare)
+	}
 	for _, seen := range h.usage {
 		slices.SortFunc(seen, time.Time.Compare)
 	}
@@ -240,8 +260,13 @@ func (h *hostGPU) holds(r *TRec, k wkey) {
 }
 
 // lingerRounds is how many rounds after a job or pod ended its GPUs may still
-// show its use: dcgm-exporter collects less often than it might be read.
-const lingerRounds = 2
+// show its use: dcgm-exporter collects less often than it might be read. With
+// short rounds that is lingerTime, as a sample was seen to stay for about 31 s
+// after its job ended.
+const (
+	lingerRounds = 2
+	lingerTime   = 45 * time.Second
+)
 
 type ended struct {
 	at  time.Time
@@ -284,7 +309,7 @@ func (h *hostGPU) justEnded(node, kind string, t time.Time) []*Job {
 	i, _ := slices.BinarySearchFunc(rounds, t.Add(sameRound), time.Time.Compare)
 	var from time.Time
 	if i > lingerRounds {
-		from = rounds[i-1-lingerRounds].Add(-sameRound)
+		from = minTime(rounds[i-1-lingerRounds].Add(-sameRound), t.Add(-lingerTime))
 	}
 	k, _ := slices.BinarySearchFunc(ends, from, func(e ended, t time.Time) int { return e.at.Compare(t) })
 	var out []*Job
@@ -459,6 +484,108 @@ func daemonOf(r *TRec) (daemonProc, bool) {
 		return daemonProc{}, false
 	}
 	return daemonProc{r.Node, *r.PID, r.Exe}, true
+}
+
+// usageGPU is the number of the GPU of a usage record, as processes name it.
+// A record without a pod may give the driver's own number.
+func usageGPU(r *TRec) (int, bool) {
+	if r.NoPod {
+		return gpuNumber(r)
+	}
+	n, err := strconv.Atoi(r.GPU)
+	return n, err == nil
+}
+
+// byPath reports whether r is taken for NVIDIA's daemon by its path alone: on a
+// Slurm node whose load is recorded, where load is a finding of its own. So a
+// daemon that was restarted is one too, unless more than one process ran under
+// the path at once.
+func (h *hostGPU) byPath(r *TRec) bool {
+	k, ok := daemonOf(r)
+	if !ok || !confirmedDaemon(r) || h.ix.inventory(r.Node) || !h.noPod[r.Node] {
+		return false
+	}
+	at := pathNode{k.node, k.exe}
+	h.asked[at] = true
+	return !h.twice[at]
+}
+
+// standsBy reports whether the daemon r can be left out: the load of every GPU
+// it holds was recorded around its round, or the exporter gave nothing then,
+// which XLR-040 reports. unchecked are the GPUs of the latter.
+func (h *hostGPU) standsBy(r *TRec) (ok bool, unchecked []int) {
+	if !h.byPath(r) {
+		return false, nil
+	}
+	if unchecked = h.unrecorded(r); len(unchecked) == 0 {
+		return true, nil
+	}
+	down := h.noDCGM[r.Node]
+	i, _ := slices.BinarySearchFunc(down, r.Time.Add(-sameRound), time.Time.Compare)
+	return i < len(down) && !down[i].After(r.Time.Add(sameRound)), unchecked
+}
+
+// daemonUnits are the services NVIDIA's own files put each daemon in
+// (docs/telemetry-schema.md#systemd-unit). They count only for a system
+// account: a service keeps everything it starts, so users can sit in others.
+var daemonUnits = map[string][]string{
+	"/usr/bin/nvidia-persistenced": {"nvidia-persistenced.service"},
+	"/usr/bin/nv-hostengine":       {"nvidia-dcgm.service", "dcgm.service"},
+	"/usr/bin/dcgm-exporter":       {"nvidia-dcgm-exporter.service"},
+	"/usr/bin/nv-fabricmanager":    {"nvidia-fabricmanager.service"},
+}
+
+// confirmedDaemon reports whether the record itself shows that r is NVIDIA's
+// daemon: the node's file, outside every job and pod, run by root or by a
+// system account in the daemon's own service. What is missing counts against.
+func confirmedDaemon(r *TRec) bool {
+	if !r.ExeVerified || r.Cgroup != telemetry.CgroupHost || r.SlurmJob != "" || r.PodUID != "" || r.Pod != "" || r.Namespace != "" || r.Container != "" || r.ContainerID != "" || r.UID == nil {
+		return false
+	}
+	uid := *r.UID
+	units, daemon := daemonUnits[r.Exe]
+	return daemon && (uid == 0 || uid > 0 && uid < telemetry.FirstUserUID && slices.Contains(units, r.SystemdUnit))
+}
+
+// piecesAddUp reports whether a GPU that r holds showed, in all the time no
+// GPU job held its Slurm node, as much load as counts as use. A daemon that is
+// only there from the start is then not left out, however short the pieces.
+// A confirmed one is left out before this is asked.
+func (h *hostGPU) piecesAddUp(r *TRec) bool {
+	if h.ix.inventory(r.Node) {
+		return false
+	}
+	if h.idleLoad == nil {
+		h.idleLoad = map[nodeGPU]time.Duration{}
+		ix := h.ix
+		for i := range ix.ds.Telemetry {
+			u := &ix.ds.Telemetry[i]
+			if u.Type != telemetry.TypeGPUUsage || !u.NoPod || u.Pod != "" || ix.inventory(u.Node) ||
+				u.GPUUtilPercent == nil || *u.GPUUtilPercent < max(unnamedMinUtil, ix.cfg.MinUtil) {
+				continue
+			}
+			g, ok := gpuNumber(u)
+			if !ok {
+				continue
+			}
+			near := lingerTime
+			if n := ix.nodes[u.Node]; n != nil {
+				near = max(near, lingerRounds*n.Interval)
+			}
+			// Neither a job's own load nor what is left of it counts.
+			if slices.ContainsFunc(ix.slurmAt(u.Node, u.Time.Add(-near), u.Time), func(j *Job) bool {
+				return j.GPUs != 0 && !jobEnd(j).Before(u.Time.Add(-near))
+			}) {
+				continue
+			}
+			series := ix.series(gpuID{u.Node, u.GPU})
+			h.idleLoad[nodeGPU{u.Node, g}] += series.worth(series.sampleIndex(u.Time))
+		}
+	}
+	minors, _ := deviceGPUs(r)
+	return slices.ContainsFunc(minors, func(g int) bool {
+		return h.idleLoad[nodeGPU{r.Node, g}] >= unnamedMinSpan-unnamedMinSpan/50
+	})
 }
 
 // from reports whether r is of a daemon that was there from the start. The
@@ -651,7 +778,7 @@ func (h *hostGPU) leaveOut(r *TRec, on ...string) {
 	at := pathNode{r.Node, r.Exe}
 	o := h.allowed[at]
 	if o == nil {
-		o = &leftOut{pids: map[int]bool{}, on: map[string]bool{}, untied: map[int]bool{}, after: map[int]bool{}, afterRounds: map[int64]bool{}, unchecked: map[int]bool{}, unnamed: map[int]bool{}}
+		o = &leftOut{pids: map[int]bool{}, on: map[string]bool{}, untied: map[int]bool{}, held: map[int]bool{}, after: map[int]bool{}, afterRounds: map[int64]bool{}, unchecked: map[int]bool{}, unnamed: map[int]bool{}}
 		h.allowed[at] = o
 	}
 	o.records++
@@ -663,11 +790,15 @@ func (h *hostGPU) leaveOut(r *TRec, on ...string) {
 		}
 	}
 	o.pids[k.pid] = true
+	minors, _ := deviceGPUs(r)
+	for _, g := range minors {
+		o.held[g] = true
+	}
 	for _, x := range on {
 		o.on[x] = true
 	}
-	// Load that names a pod has an owner; so does none on an idle Slurm node,
-	// where any load is a finding and never gets here.
+	// Load that names a pod has an owner. Load on an idle Slurm node has none,
+	// and gets here only where it is a finding of its own.
 	for _, g := range h.under(r) {
 		at := gpuAt{r.Node, g, r.Time.Unix()}
 		switch {
@@ -706,6 +837,15 @@ func (h *hostGPU) notes() []string {
 			}
 			if len(o.untied) > 0 {
 				line += "; load on GPU " + gpuList(sortedGPUs(o.untied)) + " could not be tied to an allocation"
+			}
+			var loads []string
+			for _, g := range sortedGPUs(o.held) {
+				if d := h.unexplained[at.node][g]; d > 0 {
+					loads = append(loads, fmt.Sprintf("GPU %d for %s in all", g, d.Round(time.Second)))
+				}
+			}
+			if len(loads) > 0 {
+				line += "; load that no job or process explains: " + examples(loads)
 			}
 			if len(o.afterRounds) > 0 {
 				var on []string

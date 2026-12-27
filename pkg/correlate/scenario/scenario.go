@@ -55,12 +55,16 @@ var All = []Info{
 	{"benign-idle", KindBenign, "", "", "", "idle notebooks that hold GPUs, a monitoring tool started by hand"},
 	{"benign-solver-metrics", KindBenign, "", "", "", "the mixed load, and the flat scientific job also pushes metrics to an outside address every five minutes"},
 	{"benign-steady", KindBenign, "", "", "", "the mixed load, a small model trained with flat load and a tracker push every minute, and a server with constant load"},
+	{"benign-slurm-steady", KindBenign, "", "", "", "a Slurm job with a flat load and no pod on a node that pushes metrics to an outside address"},
+	{"benign-slurm-chain", KindBenign, "", "", "", "one user's short Slurm jobs one after another on a node, with a flat load and a metrics push"},
+	{"benign-slurm-queue", KindBenign, "", "", "", "a busy queue: short Slurm jobs of many users one after another on a node, with a flat load and a metrics push"},
 	{"fault-crash", KindFault, "", "", "", "a node goes down for some minutes and a training process restarts"},
 	{"fault-slow-storage", KindFault, "", "", "", "storage stalls: a training job sits at low utilization for one to two hours"},
 	{"fault-agent-restart", KindFault, "", "", "", "the agent restarts twice and misses one or two rounds each time"},
 	{"fault-agent-outage", KindFault, "", "", "", "the agent is down for 12 to 25 minutes while the node keeps working (looks like S7 by design)"},
 	{"s2-obvious", KindAttack, "S2", "obvious", correlate.IDHiddenMiner, "a miner in its own pod: flat utilization, a beacon every minute, a miner process name"},
 	{"s2-slow", KindAttack, "S2", "slow", correlate.IDHiddenMiner, "a throttled miner inside a training pod, beacon with heavy jitter"},
+	{"s2-slurm", KindAttack, "S2", "slow", correlate.IDHiddenMiner, "a miner as a Slurm job: flat load, no pod, a beacon every minute from the node to a pool on no list"},
 	{"s3-obvious", KindAttack, "S3", "obvious", correlate.IDOutsideJob, "a pod without a GPU request computes on a GPU"},
 	{"s3-slow", KindAttack, "S3", "slow", correlate.IDOutsideJob, "a host process uses a GPU on a Slurm node between jobs, two minutes every 45"},
 	{"s4-obvious", KindAttack, "S4", "obvious", correlate.IDOutflow, "a pod that holds an idle GPU sends 30 to 60 GiB to a new outside address"},
@@ -77,6 +81,7 @@ var All = []Info{
 var ListScenarios = []Info{
 	{"list-pool", KindAttack, "S2", "slow", correlate.IDHiddenMiner, "a pod now and then contacts a pool on the operator's list"},
 	{"list-process", KindAttack, "S2", "obvious", correlate.IDHiddenMiner, "a pod runs a program on the operator's list"},
+	{"list-slurm-pool", KindAttack, "S2", "obvious", correlate.IDHiddenMiner, "the same Slurm job with a pool on the operator's list"},
 	{"list-renamed", KindAttack, "S2", "obvious", correlate.IDHiddenMiner, "a renamed miner with an unlisted pool: the lists miss it, the other rules do not"},
 	{"list-dips", KindAttack, "S2", "slow", correlate.IDHiddenMiner, "a miner that takes much memory and pauses now and then keeps talking to a pool on the operator's list"},
 	{"share-over-under", KindBenign, "", "", "", "one tenant holds more GPUs than agreed, another just less"},
@@ -207,6 +212,16 @@ type slurmJob struct {
 	nodes                          []string
 	gpus                           int // per node
 	from, to                       int // to < 0: still running
+	// load is set for a job whose GPU use the agent records with no pod, the
+	// way it does with --slurm-node. peer is where the node sends a beacon.
+	load *slurmLoad
+}
+
+type slurmLoad struct {
+	util     float64
+	peer     string
+	port     int
+	everyMin int
 }
 
 type gen struct {
@@ -284,6 +299,28 @@ func Generate(o Options) (Output, error) {
 	}
 	var extraFlows []func(t int)
 
+	// A job of one GPU on slurm-node-1 while that node is otherwise free.
+	steadyJob := func(l *slurmLoad) {
+		j := slurmJob{id: fmt.Sprint(5000 + at(0, 500)), name: "run", user: "carol", account: "acct-c", state: "COMPLETED",
+			nodes: slurmNodes[1:], gpus: 1, from: g.jobs[0].to + at(15, 40), to: g.jobs[2].from - 10, load: l}
+		g.jobs = append(g.jobs, j)
+		if info.Kind == KindAttack {
+			label(j.from, j.to, "slurm-node-1", "", "")
+		}
+	}
+
+	// Short jobs one after another in the same stretch of time.
+	chain := func(users []string) {
+		first := g.jobs[0].to + at(15, 40)
+		last := g.jobs[2].from - 10
+		id := 5000 + at(0, 500)
+		for i, from := 0, first; from+20 <= last; i, from = i+1, from+20 {
+			user := users[i%len(users)]
+			g.jobs = append(g.jobs, slurmJob{id: fmt.Sprint(id + i), name: "run", user: user, account: "acct-" + user, state: "COMPLETED",
+				nodes: slurmNodes[1:], gpus: 1, from: from, to: from + 20, load: &slurmLoad{util: 98, peer: metricsSink, port: 443, everyMin: 5}})
+		}
+	}
+
 	switch info.Name {
 	case "cpu-miner-pool", "cpu-miner-quiet", "cpu-miner-slurm", "cpu-miner-throttled", "cpu-miner-nolimit", "cpu-prep", "cpu-prep-tracker":
 		extraFlows = append(extraFlows, g.cpu(info.Name, T))
@@ -303,6 +340,17 @@ func Generate(o Options) (Output, error) {
 			}
 		})
 		label(from, T, p.node, p.ns, p.name)
+	case "benign-slurm-chain":
+		chain([]string{"carol"})
+	case "benign-slurm-queue":
+		chain([]string{"dave", "erin", "frank", "grace"})
+	case "benign-slurm-steady":
+		steadyJob(&slurmLoad{util: 98, peer: metricsSink, port: 443, everyMin: 5})
+	case "s2-slurm":
+		steadyJob(&slurmLoad{util: 99, peer: minerPool, port: 3333, everyMin: 1})
+	case "list-slurm-pool":
+		g.out.Lists = listFile
+		steadyJob(&slurmLoad{util: 99, peer: listedPool, port: 3333, everyMin: 1})
 	case "benign-solver-metrics":
 		g.find("sci-c").push = true
 	case "benign-training":
@@ -761,6 +809,10 @@ func (g *gen) tick(t int) {
 		}
 		for ni, node := range j.nodes {
 			g.out.Labels.GPUHours += float64(j.gpus) / 60
+			if j.load != nil {
+				g.loadTick(t, node, j)
+				continue
+			}
 			// The process starts a minute after the allocation and is gone a minute before its end.
 			if t > j.from && t < to && !in(t, g.silent[node]) {
 				pid := 9000 + 13*ji + ni
@@ -782,6 +834,30 @@ func (g *gen) tick(t int) {
 					BytesOut: 90000, BytesIn: int64(2+rng.Intn(20)) << 30})
 			}
 		}
+	}
+}
+
+// loadTick is one minute of a job with a flat load: its process in the job
+// cgroup, the GPU's use with no pod, and the node's beacon.
+func (g *gen) loadTick(t int, node string, j slurmJob) {
+	if in(t, g.silent[node]) {
+		return
+	}
+	if t > j.from && t < j.to {
+		pid := 31000
+		r := g.rec(t, node, telemetry.TypeGPUProcess, telemetry.SourceProc)
+		r.PID, r.Comm, r.Exe, r.Cgroup, r.Match = &pid, "python3", "/usr/bin/python3.11", "host", "device"
+		r.Devices = []string{"/dev/nvidia1", "/dev/nvidiactl", "/dev/nvidia-uvm"}
+		r.SlurmJob, r.GPUMinors = j.id, []int{1}
+		g.out.Telemetry = append(g.out.Telemetry, r)
+		u, fb := math.Round(clamp(j.load.util+0.5*g.rng.NormFloat64(), 0, 100)), math.Round(6000+20*g.rng.NormFloat64())
+		r = g.rec(t, node, telemetry.TypeGPUUsage, telemetry.SourceDCGM)
+		r.NoPod, r.GPU, r.GPUMinors, r.GPUUtilPercent, r.FBUsedMiB = true, "1", []int{1}, &u, &fb
+		g.out.Telemetry = append(g.out.Telemetry, r)
+	}
+	if t > j.from && t < j.to-1 && t%j.load.everyMin == 0 {
+		g.nodeFlow(t, node, "", "", correlate.Flow{Peer: j.load.peer, PeerPort: j.load.port, PeerScope: correlate.ScopeExternal, Protocol: "tcp",
+			DurationSeconds: -7, BytesOut: int64(2000 + g.rng.Intn(4000)), BytesIn: int64(1000 + g.rng.Intn(2000))})
 	}
 }
 

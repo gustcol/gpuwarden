@@ -169,6 +169,7 @@ func Analyze(recs []telemetry.Record, cfg Config) []Finding {
 // AnalyzeDeclared is Analyze that also returns the pods it did not report
 // because of Config.PlatformNamespaces.
 func AnalyzeDeclared(recs []telemetry.Record, cfg Config) ([]Finding, []PlatformPod) {
+	recs = withPods(recs)
 	d := DefaultConfig()
 	if cfg.Window <= 0 {
 		cfg.Window = d.Window

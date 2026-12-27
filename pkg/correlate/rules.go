@@ -4,6 +4,7 @@
 package correlate
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"math"
@@ -79,6 +80,8 @@ type outsideSubject struct {
 }
 
 type outsideAcc struct {
+	unnamed     []*TRec // samples that name no pod, not yet counted
+	procs       []*TRec // processes outside every pod
 	times       map[int64]time.Time
 	gpuRefs     []Ref
 	hostRefs    []Ref
@@ -88,7 +91,8 @@ type outsideAcc struct {
 	names       []string
 	hint        string // what a platform pod looks like, or why a declared one is reported
 	pid         *int
-	gpu         string
+	gpus        []string
+	unplaced    bool     // see alsoSeen
 	missing     string   // a statement that a job missing from sacct would undo
 	weak        bool     // the reason is what is left without that statement
 	whose       bool     // a GPU job holds the node, and which GPU is not known
@@ -97,10 +101,18 @@ type outsideAcc struct {
 	blind       blindGPUs
 }
 
+// addGPU lists a GPU of the finding, in the order of their numbers.
+func (a *outsideAcc) addGPU(gpu string) {
+	byNumber := func(x, y string) int { return cmp.Or(cmp.Compare(len(x), len(y)), strings.Compare(x, y)) }
+	if i, found := slices.BinarySearchFunc(a.gpus, gpu, byNumber); !found && gpu != "" {
+		a.gpus = slices.Insert(a.gpus, i, gpu)
+	}
+}
+
 func ruleOutsideJob(ix *index) ruleOut {
 	accs := map[outsideSubject]*outsideAcc{}
 	var order []outsideSubject
-	var noSched, noInventory, claims, noCount, conflict, byName, shared, unlistedJob, brief, unproven int
+	var noSched, noInventory, claims, noCount, conflict, byName, useUnjudged, shared, unlistedJob, brief, unproven int
 	var unlistedNames []string
 	// By job and node: the rounds in which a job that sacct gives no GPU held
 	// one.
@@ -148,6 +160,14 @@ func ruleOutsideJob(ix *index) ruleOut {
 
 	// The periods for which the sacct output is stated to list every job.
 	seen := ix.sacctSeen()
+	// Why load on a node that no job with a GPU holds is outside a job. It is
+	// asked only for the load that a finding is made of.
+	loadReason := func(r *TRec) (reason string, refs []Ref, found bool) {
+		if jobs := ix.slurmAt(r.Node, r.Time, r.Time); len(jobs) > 0 {
+			return fmt.Sprintf("the Slurm job(s) that hold %s at that time (%s) were allocated no GPU", r.Node, jobIDs(jobs)), []Ref{jobs[0].Ref}, true
+		}
+		return fmt.Sprintf("no Slurm job in the sacct file holds %s at that time", r.Node), ix.nearestJobs(r.Node, r.Time), false
+	}
 
 	// With scontrol input, some records are judged per GPU.
 	var slurm *slurmGPU
@@ -168,6 +188,40 @@ func ruleOutsideJob(ix *index) ruleOut {
 		}
 		switch r.Type {
 		case telemetry.TypeGPUUsage:
+			if r.NoPod && !inPod {
+				// With scontrol input this is judged per GPU, unless no job
+				// on the node holds one. Memory alone is
+				// no sign of use: an idle GPU has some reserved.
+				if (slurm != nil && !slurm.toNode[i]) || r.GPUUtilPercent == nil || *r.GPUUtilPercent < ix.cfg.MinUtil || *r.GPUUtilPercent <= 0 || ix.inventory(r.Node) {
+					continue
+				}
+				// Too little to be use is not "not judged": see realUse.
+				weak := *r.GPUUtilPercent < unnamedMinUtil
+				if !ix.hasSacct {
+					if !weak {
+						noSched++
+					}
+					continue
+				}
+				jobs := ix.slurmAt(r.Node, r.Time, r.Time)
+				covered, unsure := false, false
+				for _, j := range jobs {
+					covered = covered || (!j.Conflict && j.GPUs > 0)
+					unsure = unsure || j.Conflict || j.GPUs < 0 || !ix.sacctHasGPU
+				}
+				if covered {
+					continue
+				}
+				if unsure {
+					if !weak {
+						useUnjudged++
+					}
+					continue
+				}
+				a := get(outsideSubject{wkey{Node: r.Node}, true})
+				a.unnamed = append(a.unnamed, r)
+				continue
+			}
 			used := (r.GPUUtilPercent != nil && *r.GPUUtilPercent >= ix.cfg.MinUtil) || (r.FBUsedMiB != nil && *r.FBUsedMiB >= ix.cfg.MinFBMiB)
 			if inPod && !used && r.ZeroUnknown && !unknownSeen[k] {
 				if _, _, _, ok := judgePod(k, r.Time); ok {
@@ -186,7 +240,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 			a.schedReason, a.schedRefs, a.schedFound = reason, refs, found
 			a.gpuRefs = append(a.gpuRefs, r.Ref)
 			a.times[r.Time.Unix()] = r.Time
-			a.gpu = r.GPU
+			a.addGPU(r.GPU)
 		case telemetry.TypeGPUProcess:
 			var reason string
 			var refs []Ref
@@ -276,7 +330,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 						continue
 					} else {
 						switch {
-						case host.fromStart(r) && !host.overGivenBesideJob(r, jobs):
+						case host.stays(r) && !host.overGivenBesideJob(r, jobs):
 							host.besideJob(r, fmt.Sprintf("GPU %s while job(s) %s hold the node", gpuList(gpus), jobIDs(withGPU)))
 							continue
 						case len(r.GPUMinors) == 0 && r.Match != telemetry.MatchPath || !host.aware[r.Node]:
@@ -320,7 +374,14 @@ func ruleOutsideJob(ix *index) ruleOut {
 				// NVIDIA's daemons run outside every pod, on a node no job holds
 				// too. Without scheduler data there is nothing to leave out.
 				if ix.inventory(r.Node) || ix.hasSacct {
-					if !host.underLoad(r, ix.inventory(r.Node), jobs) && host.daemon(r) {
+					// Where load is recorded, it is the finding, and the daemon
+					// is named in it.
+					if ok, unchecked := host.standsBy(r); ok {
+						host.leaveOut(r)
+						host.uncheck(r, unchecked)
+						continue
+					}
+					if !host.underLoad(r, ix.inventory(r.Node), jobs) && !host.piecesAddUp(r) && host.daemon(r) {
 						continue
 					}
 					if host.more(r) {
@@ -387,6 +448,9 @@ func ruleOutsideJob(ix *index) ruleOut {
 				a.twice = append(a.twice, twice)
 			}
 			a.hostRefs = append(a.hostRefs, r.Ref)
+			if s.Host {
+				a.procs = append(a.procs, r)
+			}
 			a.times[r.Time.Unix()] = r.Time
 			if name := procName(r); !contains(a.names, name) {
 				a.names = append(a.names, name)
@@ -396,23 +460,62 @@ func ruleOutsideJob(ix *index) ruleOut {
 	}
 
 	var out ruleOut
-	for _, s := range order {
-		a := accs[s]
+	var allowed *allowedRounds
+	var quiet quietUse
+	daemon := ix.daemons()
+	beside := &standby{ix: ix, is: daemon}
+	// passing are processes that were seen too little during the load to say
+	// anything about it, and note is what its finding says of them.
+	emit := func(s outsideSubject, a *outsideAcc, use []*TRec, lasted time.Time, passing map[*TRec]bool, noted []string) {
+		hostTimes := sortedTimes(a.times)
+		for _, r := range use {
+			switch {
+			case !seen.covers(r.Time, r.Time, ix.cfg.Skew):
+				if a.missing == "" {
+					a.missing, _, _ = loadReason(r)
+				}
+			case a.schedReason == "" || a.weak:
+				a.schedReason, a.schedRefs, a.schedFound = loadReason(r)
+				a.weak = false
+			}
+		}
+		allowedOnly := false
+		if len(use) > 0 {
+			if allowed == nil {
+				allowed = ix.allowedRounds(daemon)
+			}
+			allowedOnly = len(a.hostRefs) == 0 && !a.unplaced
+			for _, r := range use {
+				a.gpuRefs = append(a.gpuRefs, r.Ref)
+				a.times[r.Time.Unix()] = r.Time
+				a.addGPU(r.GPU)
+				allowedOnly = allowedOnly && allowed.only(r, passing)
+			}
+		}
 		if len(a.times) < ix.cfg.MinRounds {
 			if a.beside {
 				brief += len(a.hostRefs)
 			}
-			continue
+			return
 		}
 		ts := sortedTimes(a.times)
+		detect := ts[ix.cfg.MinRounds-1]
+		if !lasted.IsZero() {
+			// Load alone is seen for what it is only once it has lasted.
+			detect = lasted
+			if m := ix.cfg.MinRounds; len(hostTimes) >= m && hostTimes[m-1].Before(lasted) {
+				detect = hostTimes[m-1]
+			}
+		}
 		f := Finding{
-			Entities:     Entities{Node: s.Node, Namespace: s.Namespace, Pod: s.Pod, Tenant: s.Namespace, GPU: a.gpu},
+			Entities:     Entities{Node: s.Node, Namespace: s.Namespace, Pod: s.Pod, Tenant: s.Namespace, GPU: strings.Join(a.gpus, ",")},
 			Window:       Window{ts[0], ts[len(ts)-1]},
-			DetectableAt: ts[ix.cfg.MinRounds-1],
+			DetectableAt: detect,
 		}
 		if a.hint != "" {
 			f.Notes = append(f.Notes, a.hint)
 		}
+		f.Notes = append(f.Notes, noted...)
 		if a.whose {
 			f.Notes = append(f.Notes, "without --scontrol-jobs it is not known which GPU each job was given, so not known whose GPU the process held")
 		}
@@ -420,8 +523,17 @@ func ruleOutsideJob(ix *index) ruleOut {
 		for _, path := range a.twice {
 			f.Notes = append(f.Notes, "more than one process ran under "+path+" at once, so none of them was taken for the daemon")
 		}
-		if len(a.names) == 1 {
-			f.Entities.Process, f.Entities.PID = a.names[0], a.pid
+		names, one, pid := causeFirst(a.names, a.procs)
+		if one {
+			f.Entities.Process, f.Entities.PID = names[0], cmp.Or(pid, a.pid)
+		}
+		if n := ix.addedUp(use); n > 1 {
+			f.Notes = append(f.Notes, fmt.Sprintf("this load adds up %d stretches within an hour, none of them long enough to count alone; a health check that runs after jobs gives the same, and naming its program with --host-allow rates it low, not away, which --fail-on medium lets through", n))
+		}
+		if s.Host && len(use) > 0 {
+			if note := beside.note(s.Node, a.gpus, ts[0], ts[len(ts)-1]); note != "" && !slices.ContainsFunc(a.procs, func(p *TRec) bool { _, ok := daemonOf(p); return ok }) {
+				f.Notes = append(f.Notes, note)
+			}
 		}
 		if a.missing != "" && (a.schedReason == "" || a.weak) {
 			f.Notes = append(f.Notes, a.missing+"; "+unlisted)
@@ -439,17 +551,79 @@ func ruleOutsideJob(ix *index) ruleOut {
 			}
 		}
 		if len(a.gpuRefs) > 0 {
-			f.Evidence = append(f.Evidence, ix.evidence(GPU, fmt.Sprintf("GPU memory or utilization was attributed to the pod in %d samples", len(a.gpuRefs)), a.gpuRefs))
+			what := "GPU memory or utilization was attributed to the pod in %d samples"
+			if s.Host {
+				what = "the GPU was utilized in %d samples that name no pod"
+			}
+			f.Evidence = append(f.Evidence, ix.evidence(GPU, fmt.Sprintf(what, len(a.gpuRefs)), a.gpuRefs))
 		}
 		if len(a.hostRefs) > 0 {
-			what := "process " + a.names[0]
-			if len(a.names) > 1 {
+			what := "process " + names[0]
+			if len(names) > 1 {
 				// Counted per node: a process that changes its name every round is still one use.
-				what = fmt.Sprintf("processes under %d names (%s)", len(a.names), some(a.names))
+				what = fmt.Sprintf("processes under %d names (%s)", len(names), some(names))
 			}
-			f.Evidence = append(f.Evidence, ix.evidence(Host, fmt.Sprintf("%s held an NVIDIA device in %d rounds", what, len(ts)), a.hostRefs))
+			rounds := len(ts)
+			if s.Host {
+				// The rounds of load that no process was seen in do not count.
+				seen := map[int64]bool{}
+				for _, p := range a.procs {
+					seen[p.Time.Unix()] = true
+				}
+				rounds = len(seen)
+			}
+			f.Evidence = append(f.Evidence, ix.evidence(Host, fmt.Sprintf("%s held an NVIDIA device in %d rounds", what, rounds), a.hostRefs))
+		}
+		// A program at the path of NVIDIA's daemon is rated as before load was
+		// recorded without a pod: the load does not raise it.
+		f.daemonsOnly = len(a.procs) > 0 &&
+			!slices.ContainsFunc(a.procs, func(p *TRec) bool { _, ok := daemonOf(p); return !ok })
+		if allowedOnly {
+			// Not silenced: a monitor that always holds the GPU would then
+			// hide every process that is not seen.
+			f.thin = true
+			f.Notes = append(f.Notes, "the only processes seen holding the GPU at those times are on --host-allow")
 		}
 		out.findings = append(out.findings, f)
+	}
+	for _, s := range order {
+		a := accs[s]
+		// NVIDIA's daemons hold every GPU. One that is still a finding here
+		// stays one, and says nothing about the load: it is not joined to it
+		// and lets none of it past the limits of realUse.
+		own := slices.DeleteFunc(slices.Clone(a.procs), daemon)
+		held, alone := ix.byProcess(a.unnamed, own)
+		use, lasted := ix.realUse(alone)
+		counted := ix.heldUse(held)
+		all := append(slices.Clone(counted), use...)
+		// Load and processes that have nothing to do with each other are two
+		// findings, each with its own rounds. Together, a process seen once
+		// would be named for load of another time or GPU.
+		apart := len(a.procs) > 0 && len(all) > 0 && !ix.duringLoad(own, all)
+		if apart {
+			// No process explains this load, so none of it is let past the
+			// limits of realUse.
+			all, lasted = ix.realUse(a.unnamed)
+			quiet.add(ix, a.unnamed, all)
+		} else {
+			quiet.add(ix, alone, use)
+			quiet.add(ix, held, counted)
+		}
+		var passing map[*TRec]bool
+		var noted []string
+		if apart {
+			emit(s, a, nil, time.Time{}, nil, nil)
+			passing = map[*TRec]bool{}
+			for _, p := range a.procs {
+				passing[p] = true
+			}
+			other := &outsideAcc{times: map[int64]time.Time{}}
+			if len(all) > 0 {
+				noted, other.unplaced = ix.alsoSeen(own, all)
+			}
+			a, s.Host = other, true
+		}
+		emit(s, a, all, lasted, passing, noted)
 	}
 	if slurm != nil {
 		out.findings = append(out.findings, slurm.findings()...)
@@ -457,6 +631,16 @@ func ruleOutsideJob(ix *index) ruleOut {
 		out.notes, out.unjudged = append(out.notes, notes...), append(out.unjudged, unjudged...)
 	} else if ix.ds.scontrol.given {
 		out.unjudged = append(out.unjudged, "the scontrol input was not used: it needs the sacct output to say which job held which node")
+	}
+	// Without a scheduler the samples are already said to be not judged.
+	if ix.hasSacct {
+		var notes []string
+		notes, host.unexplained = ix.unexplainedLoad()
+		out.notes = append(out.notes, notes...)
+		ix.blankUse(&out, daemon)
+	}
+	if note := quiet.note(ix); note != "" {
+		out.notes = append(out.notes, note)
 	}
 	out.platformPods = anomaly.SortPlatformPods(declared)
 	if note := anomaly.PlatformNote(declared); note != "" {
@@ -467,6 +651,9 @@ func ruleOutsideJob(ix *index) ruleOut {
 			byName, strings.Join(ix.refs(byNameRefs), ", ")))
 	}
 	out.notes = append(out.notes, host.notes()...)
+	if note := ix.heldMemory(daemon); note != "" {
+		out.notes = append(out.notes, note)
+	}
 	if shared > 0 {
 		out.notes = append(out.notes, fmt.Sprintf("%d record(s) of job processes on nodes that two or more GPU jobs shared were not checked for whose GPU they held, which takes --scontrol input", shared))
 	}
@@ -504,6 +691,9 @@ func ruleOutsideJob(ix *index) ruleOut {
 	if noInventory > 0 {
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d record(s) from rounds in which the pod inventory was not read were not judged", noInventory))
 	}
+	if useUnjudged > 0 {
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d GPU sample(s) with no pod were not judged, because sacct gives no usable GPU count for a job on the node at that time", useUnjudged))
+	}
 	if claims > 0 {
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d record(s) of pods with DRA claims that could not be resolved were not judged, because their GPU request is unknown (see ANM-007)", claims))
 	}
@@ -516,6 +706,518 @@ func ruleOutsideJob(ix *index) ruleOut {
 	ix.reportUnmeasured(&out, unknownUse)
 	out.withheld()
 	return out
+}
+
+// Use of a GPU that names no pod and that no process explains is use when it
+// is at least unnamedMinUtil and its busy rounds add up to unnamedMinSpan within
+// unnamedWindow. An idle GPU reads a few percent now and then, and a health
+// check runs for a minute or two. The numbers are assumptions that no cluster
+// has confirmed yet.
+const (
+	unnamedMinUtil = 10
+	unnamedMinSpan = 5 * time.Minute
+	// Busy samples further apart than this are not one stretch. A dip
+	// between two that are closer does not end it.
+	unnamedWindow = 10 * time.Minute
+)
+
+type gpuID struct{ node, gpu string }
+
+// gpuSeries is what the usage samples of one GPU say about its recording.
+type gpuSeries struct {
+	at     []time.Time     // one for each second with a sample, in order
+	local  []time.Duration // the round length around each of them
+	covers []time.Time     // rounds in which a job with a GPU held the node
+	idle   []time.Time     // rounds whose value shows no use, in order
+}
+
+// localSpan is how far to each side of a sample its round length is taken from.
+const localSpan = 10 * time.Minute
+
+// series returns what the samples of the GPU k say. All of them are read once,
+// and each GPU is worked out when it is first asked for.
+func (ix *index) series(k gpuID) *gpuSeries {
+	if g := ix.gpuSeries[k]; g != nil {
+		return g
+	}
+	if ix.gpuTimes == nil {
+		ix.gpuTimes, ix.gpuSeries = map[gpuID][]time.Time{}, map[gpuID]*gpuSeries{}
+		ix.gpuIdle = map[gpuID][]time.Time{}
+		for i := range ix.ds.Telemetry {
+			if r := &ix.ds.Telemetry[i]; r.Type == telemetry.TypeGPUUsage {
+				k := gpuID{r.Node, r.GPU}
+				ix.gpuTimes[k] = append(ix.gpuTimes[k], r.Time)
+				if r.GPUUtilPercent != nil && *r.GPUUtilPercent < max(unnamedMinUtil, ix.cfg.MinUtil) {
+					ix.gpuIdle[k] = append(ix.gpuIdle[k], r.Time)
+				}
+			}
+		}
+	}
+	at := ix.gpuTimes[k]
+	slices.SortFunc(at, time.Time.Compare)
+	at = slices.CompactFunc(at, func(a, b time.Time) bool { return a.Unix() == b.Unix() })
+	g := &gpuSeries{at: at, local: localRounds(at, ix.cfg.MinRounds)}
+	for _, t := range at {
+		if slices.ContainsFunc(ix.slurmAt(k.node, t, t), func(j *Job) bool { return !j.Conflict && j.GPUs > 0 }) {
+			g.covers = append(g.covers, t)
+		}
+	}
+	g.idle = ix.gpuIdle[k]
+	slices.SortFunc(g.idle, time.Time.Compare)
+	ix.gpuSeries[k] = g
+	return g
+}
+
+// localRounds returns the round length around each sample: the 75th percentile
+// of the gaps between the samples within localSpan of it, taking at least
+// least samples on each side where there are that many. It is not the median of
+// the whole recording, because the interval of an agent can change, and it is
+// above the median because two recorders make every other gap short. The gaps
+// around one sample are those around the one before it with a few added and
+// dropped, so they are kept sorted.
+func localRounds(at []time.Time, least int) []time.Duration {
+	out := make([]time.Duration, len(at))
+	least = min(max(least, 0), len(at))
+	gap := func(i int) time.Duration { return time.Duration(at[i+1].Unix()-at[i].Unix()) * time.Second }
+	var sorted []time.Duration // the gaps from index from to index to
+	from, to, lo, hi := 0, 0, 0, 0
+	for i, t := range at {
+		for at[lo].Before(t.Add(-localSpan)) {
+			lo++
+		}
+		for hi+1 < len(at) && !at[hi+1].After(t.Add(localSpan)) {
+			hi++
+		}
+		first, last := min(lo, max(0, i-least)), max(hi, min(len(at)-1, i+least))
+		for ; to < last; to++ {
+			j, _ := slices.BinarySearch(sorted, gap(to))
+			sorted = slices.Insert(sorted, j, gap(to))
+		}
+		for ; from < first; from++ {
+			j, _ := slices.BinarySearch(sorted, gap(from))
+			sorted = slices.Delete(sorted, j, j+1)
+		}
+		out[i] = time.Second
+		if n := len(sorted); n > 0 {
+			out[i] = sorted[min(n-1, n*3/4)]
+		}
+	}
+	return out
+}
+
+// sampleIndex is the place in at of the second of t.
+func (g *gpuSeries) sampleIndex(t time.Time) int {
+	i, _ := slices.BinarySearchFunc(g.at, t.Unix(), func(a time.Time, b int64) int { return cmp.Compare(a.Unix(), b) })
+	return i
+}
+
+// worth is how much time one busy sample stands for: the time to the next
+// sample, and no more than the round length around it, so that a sample before
+// an outage is not worth the outage.
+func (g *gpuSeries) worth(i int) time.Duration {
+	if i+1 < len(g.at) {
+		return min(g.at[i+1].Sub(g.at[i]), g.local[i])
+	}
+	return g.local[i]
+}
+
+// busyByGPU groups the samples that show use, each group in time order.
+func (ix *index) busyByGPU(recs []*TRec) map[gpuID][]*TRec {
+	busy := map[gpuID][]*TRec{}
+	for _, r := range recs {
+		if r.GPUUtilPercent != nil && *r.GPUUtilPercent >= max(unnamedMinUtil, ix.cfg.MinUtil) {
+			k := gpuID{r.Node, r.GPU}
+			busy[k] = append(busy[k], r)
+		}
+	}
+	for _, rs := range busy {
+		slices.SortStableFunc(rs, func(a, b *TRec) int { return a.Time.Compare(b.Time) })
+	}
+	return busy
+}
+
+// inWindows marks the samples of every window that holds --min-rounds rounds of
+// them which are worth atLeast together, with no round of breaks in between,
+// and returns when the first one did. A window starts at a busy round, is
+// unnamedWindow long, or --min-rounds rounds where those take longer, and is
+// open at its end. rs is in time order.
+func (ix *index) inWindows(g *gpuSeries, rs []*TRec, atLeast time.Duration, breaks []time.Time, keep map[*TRec]bool) (reached time.Time) {
+	need := max(ix.cfg.MinRounds, 1)
+	broken := func(a, b time.Time) bool {
+		i, _ := slices.BinarySearchFunc(breaks, a.Add(1), time.Time.Compare)
+		return i < len(breaks) && breaks[i].Before(b)
+	}
+	for from := 0; from < len(rs); {
+		var rounds []int          // the first sample of each round, up to a break
+		sum := []time.Duration{0} // what the rounds before each are worth
+		var local []time.Duration // the round length at each
+		end := from
+		for ; end < len(rs) && (end == from || !broken(rs[end-1].Time, rs[end].Time)); end++ {
+			if end == from || rs[end].Time.Unix() != rs[end-1].Time.Unix() {
+				i := g.sampleIndex(rs[end].Time)
+				rounds, local = append(rounds, end), append(local, g.local[i])
+				sum = append(sum, sum[len(sum)-1]+g.worth(i))
+			}
+		}
+		kept := from
+		for a := 0; a+need <= len(rounds); a++ {
+			start := rs[rounds[a]].Time
+			// A second less, so that jitter does not let one more round in.
+			width := max(unnamedWindow, time.Duration(min(need, len(g.at)))*local[a]) - time.Second
+			// The first round that completes it.
+			last, _ := slices.BinarySearch(sum, sum[a]+atLeast)
+			last = max(last-1, a+need-1)
+			if last >= len(rounds) || rs[rounds[last]].Time.Sub(start) >= width {
+				continue
+			}
+			if t := rs[rounds[last]].Time; reached.IsZero() || t.Before(reached) {
+				reached = t
+			}
+			k := max(kept, rounds[a])
+			for ; k < end && rs[k].Time.Sub(start) < width; k++ {
+				keep[rs[k]] = true
+			}
+			kept = max(kept, k)
+		}
+		from = end
+	}
+	return reached
+}
+
+// heldUse keeps the samples of a GPU that a process holds which show use: the
+// lowest utilization of realUse, in --min-rounds rounds of one window. There is
+// no limit on how long it lasts, because the process is evidence of its own.
+func (ix *index) heldUse(recs []*TRec) (out []*TRec) {
+	keep := map[*TRec]bool{}
+	for k, rs := range ix.busyByGPU(recs) {
+		ix.inWindows(ix.series(k), rs, 0, nil, keep)
+	}
+	for _, r := range recs {
+		if keep[r] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// gpuNumber is the device number of the GPU of a usage sample.
+func gpuNumber(r *TRec) (int, bool) {
+	if len(r.GPUMinors) == 1 {
+		return r.GPUMinors[0], true // the driver's own number
+	}
+	n, err := strconv.Atoi(r.GPU)
+	return n, err == nil
+}
+
+// duringLoad says whether processes were seen holding a GPU of some stretch of
+// the load in --min-rounds rounds while it went on, or within one round of it.
+// A process whose GPU is not known (MIG, or no device number) is never joined.
+// Where the GPU of the load is not known, the time decides.
+func (ix *index) duringLoad(procs, load []*TRec) bool {
+	procs, load = slices.Clone(procs), slices.Clone(load)
+	byTime := func(a, b *TRec) int { return a.Time.Compare(b.Time) }
+	slices.SortStableFunc(procs, byTime)
+	slices.SortStableFunc(load, byTime)
+	round := func(r *TRec) time.Duration {
+		g := ix.series(gpuID{r.Node, r.GPU})
+		return g.local[g.sampleIndex(r.Time)]
+	}
+	from := 0
+	for i := 1; i <= len(load); i++ {
+		if i < len(load) && load[i].Time.Sub(load[i-1].Time) <= max(unnamedWindow, 2*round(load[i-1])) {
+			continue
+		}
+		first, last := load[from], load[i-1]
+		gpus, unknown := map[int]bool{}, false
+		for _, r := range load[from:i] {
+			if n, ok := gpuNumber(r); ok {
+				gpus[n] = true
+			} else {
+				unknown = true
+			}
+		}
+		from = i
+		j, _ := slices.BinarySearchFunc(procs, first.Time.Add(-round(first)), func(p *TRec, t time.Time) int { return p.Time.Compare(t) })
+		end := last.Time.Add(round(last))
+		rounds := map[int64]bool{}
+		for ; j < len(procs) && !procs[j].Time.After(end); j++ {
+			held, _ := deviceGPUs(procs[j])
+			if len(held) > 0 && (unknown || slices.ContainsFunc(held, func(n int) bool { return gpus[n] })) {
+				rounds[procs[j].Time.Unix()] = true
+			}
+		}
+		if len(rounds) >= max(ix.cfg.MinRounds, 1) {
+			return true
+		}
+	}
+	return false
+}
+
+// alsoSeen says which processes were seen with load they are not joined to and
+// that the reader would not learn of otherwise: those whose GPU is not known, and
+// those seen too little to be a finding of their own. unplaced says that those on
+// an unknown GPU were seen in --min-rounds rounds or more with this load, so it
+// cannot be said who held its GPU.
+func (ix *index) alsoSeen(procs []*TRec, load []*TRec) (notes []string, unplaced bool) {
+	first, last := load[0].Time, load[0].Time
+	for _, r := range load {
+		if r.Time.Before(first) {
+			first = r.Time
+		}
+		if r.Time.After(last) {
+			last = r.Time
+		}
+	}
+	gap, _ := ix.roundGap(load[0].Node)
+	at := make([]time.Time, len(load))
+	for i, r := range load {
+		at[i] = r.Time
+	}
+	slices.SortFunc(at, time.Time.Compare)
+	// Whether t is a round of the load, or one round from it.
+	with := func(t time.Time) bool {
+		i, _ := slices.BinarySearchFunc(at, t.Add(-gap), time.Time.Compare)
+		return i < len(at) && !at[i].After(t.Add(gap))
+	}
+	rounds, unknown := map[int64]bool{}, map[int64]bool{}
+	gpus := map[int]bool{}
+	var names, known []string
+	near := false
+	for _, p := range procs {
+		during := !p.Time.Before(first.Add(-gap)) && !p.Time.After(last.Add(gap))
+		held, _ := deviceGPUs(p)
+		if len(held) == 0 {
+			if with(p.Time) {
+				unknown[p.Time.Unix()] = true
+				if name := procName(p); !contains(names, name) {
+					names = append(names, name)
+				}
+			}
+			continue
+		}
+		rounds[p.Time.Unix()] = true
+		if name := procName(p); !contains(known, name) {
+			known = append(known, name)
+		}
+		near = near || during
+		for _, n := range held {
+			gpus[n] = true
+		}
+	}
+	if len(unknown) > 0 {
+		notes = append(notes, fmt.Sprintf("%s was also seen holding a GPU that is not known, in %d round(s) of this load or one round from it, so it is not joined to this load", some(names), len(unknown)))
+	}
+	if near && len(rounds) < ix.cfg.MinRounds {
+		where := "a GPU"
+		if len(gpus) == 1 {
+			for n := range gpus {
+				where = "GPU " + strconv.Itoa(n)
+			}
+		}
+		notes = append(notes, fmt.Sprintf("%s was also seen holding %s in %d round(s), too few to count", some(known), where, len(rounds)))
+	}
+	return notes, len(unknown) >= ix.cfg.MinRounds
+}
+
+// established keeps the times, in order, that are one of --min-rounds rounds of
+// one window.
+func (ix *index) established(ts []time.Time, gap time.Duration) []time.Time {
+	ts = slices.CompactFunc(ts, func(a, b time.Time) bool { return a.Unix() == b.Unix() })
+	need := max(ix.cfg.MinRounds, 1)
+	width := max(unnamedWindow, time.Duration(min(need, len(ts)))*gap)
+	var out []time.Time
+	next := 0
+	for i := 0; i+need <= len(ts); i++ {
+		if ts[i+need-1].Sub(ts[i]) > width {
+			continue
+		}
+		out = append(out, ts[max(i, next):i+need]...)
+		next = i + need
+	}
+	return out
+}
+
+// byProcess splits samples that name no pod. held are those of a GPU that a
+// process holds at that time, which heldUse judges. The limits of realUse are
+// for load that no process explains, and a process seen in fewer rounds than
+// --min-rounds of one window explains nothing.
+func (ix *index) byProcess(samples, procs []*TRec) (held, alone []*TRec) {
+	if len(procs) == 0 {
+		return nil, samples
+	}
+	type dev struct {
+		node string
+		gpu  int
+	}
+	seen := map[dev][]time.Time{}
+	for _, p := range procs {
+		gpus, _ := deviceGPUs(p)
+		for _, g := range gpus {
+			k := dev{p.Node, g}
+			seen[k] = append(seen[k], p.Time)
+		}
+	}
+	// roundGap reads every round of the node, so it is asked once for each.
+	gaps := map[string]time.Duration{}
+	gapOf := func(node string) time.Duration {
+		within, ok := gaps[node]
+		if !ok {
+			within, _ = ix.roundGap(node)
+			gaps[node] = within
+		}
+		return within
+	}
+	for k, ts := range seen {
+		slices.SortFunc(ts, time.Time.Compare)
+		seen[k] = ix.established(ts, gapOf(k.node))
+	}
+	for _, r := range samples {
+		gpu, ok := gpuNumber(r)
+		within := gapOf(r.Node)
+		ts := seen[dev{r.Node, gpu}]
+		i, _ := slices.BinarySearchFunc(ts, r.Time.Add(-within), time.Time.Compare)
+		if ok && i < len(ts) && !ts[i].After(r.Time.Add(within)) {
+			held = append(held, r)
+		} else {
+			alone = append(alone, r)
+		}
+	}
+	return held, alone
+}
+
+// realUse returns the records of real use that no process explains, and when
+// the first such use could be told. The busy rounds of one window have to add up
+// to unnamedMinSpan, with no round in between in which a job with a GPU held the
+// node.
+func (ix *index) realUse(recs []*TRec) (out []*TRec, lasted time.Time) {
+	keep := map[*TRec]bool{}
+	for k, rs := range ix.busyByGPU(recs) {
+		g := ix.series(k)
+		// 2% less, so that jitter does not decide.
+		at := ix.inWindows(g, rs, unnamedMinSpan-unnamedMinSpan/50, g.covers, keep)
+		if t := ix.addUp(g, rs, unnamedMinSpan-unnamedMinSpan/50, g.covers, keep); !t.IsZero() && (at.IsZero() || t.Before(at)) {
+			at = t
+		}
+		if !at.IsZero() && (lasted.IsZero() || at.Before(lasted)) {
+			lasted = at
+		}
+	}
+	for _, r := range recs {
+		if keep[r] {
+			out = append(out, r)
+		}
+	}
+	return out, lasted
+}
+
+// causeFirst returns names with those of NVIDIA's daemons last, going by the
+// processes procs. one says that a single name is to be given as the process of
+// the finding, with its pid: the only one there is, or the only one that is not
+// a daemon's.
+func causeFirst(names []string, procs []*TRec) (out []string, one bool, pid *int) {
+	other := map[string]*int{}
+	for _, p := range procs {
+		if _, ok := daemonOf(p); !ok {
+			other[procName(p)] = p.PID
+		}
+	}
+	if len(other) == 0 || len(other) == len(names) {
+		return names, len(names) == 1, nil
+	}
+	last := func(name string) int {
+		if _, ok := other[name]; ok {
+			return 0
+		}
+		return 1
+	}
+	out = slices.Clone(names)
+	slices.SortStableFunc(out, func(a, b string) int { return cmp.Compare(last(a), last(b)) })
+	if len(other) == 1 {
+		return out, true, other[out[0]]
+	}
+	return out, false, nil
+}
+
+// quietUse counts the samples that showed some use and were not real use.
+type quietUse struct {
+	n       int
+	highest float64
+	worth   time.Duration // the time those samples stand for
+}
+
+func (q *quietUse) add(ix *index, all, real []*TRec) {
+	kept := map[*TRec]bool{}
+	for _, r := range real {
+		kept[r] = true
+	}
+	for _, r := range all {
+		if !kept[r] && r.GPUUtilPercent != nil && *r.GPUUtilPercent > 0 {
+			q.n++
+			g := ix.series(gpuID{r.Node, r.GPU})
+			q.worth += g.worth(g.sampleIndex(r.Time))
+			q.highest = max(q.highest, *r.GPUUtilPercent)
+		}
+	}
+}
+
+func (q *quietUse) note(ix *index) string {
+	if q.n == 0 {
+		return ""
+	}
+	span := int(unnamedMinSpan / time.Minute)
+	return fmt.Sprintf("%d sample(s), about %s in all, showed GPU use that names no pod, where no Slurm job with a GPU ran, and are not counted: XLR-001 asks for at least %g%% for %d minutes within %d, or for stretches of --min-rounds samples or more that add up to %d minutes within an hour, or for --min-rounds samples where a process holds the GPU (the highest of them was %g%%)",
+		q.n, q.worth.Round(time.Second), max(float64(unnamedMinUtil), ix.cfg.MinUtil), span, int(unnamedWindow/time.Minute), span, q.highest)
+}
+
+// allowedRounds is what each round of a node showed about who held its GPUs.
+type allowedRounds struct {
+	procs  map[nodeRound][]*TRec
+	unread map[nodeRound]bool
+	ix     *index
+	daemon func(*TRec) bool
+}
+
+type nodeRound struct {
+	node string
+	t    int64
+}
+
+func (ix *index) allowedRounds(daemon func(*TRec) bool) *allowedRounds {
+	a := &allowedRounds{procs: map[nodeRound][]*TRec{}, unread: map[nodeRound]bool{}, ix: ix, daemon: daemon}
+	for i := range ix.ds.Telemetry {
+		if r := &ix.ds.Telemetry[i]; r.Type == telemetry.TypeGPUProcess {
+			k := nodeRound{r.Node, r.Time.Unix()}
+			a.procs[k] = append(a.procs[k], r)
+		}
+	}
+	for i := range ix.ds.States {
+		if r := &ix.ds.States[i]; procUnread(r) {
+			a.unread[nodeRound{r.Node, r.Time.Unix()}] = true
+		}
+	}
+	return a
+}
+
+// only says whether the processes seen holding the GPU of use were all on
+// --host-allow, and there was at least one. It does not look at those in
+// passing, nor at NVIDIA's daemons: they neither explain load nor hide that
+// something else did it.
+func (a *allowedRounds) only(use *TRec, passing map[*TRec]bool) bool {
+	k := nodeRound{use.Node, use.Time.Unix()}
+	if a.unread[k] {
+		return false
+	}
+	seen := false
+	for _, p := range a.procs[k] {
+		if minors, _ := deviceGPUs(p); len(use.GPUMinors) == 1 && !slices.Contains(minors, use.GPUMinors[0]) || passing[p] || a.daemon(p) {
+			continue
+		}
+		if ok, _ := a.ix.hostAllowed(p); !ok || p.SlurmJob != "" {
+			return false
+		}
+		seen = true
+	}
+	return seen
 }
 
 // nearestJobs returns the last Slurm job that started on node before t and
@@ -675,6 +1377,7 @@ func ruleHiddenMiner(ix *index) ruleOut {
 	}
 	notePushes(&out)
 	ix.nameNodeFindings(out.findings)
+	ix.addSlurmLoad(&out)
 	// After the naming: a static pod's records are never a job's.
 	out.findings = append(out.findings, ix.staticPoolFindings()...)
 	return out
