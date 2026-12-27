@@ -8,11 +8,12 @@ the NetObserv converter, the [node check](#node-check) with its
 [AI Cluster Runtime validator](#nvidia-ai-cluster-runtime-validator), the step
 for the [AI Cloud Validation Suite](#nvidia-ai-cloud-validation-suite), the
 [DefectDojo](#defectdojo), [OpenReports](#openreports) and
-[PolicyReport](#policyreport-wgpolicyk8sio) files, the [OCSF events](#ocsf-output), the
+[PolicyReport](#policyreport-wgpolicyk8sio) files, the [OCSF events](#ocsf-output),
+[sending findings](#sending-findings) to OpenTelemetry, Alertmanager or a webhook, the
 [admission and compliance policies](GUIDE.md#admission-and-compliance-policies)
 and a [Helm chart](#helm-chart). Each section says how far it was tested. The
-AI Cluster Runtime validator, for one, has not run on a GPU cluster. OpenTelemetry,
-Hubble and Tetragon are not built. The
+AI Cluster Runtime validator, for one, has not run on a GPU cluster. Hubble and
+Tetragon are not built. The
 [roadmap](https://www.gpuwarden.com/roadmap) shows the status of each item.
 
 ## Why connect to other tools
@@ -49,7 +50,8 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
 | Output | Good for |
 |---|---|
 | Prometheus metrics and alerts | On-call teams, on Kubernetes and OpenShift |
-| OpenTelemetry logs | Search and security tools the operator already has |
+| [OpenTelemetry logs](#opentelemetry-logs) | Search and security tools the operator already has |
+| [Alertmanager](#alertmanager) or a [webhook](#webhook) | Telling someone |
 | [OpenReports](https://github.com/openreports/reports-api) or [PolicyReport](#policyreport-wgpolicyk8sio) objects | Clusters that show policy results from several tools |
 | SARIF | Manifests checked in a pull request |
 | [OCSF events](#ocsf-output) | Security data lakes and SIEMs that read one common schema |
@@ -65,8 +67,8 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
    plain Kubernetes in a lab, not on a production cluster.
 4. **Slurm sources and SARIF.** SARIF is built and was tried on GitHub, see
    below. The Slurm sources are not in it.
-5. **OpenTelemetry, Hubble and Tetragon**, when a user asks for one.
-   [OpenReports](#openreports) is built.
+5. **Hubble and Tetragon**, when a user asks for one.
+   [OpenReports](#openreports) and [OpenTelemetry](#opentelemetry-logs) are built.
 
 ## Rules every integration follows
 
@@ -76,6 +78,226 @@ users can create one. Details are in the [guide](GUIDE.md#infiniband-through-nvi
 - Metrics carry rule and severity. Tenant and pod names are optional, because a
   metrics endpoint may be readable by other tenants.
 - No command lines, tokens or packet contents are stored.
+
+## Sending findings
+
+`gpuwarden send` delivers what `scan`, `anomaly` or `correlate` wrote with
+`--ocsf`. Nothing is sent unless you name a target, and no scan command sends
+anything itself.
+
+```sh
+rc=0
+gpuwarden scan --dir deploy --ocsf findings.jsonl || rc=$?
+sent=0
+if [ "$rc" != 2 ]; then
+  gpuwarden send --in findings.jsonl --cluster prod \
+    --otlp https://collector.example.com:4318 --otlp-token-file /etc/gpuwarden/otlp.token \
+    --alertmanager https://alertmanager.example.com || sent=$?
+fi
+[ "$rc" != 0 ] && exit "$rc"   # the scan decides
+exit "$sent"                   # a clean scan that was not delivered fails too
+```
+
+The exit code of `send` is about delivery only. It does not tell you whether
+there are findings, so keep the exit code of the scan.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Every target accepted everything |
+| 2 | Wrong usage, or the file could not be read. Nothing was sent |
+| 3 | Delivered, but the file is damaged, does not end with exactly one run record, does not hold the number of events the run wrote, or is over a limit, so some of it may be missing. What is sent says the report is incomplete |
+| 4 | A target did not accept everything. The other targets are still tried |
+
+`send` only reads the file. The findings stay there and in the output of the
+scan whatever happens to the delivery.
+
+### Connection rules
+
+- TLS certificates are always checked. There is no switch to turn that off.
+  For a private CA give `--ca-file`. It is trusted beside the system's
+  certificates, for every target of that command.
+- Plain `http` works for loopback addresses only, unless you pass
+  `--insecure-http`. Then findings and tokens travel unencrypted.
+- A token is sent as `Authorization: Bearer`. It comes from
+  `--otlp-token-file`, `--webhook-token-file` or `--alertmanager-token-file`,
+  or else from `GPUWARDEN_OTLP_TOKEN`, `GPUWARDEN_WEBHOOK_TOKEN` or
+  `GPUWARDEN_ALERTMANAGER_TOKEN`. Each target gets only its own. Other ways to
+  log in, such as basic authentication, a client certificate or an API key
+  header, are not supported.
+- A URL with a user or password is refused. A secret in the path or query of a
+  URL works and is left out of messages, but other users of the machine can see
+  it in the process list.
+- No redirect is followed.
+- `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` apply, but never to a loopback
+  address. Plain `http` to another host, through a proxy or not, needs
+  `--insecure-http`.
+- One request has 10 seconds (`--timeout`). Targets are sent to side by side
+  and each has 2 minutes (`--max-time`). Raise it for very large files.
+- The file is read line by line. Up to 2 GiB is read and 256 MiB of events is
+  kept, the most severe first. What is over a limit is left out, counted in
+  what is sent, and the exit code is 3. A line over 4 MiB is left out in the
+  same way. Over the 256 MiB, the namespace that holds the most loses first,
+  its least severe events before the others. Each namespace keeps one event as
+  long as they all fit, and after that the least severe goes.
+- Findings of one severity go out with the namespaces taking turns, and a
+  fingerprint goes out once, also from two files joined into one.
+- A request is tried up to four times when the server cannot be reached or
+  answers 408, 429, 502, 503 or 504, with a growing pause or the pause that
+  `Retry-After` asks for. These are the
+  [OTLP rules](https://opentelemetry.io/docs/specs/otlp/#retryable-response-codes),
+  used for all three targets. A `Retry-After` above one minute ends the
+  attempts.
+
+### Once, or more than once
+
+Every finding is in one record of one run. `send` keeps no state, so:
+
+- Each time you send, every current finding goes out again. A finding keeps its
+  [fingerprint](EMBEDDING.md#the-same-finding-in-two-scans) (for `anomaly` and
+  `correlate`, the `finding_info.uid` of the OCSF event), so a search tool can
+  count each one once.
+- A request whose answer was lost is sent again and can arrive twice.
+- A run that fails after a command line error may leave the file of an earlier
+  run. Skip `send` on exit code 2, as above.
+
+### Incomplete reports
+
+Whether a run is complete is the run's own verdict, the one behind exit code 3.
+`scan`, `anomaly` and `correlate` write it into the run record of the OCSF file
+as `unmapped.incomplete`, next to `unmapped.events`, the number of events the
+run wrote:
+
+| Command | Incomplete when |
+| --- | --- |
+| `scan` | An input or setting could not be read, a file was left out, or there was nothing to scan. Findings at or above `--fail-on` and `--allow-skipped` don't change this |
+| `anomaly` | No records to judge. A run where some rules were not evaluated exits 0 and counts as complete here |
+| `correlate` | An input was not read in full, or a rule was not evaluated or ran degraded |
+
+A report is also incomplete when the file has no verdict (one from an older
+release), does not end with exactly one run record, has lines that cannot be
+read, holds more or fewer events than `unmapped.events` says, or is over a
+limit. All three targets are told.
+
+The number of things not judged is sent on its own and does not decide this:
+a complete run can have some, for example under `--platform-namespaces`. Passed
+rules are not sent, so the absence of a finding is never a statement that
+something is fine.
+
+### OpenTelemetry logs
+
+`--otlp <url>` sends [OTLP/HTTP with JSON](https://opentelemetry.io/docs/specs/otlp/#otlphttp).
+A URL without a path gets `/v1/logs`. gRPC and protobuf are not supported.
+
+The resource has `service.name` `gpuwarden`, `service.version` and, with
+`--cluster`, `k8s.cluster.name`. There is one log record for each finding, each
+thing that was not judged, each note, and one for the run.
+
+| Field | Value |
+| --- | --- |
+| `eventName` | `gpuwarden.finding`, `gpuwarden.not_judged`, `gpuwarden.note` or `gpuwarden.run` |
+| `timeUnixNano` | Time of the event in the file |
+| `severityNumber` | critical 21, high 17, medium 13, low 10. Not judged 13. Notes and the run 9 |
+| `body` | The message |
+| `gpuwarden.record.type`, `gpuwarden.command`, `gpuwarden.fingerprint`, `gpuwarden.title` | On every record |
+| `gpuwarden.report.complete` | On every record, true or false |
+| `gpuwarden.rule.id`, `gpuwarden.severity`, `gpuwarden.namespace`, `gpuwarden.remediation` | Findings |
+| `gpuwarden.evidence` | Scan findings that have evidence |
+| `gpuwarden.evidences` | Correlate findings: layer, reason, record count and references |
+| `gpuwarden.resources`, `gpuwarden.details` | The resources and the `unmapped` object of the OCSF event |
+| `gpuwarden.report.findings`, `gpuwarden.report.not_judged`, `gpuwarden.report.left_out` | The run record |
+
+A collector that rejects some records answers with a partial success. `send`
+reports that as not delivered (exit 4) and, as the specification asks, does not
+send them again. An answer that is not an empty JSON object or one with
+`partialSuccess` counts as not delivered too.
+
+### Alertmanager
+
+`--alertmanager <url>` posts to `/api/v2/alerts` of the
+[API v2](https://github.com/prometheus/alertmanager/blob/main/api/v2/openapi.yaml).
+Routing to mail, chat or a pager is Alertmanager's job.
+
+- One `GPUWardenFinding` alert for each finding, with the labels `severity`,
+  `rule`, `fingerprint`, `command` and, when known, `namespace` and `cluster`.
+  The text is in the annotations.
+- One `GPUWardenReportIncomplete` alert (`severity` `warning`) when the report
+  is incomplete, with the number of things not judged in the `not_judged`
+  annotation.
+- Nothing for a complete report without findings. In Alertmanager a clean run
+  therefore looks the same as no run. Watch the job that runs the scan, or the
+  `gpuwarden_last_run_timestamp_seconds` [metric](#prometheus-output), to
+  notice a run that stopped happening.
+
+An answer with a body counts as not delivered, because Alertmanager sends none
+and a login page answers 200 too. Alertmanager started with
+`--alerts.per-alertname-limit` accepts the request and keeps only that many
+alerts of one name, which `send` can't see. All finding alerts share one name.
+
+`startsAt` is when the finding was first seen, which `anomaly` and `correlate`
+know. For their findings it lies in the past, so Alertmanager doesn't wait
+`group_wait` before the first notification, which may then hold only some of
+them. The rest follows after `group_interval`. A scan doesn't know when a
+finding was first seen, so its alerts start when they are sent. Alertmanager
+keeps the earliest start of an alert that is still active.
+
+An alert stays active for 24 hours (`--alert-ttl`) after it was last sent. Set
+it to two or three times the time between runs. It has to be at least one
+minute longer than `--max-time`. A "resolved" notification only
+means the alert was not sent again. It does not prove a fix, for example when
+the run that should have seen the finding was incomplete or failed. A later
+complete run does not resolve the incomplete alert either; it expires.
+
+Give `--cluster` when several clusters send to one Alertmanager. The same
+manifest has the same fingerprint in each, so their alerts would merge.
+
+Namespace and resource names come from tenants. Control characters are removed,
+but the text is not escaped for any chat format. A notification template that
+renders annotations as markup should escape them.
+
+These are not the alerts of `deploy/prometheus/`, which are made from the
+[metrics](#prometheus-output) and count findings by rule. Use one or both.
+
+### Webhook
+
+`--webhook <url>` posts a JSON document to the URL as given. A complete run
+without findings is sent too, so you can tell it from no run. Any 2xx answer
+counts as delivered. It is not the format of any chat product.
+
+```json
+{
+  "schemaVersion": "1",
+  "source": "gpuwarden",
+  "version": "0.5.0",
+  "command": "scan",
+  "cluster": "prod",
+  "sentAt": "2026-10-01T12:00:05Z",
+  "runAt": "2026-10-01T12:00:00Z",
+  "report": {"complete": false, "findings": 2, "notJudged": 1, "leftOut": 0},
+  "part": 1,
+  "parts": 1,
+  "findings": [],
+  "notJudged": [],
+  "notes": []
+}
+```
+
+The entries of `findings`, `notJudged` and `notes` are the
+[OCSF events](#ocsf-output) of the file, unchanged. `notes` also holds the run
+record. A large report comes in several requests with at most 500 events or
+about 1 MiB each. `report` counts the whole run in every part.
+
+### What was tested
+
+In December 2026 the file of a scan of the broken example manifests (352
+findings) was sent to an OpenTelemetry Collector contrib 0.167.0 over TLS with a
+private CA and a bearer token: it wrote 352 findings with 352 different
+fingerprints. Alertmanager 0.35.1 held 352 finding alerts and the incomplete
+alert, still after a second send, and passed them to a webhook receiver. A
+wrong token and a missing CA file were refused. A 97 MB file with 75,007
+findings, from four pods with very many containers, reached Alertmanager and the
+Collector whole. `anomaly` and `correlate` files
+were only sent to test servers. No log backend behind a collector, no mail or
+chat receiver and no proxy were tried. The Helm chart does not run `send`.
 
 ## Prometheus output
 

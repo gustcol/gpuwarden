@@ -108,6 +108,8 @@ func run(args []string) int {
 		return collectUFM(args[1:])
 	case "flows":
 		return runFlows(args[1:])
+	case "send":
+		return runSend(args[1:])
 	case "aicr":
 		return aicrSupervise(args[1:], os.Stdout)
 	case aicrScanCommand:
@@ -158,6 +160,8 @@ Usage:
   gpuwarden exporter --file <metrics file>  serve the file written by --metrics on /metrics
   gpuwarden flows --from netobserv --in <jsonl> --out <jsonl>
                                            convert NetObserv flow logs for correlate --flows (see gpuwarden flows -h)
+  gpuwarden send --in <ocsf file> --otlp|--webhook|--alertmanager <url>
+                                           send the findings of a --ocsf file (see gpuwarden send -h)
   gpuwarden aicr [--fail-on <sev>] [--platform-namespaces <list>] [--tenant-namespaces <list>]
                  [--platform <name>] [--profile <name>]
                                            the live scan as an external validator of NVIDIA AI Cluster
