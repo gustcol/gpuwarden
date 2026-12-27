@@ -94,6 +94,7 @@ type outsideAcc struct {
 	whose       bool     // a GPU job holds the node, and which GPU is not known
 	beside      bool     // use beside the jobs that hold the node
 	twice       []string // daemon paths under which more than one process ran
+	blind       blindGPUs
 }
 
 func ruleOutsideJob(ix *index) ruleOut {
@@ -150,14 +151,11 @@ func ruleOutsideJob(ix *index) ruleOut {
 
 	// With scontrol input, some records are judged per GPU.
 	var slurm *slurmGPU
-	if ix.ds.scontrol.given && ix.hasSacct {
-		slurm = newSlurmGPU(ix)
-	}
 	// Without scontrol a job covers its whole node, but only for processes that
 	// are in a job. With it, what could not be judged per GPU is already said.
-	var host *hostGPU
-	if !ix.ds.scontrol.given {
-		host = newHostGPU(ix)
+	host, bySacct := newHostGPU(ix), !ix.ds.scontrol.given
+	if ix.ds.scontrol.given && ix.hasSacct {
+		slurm = newSlurmGPU(ix, host)
 	}
 	for i := range ix.ds.Telemetry {
 		r := &ix.ds.Telemetry[i]
@@ -196,6 +194,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 			// What a missing job would undo, and whether the reason is only
 			// what is left without it.
 			missing, weak, hint, whose, beside, twice := "", false, "", false, false, ""
+			var blind []int
 			s := outsideSubject{wkey: k}
 			switch {
 			case inPod:
@@ -244,7 +243,8 @@ func ruleOutsideJob(ix *index) ruleOut {
 					}
 				}
 				if covered {
-					if gpus, _ := deviceGPUs(r); host == nil || len(gpus) == 0 {
+					gpus, _ := deviceGPUs(r)
+					if !bySacct || len(gpus) == 0 {
 						continue
 					}
 					withGPU := slices.DeleteFunc(slices.Clone(jobs), func(j *Job) bool { return j.GPUs <= 0 })
@@ -276,7 +276,8 @@ func ruleOutsideJob(ix *index) ruleOut {
 						continue
 					} else {
 						switch {
-						case host.daemon(r):
+						case host.fromStart(r) && !host.overGivenBesideJob(r, jobs):
+							host.besideJob(r, fmt.Sprintf("GPU %s while job(s) %s hold the node", gpuList(gpus), jobIDs(withGPU)))
 							continue
 						case len(r.GPUMinors) == 0 && r.Match != telemetry.MatchPath || !host.aware[r.Node]:
 							unplacedRecs[r.Node]++
@@ -315,6 +316,17 @@ func ruleOutsideJob(ix *index) ruleOut {
 				if unknown {
 					noCount++
 					continue
+				}
+				// NVIDIA's daemons run outside every pod, on a node no job holds
+				// too. Without scheduler data there is nothing to leave out.
+				if ix.inventory(r.Node) || ix.hasSacct {
+					if !host.underLoad(r, ix.inventory(r.Node), jobs) && host.daemon(r) {
+						continue
+					}
+					if host.more(r) {
+						twice = r.Exe
+					}
+					blind = host.blind(r)
 				}
 				s = outsideSubject{wkey{Node: r.Node}, true}
 				if r.Cgroup == telemetry.CgroupUnjudged {
@@ -365,6 +377,12 @@ func ruleOutsideJob(ix *index) ruleOut {
 				a.missing = missing
 			}
 			a.whose, a.beside = a.whose || whose, a.beside || beside
+			if len(blind) > 0 {
+				if a.blind == nil {
+					a.blind = blindGPUs{}
+				}
+				a.blind.add(r.Exe, blind)
+			}
 			if twice != "" && !contains(a.twice, twice) {
 				a.twice = append(a.twice, twice)
 			}
@@ -398,6 +416,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 		if a.whose {
 			f.Notes = append(f.Notes, "without --scontrol-jobs it is not known which GPU each job was given, so not known whose GPU the process held")
 		}
+		f.Notes = append(f.Notes, a.blind.notes()...)
 		for _, path := range a.twice {
 			f.Notes = append(f.Notes, "more than one process ran under "+path+" at once, so none of them was taken for the daemon")
 		}
@@ -447,9 +466,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 		out.notes = append(out.notes, fmt.Sprintf("%d record(s) of host processes were allowed by name only, because they carry no exe; a process can set its own name (for example %s)",
 			byName, strings.Join(ix.refs(byNameRefs), ", ")))
 	}
-	if host != nil {
-		out.notes = append(out.notes, host.notes()...)
-	}
+	out.notes = append(out.notes, host.notes()...)
 	if shared > 0 {
 		out.notes = append(out.notes, fmt.Sprintf("%d record(s) of job processes on nodes that two or more GPU jobs shared were not checked for whose GPU they held, which takes --scontrol input", shared))
 	}

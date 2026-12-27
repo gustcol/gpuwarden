@@ -183,7 +183,16 @@ func (s *slurmGPU) finding(node string, hits []slurmHit, first time.Time) Findin
 	var names []string
 	var pid *int
 	weak, mig := false, false
+	var twice, daemons []string
+	blind := blindGPUs{}
 	for _, h := range hits {
+		if h.v.twice != "" && !contains(twice, h.v.twice) {
+			twice = append(twice, h.v.twice)
+		}
+		blind.add(h.v.path, h.v.blind)
+		if h.v.mayBeDaemon != "" && !contains(daemons, h.v.mayBeDaemon) {
+			daemons = append(daemons, h.v.mayBeDaemon)
+		}
 		times[h.r.Time.Unix()] = h.r.Time
 		text := h.v.reason("{gpus}")
 		if sentences[text] == nil {
@@ -237,6 +246,13 @@ func (s *slurmGPU) finding(node string, hits []slurmHit, first time.Time) Findin
 	if mig {
 		f.ambiguous = true
 		f.Notes = append(f.Notes, "a process also holds a MIG capability, although scontrol gives whole GPUs: check whether the node is cut into MIG instances")
+	}
+	f.Notes = append(f.Notes, blind.notes()...)
+	for _, path := range daemons {
+		f.Notes = append(f.Notes, path+" may be NVIDIA's own daemon: check it on the node, then name it with --host-allow; a path alone is no proof")
+	}
+	for _, path := range twice {
+		f.Notes = append(f.Notes, "more than one process ran under "+path+" at once, so none of them was taken for the daemon")
 	}
 	if len(gpuRefs) > 0 {
 		f.Evidence = append(f.Evidence, ix.evidence(GPU, fmt.Sprintf("the GPU was utilized in %d samples", len(gpuRefs)), gpuRefs))

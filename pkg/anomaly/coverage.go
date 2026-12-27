@@ -49,9 +49,9 @@ func (g gap) lost() bool {
 	return g.longest > GapRounds || (g.missing > GapRounds && g.missing*100 > g.expected*gapPercent)
 }
 
-// busyFBMiB is the GPU memory from which a process must be holding the GPU. An
+// BusyFBMiB is the GPU memory from which a process must be holding the GPU. An
 // allocated but idle GPU can show a little memory with no process.
-const busyFBMiB = 100
+const BusyFBMiB = 100
 
 // noXid is why a GPU may show no Xid value. The records cannot tell the two
 // apart.
@@ -155,7 +155,7 @@ func Assess(recs []telemetry.Record, cfg Config) Coverage {
 		case telemetry.TypeGPUUsage:
 			heartbeat[r.Node] = true
 			usage[k], read[k], readNodes[r.Node] = true, true, true
-			if val(r.FBUsedMiB) >= busyFBMiB || val(r.GPUUtilPercent) >= cfg.MinUtil {
+			if val(r.FBUsedMiB) >= BusyFBMiB || val(r.GPUUtilPercent) >= cfg.MinUtil {
 				busy[k] = true
 				busyNodes[r.Node] = true
 			}
