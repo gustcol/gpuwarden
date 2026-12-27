@@ -1,0 +1,565 @@
+{
+  "groups": [
+    {
+      "id": "scan",
+      "title": "Check the settings",
+      "intro": "`gpuwarden scan` reads settings and reports the ones that weaken the separation between tenants. It changes nothing and never reads Secrets.",
+      "features": [
+        {
+          "title": "Kubernetes and OpenShift",
+          "text": "Checks pods, namespaces, network policies, roles, admission webhooks and OpenShift security context constraints. It works on a folder of manifests or on a running cluster.",
+          "limit": "It sees what is configured, not what the kernel, the driver or the network really enforces. `verify` tests that.",
+          "doc": "GUIDE.md#rules",
+          "command": "gpuwarden scan --dir manifests"
+        },
+        {
+          "title": "GPUs shared between tenants",
+          "text": "Finds GPUs split by time slicing, MPS, MIG, HAMi, Volcano or KAI Scheduler, says which tenants meet on them, and points out pods that get a GPU without asking the scheduler.",
+          "limit": "Two groups of rules, for GPUs passed to virtual machines and for confidential GPUs, have not run on such machines yet.",
+          "doc": "GUIDE.md#rules",
+          "command": "gpuwarden scan --live --context my-cluster"
+        },
+        {
+          "title": "Slurm",
+          "text": "Reads `scontrol` output and the configuration files: device limits, cgroups, private data, authentication, accounting, GPU shards, private `/tmp` and known flaws in Slurm itself. A setting that an included file can change is left unjudged.",
+          "limit": "It reads the settings, not the jobs that run.",
+          "doc": "GUIDE.md#slurm",
+          "command": "gpuwarden scan --slurm-dir saved-output"
+        },
+        {
+          "title": "Container tools on Slurm nodes",
+          "text": "Reads the settings of Apptainer, Enroot and Pyxis and reports the ones that weaken the separation between users.",
+          "limit": "Tried on a one-node Slurm lab without a GPU.",
+          "doc": "GUIDE.md#container-tools-on-the-nodes"
+        },
+        {
+          "title": "SSH logins on compute nodes",
+          "text": "Checks whether a user can log in to a node by SSH and get around `pam_slurm_adopt`, which ties a login to a running job.",
+          "limit": "It reads the PAM and SSH files you save from the node.",
+          "doc": "GUIDE.md#ssh-logins-on-compute-nodes",
+          "command": "gpuwarden scan --slurm-dir saved-output --ssh-admins wheel,ops",
+          "since": "0.5.0"
+        },
+        {
+          "title": "Slurm on Kubernetes",
+          "text": "Judges Slurm clusters that the Slinky operator or Soperator runs in Kubernetes, and who can reach their keys and ports.",
+          "limit": "Slinky was tried on two lab clusters. Soperator was only read from its source.",
+          "doc": "GUIDE.md#slurm-on-kubernetes"
+        },
+        {
+          "title": "One GPU, two schedulers",
+          "text": "Reports nodes where Slurm and Kubernetes can hand the same GPU to different tenants.",
+          "limit": "Tried on lab clusters, partly with stand-ins for the Slurm workers.",
+          "doc": "GUIDE.md#one-gpu-two-schedulers-gpw-081"
+        },
+        {
+          "title": "InfiniBand",
+          "text": "Reads saved partition keys, node lists and subnet manager settings, and reports partitions that two tenants share. `collect-ufm` saves the same from NVIDIA UFM, with GET requests only.",
+          "limit": "Not yet tried on real InfiniBand hardware or a real UFM.",
+          "doc": "GUIDE.md#infiniband",
+          "command": "gpuwarden scan --fabric-dir saved-files"
+        },
+        {
+          "title": "NVLink partitions",
+          "text": "Checks whether one NVLink partition of a rack-scale system holds GPUs of two tenants.",
+          "limit": "Tried on simulated output only.",
+          "doc": "GUIDE.md#nvlink-partitions",
+          "command": "gpuwarden scan --nvlink-dir rack1",
+          "since": "0.5.0"
+        },
+        {
+          "title": "BlueField cards",
+          "text": "Reports cards that trust the host they sit in, run in NIC mode or leave RShim to a restricted host.",
+          "limit": "It does not see what the card enforces. Never run on a real card.",
+          "doc": "GUIDE.md#bluefield-cards",
+          "command": "gpuwarden scan --bluefield-dir saved-files",
+          "since": "0.5.0"
+        },
+        {
+          "title": "Shared storage",
+          "text": "Finds volumes of two tenants that reach one directory, network volumes written straight into a pod, and risky settings of the WEKA and Storage Scale drivers.",
+          "limit": "The storage rules ran on made-up objects only.",
+          "doc": "GUIDE.md#shared-storage-gpw-068-to-gpw-072"
+        },
+        {
+          "title": "NFS exports",
+          "text": "Reports exports that are open to everyone, let a client act as root or accept requests from any source port.",
+          "limit": "Tried on the export list of one test server.",
+          "doc": "GUIDE.md#nfs-exports",
+          "command": "gpuwarden scan --nfs-dir nfs-saved"
+        },
+        {
+          "title": "Lustre servers",
+          "text": "Checks whether root on a client is root on the file system, and whether the server trusts the user IDs a client sends. It also reads the settings of FSx for Lustre.",
+          "limit": "Tried on one test server. The AWS part was built from documentation only.",
+          "doc": "GUIDE.md#lustre-servers",
+          "command": "gpuwarden scan --lustre-dir lustre-saved",
+          "since": "0.5.0"
+        },
+        {
+          "title": "Inference servers",
+          "text": "Finds servers such as vLLM and SGLang that other tenants can call without a login, that turn on an administration interface, or that share one prompt cache between tenants.",
+          "limit": "It judges the pod's settings and the network policies. It never calls the server.",
+          "doc": "GUIDE.md#open-inference-servers-gpw-066"
+        },
+        {
+          "title": "GPU metrics open to tenants",
+          "text": "Reports a GPU metrics exporter that tenant pods can reach. Its metrics name the namespaces and pods of everybody else.",
+          "limit": "A finding rests on the network policies. `verify b6` tests it for real.",
+          "doc": "GUIDE.md#gpu-metrics-exporters-gpw-067"
+        },
+        {
+          "title": "Private images on shared nodes",
+          "text": "Checks whether another tenant can start a private image that is already on a node.",
+          "limit": "The leak and its fixes were reproduced on Kubernetes 1.34 and 1.35.",
+          "doc": "GUIDE.md#private-images-reused-across-tenants-gpw-091",
+          "command": "gpuwarden scan --live --kubelet-config kubelets",
+          "since": "0.5.0"
+        },
+        {
+          "title": "Versions with known flaws",
+          "text": "Compares the versions of the GPU stack, container runtimes, schedulers, inference servers and Slurm with published advisories, and names the advisory.",
+          "limit": "It knows the advisories that shipped with your version of GPUWarden.",
+          "doc": "GUIDE.md#known-vulnerable-versions"
+        },
+        {
+          "title": "Confidential computing",
+          "text": "For workloads that claim it: checks runtime classes, guest settings, the GPU mode and the key broker, and whether secrets, volumes and pod traffic are encrypted.",
+          "limit": "A cluster that claims nothing gets no finding here. Several of these rules are marked experimental.",
+          "doc": "GUIDE.md#confidential-computing-checks"
+        },
+        {
+          "title": "Teams with several namespaces",
+          "text": "Tell the scan which namespaces belong to one team, with a label or a map, so that a team is not reported for sharing with itself.",
+          "limit": "A tenant that can change the label could join another team. The scan checks who can.",
+          "doc": "GUIDE.md#tenants-with-several-namespaces",
+          "command": "gpuwarden scan --dir manifests --tenant-map tenants.yaml"
+        },
+        {
+          "title": "Large clusters",
+          "text": "A live scan reads long lists a page at a time. 25,000 made-up pods finished within the chart's default limits in under two minutes.",
+          "limit": "30,000 pods did not finish within those limits, and 40,000 needed 2 GiB of memory.",
+          "doc": "GUIDE.md#large-clusters"
+        }
+      ]
+    },
+    {
+      "id": "verify",
+      "title": "Try to cross the boundary",
+      "intro": "`gpuwarden verify` acts as one tenant and tries to reach another. Each probe first has to catch a leak made on purpose. If it can't, the result is inconclusive, never a pass. For lab clusters that you may test.",
+      "features": [
+        {
+          "title": "B1, GPU memory",
+          "text": "One tenant writes a random marker to GPU memory. The next tenant on the same GPU looks for it.",
+          "limit": "Passed on an A100 in a cluster and on an RTX A6000 with Docker.",
+          "doc": "VERIFY.md#b1-gpu-memory",
+          "command": "gpuwarden verify b1 --context lab"
+        },
+        {
+          "title": "B2, shared memory",
+          "text": "Looks for a file of one tenant in the shared memory of another on the same node.",
+          "limit": "Does not cover `hostIPC`. The scan reports that.",
+          "doc": "VERIFY.md#b2-shared-memory",
+          "command": "gpuwarden verify b2 --context lab"
+        },
+        {
+          "title": "B3, scratch files",
+          "text": "Looks for files that one tenant left in scratch space and temporary folders.",
+          "limit": "Does not look at persistent volumes.",
+          "doc": "VERIFY.md#b3-scratch",
+          "command": "gpuwarden verify b3 --context lab"
+        },
+        {
+          "title": "B4, network",
+          "text": "A pod of one tenant calls a server of another. This shows whether the network policies are really enforced.",
+          "limit": "One direction, one port and the pod's address only.",
+          "doc": "VERIFY.md#b4-network",
+          "command": "gpuwarden verify b4 --context lab"
+        },
+        {
+          "title": "B5, a GPU nobody asked for",
+          "text": "Three pods without a GPU request try to get one through the image, an environment variable and the runtime class.",
+          "limit": "It found a leak on a k3s node with NVIDIA's default runtime setting, and passed after the setting was turned off.",
+          "doc": "VERIFY.md#b5-gpu-that-was-not-requested",
+          "command": "gpuwarden verify b5 --context lab"
+        },
+        {
+          "title": "B6, GPU metrics",
+          "text": "A tenant pod tries to read the GPU metrics exporter.",
+          "limit": "Inconclusive on a cluster where it finds no exporter.",
+          "doc": "VERIFY.md#b6-gpu-metrics",
+          "command": "gpuwarden verify b6 --context lab"
+        },
+        {
+          "title": "B7, a GPU in use by two tenants",
+          "text": "Two tenants use one GPU at the same time. Can one read the other's memory, or take it down with a fault?",
+          "limit": "Runs only when you name it. Use a node with one GPU that nobody else needs.",
+          "doc": "VERIFY.md#b7-shared-gpu",
+          "command": "gpuwarden verify b7 --context lab --allow-fault"
+        }
+      ]
+    },
+    {
+      "id": "watch",
+      "title": "Watch the GPUs",
+      "intro": "A small agent on each node records who uses each GPU, and `gpuwarden anomaly` looks through the records.",
+      "features": [
+        {
+          "title": "Node agent",
+          "text": "Records the pods of the node with their GPU requests, and GPU memory and load per pod from NVIDIA's DCGM exporter. With `--host-pid` it also records the processes that hold a GPU. It writes nothing to the cluster.",
+          "limit": "It never stores command lines. The option for processes runs as root and is off by default.",
+          "doc": "TELEMETRY.md#what-it-sees",
+          "command": "gpuwarden agent --help"
+        },
+        {
+          "title": "GPU use nobody requested",
+          "text": "Reports pods that use a GPU without a request, processes in an unknown pod and use that no pod on the node explains.",
+          "limit": "Kubernetes only so far. On Slurm nodes the agent records processes but not GPU load.",
+          "doc": "TELEMETRY.md#anomaly-model",
+          "command": "gpuwarden anomaly --in telemetry.jsonl"
+        },
+        {
+          "title": "Unusual load",
+          "text": "Reports sudden spikes and slow climbs in a pod's GPU load, compared with its own recent past.",
+          "limit": "Never rated high alone, since honest work changes too.",
+          "doc": "TELEMETRY.md#anomaly-model"
+        },
+        {
+          "title": "Idle GPUs",
+          "text": "Names pods that hold a GPU and leave it idle for an hour or more.",
+          "limit": "Reported as waste at low severity, never as an attack.",
+          "doc": "TELEMETRY.md#idle-gpus-anm-008"
+        },
+        {
+          "title": "Driver faults",
+          "text": "When the driver reports a fault (Xid), names the pods that held the GPU at that time.",
+          "limit": "No pod is blamed. A fault can come from a program, the driver or the hardware.",
+          "doc": "TELEMETRY.md#driver-faults-anm-009"
+        },
+        {
+          "title": "Heartbeat",
+          "text": "The agent numbers every round and records its own settings, so a pause, a changed setting or copied records show up later.",
+          "limit": "The records are not signed. Root on the node can still forge them.",
+          "doc": "CORRELATE.md#agent-heartbeat-xlr-040",
+          "since": "0.5.0"
+        }
+      ]
+    },
+    {
+      "id": "correlate",
+      "title": "Connect the records",
+      "intro": "`gpuwarden correlate` joins scheduler, GPU, network and host records to find what one of them alone can't show. It is experimental and works on saved files.",
+      "features": [
+        {
+          "title": "GPU use outside a job",
+          "text": "Finds GPU use that belongs to no pod or Slurm job, and a job that uses a GPU given to another job.",
+          "limit": "The second part needs saved `scontrol` output.",
+          "doc": "CORRELATE.md#rules",
+          "command": "gpuwarden correlate --telemetry agent.jsonl --sacct sacct.txt --flows flows.jsonl"
+        },
+        {
+          "title": "Hidden mining",
+          "text": "A busy GPU that keeps talking to a pool on your list, or a job without a GPU that keeps its CPUs busy and talks to one.",
+          "limit": "A miner on an unlisted pool can hide by varying its load. A steady job that reports to your own tracker looks like one until you name the tracker.",
+          "doc": "CORRELATE.md#gpu-miners"
+        },
+        {
+          "title": "Data theft and contact between tenants",
+          "text": "Reports 5 GiB or more sent out of the cluster within an hour, and traffic between two tenants that share nothing.",
+          "limit": "Needs flow records with addresses, and byte counts for the first.",
+          "doc": "CORRELATE.md#rules"
+        },
+        {
+          "title": "Stolen accounts",
+          "text": "A login from a source that is new for the user, followed by a job that is unusual for them.",
+          "limit": "Needs some history of the user. Flagged in a small Kubernetes lab, not tried on a production cluster.",
+          "doc": "CORRELATE.md#stolen-accounts-xlr-007",
+          "command": "gpuwarden correlate --events jobs.jsonl --events logins.jsonl --baseline history.json",
+          "since": "0.5.0"
+        },
+        {
+          "title": "RDMA outside a job",
+          "text": "RDMA resources that belong to no pod or job, partition and memory access errors, and link errors.",
+          "limit": "Tried on made-up data only, on no RDMA device.",
+          "doc": "CORRELATE.md#rdma-records",
+          "since": "0.5.0"
+        },
+        {
+          "title": "Silenced monitoring",
+          "text": "Notices when a node's records stop while its network traffic goes on, when GPU load and processes contradict each other, and when an agent goes silent.",
+          "limit": "On a cluster with only Slurm nodes a run always ends as incomplete, because GPU load of Slurm jobs isn't recorded yet.",
+          "doc": "CORRELATE.md#rules"
+        },
+        {
+          "title": "More than the agreed share",
+          "text": "Compares the GPU-hours of each tenant with the share you agreed on.",
+          "limit": "Reported as overuse at low severity, not as an attack.",
+          "doc": "GUIDE.md#gpu-share-xlr-006"
+        },
+        {
+          "title": "Your own lists",
+          "text": "Name mining pools, process names, known peers and agreed shares in one file. A typo in it is an error, not an empty list.",
+          "limit": "A process name alone never rates above low, because it is easy to change.",
+          "doc": "GUIDE.md#operator-lists",
+          "command": "gpuwarden correlate --lists lists.yaml"
+        },
+        {
+          "title": "Slurm's own numbers",
+          "text": "Compares the job records with the counters Slurm publishes, to notice running jobs that are missing from the records.",
+          "limit": "Needs saved metrics of Slurm 25.11 or newer.",
+          "doc": "CORRELATE.md#slurm-metrics"
+        },
+        {
+          "title": "Records you already keep",
+          "text": "`events` reads Slurm accounting, Kubernetes audit logs, SSH logins, process starts and RDMA records. `flows` reads network flows from NetObserv.",
+          "limit": "No rule uses the process starts yet.",
+          "doc": "events-schema.md#saved-records",
+          "command": "gpuwarden events --from sacct --in sacct.txt --out jobs.jsonl",
+          "since": "0.5.0"
+        },
+        {
+          "title": "Collect on a schedule",
+          "text": "Runs the sources you configure and says for each whether it is complete, so a missing one is not taken for a clean result. It writes nothing to the cluster.",
+          "limit": "Not tried on OpenShift or a production cluster.",
+          "doc": "COLLECT.md",
+          "command": "gpuwarden collect --config collect.yaml --out runs",
+          "since": "0.5.0"
+        }
+      ]
+    },
+    {
+      "id": "node",
+      "title": "Check one node",
+      "intro": "For the health check that already runs on your nodes.",
+      "features": [
+        {
+          "title": "Node check",
+          "text": "Looks at one GPU node: device files that every user can open, processes, shared memory and GPU use left over from ended jobs, open monitoring ports and driver settings. It plugs into Slurm, Node Health Check and Node Problem Detector.",
+          "limit": "A value it can't read is unknown, never healthy.",
+          "doc": "GUIDE.md#node-check",
+          "command": "gpuwarden node-check"
+        },
+        {
+          "title": "GPU memory protection",
+          "text": "Reads saved `nvidia-smi` output for memory error correction that is off, failed repairs and new errors that could not be corrected.",
+          "limit": "It reads a file. It does not run `nvidia-smi` itself.",
+          "doc": "GUIDE.md#gpu-memory",
+          "command": "gpuwarden node-check --gpu-memory-file gpu-memory.csv"
+        },
+        {
+          "title": "Confidential node",
+          "text": "Checks whether a node that should run confidential workloads has the processor and GPU features on.",
+          "limit": "Not applicable on a node without such hardware.",
+          "doc": "GUIDE.md#confidential-computing-checks-1",
+          "command": "gpuwarden node-check --expect-confidential"
+        },
+        {
+          "title": "Attestation evidence",
+          "text": "Checks an AMD SEV-SNP report and an NVIDIA attestation token offline against your own nonce, and says what they do not show.",
+          "limit": "It has checked real SEV-SNP reports and one real NVIDIA token.",
+          "doc": "GUIDE.md#attestation-evidence",
+          "command": "gpuwarden attest --help"
+        }
+      ]
+    },
+    {
+      "id": "results",
+      "title": "Use the results",
+      "intro": "Every format says what could not be judged, so an incomplete scan never looks like a clean one.",
+      "features": [
+        {
+          "title": "Text, JSON and HTML",
+          "text": "A report for people, JSON with a published schema for programs, and a single offline HTML page. `report` makes the page from a saved result, also with the results of `verify`.",
+          "limit": "",
+          "doc": "GUIDE.md#html-report",
+          "command": "gpuwarden scan --dir manifests --json report.json --html report.html"
+        },
+        {
+          "title": "Findings in pull requests",
+          "text": "SARIF output shows findings on the lines of your manifests in GitHub code scanning. An example workflow is included.",
+          "limit": "",
+          "doc": "INTEGRATIONS.md#sarif-output",
+          "command": "gpuwarden scan --dir deploy --sarif gpuwarden.sarif"
+        },
+        {
+          "title": "Prometheus and Grafana",
+          "text": "Metrics for a scheduled scan, example alerts and a dashboard. `exporter` serves a saved metrics file to Prometheus.",
+          "limit": "",
+          "doc": "INTEGRATIONS.md#prometheus-output",
+          "command": "gpuwarden scan --dir manifests --metrics gpuwarden_scan.prom"
+        },
+        {
+          "title": "Send findings",
+          "text": "Delivers findings to an OpenTelemetry collector, Prometheus Alertmanager or a webhook. Nothing is sent until you name a target.",
+          "limit": "Tried with a collector and Alertmanager, with no mail or chat behind them.",
+          "doc": "INTEGRATIONS.md#sending-findings",
+          "command": "gpuwarden send --in findings.jsonl --alertmanager https://alertmanager.example.com",
+          "since": "0.5.0"
+        },
+        {
+          "title": "OCSF",
+          "text": "Findings as OCSF 1.3.0 events, for data lakes and security tools.",
+          "limit": "Checked with the official OCSF server and read with Tenzir. No SIEM has taken them in yet.",
+          "doc": "INTEGRATIONS.md#ocsf-output",
+          "command": "gpuwarden scan --dir deploy --ocsf findings.jsonl"
+        },
+        {
+          "title": "DefectDojo",
+          "text": "Writes an import file. A second import updates findings instead of adding copies, and an incomplete scan closes nothing.",
+          "limit": "",
+          "doc": "INTEGRATIONS.md#defectdojo",
+          "command": "gpuwarden scan --live --defectdojo gpuwarden.json"
+        },
+        {
+          "title": "OpenReports and PolicyReport",
+          "text": "Writes Kubernetes report objects, for viewers that read them.",
+          "limit": "You apply the objects yourself. GPUWarden never writes to the cluster.",
+          "doc": "INTEGRATIONS.md#openreports",
+          "command": "gpuwarden scan --live --openreports reports.yaml"
+        },
+        {
+          "title": "Maps to published controls",
+          "text": "Shows which results are evidence toward NIST SP 800-234 and 800-53, NIS2, BSI C5, SecNumCloud, DORA and FedRAMP 20x.",
+          "limit": "This project's own reading, not legal advice. It never says that a control is met.",
+          "doc": "CONTROLS.md",
+          "command": "gpuwarden controls --results report.json --verify verify.json"
+        },
+        {
+          "title": "Admission policies",
+          "text": "Five checks as ValidatingAdmissionPolicy, Kyverno and OpenShift Compliance Operator rules.",
+          "limit": "They only report by default. You decide when to enforce them.",
+          "doc": "GUIDE.md#admission-and-compliance-policies"
+        }
+      ]
+    },
+    {
+      "id": "run",
+      "title": "Run it your way",
+      "intro": "One program without dependencies, for Linux and macOS.",
+      "features": [
+        {
+          "title": "Signed downloads and a container image",
+          "text": "Each release has binaries, checksums with a signature and a list of its parts (SBOM). The image runs with Docker and Podman, without root.",
+          "limit": "",
+          "doc": "RELEASING.md#verify-a-download"
+        },
+        {
+          "title": "Helm chart",
+          "text": "Installs the scheduled scan and, if you want it, the node agent.",
+          "limit": "Tried on OKD 4.20 and plain Kubernetes in a lab, not in production.",
+          "doc": "INTEGRATIONS.md#helm-chart"
+        },
+        {
+          "title": "Settings in a file",
+          "text": "Keep the options of a scan in a file, with ready profiles for common platforms.",
+          "limit": "",
+          "doc": "GUIDE.md#scan-config-and-profiles"
+        },
+        {
+          "title": "NVIDIA AI Cluster Runtime and AI Cloud Validation Suite",
+          "text": "`aicr` runs GPUWarden as a validator in the first. In the second it is a step of the suite.",
+          "limit": "Run without GPUs. NVIDIA has not reviewed or endorsed it.",
+          "doc": "INTEGRATIONS.md#nvidia-ai-cluster-runtime-validator"
+        },
+        {
+          "title": "Meta GCM",
+          "text": "The node check as a health check of Meta's GPU cluster monitoring.",
+          "limit": "Tried in a container with made-up node data. Meta has not reviewed or endorsed it.",
+          "doc": "INTEGRATIONS.md#inside-meta-gcm"
+        },
+        {
+          "title": "Go library",
+          "text": "Run a scan from your own program and get the same findings as the command.",
+          "limit": "",
+          "doc": "EMBEDDING.md#as-a-go-library"
+        }
+      ]
+    }
+  ],
+  "detections": [
+    {
+      "id": "ANM-001",
+      "looksFor": "A pod without a GPU request has GPU memory or load attributed to it."
+    },
+    {
+      "id": "ANM-002",
+      "looksFor": "A process in a pod without a GPU request holds an NVIDIA device open."
+    },
+    {
+      "id": "ANM-003",
+      "looksFor": "A sudden spike, far above the pod's own recent values."
+    },
+    {
+      "id": "ANM-004",
+      "looksFor": "A slow climb that stays above the pod's own recent values."
+    },
+    {
+      "id": "ANM-005",
+      "looksFor": "GPU use by a pod that is not on the node's pod list."
+    },
+    {
+      "id": "ANM-006",
+      "looksFor": "A process holds a GPU but belongs to no known pod, or runs on the host."
+    },
+    {
+      "id": "ANM-007",
+      "looksFor": "A pod uses a GPU and has a resource claim that may or may not give it one."
+    },
+    {
+      "id": "ANM-008",
+      "looksFor": "A pod holds a GPU and leaves it idle."
+    },
+    {
+      "id": "ANM-009",
+      "looksFor": "The driver reported a fault on a GPU that pods held."
+    },
+    {
+      "id": "XLR-001",
+      "looksFor": "GPU use that belongs to no pod or job."
+    },
+    {
+      "id": "XLR-002",
+      "looksFor": "Hidden mining: signs from the GPU, the network and the processes at the same time."
+    },
+    {
+      "id": "XLR-003",
+      "looksFor": "A large amount of data sent out of the cluster."
+    },
+    {
+      "id": "XLR-004",
+      "looksFor": "Traffic between two tenants that share nothing."
+    },
+    {
+      "id": "XLR-005",
+      "looksFor": "Records that stop or contradict each other."
+    },
+    {
+      "id": "XLR-006",
+      "looksFor": "A tenant that used more GPU time than agreed."
+    },
+    {
+      "id": "XLR-007",
+      "looksFor": "An unusual job soon after a login from a new source."
+    },
+    {
+      "id": "XLR-020",
+      "looksFor": "RDMA resources tied to no pod or job."
+    },
+    {
+      "id": "XLR-021",
+      "looksFor": "RDMA partition or memory access errors."
+    },
+    {
+      "id": "XLR-022",
+      "looksFor": "RDMA link errors, as from a bad cable."
+    },
+    {
+      "id": "XLR-030",
+      "looksFor": "A job without a GPU that keeps its CPUs busy and contacts a mining pool."
+    },
+    {
+      "id": "XLR-040",
+      "looksFor": "An agent that paused, changed its settings or sent copied records."
+    }
+  ]
+}

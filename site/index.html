@@ -75,7 +75,7 @@ footer .in{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:end}
 </head>
 <body>
 <header class="band" id="top">
-<nav aria-label="Main"><a class="name" href="#top"><svg viewBox="0 0 28 32" aria-hidden="true"><path d="M14 1 27 6v10c0 8-6 12-13 15C7 28 1 24 1 16V6z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6 11h16M6 16h16M6 21h16" stroke="currentColor" stroke-width="2"/><path d="M12 8h5v16h-5z" fill="#d42a20"/></svg>GPUWarden</a><a href="#checks">Checks</a><a href="#threats">Threats</a><a href="#evidence">Lab results</a><a href="#catalogue">Rules</a><a href="roadmap.html">Roadmap</a><a href="#start">Get started</a><a href="https://github.com/gustcol/gpuwarden">GitHub</a></nav>
+<nav aria-label="Main"><a class="name" href="#top"><svg viewBox="0 0 28 32" aria-hidden="true"><path d="M14 1 27 6v10c0 8-6 12-13 15C7 28 1 24 1 16V6z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6 11h16M6 16h16M6 21h16" stroke="currentColor" stroke-width="2"/><path d="M12 8h5v16h-5z" fill="#d42a20"/></svg>GPUWarden</a><a href="#checks">Checks</a><a href="#threats">Threats</a><a href="#evidence">Lab results</a><a href="#catalogue">Rules</a><a href="features.html">Features</a><a href="roadmap.html">Roadmap</a><a href="#start">Get started</a><a href="https://github.com/gustcol/gpuwarden">GitHub</a></nav>
 <div class="in">
 <div class="top"><h1>Isolation checks and attack detection for shared GPU clusters</h1>
 <p>GPUWarden finds weak settings between tenants, then tests whether they leak. Its newest command links scheduler, GPU, network and host records, because one source alone often looks normal during an attack.</p></div>
@@ -91,6 +91,7 @@ footer .in{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:end}
 <div><h3>Compare the records</h3><p><code>gpuwarden agent</code> records which pod uses each GPU, and <code>gpuwarden anomaly</code> flags use that nobody requested.</p><p><code>gpuwarden correlate</code> links all four layers. So far it has run on synthetic records, on job records from a Slurm lab without GPUs and on network records from a small lab cluster.</p></div>
 </div></div></section>
 <section class="band" id="covers"><div class="in"><h2>What else it covers</h2>
+<p><a href="features.html">Every feature, explained</a>, with what each one can't see.</p>
 <div class="cols">
 <div><h3>Slurm on Kubernetes</h3><p>A Kubernetes scan also <a href="https://github.com/gustcol/gpuwarden/blob/main/docs/GUIDE.md#slurm-on-kubernetes">judges Slurm clusters</a> run by the Slinky operator or Soperator.</p><p>Slinky was tried on two lab clusters, one with an A100. Soperator was only read from its source.</p></div>
 <div><h3>Two schedulers, one GPU</h3><p>Reports nodes where <a href="https://github.com/gustcol/gpuwarden/blob/main/docs/GUIDE.md#slurm-on-kubernetes">Slurm and Kubernetes</a> can hand the same GPU to different tenants, and who can reach the keys and ports of Slurm.</p><p>Tried on lab clusters with one A100, partly with stand-ins for the Slurm workers.</p></div>
