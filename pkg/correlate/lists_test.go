@@ -91,7 +91,7 @@ func TestListedPoolNameNeedsARecordedName(t *testing.T) {
 	}
 	w.flow(6, "n1", "a", "p", 100, func(f *Flow) { f.Peer, f.PeerPort = "Pool.Example.com", 9 })
 	rep = withLists(t, w.ds(t), miningLists)
-	if f := minerFinding(t, rep); f.Entities.Peer != "Pool.Example.com:9" || strings.Contains(ruleNotes(rep, IDHiddenMiner), "carries a name") {
+	if f := minerFinding(t, rep); f.Entities.Peer != "pool.example.com:9" || strings.Contains(ruleNotes(rep, IDHiddenMiner), "carries a name") {
 		t.Errorf("%+v %s", f, ruleNotes(rep, IDHiddenMiner))
 	}
 }

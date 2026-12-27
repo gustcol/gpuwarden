@@ -529,8 +529,8 @@ func TestCorrelateHeartbeatExit(t *testing.T) {
 // One ordinary week: the agents are upgraded one node after the other, one
 // node reboots, and a node is added. All of it ends in exit 0.
 func TestCorrelateHeartbeatOrdinaryWeek(t *testing.T) {
-	const step = 5 * time.Minute
-	const ticks = 7 * 24 * 12
+	const step = 3 * time.Minute
+	const ticks = 7 * 24 * 20
 	start := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	var telem, flows strings.Builder
 	for _, node := range []string{"n1", "n2", "n3"} {
@@ -543,7 +543,7 @@ func TestCorrelateHeartbeatOrdinaryWeek(t *testing.T) {
 				continue
 			case node == "n3" && i < 1000: // not there yet
 				continue
-			case node == "n2" && i >= 700 && i < 704: // reboots, 25 minutes without a heartbeat
+			case node == "n2" && i >= 700 && i < 708: // reboots, 27 minutes without a heartbeat
 				if i == 700 {
 					run, boot, seq = run+1, boot+1, 0
 				}
@@ -559,7 +559,7 @@ func TestCorrelateHeartbeatOrdinaryWeek(t *testing.T) {
 			rec(&telem, `"type":"pod","source":"kube",`+who+`"gpuRequest":1`)
 			rec(&telem, `"type":"gpu_usage","source":"dcgm",`+who+`"gpu":"0","gpuUtilPercent":50`)
 			rec(&telem, `"type":"gpu_process","source":"proc",`+who+`"pid":7,"devices":["/dev/nvidia0"]`)
-			rec(&telem, fmt.Sprintf(`"type":"heartbeat","source":"agent","heartbeat":{"seq":%d,"runId":"%s-%d","bootId":"%s-%d","agentVersion":%q,"configHash":%q,"intervalSeconds":300,"sources":{"kube":"ok","dcgm":"ok","proc":"ok"}}`,
+			rec(&telem, fmt.Sprintf(`"type":"heartbeat","source":"agent","heartbeat":{"seq":%d,"runId":"%s-%d","bootId":"%s-%d","agentVersion":%q,"configHash":%q,"intervalSeconds":180,"sources":{"kube":"ok","dcgm":"ok","proc":"ok"}}`,
 				seq, node, run, node, boot, version, "hash-"+version))
 			rec(&flows, fmt.Sprintf(`"type":"flow","namespace":"t","pod":"p-%s","peer":"192.0.2.9","peerScope":"external","bytesOut":1,"bytesIn":1,"durationSeconds":60,"sampling":1`, node))
 		}

@@ -147,7 +147,7 @@ has more. The [changelog](CHANGELOG.md) says what is in each.
 | InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |
 | NVLink partition rules | Simulated switch output only | A real rack-scale system |
 | NFS export rules | Saved files, and `exportfs -v` of a Linux NFS server in a test VM | A production server, older nfs-utils releases, other NFS servers |
-| Lustre rules | Saved files, and a Lustre 2.17.0 server with a separate client in test VMs | A production cluster, older releases, several metadata servers |
+| Lustre rules | Saved files, and a Lustre 2.17.0 server with a separate client in test VMs | A production cluster, older releases, several metadata servers, a real file system on AWS |
 | `collect-ufm` | A local test server with synthetic answers | A real UFM |
 | `node-check` | One GPU host read only, a confidential VM with one GPU, GPU memory health on an A100 and an RTX A6000, Slurm hooks and NHC in the lab, and Node Problem Detector on a kind node | A real cron or systemd setup, Node Problem Detector on a GPU node |
 | `attest` | AMD SEV-SNP reports from two rented confidential VMs, and a real NVIDIA token from one RTX PRO 6000 in confidential mode | Other GPU models, several GPUs, Intel TDX |

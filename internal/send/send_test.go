@@ -125,8 +125,21 @@ func TestReadAnomalyAndCorrelate(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := read(t, data)
-	if r.Command != "correlate" || r.Findings != 1 || r.NotJudged != 4 || !r.Complete() { // XLR-006 has no lists and XLR-020 to XLR-022 no RDMA records, which is no gap for the exit code
+	if r.Command != "correlate" || r.Findings != 1 || r.NotJudged != 6 || !r.Complete() { // XLR-006 has no lists, XLR-007 and XLR-030 no events and XLR-020 to XLR-022 no RDMA records, which is no gap for the exit code
 		t.Fatalf("correlate: %+v", r)
+	}
+	// The rules that had no input raise no alert: only the finding does.
+	var alerts []alert
+	if got := bodies(t, alertmanagerRequests(r, Meta{Now: runAt}, time.Hour)); len(got) != 1 || json.Unmarshal(got[0], &alerts) != nil ||
+		len(alerts) != 1 || alerts[0].Labels["alertname"] != AlertFinding {
+		t.Errorf("alerts %q", got)
+	}
+	data, err = ocsf.Correlate(correlate.Report{Rules: []correlate.RuleStatus{{ID: "XLR-001", Status: correlate.StatusEvaluated}}}, run)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if quiet := read(t, data); quiet.NotJudged != 6 || len(bodies(t, alertmanagerRequests(quiet, Meta{Now: runAt}, time.Hour))) != 0 {
+		t.Errorf("a complete run without findings: %+v", quiet)
 	}
 	body := string(bodies(t, otlpRequests(r, Meta{Now: runAt}))[0])
 	for _, want := range []string{"gpuwarden.evidences", `{"key":"records","value":{"intValue":"3"}}`, `{"stringValue":"f:1"}`} {

@@ -46,8 +46,9 @@ type lustreParam struct {
 
 var lustreParamLine = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_*-]*(?:\.[^ \t=]+)*)=(.*)$`)
 
-// LustreFromDir reads saved output of lctl get_param from the files in dir. It
-// never runs lctl and never contacts a server. What is missing or not
+// LustreFromDir reads saved output of lctl get_param, and of aws fsx
+// describe-file-systems, from the files in dir. It never runs either and never
+// contacts a server. What is missing or not
 // understood ends up in NotCollected or PartlyRead, so it can never read as a
 // clean server.
 //
@@ -65,9 +66,9 @@ func LustreFromDir(dir string) (*Result, error) {
 		g.add("%v, so no client is taken as an administration host", err)
 	}
 
-	l := &lustreState{g: &g, admins: admins, nodemaps: map[string]*lustreNodemap{}, targets: map[string]*lustreTarget{}, seen: map[string]string{},
+	l := &lustreState{g: &g, admins: admins, nodemaps: map[string]*lustreNodemap{}, targets: map[string]*lustreTarget{}, fsxTargets: map[string]*lustreTarget{}, seen: map[string]string{},
 		patterns: map[string]bool{}}
-	files, total := 0, 0
+	files, total, lctl, aws := 0, 0, 0, 0
 	for _, e := range entries {
 		name := e.Name()
 		if strings.HasPrefix(name, ".") || name == NFSFileAdminHosts {
@@ -87,10 +88,29 @@ func LustreFromDir(dir string) (*Result, error) {
 			g.add("the files are larger than %d MiB together, and the rest was not read", lustreMaxTotal>>20)
 			break
 		}
+		if isFSx(name, data) {
+			aws++
+			l.fsx(Printable(name), data)
+			continue
+		}
+		lctl++
 		l.read(Printable(name), string(data))
 	}
 
-	if !l.activeKnown {
+	res.Resources = l.fsxResources()
+	// With saved lists of AWS only, the servers of lctl are not missed. A list
+	// that was read in full and has no Lustre file system leaves nothing to
+	// judge.
+	if aws > 0 && lctl == 0 && len(res.Resources) == 0 {
+		if len(g) == 0 {
+			res.Resources = []model.Resource{{"kind": model.KindLustreFSxNone, "metadata": map[string]any{"name": "lustre"}}}
+		} else {
+			res.NotCollected[model.KindLustreSettings] = true
+			res.Details[model.KindLustreSettings] = g.String()
+		}
+		return res, nil
+	}
+	if !l.activeKnown && len(res.Resources) == 0 {
 		res.NotCollected[model.KindLustreSettings] = true
 		why := "no file says whether nodemap.active is 0 or 1"
 		if files == 0 {
@@ -100,15 +120,20 @@ func LustreFromDir(dir string) (*Result, error) {
 		return res, nil
 	}
 
+	if !l.activeKnown && lctl > 0 {
+		g.add("no file says whether nodemap.active is 0 or 1, so the output of lctl get_param was not judged")
+	}
 	server := model.LustreServer{NodemapOn: l.on, NodemapOff: l.off}
 	for _, name := range slices.Sorted(maps.Keys(l.targets)) {
 		server.Targets = append(server.Targets, l.target(name))
 	}
-	res.Resources = append(res.Resources, model.Resource{
-		"kind":     model.KindLustreServer,
-		"metadata": map[string]any{"name": "lustre"},
-		"spec":     map[string]any{"server": server},
-	})
+	if l.activeKnown {
+		res.Resources = append(res.Resources, model.Resource{
+			"kind":     model.KindLustreServer,
+			"metadata": map[string]any{"name": "lustre"},
+			"spec":     map[string]any{"server": server},
+		})
+	}
 	if server.NodemapOn {
 		if l.nodemaps["default"] == nil {
 			g.add("nodemaps are on, and no file holds the default nodemap (nodemap.default.*)")
@@ -141,6 +166,8 @@ type lustreState struct {
 	activeKnown, on, off bool
 	nodemaps             map[string]*lustreNodemap
 	targets              map[string]*lustreTarget
+	// fsxTargets are the file systems of Amazon FSx, by their ID.
+	fsxTargets map[string]*lustreTarget
 	// seen is the first value of each parameter that is read.
 	seen map[string]string
 	// patterns are the distinct patterns of nosquash_nids, ranges counts the
@@ -164,6 +191,7 @@ type lustreNodemap struct {
 type lustreTarget struct {
 	off                          bool
 	squashUnknown, exemptUnknown bool
+	unset                        bool // FSx: no root squash is configured
 	exemptions                   map[string]model.LustreNID
 	adminExemptions              map[string]string // shown, by the full pattern
 }

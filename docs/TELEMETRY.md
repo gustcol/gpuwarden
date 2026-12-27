@@ -19,7 +19,10 @@ Output of dcgm-exporter 4.8.4 and 4.10.0 was recorded separately, see
   `--node` (default `$NODE_NAME`, then the host name). `--once` collects one
   round and exits. `--kube auto|on|off` says whether to read the pod inventory
   from the API server, by default only inside a cluster. `--proc-root` is the
-  proc mount that `--host-pid` scans (default `/proc`).
+  proc mount that `--host-pid` scans (default `/proc`). If you collect GPU
+  usage for [`correlate`](CORRELATE.md), keep the interval at 3 minutes or
+  less: XLR-002 needs 10 utilization values in 30 minutes, and is `degraded`
+  above that.
 - `gpuwarden anomaly --in telemetry.jsonl`: runs the anomaly model over a
   recording and prints findings (`--format text|json`, `--fail-on low|medium|high`).
   Exit codes: 0 done (also with high findings, unless `--fail-on` is set: the
@@ -106,8 +109,8 @@ What `/proc` shows depends on the pod:
   A name elsewhere gives `cgroup: unjudged`: it is neither a pod nor a plain
   host process. ANM-006 reports it at medium, `--host-allow` does not cover
   it, and no job or pod is named for it. A cluster run inside a Docker
-  container looks like this from the host. A name below `user.slice` is
-  ignored. So the real pods of a rootless cluster whose cgroups are there count
+  container looks like this from the host. A name below the node's
+  `user.slice`, the first directory of the path, is ignored. So the real pods of a rootless cluster whose cgroups are there count
   as host processes and lose their pod link. A process of a Slurm job stays the
   job's, whatever names it made below its cgroup. A path with `kubepods` in a pod's place but no
   UID the inventory knows is an unknown pod (ANM-006). Other layouts count as

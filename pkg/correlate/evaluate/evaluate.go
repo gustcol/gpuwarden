@@ -14,6 +14,7 @@ package evaluate
 import (
 	"fmt"
 	"io"
+	"os"
 	"runtime"
 	"sort"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/anomaly"
 	"github.com/gustcol/gpuwarden/pkg/correlate"
 	"github.com/gustcol/gpuwarden/pkg/correlate/scenario"
+	"github.com/gustcol/gpuwarden/pkg/lists"
 )
 
 // DefaultSeeds are the seeds of the reported evaluation. The rules and their
@@ -116,6 +118,16 @@ type runResult struct {
 
 // Run generates every scenario for every seed and scores every variant.
 func Run(seeds []int64, names []string) (Result, error) {
+	return run(seeds, names, false)
+}
+
+// RunWithTrackers is Run with the trackers of each scenario named as known
+// peers.
+func RunWithTrackers(seeds []int64, names []string) (Result, error) {
+	return run(seeds, names, true)
+}
+
+func run(seeds []int64, names []string, trackers bool) (Result, error) {
 	if len(names) == 0 {
 		names = scenario.Names()
 	}
@@ -139,7 +151,7 @@ func Run(seeds []int64, names []string) (Result, error) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			results[i] = runOne(j.name, j.seed, variants)
+			results[i] = runOne(j.name, j.seed, variants, trackers)
 		}()
 	}
 	wg.Wait()
@@ -180,7 +192,7 @@ func Run(seeds []int64, names []string) (Result, error) {
 	return res, nil
 }
 
-func runOne(name string, seed int64, variants []Variant) runResult {
+func runOne(name string, seed int64, variants []Variant, trackers bool) runResult {
 	r := runResult{scenario: name}
 	out, err := scenario.Generate(scenario.Options{Name: name, Seed: seed})
 	if err != nil {
@@ -195,6 +207,16 @@ func runOne(name string, seed int64, variants []Variant) runResult {
 	}
 	cfg := correlate.DefaultConfig()
 	cfg.PlatformTenants, cfg.SlurmNodes, cfg.HostAllow = out.Labels.PlatformTenants, out.Labels.SlurmNodes, out.Labels.HostAllow
+	// The CPU scenarios come with a pool list, which the rule they test reads.
+	if len(out.Events) > 0 {
+		if cfg.Lists, err = loadList(out.Lists); err != nil {
+			r.err = err
+			return r
+		}
+	}
+	if trackers {
+		cfg.KnownPeers = out.Labels.Trackers
+	}
 	for _, v := range variants {
 		d := ds
 		for _, l := range v.Drop {
@@ -203,6 +225,23 @@ func runOne(name string, seed int64, variants []Variant) runResult {
 		r.reports = append(r.reports, correlate.Analyze(d, cfg))
 	}
 	return r
+}
+
+// loadList reads the text of a list file.
+func loadList(text string) (*lists.Lists, error) {
+	f, err := os.CreateTemp("", "lists-*.yaml")
+	if err != nil {
+		return nil, err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.WriteString(text)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return nil, err
+	}
+	return lists.Load(f.Name())
 }
 
 func score(c *Cell, rep correlate.Report, l scenario.Labels) {

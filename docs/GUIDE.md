@@ -50,8 +50,8 @@ rule details and known limits.
   [idle GPUs](TELEMETRY.md#idle-gpus-anm-008) (ANM-008, reported as waste) and
   [driver faults](TELEMETRY.md#driver-faults-anm-009) (ANM-009).
 - `gpuwarden correlate` joins saved scheduler, GPU, network and host records
-  offline and runs six cross-layer rules (XLR-001 to XLR-006), and XLR-040 on
-  the agent's heartbeat records. A finding
+  offline and runs eight cross-layer rules (XLR-001 to XLR-006, and XLR-007 and
+  XLR-030 with `--events`), and XLR-040 on the agent's heartbeat records. A finding
   lists its evidence per layer, and a rule that lacks a layer is reported as
   not evaluated. It has run on synthetic recordings and on job records of a
   real Slurm. GPUWarden has no flow collector of its own (see `flows` below). On Slurm, saved `scontrol -d show job --json` output
@@ -525,7 +525,7 @@ run. See [docs/gpuwarden.example.yaml](gpuwarden.example.yaml).
 platformNamespaces: [cert-manager, kyverno]   # not tenants
 tenantNamespaces: ["team-*", ml-prod]         # when set, only these are tenants
                                               # (rules about one namespace still check the others)
-gpuDrivers: [gpu.nvidia.com]                  # extra DRA drivers that count as GPUs
+gpuDrivers: [gpu.nvidia.com]                  # extra DRA drivers that count as GPUs, see GPW-009
 tenantLabel: capsule.clastix.io/tenant        # namespaces with one value are one tenant
 tenantMap: tenants.yaml                       # the same by name, next to this file
 confidentialNamespaces: [medical-records]     # meant to run confidential workloads
@@ -815,11 +815,12 @@ follows the usual rule:
 | What there is | Severity |
 |---|---|
 | a listed pool or a listed process, alone | low |
-| two layers, such as a listed pool and a listed process, or a listed pool and flat GPU load | medium |
+| two layers, such as a listed pool and a listed process, or a listed pool and [a busy GPU](CORRELATE.md#gpu-miners) | medium |
 | three layers | high |
 
 A list never removes or lowers a finding. `--known-peers` and `--host-allow`
-do not apply to the lists.
+do not apply to the lists. A pool that is also in `--known-peers` still counts,
+and a note says that the two disagree.
 
 A finding about a node, not a pod, names a Slurm job and its account only from
 records that carry a name, and only when nothing in them or in the `sacct`
@@ -1175,7 +1176,8 @@ variable and the mounts are high, the annotation is medium.
 
 - `NVIDIA_VISIBLE_DEVICES` set in a container that does not request an NVIDIA
   GPU (`amd.com/gpu` and `gpu.intel.com/*` requests do not excuse it). A
-  container that holds a GPU through DRA is left out. The value can be written
+  container that is certain to get an NVIDIA GPU through a claim (see below)
+  is left out. The value can be written
   in the spec, or come from a ConfigMap (`configMapKeyRef`, or `envFrom` with
   its `prefix`, applied in the order Kubernetes uses) or from an annotation,
   label, name or namespace of the pod. An optional reference to something that
@@ -1248,6 +1250,39 @@ the image name contains `cuda` or `nvidia/`, the pod uses an NVIDIA runtime
 class, or its node offers an NVIDIA GPU. Variables built into an image are not
 seen at all. Of a ConfigMap read for this, the report and the scan keep only
 whether the referenced key asks for GPUs, not its value.
+
+For GPW-009 and GPW-047 a DRA claim counts like a request when the container
+is certain to get an NVIDIA GPU from it: the container names the claim, and a
+request it gets from it is met by an NVIDIA class, with at least one device, in
+every `firstAvailable` alternative. A claim entry with `request` gets only that
+request, and one written as `request/subrequest` does not count. Only these
+claims are recognized:
+
+- The count is one or more (`ExactCount`, the default). A count of 0 or a value
+  that cannot be read does not count.
+- `allocationMode: All` counts only when the claim's `status.allocation` shows
+  a device of the `gpu.nvidia.com` driver for that request, and only in a live
+  scan. Kubernetes 1.32 can run such a pod with no device at all. In a file
+  scan, anyone who writes the file can write the status, so `All` never counts
+  there, also in a dump saved from a cluster. The finding says so.
+- The class is `gpu.nvidia.com`, `mig.nvidia.com` or `vfio.gpu.nvidia.com`, or
+  another collected DeviceClass that selects the `gpu.nvidia.com` driver. A
+  collected class wins over its name. It counts when every selector has
+  `device.driver == 'gpu.nvidia.com'` as the whole expression or as one term of
+  an `&&` chain, as NVIDIA's own classes do. An `||` or `?:` outside brackets,
+  a comment or a backslash makes the expression not count, as does any other
+  way of writing the comparison.
+- Claims, templates and classes are `resource.k8s.io` objects.
+
+Drivers you add with `gpuDrivers` do not count here, since
+`NVIDIA_VISIBLE_DEVICES` and the NVIDIA runtime hand out NVIDIA GPUs. A claim
+or template that is not in the input does not count, and the finding stays. Of
+two objects or two pod entries with one name, all have to count. In a live scan
+the claim that was made for a running pod is read, not its template.
+NVIDIA's driver sets `NVIDIA_VISIBLE_DEVICES=void` for the devices it hands
+out ([vfio](https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu/blob/main/cmd/gpu-kubelet-plugin/vfio-cdi.go),
+[CDI library](https://github.com/NVIDIA/nvidia-container-toolkit/blob/main/pkg/nvcdi/lib_test.go)).
+This has not been tried on a real DRA driver.
 
 For GPW-009 and GPW-047 a request silences the finding only when it can be
 handed out. The quantity must be above zero, and the name has to be one of:
@@ -1767,9 +1802,9 @@ Things worth knowing about these rules:
 - DRA: a pod whose `spec.resourceClaims` resolve, through the claim or the
   template, to a DeviceClass that names a GPU driver (`gpu.nvidia.com`, list in
   `model.GPUDRADrivers`) counts as a GPU user for GPW-035 to GPW-038, GPW-009
-  and GPW-048 to GPW-050. For GPW-009 the claim has to be named in the
-  container's own `resources.claims`: a GPU claim on the pod exempts only the
-  containers that use it. DeviceClasses, ResourceSlices, ResourceClaims and
+  and GPW-048 to GPW-050. Where a claim excuses a finding, GPW-009 and
+  GPW-047 ask for more, see above: a GPU claim on the pod exempts only the
+  containers that are certain to get a GPU from it. DeviceClasses, ResourceSlices, ResourceClaims and
   templates are optional APIs: a cluster without `resource.k8s.io` is fine. A
   ResourceSlice that publishes a GPU driver on a node makes it a GPU node. A
   claim that names a class that was not collected counts only if the class name
@@ -3483,13 +3518,53 @@ Not covered:
   not proven.
 - Settings that are stored but not running. Only the running values are read.
 - A file cut off between two parameters looks complete.
-- Amazon FSx for Lustre gives no `lctl` on the server, so it is out of scope.
+- Amazon FSx for Lustre gives no `lctl` on the server. See
+  [Lustre on AWS](#lustre-on-aws) for what is read there.
 - File permissions, `identity_upcall`, and the network between clients and
   servers.
 
 The layout was recorded from Lustre 2.17.0. Releases 2.12 to 2.16 print a
 fileset as a plain path, which is read too, but their output was not recorded
 from a real server.
+
+### Lustre on AWS
+
+For Amazon FSx for Lustre, save the output of
+[`describe-file-systems`](https://docs.aws.amazon.com/fsx/latest/APIReference/API_DescribeFileSystems.html)
+into the folder, one file per account and region, and scan it the same way.
+GPUWarden never calls AWS.
+
+```bash
+aws fsx describe-file-systems --output json > lustre-saved/eu-central-1.json
+bin/gpuwarden scan --lustre-dir lustre-saved
+```
+
+GPW-083 flags a Lustre file system on which
+[root squash](https://docs.aws.amazon.com/fsx/latest/LustreGuide/root-squash.html)
+is off (`0:0`, or not configured, which AWS documents as off) or whose
+`NoSquashNids` holds a client that `admin-hosts.yaml` does not name. The other
+types AWS lists (`WINDOWS`, `ONTAP`, `OPENZFS`) are skipped. The scan is
+incomplete when the list has a `NextToken`, a file system is not `AVAILABLE` or
+of a type that is not known, a key is given twice, or `RootSquash` names group 0
+with another user. A file that is not this output also leaves it incomplete: it
+has to be JSON in UTF-8 without a byte order mark, so write it with `>` from a
+shell other than Windows PowerShell 5, and without `--query`. A full list with
+no Lustre file system gives exit 0. GPW-083 then reads as nothing to check, not
+as passed, and says nothing about other regions or accounts.
+
+This was built from AWS's documentation and **has not been run on a real AWS
+file system**. Not judged:
+
+- Which user IDs a client sends (GPW-084). AWS documents no setting for it, so
+  treat a file system that tenants share as open to each other.
+- Security groups. They decide which clients reach the file system, and this
+  output does not hold them.
+- Encryption. AWS
+  [documents it at rest](https://docs.aws.amazon.com/fsx/latest/LustreGuide/encryption-at-rest.html)
+  as always on. In transit it
+  [depends on the deployment type and the client](https://docs.aws.amazon.com/fsx/latest/LustreGuide/encryption-in-transit-fsxl.html),
+  and `SCRATCH_1` is not among the types that offer it. No finding says so.
+- Data repository links to S3, backups and who may call the AWS API.
 
 ## NVLink partitions
 
@@ -4323,7 +4398,9 @@ after a restart or an eviction too.
   has one, comes from the scan only.
 - Admission can't look up a ResourceClaim. A container that holds its GPU
   through DRA and also sets `NVIDIA_VISIBLE_DEVICES` is reported under GPW-009.
-  The scan resolves the claim and accepts it.
+  The scan resolves the claim, and accepts it when it is certain to give an NVIDIA GPU.
+  A pod under an NVIDIA RuntimeClass that holds its GPU only through DRA is
+  reported under GPW-047 by these policies too, while the scan can accept it.
 - GPW-047 goes by the RuntimeClass name: `nvidia`, `nvidia-cdi` or
   `nvidia-legacy`. The scan reads the class's handler. If your classes have
   other names, change `nvidiaRuntimeClasses` (in the Compliance Operator file,

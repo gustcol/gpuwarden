@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -188,6 +189,29 @@ func (s *Store) Seen(key, feature, member string, since time.Time) bool {
 
 // Members returns the number of members held.
 func (s *Store) Members(key, feature string) int { return len(s.members[clean(key)][clean(feature)]) }
+
+// ObserveOnce is Observe for a sample that may be given again, such as the
+// records of a file that is read twice: an equal time and value is held once.
+func (s *Store) ObserveOnce(key, feature string, t time.Time, v float64) {
+	if _, held := slices.BinarySearchFunc(s.samples(key, feature), sample{t.UTC(), v}, compareSamples); !held {
+		s.Observe(key, feature, t, v)
+	}
+}
+
+// Samples calls f for every numeric sample, oldest first.
+func (s *Store) Samples(key, feature string, f func(t time.Time, v float64)) {
+	for _, x := range s.samples(key, feature) {
+		f(x.t, x.v)
+	}
+}
+
+// Each calls f for every member, in the order of their names.
+func (s *Store) Each(key, feature string, f func(member string, last time.Time)) {
+	set := s.members[clean(key)][clean(feature)]
+	for _, m := range slices.Sorted(maps.Keys(set)) {
+		f(m, set[m])
+	}
+}
 
 // Prune drops samples and members last seen before the given time.
 func (s *Store) Prune(before time.Time) {

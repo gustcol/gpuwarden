@@ -8,6 +8,11 @@ the text of the GitHub release. The version rules are in
 
 ### Before you upgrade
 
+- GPW-009 can report a container it did not before. A resource claim now
+  excuses `NVIDIA_VISIBLE_DEVICES` only when the container is certain to get
+  an NVIDIA GPU from it. A claim for a driver you added with `gpuDrivers` no
+  longer excuses it, since the variable hands out NVIDIA GPUs. A scan that
+  passed can fail ([how claims count](docs/GUIDE.md#rules)).
 - `gpuwarden correlate` has a new rule, XLR-040, that reads heartbeat
   records. On a recording without any, made by an older agent, it is listed as
   "not evaluated" and the exit code does not change. When some nodes of the
@@ -27,17 +32,46 @@ the text of the GitHub release. The version rules are in
   times for different nodes also exit 3 when the later ones begin with a number
   above 1.
 - `gpuwarden agent` now refuses an `--interval` of 0 or less, or over 24h.
+- XLR-002 with `--lists`: a pod that keeps talking to listed pools while its
+  GPU is busy is now medium, also when the load has dips. It was low. Short
+  pods of one namespace on one node are counted together,
+  also when they come back in batches with pauses between.
+- XLR-002 is `degraded`, and the run exits 3, when GPU load can't be judged:
+  a pod with a GPU goes 30 minutes without a utilization value, the collection
+  interval is over 3 minutes, or pods that talk to listed pools have no values. A pod
+  that holds a GPU device without requesting one, as a GPU exporter does, is
+  only named in a note unless it talks to a listed pool. So is a
+  pod on a shared GPU that the exporter does not name: a miner there with a pool
+  on none of your lists is not found.
 - Read recordings of the new agent with the same release or a newer one. An
   older `anomaly` counts a heartbeat as a record, so it can report a file that
   holds nothing but heartbeats as checked, with exit 0.
 
 ### Added
 
+- `gpuwarden correlate` has a new rule, XLR-007, for stolen accounts: a job at
+  an unusual hour or size shortly after a login from a new source. It reads
+  `--events` files, keeps a small history with `--baseline` and takes your
+  `--known-sources` and `--login-domain`
+  ([how it works](docs/CORRELATE.md#stolen-accounts-xlr-007)).
+  Alone it rates `low`; with a finding of XLR-001 to 003 on the same job or user
+  it rates `medium`. Tried on synthetic data only.
+- `gpuwarden events --from kube` also writes a login event for the create
+  requests of the audit log that have a source address.
+- `gpuwarden scan --lustre-dir` also reads saved output of
+  `aws fsx describe-file-systems`, and GPW-083 checks the root squash of Amazon
+  FSx for Lustre. See [Lustre on AWS](docs/GUIDE.md#lustre-on-aws). Built from
+  AWS's documentation and not run on a real AWS file system.
 - The agent writes a `heartbeat` record every round, with a sequence number, a
   run id, the node's boot id, its version, a hash of its settings and the state
   of each source (`ok`, `partial`, `error` or `off`). `correlate` reports a pause, a restart after a pause, a
   changed setting and copied records as XLR-040 (rated low). The records are
   not signed: see [what a heartbeat proves](docs/CORRELATE.md#agent-heartbeat-xlr-040).
+- XLR-002 GPU evidence says how much GPU memory the load used
+  ([GPU miners](docs/CORRELATE.md#gpu-miners)). When regular flows mostly send,
+  as a push to a tracker does, a note gives both counts and how many workloads
+  and namespaces do so, to check before you name the peer in `--known-peers`. A
+  peer on both that option and your pool list still counts, with a note.
 - `gpuwarden scan --nvlink-dir` checks the saved NVLink partitions of one
   NVLink domain of a rack-scale system: whether one partition holds GPUs of two
   tenants (GPW-088), and whether tenant GPUs are in the default partition
@@ -69,9 +103,32 @@ the text of the GitHub release. The version rules are in
   [Lustre servers](docs/GUIDE.md#lustre-servers). The scan is incomplete when
   a file does not hold the whole command output or a setting can't be judged,
   such as an ID offset or capabilities set with `enable_cap_mask`.
+- `gpuwarden events --from node` writes records of one node: CPU use per pod and
+  Slurm job (saved kubelet metrics or a cgroup v2 tree), bytes sent per pod,
+  and connections from saved `ss` output. `gpuwarden correlate --events` reads
+  them. See [node records](docs/CORRELATE.md#node-records). Not tried on a
+  production node.
+- New rule XLR-030: a pod or Slurm job without a GPU that keeps its CPUs at
+  their limit and has a connection to a pool on your list, or a long quiet one
+  to outside. Where no limit is known, a core or more for that long counts with
+  the same connections. A static pod that contacts a listed pool is a low
+  XLR-002 finding on its node. XLR-030 runs only with `--events`. A data preparation job that keeps an
+  idle connection to a tracker is reported too, as low.
+- A flow record can carry the DNS name of its peer (`peerName`), which is
+  matched against your pool list.
 
 ### Changed
 
+- `correlate` no longer shows a DNS name from the input unless it is on your
+  pool list or in `--known-peers`. Other names are counted and read
+  `unlisted-name`. A listed name is shown in lower case, and an address without
+  its IPv6 zone.
+- A flow record without `bytesOut` or `bytesIn` now means "unknown", not 0.
+  When no record says what was sent, XLR-003 is not evaluated. XLR-002 no
+  longer checks a flow without both counts for regular small traffic, and says
+  how many there were.
+- Every `correlate --ocsf` run without `--events` has two more events, which
+  say that XLR-007 and XLR-030 were not evaluated.
 - `gpuwarden attest verify` has now checked a real NVIDIA token, with claims
   version 4.0, from a rented VM with a confidential GPU. The code did not need a
   change. See [the lab notes](docs/GPU-LAB.md#session-3-confidential-gpu-vm).
@@ -79,13 +136,26 @@ the text of the GitHub release. The version rules are in
   pods. A name below a service, a scope or a container's cgroup gives the new
   `cgroup: unjudged`: ANM-006 reports the process at medium, and `correlate`
   names no owner for it. This is how a cluster inside a Docker container looks
-  from its host. A name below `user.slice` is ignored. A Slurm job process
-  keeps its job even if it made such a name below its cgroup.
+  from its host. A name below the node's `user.slice` is
+  ignored. A Slurm job process keeps its job even if it made such a name below
+  its cgroup.
   Upgrade the analyzer before the agents: an older one reads `unjudged` as a
   host process, which rates lower and `--host-allow` can hide.
 
 ### Fixed
 
+- XLR-005 reported healthy pods on a time sliced or MPS GPU: dcgm-exporter
+  names one pod per shared GPU, and the other pods looked like telemetry that
+  contradicts the processes. This needs the hostPID agent. 0.4.0 has the bug.
+  Such pods are now named in a note instead
+  ([when](docs/CORRELATE.md#shared-gpus-and-xlr-005)). Reproduced and checked
+  on made-up records, not on a real shared GPU.
+- GPW-047 no longer reports a pod that gets its NVIDIA GPU through a resource
+  claim and has no GPU resource request. The admission policies still report
+  such a pod. Not tried on a real DRA driver.
+- GPW-009 no longer accepts every claim with a GPU class in it as a reason for
+  `NVIDIA_VISIBLE_DEVICES`. A container that took only another device of the
+  claim, or whose claim could be met by another device, was not reported.
 - `--ocsf`, `--openreports` and `--policyreport` recognize their own file at any
   size. Before, one over 256 MiB, which tenants could cause with enough
   workloads, made every later run stop with exit 2. Every record in the file is

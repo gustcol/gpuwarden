@@ -306,3 +306,15 @@ func FuzzReaders(f *testing.F) {
 		check(Auditd("node-1", readers(in)))
 	})
 }
+
+// A kubelet cgroup that names no pod is not judged, and not called host.
+func TestPSKubeletCgroupWithoutPod(t *testing.T) {
+	in := "20 1 0 Sun Mar  1 12:00:00 2026 0::/kubepods.slice/kubepods-burstable.slice\n"
+	evs, st, err := PS("node-1", strings.NewReader(in), nil)
+	if err != nil || len(evs) != 1 {
+		t.Fatal(evs, err)
+	}
+	if e := evs[0]; e.Proc.Cgroup != "" || e.PodUID != "" || st.NotJudged["processes in a kubelet cgroup whose pod cannot be told"] != 1 {
+		t.Errorf("cgroup %q, pod %q, not judged %v", e.Proc.Cgroup, e.PodUID, st.NotJudged)
+	}
+}

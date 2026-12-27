@@ -5,9 +5,11 @@ package correlate
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -398,6 +400,7 @@ type signal struct {
 	regular            bool    // small flows at regular intervals
 	recs               []int   // the listed flow records, as indexes into ix.flows
 	uncounted          bool    // says too little to count toward the severity
+	push               *pushed // set on regular flows that mostly send, as a push of metrics does
 }
 
 func ruleHiddenMiner(ix *index) ruleOut {
@@ -421,7 +424,7 @@ func ruleHiddenMiner(ix *index) ruleOut {
 		Port int
 	}
 	byPeer := map[peerKey][]int{}
-	known := 0
+	known, noSize := 0, 0
 	for i, f := range ix.flows {
 		// A sampled record holds about one byte in N of what was sent.
 		small := ix.cfg.BeaconMaxBytes
@@ -429,6 +432,11 @@ func ruleHiddenMiner(ix *index) ruleOut {
 			small /= *s
 		}
 		if f.PeerScope != ScopeExternal || f.Peer == "" || f.BytesOut+f.BytesIn > small {
+			continue
+		}
+		// Without both counts a flow cannot be called small.
+		if f.NoOut || f.NoIn {
+			noSize++
 			continue
 		}
 		if ix.knownPeer(f) {
@@ -444,14 +452,23 @@ func ruleHiddenMiner(ix *index) ruleOut {
 			if pk.Port != 0 {
 				s.peer = fmt.Sprintf("%s:%d", pk.Peer, pk.Port)
 			}
-			s.ev.Reason = fmt.Sprintf("%d small flows to %s outside the cluster at regular intervals", s.ev.Records, s.peer)
+			s.ev.Reason = fmt.Sprintf("%d small flows to %s outside the cluster at regular intervals", s.ev.Records, shownPeer(pk.Peer, pk.Port))
 			// Those to a listed peer are listed records, which the list
 			// signal of the peer holds.
 			listed := false
 			if l := ix.cfg.Lists; l != nil {
 				_, listed = l.Peer(pk.Peer, pk.Port)
+				if !listed {
+					_, listed = l.Peer(ix.flows[idx[0]].PeerName, pk.Port)
+				}
 			}
 			s.regular = !listed
+			if s.push != nil {
+				s.push.peer, s.push.port = pk.Peer, pk.Port
+				if listed {
+					s.push = nil
+				}
+			}
 			add(pk.wkey, s)
 		}
 	}
@@ -472,6 +489,10 @@ func ruleHiddenMiner(ix *index) ruleOut {
 	}
 	sort.Slice(keys, func(i, j int) bool { return keys[i].String() < keys[j].String() })
 	var out ruleOut
+	out.unjudged = addCount(out.unjudged, noSize, "outside flow record(s) have no byte count, so they were not checked for regular small traffic")
+	gaps, notes := ix.utilizationGaps()
+	out.unjudged = append(out.unjudged, gaps...)
+	out.notes = append(out.notes, notes...)
 	if known > 0 {
 		out.notes = append(out.notes, fmt.Sprintf("%d small flows to declared known peers were not checked for regularity", known))
 	}
@@ -494,7 +515,10 @@ func ruleHiddenMiner(ix *index) ruleOut {
 	if l := ix.cfg.Lists; l != nil {
 		ix.addListSignals(&out)
 	}
+	notePushes(&out)
 	ix.nameNodeFindings(out.findings)
+	// After the naming: a static pod's records are never a job's.
+	out.findings = append(out.findings, ix.staticPoolFindings()...)
 	return out
 }
 
@@ -549,6 +573,9 @@ func (ix *index) groupSignals(k wkey, ss []signal) []Finding {
 // add puts the evidence of a signal into a finding.
 func (f *Finding) add(s signal) {
 	s.ev.uncounted = s.uncounted
+	if s.push != nil {
+		f.pushes = append(f.pushes, *s.push)
+	}
 	f.Evidence = append(f.Evidence, s.ev)
 	f.procs = append(f.procs, s.procs...)
 	f.flows = f.flows || s.flows
@@ -571,10 +598,461 @@ func (f *Finding) add(s signal) {
 	}
 }
 
+// A regular flow that sends at least pushRatio times what it receives looks
+// like a push of metrics or of a training tracker: data leaves and little
+// comes back. It changes nothing about the severity, since a miner can pad
+// what it sends at no cost. It only adds a note that says how to declare the
+// peer.
+const pushRatio = 4
+
+// pushed is what regular flows to one peer moved, when most of them mostly
+// send.
+type pushed struct {
+	peer       string
+	port       int
+	sent, recv int64
+}
+
+// shownPeer writes a peer of a flow record with its port. joinedFlows made sure
+// that the peer is an address, a name on the operator's lists, or the stand-in
+// for an unlisted name, which hideNames completes. So it is not quoted here.
+func shownPeer(peer string, port int) string {
+	if port != 0 {
+		return fmt.Sprintf("%s:%d", peer, port)
+	}
+	return peer
+}
+
+// pushed returns the totals of the flows if 3 in 4 of them mostly send, and
+// nil if not. A flow without a count of bytes received says nothing.
+func (ix *index) pushed(idx []int) *pushed {
+	n := 0
+	var p pushed
+	for _, i := range idx {
+		f := ix.flows[i]
+		p.sent, p.recv = addBytes(p.sent, f.BytesOut), addBytes(p.recv, f.BytesIn)
+		if f.BytesIn > 0 && f.BytesOut/pushRatio >= f.BytesIn {
+			n++
+		}
+	}
+	if 4*n < 3*len(idx) {
+		return nil
+	}
+	return &p
+}
+
+// notePushes says, on each finding with regular flows that mostly send, what
+// was measured: a tracker or metrics server looks like that, and so does a
+// miner that pads what it sends. It suggests no setting to copy.
+func notePushes(out *ruleOut) {
+	type senders struct {
+		workloads  map[wkey]bool
+		namespaces map[string]bool
+	}
+	to := map[string]*senders{} // by the peer as it is shown
+	for _, f := range out.findings {
+		for _, p := range f.pushes {
+			peer := shownPeer(p.peer, p.port)
+			s := to[peer]
+			if s == nil {
+				s = &senders{map[wkey]bool{}, map[string]bool{}}
+				to[peer] = s
+			}
+			s.workloads[wkey{f.Entities.Node, f.Entities.Namespace, f.Entities.Pod}] = true
+			if f.Entities.Namespace != "" {
+				s.namespaces[f.Entities.Namespace] = true
+			}
+		}
+	}
+	who := func(s *senders) string {
+		from := fmt.Sprintf("from %d namespaces", len(s.namespaces))
+		switch len(s.namespaces) {
+		case 0:
+			from = "none of them a pod"
+		case 1:
+			from = "all of one namespace"
+		}
+		return fmt.Sprintf("%d workload(s) send such flows there, %s", len(s.workloads), from)
+	}
+	const check = "Check who runs this address. Only if it is your own tracker or metrics server, declare it with --known-peers"
+	for i := range out.findings {
+		f := &out.findings[i]
+		told := map[string]bool{}
+		for _, p := range f.pushes {
+			peer := shownPeer(p.peer, p.port)
+			if told[peer] || len(told) >= shownPeers {
+				continue
+			}
+			told[peer] = true
+			f.Notes = append(f.Notes, fmt.Sprintf("%s sent to %s and %s received: these flows mostly send; %s. A miner that pads what it sends looks the same. %s",
+				kib(p.sent), peer, kib(p.recv), who(to[peer]), check))
+		}
+	}
+	peers := slices.Sorted(maps.Keys(to))
+	slices.SortStableFunc(peers, func(a, b string) int { return len(to[b].workloads) - len(to[a].workloads) })
+	for i, peer := range peers {
+		if len(to[peer].workloads) > 1 && i < shownPeers {
+			out.notes = append(out.notes, fmt.Sprintf("flows to %s mostly send; %s. %s", peer, who(to[peer]), check))
+		}
+	}
+}
+
+// kib writes a number of bytes in KiB, rounded up.
+func kib(n int64) string {
+	k := n / 1024
+	if n%1024 > 0 {
+		k++
+	}
+	return fmt.Sprintf("%d KiB", k)
+}
+
+// windowSamples is the fewest utilization values a window is judged on.
+const windowSamples = 10
+
+// runPause is how long a pod may leave no record of any kind before what
+// follows is read as a new run: a pod name used again, or a restart.
+const runPause = 10 * time.Minute
+
+// podLoad is what the records of one pod say about when its load is known.
+type podLoad struct {
+	runs    [][2]time.Time // unbroken stretches of records of any kind
+	records []time.Time    // times with a GPU usage record
+	values  []time.Time    // times with a utilization value
+}
+
+// gpuPods are the pods that have a GPU: by the pod inventory, by a process that
+// holds one, or by a usage record.
+func (ix *index) gpuPods() []wkey {
+	pods := map[wkey]bool{}
+	for k := range ix.usage {
+		pods[k] = true
+	}
+	for k, js := range ix.pods {
+		if len(js) > 0 && ix.requestsGPU(k) {
+			pods[k] = true
+		}
+	}
+	for k, ps := range ix.procs {
+		if slices.ContainsFunc(ps, func(p procPt) bool { return holdsGPUDevice(p.Rec.Devices) }) {
+			pods[k] = true
+		}
+	}
+	maps.DeleteFunc(pods, func(k wkey, _ bool) bool { return k.Pod == "" })
+	return slices.SortedFunc(maps.Keys(pods), func(a, b wkey) int { return strings.Compare(a.String(), b.String()) })
+}
+
+// podSeen is when records of a pod were written.
+type podSeen struct {
+	at []time.Time // every telemetry and flow record
+	// since is when the pod is first known to have a GPU: its first telemetry
+	// record if the inventory gives it one, else its first usage record or
+	// process that holds one. What came before says nothing about its load.
+	since time.Time
+	// noRequest is set when the pod has inventory records and every one of
+	// them says it requested no GPU and has no unresolved claim.
+	noRequest bool
+}
+
+func (ix *index) requestsGPU(k wkey) bool {
+	return slices.ContainsFunc(ix.pods[k], func(j *Job) bool { return j.GPUs > 0 })
+}
+
+func (ix *index) podTimes() map[wkey]podSeen {
+	seen := map[wkey]podSeen{}
+	inventory, asks := map[wkey]bool{}, map[wkey]bool{}
+	for i, k := range ix.keys {
+		if k.Pod == "" {
+			continue
+		}
+		r := &ix.ds.Telemetry[i]
+		if r.Type == telemetry.TypePod {
+			inventory[k] = true
+			asks[k] = asks[k] || r.GPURequest == nil || *r.GPURequest != 0 || r.UnresolvedClaims > 0
+		}
+		p := seen[k]
+		p.at = append(p.at, r.Time)
+		holds := ix.requestsGPU(k) || r.Type == telemetry.TypeGPUUsage || r.Type == telemetry.TypeGPUProcess && holdsGPUDevice(r.Devices)
+		if holds && (p.since.IsZero() || r.Time.Before(p.since)) {
+			p.since = r.Time
+		}
+		seen[k] = p
+	}
+	for k, flows := range ix.bySrc {
+		if p, ok := seen[k]; ok && k.Pod != "" {
+			for _, i := range flows {
+				p.at = append(p.at, ix.flows[i].Time)
+			}
+			seen[k] = p
+		}
+	}
+	for k, p := range seen {
+		p.noRequest = inventory[k] && !asks[k]
+		seen[k] = p
+	}
+	return seen
+}
+
+func (ix *index) podLoad(k wkey, seen podSeen) podLoad {
+	var l podLoad
+	at := slices.SortedFunc(slices.Values(seen.at), time.Time.Compare)
+	first, _ := slices.BinarySearchFunc(at, seen.since, time.Time.Compare)
+	at = at[first:]
+	// Records further apart than runPause are still one run where the node
+	// collects that rarely.
+	pause := runPause
+	if n := ix.nodes[k.Node]; n != nil {
+		pause = max(pause, 2*n.Interval)
+	}
+	from := 0
+	for i := 1; i <= len(at); i++ {
+		if i == len(at) || at[i].Sub(at[i-1]) > pause {
+			l.runs = append(l.runs, [2]time.Time{at[from], at[i-1]})
+			from = i
+		}
+	}
+	for _, pts := range ix.usage[k] {
+		for _, p := range pts {
+			l.records = append(l.records, p.T)
+			if p.Has[0] {
+				l.values = append(l.values, p.T)
+			}
+		}
+	}
+	for _, ts := range []*[]time.Time{&l.records, &l.values} {
+		slices.SortFunc(*ts, time.Time.Compare)
+		*ts = slices.CompactFunc(*ts, time.Time.Equal)
+	}
+	return l
+}
+
+// timesIn are the times, in order, that fall in a run.
+func timesIn(at []time.Time, run [2]time.Time) []time.Time {
+	from, _ := slices.BinarySearchFunc(at, run[0], time.Time.Compare)
+	to, found := slices.BinarySearchFunc(at, run[1], time.Time.Compare)
+	if found {
+		to++
+	}
+	return at[from:to]
+}
+
+// unknownFor is the longest time of a run without a utilization value.
+func unknownFor(run [2]time.Time, values []time.Time) time.Duration {
+	var longest time.Duration
+	last := run[0]
+	for _, t := range timesIn(values, run) {
+		longest, last = max(longest, t.Sub(last)), t
+	}
+	return max(longest, run[1].Sub(last))
+}
+
+// lacksLoad says that the load of a pod with a GPU is unknown for some of its
+// time: it has no utilization value at all, or the values stop while it goes on.
+func (ix *index) lacksLoad(k wkey, seen podSeen) bool {
+	l := ix.podLoad(k, seen)
+	return len(l.values) == 0 || slices.ContainsFunc(l.runs, func(run [2]time.Time) bool { return unknownFor(run, l.values) > runPause })
+}
+
+// fullWindow reports whether some window holds enough samples to be judged.
+func (ix *index) fullWindow(at []time.Time) bool {
+	win := ix.cfg.SteadyWindow
+	i := 0
+	for j, t := range at {
+		for t.Sub(at[i]) > win {
+			i++
+		}
+		if j-i+1 >= windowSamples && t.Sub(at[i]) >= win*9/10 {
+			return true
+		}
+	}
+	return false
+}
+
+// utilizationGaps says which load of pods with a GPU could not be judged, over
+// runs of a window or longer. GPU memory alone says nothing about load, so a
+// missing utilization value is never read as an idle GPU.
+// A pod that requested no GPU, holds a device and never has a usage record, as
+// a GPU exporter or a device plugin, is only named in a note, unless it talks to
+// a listed pool.
+func (ix *index) utilizationGaps() (unjudged, notes []string) {
+	if !ix.has[GPU] {
+		return nil, nil
+	}
+	win := ix.cfg.SteadyWindow
+	var unknown, never, tooFar, tooFew, listed int
+	var holders, unnamed []string
+	shared := ix.sharedNodes()
+	times := ix.podTimes()
+	for _, k := range ix.gpuPods() {
+		l := ix.podLoad(k, times[k])
+		if len(l.records) == 0 && times[k].noRequest && ix.holdsDevice(k) {
+			if ix.talksToListed(k) {
+				listed++
+			} else {
+				holders = append(holders, k.Namespace+"/"+k.Pod)
+			}
+			continue
+		}
+		// A pod on a shared GPU that the exporter does not name has no values
+		// of its own. That is how sharing looks, so it is no gap, unless the
+		// pod talks to a listed pool.
+		if !ix.talksToListed(k) {
+			if values, ok := ix.coverShared(shared[k.Node], k, l); ok {
+				l.values = values
+				unnamed = append(unnamed, k.Namespace+"/"+k.Pod)
+			}
+		}
+		var is [4]bool
+		for _, run := range l.runs {
+			if run[1].Sub(run[0]) < win {
+				continue
+			}
+			records := timesIn(l.records, run)
+			switch {
+			case unknownFor(run, l.values) >= win:
+				is[0] = true
+			// Usage records that cover less than a window are a short pod,
+			// however long flows go on around it.
+			case len(records) == 0 || records[len(records)-1].Sub(records[0]) < win:
+			case ix.fullWindow(timesIn(l.values, run)):
+			case ix.fullWindow(records):
+				is[3] = true
+			default:
+				is[2] = true
+			}
+			// A GPU without any value beside ones that have them.
+			for _, pts := range ix.usage[k] {
+				var at []time.Time
+				valued := false
+				for _, p := range pts {
+					if !p.T.Before(run[0]) && !p.T.After(run[1]) {
+						at, valued = append(at, p.T), valued || p.Has[0]
+					}
+				}
+				if !valued && len(at) > 0 && slices.MaxFunc(at, time.Time.Compare).Sub(slices.MinFunc(at, time.Time.Compare)) >= win {
+					is[1] = true
+				}
+			}
+		}
+		if is[0] {
+			unknown++
+		} else if is[1] {
+			never++
+		}
+		if is[2] {
+			tooFar++
+		}
+		if is[3] {
+			tooFew++
+		}
+	}
+	var out []string
+	say := func(n int, format string, args ...any) {
+		if n > 0 {
+			out = append(out, fmt.Sprintf(format, append([]any{n}, args...)...))
+		}
+	}
+	say(unknown, "%d pod(s) with a GPU have %s or more without a utilization value, so their load then was not judged", dur(win))
+	say(never, "%d pod(s) have a GPU whose usage records carry no utilization value, so its load was not judged")
+	say(tooFar, "%d pod(s) have records too far apart to judge %s of load (a collection interval over 3 minutes), so they were not judged", dur(win))
+	say(tooFew, "%d pod(s) have too few utilization values to judge %s of load, so they were not judged", dur(win))
+	say(listed, "%d pod(s) hold a GPU device without requesting one, talk to a listed pool and have no utilization values, so their load was not judged")
+	// gpuPods has no order of its own.
+	slices.Sort(holders)
+	slices.Sort(unnamed)
+	if len(holders) > 0 {
+		notes = append(notes, fmt.Sprintf("%d pod(s) hold a GPU device without requesting one and have no utilization values, as a GPU exporter or a device plugin does, so their load was not judged: %s", len(holders), namesAndMore(holders)))
+	}
+	if len(unnamed) > 0 {
+		notes = append(notes, fmt.Sprintf("%d pod(s) on a shared GPU have %s or more without a utilization value of their own, so their load then was not judged: %s. dcgm-exporter names one pod per shared GPU, and KUBERNETES_VIRTUAL_GPUS=true alone can report 0 for every pod there. A miner in such a pod that uses a pool on none of your lists is not found. A pod with a GPU of its own that lost both its usage and its process records, on a GPU seen nowhere else, looks the same and is named here too", len(unnamed), dur(win), namesAndMore(unnamed)))
+	}
+	return out, notes
+}
+
+// coverShared counts the rounds in which pod k has no value only because its
+// GPU is shared as if they had one: where it holds a GPU that another pod is
+// named for, with the check XLR-005 uses, and where it holds none yet or at
+// all, see idleOnShared. It reports true only if that closes every gap of a
+// window or more.
+func (ix *index) coverShared(shared *sharedNode, k wkey, l podLoad) ([]time.Time, bool) {
+	gap := func(values []time.Time) bool {
+		win := ix.cfg.SteadyWindow
+		return slices.ContainsFunc(l.runs, func(run [2]time.Time) bool {
+			return run[1].Sub(run[0]) >= win && unknownFor(run, values) >= win
+		})
+	}
+	n := ix.nodes[k.Node]
+	if shared == nil || n == nil || !gap(l.values) {
+		return nil, false
+	}
+	values := slices.Clone(l.values)
+	for _, rd := range n.Rounds {
+		if _, named := rd.Usage[k]; named || rd.Usages == 0 {
+			continue
+		}
+		if _, holds := rd.ProcPods[k]; holds {
+			if ix.shared(shared, rd, k, false) == shareExcused {
+				values = append(values, rd.T)
+			}
+		} else if n.FirstProc != (Ref{}) && ix.idleOnShared(shared, rd, k) {
+			// Only a node with process records can say the pod holds nothing.
+			values = append(values, rd.T)
+		}
+	}
+	slices.SortFunc(values, time.Time.Compare)
+	values = slices.CompactFunc(values, time.Time.Equal)
+	return values, !gap(values)
+}
+
+// idleOnShared reports whether pod k, which asked for a GPU and holds none in
+// round rd, may be waiting on a shared one: the pods of the node ask for more
+// GPUs than it has, and every GPU seen is named for another pod with a request.
+func (ix *index) idleOnShared(n *sharedNode, rd *round, k wkey) bool {
+	unix := rd.T.Unix()
+	if n.mig || n.gpus == 0 || n.all[unix] {
+		return false
+	}
+	requests := func(p wkey) int {
+		if j := ix.podAt(p, rd.T); j != nil && j.GPUs > 0 {
+			return min(j.GPUs, maxGPUs)
+		}
+		return 0
+	}
+	asked := 0
+	for p := range rd.Pods {
+		asked += requests(p)
+	}
+	if requests(k) == 0 || asked <= n.gpus {
+		return false
+	}
+	for g := range n.gpus {
+		if p, ok := n.first[unix][strconv.Itoa(g)]; !ok || p == k || requests(p) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (ix *index) holdsDevice(k wkey) bool {
+	return slices.ContainsFunc(ix.procs[k], func(p procPt) bool { return holdsGPUDevice(p.Rec.Devices) })
+}
+
+func (ix *index) talksToListed(k wkey) bool {
+	l := ix.cfg.Lists
+	return l != nil && slices.ContainsFunc(ix.bySrc[k], func(i int) bool {
+		return ix.onPoolList(ix.flows[i])
+	})
+}
+
 // steady finds every stretch where utilization stays high and flat for a
 // full window. A stretch ends with the first window that is not flat; the
 // search goes on after it, so an early flat stretch cannot hide a later one.
 func (ix *index) steady(pts []usagePt) []signal {
+	return ix.loads(pts, ix.cfg.SteadyMaxStdDev)
+}
+
+// loads finds every stretch where utilization stays high for a full window and
+// varies by at most maxSD.
+func (ix *index) loads(pts []usagePt, maxSD float64) []signal {
 	var ps []usagePt
 	for _, p := range pts {
 		if p.Has[0] {
@@ -589,8 +1067,17 @@ func (ix *index) steady(pts []usagePt) []signal {
 	var s signal
 	var refs []Ref
 	var why string
+	// The memory the load used, if every sample of the stretch says.
+	var fb float64
+	allFB := true
+	memory := func(p usagePt) {
+		fb, allFB = max(fb, p.FB), allFB && p.Has[1]
+	}
 	closeStretch := func() {
 		if open {
+			if allFB {
+				why += fmt.Sprintf("; it used at most %.1f GiB of GPU memory", math.Ceil(fb/1024*10)/10)
+			}
 			s.ev = ix.evidence(GPU, why, refs)
 			out = append(out, s)
 			open, refs = false, nil
@@ -607,18 +1094,24 @@ func (ix *index) steady(pts []usagePt) []signal {
 		n := float64(j - i + 1)
 		mean := sum / n
 		sd := math.Sqrt(math.Max(0, sq/n-mean*mean))
-		ok := n >= 10 && p.T.Sub(ps[i].T) >= win*9/10 && mean >= ix.cfg.SteadyMinUtil && sd <= ix.cfg.SteadyMaxStdDev
+		ok := n >= windowSamples && p.T.Sub(ps[i].T) >= win*9/10 && mean >= ix.cfg.SteadyMinUtil && sd <= maxSD
 		switch {
 		case ok && !open:
 			open = true
 			s = signal{layer: GPU, start: ps[i].T, end: p.T, detect: p.T}
+			fb, allFB = 0, true
 			for _, q := range ps[i : j+1] {
 				refs = append(refs, q.Ref)
+				memory(q)
 			}
 			why = fmt.Sprintf("utilization stayed flat at about %.0f%% (standard deviation %.1f) for %s", mean, sd, dur(win))
+			if math.IsInf(maxSD, 1) {
+				why = fmt.Sprintf("the GPU was busy, at about %.0f%% on average over %s,", mean, dur(win))
+			}
 		case ok:
 			s.end = p.T
 			refs = append(refs, p.Ref)
+			memory(p)
 		default:
 			closeStretch()
 		}
@@ -660,7 +1153,7 @@ func (ix *index) beacons(idx []int) []signal {
 		for _, i := range idx[at[runStart]:last] {
 			refs = append(refs, ix.flows[i].Ref)
 		}
-		out = append(out, signal{layer: Network, start: when(runStart), end: when(runEnd), detect: detect, ev: ix.evidence(Network, "", refs)})
+		out = append(out, signal{layer: Network, start: when(runStart), end: when(runEnd), detect: detect, ev: ix.evidence(Network, "", refs), push: ix.pushed(idx[at[runStart]:last])})
 		runStart = -1
 	}
 	for n := 1; n < len(at); n++ {
@@ -825,7 +1318,7 @@ func ruleOutflow(ix *index) ruleOut {
 	win := ix.cfg.OutflowWindow
 	limit := float64(ix.cfg.OutflowBytes)
 	var out ruleOut
-	burst := 0
+	burst, noSize := 0, 0
 	owner := ix.attribution(ix.sacctSeen())
 	for _, k := range keys {
 		// A record no longer than the window counts in full at its start. A
@@ -834,7 +1327,9 @@ func ruleOutflow(ix *index) ruleOut {
 		// leaves a window only when its interval has.
 		var short, long []int
 		for _, i := range ix.bySrc[k] {
-			if f := ix.flows[i]; f.PeerScope == ScopeExternal && f.BytesOut > 0 {
+			if f := ix.flows[i]; f.PeerScope == ScopeExternal && f.NoOut {
+				noSize++
+			} else if f.PeerScope == ScopeExternal && f.BytesOut > 0 {
 				if flowEnd(f).Sub(f.Time) > win {
 					long = append(long, i)
 				} else {
@@ -945,6 +1440,7 @@ func ruleOutflow(ix *index) ruleOut {
 			}
 		}
 	}
+	out.unjudged = addCount(out.unjudged, noSize, "outside flow record(s) have no count of bytes sent, so what they sent is not in any total")
 	if burst > 0 {
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d flow record(s) cover more than %s and hold %s or more each; spread evenly they stay under the limit, but a burst inside them cannot be ruled out", burst, dur(win), gib(ix.cfg.OutflowBytes)))
 	}
@@ -1060,7 +1556,7 @@ func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, f
 
 // knownPeer reports whether the operator declared the peer of f.
 func (ix *index) knownPeer(f Flow) bool {
-	return contains(ix.cfg.KnownPeers, f.Peer) || contains(ix.cfg.KnownPeers, fmt.Sprintf("%s:%d", f.Peer, f.PeerPort))
+	return knownName(ix.cfg.KnownPeers, f.Peer, f.PeerPort)
 }
 
 // ---- XLR-004: traffic between jobs of unrelated tenants (S5) ----
@@ -1098,6 +1594,7 @@ func jobIDs(js []*Job) string {
 }
 
 func ruleCrossTenant(ix *index) ruleOut {
+	noSize := 0
 	type pair struct{ a, b string }
 	type acc struct {
 		src, dst               wkey
@@ -1184,6 +1681,9 @@ func ruleCrossTenant(ix *index) ruleOut {
 			}
 		}
 		a.flows++
+		if f.NoOut || f.NoIn {
+			noSize++
+		}
 		a.bytes = addBytes(a.bytes, addBytes(f.BytesOut, f.BytesIn))
 		a.refs = append(a.refs, f.Ref)
 		a.last = f.Time
@@ -1193,6 +1693,7 @@ func ruleCrossTenant(ix *index) ruleOut {
 		}
 	}
 	var out ruleOut
+	out.unjudged = addCount(out.unjudged, noSize, "cluster flow(s) between tenants have no byte count, so a small contact cannot be told from a large one by its size")
 	for _, p := range order {
 		a := accs[p]
 		st, dt := strings.Join(tenantsOf(a.srcJobs), ", "), strings.Join(tenantsOf(a.dstJobs), ", ")
@@ -1399,6 +1900,8 @@ func ruleTelemetry(ix *index) ruleOut {
 		times []time.Time
 	}
 	noProc, noUsage := map[wkey]*acc{}, map[wkey]*acc{}
+	// Rounds left out because the GPU is shared, or may be.
+	onShared, maybeShared := map[wkey]int{}, map[wkey]int{}
 	note := func(m map[wkey]*acc, k wkey, t time.Time, r Ref) {
 		a := m[k]
 		if a == nil {
@@ -1407,12 +1910,23 @@ func ruleTelemetry(ix *index) ruleOut {
 		}
 		a.refs, a.times = append(a.refs, r), append(a.times, t)
 	}
+	shared := ix.sharedNodes()
+	judge := func(m map[wkey]*acc, rd *round, k wkey, r Ref, named bool) {
+		switch ix.shared(shared[k.Node], rd, k, named) {
+		case shareExcused:
+			onShared[k]++
+		case shareUnknown:
+			maybeShared[k]++
+		default:
+			note(m, k, rd.T, r)
+		}
+	}
 	for _, name := range ix.names {
 		for _, rd := range ix.nodes[name].Rounds {
 			if rd.Procs > 0 {
 				for k, u := range rd.Usage {
 					if _, ok := rd.ProcAny[k]; !ok && u.Has[0] && u.Util >= activeUtil {
-						note(noProc, k, rd.T, u.Ref)
+						judge(noProc, rd, k, u.Ref, true)
 					}
 				}
 			}
@@ -1420,12 +1934,33 @@ func ruleTelemetry(ix *index) ruleOut {
 				for k, ref := range rd.ProcPods {
 					if j := ix.podAt(k, rd.T); j != nil && j.GPUs > 0 {
 						if _, ok := rd.Usage[k]; !ok {
-							note(noUsage, k, rd.T, ref)
+							judge(noUsage, rd, k, ref, false)
 						}
 					}
 				}
 			}
 		}
+	}
+	// A pod is named in the note when what was left out could have made a finding.
+	leftOut := func(m map[wkey]int) (pods []wkey) {
+		for k, n := range m {
+			reported := 0
+			for _, a := range []*acc{noProc[k], noUsage[k]} {
+				if a != nil {
+					reported = max(reported, len(a.times))
+				}
+			}
+			if reported < ix.cfg.MismatchRounds && n+reported >= ix.cfg.MismatchRounds {
+				pods = append(pods, k)
+			}
+		}
+		return pods
+	}
+	if pods := leftOut(onShared); len(pods) > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("%d pod(s) on a shared GPU were not checked for a disagreement between GPU usage and processes: %s. The pods of the node ask for more GPUs than it has, and dcgm-exporter then names one pod per GPU unless KUBERNETES_VIRTUAL_GPUS=true (with hostPID, read from its source, not tested on a GPU yet)", len(pods), someShared(pods)))
+	}
+	if pods := leftOut(maybeShared); len(pods) > 0 {
+		out.unjudged = append(out.unjudged, fmt.Sprintf("%d pod(s) on what may be a shared GPU were not judged, because the GPU request of a pod there is unknown: %s", len(pods), someShared(pods)))
 	}
 	emit := func(m map[wkey]*acc, build func(k wkey, a *acc) []Evidence) {
 		keys := make([]wkey, 0, len(m))
@@ -1443,6 +1978,7 @@ func ruleTelemetry(ix *index) ruleOut {
 				Window:       Window{a.times[0], a.times[len(a.times)-1]},
 				DetectableAt: a.times[ix.cfg.MismatchRounds-1],
 				Evidence:     build(k, a),
+				Notes:        []string{sharingCause},
 			}
 			var refs []Ref
 			for _, i := range ix.bySrc[k] {

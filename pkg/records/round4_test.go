@@ -127,3 +127,25 @@ func TestAuditdUserIDRange(t *testing.T) {
 		}
 	}
 }
+
+// A create request is a login of its user, from the address the API server
+// saw: the last one. The others are what the client sent.
+func TestKubeAuditLogins(t *testing.T) {
+	ips := `,"sourceIPs":["203.0.113.66","192.0.2.7"]`
+	log := auditLine("1", "alice", "pods", "", "a", "2026-03-01T03:00:00", ips) +
+		auditLine("2", "alice", "pods", "", "b", "2026-03-01T03:00:05", ips) +
+		auditLine("3", controllerUser, "pods", "", "c", "2026-03-01T03:00:06", ips)
+	evs, _, err := Kube(readers(list()), readers(log))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var logins []string
+	for _, e := range evs {
+		if e.Login != nil {
+			logins = append(logins, e.User+" "+e.Login.Source+" "+e.Login.SourceNet)
+		}
+	}
+	if len(logins) != 1 || logins[0] != "alice 192.0.2.7 192.0.2.0/24" {
+		t.Error(logins)
+	}
+}

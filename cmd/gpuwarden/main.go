@@ -144,7 +144,7 @@ Usage:
   gpuwarden scan --nvlink-dir <saved>       scan saved NVLink partitions of a
                                           rack-scale system, with tenants.yaml
                                           (not tried on a real one)
-  gpuwarden scan --lustre-dir <saved>       scan saved output of lctl get_param from Lustre servers
+  gpuwarden scan --lustre-dir <saved>       scan saved output of lctl get_param or aws fsx describe-file-systems
   gpuwarden report --from <json> [--verify <json>] --html <file>  render a saved JSON report as HTML
   gpuwarden verify [b1|b2|b3|b4|b5|b6|b7] [--cli oc|kubectl] [--node n] [--keep] [--json f]
                                            active isolation probes (lab only, see gpuwarden verify -h)
@@ -377,7 +377,7 @@ func scan(args []string) (code int) {
 	slurmDir := fs.String("slurm-dir", "", "directory with saved scontrol output and cgroup.conf/gres.conf")
 	fabricDir := fs.String("fabric-dir", "", "directory with saved InfiniBand files: partitions.conf, opensm.conf, tenants.yaml and smpquery-pkeys-*.txt")
 	ufmDir := fs.String("ufm-dir", "", "folder saved by gpuwarden collect-ufm, with tenants.yaml")
-	lustreDir := fs.String("lustre-dir", "", "directory with saved output of lctl get_param from Lustre metadata servers and, optionally, "+collect.NFSFileAdminHosts)
+	lustreDir := fs.String("lustre-dir", "", "directory with saved output of lctl get_param from Lustre metadata servers or of aws fsx describe-file-systems and, optionally, "+collect.NFSFileAdminHosts)
 	nvlinkDir := fs.String("nvlink-dir", "", "directory with saved nv show sdn partition output of one NVLink domain, and tenants.yaml")
 	nfsDir := fs.String("nfs-dir", "", "directory with a saved "+collect.NFSFileExports+" from an NFS server and, optionally, "+collect.NFSFileAdminHosts)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file for --live (passed to the CLI as --kubeconfig)")
