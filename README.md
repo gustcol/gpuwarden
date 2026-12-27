@@ -154,7 +154,7 @@ has more. The [changelog](CHANGELOG.md) says what is in each.
 |---|---|---|
 | Kubernetes and OpenShift rules | Every rule on examples, most of them live on k3s and OKD 4.20 lab clusters, 22 GPU rules on a two node k3s cluster with an A100 each, with a bad and a good example | GPUs passed to virtual machines, confidential GPUs, Kata, AMD and Intel GPUs |
 | Scans of large clusters | A live cluster with 25,000 made-up pods within the chart's 1 GiB, and saved files with 40,000 | Real pods, which are often larger. 30,000 live pods did not finish with 1 GiB |
-| Slurm rules and `correlate` on Slurm | Slurm 25.11.9 and 24.11.5 in a lab without GPUs, and saved output | A production cluster, GPU nodes at scale |
+| Slurm rules and `correlate` on Slurm | Slurm 25.11.9 and 24.11.5 in a lab without GPUs, and saved output. Slurm 25.11.9 on two nodes with an A100 each: 14 rules reported a wrong configuration and were quiet on the right one, and `correlate` judged a two hour recording of 12 jobs ([results](docs/CORRELATE.md#what-ran-on-a-slurm-lab-with-gpus)) | A production cluster, GPU nodes at scale, the GPU load of Slurm jobs, a real miner |
 | GPU memory probe | NVIDIA RTX A6000 in Docker, A100 80 GB on a one node k3s with and without MIG | Several GPUs or nodes |
 | Shared GPU probe (B7) | k3s with one A100, time slicing and MPS | Other GPUs, several nodes |
 | Shared memory, scratch and network probes | k3s and OKD 4.20 | Managed GPU clouds |
@@ -162,7 +162,7 @@ has more. The [changelog](CHANGELOG.md) says what is in each.
 | `agent` | One GPU host, and as a DaemonSet on two k3s nodes with an A100 each, where its records matched the four jobs that ran | Long runs, real work |
 | Idle GPUs and driver faults in `anomaly` | A pod left idle and a fault caused on purpose, on k3s with one A100 | GPUs split with MIG, long recordings |
 | Slurm on Kubernetes | Slinky 1.3.1 in a `kind` cluster without GPUs, and with one worker on an A100, where the key and port rules told an open setup from a closed one. Soperator from its source only | A real cluster with GPU workers |
-| `correlate` | Synthetic records, `sacct`, `scontrol` and metrics output of Slurm labs, and network records of a small lab cluster | Real GPU records next to them, a cluster of real size |
+| `correlate` | Synthetic records, `sacct`, `scontrol` and metrics output of Slurm labs, network records of a small lab cluster, and GPU process records of two Slurm nodes with an A100 each | The GPU load of Slurm jobs, a cluster of real size |
 | Apptainer, Enroot and Pyxis settings | All five rules on a one node Slurm 25.11.2 lab with Apptainer 1.6.1, Enroot 4.2.1 and Pyxis 0.24.0, no GPU. Apptainer in a lab VM showed that the default lets the kernel mount a user's encrypted image | A production cluster, GPU nodes, SingularityCE |
 | InfiniBand rules | Saved files, and OpenSM on the ibsim simulator | A real fabric |
 | NVLink partition rules | Simulated switch output only | A real rack-scale system |

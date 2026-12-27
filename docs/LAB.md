@@ -21,8 +21,10 @@ What has and has not been tested:
   the setting turned off. Expect small differences on a cluster you have not tried, and
   write down what you changed.
 - On Slurm, the scan and the hooks have run in a container lab without GPUs
-  ([what ran](GUIDE.md#what-has-run-on-a-real-slurm)). The GPU lab of section 8
-  has not been built.
+  ([what ran](GUIDE.md#what-has-run-on-a-real-slurm)). The scan and `correlate`
+  have also run on two rented nodes with an A100 each
+  ([results](CORRELATE.md#what-ran-on-a-slurm-lab-with-gpus)). The GPU lab of
+  section 8 has not been built.
 - Nothing has been validated on a production cluster.
 
 ## 1. Build
