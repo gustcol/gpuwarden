@@ -162,6 +162,22 @@ rules:
     controls: ["tenant-isolation/storage"]
     remediation: Remove runtime_path from the Pyxis line in plugstack.conf to use /run/pyxis, or point it into a directory only root can write.
 
+  - id: GPW-123
+    title: GPU shards have no device memory limit
+    severity: medium
+    check: slurm-shard-memory
+    platforms: [slurm]
+    controls: ["tenant-isolation/gpu"]
+    remediation: From Slurm 26.11, set ConstrainDeviceMemory=yes and ConstrainDevices=yes in cgroup.conf with task/cgroup in TaskPlugin. The setting only asks for the limit. It holds with cgroup/v2, Linux 6.14 or newer and a GPU driver that uses the dmem controller, which this rule cannot see, so test it on a node. It limits memory only and gives no fault isolation (GPW-110).
+
+  - id: GPW-124
+    title: namespace.yaml leaves /tmp or /dev/shm shared
+    severity: medium
+    check: slurm-namespace-dirs
+    platforms: [slurm]
+    controls: ["tenant-isolation/storage"]
+    remediation: In namespace.yaml give every node a base_path and keep /tmp and /dev/shm in dirs (or dir_confs). Restart slurmd after the change.
+
   - id: GPW-130
     title: Slurm does not use TLS for its own traffic
     severity: low

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,6 +30,7 @@ const (
 	SlurmFileNode      = "scontrol-show-node.txt"      // scontrol show node -a -o
 	SlurmFileCgroup    = "cgroup.conf"
 	SlurmFileGres      = "gres.conf"
+	SlurmFileNamespace = "namespace.yaml"
 )
 
 const (
@@ -62,7 +64,7 @@ func SlurmFromDir(dir string) (*Result, error) {
 	cut := map[string]string{}
 	for key, name := range map[string]string{
 		"config": SlurmFileConfig, "partition": SlurmFilePartition, "node": SlurmFileNode,
-		"cgroup": SlurmFileCgroup, "gres": SlurmFileGres,
+		"cgroup": SlurmFileCgroup, "gres": SlurmFileGres, "namespace": SlurmFileNamespace,
 	} {
 		data, err := readLimited(filepath.Join(dir, name), sourceLimit(key))
 		switch {
@@ -70,7 +72,7 @@ func SlurmFromDir(dir string) (*Result, error) {
 			// scontrol ends every line with a line break. A last line without
 			// one may be cut and is not used. cgroup.conf and gres.conf are
 			// files people edit, where that is normal.
-			if key != "cgroup" && key != "gres" && len(data) > 0 && data[len(data)-1] != '\n' {
+			if key != "cgroup" && key != "gres" && key != "namespace" && len(data) > 0 && data[len(data)-1] != '\n' {
 				data = data[:bytes.LastIndexByte(data, '\n')+1]
 				cut[key] = fmt.Sprintf("the last line of %s has no end, so it may be cut off and was not used", name)
 			}
@@ -112,7 +114,7 @@ var errTooLarge = errors.New("file is over the size limit")
 
 // sourceLimit is the largest input accepted for a source key.
 func sourceLimit(key string) int64 {
-	if key == "cgroup" || key == "gres" {
+	if key == "cgroup" || key == "gres" || key == "namespace" {
 		return slurmMaxFile
 	}
 	return slurmMaxOutput
@@ -195,7 +197,11 @@ func Slurm(o SlurmOptions) (*Result, error) {
 			dir = filepath.Dir(conf)
 		}
 	}
-	for key, name := range map[string]string{"cgroup": SlurmFileCgroup, "gres": SlurmFileGres} {
+	for key, name := range map[string]string{"cgroup": SlurmFileCgroup, "gres": SlurmFileGres, "namespace": SlurmFileNamespace} {
+		// Only namespace/linux has namespace.yaml.
+		if key == "namespace" && !linuxNamespaceType(in["config"]) {
+			continue
+		}
 		path := filepath.Join(dir, name)
 		data, err := o.ReadFile(path)
 		if errors.Is(err, errTooLarge) {
@@ -211,7 +217,8 @@ func Slurm(o SlurmOptions) (*Result, error) {
 }
 
 // BuildSlurm turns raw text into resources. in holds the sources by key
-// (config, partition, node, cgroup, gres); a missing key is a source that
+// (config, partition, node, cgroup, gres,
+// namespace); a missing key is a source that
 // could not be read. When cgroup.conf is missing but the running config
 // printed its cgroup section, that section stands in for the file.
 func BuildSlurm(in map[string][]byte) *Result { return buildSlurm(in, nil) }
@@ -294,6 +301,12 @@ func buildSlurm(in map[string][]byte, problems map[string]string) *Result {
 	case ok:
 		spec := asAny(ParseSlurmConf(string(data)))
 		spec["source"] = SlurmFileCgroup
+		// The rules don't follow Include. "#" keeps the key apart from settings.
+		if slices.ContainsFunc(slurmLogicalLines(string(data)), func(line string) bool {
+			return strings.EqualFold(strings.Fields(line)[0], "include")
+		}) {
+			spec["#include"] = true
+		}
 		res.Resources = append(res.Resources, model.NewSlurm(model.KindSlurmCgroup, SlurmFileCgroup, spec))
 	case cfg != nil && len(cfg.sections[cgroupSection]) > 0:
 		spec := asAny(cfg.sections[cgroupSection])
@@ -314,6 +327,13 @@ func buildSlurm(in map[string][]byte, problems map[string]string) *Result {
 		}
 		res.Resources = append(res.Resources, model.NewSlurm(model.KindSlurmGres, SlurmFileGres,
 			map[string]any{"entries": entries}))
+	}
+	switch data, ok := in["namespace"]; {
+	case ok:
+		res.Resources = append(res.Resources, model.NewSlurm(model.KindSlurmNamespaceConf, SlurmFileNamespace, parseSlurmNamespaces(data)))
+	case problems["namespace"] != "":
+		res.Resources = append(res.Resources, model.NewSlurm(model.KindSlurmNamespaceConf, SlurmFileNamespace,
+			map[string]any{"problem": "it is over the size limit"}))
 	}
 	return res
 }

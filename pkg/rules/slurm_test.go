@@ -6,6 +6,7 @@ package rules_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -14,7 +15,7 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
-var slurmRuleIDs = []string{"GPW-100", "GPW-101", "GPW-102", "GPW-103", "GPW-104", "GPW-105", "GPW-106", "GPW-107", "GPW-108", "GPW-109", "GPW-110", "GPW-111", "GPW-112", "GPW-113", "GPW-114", "GPW-115", "GPW-116", "GPW-117", "GPW-118", "GPW-119", "GPW-130"}
+var slurmRuleIDs = []string{"GPW-100", "GPW-101", "GPW-102", "GPW-103", "GPW-104", "GPW-105", "GPW-106", "GPW-107", "GPW-108", "GPW-109", "GPW-110", "GPW-111", "GPW-112", "GPW-113", "GPW-114", "GPW-115", "GPW-116", "GPW-117", "GPW-118", "GPW-119", "GPW-123", "GPW-124", "GPW-130"}
 
 const slurmFixtures = "../../test/fixtures/slurm/"
 
@@ -97,7 +98,9 @@ func TestSlurmCatalogue(t *testing.T) {
 
 func TestSlurmBadFixtureFiresEveryRuleOnce(t *testing.T) {
 	ids, skips := slurmScan(t, slurmFixtures+"bad")
-	if strings.Join(ids, ",") != strings.Join(slurmRuleIDs, ",") {
+	// GPW-123 and 124 do not apply to 26.05; see TestSlurmIsolationFixture.
+	want := slices.DeleteFunc(slices.Clone(slurmRuleIDs), func(id string) bool { return id == "GPW-123" || id == "GPW-124" })
+	if strings.Join(ids, ",") != strings.Join(want, ",") {
 		t.Errorf("want each rule once, got %v", ids)
 	}
 	if len(skips) != 0 {
@@ -219,10 +222,10 @@ func TestSlurmMissingSourceSkipsOnlyItsRules(t *testing.T) {
 		edit func(string, string) string
 		want string // skipped rule ids
 	}{
-		{"config", drop("scontrol-show-config.txt"), "GPW-101,GPW-102,GPW-104,GPW-105,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-113,GPW-114,GPW-130"},
+		{"config", drop("scontrol-show-config.txt"), "GPW-101,GPW-102,GPW-104,GPW-105,GPW-106,GPW-107,GPW-108,GPW-109,GPW-110,GPW-113,GPW-114,GPW-123,GPW-124,GPW-130"},
 		{"partition", drop("scontrol-show-partition.txt"), "GPW-103,GPW-104,GPW-105,GPW-112"},
-		{"node", drop("scontrol-show-node.txt"), "GPW-100,GPW-103,GPW-104,GPW-105,GPW-110,GPW-112"},
-		{"cgroup.conf without a running config section", noSection, "GPW-100,GPW-111"},
+		{"node", drop("scontrol-show-node.txt"), "GPW-100,GPW-103,GPW-104,GPW-105,GPW-110,GPW-112,GPW-123"},
+		{"cgroup.conf without a running config section", noSection, "GPW-100,GPW-111,GPW-123"},
 		{"cgroup.conf but the config has the section", drop("cgroup.conf"), ""},
 		{"gres.conf is optional", drop("gres.conf"), ""},
 	}

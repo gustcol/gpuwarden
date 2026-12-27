@@ -207,8 +207,9 @@ func anyLearned(h *baseline.Store, user string, t time.Time) bool {
 }
 
 // unusual compares a job with the jobs of the user from before the login.
-// judged is false without enough of them.
-func unusual(h *baseline.Store, user string, before time.Time, j *accountJob) (why []string, judged bool) {
+// judged is false without enough of them, and sizeJudged without enough that
+// say their GPU count.
+func unusual(h *baseline.Store, user string, before time.Time, j *accountJob) (why []string, judged, sizeJudged bool) {
 	var first, last time.Time
 	n, near, sized, most := 0, 0, 0, 0.0
 	for hour := range 24 {
@@ -233,7 +234,7 @@ func unusual(h *baseline.Store, user string, before time.Time, j *accountJob) (w
 		})
 	}
 	if n < profileJobs || last.Sub(first) < profileSpan {
-		return nil, false
+		return nil, false, false
 	}
 	if float64(near) < rareShare*float64(n) {
 		why = append(why, fmt.Sprintf("it was asked for at %02d:00 UTC; %d of %d earlier job hours are within %d hours of that",
@@ -244,7 +245,7 @@ func unusual(h *baseline.Store, user string, before time.Time, j *accountJob) (w
 	if sized >= profileJobs && j.gpus > 0 && float64(j.gpus) >= max(2*most, 2) {
 		why = append(why, fmt.Sprintf("it took %d GPUs, at least twice the largest earlier job (%d)", j.gpus, int(most)))
 	}
-	return why, true
+	return why, true, sized >= profileJobs
 }
 
 // accountName is the name users are compared by: without "@" and one of the
@@ -444,7 +445,7 @@ func ruleNewSource(ix *index) ruleOut {
 
 	current := map[groupKey]*accountGroup{}
 	var groups []*accountGroup
-	noProfile, noGPUs := 0, 0
+	noProfile, noGPUs, noSizes := 0, 0, 0
 	for _, j := range jobs {
 		judgeLogins(j.start.Add(ix.cfg.Skew))
 		in := func(l accountLogin) bool {
@@ -470,12 +471,15 @@ func ruleNewSource(ix *index) ruleOut {
 			best, found = l, true
 		}
 		if found {
-			why, judged := unusual(h, j.user, best.rec.Time, j)
+			why, judged, sizeJudged := unusual(h, j.user, best.rec.Time, j)
 			if !judged {
 				noProfile++
 			}
-			if j.gpus < 0 {
+			switch {
+			case j.gpus < 0:
 				noGPUs++
+			case judged && !sizeJudged && j.gpus > 0:
+				noSizes++
 			}
 			if len(why) > 0 {
 				k := groupKey{user: j.user, verified: best.verified}
@@ -557,6 +561,10 @@ func ruleNewSource(ix *index) ruleOut {
 		out.notes = append(out.notes, fmt.Sprintf("%d job(s) after a login from a new source were not judged: the user has jobs in fewer than %d earlier hours over %d days",
 			noProfile, profileJobs, int(profileSpan/(24*time.Hour))))
 	}
+	if noSizes > 0 {
+		out.notes = append(out.notes, fmt.Sprintf("the size of %d job(s) after a login from a new source was not judged: fewer than %d earlier jobs of the user have a known GPU count",
+			noSizes, profileJobs))
+	}
 	if noGPUs > 0 {
 		out.notes = append(out.notes, fmt.Sprintf("%d job(s) after a login from a new source have a size that is not known, so only their time was judged", noGPUs))
 	}
@@ -582,8 +590,9 @@ func plainName(user string) string {
 // ordinary day: an administrator logs in while a cron job runs. unmatched is
 // set only when a login user without a job would, without a domain or prefix
 // on either side, be a user of the job records, and either that login is
-// verified or no login at all matches as written. The second is for sites
-// with text logs only, which would otherwise see nothing and read as clean.
+// verified, or no login is verified and none matches as written. The second is
+// for sites with text logs only, which would otherwise see nothing and read as
+// clean.
 func otherNames(h *baseline.Store, logins []accountLogin, jobs []*accountJob) (note string, unmatched bool) {
 	has, plain := map[string]bool{}, map[string]bool{}
 	for _, j := range jobs {
@@ -592,8 +601,9 @@ func otherNames(h *baseline.Store, logins []accountLogin, jobs []*accountJob) (n
 	}
 	// Any local user can write a line, and must not make every run incomplete
 	// with one: beside logins that match, only a verified one is evidence.
-	verified := map[string]bool{}
+	verified, anyVerified := map[string]bool{}, false
 	for _, l := range logins {
+		anyVerified = anyVerified || l.verified
 		verified[l.rec.User] = verified[l.rec.User] || l.verified
 	}
 	users := map[string]bool{}
@@ -637,7 +647,7 @@ func otherNames(h *baseline.Store, logins []accountLogin, jobs []*accountJob) (n
 		return note, false
 	}
 	note += fmt.Sprintf("; %d of them look like users of the job records spelled differently, so their logins were not held against those jobs", alike)
-	if sure > 0 || without == len(users) {
+	if sure > 0 || !anyVerified && without == len(users) {
 		return note, true
 	}
 	return note + " (only unverified lines say so; if a domain makes the difference, --login-domain removes it)", false

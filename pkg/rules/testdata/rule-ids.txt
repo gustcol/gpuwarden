@@ -93,6 +93,8 @@ GPW-116 apptainer-kernel-squashfs
 GPW-117 enroot-shared-data
 GPW-118 enroot-shared-cache
 GPW-119 pyxis-runtime-path
+GPW-123 slurm-shard-memory
+GPW-124 slurm-namespace-dirs
 GPW-130 slurm-tls
 GPW-201 fabric-partitions
 GPW-202 fabric-opensm
