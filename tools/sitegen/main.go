@@ -108,6 +108,10 @@ func ruleRows() ([][4]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	bluefield, err := rules.DefaultBlueField()
+	if err != nil {
+		return nil, err
+	}
 	nfs, err := rules.DefaultNFS()
 	if err != nil {
 		return nil, err
@@ -140,6 +144,7 @@ func ruleRows() ([][4]string, error) {
 	add(nfs, "nfs")
 	add(lustre, "lustre")
 	add(nvlink, "nvlink")
+	add(bluefield, "bluefield")
 	return rows, nil
 }
 

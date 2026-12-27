@@ -1,0 +1,26 @@
+# GPUWarden rule catalogue for BlueField cards (gpuwarden scan --bluefield-dir).
+# Same format as catalogue.yaml; every rule here is for platform bluefield.
+rules:
+  - id: GPW-085
+    title: A BlueField card trusts its host
+    severity: high
+    check: bluefield-host-trusted
+    platforms: [bluefield]
+    controls: ["tenant-isolation/network"]
+    remediation: Where the card enforces isolation between tenants, set INTERNAL_CPU_PAGE_SUPPLIER, INTERNAL_CPU_ESWITCH_MANAGER and INTERNAL_CPU_IB_VPORT0 to 0 (ECPF) and restrict the host from the card's Arm side or its BMC (mlxprivhost -d <device> r --disable_rshim --disable_tracer --disable_counter_rd --disable_port_owner), then do the reset NVIDIA asks for and collect the output again.
+
+  - id: GPW-086
+    title: A BlueField card is in NIC mode
+    severity: high
+    check: bluefield-nic-mode
+    platforms: [bluefield]
+    controls: ["tenant-isolation/network"]
+    remediation: Where the card is meant to enforce isolation, move it to DPU mode (INTERNAL_CPU_PAGE_SUPPLIER=0 INTERNAL_CPU_ESWITCH_MANAGER=0 INTERNAL_CPU_IB_VPORT0=0 INTERNAL_CPU_OFFLOAD_ENGINE=0), restrict the host and power cycle the server. Where it is meant to be a plain network adapter, enforce isolation on the switches or the subnet manager and accept this finding.
+
+  - id: GPW-087
+    title: A restricted host still has RShim on a BlueField card
+    severity: high
+    check: bluefield-rshim
+    platforms: [bluefield]
+    controls: ["tenant-isolation/network"]
+    remediation: Restrict the host again from the card's Arm side or its BMC with all four flags (mlxprivhost -d <device> r --disable_rshim --disable_tracer --disable_counter_rd --disable_port_owner), since a new restriction only keeps the flags given, then power cycle the server.

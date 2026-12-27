@@ -35,6 +35,8 @@ type fake struct {
 	applyErr   error
 	podList    string // JSON of "get pods -A"
 	podListErr error
+	// netpols is the JSON of "get networkpolicies".
+	netpols string
 	// podListLater, when set, answers once the client ran.
 	podListLater string
 	applied      []map[string]any
@@ -51,7 +53,7 @@ type fake struct {
 func newFake() *fake {
 	f := &fake{missingNS: map[string]bool{}}
 	f.podStatus = func(ns, pod string) string {
-		if strings.Contains(pod, "-server-") || strings.Contains(pod, "-stub-") {
+		if strings.Contains(pod, "-server-") || strings.Contains(pod, "-stub-") || strings.Contains(pod, "-witness-") {
 			return "Running/True"
 		}
 		return "Succeeded/False"
@@ -92,6 +94,11 @@ func (f *fake) run(_ context.Context, stdin []byte, name string, args ...string)
 		if !f.rbExists {
 			return nil, []byte("NotFound"), errors.New("exit 1")
 		}
+	case args[0] == "get" && args[1] == "networkpolicies":
+		if f.netpols != "" {
+			return []byte(f.netpols), nil, nil
+		}
+		return []byte(`{"items":[]}`), nil, nil
 	case args[0] == "get" && args[1] == "nodes":
 		return []byte(f.nodesJSON), nil, nil
 	case args[0] == "get" && args[1] == "pods":

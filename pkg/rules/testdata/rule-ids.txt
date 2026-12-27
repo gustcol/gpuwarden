@@ -122,5 +122,8 @@ GPW-081 gpu-two-schedulers
 GPW-082 kubevirt-passthrough
 GPW-083 lustre-root
 GPW-084 lustre-client-ids
+GPW-085 bluefield-host-trusted
+GPW-086 bluefield-nic-mode
+GPW-087 bluefield-rshim
 GPW-088 nvlink-shared
 GPW-089 nvlink-default
