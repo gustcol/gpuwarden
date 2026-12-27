@@ -58,7 +58,7 @@ With Docker or Podman you don't need Go. Run this in a folder of manifests:
 
 ```bash
 podman run --rm --network none --read-only --cap-drop all \
-  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.4.0 scan --dir /w
+  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.5.0 scan --dir /w
 ```
 
 [What works in the image and what doesn't](docs/GUIDE.md#run-the-container-image).
@@ -67,16 +67,16 @@ podman run --rm --network none --read-only --cap-drop all \
 
 | Command | What you get |
 |---|---|
-| `scan` | Checks Kubernetes, OpenShift, Slurm, InfiniBand, NVLink partition, NFS export, Lustre and BlueField settings against 133 rules. Read only. Writes text, JSON or a single HTML page. The NVLink, Lustre and BlueField scans are not in 0.4.0 yet. |
+| `scan` | Checks Kubernetes, OpenShift, Slurm, InfiniBand, NVLink partition, NFS export, Lustre and BlueField settings against 133 rules. Read only. Writes text, JSON or a single HTML page. |
 | `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network, a GPU it never asked for or the GPU metrics exporter. `verify b7`, run by name, tries it on a shared GPU. Lab only. |
 | `collect-ufm` | Saves InfiniBand partitions, ports, switches and subnet manager settings from NVIDIA UFM with GET requests, for `scan`. |
 | `agent` | Records which pod uses each GPU on a node. Read only. |
 | `anomaly` | Looks through those records for GPU use that nobody requested, GPUs held and left idle, and GPU driver faults. |
-| `correlate` | Joins scheduler, GPU, network and host records to look for hidden mining, data theft, stolen accounts and silenced monitoring. Experimental. The rules for stolen accounts, CPU mining, RDMA and agent heartbeats are not in 0.4.0 yet. |
-| `events` | Reads Slurm accounting, Kubernetes audit logs, SSH logins, process starts and RDMA records you already keep, for `correlate`. Not in 0.4.0 yet. |
-| `collect` | Runs the converters of `events` and `flows` and a read of pods and Jobs from one file, and records what is complete, for `correlate --collection`. It writes nothing to the cluster. Not in 0.4.0 yet. |
+| `correlate` | Joins scheduler, GPU, network and host records to look for hidden mining, data theft, stolen accounts and silenced monitoring. Experimental. |
+| `events` | Reads Slurm accounting, Kubernetes audit logs, SSH logins, process starts and RDMA records you already keep, for `correlate`. |
+| `collect` | Runs the converters of `events` and `flows` and a read of pods and Jobs from one file, and records what is complete, for `correlate --collection`. It writes nothing to the cluster. |
 | `flows` | Turns a saved network flow export into records for `correlate`. |
-| `send` | Delivers findings to an OpenTelemetry collector, Prometheus Alertmanager or a webhook. Nothing is sent until you name a target. Not in 0.4.0 yet. |
+| `send` | Delivers findings to an OpenTelemetry collector, Prometheus Alertmanager or a webhook. Nothing is sent until you name a target. |
 | `node-check` | Checks the isolation settings of one GPU node, and its GPU memory protection, for the health check of Slurm, Node Health Check or Node Problem Detector. Read only. |
 | `controls` | Shows which published controls a saved scan or probe result is evidence toward, and what was not judged. |
 | `attest` | Checks an AMD SEV-SNP report and an NVIDIA attestation token offline against your own nonce, and says what they do not show. |
@@ -121,10 +121,9 @@ GPUWarden.
 Run `bin/gpuwarden rules` for the full list, or
 [search the rules on the website](https://www.gpuwarden.com/#catalogue).
 
-## In the code, not in a release yet
+## New in 0.5.0
 
-Build from the main branch to use these. The [changelog](CHANGELOG.md) has the
-rest.
+The [changelog](CHANGELOG.md) has the rest.
 
 | What | What it does | What it can't see |
 |---|---|---|
@@ -147,8 +146,8 @@ and the exit code says the scan is incomplete.
 
 ## What has been tested so far
 
-This is early software. The latest release is version 0.4.0, and the main branch
-has more. The [changelog](CHANGELOG.md) says what is in each.
+This is early software. The latest release is version 0.5.0.
+The [changelog](CHANGELOG.md) says what changed in each version.
 
 | Part | Tested on | Still open |
 |---|---|---|

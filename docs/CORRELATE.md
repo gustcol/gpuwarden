@@ -655,6 +655,12 @@ always ends with 3 unless you pass `--allow-skipped`. So does a run on a
 cluster with Slurm nodes that you did not declare with `--slurm-nodes`. A file that cannot be read does not stop the run: it is
 named on stderr, its layer is marked, and the run is incomplete.
 
+On a cluster with only Slurm nodes, every run ends with 3 in this version, also
+with `--slurm-nodes`, `--sacct` and complete flow records. The agent writes no GPU
+usage for Slurm jobs, so the gpu layer is empty, and XLR-001, 002, 003 and 005 run
+degraded. Read the reasons in the report. `--allow-skipped` accepts them, but it
+accepts every other gap too.
+
 `notes` of a rule are for information: records allowed by name only, flows
 to known peers, flows not reported because two tenants share a node, silences
 taken as an outage, rounds dated far from the rest.
@@ -1096,7 +1102,8 @@ Not checked, confirm on lab cluster:
 - GPU usage on Slurm nodes is invisible. The agent writes DCGM samples only
   when they carry a pod label, so for Slurm jobs the gpu layer is empty and
   XLR-001 rests on `/proc` and `sacct` alone (medium at most). XLR-002 sees
-  only the network signal there.
+  only the network signal there. A run on Slurm nodes alone therefore always
+  ends with [exit code 3](#not-applicable-is-not-the-same-as-missing).
 - XLR-005 does not read the heartbeat records. It still takes the pod
   inventory as the sign of life, so it checks silence only on nodes that have
   one. [XLR-040](#agent-heartbeat-xlr-040) covers every node with heartbeats.
@@ -1737,8 +1744,14 @@ development build. The recording was judged with the main branch shortly before
   reported with `sacct` alone, because `gres/shard` was not in
   `AccountingStorageTRES`. With `--scontrol-jobs` they were not.
 
-This is one run with a few jobs. It says nothing about how often the rules are
-wrong on a real cluster.
+The agent of the main branch shortly before 0.5.0 then ran on one of the nodes for
+five and a half minutes. A job that trained on the GPU gave no finding. A program
+that another user ran outside every job for 90 seconds was reported as medium, with
+its process once NVIDIA's daemons were named with `--host-allow`. The run ended with
+exit code 3, as every run on Slurm nodes alone does in this version.
+
+These are single runs with a few jobs. They say nothing about how often the rules
+are wrong on a real cluster.
 
 ## Evaluation
 

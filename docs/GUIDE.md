@@ -36,18 +36,17 @@ rule details and known limits.
   `scan --lustre-dir` the settings of Lustre servers
   ([Lustre servers](#lustre-servers)), and `scan --bluefield-dir` whether a
   BlueField card trusts the host it sits in
-  ([BlueField cards](#bluefield-cards)). All three are in the code, not in a
-  release yet. A scan sees what the saved files say, not what the hardware or
+  ([BlueField cards](#bluefield-cards)). A scan sees what the saved files say, not what the hardware or
   server does. The BlueField files and the NVLink output were never taken from
   real hardware.
 - On GPU sharing, `scan` reports time slicing and MPS between tenants, sharing
   through HAMi, Volcano vGPU or KAI fractions, and Slurm `shard` and `mps`
   GRES. It reads settings. It can't see whether the GPU or driver keeps two
-  users apart, which is what `verify b7` tries. GPW-123, for Slurm shards
-  without a device memory limit on 26.11, is in the code, not in a release yet.
+  users apart, which is what `verify b7` tries. GPW-123 is about Slurm shards
+  without a device memory limit on 26.11.
 - A saved `cgroup.conf` may pull in other files with `Include`, which a
   `--slurm-dir` scan does not read. A setting they can change is left unjudged
-  and the scan exits 3 ([Slurm](#slurm)). In the code, not in a release yet.
+  and the scan exits 3 ([Slurm](#slurm)).
 - `gpuwarden verify` runs active probes for GPU memory (B1), shared memory
   (B2), scratch (B3), network (B4), GPU access without a request (B5) and the
   GPU metrics exporter (B6). Each has a positive control that must
@@ -68,10 +67,9 @@ rule details and known limits.
   [idle GPUs](TELEMETRY.md#idle-gpus-anm-008) (ANM-008, reported as waste) and
   [driver faults](TELEMETRY.md#driver-faults-anm-009) (ANM-009).
 - `gpuwarden correlate` joins saved scheduler, GPU, network and host records
-  offline and runs the cross-layer rules XLR-001 to XLR-006. XLR-007 (stolen
+  offline and runs the cross-layer rules XLR-001 to XLR-006, XLR-007 (stolen
   accounts) and XLR-030 (mining on CPUs) with `--events`, XLR-020 to XLR-022
-  with `--rdma`, and XLR-040 on the agent's heartbeat records are in the code,
-  not in a release yet. A finding
+  with `--rdma`, and XLR-040 on the agent's heartbeat records. A finding
   lists its evidence per layer, and a rule that lacks a layer is reported as
   not evaluated. It has run on synthetic recordings and on job records of a
   real Slurm. GPUWarden has no flow collector of its own (see `flows` below). On Slurm, saved `scontrol -d show job --json` output
@@ -90,7 +88,7 @@ rule details and known limits.
   same, so it is rated medium until you name the tracker with `--known-peers`.
   Name only an address that is yours alone: behind a CDN or a hosted service, a
   miner on the same address drops to low too
-  ([GPU miners](CORRELATE.md#gpu-miners)). In the code, not in a release yet: a
+  ([GPU miners](CORRELATE.md#gpu-miners)). A
   busy GPU that keeps talking to a listed pool is medium also when its load has
   dips, short pods are counted together, and the run exits 3 when a load can't
   be judged. A miner that uses an unlisted pool and varies its load, or runs as
@@ -101,8 +99,8 @@ rule details and known limits.
   whose GPU it was (NVIDIA's daemons at their usual paths get a note instead),
   it can't see a job's process that uses another job's GPU,
   and it judges nothing where Slurm makes no job cgroups
-  ([details](CORRELATE.md#a-slurm-node-without-scontrol)). In the code, not in a
-  release yet. Tried on recordings from two nodes with an A100 each.
+  ([details](CORRELATE.md#a-slurm-node-without-scontrol)). Tried on
+  recordings from two nodes with an A100 each.
 - `gpuwarden attest` checks an AMD SEV-SNP report and an NVIDIA attestation
   token offline against your own nonce, see
   [Attestation evidence](#attestation-evidence). It has checked real
@@ -112,13 +110,11 @@ rule details and known limits.
   [event records](events-schema.md#saved-records). `correlate` reads the jobs
   and logins to look for
   [stolen accounts](CORRELATE.md#stolen-accounts-xlr-007). No rule reads the
-  process starts yet. It only knows what is in the files you saved. In the code,
-  not in a release yet.
+  process starts yet. It only knows what is in the files you saved.
 - `gpuwarden send` delivers the `--ocsf` file of `scan`, `anomaly` or
   `correlate` to an OpenTelemetry collector, Alertmanager or a webhook. It
   sends nothing without a target, and its exit code says whether delivery
-  worked, not what was found ([Send findings](#send-findings)). In the code,
-  not in a release yet.
+  worked, not what was found ([Send findings](#send-findings)).
 - `gpuwarden node-check` checks one GPU node for the health check of a
   scheduler, and `gpuwarden controls` shows which published controls a saved
   result is evidence toward ([Controls](#controls)).
@@ -137,7 +133,7 @@ current folder:
 
 ```bash
 podman run --rm --network none --read-only --cap-drop all \
-  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.4.0 scan --dir /w
+  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.5.0 scan --dir /w
 ```
 
 `docker run` takes the same arguments. On Podman 5.4.2 as root and Podman 4.9.3
@@ -205,7 +201,7 @@ uses 3 when records could not be judged or are sampled (`--allow-skipped`
 accepts that), and when it wrote nothing (always). With `--dir`, symlinks to files and directories are followed only
 when they stay inside the scanned directory (a directory already walked is not walked twice), and the directory argument itself may be a symlink.
 
-Version: `make build` stamps `0.5.0-dev+<short commit>` (with `.dirty` when
+Version: `make build` stamps `0.6.0-dev+<short commit>` (with `.dirty` when
 the tree has local changes), or the tag itself on an exact tag. That string is
 what `gpuwarden version` and `tool.version` in the JSON report show.
 
@@ -2948,7 +2944,8 @@ agreed with what the job could do.
 
 On 2026-12-27 the scan ran on Slurm 25.11.9 with two nodes that had an A100 each.
 GPW-100 to 112 and 114 reported a wrong configuration and were quiet on the right
-one. `correlate` judged a recording of the jobs there
+one. GPW-130 reported both, because neither had TLS set up, and GPW-113 neither,
+because all nodes ran one Slurm version. `correlate` judged a recording of the jobs there
 ([results](CORRELATE.md#what-ran-on-a-slurm-lab-with-gpus)).
 
 ### Metrics without a login
