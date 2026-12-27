@@ -181,8 +181,16 @@ Do not give this pod host paths, the host PID namespace, audit or login logs,
 Slurm credentials, or `nodes/proxy`, which allows
 [more than it looks](https://kubernetes.io/docs/concepts/security/rbac-good-practices/#access-to-proxy-subresource-of-nodes).
 
+## Memory
+
+In a `kind` cluster with 20,010 made-up Pending pods and 5,001 suspended Jobs,
+the CronJob of `deploy/collect/` peaked at 229 MiB of its 1 GiB and finished in
+about 16 seconds. That is one measured run. With 5,000 pods and 1,000 Jobs it
+used at most 125 MiB. These pods never ran, so their status was almost empty.
+Real ones are often larger.
+
 ## Not tried
 
-The manifests ran on a small kind cluster. They have not run on OpenShift or on
-a cluster with many thousands of pods. The saved-file readers have the same
+The manifests ran on `kind` clusters only. They have not run on OpenShift or on
+a cluster with thousands of real pods. The saved-file readers have the same
 limits as under [saved records](events-schema.md#saved-records).
