@@ -38,6 +38,9 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- A lab under `lab/k8s-abuse/` acts out four abuse cases on a kind cluster,
+  keeps the recordings and lists what `gpuwarden correlate` caught
+  ([results](lab/k8s-abuse/README.md)).
 - `gpuwarden correlate` has a new rule, XLR-007, for stolen accounts: a job at
   an unusual hour or size shortly after a login from a new source. It reads
   `--events` files, keeps a small history with `--baseline` and takes your
@@ -56,6 +59,11 @@ the text of the GitHub release. The version rules are in
   `aws fsx describe-file-systems`, and GPW-083 checks the root squash of Amazon
   FSx for Lustre. See [Lustre on AWS](docs/GUIDE.md#lustre-on-aws). Built from
   AWS's documentation and not run on a real AWS file system.
+- GPW-091 (medium) reports tenants whose private images another tenant can
+  start from a node: pods with `imagePullSecrets` on a cluster where a kubelet
+  does not check credentials and `AlwaysPullImages` is not seen.
+  `--kubelet-config` reads saved kubelet settings, with `--dir` or `--live`
+  ([how it judges](docs/GUIDE.md#private-images-reused-across-tenants-gpw-091)).
 - The agent writes a `heartbeat` record every round, with a sequence number, a
   run id, the node's boot id, its version, a hash of its settings and the state
   of each source (`ok`, `partial`, `error` or `off`). `correlate` reports a pause, a restart after a pause, a
@@ -76,7 +84,8 @@ the text of the GitHub release. The version rules are in
   run was incomplete, and in `unmapped.events` how many events it wrote.
 - `gpuwarden events` turns saved records into events: jobs from `sacct` and
   from Kubernetes API output, who created them from the audit log, accepted SSH
-  logins, and process starts with their Slurm job. No rule reads them yet. See
+  logins, and process starts with their Slurm job. XLR-007 reads the jobs and
+  logins, and no rule reads the process starts yet. See
   [Saved records](docs/events-schema.md#saved-records).
 - `gpuwarden events --from rdma` reads the RDMA port counters of a node and the owner
   of each queue pair from saved `rdma resource show -j` output, and `correlate
@@ -133,6 +142,11 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- The HTML report writes control characters, bidirectional overrides and other
+  invisible format characters from scanned names as `\uXXXX`. Before, a name
+  could put a raw escape sequence into the file or show in another order.
+- The JSON report writes DEL, C1 and bidirectional control characters as
+  `\uXXXX`. The values a program reads are the same.
 - XLR-005 reported healthy pods on a time sliced or MPS GPU: dcgm-exporter
   names one pod per shared GPU, and the other pods looked like telemetry that
   contradicts the processes. This needs the hostPID agent. 0.4.0 has the bug.

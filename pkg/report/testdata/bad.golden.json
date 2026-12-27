@@ -14,12 +14,12 @@
   "startedAt": "2026-01-02T03:04:05Z",
   "finishedAt": "2026-01-02T03:04:07Z",
   "catalogue": {
-    "ruleCount": 88,
+    "ruleCount": 89,
     "bySeverity": {
       "critical": 10,
       "high": 40,
       "low": 7,
-      "medium": 31
+      "medium": 32
     },
     "rules": [
       {
@@ -831,6 +831,17 @@
         "check": "kubevirt-passthrough"
       },
       {
+        "id": "GPW-091",
+        "title": "Private images can be reused by another tenant",
+        "severity": "medium",
+        "platforms": [
+          "kubernetes",
+          "openshift"
+        ],
+        "applied": true,
+        "check": "image-reuse"
+      },
+      {
         "id": "GPW-300",
         "title": "Pod in a confidential namespace does not use a confidential runtime class",
         "severity": "high",
@@ -988,12 +999,12 @@
   },
   "summary": {
     "resources": 134,
-    "findings": 350,
+    "findings": 351,
     "bySeverity": {
       "critical": 23,
       "high": 93,
       "low": 45,
-      "medium": 189
+      "medium": 190
     }
   },
   "findings": [
@@ -6308,6 +6319,24 @@
         "tenant-isolation/storage"
       ],
       "fingerprint": "v1:3485658676bbbf03b120b1cee4cf3a4560574a0bce6e86c7847305f5e55dc7a2"
+    },
+    {
+      "ruleId": "GPW-091",
+      "severity": "medium",
+      "title": "Private images can be reused by another tenant",
+      "namespace": "tenant-bad",
+      "resource": {
+        "kind": "Namespace",
+        "namespace": "",
+        "name": "tenant-bad",
+        "apiVersion": "v1"
+      },
+      "message": "pods here use imagePullSecrets (registry.access.redhat.com/ubi9/ubi-minimal), and on 1 of 7 nodes the kubelet does not check who may use an image that is already there, so another tenant's pod can start it: mig-node (kubelet v1.33.4); whether AlwaysPullImages is on could not be seen, because the API server is not a pod the scan read (check its --enable-admission-plugins, or the settings of your provider)",
+      "remediation": "Turn on the AlwaysPullImages admission plugin, or set imagePullCredentialsVerificationPolicy AlwaysVerify on every kubelet of 1.35 or newer. The default policy does not protect images that were on a node before the check was turned on, so remove those if you keep it. Setting imagePullPolicy Always on your own pods does not protect their images.",
+      "controls": [
+        "tenant-isolation/node"
+      ],
+      "fingerprint": "v1:b17cdafd419bd552e599c1673d714e88d4440b14eb4642c5d3a511a0989d3008"
     },
     {
       "ruleId": "GPW-301",

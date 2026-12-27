@@ -13,3 +13,6 @@ lab/gpu/results/
 
 dist/
 demo/
+
+# Local records of the lab runs
+lab/k8s-abuse/work/
