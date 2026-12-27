@@ -75,6 +75,9 @@ type Record struct {
 	// UnresolvedClaims is the number of DRA claims of the pod that could not be
 	// resolved to a DeviceClass. Omitted when 0.
 	UnresolvedClaims int `json:"unresolvedClaims,omitempty"`
+	// LostClaims is the number of DRA claims of the running pod that were
+	// removed or replaced. Omitted when 0.
+	LostClaims int `json:"lostClaims,omitempty"`
 
 	// gpu_usage
 	GPU            string   `json:"gpu,omitempty"`

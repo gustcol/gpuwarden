@@ -668,6 +668,22 @@ func (s *slurmGPU) judgeHolders(gpu int, holders []*attributed) {
 	}
 }
 
+// sharedOn reports whether the scontrol records give j shards or MPS on node.
+// s is nil without scontrol input.
+func (s *slurmGPU) sharedOn(j *Job, node string) bool {
+	if s == nil {
+		return false
+	}
+	g, _, ok := s.gres(j, node)
+	return ok && g.Shared
+}
+
+// named reports whether the cgroup job name is j: its sacct id, or the number
+// or SLUID its scontrol record gives. s is nil without scontrol input.
+func (s *slurmGPU) named(j *Job, name string) bool {
+	return j.ID == name || s != nil && slices.Contains(s.byRaw[name], j)
+}
+
 // judgeLoose checks GPU use that belongs to no known job against the GPUs of
 // every job on the node.
 func (s *slurmGPU) judgeLoose(i int) {
