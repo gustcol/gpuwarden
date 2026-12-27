@@ -393,7 +393,7 @@ func TestCorrelate(t *testing.T) {
 		t.Fatal(err)
 	}
 	es := events(t, data)
-	if len(es) != 12 {
+	if len(es) != 13 {
 		t.Fatalf("%d events", len(es))
 	}
 	if es[0]["severity_id"] != 3.0 || es[0]["confidence_score"] != 55.0 || es[0]["start_time"] != float64(start.UnixMilli()) {
@@ -410,7 +410,7 @@ func TestCorrelate(t *testing.T) {
 			t.Errorf("%s: %v", uid, e)
 		}
 	}
-	for _, uid := range []string{"gpuwarden/not_evaluated/XLR-006", "gpuwarden/not_evaluated/XLR-020", "gpuwarden/not_evaluated/XLR-030", "gpuwarden/run/correlate"} {
+	for _, uid := range []string{"gpuwarden/not_evaluated/XLR-006", "gpuwarden/not_evaluated/XLR-007", "gpuwarden/not_evaluated/XLR-020", "gpuwarden/not_evaluated/XLR-030", "gpuwarden/run/correlate"} {
 		if find(es, uid) == nil {
 			t.Errorf("no %s", uid)
 		}

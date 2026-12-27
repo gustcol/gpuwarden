@@ -24,7 +24,9 @@ no language model and no response action in it.
 | network | `--flows`: flow records, [flows-schema.md](flows-schema.md). `--events`: connections of [node records](#node-records) | who exchanged how many bytes with whom |
 
 `--events` also carries CPU use per pod and Slurm job. That is no layer of its
-own: only XLR-030 reads it, and lists it as evidence of the host layer.
+own: only XLR-030 reads it, and lists it as evidence of the host layer. Login
+and job events are no layer either: only [XLR-007](#stolen-accounts-xlr-007)
+reads them.
 
 Every input is optional, but at least one is required. GPUWarden collects no
 flow records itself. For the Network Observability operator,
@@ -135,8 +137,11 @@ against (S1 to S7).
 | XLR-030 | S2 CPU-only mining. Only with `--events` | CPU use records, scheduler, network | `--lists` | a pod or Slurm job used 90% of its CPU limit or more for 2 hours inside 6 hours (pauses do not reset this), held no GPU (no request or allocation, and no GPU process), and in that time either contacted a pool on your list (medium), or kept a connection to one outside address for an hour or longer that moved no more than 20 MiB an hour both ways (low). Without a known limit, a core or more for that long counts the same, only with one of those two connections, and pinned time too short by itself counts toward it. Busy CPUs alone are never reported |
 
 [XLR-040](#agent-heartbeat-xlr-040) is apart from these: it reads only the
-heartbeat records of the agent, and it is the one rule that can be
-`not_evaluated` without making a run incomplete.
+heartbeat records of the agent, and it can be `not_evaluated` without making a
+run incomplete.
+
+[XLR-007](#stolen-accounts-xlr-007) (S1, a stolen account) is apart too: it
+reads only the login and job events of `--events`.
 
 Platform pods of the GPU Operator are exempt from XLR-001 the same way they
 are from ANM-001.
@@ -588,15 +593,197 @@ What to know before you read a result:
 - A node with no RDMA hardware that is in the other input makes XLR-020 to
   XLR-022 degraded. The records can't tell it from a node you forgot.
 
-## Not covered: S1
+## Stolen accounts (XLR-007)
 
-- S1, a stolen account used for new jobs. Its signals are deviations from a
-  user's own history (job times and sizes, workload shape, new destinations,
-  new login source). That needs a baseline per user over weeks and login
-  records, and GPUWarden collects neither. A rule here would be a statistical
-  threshold on one layer, which is a different baseline from expert rules
-  over joined records.
-No rule claims it. A clean report says nothing about it.
+```
+gpuwarden events --from sacct --in sacct.txt --out jobs.jsonl
+gpuwarden events --from sshd-journal --in journal.json --out logins.jsonl
+gpuwarden correlate --events jobs.jsonl --events logins.jsonl --baseline history.json
+```
+
+A finding needs two things for the same user: a login from a source that is new
+for them, and a job asked for within 12 hours after it that is unusual for them.
+With login and job events only, the other rules are listed as `not_evaluated`
+and do not make the run incomplete.
+
+`--events` feeds XLR-030 too, with [node records](#node-records), and a file
+for one rule does not ask for the other. A run whose events hold logins and
+jobs and no node record does not count XLR-030 as missing. One whose events
+hold node records, no login and no job, without `--baseline`, `--known-sources`
+or `--login-domain`, does not count XLR-007 as missing. With both kinds in the
+run, both rules are expected. This has one blind spot: a node file that came
+out empty beside a login file looks like no node file. `gpuwarden events` exits
+3 when it writes no record, so check that exit code. A file of events that
+cannot be read makes the run incomplete: XLR-007 is `not_evaluated`, and the
+network and host layers are marked as not read in full.
+
+**A source** is the /24 of an IPv4 address or the /48 of an IPv6 address. It is
+known when `--known-sources` lists it, or after verified logins on 3 different
+days, the first of them 14 days or more before the login that is judged.
+Verified means the journal or the Kubernetes audit log says who wrote the
+record. From the audit log, a create request of a pod or job counts as a login
+of its user from the last address in `sourceIPs`, since the ones before it are
+[what the client sent](https://kubernetes.io/docs/reference/config-api/apiserver-audit.v1/).
+
+What that means for API logins:
+
+- Behind a load balancer, proxy or source NAT the last address is that of the
+  proxy. All users then share one known source, and the rule sees nothing.
+- With an impersonating proxy, all people are one user: the account of the
+  proxy. A finding names that account.
+- Only direct creates of pods and Jobs count. A Deployment, a CronJob or a
+  custom resource gives neither a login nor a job of the person who made it.
+
+A user is a name. The same name in SSH, Slurm and Kubernetes counts as one
+person, also when two people share it. One person spelled two ways (`user-a`,
+`user-a@example.com`, `oidc:user-a`) counts as two. Nothing is guessed:
+`--login-domain example.com` (it may be repeated) takes `@example.com`, in any
+case of letters, off the end of names in logins, jobs and `--known-sources`,
+for comparing only: findings show names as written. Two names that become equal
+this way are one person, because you said so. Give it on every run, since the
+history holds the names it makes. A note says how many users with a login have
+no job. That is often just the day: an administrator logs in while a cron job
+runs. The rule is `degraded` when a user with a verified login and no job would
+match a job user without a domain or a prefix such as `oidc:` or `CORP\`.
+Unverified lines alone give a note that names `--login-domain` and exit 0, so
+that a forged line cannot make a run incomplete. The exception is a run in
+which no login at all matches a job user as written, as at a site with text
+logs only that all carry a domain: that is `degraded` too. Names that differ in
+any other way get the note and nothing more.
+
+A note also says when 10 or more users log in from one network, since a proxy
+looks like that.
+
+**Unusual** is one of:
+
+- time: less than 5% of the earlier hours with a job are within 2 hours of the
+  hour, in UTC, at which this one was asked for;
+- size: at least twice the GPUs of the largest earlier job, and at least 2.
+
+Both need jobs in 10 earlier hours over 7 days or more. A GPU count of -1 means
+that the size is not known, as for a resource claim or a pod known from the
+audit log only. It is not 0: such a job is judged by its time only, and size is
+judged only against 10 earlier jobs that say theirs. A job is judged by its
+submit time, or by its start time when the record has no submit time, as from
+`sacct`; a job that waited in the queue then counts when it ran.
+
+Every new source with a login in the last 12 hours stays in sight, up to 8 per
+user: the finding names the latest, lists the others, and none of them is
+learned, and nor is one that logs in later within 12 hours of a finding's login.
+A note counts what was not kept, and that is not learned either.
+
+**One finding per user and new source, for a day at most.** It says how many
+jobs were unusual and when, names the first three and the one with the most
+GPUs. Jobs after logins from text logs are kept apart, one finding per user and
+day whatever the sources, since whoever writes a line chooses its source.
+
+Records of a job are joined only when they have the same Slurm job id or uid and
+were asked for in the same second. At audit level `Metadata` there is no uid,
+and then every record stands alone.
+
+**Severity.** On its own the rule never goes above `low`, also when both time
+and size are unusual, and the reason names both. A deadline week worked from a
+new source looks just like a thief in these records, and nothing in them tells
+the two apart.
+
+It is `medium` when evidence of another kind joins: XLR-001, XLR-002 or XLR-003
+has a finding, at any level, on one of its jobs, or on another job of the same
+user that starts within 12 hours of the login. A job is the same by its Slurm
+job id or by the uid of its pod or Job, never by its name. Audit logs at level
+`Metadata` have no uid, so a pod that is known only from them cannot raise a
+finding to `medium`. A note says which finding raised it. That is the case to
+look at first. It needs the input of those rules (telemetry, `sacct`, flows) in
+the same run. It never happens with an unverified login, and it is never `high`.
+
+**Not judged** is said in a note and leaves the exit code alone: a user with no
+known source yet, and a user with too few earlier jobs. A first day, a new
+cluster and a text log without `--known-sources` all end there. So does a period
+with logins and no jobs. An events file does not say which sources made it, so
+an empty job export looks the same as none: read the note. Two things do make
+the run incomplete (exit 3): login names that are spelled differently from the
+job names (see above), which makes the rule `degraded`, and a file of events that cannot be
+read, which makes it `not_evaluated`.
+
+**Unverified logins.** Any local user can write a line into a syslog file, so
+they can raise a finding against somebody else. That needs the victim to have
+done something unusual by themselves within 12 hours, the finding is `low` and
+says the login is unverified. Such a line never makes a source known, never
+hides another login and is not stored.
+
+### The history
+
+`--baseline <file>` keeps it between runs, so keep the file where only the
+operator can write. It holds, per user: the networks of verified logins and the
+days they were seen, the networks a finding was about, and for jobs the hour and
+the GPU count. It holds no address, job id or job name. User names and networks
+can be personal data: entries older than `--baseline-days` (90 by default, 30 to
+366) are removed at each run, and deleting the file forgets everything. The file
+is written with mode 0600. Run one `correlate` at a time on it. Without
+`--baseline` the history is only what the events of the run hold.
+
+### An intruder who takes their time
+
+- Jobs after a verified login from a source that is not known are left out of
+  the history, so they do not become usual.
+- A network that a finding was about is not learned while that is in the
+  history. A traveler who got a finding stays "new" from there until you list
+  the source.
+- **What stays open.** Logging in quietly on three days and waiting two weeks
+  makes a source known. A job more than 12 hours after the login is not judged
+  against it, and is added to the history. A job of the usual size at a usual
+  hour never gives a finding. An intruder on the user's own network is not seen
+  at all.
+- Size is per job, never the sum: 200 jobs of 2 GPUs, or an array of 100 tasks
+  with 2 each, are as usual as one.
+- An account that was not used for longer than `--baseline-days` has no known
+  source any more, and a dormant account is a classic target.
+- A mistyped or missing `--baseline` path starts an empty history. A note on
+  stderr names the path and says that a new history is started.
+- A user whose address changes all the time gets few jobs into the history.
+
+### On the synthetic cases
+
+The cases are in `pkg/correlate/scenario/accounts.go`. They hold login and job
+events only, so `low` is the most they can give. On seeds 901 to 910
+`go run ./tools/correlate-eval` gave the same result on every seed:
+
+| Case | Kind | Result |
+| --- | --- | --- |
+| new source at night, very large job | attack | low |
+| new source at night, usual size | attack | low |
+| new source in working hours, very large job | attack | low |
+| new source at night, six jobs of the usual size | attack | low |
+| quiet logins on three days of the last ten first | attack | low |
+| quiet logins for three weeks first | attack | nothing (missed) |
+| job 20 hours after the login | attack | nothing (missed) |
+| a job of 7 GPUs where the user had at most 4, in working hours | attack | nothing (missed) |
+| a machine in the office network, very large job at night | attack | nothing (missed) |
+| travel, new VPN for days, deadline week, first day, service account | honest | nothing |
+| the office moves to another network; a new network every day | honest | nothing |
+| forged syslog line, user works as usual; text logs only | honest | nothing |
+| travel to another time zone | honest | low (false alarm) |
+| one job twice the usual size from a new source | honest | low (false alarm) |
+| forged syslog line, then the user's own night job | honest | low (false alarm) |
+| deadline week from a new source | honest | low (false alarm) |
+
+Other honest things that give a `low`: a job in the evening after a time zone
+change of 3 hours, the first 2 GPU job of somebody who had used 1 or none, a job
+that waited 10 hours in the queue when `sacct` gives only its start, and a CI
+account whose pod address moves to a new network before a night run.
+
+The cases were written by the people who wrote the rule, so they show that it
+does what it says. They say nothing about how often real users look like this.
+The step to `medium` is covered by tests with made-up telemetry, not by these
+cases. None of this has run on the logins or jobs of a real cluster.
+
+## Not covered: S6
+
+- S6, misuse of the RDMA network. Its signals are RDMA error and congestion
+  counters and RDMA resources that belong to no job. No input of this command
+  carries them, and no RDMA hardware was available to see what they look
+  like.
+
+No rule claims this scenario. A clean report says nothing about it.
 
 ## Input handling
 

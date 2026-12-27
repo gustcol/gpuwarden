@@ -38,6 +38,15 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- `gpuwarden correlate` has a new rule, XLR-007, for stolen accounts: a job at
+  an unusual hour or size shortly after a login from a new source. It reads
+  `--events` files, keeps a small history with `--baseline` and takes your
+  `--known-sources` and `--login-domain`
+  ([how it works](docs/CORRELATE.md#stolen-accounts-xlr-007)).
+  Alone it rates `low`; with a finding of XLR-001 to 003 on the same job or user
+  it rates `medium`. Tried on synthetic data only.
+- `gpuwarden events --from kube` also writes a login event for the create
+  requests of the audit log that have a source address.
 - `gpuwarden scan --lustre-dir` also reads saved output of
   `aws fsx describe-file-systems`, and GPW-083 checks the root squash of Amazon
   FSx for Lustre. See [Lustre on AWS](docs/GUIDE.md#lustre-on-aws). Built from
@@ -102,8 +111,8 @@ the text of the GitHub release. The version rules are in
   When no record says what was sent, XLR-003 is not evaluated. XLR-002 no
   longer checks a flow without both counts for regular small traffic, and says
   how many there were.
-- Every `correlate --ocsf` run without `--events` has one more event, which
-  says that XLR-030 was not evaluated.
+- Every `correlate --ocsf` run without `--events` has two more events, which
+  say that XLR-007 and XLR-030 were not evaluated.
 - `gpuwarden attest verify` has now checked a real NVIDIA token, with claims
   version 4.0, from a rented VM with a confidential GPU. The code did not need a
   change. See [the lab notes](docs/GPU-LAB.md#session-3-confidential-gpu-vm).

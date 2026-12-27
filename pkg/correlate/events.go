@@ -26,14 +26,15 @@ type UsageRec struct {
 
 var errLine = regexp.MustCompile(`^line [0-9]+`)
 
-// LoadEvents reads a file of pkg/events records, such as one of
-// gpuwarden events --from node. CPU use records feed XLR-030 and flow records join
-// the network layer. Other kinds are counted and not used.
+// LoadEvents reads a file of pkg/events records. CPU use records feed XLR-030,
+// flow records join the network layer, and login and job records feed XLR-007.
+// Other kinds are counted and not used.
 func (d *Dataset) LoadEvents(path string) error {
 	d.given["events"] = true
 	name := SafeText(filepath.Base(path))
 	fail := func(err error) error {
 		d.fail(name, []Layer{Network, Host}, err)
+		d.badEvents = fmt.Sprintf("the events file %s could not be read", name)
 		return fmt.Errorf("%s: %w", SafeText(path), err)
 	}
 	f, err := openLimited(path)
@@ -63,11 +64,15 @@ func (d *Dataset) AddEvents(label string, evs []events.Event) error {
 func (d *Dataset) addEvents(src int, evs []events.Event) error {
 	var flows []Flow
 	var usage []UsageRec
+	var accounts []AccountRecord
 	totals, other := 0, 0
 	for i, e := range evs {
 		ref := Ref{src, i + 1}
 		bad := func(what string) error { return fmt.Errorf("line %d: %s", i+1, what) }
-		if tooLong(e.Node, e.JobID, e.Namespace, e.Pod, e.PodUID) || (e.Pod == "") != (e.Namespace == "") {
+		// A record of the node names a pod with its namespace or neither. A
+		// job has a namespace and, for a batch Job, no pod.
+		paired := e.Kind != events.KindLogin && e.Kind != events.KindJob
+		if tooLong(e.Node, e.JobID, e.Namespace, e.Pod, e.PodUID) || paired && (e.Pod == "") != (e.Namespace == "") {
 			return bad("a name is too long, or namespace and pod are not given together")
 		}
 		switch e.Kind {
@@ -132,6 +137,8 @@ func (d *Dataset) addEvents(src int, evs []events.Event) error {
 				return bad(err.Error())
 			}
 			flows = append(flows, f)
+		case events.KindLogin, events.KindJob:
+			accounts = append(accounts, AccountRecord{e, ref})
 		default:
 			other++
 		}
@@ -141,6 +148,8 @@ func (d *Dataset) addEvents(src int, evs []events.Event) error {
 	}
 	d.Flows = append(d.Flows, flows...)
 	d.Usage = append(d.Usage, usage...)
+	d.Events = append(d.Events, accounts...)
+	d.eventNode += len(flows) + len(usage) + totals
 	d.eventTotals += totals
 	d.eventOther += other
 	return nil
