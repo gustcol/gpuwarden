@@ -176,7 +176,14 @@ func onGPUPartitions(gap slurmGap) slurmGap {
 // cgroup section of `scontrol show config` always prints them.
 func slurmCgroupUnknown(res model.Resource, all []model.Resource, name string) bool {
 	return !slurmLookup(res, name).present &&
-		(res.Setting("source") == "scontrol show config" || slurmReleaseOf(all).newer())
+		(res.Setting("source") == "scontrol show config" || slurmReleaseOf(all).newer() || slurmIncludeHides(res, name))
+}
+
+// slurmIncludeHides reports whether an Include line of cgroup.conf can change
+// the setting: it then neither reports nor passes.
+func slurmIncludeHides(res model.Resource, name string) bool {
+	included, _ := model.Map(res, "spec")[model.SlurmIncludeKey].(bool)
+	return included && !slurmLookup(res, name).present
 }
 
 func slurmCgroupGap(names ...string) slurmGap {
@@ -185,14 +192,23 @@ func slurmCgroupGap(names ...string) slurmGap {
 			if r.Kind() != model.KindSlurmCgroup {
 				continue
 			}
-			var missing []string
+			var missing, hidden []string
 			for _, n := range names {
-				if slurmCgroupUnknown(r, all, n) {
+				if slurmIncludeHides(r, n) {
+					hidden = append(hidden, n)
+				} else if slurmCgroupUnknown(r, all, n) {
 					missing = append(missing, n)
 				}
 			}
+			var why []string
+			if len(hidden) > 0 {
+				why = append(why, "an Include line of cgroup.conf can change "+strings.Join(hidden, " and ")+", and included files are not read")
+			}
 			if len(missing) > 0 {
-				return "the cgroup settings have no " + strings.Join(missing, " or ")
+				why = append(why, "the cgroup settings have no "+strings.Join(missing, " or "))
+			}
+			if len(why) > 0 {
+				return strings.Join(why, "; ")
 			}
 		}
 		return ""

@@ -2502,7 +2502,7 @@ section of `scontrol show config` stands in for `cgroup.conf`.
 | `scontrol-show-partition.txt` | `scontrol show partition -a -o` |
 | `scontrol-show-node.txt` | `scontrol show node -a -o` |
 | `cgroup.conf` | the file (optional if the config shows the cgroup section) |
-| `gres.conf` | the file (optional, an extra hint about which nodes have GPUs) |
+| `gres.conf` | the file (optional: an extra hint about which nodes have GPUs, and GPW-123 reads `DmemRegion` in it) |
 | `namespace.yaml` | the file (needed when `NamespaceType` is `namespace/linux`) |
 | `apptainer.conf`, `singularity.conf`, `enroot.conf`, `enroot.conf.d/`, `plugstack.conf`, `plugstack.conf.d/` | optional, from the nodes (see [Container tools on the nodes](#container-tools-on-the-nodes)) |
 
@@ -2593,7 +2593,12 @@ happens when:
 - the meaning of a line left out when unset depends on the release, and the
   release is unreadable, newer than 26.11 or, for `Epilog`, older than 24.05;
 - a setting left out of `cgroup.conf` is on a release newer than 26.11. On an
-  unreadable release the default, `no` on every checked release, still applies.
+  unreadable release the default, `no` on every checked release, still applies;
+- `cgroup.conf` has an `Include` line that can change a setting. The included
+  files are not read. A setting written after the last `Include` line is judged,
+  since the last value wins, and so is one that the cgroup section of
+  `scontrol show config` prints. To judge a saved folder, save that section, or
+  put the included lines into the copy of `cgroup.conf`.
 
 These cases are printed
 under "Settings not judged" and appear in `notes` with reason
@@ -2650,9 +2655,16 @@ and driver are not seen. It does not cover `mps`, and it gives no fault
 isolation, so GPW-110 stays.
 
 With `CgroupPlugin=autodetect`, which is the default, the files don't show
-whether a node runs cgroup/v2. An `Include` line in `cgroup.conf` is not
-followed. In both cases the scan lists the rule as not covered, so it does not
-read as passed. Set `CgroupPlugin=cgroup/v2` to say what the nodes run.
+whether a node runs cgroup/v2. Without `gres.conf`, or with an `Include` line in
+it, `DmemRegion=off` could be where the scan does not look. In these cases the
+scan lists the rule as not covered, so it does not read as passed. Set
+`CgroupPlugin=cgroup/v2` to say what the nodes run. A setting that an `Include`
+line of `cgroup.conf` can change is not judged, as for GPW-100.
+
+`DmemRegion=off` on any GPU of a node with shards is reported, also on a GPU
+that carries no shards. GPW-110 reports shards with the words "no memory or
+fault isolation" whatever the settings are. From 26.11 the memory limit above
+can apply, and faults are still not isolated.
 
 Slurm lists limits of its own. Unified memory, such as from
 `cudaMallocManaged()`, is not counted against the limit, so a job can get
@@ -4391,7 +4403,11 @@ and `--timeout` (default 2s).
   without SEV-SNP or TDX in use. They have not run on a host with SEV-SNP or TDX,
   in a confidential guest or with a GPU in CC mode.
 - `gpu-fencing` reads the configuration. It does not prove the kernel filter is
-  attached, and it does not read included files or `gres.conf`.
+  attached, and it does not read `gres.conf`. It follows `Include` lines where
+  it can read the file, and neither the file nor a folder on the way to it is
+  writable by everybody. It reads up to 8 deep, 1024 files and 8 MiB in all.
+  A file it cannot follow gives UNKNOWN only when it comes after the setting.
+  `Include` patterns with `*` are not followed, as Slurm does not either.
 - Finding jobs needs `slurmstepd` in the job cgroups: cgroup v2 with
   `proctrack/cgroup` or `task/cgroup`, or cgroup v1 with `proctrack/cgroup`.
   Otherwise leftovers are reported as UNKNOWN. A `slurmd` set to run job steps
