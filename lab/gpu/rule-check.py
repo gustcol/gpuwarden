@@ -2,7 +2,8 @@
 """Says what a JSON scan report has to say about one rule and one set of objects.
 
 usage: rule-check.py REPORT RULE SELECTOR...
-SELECTOR is ns:NAME (the namespace, or a finding on it) or obj:Kind/name.
+SELECTOR is ns:NAME (the namespace, or a finding on it), obj:Kind/name, or
+any: (every finding of the rule, for a Slurm report).
 
 Prints one of: found, quiet, skipped(REASON), not-judged(REASON). A rule that
 was not judged is never quiet. quiet-with-note(REASON) means no finding, and a
@@ -17,6 +18,8 @@ def matches(resource: dict[str, str], selectors: list[str]) -> bool:
     kind, name = resource.get("kind", ""), resource.get("name", "")
     for selector in selectors:
         how, _, value = selector.partition(":")
+        if how == "any":
+            return True
         if how == "ns" and (resource.get("namespace") == value or (kind == "Namespace" and name == value)):
             return True
         if how == "obj" and f"{kind}/{name}" == value:
@@ -42,7 +45,7 @@ def judge(report: dict, rule: str, selectors: list[str]) -> str:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) < 4 or any(not s.startswith(("ns:", "obj:")) for s in argv[3:]):
+    if len(argv) < 4 or any(not s.startswith(("ns:", "obj:", "any:")) for s in argv[3:]):
         print(__doc__, file=sys.stderr)
         return 2
     try:
