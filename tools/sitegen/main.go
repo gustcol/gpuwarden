@@ -1,8 +1,8 @@
 // Copyright 2026 Brainiacs B.V.
 // SPDX-License-Identifier: Apache-2.0
 
-// Command sitegen copies the rule catalogue and docs/roadmap.json into the
-// pages under site/ and the number of rules into README.md, so that neither
+// Command sitegen copies the rule catalogue, docs/features.json and
+// docs/roadmap.json into the pages under site/ and the number of rules into README.md, so that neither
 // disagrees with the repository.
 //
 //	go run ./tools/sitegen          # update site/
@@ -83,69 +83,61 @@ func parseRoadmap(data []byte) (roadmap, error) {
 	return r, nil
 }
 
+// ruleSet is one catalogue of the scan.
+type ruleSet struct {
+	platform string // for rules that do not name one
+	title    string // heading on the features page, "" to sort by topic
+	rules    []rules.Rule
+}
+
+// ruleSets returns every catalogue of the scan.
+func ruleSets() ([]ruleSet, error) {
+	var out []ruleSet
+	for _, s := range []struct {
+		platform, title string
+		load            func() ([]rules.Rule, error)
+	}{
+		{"both", "", rules.Default},
+		// Kubernetes and OpenShift rules that a scan adds for a Slurm cluster.
+		{"both", "Slurm on Kubernetes", rules.DefaultSlurmKeys},
+		{"slurm", "Slurm", rules.DefaultSlurm},
+		{"fabric", "InfiniBand", rules.DefaultFabric},
+		{"fabric", "InfiniBand", rules.DefaultUFM},
+		{"nfs", "NFS exports", rules.DefaultNFS},
+		{"lustre", "Lustre", rules.DefaultLustre},
+		{"nvlink", "NVLink partitions", rules.DefaultNVLink},
+		{"bluefield", "BlueField cards", rules.DefaultBlueField},
+	} {
+		rs, err := s.load()
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ruleSet{s.platform, s.title, rs})
+	}
+	return out, nil
+}
+
 // ruleRows returns id, severity, platform and title for every built-in rule.
 func ruleRows() ([][4]string, error) {
-	base, err := rules.Default()
-	if err != nil {
-		return nil, err
-	}
-	slurm, err := rules.DefaultSlurm()
-	if err != nil {
-		return nil, err
-	}
-	fabric, err := rules.DefaultFabric()
-	if err != nil {
-		return nil, err
-	}
-	ufm, err := rules.DefaultUFM()
-	if err != nil {
-		return nil, err
-	}
-	lustre, err := rules.DefaultLustre()
-	if err != nil {
-		return nil, err
-	}
-	nvlink, err := rules.DefaultNVLink()
-	if err != nil {
-		return nil, err
-	}
-	bluefield, err := rules.DefaultBlueField()
-	if err != nil {
-		return nil, err
-	}
-	nfs, err := rules.DefaultNFS()
-	if err != nil {
-		return nil, err
-	}
-	keys, err := rules.DefaultSlurmKeys()
+	sets, err := ruleSets()
 	if err != nil {
 		return nil, err
 	}
 	var rows [][4]string
 	listed := map[string]bool{} // rules that share an id are listed once
-	add := func(rs []rules.Rule, fallback string) {
-		for _, r := range rs {
+	for _, set := range sets {
+		for _, r := range set.rules {
 			if listed[r.ID] {
 				continue
 			}
 			listed[r.ID] = true
-			platform := fallback
+			platform := set.platform
 			if len(r.Platforms) == 1 {
 				platform = r.Platforms[0]
 			}
 			rows = append(rows, [4]string{r.ID, r.Severity, platform, r.Title})
 		}
 	}
-	add(base, "both")
-	// Kubernetes and OpenShift rules that a scan adds for a Slurm cluster.
-	add(keys, "both")
-	add(slurm, "slurm")
-	add(fabric, "fabric")
-	add(ufm, "fabric")
-	add(nfs, "nfs")
-	add(lustre, "lustre")
-	add(nvlink, "nvlink")
-	add(bluefield, "bluefield")
 	return rows, nil
 }
 
@@ -202,19 +194,42 @@ func run(root string, check bool) error {
 	if err != nil {
 		return err
 	}
+	raw, err = os.ReadFile(filepath.Join(root, "docs", "features.json"))
+	if err != nil {
+		return err
+	}
+	list, err := parseFeatures(raw)
+	if err != nil {
+		return fmt.Errorf("docs/features.json: %w", err)
+	}
+	sets, err := ruleSets()
+	if err != nil {
+		return err
+	}
+	groups, err := ruleGroups(sets)
+	if err != nil {
+		return err
+	}
 	for _, p := range []struct {
-		file, name string
-		value      any
-	}{{"index.html", "rules", rows}, {"roadmap.html", "roadmap", plan}} {
+		file string
+		fill func([]byte) ([]byte, error)
+	}{
+		{"index.html", func(page []byte) ([]byte, error) {
+			page, err := inject(page, "rules", rows)
+			if err != nil {
+				return nil, err
+			}
+			return ruleCount(page, len(rows))
+		}},
+		{"roadmap.html", func(page []byte) ([]byte, error) { return inject(page, "roadmap", plan) }},
+		{"features.html", func(page []byte) ([]byte, error) { return featuresPage(page, list, groups, len(rows)) }},
+	} {
 		path := filepath.Join(root, "site", p.file)
 		old, err := os.ReadFile(path)
 		if err != nil {
 			return err
 		}
-		page, err := inject(old, p.name, p.value)
-		if err == nil && p.name == "rules" {
-			page, err = ruleCount(page, len(rows))
-		}
+		page, err := p.fill(old)
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
