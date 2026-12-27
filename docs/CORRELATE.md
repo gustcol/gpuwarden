@@ -13,7 +13,7 @@ cases and lists what each rule caught.
 ## What it is
 
 `gpuwarden correlate` reads saved records from four layers, joins them, and
-runs five expert rules over the joined view. It is offline and read only: it
+runs expert [rules](#rules) over the joined view. It is offline and read only: it
 opens the files you name and contacts nothing. There is no machine learning,
 no language model and no response action in it.
 
