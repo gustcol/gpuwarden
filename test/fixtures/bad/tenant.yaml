@@ -11,6 +11,7 @@ metadata:
   name: host-namespaces        # GPW-001, GPW-002, GPW-003
   namespace: tenant-bad
 spec:
+  imagePullSecrets: [{name: regcred}]   # GPW-091, with the node in platform.yaml
   hostIPC: true
   hostPID: true
   hostNetwork: true

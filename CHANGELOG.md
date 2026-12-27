@@ -51,6 +51,11 @@ the text of the GitHub release. The version rules are in
   `aws fsx describe-file-systems`, and GPW-083 checks the root squash of Amazon
   FSx for Lustre. See [Lustre on AWS](docs/GUIDE.md#lustre-on-aws). Built from
   AWS's documentation and not run on a real AWS file system.
+- GPW-091 (medium) reports tenants whose private images another tenant can
+  start from a node: pods with `imagePullSecrets` on a cluster where a kubelet
+  does not check credentials and `AlwaysPullImages` is not seen.
+  `--kubelet-config` reads saved kubelet settings, with `--dir` or `--live`
+  ([how it judges](docs/GUIDE.md#private-images-reused-across-tenants-gpw-091)).
 - The agent writes a `heartbeat` record every round, with a sequence number, a
   run id, the node's boot id, its version, a hash of its settings and the state
   of each source (`ok`, `partial`, `error` or `off`). `correlate` reports a pause, a restart after a pause, a
