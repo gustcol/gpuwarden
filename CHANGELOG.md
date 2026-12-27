@@ -223,6 +223,17 @@ the text of the GitHub release. The version rules are in
   Such pods are now named in a note instead
   ([when](docs/CORRELATE.md#shared-gpus-and-xlr-005)). Reproduced and checked
   on made-up records, not on a real shared GPU.
+- The agent could count a pod as holding a GPU when it did not, which can hide
+  GPU use. In 0.4.0 this could happen for pods that had not started and for some
+  DRA claims and DRA-backed extended resources. Now a GPU request counts once
+  the pod has started, or when the exporter or the process scan names it. A DRA
+  claim counts only when a container takes it and its allocation holds an NVIDIA
+  GPU on this node for this pod. An unsure claim is
+  unresolved and gives ANM-007. A claim that was removed or replaced under a
+  running pod gives it nothing from the second round on
+  ([how](docs/TELEMETRY.md#anomaly-model)).
+- A DeviceClass counts as NVIDIA when one of its selectors names the driver,
+  also when the others say something else.
 - A Lustre scan now says when a saved AWS list holds no Lustre file system next
   to the output of `lctl`, and recognizes a file with a byte order mark as the AWS
   list it is, whatever its name.
