@@ -257,7 +257,7 @@
         {
           "id": "rule-storage-lustre",
           "title": "Lustre settings on AWS",
-          "summary": "Read the settings of Lustre file systems on AWS, such as root squash, from saved output.",
+          "summary": "Read the settings of Lustre file systems on AWS, such as root squash, from saved output. Built from the AWS documentation and not yet run on a real AWS file system.",
           "status": "active",
           "scenarios": [],
           "needs": [

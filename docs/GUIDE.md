@@ -3517,13 +3517,53 @@ Not covered:
   not proven.
 - Settings that are stored but not running. Only the running values are read.
 - A file cut off between two parameters looks complete.
-- Amazon FSx for Lustre gives no `lctl` on the server, so it is out of scope.
+- Amazon FSx for Lustre gives no `lctl` on the server. See
+  [Lustre on AWS](#lustre-on-aws) for what is read there.
 - File permissions, `identity_upcall`, and the network between clients and
   servers.
 
 The layout was recorded from Lustre 2.17.0. Releases 2.12 to 2.16 print a
 fileset as a plain path, which is read too, but their output was not recorded
 from a real server.
+
+### Lustre on AWS
+
+For Amazon FSx for Lustre, save the output of
+[`describe-file-systems`](https://docs.aws.amazon.com/fsx/latest/APIReference/API_DescribeFileSystems.html)
+into the folder, one file per account and region, and scan it the same way.
+GPUWarden never calls AWS.
+
+```bash
+aws fsx describe-file-systems --output json > lustre-saved/eu-central-1.json
+bin/gpuwarden scan --lustre-dir lustre-saved
+```
+
+GPW-083 flags a Lustre file system on which
+[root squash](https://docs.aws.amazon.com/fsx/latest/LustreGuide/root-squash.html)
+is off (`0:0`, or not configured, which AWS documents as off) or whose
+`NoSquashNids` holds a client that `admin-hosts.yaml` does not name. The other
+types AWS lists (`WINDOWS`, `ONTAP`, `OPENZFS`) are skipped. The scan is
+incomplete when the list has a `NextToken`, a file system is not `AVAILABLE` or
+of a type that is not known, a key is given twice, or `RootSquash` names group 0
+with another user. A file that is not this output also leaves it incomplete: it
+has to be JSON in UTF-8 without a byte order mark, so write it with `>` from a
+shell other than Windows PowerShell 5, and without `--query`. A full list with
+no Lustre file system gives exit 0. GPW-083 then reads as nothing to check, not
+as passed, and says nothing about other regions or accounts.
+
+This was built from AWS's documentation and **has not been run on a real AWS
+file system**. Not judged:
+
+- Which user IDs a client sends (GPW-084). AWS documents no setting for it, so
+  treat a file system that tenants share as open to each other.
+- Security groups. They decide which clients reach the file system, and this
+  output does not hold them.
+- Encryption. AWS
+  [documents it at rest](https://docs.aws.amazon.com/fsx/latest/LustreGuide/encryption-at-rest.html)
+  as always on. In transit it
+  [depends on the deployment type and the client](https://docs.aws.amazon.com/fsx/latest/LustreGuide/encryption-in-transit-fsxl.html),
+  and `SCRATCH_1` is not among the types that offer it. No finding says so.
+- Data repository links to S3, backups and who may call the AWS API.
 
 ## NVLink partitions
 

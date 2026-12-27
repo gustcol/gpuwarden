@@ -1,0 +1,34 @@
+{
+    "FileSystems": [
+        {
+            "OwnerId": "123456789012",
+            "FileSystemId": "fs-0123456789abcdef5",
+            "FileSystemType": "LUSTRE",
+            "Lifecycle": "AVAILABLE",
+            "VpcId": "vpc-0123456789abcdef0",
+            "LustreConfiguration": {
+                "DeploymentType": "PERSISTENT_2",
+                "RootSquashConfiguration": {
+                    "RootSquash": "365534:65534",
+                    "NoSquashNids": []
+                }
+            }
+        },
+        {
+            "OwnerId": "123456789012",
+            "FileSystemId": "fs-0123456789abcdef6",
+            "FileSystemType": "LUSTRE",
+            "Lifecycle": "AVAILABLE",
+            "VpcId": "vpc-0123456789abcdef0",
+            "LustreConfiguration": {
+                "DeploymentType": "PERSISTENT_2",
+                "RootSquashConfiguration": {
+                    "RootSquash": "365534:65534",
+                    "NoSquashNids": [
+                        "192.0.2.10@tcp"
+                    ]
+                }
+            }
+        }
+    ]
+}
