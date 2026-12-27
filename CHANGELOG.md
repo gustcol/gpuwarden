@@ -8,6 +8,21 @@ the text of the GitHub release. The version rules are in
 
 ### Before you upgrade
 
+- `gpuwarden scan` and `verify` now exit 2 for a flag they used to ignore. A
+  command line that passed can fail. Remove the flag; it changed nothing.
+  - A scan of Slurm, InfiniBand, NFS, Lustre, NVLink or BlueField input refuses
+    `--namespace`, `--include-system`, `--platform`, `--openshift`,
+    `--platform-namespaces`, `--slurm-namespaces`, `--profile`,
+    `--metrics-namespaces` and, outside Slurm, `--system-namespaces`.
+  - `--ssh-admins` needs `--slurm-dir`, `--cli` needs `--live` and
+    `--defectdojo-partial` needs `--defectdojo`, whatever the source.
+  - `verify --docker` refuses the flags about a cluster, such as `--context` and
+    `--node`, and `verify` on a cluster refuses `--gpu` and
+    `--apparmor-unconfined`.
+
+  A flag left at its default is still accepted, and so is the same setting in a
+  `--config` file. The AI Cloud Validation step fails in the same way when
+  `scan_platform` is set for a source other than `dir` or `live`.
 - GPW-009 can report a container it did not before. A resource claim now
   excuses `NVIDIA_VISIBLE_DEVICES` only when the container is certain to get
   an NVIDIA GPU from it. A claim for a driver you added with `gpuDrivers` no
