@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # GPUWarden checks as Compliance Operator CustomRules (schema of 1.9.2).
-# Not yet run by the operator on a cluster.
+# Run on a single-node OKD 4.20 cluster with the operator installed from its
+# 1.9.2 catalog (the binary reported 1.8.0-dev). Not run on Red Hat OpenShift.
 # See docs/GUIDE.md, "Admission and compliance policies".
 apiVersion: compliance.openshift.io/v1alpha1
 kind: CustomRule
