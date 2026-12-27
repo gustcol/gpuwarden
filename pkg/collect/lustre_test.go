@@ -162,3 +162,49 @@ func TestLustreFSxContradictoryOrUnknown(t *testing.T) {
 		}
 	}
 }
+
+// An AWS list without a Lustre file system is said, also beside the output of
+// lctl, and a byte order mark does not make it one of lctl.
+func TestLustreFSxNoneBesideLctl(t *testing.T) {
+	lctl, err := os.ReadFile("../../test/fixtures/lustre/good/get_param.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		file, data      string
+		lctl, none, gap bool
+	}{
+		"beside lctl":            {"aws.json", `{"FileSystems":[]}`, true, true, false},
+		"cut beside lctl":        {"aws.json", `{"FileSystems":[`, true, false, true},
+		"lustre beside lctl":     {"aws.json", fsxList(`{}`), true, false, false},
+		"byte order mark, alone": {"aws.txt", "\xef\xbb\xbf" + `{"FileSystems":[]}`, false, false, false},
+	} {
+		dir := t.TempDir()
+		files := map[string][]byte{c.file: []byte(c.data)}
+		if c.lctl {
+			files["get_param.txt"] = lctl
+		}
+		for file, data := range files {
+			if err := os.WriteFile(filepath.Join(dir, file), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		res, err := LustreFromDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		none := false
+		for _, r := range res.Resources {
+			none = none || r.Kind() == model.KindLustreFSxNone
+		}
+		details := res.Details[model.KindLustreGaps] + res.Details[model.KindLustreSettings]
+		if !c.lctl {
+			// It gets the wording of AWS, not that of lctl.
+			if !strings.Contains(details, "aws fsx describe-file-systems") || strings.Contains(details, "nodemap") {
+				t.Errorf("%s: %q", name, details)
+			}
+		} else if none != c.none || (details != "") != c.gap {
+			t.Errorf("%s: none=%t %q", name, none, details)
+		}
+	}
+}

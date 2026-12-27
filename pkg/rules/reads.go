@@ -36,7 +36,7 @@ var extraReads = []struct {
 	// attaches and read the Multus ConfigMap.
 	{[]string{"secnet-cross-namespace", "secnet-shared-segment", "secnet-vf", "secnet-no-policy"},
 		[][]string{workloadKinds, {"ConfigMap"}}},
-	{[]string{"vgpu-limits-off", "inline-network-volume", "inference-admin-switch", "inference-open-server", "gpu-metrics-open", "gpu-share-tenants", "gpu-vulnerable-version"},
+	{[]string{"vgpu-limits-off", "inline-network-volume", "inference-admin-switch", "inference-open-server", "inference-shared-cache", "gpu-metrics-open", "gpu-share-tenants", "gpu-vulnerable-version"},
 		[][]string{workloadKinds}},
 	{[]string{"gpu-env-bypass"}, [][]string{workloadKinds, gpuNameKinds, draKinds,
 		{"Node", "RuntimeClass", "PersistentVolume", "PersistentVolumeClaim"}}},

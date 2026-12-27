@@ -1681,6 +1681,28 @@
               }
             },
             {
+              "id": "GPW-092",
+              "shortDescription": {
+                "text": "Tenants share the prompt cache of an inference server"
+              },
+              "fullDescription": {
+                "text": "Run one server for each tenant, or let a gateway add a salt for each tenant to every request and keep tenants from reaching the server past it. vLLM itself does not call the salt an isolation boundary. Declare the namespace of a gateway or of monitoring with --platform-namespaces. Turning the cache off (--no-enable-prefix-caching for vLLM, --disable-radix-cache for SGLang) ends the sharing too, and costs speed."
+              },
+              "help": {
+                "text": "Run one server for each tenant, or let a gateway add a salt for each tenant to every request and keep tenants from reaching the server past it. vLLM itself does not call the salt an isolation boundary. Declare the namespace of a gateway or of monitoring with --platform-namespaces. Turning the cache off (--no-enable-prefix-caching for vLLM, --disable-radix-cache for SGLang) ends the sharing too, and costs speed."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "tags": [
+                  "security",
+                  "tenant-isolation/network"
+                ],
+                "security-severity": "2.0"
+              }
+            },
+            {
               "id": "GPW-300",
               "shortDescription": {
                 "text": "Pod in a confidential namespace does not use a confidential runtime class"
@@ -4857,7 +4879,7 @@
         },
         {
           "ruleId": "GPW-302",
-          "ruleIndex": 78,
+          "ruleIndex": 79,
           "level": "error",
           "message": {
             "text": "Pod tenant-cc/cc-override: confidential pod sets these Kata options by annotation: kernel; whether the node accepts them depends on its Kata configuration, which was not read (evidence: configured)"
@@ -4882,7 +4904,7 @@
         },
         {
           "ruleId": "GPW-305",
-          "ruleIndex": 81,
+          "ruleIndex": 82,
           "level": "error",
           "message": {
             "text": "Pod tenant-cc/cc-gpu: confidential GPU pod runs on node \"cc-node-off\", which reports the confidential computing state \"off\" (evidence: reported by the node)"
@@ -6360,6 +6382,31 @@
           "ruleIndex": 12,
           "level": "warning",
           "message": {
+            "text": "Deployment tenant-pool/vllm-shared: container vllm does not set runAsNonRoot or a non-zero runAsUser"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 87
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "9ab4cf2015a39bcc14f277979e93a5af44cc7b56c8c2a51ff4e0d07a645c26ae",
+            "primaryLocationLineHash": "57da1f5bad84591ca78dac7e93d4fb89:1"
+          }
+        },
+        {
+          "ruleId": "GPW-012",
+          "ruleIndex": 12,
+          "level": "warning",
+          "message": {
             "text": "Pod tenant-fabric-a/fabric-devices: container c does not set runAsNonRoot or a non-zero runAsUser"
           },
           "locations": [
@@ -7403,6 +7450,31 @@
           "partialFingerprints": {
             "gpuwarden/v1": "e1513ab9f7496b27035c104e718a69400bba16dc00eb94f6c9ebf7feea73f21f",
             "primaryLocationLineHash": "0d4b8089201652687fffa43a0812058e:1"
+          }
+        },
+        {
+          "ruleId": "GPW-013",
+          "ruleIndex": 13,
+          "level": "warning",
+          "message": {
+            "text": "Deployment tenant-pool/vllm-shared: container vllm does not set allowPrivilegeEscalation to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 87
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "394831e17df1f9dc7b1e8ea25dde27d18b77af872e497957bd4bd6e4dc799447",
+            "primaryLocationLineHash": "a15f1aab6742951f63128d29caf7acef:1"
           }
         },
         {
@@ -9285,7 +9357,7 @@
           "ruleIndex": 66,
           "level": "warning",
           "message": {
-            "text": "Deployment tenant-serving/vllm-open: container vllm serves vLLM on port 8000 with no --api-key or VLLM_API_KEY, and the namespace has no NetworkPolicy"
+            "text": "Deployment tenant-serving/vllm-open: container vllm serves vLLM on port 8000 with no --api-key or VLLM_API_KEY, and the namespace has no NetworkPolicy. Those callers also share one prompt cache, so response times can show one what another sent"
           },
           "locations": [
             {
@@ -9407,7 +9479,7 @@
         },
         {
           "ruleId": "GPW-301",
-          "ruleIndex": 77,
+          "ruleIndex": 78,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-dev: runtime class \"kata-qemu-coco-dev\" uses handler \"kata-qemu-coco-dev\", a development class that runs without a trusted execution environment (evidence: configured)"
@@ -9432,7 +9504,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 79,
+          "ruleIndex": 80,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-dev: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -9457,7 +9529,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 79,
+          "ruleIndex": 80,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-override: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -9482,7 +9554,7 @@
         },
         {
           "ruleId": "GPW-303",
-          "ruleIndex": 79,
+          "ruleIndex": 80,
           "level": "warning",
           "message": {
             "text": "Pod tenant-cc/cc-gpu: confidential pod has neither a cc_init_data nor an agent policy annotation; a policy built into the guest image would not be visible here (evidence: configured)"
@@ -9507,7 +9579,7 @@
         },
         {
           "ruleId": "GPW-304",
-          "ruleIndex": 80,
+          "ruleIndex": 81,
           "level": "warning",
           "message": {
             "text": "Node cc-node-failed: GPU node reports a failed confidential computing mode change (evidence: reported by the node)"
@@ -9532,7 +9604,7 @@
         },
         {
           "ruleId": "GPW-306",
-          "ruleIndex": 82,
+          "ruleIndex": 83,
           "level": "warning",
           "message": {
             "text": "ClusterPolicy cc-cluster-policy: Kata sandbox workloads are on and ccManager is not enabled, so the operator does not set the GPU confidential computing mode (evidence: configured)"
@@ -9557,7 +9629,7 @@
         },
         {
           "ruleId": "GPW-307",
-          "ruleIndex": 83,
+          "ruleIndex": 84,
           "level": "warning",
           "message": {
             "text": "Node cc-node-shared: GPU node reports confidential computing mode on together with 4 replicas per GPU (evidence: reported by the node)"
@@ -9582,7 +9654,7 @@
         },
         {
           "ruleId": "GPW-308",
-          "ruleIndex": 84,
+          "ruleIndex": 85,
           "level": "warning",
           "message": {
             "text": "KbsConfig trustee-operator-system/kbsconfig: a key broker runs in the cluster that also runs confidential workloads, so whoever administers this cluster controls which keys are released (evidence: configured)"
@@ -9607,7 +9679,7 @@
         },
         {
           "ruleId": "GPW-309",
-          "ruleIndex": 85,
+          "ruleIndex": 86,
           "level": "warning",
           "message": {
             "text": "Node cc-node-shared: node in confidential computing mode offers both nvidia.com/pgpu and nvidia.com/gpu (evidence: reported by the node)"
@@ -9632,7 +9704,7 @@
         },
         {
           "ruleId": "GPW-320",
-          "ruleIndex": 86,
+          "ruleIndex": 87,
           "level": "warning",
           "message": {
             "text": "APIServer cluster: the cluster stores Secrets in etcd without encryption (spec.encryption.type is not set or identity) (evidence: configured)"
@@ -10460,6 +10532,31 @@
           "ruleIndex": 17,
           "level": "note",
           "message": {
+            "text": "Deployment tenant-pool/vllm-shared: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 87
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "92197b45c69895279aa09d6f0fceba0118ecf50dd73c1b1694183ae3c0990474",
+            "primaryLocationLineHash": "65fa5253a4d9ad4a54cb08901a4a60e7:1"
+          }
+        },
+        {
+          "ruleId": "GPW-017",
+          "ruleIndex": 17,
+          "level": "note",
+          "message": {
             "text": "Pod tenant-fabric-a/fabric-devices: neither the pod nor ServiceAccount default sets automountServiceAccountToken to false"
           },
           "locations": [
@@ -10731,8 +10828,33 @@
           }
         },
         {
+          "ruleId": "GPW-092",
+          "ruleIndex": 76,
+          "level": "note",
+          "message": {
+            "text": "Deployment tenant-pool/vllm-shared: container vllm serves vLLM with its prompt cache on, and NetworkPolicy vllm-shared-callers lets tenant-blue, tenant-red call it: tenants share one cache, and response times can show one what another sent. A cache_salt that a client sends or a gateway adds is not seen. Declare a gateway or monitoring namespace with --platform-namespaces, or it counts as a tenant"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "test/fixtures/bad/sched-inference.yaml",
+                  "uriBaseId": "%SRCROOT%"
+                },
+                "region": {
+                  "startLine": 87
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "gpuwarden/v1": "067c03834ab82553d2332f2ee38bdb203c0322a1b54c49b76acaf046ae4bf002",
+            "primaryLocationLineHash": "101d894d732285526fc8be42edd27f9f:1"
+          }
+        },
+        {
           "ruleId": "GPW-321",
-          "ruleIndex": 87,
+          "ruleIndex": 88,
           "level": "note",
           "message": {
             "text": "StorageClass longhorn-plain: tenant volumes use a StorageClass of provisioner \"driver.longhorn.io\" that does not turn on volume encryption; used by namespaces tenant-bad (evidence: configured)"
@@ -10757,7 +10879,7 @@
         },
         {
           "ruleId": "GPW-322",
-          "ruleIndex": 88,
+          "ruleIndex": 89,
           "level": "note",
           "message": {
             "text": "ConfigMap kube-system/cilium-config: Cilium transparent encryption is off (neither WireGuard nor IPsec is enabled), so pod traffic between nodes is not encrypted by the network plugin (evidence: configured)"

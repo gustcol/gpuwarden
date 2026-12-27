@@ -176,6 +176,15 @@
           "done_when": "The rule fires on an open server fixture and stays quiet when callers are limited."
         },
         {
+          "id": "rule-shared-prompt-cache",
+          "title": "Prompt caches that tenants share",
+          "summary": "A rule for vLLM and SGLang with prompt caching on that several tenants can call, where response times can show one tenant what another sent.",
+          "status": "done",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The rule fires on a server that the NetworkPolicies open to two tenants and stays quiet with caching off or one tenant."
+        },
+        {
           "id": "rule-pam-adopt",
           "title": "Slurm SSH sessions tied to jobs",
           "summary": "A check that SSH sessions on compute nodes are adopted into the user's job or refused, through pam_slurm_adopt.",

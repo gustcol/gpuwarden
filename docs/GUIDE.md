@@ -569,7 +569,7 @@ accounts: {}               # Slurm accounts, not used by scan
 ```
 
 Grouping changes who counts as "another tenant" for GPW-035 to 038, 048, 058,
-059, 065, 068 and 091. A finding that is still reported keeps its fingerprint and
+059, 065, 068, 091 and 092. A finding that is still reported keeps its fingerprint and
 reads the same as without grouping, except that GPW-068 leaves the volumes of
 the same tenant out of its message. Every other rule stays per namespace. For
 example, a service account of `red-training` with power over `red-serving` is
@@ -1499,7 +1499,7 @@ GPW-056 checks the versions of the GPU stack (see
 | --- | --- | --- |
 | GPW-056 | high, critical when a matched flaw is rated critical | Container Toolkit, GPU Operator, GPU driver, KAI Scheduler, containerd, CRI-O, DCGM, DCGM Exporter, Ray, Kubeflow Pipelines, Kubeflow Model Registry, KubeVirt, NVSentinel, YuniKorn, Volcano, Argo Workflows, vLLM, SGLang, Triton or Dynamo at a version with a published isolation flaw. One finding per component and version; inference servers (Ray included), and schedulers and platform services outside system and `--platform-namespaces` namespaces, get one per namespace and never more than high in a tenant namespace |
 
-Rules GPW-062 to GPW-066 cover GPU sharing layers, network volumes and inference
+Rules GPW-062 to GPW-066 and GPW-092 cover GPU sharing layers, network volumes and inference
 servers. They judge tenant namespaces only, not platform ones:
 
 | Rule | Severity | What it reports |
@@ -1509,6 +1509,7 @@ servers. They judge tenant namespaces only, not platform ones:
 | GPW-064 | medium | inference server that sets `VLLM_SERVER_DEV_MODE` to a number other than 0; `VLLM_ALLOW_RUNTIME_LORA_UPDATING` with `--enable-lora`; `DYN_ENABLE_FRONTEND_ADMIN_API` with a `DYN_FRONTEND_ADMIN_HOST` that is not loopback or comes from `status.podIP` or `status.hostIP`; or Triton `--model-control-mode=explicit` without restricting `model-repository` on each protocol that is on |
 | GPW-065 | medium | two or more tenant namespaces ask the same product (HAMi, Volcano vGPU or KAI Scheduler) for part of a GPU |
 | GPW-066 | medium, high for Ollama | vLLM, SGLang, Triton, Text Generation Inference, Ollama or the Dynamo frontend that asks callers for no key or certificate, on a port that no NetworkPolicy keeps other namespaces from |
+| GPW-092 | low | vLLM or SGLang with prompt caching on that the NetworkPolicies let two or more tenants call, where GPW-066 has no finding ([shared prompt cache](#shared-prompt-cache-gpw-092)) |
 
 Notes on these rules:
 
@@ -1625,6 +1626,58 @@ each project documents it:
   it does not read, Calico's cluster wide policies in a live scan, or custom
   resources that create these servers. It does not send a request to the
   server.
+
+### Shared prompt cache (GPW-092)
+
+vLLM and SGLang reuse the work of a prompt that starts the same as an earlier
+one, whoever sent it. A caller can time responses and learn what others sent
+([vLLM advisory](https://github.com/vllm-project/vllm/security/advisories/GHSA-4qjh-9fv9-r85r)).
+Where GPW-066 reports such a server, its message says so, there is no second
+finding, and GPW-092 is noted as "reported with GPW-066" instead of passing.
+GPW-092 covers the rest: servers behind an API key or a NetworkPolicy, and
+servers in platform namespaces, which GPW-066 does not judge.
+
+It reports when caching is on and the NetworkPolicies that let callers reach
+the server's port name two or more tenants by namespace name or label. A
+server in a tenant namespace counts its own tenant, so one other is enough.
+There is one finding for each server. Two servers in one container are judged
+apart, each with its own port, cache setting and callers. It names up to 10 of the namespaces and
+counts the rest. A finding you have accepted comes back when the tenants
+change.
+
+A namespace you have not declared counts as a tenant, so declare the namespace
+of a gateway or of monitoring with `--platform-namespaces`. vLLM serves
+`/metrics` on the API port, so a policy that lets Prometheus in names its
+namespace.
+
+- A policy that lets every namespace in, or no policy at all, names nobody.
+  That is a "does not cover" note, not a finding.
+- A policy that selects namespaces by label can only be matched against the
+  Namespace objects in the input. In a file scan, and with `--namespace`, the
+  rule says so instead of passing.
+- Caching counts as on when the command says so
+  (`--enable-prefix-caching`), or when the image is the project's own and its
+  tag shows a release that has it on by default: vLLM 0.8.0 or later (0.7, and
+  0.6.6 and up, with `VLLM_USE_V1=1`) and SGLang 0.4 or later. With `latest`,
+  another image, a `--config` file, or an option that may select vLLM's old
+  engine (0.8 to 0.10), a pooling task, or in SGLang `--enable-mis`,
+  deterministic inference or the `dual_chunk_flash_attn` backend, the answer is
+  a "may be on" note. `--no-enable-prefix-caching` and `--disable-radix-cache`
+  turn it off, and so does SGLang's `--disaggregation-mode decode` without
+  `--disaggregation-decode-enable-radix-cache`.
+- A vLLM or SGLang image whose command is not read, such as a start script, is
+  noted as not covered.
+- Which key a caller uses can't be seen, and neither can a `cache_salt` that
+  a client sends or a gateway adds. The finding stays with one. vLLM says
+  [the salt is not an isolation boundary](https://docs.vllm.ai/en/stable/usage/security/).
+- A server behind another container of its pod, such as a proxy, gets a "may
+  be on" note, since what the proxy adds is not read.
+
+Not seen: caching that a model turns off by itself, or a model that makes vLLM
+use its old engine, caches that servers share with each other (SGLang HiCache
+storage, KV connectors), Services or gateways in front of the pod, and callers
+that only a Cilium or another policy admits. The rule reads settings and was
+not tried against a running server.
 
 ### GPU metrics exporters (GPW-067)
 
@@ -1755,7 +1808,7 @@ Things worth knowing about these rules:
   scanned like any other one, and unlike system namespaces they are not
   skipped. What changes for them:
   - They are not judged as tenants by GPW-034 to 039, 042, 048 to 054, 056
-    to 066, 068, 072, 078, 079, 081, 082 and 091: they are not counted among the tenants that use GPUs or share a
+    to 066, 068, 072, 078, 079, 081, 082, 091 and 092: they are not counted among the tenants that use GPUs or share a
     network, their workloads and service accounts do not get the tenant
     findings, and a flawed component in them is ranked as part of the platform.
   - GPU sharing configs and the Multus config in them are read as the

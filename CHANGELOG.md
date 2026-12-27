@@ -50,6 +50,13 @@ the text of the GitHub release. The version rules are in
   it rates `medium`. Tried on synthetic data only.
 - `gpuwarden events --from kube` also writes a login event for the create
   requests of the audit log that have a source address.
+- New rule GPW-092 (low): vLLM or SGLang with prompt caching on that two or
+  more tenants may call, so response times can show one what another sent. It
+  also covers servers in platform namespaces, and reports each server once.
+  Where GPW-066 already reports the server, its message now says it instead
+  ([shared prompt cache](docs/GUIDE.md#shared-prompt-cache-gpw-092)).
+- The list of known flaws has GHSA-v4m4-rqwx-8x3x for vLLM 0.22.0 to 0.32,
+  which matters where requests carry `cache_salt`.
 - Two rules for Slurm: GPU shards without a device memory limit on 26.11
   (GPW-123), and a `namespace.yaml` that leaves `/tmp` or `/dev/shm` shared
   (GPW-124). `gpuwarden scan --slurm-dir` reads `namespace.yaml`, and a site
@@ -153,6 +160,9 @@ the text of the GitHub release. The version rules are in
   Such pods are now named in a note instead
   ([when](docs/CORRELATE.md#shared-gpus-and-xlr-005)). Reproduced and checked
   on made-up records, not on a real shared GPU.
+- A Lustre scan now says when a saved AWS list holds no Lustre file system next
+  to the output of `lctl`, and recognizes a file with a byte order mark as the AWS
+  list it is, whatever its name.
 - GPW-047 no longer reports a pod that gets its NVIDIA GPU through a resource
   claim and has no GPU resource request. The admission policies still report
   such a pod. Not tried on a real DRA driver.
