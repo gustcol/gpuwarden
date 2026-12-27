@@ -2871,6 +2871,14 @@ here says anything about a GPU or its driver.
 - On 25.11.9: `correlate` with `scontrol -d show job --json` and `scontrol
   listpids`, the Prolog, Epilog and health check hooks, and NHC.
 
+`Include` lines were tried on 26.11.1, built from source, with `slurmctld` in a
+container: relative and nested paths (read from the folder of `slurm.conf`),
+`%c` (the cluster name in lower case), an include that changes `TaskPlugin`, one
+in `cgroup.conf`, a missing file and lines Slurm refuses. Where Slurm started,
+the live scan, the saved scan and `node-check` agreed with `scontrol show
+config`. A saved folder without the cgroup section left the settings that an
+include can change as not judged.
+
 Not run: the export under a real cron or systemd timer, the NHC line that only
 logs, and private `/dev/shm` or `/tmp` (`job_container/tmpfs`,
 `namespace/tmpfs`) with jobs running.
@@ -4407,6 +4415,8 @@ and `--timeout` (default 2s).
   it can read the file, and neither the file nor a folder on the way to it is
   writable by everybody. It reads up to 8 deep, 1024 files and 8 MiB in all.
   A file it cannot follow gives UNKNOWN only when it comes after the setting.
+  An `Include` line Slurm refuses (indented, written with `=`, or with more than
+  a file name after it) gives UNKNOWN wherever it is.
   `Include` patterns with `*` are not followed, as Slurm does not either.
 - Finding jobs needs `slurmstepd` in the job cgroups: cgroup v2 with
   `proctrack/cgroup` or `task/cgroup`, or cgroup v1 with `proctrack/cgroup`.
