@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -121,5 +123,36 @@ func TestEventsRDMA(t *testing.T) {
 	}
 	if code := collect(write("cut.json", `[{"ifname":`)); code != 3 {
 		t.Errorf("cut resource list: exit %d, want 3", code)
+	}
+}
+
+// The saved lists are inputs, so --out must not be one of them.
+func TestEventsRDMAOutIsNoList(t *testing.T) {
+	for _, flag := range []string{"--qp", "--cm-id"} {
+		list := filepath.Join(t.TempDir(), "list.json")
+		if err := os.WriteFile(list, []byte("[]"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		code, _, stderr := capture(t, func() int {
+			return run([]string{"events", "--from", "rdma", "--node", "node-1", "--root", t.TempDir(), flag, list, "--out", list})
+		})
+		data, err := os.ReadFile(list)
+		if code != 2 || !strings.Contains(stderr, "--out must not be an input") || err != nil || string(data) != "[]" {
+			t.Errorf("%s: exit %d, %q, the list holds %q, %v", flag, code, stderr, data, err)
+		}
+	}
+}
+
+func TestEventsRDMAFlagsOnlyWithRDMA(t *testing.T) {
+	in := filepath.Join(t.TempDir(), "ps.txt")
+	if err := os.WriteFile(in, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	base := []string{"events", "--from", "ps", "--node", "node-1", "--in", in, "--out", filepath.Join(t.TempDir(), "out.jsonl")}
+	for _, flag := range []string{"--qp", "--cm-id", "--root"} {
+		code, _, stderr := capture(t, func() int { return run(append(slices.Clone(base), flag, in)) })
+		if code != 2 || !strings.Contains(stderr, "go with --from rdma") {
+			t.Errorf("%s: exit %d, %q", flag, code, stderr)
+		}
 	}
 }

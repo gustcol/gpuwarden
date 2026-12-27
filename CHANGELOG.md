@@ -79,8 +79,9 @@ the text of the GitHub release. The version rules are in
   pods. A name below a service, a scope or a container's cgroup gives the new
   `cgroup: unjudged`: ANM-006 reports the process at medium, and `correlate`
   names no owner for it. This is how a cluster inside a Docker container looks
-  from its host. A name below `user.slice` is ignored. A Slurm job process
-  keeps its job even if it made such a name below its cgroup.
+  from its host. A name below the node's `user.slice` is
+  ignored. A Slurm job process keeps its job even if it made such a name below
+  its cgroup.
   Upgrade the analyzer before the agents: an older one reads `unjudged` as a
   host process, which rates lower and `--host-allow` can hide.
 
