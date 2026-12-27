@@ -792,3 +792,34 @@ func TestScanAlertsStartWhenSent(t *testing.T) {
 		}
 	}
 }
+
+// Slurm findings have no namespace. One tenant's many do not push out another's.
+func TestOneSlurmTenantDoesNotPushOutAnother(t *testing.T) {
+	found := func(tenant, job string, severity anomaly.Severity) correlate.Finding {
+		return correlate.Finding{ID: "XLR-030", Title: "t", Severity: severity,
+			Entities: correlate.Entities{Node: "n1", Job: job, Tenant: tenant},
+			Window:   correlate.Window{Start: runAt, End: runAt}, DetectableAt: runAt}
+	}
+	var rep correlate.Report
+	for i := range 20 {
+		rep.Findings = append(rep.Findings, found("noisy", strconv.Itoa(i), anomaly.High))
+	}
+	rep.Findings = append(rep.Findings, found("quiet", "99", anomaly.Low))
+	data, err := ocsf.Correlate(rep, ocsf.Run{At: runAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func(k int) { maxKept = k }(maxKept)
+	// Room for a few of the findings.
+	maxKept = 6 * len(read(t, data).Events[0].Raw)
+	r := read(t, data)
+	tenants := map[string]int{}
+	for _, e := range r.Events {
+		if e.Kind == KindFinding {
+			tenants[e.fields().unmapped("tenant")]++
+		}
+	}
+	if r.Dropped == 0 || tenants["quiet"] != 1 || tenants["noisy"] == 0 {
+		t.Errorf("kept %v, dropped %d", tenants, r.Dropped)
+	}
+}

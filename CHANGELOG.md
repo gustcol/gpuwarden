@@ -46,6 +46,8 @@ the text of the GitHub release. The version rules are in
 - `gpuwarden send` delivers the file that `scan`, `anomaly` and `correlate`
   write with `--ocsf` to an OpenTelemetry collector (OTLP/HTTP logs), to
   Prometheus Alertmanager or to a webhook. Nothing is sent without a target.
+  Over its size limit it shares the room among namespaces and Slurm accounts,
+  so that the findings of one don't push out those of another.
   See [Sending findings](docs/INTEGRATIONS.md#sending-findings).
 - The run record of an `--ocsf` file says in `unmapped.incomplete` whether the
   run was incomplete, and in `unmapped.events` how many events it wrote.
