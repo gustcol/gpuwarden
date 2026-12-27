@@ -239,11 +239,11 @@
         {
           "id": "rule-dpu-mode",
           "title": "BlueField cards under tenant control",
-          "summary": "Read whether a BlueField card trusts its host. Where it does, a tenant with root on the host can change the network isolation the card is meant to enforce.",
-          "status": "active",
+          "summary": "gpuwarden scan --bluefield-dir reads saved output of mlxprivhost and mlxconfig and shows which BlueField cards trust their host, are in NIC mode or leave RShim to a restricted host. It has not been tried on a real card.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
-          "done_when": "A host-trusted card gives a finding, a restricted one stays quiet, and a missing or unreadable mode is reported as not judged."
+          "done_when": "A host-trusted card gives a finding, a restricted one (restricted with RShim off, in DPU mode) stays quiet, and a missing or unreadable mode is reported as not judged."
         },
         {
           "id": "tenant-map",
@@ -407,8 +407,8 @@
         {
           "id": "probe-reject",
           "title": "Metrics probe where the network refuses",
-          "summary": "Some network plugins refuse a blocked connection instead of dropping it. The metrics probe then cannot tell a policy from a closed port and gives no verdict.",
-          "status": "active",
+          "summary": "Some network plugins refuse a blocked connection instead of dropping it. The metrics probe now counts a refusal when a control pod in gpuwarden-e4 reads the exporter and keeps watching its port while the tenant runs, which needs your exporter policy to let that namespace in.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
           "done_when": "The probe passes on such a cluster when a policy protects the exporter, and still never passes on a closed port alone."
@@ -629,8 +629,8 @@
         {
           "id": "abuse-gpu-miner",
           "title": "GPU miners",
-          "summary": "Steady GPU load with a small footprint plus a connection to a listed pool or a regular beacon.",
-          "status": "active",
+          "summary": "Steady GPU load plus a connection to a listed pool or a regular beacon. Steady honest training stays quiet once its tracker is named in --known-peers.",
+          "status": "done",
           "scenarios": [
             "S2"
           ],

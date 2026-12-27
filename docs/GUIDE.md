@@ -817,11 +817,12 @@ follows the usual rule:
 | What there is | Severity |
 |---|---|
 | a listed pool or a listed process, alone | low |
-| two layers, such as a listed pool and a listed process, or a listed pool and flat GPU load | medium |
+| two layers, such as a listed pool and a listed process, or a listed pool and [a busy GPU](CORRELATE.md#gpu-miners) | medium |
 | three layers | high |
 
 A list never removes or lowers a finding. `--known-peers` and `--host-allow`
-do not apply to the lists.
+do not apply to the lists. A pool that is also in `--known-peers` still counts,
+and a note says that the two disagree.
 
 A finding about a node, not a pod, names a Slurm job and its account only from
 records that carry a name, and only when nothing in them or in the `sacct`
@@ -3874,6 +3875,74 @@ The layout is the one of the
 [GB200 NVL partition guide](https://docs.nvidia.com/multi-node-nvlink-systems/partition-guide-v1-2.pdf),
 section 4.2. Other NVOS releases may print more, and what is not understood
 leaves the scan incomplete.
+
+## BlueField cards
+
+```
+bin/gpuwarden scan --bluefield-dir test/fixtures/bluefield/bad    # saved files, offline
+```
+
+A BlueField card can keep tenants apart on the network only if the host it sits
+in can't change it. The scan reads the saved output of two NVIDIA tools and
+runs nothing. It takes a folder with two files per card, where `<card>` is a
+name you pick, such as the server and the device:
+
+| File | Command |
+| --- | --- |
+| `mlxprivhost-<card>.txt` | `mlxprivhost -d /dev/mst/<device> q --full` on the card's Arm side |
+| `mlxconfig-<card>.txt` | `mlxconfig -d /dev/mst/<device> -e q` |
+
+Use `-e`. Without it `mlxconfig` shows only the value for the next boot, not
+the mode the card runs in now, and the scan does not judge the card.
+
+| Rule | Severity | What it flags |
+| --- | --- | --- |
+| GPW-085 | high | a host column is `PRIVILEGED`, one of the three owner settings is `EXT_HOST_PF`, or the card is in separated host mode |
+| GPW-086 | high | the card runs in NIC mode, or is set to it from the next boot |
+| GPW-087 | high | a `RESTRICTED` host still has RShim (`disable_rshim` is `FALSE`) |
+
+A card gives no finding when every host is `RESTRICTED` with `disable_rshim
+TRUE`, `INTERNAL_CPU_OFFLOAD_ENGINE` is `ENABLED(0)` (DPU mode), and
+`INTERNAL_CPU_PAGE_SUPPLIER`, `INTERNAL_CPU_ESWITCH_MANAGER` and
+`INTERNAL_CPU_IB_VPORT0` are `ECPF(0)`, both now and for the next boot. A card that runs in NIC mode and stays in it is reported by
+GPW-086 only.
+
+**Where to collect.** Someone with root on the host can edit anything the host
+prints or saves. Run both commands on the card's Arm side, reached over its
+management network or BMC, and keep the files away from the tenant's machine.
+Output collected on the host of a machine a tenant has had can be forged: a
+finding in it is still worth a look, but a quiet result from it proves nothing.
+Even then, a quiet result says what the card reported at that moment. It does
+not show which rules the card enforces, and it does not check the card's BMC,
+its Arm operating system or the switches.
+
+**What is not judged.** The scan is incomplete (exit 3 without findings at or
+above `--fail-on`) when one of the two files of a card is missing, can't be
+read, is cut, holds an `-E-` line of a tool or a value that is not listed here,
+when the `mlxprivhost` file has no `host index` line (the query was not run with
+`--full`) or not one level and one of each port function per host, when the
+`mlxconfig` file is not the output for exactly one BlueField device, or shows no
+current values or not all four settings above,
+or when the folder holds a file with another name (files starting with a dot
+are skipped). A card with no file at all is not known to the scan, so compare
+the count with your inventory.
+
+**Limits.**
+
+- This has not been run against a real BlueField card. The formats come from
+  the [mstflint sources](https://github.com/Mellanox/mstflint/tree/master/mlxconfig)
+  and NVIDIA's pages on [mlxprivhost](https://docs.nvidia.com/networking/display/mftv4250/mlxprivhost+-+nic+configuration+by+the+host+restriction+tool+(zero+trust+mode))
+  and [BlueField modes](https://networking-docs.nvidia.com/bluefieldbmc/26.07/bluefield-modes-of-operation-configuration).
+  The sample files in `test/fixtures/bluefield` were written by hand.
+- `mlxprivhost` prints `PRIVILEGED` also when its own read of the setting
+  fails, so GPW-085 can report a card that is restricted. Check such a card
+  with the tool.
+- A new restriction can need a reset or power cycle before it applies.
+  `disable_rshim TRUE` may show before the RShim is gone.
+- The other port functions (`disable_tracer`, `disable_counter_rd`,
+  `disable_port_owner`) are not judged.
+- Settings made over Redfish or on the BMC are seen only as far as the two
+  tools show them.
 
 ## Known-vulnerable versions
 

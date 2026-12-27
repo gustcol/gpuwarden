@@ -1,0 +1,12 @@
+Host configurations
+-------------------
+host index                    : 0
+level                         : PRIVILEGED
+
+Port functions status:
+-----------------------
+disable_rshim                 : FALSE
+disable_tracer                : FALSE
+disable_port_owner            : FALSE
+disable_counter_rd            : FALSE
+

@@ -6,7 +6,7 @@
   <a href="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml"><img src="https://github.com/gustcol/gpuwarden/actions/workflows/ci.yml/badge.svg" alt="CI status"></a>
   <a href="https://github.com/gustcol/gpuwarden/releases/latest"><img src="https://img.shields.io/github/v/release/gustcol/gpuwarden?color=14191a" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-14191a" alt="Apache 2.0 license"></a>
-  <img src="https://img.shields.io/badge/rules-127-d42a20" alt="127 rules">
+  <img src="https://img.shields.io/badge/rules-130-d42a20" alt="130 rules">
   <img src="https://img.shields.io/badge/Kubernetes%20%7C%20OpenShift%20%7C%20Slurm-14191a" alt="Kubernetes, OpenShift and Slurm">
 </p>
 
@@ -67,7 +67,7 @@ podman run --rm --network none --read-only --cap-drop all \
 
 | Command | What you get |
 |---|---|
-| `scan` | Checks Kubernetes, OpenShift, Slurm, InfiniBand, NVLink partition, NFS export and Lustre settings against 127 rules. Read only. Writes text, JSON or a single HTML page. |
+| `scan` | Checks Kubernetes, OpenShift, Slurm, InfiniBand, NVLink partition, NFS export, Lustre and BlueField settings against 130 rules. Read only. Writes text, JSON or a single HTML page. |
 | `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network, a GPU it never asked for or the GPU metrics exporter. `verify b7`, run by name, tries it on a shared GPU. Lab only. |
 | `collect-ufm` | Saves InfiniBand partitions, ports, switches and subnet manager settings from NVIDIA UFM with GET requests, for `scan`. |
 | `agent` | Records which pod uses each GPU on a node. Read only. |
@@ -113,6 +113,7 @@ GPUWarden.
 - NFS exports that are open to everyone or let a client act as root
 - Lustre settings that let a client act as root or as another tenant
 - NVLink partitions of a rack-scale system that two tenants share
+- BlueField cards that trust the host they sit in
 - GPU software versions with known security flaws
 
 Run `bin/gpuwarden rules` for the full list, or
@@ -148,6 +149,7 @@ has more. The [changelog](CHANGELOG.md) says what is in each.
 | NVLink partition rules | Simulated switch output only | A real rack-scale system |
 | NFS export rules | Saved files, and `exportfs -v` of a Linux NFS server in a test VM | A production server, older nfs-utils releases, other NFS servers |
 | Lustre rules | Saved files, and a Lustre 2.17.0 server with a separate client in test VMs | A production cluster, older releases, several metadata servers, a real file system on AWS |
+| BlueField rules | Saved files written by hand from the tool sources and docs | Any real card |
 | `collect-ufm` | A local test server with synthetic answers | A real UFM |
 | `node-check` | One GPU host read only, a confidential VM with one GPU, GPU memory health on an A100 and an RTX A6000, Slurm hooks and NHC in the lab, and Node Problem Detector on a kind node | A real cron or systemd setup, Node Problem Detector on a GPU node |
 | `attest` | AMD SEV-SNP reports from two rented confidential VMs, and a real NVIDIA token from one RTX PRO 6000 in confidential mode | Other GPU models, several GPUs, Intel TDX |
