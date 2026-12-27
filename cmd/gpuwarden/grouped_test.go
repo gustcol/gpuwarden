@@ -22,6 +22,12 @@ func TestSharedGPUNodesAreGroupedForPeople(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, f := range files {
+			if f.IsDir() {
+				if err := os.CopyFS(filepath.Join(dir, f.Name()), os.DirFS(filepath.Join(from, f.Name()))); err != nil {
+					t.Fatal(err)
+				}
+				continue
+			}
 			data, err := os.ReadFile(filepath.Join(from, f.Name()))
 			if err != nil {
 				t.Fatal(err)

@@ -832,8 +832,12 @@ func TestDiskWithIncludedSlurmFiles(t *testing.T) {
 	n.file("etc/slurm/slurm.conf", "Include more.conf\n", 0o644)
 	says(t, n.run(false), "cc-disk", Unknown, "includes")
 
-	// A value in the file itself is taken, as gpu-fencing takes it.
+	// An included file can change what is set before its line.
 	n.file("etc/slurm/slurm.conf", "TmpFS=/tmp\nInclude more.conf\n", 0o644)
+	says(t, n.run(false), "cc-disk", Unknown, "includes")
+
+	// A value after the last Include line wins, as gpu-fencing takes it.
+	n.file("etc/slurm/slurm.conf", "Include more.conf\nTmpFS=/tmp\n", 0o644)
 	want(t, n.run(false), "cc-disk", OK)
 
 	n.file("etc/slurm/job_container.conf", "BasePath=/var/nvme\nInclude more.conf\n", 0o644)

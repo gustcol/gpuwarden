@@ -57,7 +57,7 @@ const (
 	IDRise             = "ANM-004" // sustained rise over the baseline (EWMA)
 	IDOtherNode        = "ANM-005" // usage on a node where the tenant has no GPU pod
 	IDUnknownHolder    = "ANM-006" // process holds an NVIDIA device but maps to no pod in the inventory
-	IDUnresolvedClaims = "ANM-007" // GPU use by a pod that requests no GPU but has DRA claims that could not be resolved
+	IDUnresolvedClaims = "ANM-007" // GPU use by a pod that requests no GPU but has DRA claims that may or may not give it one
 )
 
 // Finding is one anomaly. Repeats of the same condition (same ID, node,
@@ -262,6 +262,7 @@ type podEntry struct {
 	// notDaemonSet is the owner of the first record of the pod in this round
 	// that does not say DaemonSet, or nil when all do.
 	notDaemonSet *string
+	lost         int // claims removed or replaced while the pod ran
 }
 
 // platformOwner is the owner that decides whether a declaration covers the pod.
@@ -294,7 +295,7 @@ func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {
 			continue
 		}
 		k := podKey{r.Namespace, r.Pod}
-		ent := podEntry{req: *r.GPURequest, owner: r.OwnerKind, unresolved: r.UnresolvedClaims}
+		ent := podEntry{req: *r.GPURequest, owner: r.OwnerKind, unresolved: r.UnresolvedClaims, lost: r.LostClaims}
 		if prev, ok := inv[k]; ok && prev.notDaemonSet != nil {
 			ent.notDaemonSet = prev.notDaemonSet
 		} else if r.OwnerKind != "DaemonSet" {
@@ -335,7 +336,7 @@ func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {
 				e.add(Finding{
 					ID: IDUsageNoRequest, Severity: High, Score: 100,
 					Reason: fmt.Sprintf("Pod %s/%s uses %.0f MiB of GPU memory and %.0f%% GPU utilization on node %s, but it requests no GPU. "+
-						"It is getting GPU time that the scheduler and quotas do not account for.", r.Namespace, r.Pod, fb, util, node),
+						"It is getting GPU time that the scheduler and quotas do not account for.", r.Namespace, r.Pod, fb, util, node) + lostNote(ent.lost),
 					Node: node, Namespace: r.Namespace, Pod: r.Pod, Metric: "gpu_fb_used_mib", Value: fb,
 				}, t)
 			case !known && !nsHasGPUPod[r.Namespace]:
@@ -371,6 +372,7 @@ func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {
 				reason := fmt.Sprintf("A process (pid %d) in pod %s/%s on node %s has %s open, but the pod requests no GPU. "+
 					"It reaches the device without going through the device plugin.",
 					pid, r.Namespace, r.Pod, node, quoteList(r.Devices))
+				reason += lostNote(ent.lost)
 				if hint := PlatformHint(e.cfg.PlatformNamespaces, r.Namespace, r.Pod, ent.platformOwner()); hint != "" {
 					reason += " " + hint
 				}
@@ -395,15 +397,23 @@ func (e *engine) tick(t time.Time, node string, recs []telemetry.Record) {
 	}
 }
 
+// lostNote says in a finding that the pod's claims were taken away.
+func lostNote(claims int) string {
+	if claims == 0 {
+		return ""
+	}
+	return fmt.Sprintf(" %d DRA claim(s) of the pod were removed or replaced while it ran, so they give it nothing.", claims)
+}
+
 // unresolvedFinding is ANM-007: the pod uses a GPU and requests none, but it
-// has DRA claims that could not be resolved, so the use may be backed by a
+// has DRA claims that may or may not give it one, so the use may be backed by a
 // GPU claim or may not be. It is not ANM-001 (a certain violation) and not
 // silence either.
 func (e *engine) unresolvedFinding(node, ns, pod string, claims int, what, metric string, value float64) Finding {
 	return Finding{
 		ID: IDUnresolvedClaims, Severity: Medium, Score: 60,
-		Reason: fmt.Sprintf("Pod %s/%s %s on node %s. It requests no GPU, but it has %d DRA claim(s) that could not be resolved to a device class, "+
-			"so the use may or may not be backed by a GPU claim. Give the agent read access to resource.k8s.io to settle it.", ns, pod, what, node, claims),
+		Reason: fmt.Sprintf("Pod %s/%s %s on node %s. It requests no GPU, but it has %d DRA claim(s) that may or may not give it one "+
+			"(not readable, not allocated, not taken by a container, or taken in part), so the use may or may not be backed by a GPU claim.", ns, pod, what, node, claims),
 		Node: node, Namespace: ns, Pod: pod, Metric: metric, Value: value,
 	}
 }

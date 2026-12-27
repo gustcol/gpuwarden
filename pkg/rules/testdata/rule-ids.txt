@@ -131,3 +131,6 @@ GPW-088 nvlink-shared
 GPW-089 nvlink-default
 GPW-091 image-reuse
 GPW-092 inference-shared-cache
+GPW-120 slurm-ssh-open
+GPW-121 slurm-ssh-outside-job
+GPW-122 slurm-ssh-fail-open

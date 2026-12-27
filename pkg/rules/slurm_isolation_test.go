@@ -169,6 +169,7 @@ func TestSlurmShardMemoryOfOneDevice(t *testing.T) {
 			"node":   []byte("NodeName=gpu1 Gres=gpu:" + kind + ":2,shard:8\n"),
 			"cgroup": []byte("ConstrainDevices=yes\nConstrainDeviceMemory=yes\nCgroupPlugin=cgroup/v2\n"),
 		}
+		in["gres"] = []byte("Name=gpu File=/dev/nvidia0\n")
 		if c.gres != "" {
 			in["gres"] = []byte(c.gres)
 		}
@@ -209,32 +210,43 @@ func TestSlurmNamespaceScriptWhileOff(t *testing.T) {
 // complete.
 func TestSlurmShardMemoryNotCovered(t *testing.T) {
 	const on = "ConstrainDevices=yes\nConstrainDeviceMemory=yes\n"
+	const v2 = on + "CgroupPlugin=cgroup/v2\n"
+	const gpu, inc = "Name=gpu File=/dev/nvidia0\n", "Include /etc/slurm/more\n"
 	rs, err := DefaultSlurm()
 	if err != nil {
 		t.Fatal(err)
 	}
 	rs = slices.DeleteFunc(rs, func(r Rule) bool { return r.ID != "GPW-123" })
-	for cgroup, want := range map[string]string{
-		on + "CgroupPlugin=cgroup/v2\n":  "",
-		on + "CgroupPlugin=autodetect\n": "autodetect",
-		on:                               "autodetect",
-		on + "CgroupPlugin=cgroup/v2\nInclude /etc/slurm/more\n": "Include",
-		on + "CgroupPlugin=cgroup/v2\n# Include /x\n":            "",
+	for name, c := range map[string]struct {
+		cgroup, gres, note string
+		notJudged          bool
+	}{
+		"all set":                       {cgroup: v2, gres: gpu},
+		"autodetect":                    {cgroup: on + "CgroupPlugin=autodetect\n", gres: gpu, note: "autodetect"},
+		"default":                       {cgroup: on, gres: gpu, note: "autodetect"},
+		"set after the include":         {cgroup: inc + v2, gres: gpu},
+		"settings before the include":   {cgroup: v2 + inc, gres: gpu, note: "Include line of cgroup.conf", notJudged: true},
+		"the plugin before the include": {cgroup: "CgroupPlugin=cgroup/v2\n" + inc + on, gres: gpu, note: "can change CgroupPlugin"},
+		"commented out":                 {cgroup: v2 + "# " + inc, gres: gpu},
+		"no gres.conf":                  {cgroup: v2, note: "gres.conf was not read"},
+		"an include in gres.conf":       {cgroup: v2, gres: gpu + inc, note: "gres.conf has an Include line"},
 	} {
-		res := collect.BuildSlurm(map[string][]byte{
+		in := map[string][]byte{
 			"config": []byte("SLURM_VERSION = 26.11.1\nTaskPlugin = task/cgroup\n"),
 			"node":   []byte("NodeName=gpu1 Gres=gpu:2,shard:8\n"),
-			"cgroup": []byte(cgroup),
-		})
-		note := ""
+			"cgroup": []byte(c.cgroup),
+		}
+		if c.gres != "" {
+			in["gres"] = []byte(c.gres)
+		}
+		res := collect.BuildSlurm(in)
+		note, notJudged := "", false
 		for _, s := range SettingNotes(rs, res.Resources, Options{}) {
-			if s.Reason != SkipNotCovered {
-				t.Errorf("%q: %+v", cgroup, s)
-			}
+			notJudged = notJudged || s.Reason == SkipSetting
 			note += s.Detail
 		}
-		if (want == "") != (note == "") || !strings.Contains(note, want) || strings.Contains(note, "/etc/slurm/more") {
-			t.Errorf("%q: note %q", cgroup, note)
+		if (c.note == "") != (note == "") || !strings.Contains(note, c.note) || notJudged != c.notJudged || strings.Contains(note, "/etc/slurm/more") {
+			t.Errorf("%s: note %q, not judged %v", name, note, notJudged)
 		}
 	}
 }

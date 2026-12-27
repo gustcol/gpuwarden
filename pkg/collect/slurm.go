@@ -9,11 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -84,6 +84,7 @@ func SlurmFromDir(dir string) (*Result, error) {
 	res := buildSlurm(in, problems)
 	markCut(res, cut)
 	res.Resources = append(res.Resources, containerConfigs(dir)...)
+	res.Resources = append(res.Resources, sshLogin(dir)...)
 	return res, nil
 }
 
@@ -299,13 +300,19 @@ func buildSlurm(in map[string][]byte, problems map[string]string) *Result {
 	records(model.KindSlurmNode, "node", "nodename")
 	switch data, ok := in["cgroup"]; {
 	case ok:
-		spec := asAny(ParseSlurmConf(string(data)))
+		settings, included := cgroupSettings(string(data))
+		if included && cfg != nil {
+			// The running config was built with the included files.
+			for k, v := range cfg.sections[cgroupSection] {
+				if _, ok := settings[k]; !ok {
+					settings[k] = v
+				}
+			}
+		}
+		spec := asAny(settings)
 		spec["source"] = SlurmFileCgroup
-		// The rules don't follow Include. "#" keeps the key apart from settings.
-		if slices.ContainsFunc(slurmLogicalLines(string(data)), func(line string) bool {
-			return strings.EqualFold(strings.Fields(line)[0], "include")
-		}) {
-			spec["#include"] = true
+		if included {
+			spec[model.SlurmIncludeKey] = true
 		}
 		res.Resources = append(res.Resources, model.NewSlurm(model.KindSlurmCgroup, SlurmFileCgroup, spec))
 	case cfg != nil && len(cfg.sections[cgroupSection]) > 0:
@@ -325,8 +332,11 @@ func buildSlurm(in map[string][]byte, problems map[string]string) *Result {
 				entries = append(entries, asAny(rec))
 			}
 		}
-		res.Resources = append(res.Resources, model.NewSlurm(model.KindSlurmGres, SlurmFileGres,
-			map[string]any{"entries": entries}))
+		spec := map[string]any{"entries": entries}
+		if _, included := cgroupSettings(string(data)); included {
+			spec[model.SlurmIncludeKey] = true
+		}
+		res.Resources = append(res.Resources, model.NewSlurm(model.KindSlurmGres, SlurmFileGres, spec))
 	}
 	switch data, ok := in["namespace"]; {
 	case ok:
@@ -526,6 +536,22 @@ func splitQuoted(line string) []string {
 		out = append(out, cur.String())
 	}
 	return out
+}
+
+// cgroupSettings reads cgroup.conf. Included files are not read, and the last
+// value of a setting wins, so of a file with Include lines it returns only what
+// is set after the last one: anything else an included file can change.
+func cgroupSettings(text string) (settings map[string]string, included bool) {
+	settings = map[string]string{}
+	for _, line := range slurmLogicalLines(text) {
+		if f := strings.Fields(line); len(f) > 1 && strings.EqualFold(f[0], "include") {
+			clear(settings)
+			included = true
+			continue
+		}
+		maps.Copy(settings, ParseSlurmConf(line))
+	}
+	return settings, included
 }
 
 // slurmLogicalLines strips comments, joins continued lines and tightens

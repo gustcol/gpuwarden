@@ -163,6 +163,9 @@ controls:
       - ids: [GPW-108]
         why: Without PrologFlags=Contain, pam_slurm_adopt cannot tie an SSH session to the user's job on a node.
         not: It does not show that pam_slurm_adopt is installed or that SSH to a node without a job is refused.
+      - ids: [GPW-120, GPW-121, GPW-122]
+        why: SSH to a compute node that is not refused without a job, or not tied to it, reaches nodes and resources the scheduler did not assign to the user.
+        not: It reads the sshd and PAM files of one node and tries no login.
       - ids: [GPW-112]
         why: A shared GPU partition that is open to every account lets any account be scheduled onto its nodes.
         not: It does not look at node logins, or at whether an account list on a partition is the right one.
@@ -1008,8 +1011,8 @@ controls:
         why: A container that may run as root or gain privileges can hold more than its task needs.
         not: It reads the pod spec, not the user a running process has.
       - &open_access
-        ids: [GPW-055, GPW-108, GPW-112]
-        why: A right to run batch workloads or to use a partition that everyone holds, or SSH that no job limits, is access that was not restricted.
+        ids: [GPW-055, GPW-108, GPW-112, GPW-120, GPW-121, GPW-122]
+        why: A right to run batch workloads or to use a partition that everyone holds, or an SSH login that no job limits, is access that was not restricted.
         not: It does not judge named users and groups, and does not try a login.
       - *known_flaws
       - &pod_identity

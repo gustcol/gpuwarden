@@ -16,6 +16,7 @@
     "container": { "type": "string" },
     "gpuRequest": { "type": "integer", "minimum": 0, "description": "pod records: NVIDIA devices the pod asks for (nvidia.com/gpu plus nvidia.com/mig-*)." },
     "ownerKind": { "type": "string", "description": "pod records: kind of the controlling owner (for example DaemonSet), None if the pod has no controller." },
+    "lostClaims": { "type": "integer", "minimum": 1, "description": "pod records: number of DRA claims of the running pod that were removed or replaced. Omitted when 0." },
     "unresolvedClaims": { "type": "integer", "minimum": 1, "description": "pod records: number of DRA claims (spec.resourceClaims) that could not be resolved to a DeviceClass. Omitted when 0." },
     "gpu": { "type": "string", "description": "gpu_usage: GPU index as the DCGM exporter labels it." },
     "gpuUuid": { "type": "string" },
