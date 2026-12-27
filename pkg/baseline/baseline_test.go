@@ -314,3 +314,20 @@ func TestLoadRejects(t *testing.T) {
 		t.Error("over the size limit: accepted")
 	}
 }
+
+func TestObserveOnceSamplesAndEach(t *testing.T) {
+	s := New()
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s.ObserveOnce("k", "f", at, 2)
+	s.ObserveOnce("k", "f", at, 2)
+	s.ObserveOnce("k", "f", at, 3)
+	n := 0
+	s.Samples("k", "f", func(time.Time, float64) { n++ })
+	s.ObserveMember("k", "g", "b", at)
+	s.ObserveMember("k", "g", "a", at)
+	members := ""
+	s.Each("k", "g", func(m string, _ time.Time) { members += m })
+	if n != 2 || members != "ab" {
+		t.Error(n, members)
+	}
+}

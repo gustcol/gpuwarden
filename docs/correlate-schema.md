@@ -19,7 +19,7 @@ Read the version first and refuse versions you do not know.
 | `tool` | object | `name` (`gpuwarden`) and `version` |
 | `skewSeconds` | number | the `--skew` used for joins on time |
 | `layers` | array | one entry per layer, in the order scheduler, gpu, network, host |
-| `rules` | array | one entry per rule, in id order. XLR-006 is there only when `--lists` holds GPU shares, and its `scenario` is `waste`. XLR-020 to XLR-022 are there only with `--rdma`; the `scenario` of XLR-022 is `fault`. XLR-030 is there only with `--events`. XLR-040 reads heartbeat records and is `not_evaluated` without them |
+| `rules` | array | one entry per rule, in id order. XLR-006 is there only when `--lists` holds GPU shares, and its `scenario` is `waste`. XLR-020 to XLR-022 are there only with `--rdma`; the `scenario` of XLR-022 is `fault`. XLR-007 and XLR-030 are there only with `--events`. XLR-040 reads heartbeat records and is `not_evaluated` without them |
 | `findings` | array | most severe first; empty when there are none |
 
 A layer has `layer`, `status` (`present`, `degraded`, `absent`, `empty`,
@@ -52,9 +52,9 @@ A finding has:
 | Field | Type | Notes |
 |---|---|---|
 | `id`, `scenario`, `title` | string | the rule |
-| `severity` | string | `low`, `medium` or `high`: one, two, or three and more layers of evidence |
+| `severity` | string | `low`, `medium` or `high`: one, two, or three and more layers of evidence. XLR-007 [counts differently](CORRELATE.md#stolen-accounts-xlr-007) |
 | `confidence` | number | 0 to 1; a fixed value per case, not a calibrated probability |
-| `entities` | object | what the finding is about. Any of `node`, `tenant`, `job`, `namespace`, `pod`, `podUid`, `gpu`, `pid`, `process`, `device`, `counter`, `peer`, `peerTenant`, `peerJob`, `unlistedNames`; fields that do not apply are left out. A peer that is a DNS name on none of your lists reads `unlisted-name`, and `unlistedNames` says how many such names the workload contacted |
+| `entities` | object | what the finding is about. Any of `node`, `tenant`, `job`, `namespace`, `pod`, `podUid`, `gpu`, `pid`, `process`, `device`, `counter`, `peer`, `peerTenant`, `peerJob`, `user` (XLR-007 only), `unlistedNames`; fields that do not apply are left out. A peer that is a DNS name on none of your lists reads `unlisted-name`, and `unlistedNames` says how many such names the workload contacted |
 | `window` | object | `start` and `end` of the evidence, RFC 3339, UTC |
 | `detectableAt` | string | time of the record that completed the evidence |
 | `evidence` | array | one entry per layer and reason, see below |

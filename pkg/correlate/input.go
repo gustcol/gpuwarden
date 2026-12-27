@@ -172,8 +172,12 @@ type Dataset struct {
 	Jobs     []Job // from sacct only; pods are derived from Telemetry
 	Flows    []Flow
 	Usage    []UsageRec // CPU use records of --events
+	// Events are the login and job records of --events, for XLR-007.
+	Events    []AccountRecord
+	badEvents string // why a file of events was not read
 	// records of --events that no rule reads
 	eventTotals, eventOther int
+	eventNode               int // CPU use and flow records of --events
 
 	sacctRead    bool // a sacct file was read, even if it held no job
 	sacctSkipped int  // sacct rows that could not be read and were left out
@@ -525,6 +529,8 @@ func (d *Dataset) Without(l Layer) *Dataset {
 		c.Flows = d.Flows
 		c.eventTotals, c.eventOther = d.eventTotals, d.eventOther
 	}
+	// Logins and jobs are not a layer.
+	c.Events, c.badEvents, c.eventNode = d.Events, d.badEvents, d.eventNode
 	if l != Host {
 		c.States, c.Beats, c.badBeats = d.States, d.Beats, d.badBeats
 		c.Usage = d.Usage
