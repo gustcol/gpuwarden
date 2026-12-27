@@ -493,10 +493,14 @@ func TestPodCgroupKinds(t *testing.T) {
 		"/system.slice/containerd.service/" + fake: CgroupUnjudged,
 		"/docker/abc/kubepods/besteffort/pod1":     CgroupUnjudged,
 		"/user.slice/user-1.slice/x.scope/" + fake: "",
-		"/custom.slice/custom-kubepods.slice/x":    CgroupKubepods,
-		"/kubelet.slice/kubelet-kubepods.slice/x":  CgroupKubepods,
-		"/system.slice/k3s.service/kubepods/x":     CgroupKubepods,
-		"/system.slice/sshd.service":               "",
+		"/../../user.slice/" + fake:                "",
+		// A user.slice that a container made hides nothing.
+		"/system.slice/docker-abc.scope/user.slice/" + fake: CgroupUnjudged,
+		"/docker/abc/user.slice/" + fake:                    CgroupUnjudged,
+		"/custom.slice/custom-kubepods.slice/x":             CgroupKubepods,
+		"/kubelet.slice/kubelet-kubepods.slice/x":           CgroupKubepods,
+		"/system.slice/k3s.service/kubepods/x":              CgroupKubepods,
+		"/system.slice/sshd.service":                        "",
 	} {
 		if _, _, kind := PodCgroup("0::" + path + "\n"); kind != want {
 			t.Errorf("%s: %q, want %q", path, kind, want)

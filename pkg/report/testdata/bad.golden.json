@@ -987,13 +987,13 @@
     ]
   },
   "summary": {
-    "resources": 130,
-    "findings": 342,
+    "resources": 134,
+    "findings": 350,
     "bySeverity": {
       "critical": 23,
-      "high": 91,
-      "low": 43,
-      "medium": 185
+      "high": 93,
+      "low": 45,
+      "medium": 189
     }
   },
   "findings": [
@@ -1536,6 +1536,42 @@
         "tenant-isolation/gpu"
       ],
       "fingerprint": "v1:2867082a2706f06e411355231a52486bc26a1f34c60ae5570aa70097828356d4"
+    },
+    {
+      "ruleId": "GPW-009",
+      "severity": "high",
+      "title": "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES, a device mount or a CDI annotation",
+      "namespace": "tenant-dra",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-dra",
+        "name": "dra-gpu-or-nic",
+        "apiVersion": "v1"
+      },
+      "message": "container c sets NVIDIA_VISIBLE_DEVICES=all without requesting a GPU resource",
+      "remediation": "Remove the variable, any cdi.k8s.io or nvidia.cdi.k8s.io annotation that names a GPU, and any mount under /var/run/nvidia-container-devices, and request the GPU as a resource, so the scheduler and quotas see it. A request counts only under a name that can be handed out on the pod's node. Pod Security does not check these annotations, so refuse them in tenant namespaces with an admission policy. A mount can come from a hostPath volume, which the Pod Security baseline level forbids in a pod, or through a claim on a PersistentVolume, which that level allows, so do not let tenants create PersistentVolumes and check the ones they can claim. Where volume mounts are accepted, turning the variable off for unprivileged pods does not stop them.",
+      "controls": [
+        "tenant-isolation/gpu"
+      ],
+      "fingerprint": "v1:93394a84363c0a19a2163ba23a3188349934a330f3effd2da50eede995bfb30d"
+    },
+    {
+      "ruleId": "GPW-009",
+      "severity": "high",
+      "title": "GPUs asked for past the scheduler, by NVIDIA_VISIBLE_DEVICES, a device mount or a CDI annotation",
+      "namespace": "tenant-dra",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-dra",
+        "name": "dra-takes-nic",
+        "apiVersion": "v1"
+      },
+      "message": "container c sets NVIDIA_VISIBLE_DEVICES=all without requesting a GPU resource",
+      "remediation": "Remove the variable, any cdi.k8s.io or nvidia.cdi.k8s.io annotation that names a GPU, and any mount under /var/run/nvidia-container-devices, and request the GPU as a resource, so the scheduler and quotas see it. A request counts only under a name that can be handed out on the pod's node. Pod Security does not check these annotations, so refuse them in tenant namespaces with an admission policy. A mount can come from a hostPath volume, which the Pod Security baseline level forbids in a pod, or through a claim on a PersistentVolume, which that level allows, so do not let tenants create PersistentVolumes and check the ones they can claim. Where volume mounts are accepted, turning the variable off for unprivileged pods does not stop them.",
+      "controls": [
+        "tenant-isolation/gpu"
+      ],
+      "fingerprint": "v1:e8bea5627df830bcff431af9756be860ac0ee6ed0d8f0c228311e80758436004"
     },
     {
       "ruleId": "GPW-010",
@@ -4031,6 +4067,24 @@
       "resource": {
         "kind": "Pod",
         "namespace": "tenant-dra",
+        "name": "dra-gpu-or-nic",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:9fb14383cad7c999f48a135f8ac0411757a885359e47d5640a64c5174d5d8d01"
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-dra",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-dra",
         "name": "dra-job",
         "apiVersion": "v1"
       },
@@ -4040,6 +4094,24 @@
         "tenant-isolation/privilege"
       ],
       "fingerprint": "v1:091e35bc69dfbebfbb9a186836bc305d8d641220876926774b486e7b4224e95d"
+    },
+    {
+      "ruleId": "GPW-012",
+      "severity": "medium",
+      "title": "Container can run as root",
+      "namespace": "tenant-dra",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-dra",
+        "name": "dra-takes-nic",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set runAsNonRoot or a non-zero runAsUser",
+      "remediation": "Set runAsNonRoot true or a non-zero runAsUser in the container or pod securityContext.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:0e7f6b101d94c417ba4839988a52a572b701fba00c35411683a6f8888798892a"
     },
     {
       "ruleId": "GPW-012",
@@ -4751,6 +4823,24 @@
       "resource": {
         "kind": "Pod",
         "namespace": "tenant-dra",
+        "name": "dra-gpu-or-nic",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:33f2b829456759da0d486825b33b2a980c123e1fd55d64e9048a29cab377e261"
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-dra",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-dra",
         "name": "dra-job",
         "apiVersion": "v1"
       },
@@ -4760,6 +4850,24 @@
         "tenant-isolation/privilege"
       ],
       "fingerprint": "v1:52b11dff85582b1630508310e5a98ba8a3e96b32513839c10a1f3546c07a0d87"
+    },
+    {
+      "ruleId": "GPW-013",
+      "severity": "medium",
+      "title": "Container allows privilege escalation",
+      "namespace": "tenant-dra",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-dra",
+        "name": "dra-takes-nic",
+        "apiVersion": "v1"
+      },
+      "message": "container c does not set allowPrivilegeEscalation to false",
+      "remediation": "Set allowPrivilegeEscalation to false on every container.",
+      "controls": [
+        "tenant-isolation/privilege"
+      ],
+      "fingerprint": "v1:00ae9e25d090f4a3abcab49ccf78ae4b1598c7598a4e2920a8fc35b84a33dafb"
     },
     {
       "ruleId": "GPW-013",
@@ -6885,6 +6993,24 @@
       "resource": {
         "kind": "Pod",
         "namespace": "tenant-dra",
+        "name": "dra-gpu-or-nic",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ],
+      "fingerprint": "v1:509ab2f2568f09cc84c3c0dee4d1ad6838605b52e56055bab03e39b2c720c084"
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-dra",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-dra",
         "name": "dra-job",
         "apiVersion": "v1"
       },
@@ -6894,6 +7020,24 @@
         "tenant-isolation/identity"
       ],
       "fingerprint": "v1:d234a3e77a74f904da3262ca71396a27bece79aef2256f340e3f3011acec626c"
+    },
+    {
+      "ruleId": "GPW-017",
+      "severity": "low",
+      "title": "Service account token mounted into a tenant pod",
+      "namespace": "tenant-dra",
+      "resource": {
+        "kind": "Pod",
+        "namespace": "tenant-dra",
+        "name": "dra-takes-nic",
+        "apiVersion": "v1"
+      },
+      "message": "neither the pod nor ServiceAccount default sets automountServiceAccountToken to false",
+      "remediation": "Set automountServiceAccountToken to false on the pod, or on its ServiceAccount, unless the pod talks to the API server.",
+      "controls": [
+        "tenant-isolation/identity"
+      ],
+      "fingerprint": "v1:5654a89c75c464a6c24f63bed65f32337f26b75b1bd4132c6e8438fec529a44d"
     },
     {
       "ruleId": "GPW-017",

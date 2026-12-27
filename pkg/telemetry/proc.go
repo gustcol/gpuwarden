@@ -180,8 +180,8 @@ func ParseCgroup(content string) (podUID, containerID string) {
 // with podUID empty when the pod can't be named. It is CgroupUnjudged for one
 // elsewhere, such as below a container or a service: a cluster run inside a
 // Docker container, seen from the host, or a name someone made. It is empty
-// without such a name, and for one below user.slice, where kubelet never puts
-// pods and users make directories of any name.
+// without such a name, and for one below the node's user.slice, where kubelet
+// never puts pods and users make directories of any name.
 func PodCgroup(content string) (podUID, containerID, kind string) {
 	for _, line := range strings.Split(content, "\n") {
 		f := strings.SplitN(line, ":", 3)
@@ -195,7 +195,9 @@ func PodCgroup(content string) (podUID, containerID, kind string) {
 			seg = strings.Split(path, "/")
 		} else if seg, from = RealSegment(f[2], "kubepods"); from < 0 {
 			i := slices.IndexFunc(seg, func(s string) bool { return strings.Contains(s, "kubepods") })
-			if i >= 0 && !slices.Contains(seg[:i], "user.slice") {
+			// seg[0] is empty, so seg[1] is the first directory. A
+			// user.slice deeper down is one that a container made.
+			if i >= 0 && !(i > 1 && seg[1] == "user.slice") {
 				if kind == "" {
 					kind = CgroupUnjudged
 				}
