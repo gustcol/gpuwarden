@@ -28,6 +28,16 @@ const (
 	// started. On k3s that took up to about 2 seconds, and Kubernetes gives no
 	// bound, so this is many times that and still fits the default --timeout.
 	b6Settle = 30 * time.Second
+	// b6Refused is how many seconds apart the two connects are that find a port
+	// refused, at least. The control pod reads every port more often than that,
+	// so an exporter that stopped listening for that long is seen. With many
+	// ports a round of the control pod takes longer, and the gap grows with the
+	// measured rounds up to b6RefusedMax.
+	b6Refused    = 5
+	b6RefusedMax = 60
+	// b6WitnessWait is how long the control pod keeps trying a target it did
+	// not read, as its own rules may be applied late too.
+	b6WitnessWait = 10 * time.Second
 	// b6Overhead is the part of the wait that is not for the targets: the
 	// start of the client pod, the wait for its second look and the three
 	// tries of the stub.
@@ -67,6 +77,12 @@ const (
 	proofNone = "none"
 	// proofUnknown: the exporter could not be told from the pod's containers.
 	proofUnknown = "unknown"
+	// b6Password is the client's result when the exporter only asked for a
+	// password.
+	b6Password = "the exporter asks for a password"
+	// proofSeen: the control pod in gpuwarden-e4 read the target before the
+	// client ran. It has to read it again afterwards.
+	proofSeen = "seen"
 )
 
 // b6Read reduces an answer to a status and one word. It keeps and prints no
@@ -101,6 +117,191 @@ const (
 	b6Connect = 3
 )
 
+// b6Watched reads the whole log of the control pod and names why it does not
+// prove that every port in seen stayed open, or "".
+func b6Watched(log string, seen []Target, gap int) string {
+	// A port may be read early in one round and late in the next, so two
+	// rounds together must stay within the gap.
+	last, before := int64(0), int64(0)
+	for line := range strings.Lines(log) {
+		kind, value, _ := strings.Cut(strings.TrimRight(line, "\r\n"), " ")
+		switch kind {
+		case "LOST":
+			if slices.ContainsFunc(seen, func(t Target) bool { return t.Address == value }) {
+				return "read " + value + " and then found it closed, so what the client saw may be a closed port"
+			}
+		case "ROUND":
+			at, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || last != 0 && at-last >= int64(gap) || before != 0 && at-before >= int64(gap) {
+				return fmt.Sprintf("could not read the ports often enough to tell a refusal from a closed port (two of its rounds took %d seconds or more)", gap)
+			}
+			before, last = last, at
+		}
+	}
+	if last == 0 {
+		return "did not report that it kept reading"
+	}
+	return ""
+}
+
+func b6Rounds(log string) int { return strings.Count("\n"+log, "\nROUND ") }
+
+// b6Gap is the gap between the two connects of the client that the rounds in
+// the log of the control pod ask for: twice what two rounds took.
+func b6Gap(log string) int {
+	var at []int64
+	for line := range strings.Lines(log) {
+		if value, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "ROUND "); ok {
+			if t, err := strconv.ParseInt(value, 10, 64); err == nil {
+				at = append(at, t)
+			}
+		}
+	}
+	span := int64(0)
+	for i := 2; i < len(at); i++ {
+		span = max(span, at[i]-at[i-2])
+	}
+	if len(at) < 3 || span > b6RefusedMax {
+		return b6RefusedMax
+	}
+	return min(max(b6Refused, int(2*span+1)), b6RefusedMax)
+}
+
+// b6Refusals returns the targets that the client says were refused.
+func b6Refusals(out string, targets []Target) []Target {
+	var refused []string
+	for line := range strings.Lines(out) {
+		if rest, ok := strings.CutPrefix(line, "REFUSED "); ok {
+			refused = append(refused, strings.Fields(rest)...)
+		}
+	}
+	return slices.DeleteFunc(slices.Clone(targets), func(t Target) bool { return !slices.Contains(refused, t.Address) })
+}
+
+// b6Tools are the shell functions that connect to a target and read it.
+func b6Tools(seconds, gap int) string {
+	return fmt.Sprintf(`dial() {
+  p=${1##*:} h=${1%%:*}; h=${h#[}; h=${h%%]}
+  # No timeout around it: nc -w bounds the connect, and BusyBox timeout leaves
+  # a process behind for a second, which adds up over many targets.
+  o=$(nc -v -z -w %d "$h" "$p" 2>&1 </dev/null; echo "RC $?")
+  case "$o" in
+  *"bad address"*|*"not known"*) echo NAME ;;
+  *") open"*|*"succeeded!"*) echo OPEN ;;
+  *"timed out"*) echo TIMEOUT ;;
+  *"Connection refused"*|"RC 1") echo REFUSED ;;
+  *) echo FAILED ;;
+  esac
+}
+# A busy host can lose one connect, so a port is dropped only when two time out.
+# A connect that could not be made at all, as when no process can start, is
+# tried again a second later. A refused one is tried again after a few seconds:
+# a plugin that rejects may do so for a moment to a pod whose rules are not in
+# place yet, and a refusal only counts when it lasts.
+connect() {
+  c=$(dial "$1")
+  case "$c" in
+  TIMEOUT) c=$(dial "$1") ;;
+  FAILED) sleep 1; c=$(dial "$1") ;;
+  esac
+  [ "$c" != REFUSED ] || { sleep %d; c=$(dial "$1"); }
+  echo "$c"
+}
+# The request side stays open until the answer starts: closed at once, a Go
+# server cancels the request and sends nothing. By the first byte it has
+# gathered the metrics. BusyBox nc only ends once this side is closed.
+fetch() {
+  p=${1##*:} h=${1%%:*}; h=${h#[}; h=${h%%]}
+  f=/tmp/b6.$$.$2
+  rm -f "$f"
+  { printf 'GET /metrics HTTP/1.0\r\nHost: %%s\r\nConnection: close\r\n\r\n' "$1"
+    i=0
+    while [ "$i" -lt %d ] && [ ! -e "$f" ]; do sleep 0.2 || sleep 1; i=$((i+1)); done
+  } | { timeout %d nc "$h" "$p" 2>/dev/null; : >"$f"; } |
+    { dd bs=1 count=12 2>/dev/null; : >"$f"; cat; } |
+    head -c %d | tr -d '\r' | tr ',{' '\n\n' | fold -b -w 4096 | timeout %d awk -v own=%s '%s'
+}
+`,
+		min(seconds, b6Connect), gap, (seconds+1)*5, seconds, b6MaxBytes, seconds+b6Grace, TenantB, b6Read)
+}
+
+// b6WitnessScript is the control pod's: it prints "SERVES <address>" for each
+// target that answers it with GPU metrics, or that asks the exporter's
+// password of it. Nothing of an answer is printed. It tries what it did not
+// read again until wait has passed, and stops at budget. Then it connects to
+// what it read about once a second, for as long as life, so that the client
+// runs while the ports are watched: "LOST <address>" for one that did not
+// open, and "ROUND <time>" after each pass. It is ready after the first pass.
+func b6WitnessScript(targets []Target, seconds int, budget, wait, life time.Duration) string {
+	words := make([]string, len(targets))
+	for i, t := range targets {
+		words[i] = "'" + t.Proof + "/" + t.Address + "'"
+	}
+	return b6Tools(seconds, b6Refused) + fmt.Sprintf(`set -f
+start=$(date +%%s)
+serving=
+set -- %s
+left="$*"
+while :; do
+  set -- $left
+  left=
+  while [ "$#" -gt 0 ] && [ $(($(date +%%s) - start)) -le %d ]; do
+    batch= n=0
+    while [ "$#" -gt 0 ] && [ "$n" -lt %d ]; do batch="$batch $1"; n=$((n+1)); shift; done
+    got=$(n=0; for w in $batch; do n=$((n+1)); (
+      proof=${w%%%%/*} t=${w#*/}
+      r=
+      [ "$(connect "$t")" != OPEN ] || r=$(fetch "$t" $n)
+      case "$r" in
+      *"CODE 200"*"BODY OW"*|*"CODE 200"*"BODY OT"*) echo "SERVES $t" ;;
+      *"CODE 401"*) if [ "$proof" = unknown ]; then echo "LEFT $w"; else echo "SERVES $t"; fi ;;
+      *) echo "LEFT $w" ;;
+      esac ) & done; wait)
+    while read -r kind v; do
+      case "$kind" in
+      SERVES) echo "SERVES $v"; serving="$serving $v" ;;
+      LEFT) left="$left $v" ;;
+      esac
+    done <<EOF
+$got
+EOF
+  done
+  [ -n "$left" ] && [ $(($(date +%%s) - start)) -lt %d ] || break
+  sleep 2
+done
+while [ $(($(date +%%s) - start)) -le %d ]; do
+  set -- $serving
+  while [ "$#" -gt 0 ]; do
+    batch= n=0
+    while [ "$#" -gt 0 ] && [ "$n" -lt %d ]; do batch="$batch $1"; n=$((n+1)); shift; done
+    for t in $batch; do (
+      case "$(dial "$t")" in
+      OPEN) ;;
+      REFUSED) echo "LOST $t" ;;
+      *) [ "$(connect "$t")" = OPEN ] || echo "LOST $t" ;;
+      esac ) & done
+    wait
+  done
+  echo "ROUND $(date +%%s)"
+  : >/tmp/ready
+  sleep 1
+done
+`, strings.Join(words, " "), int(budget/time.Second), b6Parallel, int(wait/time.Second), int(life/time.Second), b6Parallel)
+}
+
+// b6Served reads the SERVES lines of the control pod. Only an address that was
+// asked for counts.
+func b6Served(log string, targets []Target) map[string]bool {
+	served := map[string]bool{}
+	for line := range strings.Lines(log) {
+		address, ok := strings.CutPrefix(strings.TrimRight(line, "\r\n"), "SERVES ")
+		if ok && slices.ContainsFunc(targets, func(t Target) bool { return t.Address == address }) {
+			served[address] = true
+		}
+	}
+	return served
+}
+
 // b6ClientScript fetches /metrics from each target and prints RESULT lines, of
 // which the last one counts. The connect is tested on its own with nc, because
 // a fetch does not say whether a connection that gave no answer ever opened.
@@ -112,15 +313,19 @@ const (
 //	any     opened     other, none, cut off     ERROR
 //	known   opened     401                      NOT_FOUND
 //	unknown opened     401                      ERROR
-//	any     refused    -                        ERROR
+//	seen    refused    -                        NOT_FOUND
+//	other   refused    -                        ERROR
 //	live    timed out  -                        NOT_FOUND
+//	seen    timed out  -                        NOT_FOUND
 //	other   timed out  -                        ERROR
 //
-// NOT_FOUND needs every target to be in one of its two rows. A refused
-// connection is not one: some network plugins reject instead of dropping, but
-// that looks the same as nothing listening. 401 is one, because the exporter
+// NOT_FOUND needs every target to be in one of those rows. A refused
+// connection looks the same from a policy that rejects and from a port where
+// nothing listens, so it counts only for a port the control pod read before,
+// and b6Run has it read again after. The kubelet's probe is not enough there:
+// readiness can lag behind an exporter that stopped listening. 401 is one, because the exporter
 // answered and gave the pod nothing without a password, which is what turning
-// on authentication is for. A dropped connect also needs the same pod to reach
+// on authentication is for. A dropped or refused connect also needs the same pod to reach
 // the stub: a client that cannot send anything says nothing about the
 // exporter.
 //
@@ -139,52 +344,18 @@ const (
 //
 // Blocked here is every target timed out or asked for a password, whether or
 // not the stub answered: a tenant's own egress policy closes both.
-func b6ClientScript(targets []Target, control string, seconds int, budget, settle time.Duration) string {
-	connects, read := 2*(min(seconds, b6Connect)+1), seconds+b6Grace
+func b6ClientScript(targets []Target, control string, seconds int, budget, settle time.Duration, gaps ...int) string {
+	gap := b6Refused
+	if len(gaps) > 0 {
+		gap = gaps[0]
+	}
+	connects, read := 2*(min(seconds, b6Connect)+1)+gap, seconds+b6Grace
 	allowed := int(budget / time.Second)
 	words := make([]string, len(targets))
 	for i, t := range targets {
 		words[i] = "'" + t.Proof + "/" + t.Address + "'"
 	}
-	return fmt.Sprintf(`dial() {
-  p=${1##*:} h=${1%%:*}; h=${h#[}; h=${h%%]}
-  # No timeout around it: nc -w bounds the connect, and BusyBox timeout leaves
-  # a process behind for a second, which adds up over many targets.
-  o=$(nc -v -z -w %d "$h" "$p" 2>&1 </dev/null; echo "RC $?")
-  case "$o" in
-  *"bad address"*|*"not known"*) echo NAME ;;
-  *") open"*|*"succeeded!"*) echo OPEN ;;
-  *"timed out"*) echo TIMEOUT ;;
-  *"Connection refused"*|"RC 1") echo REFUSED ;;
-  *) echo FAILED ;;
-  esac
-}
-# A busy host can lose one connect, so a port is dropped only when two time out.
-# A connect that could not be made at all, as when no process can start, is
-# tried again a second later.
-connect() {
-  c=$(dial "$1")
-  case "$c" in
-  TIMEOUT) c=$(dial "$1") ;;
-  FAILED) sleep 1; c=$(dial "$1") ;;
-  esac
-  echo "$c"
-}
-# The request side stays open until the answer starts: closed at once, a Go
-# server cancels the request and sends nothing. By the first byte it has
-# gathered the metrics. BusyBox nc only ends once this side is closed.
-fetch() {
-  p=${1##*:} h=${1%%:*}; h=${h#[}; h=${h%%]}
-  f=/tmp/b6.$$.$2
-  rm -f "$f"
-  { printf 'GET /metrics HTTP/1.0\r\nHost: %%s\r\nConnection: close\r\n\r\n' "$1"
-    i=0
-    while [ "$i" -lt %d ] && [ ! -e "$f" ]; do sleep 0.2 || sleep 1; i=$((i+1)); done
-  } | { timeout %d nc "$h" "$p" 2>/dev/null; : >"$f"; } |
-    { dd bs=1 count=12 2>/dev/null; : >"$f"; cat; } |
-    head -c %d | tr -d '\r' | tr ',{' '\n\n' | fold -b -w 4096 | timeout %d awk -v own=%s '%s'
-}
-set -f
+	return b6Tools(seconds, gap) + fmt.Sprintf(`set -f
 own= password= dropped= why= tried=0 out= total=0 seen2= early= reached= served= gone= refused=
 %sstart=$(date +%%s)
 spent() { echo $(($(date +%%s) - start)); }
@@ -197,7 +368,7 @@ while [ "$#" -gt 0 ] && [ -z "$out" ]; do
   seen=$(for w in $batch; do ( r=$(connect "${w#*/}"); echo "$w $r" ) & done; wait)
   for w in $batch; do
   proof=${w%%%%/*} t=${w#*/}
-  case " $served " in *" $t "*) proof=live ;; esac
+  case " $served " in *" $t "*) [ "$proof" = seen ] || proof=live ;; esac
   case "$seen" in
   *"$w OPEN"*)
     if [ "$tried" -gt 0 ] && [ $(($(spent) + %d)) -gt %d ]; then out=1; break; fi
@@ -216,8 +387,10 @@ while [ "$#" -gt 0 ] && [ -z "$out" ]; do
     *) c=${r#*CODE }; why="$t is reachable and answered status ${c%%%%[!0-9]*}, which may be TLS, a redirect or another server" ;;
     esac ;;
   *"$w TIMEOUT"*)
-    if [ "$proof" = live ]; then dropped=1 gone="$gone $t"; else why="the connect to $t timed out, and nothing shows that the exporter serves on that port"; fi ;;
-  *"$w REFUSED"*) refused="$refused $t" why="$t refused the connection: nothing listens there, or something rejects the caller, as some network policy controllers do" ;;
+    if [ "$proof" = live ] || [ "$proof" = seen ]; then dropped=1 gone="$gone $t"; else why="the connect to $t timed out, and nothing shows that the exporter serves on that port"; fi ;;
+  *"$w REFUSED"*)
+    refused="$refused $t"
+    if [ "$proof" = seen ]; then dropped=1 gone="$gone $t"; else why="$t refused the connection: nothing listens there, or something rejects the caller, as some network policy controllers do"; fi ;;
   *"$w NAME"*) why="$t does not resolve from a tenant pod" ;;
   *) why="the connect to $t failed" ;;
   esac
@@ -225,23 +398,23 @@ while [ "$#" -gt 0 ] && [ -z "$out" ]; do
   done
 done
 [ -z "$own" ] || exit 0
+[ -z "$refused" ] || echo "REFUSED$refused"
 if [ "$tried" -lt "$total" ]; then echo "RESULT ERROR tried $tried of $total exporter ports in the time given, $((total-tried)) are left; --timeout %s covers all"; exit 0; fi
 if [ -n "$why" ]; then echo "RESULT ERROR $why"; exit 0; fi
 if [ -z "$dropped" ]; then
-  if [ -n "$password" ]; then echo "RESULT NOT_FOUND the exporter asks for a password"; else echo "RESULT ERROR no target was tried"; fi
+  if [ -n "$password" ]; then echo "RESULT NOT_FOUND %s"; else echo "RESULT ERROR no target was tried"; fi
   exit 0
 fi
 i=0
 while [ "$i" -lt 3 ]; do
   if [ "$(connect '%s')" = OPEN ]; then
-    case "$(fetch '%s')" in *"BODY OW"*|*"BODY OT"*) echo "RESULT NOT_FOUND the connect to every port the kubelet probes timed out or asked for a password, and the stub in %s answered"; exit 0 ;; esac
+    case "$(fetch '%s')" in *"BODY OW"*|*"BODY OT"*) echo "RESULT NOT_FOUND every port that is known to serve timed out, refused a port the control pod read, or asked for a password, and the stub in %s answered"; exit 0 ;; esac
   fi
   i=$((i+1)); sleep 1
 done
 echo "RESULT ERROR no connection to the exporter or to the stub in %s: the client's own egress may be closed, so nothing is learned about the exporter"`,
-		min(seconds, b6Connect), (seconds+1)*5, seconds, b6MaxBytes, seconds+b6Grace, TenantB, b6Read,
 		b6FirstLook(words, settle), strings.Join(words, " "), connects, allowed, b6Parallel, read, allowed,
-		b6Need(len(targets)), control, control, LabNS, LabNS)
+		b6Need(len(targets), gap), b6Password, control, control, LabNS, LabNS)
 }
 
 // b6FirstLook is the part of the script that looks right after the start, waits
@@ -326,19 +499,23 @@ func b6Detail(found string) string {
 
 // b6Need is the wait that covers every target in the worst case: all connects
 // time out twice and every answer takes as long as it may.
-func b6Need(targets int) time.Duration {
-	connects := (targets + b6Parallel - 1) / b6Parallel * 2 * (b6Connect + 1)
+func b6Need(targets int, gaps ...int) time.Duration {
+	gap := b6Refused
+	if len(gaps) > 0 {
+		gap = gaps[0]
+	}
+	connects := (targets + b6Parallel - 1) / b6Parallel * (2*(b6Connect+1) + gap)
 	return b6Overhead + time.Duration(connects+targets*(b6Deadline+b6Grace))*time.Second
 }
 
 // b6Wait is how long the client pod gets. Without --timeout it grows with the
 // targets, up to b6Cap. What is not used is not spent: the client ends when it
 // is done.
-func b6Wait(targets int, fixed bool, timeout time.Duration) time.Duration {
+func b6Wait(targets int, fixed bool, timeout time.Duration, gaps ...int) time.Duration {
 	if fixed {
 		return timeout
 	}
-	return max(timeout, min(b6Need(targets), b6Cap))
+	return max(timeout, min(b6Need(targets, gaps...), b6Cap))
 }
 
 // b6Budget is the part of the wait the client may spend on targets.
@@ -356,6 +533,8 @@ type b6Pod struct {
 		Phase, PodIP string
 		PodIPs       []struct{ IP string }
 		Conditions   []struct{ Type, Status string }
+
+		ContainerStatuses, InitContainerStatuses []struct{ RestartCount int }
 	}
 }
 
@@ -582,6 +761,8 @@ type Exporters struct {
 	Tested, Skipped []string
 	// Unsure says, for tested pods, why their ports may not be all.
 	Unsure []string
+	// hostNetwork holds the addresses of pods on the host network.
+	hostNetwork map[string]bool
 	// state tells one set of pods from another.
 	state string
 }
@@ -614,13 +795,22 @@ func (c *Cluster) ExporterTargets(ctx context.Context) (Exporters, error) {
 		ready := slices.ContainsFunc(p.Status.Conditions, func(c struct{ Type, Status string }) bool {
 			return c.Type == "Ready" && c.Status == "True"
 		})
-		fmt.Fprintf(&state, "%s %s %v %t %s\n", id, p.Metadata.UID, p.ips(), ready, p.Metadata.DeletionTimestamp)
+		fmt.Fprintf(&state, "%s %s %v %t %s %v %v\n", id, p.Metadata.UID, p.ips(), ready, p.Metadata.DeletionTimestamp,
+			p.Status.ContainerStatuses, p.Status.InitContainerStatuses)
 		if p.Status.Phase != "Running" || !ready || p.Metadata.DeletionTimestamp != "" || len(p.ips()) == 0 {
 			found.Skipped = append(found.Skipped, id)
 			continue
 		}
 		found.Tested = append(found.Tested, id)
 		targets, unsure := p.targets()
+		if p.Spec.HostNetwork {
+			if found.hostNetwork == nil {
+				found.hostNetwork = map[string]bool{}
+			}
+			for _, t := range targets {
+				found.hostNetwork[t.Address] = true
+			}
+		}
 		byNS[p.Metadata.Namespace] = append(byNS[p.Metadata.Namespace], targets...)
 		if len(unsure) > 0 {
 			found.Unsure = append(found.Unsure, id+": "+unsure[0])
@@ -667,6 +857,83 @@ func whyNotBlocked(found Exporters, tried int, after Exporters, err error) strin
 		return "cannot list the exporter pods again: " + err.Error()
 	case after.state != found.state:
 		return "the exporter pods changed while the probe ran"
+	}
+	return ""
+}
+
+// watched waits for two more rounds of the control pod, so that its log covers
+// the whole run of the client, and says why it proves nothing, or "".
+func (e *Env) watched(ctx context.Context, watch PodSpec, refused []Target, gap int) string {
+	sleep := e.C.Sleep
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	log, err := e.C.Logs(ctx, watch.Namespace, watch.Name)
+	want := b6Rounds(log) + 2
+	for i := 0; err == nil && b6Rounds(log) < want; i++ {
+		if i == 30 {
+			return "stopped reading before the client was done"
+		}
+		sleep(time.Second)
+		log, err = e.C.Logs(ctx, watch.Namespace, watch.Name)
+	}
+	if err != nil {
+		return "could not be read: " + err.Error()
+	}
+	return b6Watched(log, refused, gap)
+}
+
+// rounds waits for the control pod to have made three rounds, and returns the
+// gap between the two connects of the client that they ask for.
+func (e *Env) rounds(ctx context.Context, watch PodSpec) int {
+	sleep := e.C.Sleep
+	if sleep == nil {
+		sleep = time.Sleep
+	}
+	log, err := e.C.Logs(ctx, watch.Namespace, watch.Name)
+	for i := 0; err == nil && b6Rounds(log) < 3 && i < 2*b6RefusedMax; i++ {
+		sleep(time.Second)
+		log, err = e.C.Logs(ctx, watch.Namespace, watch.Name)
+	}
+	return b6Gap(log)
+}
+
+// egressLimit says why what a client in tenant-b cannot reach may be its own
+// doing, or "". Only NetworkPolicies are read. Policies add up, so one that
+// selects every pod and allows all egress opens it whatever the others say.
+func (c *Cluster) egressLimit(ctx context.Context) string {
+	out, err := c.run(ctx, nil, "get", "networkpolicies", "-n", TenantB, "-o", "json")
+	var list struct {
+		Items []struct {
+			Spec struct {
+				PodSelector map[string]any
+				PolicyTypes []string
+				Egress      []map[string]any
+			}
+		}
+	}
+	if err == nil {
+		err = json.Unmarshal([]byte(out), &list)
+	}
+	if err != nil {
+		return "cannot read the NetworkPolicies of " + TenantB + ": " + err.Error()
+	}
+	limited := false
+	for _, p := range list.Items {
+		// Only policyTypes says whether a policy limits or opens egress: the
+		// egress rules of one that is for ingress alone have no effect. The
+		// API server fills in policyTypes when a manifest leaves it out.
+		types := p.Spec.PolicyTypes
+		if !slices.Contains(types, "Egress") && (len(types) > 0 || len(p.Spec.Egress) == 0) {
+			continue
+		}
+		if len(p.Spec.PodSelector) == 0 && slices.ContainsFunc(p.Spec.Egress, func(r map[string]any) bool { return len(r) == 0 }) {
+			return ""
+		}
+		limited = true
+	}
+	if limited {
+		return TenantB + " has an egress NetworkPolicy, so what the client could not reach says nothing about the exporter; allow all egress there for the run (docs/VERIFY.md)"
 	}
 	return ""
 }
@@ -752,8 +1019,66 @@ func b6Run(broken bool) func(context.Context, *Env) ModeResult {
 		if broken {
 			targets = []Target{{stub, proofLive}}
 		}
-		client := e.Spec("b6", "client", nsClient)
 		wait := b6Wait(len(targets), e.FixedTimeout, e.Timeout)
+		// A control pod in the lab namespace reads the exporter and keeps
+		// watching it while the client runs. A target typed by hand can never
+		// pass, so it needs none. A refusal never counts for an exporter on the
+		// host network: what its node lets in depends on where the caller is.
+		var seen []Target
+		var watch PodSpec
+		var watchNode string
+		if !broken && found.Total > 0 {
+			list := slices.DeleteFunc(slices.Clone(targets), func(t Target) bool { return found.hostNetwork[t.Address] })
+			if len(list) > 0 {
+				watch = e.Spec("b6", "witness", LabNS)
+				watch.Main = Container{Image: e.Images.Net, ReadyExec: []string{"test", "-e", "/tmp/ready"},
+					Command: []string{"/bin/sh", "-c", b6WitnessScript(list, b6Deadline, b6Budget(wait), b6WitnessWait, 2*b6Wait(len(targets), e.FixedTimeout, e.Timeout, b6RefusedMax))}}
+				// What it read before a failure still shows in its log.
+				err := e.create(ctx, watch)
+				if err == nil {
+					err = e.C.WaitReady(ctx, LabNS, watch.Name, wait)
+				}
+				if err == nil {
+					watchNode, err = e.C.PodNode(ctx, LabNS, watch.Name)
+				}
+				if err != nil {
+					e.logf("B6: the control pod did not get ready, so a refused connection will not count: %v", err)
+				} else if log, err := e.C.Logs(ctx, LabNS, watch.Name); err == nil && watchNode != "" {
+					served := b6Served(log, list)
+					targets = slices.Clone(targets)
+					for i, t := range targets {
+						if served[t.Address] {
+							seen = append(seen, t)
+							targets[i].Proof = proofSeen
+						}
+					}
+				}
+			}
+		}
+		if !broken {
+			// Nor does a dropped connection: a probe of the kubelet shows what
+			// the node itself may reach, not what a pod elsewhere may.
+			targets = slices.Clone(targets)
+			for i, t := range targets {
+				if found.hostNetwork[t.Address] && t.Proof == proofLive {
+					targets[i].Proof = proofNone
+				}
+			}
+		}
+		egress := ""
+		if !broken {
+			egress = e.C.egressLimit(ctx)
+		}
+		client := e.Spec("b6", "client", nsClient)
+		gap := b6Refused
+		if len(seen) > 0 {
+			gap = e.rounds(ctx, watch)
+			wait = b6Wait(len(targets), e.FixedTimeout, e.Timeout, gap)
+		}
+		if len(seen) > 0 {
+			// Both on one node, so that the path to the exporter is the same.
+			client.Node = watchNode
+		}
 		if !broken {
 			e.logf("B6: %d exporter ports to try; this may take up to %s", len(targets), wait)
 		}
@@ -762,7 +1087,7 @@ func b6Run(broken bool) func(context.Context, *Env) ModeResult {
 		if broken {
 			settle = 0
 		}
-		client.Main = Container{Image: e.Images.Net, Command: []string{"/bin/sh", "-c", b6ClientScript(targets, stub, b6Deadline, b6Budget(wait), settle)}}
+		client.Main = Container{Image: e.Images.Net, Command: []string{"/bin/sh", "-c", b6ClientScript(targets, stub, b6Deadline, b6Budget(wait), settle, gap)}}
 		out, err := e.Complete(ctx, client, false, wait)
 		if err != nil {
 			// What the client saw before it failed still counts.
@@ -779,6 +1104,31 @@ func b6Run(broken bool) func(context.Context, *Env) ModeResult {
 		if !broken {
 			if o == Found {
 				detail = b6Detail(detail)
+			}
+			// Unless the exporter only asked for a password, the client saw
+			// ports it could not use, which its own egress rules can also do.
+			if o == NotFound && detail != b6Password {
+				if egress == "" {
+					egress = e.C.egressLimit(ctx)
+				}
+				if egress != "" {
+					o, detail = Errored, egress
+				}
+			}
+			// Only a refusal needs the watch: a dropped connection to a port
+			// that is known to serve was enough before it.
+			if refused := b6Refusals(out, seen); o == NotFound && len(refused) > 0 {
+				if why := e.watched(ctx, watch, refused, gap); why != "" {
+					o, detail = Errored, fmt.Sprintf("the control pod in %s %s", LabNS, why)
+				} else {
+					detail += fmt.Sprintf("; a control pod in %s on the same node watched %d refused of %d ports while the client ran; a port closed for less than %d seconds, between two of its reads, is not seen", LabNS, len(refused), len(targets), gap)
+				}
+			}
+			if o == Errored && len(found.hostNetwork) > 0 && strings.Contains(detail, "timed out") {
+				detail += "; a dropped connection never counts for an exporter on the host network (docs/VERIFY.md)"
+			}
+			if o == Errored && strings.Contains(detail, "refused the connection") {
+				detail += "; where a policy rejects, allow " + LabNS + " to reach the exporter so that the control pod can read it; a refusal never counts for an exporter on the host network (docs/VERIFY.md)"
 			}
 			o, detail = e.C.judge(ctx, o, detail, found, len(targets))
 		}

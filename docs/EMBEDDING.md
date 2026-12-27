@@ -318,6 +318,9 @@ fingerprint:
 | GPW-077 | the inner export and the clients that get more. The finding is on the outer one |
 | GPW-083 | with nodemaps off, the exempt NIDs, or only that root squash is off. With nodemaps on, the NID ranges of the nodemap and how root gets through |
 | GPW-084 | with nodemaps off, nothing else. With nodemaps on, the NID ranges of the nodemap and which IDs are trusted |
+| GPW-085 | which host columns are privileged, and separated host mode |
+| GPW-086 | nothing else |
+| GPW-087 | which restricted host columns have RShim |
 
 A tenant that joins a shared node or config gets a finding of its own, so it is
 not hidden by the ones you accepted. The number of replicas is not in the

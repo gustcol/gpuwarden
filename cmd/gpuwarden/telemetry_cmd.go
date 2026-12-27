@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -278,8 +277,6 @@ func runAnomaly(args []string) (code int) {
 		notes = append(notes, anomaly.IDXid+" "+state+": "+cover.XidReason)
 	}
 	if *format == "json" {
-		enc := json.NewEncoder(os.Stdout)
-		enc.SetIndent("", "  ")
 		if findings == nil {
 			findings = []anomaly.Finding{}
 		}
@@ -296,7 +293,7 @@ func runAnomaly(args []string) (code int) {
 		if len(declared) > 0 {
 			out["declaredPlatformPods"] = declared
 		}
-		_ = enc.Encode(out)
+		_ = writeJSON(os.Stdout, out)
 	} else {
 		fmt.Printf("%d records, %d findings\n", len(recs), len(findings))
 		for _, n := range notes {

@@ -40,6 +40,17 @@ the text of the GitHub release. The version rules are in
   ([details](docs/CORRELATE.md#a-slurm-node-without-scontrol)). Not tried on a
   real GPU node.
 - `gpuwarden agent` now refuses an `--interval` of 0 or less, or over 24h.
+- XLR-002 with `--lists`: a pod that keeps talking to listed pools while its
+  GPU is busy is now medium, also when the load has dips. It was low. Short
+  pods of one namespace on one node are counted together,
+  also when they come back in batches with pauses between.
+- XLR-002 is `degraded`, and the run exits 3, when GPU load can't be judged:
+  a pod with a GPU goes 30 minutes without a utilization value, the collection
+  interval is over 3 minutes, or pods that talk to listed pools have no values. A pod
+  that holds a GPU device without requesting one, as a GPU exporter does, is
+  only named in a note unless it talks to a listed pool. So is a
+  pod on a shared GPU that the exporter does not name: a miner there with a pool
+  on none of your lists is not found.
 - Read recordings of the new agent with the same release or a newer one. An
   older `anomaly` counts a heartbeat as a record, so it can report a file that
   holds nothing but heartbeats as checked, with exit 0.
@@ -79,11 +90,26 @@ the text of the GitHub release. The version rules are in
   does not check credentials and `AlwaysPullImages` is not seen.
   `--kubelet-config` reads saved kubelet settings, with `--dir` or `--live`
   ([how it judges](docs/GUIDE.md#private-images-reused-across-tenants-gpw-091)).
+- `gpuwarden verify b6` can pass where the network refuses blocked connections
+  instead of dropping them. A control pod in `gpuwarden-e4` on the same node reads
+  the exporter and watches the port while the tenant's client runs, so a closed
+  port still never passes.
+  Your exporter policy has to let that namespace in for the run. See
+  [B6](docs/VERIFY.md#b6-gpu-metrics).
+- `gpuwarden scan --bluefield-dir` reads saved output of `mlxprivhost` and
+  `mlxconfig` and reports BlueField cards that trust their host (GPW-085), are
+  in NIC mode (GPW-086) or leave RShim to a restricted host (GPW-087). Not
+  tried on a real card. See [BlueField cards](docs/GUIDE.md#bluefield-cards).
 - The agent writes a `heartbeat` record every round, with a sequence number, a
   run id, the node's boot id, its version, a hash of its settings and the state
   of each source (`ok`, `partial`, `error` or `off`). `correlate` reports a pause, a restart after a pause, a
   changed setting and copied records as XLR-040 (rated low). The records are
   not signed: see [what a heartbeat proves](docs/CORRELATE.md#agent-heartbeat-xlr-040).
+- XLR-002 GPU evidence says how much GPU memory the load used
+  ([GPU miners](docs/CORRELATE.md#gpu-miners)). When regular flows mostly send,
+  as a push to a tracker does, a note gives both counts and how many workloads
+  and namespaces do so, to check before you name the peer in `--known-peers`. A
+  peer on both that option and your pool list still counts, with a note.
 - `gpuwarden scan --nvlink-dir` checks the saved NVLink partitions of one
   NVLink domain of a rack-scale system: whether one partition holds GPUs of two
   tenants (GPW-088), and whether tenant GPUs are in the default partition
@@ -157,6 +183,11 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- `gpuwarden verify b6` no longer passes when an egress NetworkPolicy in
+  `tenant-b` is what keeps the client from the exporter. Where an egress policy
+  selects the client and none allows all egress, the result is "could not tell".
+- `gpuwarden verify b6` no longer passes on dropped connections to an exporter
+  on the host network. The node may let its own pods in and drop other nodes.
 - The HTML report writes control characters, bidirectional overrides and other
   invisible format characters from scanned names as `\uXXXX`. Before, a name
   could put a raw escape sequence into the file or show in another order.
@@ -174,6 +205,18 @@ the text of the GitHub release. The version rules are in
   GPW-103 is rated high, not medium, when an `Include` can change
   `ConstrainDevices`, so an accepted GPW-103 can come back with a new
   fingerprint and turn a passing run into exit 1.
+  could put a raw escape sequence into the file or show in another order. The
+  zero width joiner and non-joiner stay between characters outside ASCII, which
+  some scripts and emoji need. Next to ASCII or at the end of a name they are
+  written out too.
+- The JSON report, and the JSON of `verify`, `node-check`, `correlate` and
+  `anomaly`, write DEL, C1 and bidirectional control characters as `\uXXXX`.
+  The values a program reads are the same.
+- GPW-080 names the tenant namespaces that a NetworkPolicy lets in by their
+  name also when their Namespace objects are not read, as in a scan with
+  `--namespace` or of files. It notes there that a selector by label may let in
+  more. A scan of a whole cluster also names a namespace that does not exist
+  yet: whoever creates it is let in.
 - XLR-005 reported healthy pods on a time sliced or MPS GPU: dcgm-exporter
   names one pod per shared GPU, and the other pods looked like telemetry that
   contradicts the processes. This needs the hostPID agent. 0.4.0 has the bug.

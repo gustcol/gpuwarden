@@ -81,14 +81,16 @@ func RenderHTMLWithVerify(w io.Writer, r Report, v *verify.Report) error {
 // and other format characters, and line separators, each as \uXXXX. It works on
 // the finished page, so no value can be left out. html/template passes them
 // through, and none of them is markup. Line ends and tabs are the template's
-// own. The zero width joiner and non-joiner stay: some scripts and emoji are
-// written with them, and they reorder nothing.
+// own. A zero width joiner or non-joiner stays between two characters outside
+// ASCII, where some scripts and emoji need it. Next to ASCII, or at the end of
+// a name, it only makes one name look like another, so it is written out.
 func visible(page []byte) []byte {
 	var b bytes.Buffer
 	b.Grow(len(page))
-	for _, r := range string(page) {
+	runes := []rune(string(page))
+	for i, r := range runes {
 		switch {
-		case r == '\n' || r == '\t' || r == '\u200c' || r == '\u200d':
+		case r == '\n' || r == '\t' || (r == '\u200c' || r == '\u200d') && i > 0 && i+1 < len(runes) && joinable(runes[i-1]) && joinable(runes[i+1]):
 		case unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp):
 			if r > 0xffff {
 				fmt.Fprintf(&b, `\U%08x`, r)
@@ -100,6 +102,11 @@ func visible(page []byte) []byte {
 		b.WriteRune(r)
 	}
 	return b.Bytes()
+}
+
+// joinable reports a character that a zero width joiner can join.
+func joinable(r rune) bool {
+	return r > 0x7f && !unicode.In(r, unicode.C, unicode.Z)
 }
 
 const (

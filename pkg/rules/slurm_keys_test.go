@@ -520,6 +520,37 @@ func TestSlurmPortsAdmittingTenants(t *testing.T) {
 	}
 }
 
+// With --namespace, and in files, the other Namespace objects are not read. A
+// selector by name still says who it lets in, and one by label gets a note.
+func TestSlurmPortsAdmittingUnreadNamespaces(t *testing.T) {
+	lab := strings.Replace(keysCluster, "metadata: {name: team}", "metadata: {name: other}", 1) + closedPolicy
+	policy := func(sel string) string {
+		return "\n---\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata: {name: letin, namespace: slurm}\n" +
+			"spec: {podSelector: {}, ingress: [{from: [{namespaceSelector: " + sel + "}]}]}\n"
+	}
+	byName := "{matchExpressions: [{key: kubernetes.io/metadata.name, operator: In, values: [team-b]}]}"
+	const byLabel, note = "{matchLabels: {tenant: 'yes'}}", "selects the namespaces that may reach"
+	narrowed := func(o *rules.Options) { o.Namespaces = []string{"slurm"} }
+	files := func(o *rules.Options) { o.FromCluster = false }
+	for name, set := range map[string]func(*rules.Options){"--namespace": narrowed, "files": files} {
+		out := keysScan(t, lab+policy(byName), set)
+		if got := notJudged(out, "GPW-080"); !strings.Contains(got, "namespace team-b") || strings.Contains(got, note) {
+			t.Errorf("%s, by name: %s", name, got)
+		}
+		out = keysScan(t, lab+policy("{matchLabels: {kubernetes.io/metadata.name: team-c}}"), set)
+		if got := notJudged(out, "GPW-080"); !strings.Contains(got, "namespace team-c") || strings.Contains(got, note) {
+			t.Errorf("%s, by one name: %s", name, got)
+		}
+		out = keysScan(t, lab+policy(byLabel), set)
+		if got := notJudged(out, "GPW-080"); !strings.Contains(got, note) || messages(out, "GPW-080") != "" {
+			t.Errorf("%s, by label: %s", name, got)
+		}
+	}
+	if got := notJudged(keysScan(t, lab+policy(byLabel), nil), "GPW-080"); got != "" {
+		t.Error("a whole cluster scan reads every Namespace:", got)
+	}
+}
+
 // RBAC has no name to hold a deletecollection against.
 func TestSlurmNamedDeleteCollection(t *testing.T) {
 	out := access(t, `{apiGroups: [""], resources: [secrets], resourceNames: [c1-jwt-key], verbs: [deletecollection]}`, "")

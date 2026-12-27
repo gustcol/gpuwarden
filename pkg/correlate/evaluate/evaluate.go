@@ -118,6 +118,16 @@ type runResult struct {
 
 // Run generates every scenario for every seed and scores every variant.
 func Run(seeds []int64, names []string) (Result, error) {
+	return run(seeds, names, false)
+}
+
+// RunWithTrackers is Run with the trackers of each scenario named as known
+// peers.
+func RunWithTrackers(seeds []int64, names []string) (Result, error) {
+	return run(seeds, names, true)
+}
+
+func run(seeds []int64, names []string, trackers bool) (Result, error) {
 	if len(names) == 0 {
 		names = scenario.Names()
 	}
@@ -141,7 +151,7 @@ func Run(seeds []int64, names []string) (Result, error) {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			results[i] = runOne(j.name, j.seed, variants)
+			results[i] = runOne(j.name, j.seed, variants, trackers)
 		}()
 	}
 	wg.Wait()
@@ -182,7 +192,7 @@ func Run(seeds []int64, names []string) (Result, error) {
 	return res, nil
 }
 
-func runOne(name string, seed int64, variants []Variant) runResult {
+func runOne(name string, seed int64, variants []Variant, trackers bool) runResult {
 	r := runResult{scenario: name}
 	out, err := scenario.Generate(scenario.Options{Name: name, Seed: seed})
 	if err != nil {
@@ -203,6 +213,9 @@ func runOne(name string, seed int64, variants []Variant) runResult {
 			r.err = err
 			return r
 		}
+	}
+	if trackers {
+		cfg.KnownPeers = out.Labels.Trackers
 	}
 	for _, v := range variants {
 		d := ds

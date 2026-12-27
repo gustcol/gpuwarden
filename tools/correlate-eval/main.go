@@ -24,6 +24,7 @@ func main() {
 	seedList := flag.String("seeds", "", "comma separated seeds (default: the documented evaluation seeds)")
 	only := flag.String("scenarios", "", "comma separated scenario names (default: all)")
 	jsonOut := flag.String("json", "", "also write the result as JSON to this file")
+	trackers := flag.Bool("name-trackers", false, "name each scenario's tracker and metrics servers as known peers")
 	flag.Parse()
 
 	seeds := evaluate.DefaultSeeds
@@ -44,7 +45,11 @@ func main() {
 			names = append(names, s)
 		}
 	}
-	res, err := evaluate.Run(seeds, names)
+	run := evaluate.Run
+	if *trackers {
+		run = evaluate.RunWithTrackers
+	}
+	res, err := run(seeds, names)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(2)
