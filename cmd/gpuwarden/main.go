@@ -108,6 +108,8 @@ func run(args []string) int {
 		return collectUFM(args[1:])
 	case "flows":
 		return runFlows(args[1:])
+	case "send":
+		return runSend(args[1:])
 	case "events":
 		return runEvents(args[1:])
 	case "aicr":
@@ -160,6 +162,8 @@ Usage:
   gpuwarden exporter --file <metrics file>  serve the file written by --metrics on /metrics
   gpuwarden flows --from netobserv --in <jsonl> --out <jsonl>
                                            convert NetObserv flow logs for correlate --flows (see gpuwarden flows -h)
+  gpuwarden send --in <ocsf file> --otlp|--webhook|--alertmanager <url>
+                                           send the findings of a --ocsf file (see gpuwarden send -h)
   gpuwarden events --from <source> --in <file> --out <jsonl>
                                            turn saved job, pod, audit, login and process records into events
                                            (see gpuwarden events -h)

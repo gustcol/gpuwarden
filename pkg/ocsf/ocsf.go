@@ -29,6 +29,7 @@ import (
 	"github.com/gustcol/gpuwarden/pkg/anomaly"
 	"github.com/gustcol/gpuwarden/pkg/correlate"
 	"github.com/gustcol/gpuwarden/pkg/report"
+	"github.com/gustcol/gpuwarden/pkg/rules"
 )
 
 const (
@@ -51,6 +52,10 @@ type Run struct {
 	// At is when the run happened. It is the time of the records about what
 	// was not judged. A finding carries its own time.
 	At time.Time
+	// Incomplete is the run's own verdict, the one behind exit code 3. It goes
+	// into the record that says the command ran. Correlate takes it from the
+	// report and ignores this.
+	Incomplete bool
 }
 
 type object = map[string]any
@@ -194,6 +199,11 @@ func marshal(events []event) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf) // one line each, with a newline after it
 	for _, e := range events {
+		// The record that says the command ran also says how many events the
+		// run wrote, so that a reader sees when some are missing or added.
+		if _, isRun := e.Unmapped["incomplete"]; isRun {
+			e.Unmapped["events"] = len(events)
+		}
 		if err := enc.Encode(e); err != nil {
 			return nil, err
 		}
@@ -316,8 +326,20 @@ func Scan(r report.Report, namespace string) ([]byte, error) {
 	e.Message = said
 	e.FindingInfo = object{"uid": "gpuwarden/run/scan", "title": "gpuwarden scan ran", "desc": said}
 	e.Compliance = object{"control": "gpuwarden", "standards": []string{standard}, "status_id": 99, "status": "Run", "status_code": "run"}
+	e.Unmapped["incomplete"] = scanIncomplete(r)
 	out = append(out, e)
 	return marshal(out)
+}
+
+// scanIncomplete is the scan's own verdict, the one that gives exit code 3:
+// an input or a setting could not be read, a file was left out, or there was
+// nothing to scan. What an operator declared, and what a rule does not cover,
+// leave the scan complete.
+func scanIncomplete(r report.Report) bool {
+	gap := func(reason string) bool { return reason == rules.SkipNotCollected || reason == rules.SkipSetting }
+	return r.Summary.Resources == 0 || len(r.SkippedInputs) > 0 ||
+		slices.ContainsFunc(r.SkippedRules, func(s report.SkippedRule) bool { return gap(s.Reason) }) ||
+		slices.ContainsFunc(r.Notes, func(n report.Note) bool { return gap(n.Reason) })
 }
 
 // onlyNotApplicable says that nothing in a skip is a gap. RuleStates starts
@@ -376,6 +398,7 @@ func ran(command string, run Run, findings int, evaluated, partial, notEvaluated
 	e := record(command, run, Gap{Code: "run", About: command, Title: "gpuwarden " + command + " ran",
 		Detail: fmt.Sprintf("%d findings. Rules evaluated: %s. Partial: %s. Not evaluated: %s.",
 			findings, list(evaluated), list(partial), list(notEvaluated))})
+	e.Unmapped = object{"incomplete": run.Incomplete}
 	return e
 }
 
@@ -442,6 +465,7 @@ func Anomaly(findings []anomaly.Finding, coverage anomaly.Coverage, reasons map[
 // Correlate renders a correlate report: its findings, then one record for each
 // rule and layer that was not judged in full, and one that says it ran.
 func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
+	run.Incomplete = rep.Incomplete() || rep.NothingEvaluated()
 	var out []event
 	// Findings about the same entities share an identity. The earliest keeps
 	// it and the others add their start, so that no two share a uid.

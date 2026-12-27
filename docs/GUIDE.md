@@ -429,6 +429,18 @@ The command removes an OCSF file of an earlier run before it starts, and leaves
 any other file alone (exit 2). The fields and the severity mapping are in
 [INTEGRATIONS.md](INTEGRATIONS.md#ocsf-output).
 
+### Send findings
+
+```
+bin/gpuwarden scan --dir deploy --ocsf findings.jsonl
+bin/gpuwarden send --in findings.jsonl --alertmanager https://alertmanager.example.com
+```
+
+`send` delivers the file of `--ocsf` to an OpenTelemetry collector (`--otlp`),
+Alertmanager (`--alertmanager`) or a webhook (`--webhook`). Nothing is sent
+without a target. Its exit code is about delivery, so keep the one of the scan.
+See [Sending findings](INTEGRATIONS.md#sending-findings).
+
 ### HTML report
 
 ```
