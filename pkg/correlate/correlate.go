@@ -200,6 +200,9 @@ type Report struct {
 	Layers        []LayerStatus `json:"layers"`
 	Rules         []RuleStatus  `json:"rules"`
 	Findings      []Finding     `json:"findings"`
+	// Hints say how a setting of the run could be wrong. They are no
+	// finding and change no exit code.
+	Hints []string `json:"hints,omitempty"`
 }
 
 // Incomplete reports whether a rule was not evaluated or ran degraded, or an
@@ -611,6 +614,10 @@ func Analyze(ds *Dataset, cfg Config) Report {
 		rep.Findings = append(rep.Findings, fs...)
 	}
 	corroborate(ix, rep.Findings, cfg.Skew)
+	ix.noteSharedLoad(rep.Findings)
+	if h := ix.platformHint(); h != "" {
+		rep.Hints = append(rep.Hints, h)
+	}
 	ix.hideNames(&rep)
 	sort.SliceStable(rep.Findings, func(i, j int) bool {
 		a, b := rep.Findings[i], rep.Findings[j]

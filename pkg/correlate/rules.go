@@ -141,6 +141,10 @@ func ruleOutsideJob(ix *index) ruleOut {
 		return fmt.Sprintf("the pod inventory of %s has no pod %s/%s at that time", k.Node, k.Namespace, k.Pod), []Ref{ix.nodes[k.Node].FirstPod}, false, true
 	}
 
+	// Pods without an allocation whose usage values are unknown.
+	unknownSeen := map[wkey]bool{}
+	var unknownUse []wkey
+
 	// The periods for which the sacct output is stated to list every job.
 	seen := ix.sacctSeen()
 
@@ -167,6 +171,12 @@ func ruleOutsideJob(ix *index) ruleOut {
 		switch r.Type {
 		case telemetry.TypeGPUUsage:
 			used := (r.GPUUtilPercent != nil && *r.GPUUtilPercent >= ix.cfg.MinUtil) || (r.FBUsedMiB != nil && *r.FBUsedMiB >= ix.cfg.MinFBMiB)
+			if inPod && !used && r.ZeroUnknown && !unknownSeen[k] {
+				if _, _, _, ok := judgePod(k, r.Time); ok {
+					unknownSeen[k] = true
+					unknownUse = append(unknownUse, k)
+				}
+			}
 			if !inPod || !used {
 				continue
 			}
@@ -475,6 +485,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 	if noCount > 0 {
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d record(s) of host processes on nodes held by a Slurm job whose GPU count sacct did not give were not judged", noCount))
 	}
+	ix.reportUnmeasured(&out, unknownUse)
 	out.withheld()
 	return out
 }
@@ -611,6 +622,7 @@ func ruleHiddenMiner(ix *index) ruleOut {
 	gaps, notes := ix.utilizationGaps()
 	out.unjudged = append(out.unjudged, gaps...)
 	out.notes = append(out.notes, notes...)
+	ix.reportUnmeasured(&out, ix.unmeasured())
 	if known > 0 {
 		out.notes = append(out.notes, fmt.Sprintf("%d small flows to declared known peers were not checked for regularity", known))
 	}
@@ -1010,6 +1022,21 @@ func (ix *index) utilizationGaps() (unjudged, notes []string) {
 			}
 			continue
 		}
+		// Rounds the agent marked as not measured are no gap here:
+		// reportUnmeasured names the pod and says what that means.
+		var marked []time.Time
+		for _, pts := range ix.usage[k] {
+			for _, p := range pts {
+				if p.Unmeasured {
+					marked = append(marked, p.T)
+				}
+			}
+		}
+		if len(marked) > 0 {
+			l.values = append(l.values, marked...)
+			slices.SortFunc(l.values, time.Time.Compare)
+			l.values = slices.CompactFunc(l.values, time.Time.Equal)
+		}
 		// A pod on a shared GPU that the exporter does not name has no values
 		// of its own. That is how sharing looks, so it is no gap, unless the
 		// pod talks to a listed pool.
@@ -1043,7 +1070,7 @@ func (ix *index) utilizationGaps() (unjudged, notes []string) {
 				valued := false
 				for _, p := range pts {
 					if !p.T.Before(run[0]) && !p.T.After(run[1]) {
-						at, valued = append(at, p.T), valued || p.Has[0]
+						at, valued = append(at, p.T), valued || p.Has[0] || p.Unmeasured
 					}
 				}
 				if !valued && len(at) > 0 && slices.MaxFunc(at, time.Time.Compare).Sub(slices.MinFunc(at, time.Time.Compare)) >= win {
@@ -1642,8 +1669,10 @@ func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, f
 		f.Entities.Job = job.ID
 		var urefs []Ref
 		var usum float64
+		unknown := false
 		for _, pts := range ix.usage[k] {
 			for _, p := range pts {
+				unknown = unknown || p.Unmeasured && !p.T.Before(start) && !p.T.After(end)
 				if p.Has[0] && !p.T.Before(start) && !p.T.After(end) {
 					usum += p.Util
 					urefs = append(urefs, p.Ref)
@@ -1653,6 +1682,10 @@ func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, f
 		if len(urefs) >= 3 && usum/float64(len(urefs)) < ix.cfg.IdleUtil {
 			f.Evidence = append(f.Evidence, ix.evidence(GPU,
 				fmt.Sprintf("the pod holds %d GPU(s) and their mean utilization was %.1f%% during the transfer", job.GPUs, usum/float64(len(urefs))), urefs))
+		} else if unknown {
+			// An idle GPU that nobody measured is no evidence: say why the
+			// severity has no step for it.
+			f.Notes = append(f.Notes, "GPU usage of the pod was unknown for some or all of the transfer (the exporter gave 0 for it and wrote the GPU's load on a line without a pod), so an idle GPU could not count toward the severity")
 		}
 		if n := ix.nodes[k.Node]; ix.has[Host] && n != nil && n.Procs > 0 {
 			held := false
@@ -2075,8 +2108,9 @@ func ruleTelemetry(ix *index) ruleOut {
 		return pods
 	}
 	if pods := leftOut(onShared); len(pods) > 0 {
-		out.notes = append(out.notes, fmt.Sprintf("%d pod(s) on a shared GPU were not checked for a disagreement between GPU usage and processes: %s. The pods of the node ask for more GPUs than it has, and dcgm-exporter then names one pod per GPU unless KUBERNETES_VIRTUAL_GPUS=true (with hostPID, read from its source, not tested on a GPU yet)", len(pods), someShared(pods)))
+		out.notes = append(out.notes, fmt.Sprintf("%d pod(s) on a shared GPU were not checked for a disagreement between GPU usage and processes: %s. The pods of the node ask for more GPUs than it has, and dcgm-exporter then names one pod per GPU, not always the one that computes. Each pod got its own values only with KUBERNETES_VIRTUAL_GPUS=true, DCGM_EXPORTER_KUBERNETES_ENABLE_POD_UID=true, hostPID and the right to list pods together (measured on one A100 with time slicing and dcgm-exporter 4.9.0, not with MPS)", len(pods), someShared(pods)))
 	}
+	ix.reportUnmeasured(&out, ix.unmeasured())
 	if pods := leftOut(maybeShared); len(pods) > 0 {
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d pod(s) on what may be a shared GPU were not judged, because the GPU request of a pod there is unknown: %s", len(pods), someShared(pods)))
 	}

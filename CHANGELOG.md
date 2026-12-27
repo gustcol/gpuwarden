@@ -8,6 +8,18 @@ the text of the GitHub release. The version rules are in
 
 ### Before you upgrade
 
+- `correlate` without `--platform-namespaces` prints a `hint` line when
+  DaemonSet pods hold GPU devices without requesting one (`hints` in the JSON).
+  A program that checks the report against the old schema, which allows no
+  other field, needs the new one. No finding or exit code changes.
+- On a shared GPU where dcgm-exporter gives 0 for every pod it names and writes
+  the load on a line without a pod, the agent no longer records those zeros as
+  values. `anomaly` and `correlate` say in a note that they did not judge such
+  pods. XLR-003 can rate a large transfer of such a pod one step lower
+  than in 0.4.0, so `--fail-on` can pass where it failed. A note on the
+  finding says why. `correlate` exits 3 only when such a pod talks to a listed pool
+  ([zeros that are not a measurement](docs/TELEMETRY.md#zeros-that-are-not-a-measurement)).
+  Recordings made by an older agent are read as before.
 - GPW-009 can report a container it did not before. A resource claim now
   excuses `NVIDIA_VISIBLE_DEVICES` only when the container is certain to get
   an NVIDIA GPU from it. A claim for a driver you added with `gpuDrivers` no
@@ -222,7 +234,7 @@ the text of the GitHub release. The version rules are in
   contradicts the processes. This needs the hostPID agent. 0.4.0 has the bug.
   Such pods are now named in a note instead
   ([when](docs/CORRELATE.md#shared-gpus-and-xlr-005)). Reproduced and checked
-  on made-up records, not on a real shared GPU.
+  on made-up records. The rule has not run on a real shared GPU.
 - A Lustre scan now says when a saved AWS list holds no Lustre file system next
   to the output of `lctl`, and recognizes a file with a byte order mark as the AWS
   list it is, whatever its name.

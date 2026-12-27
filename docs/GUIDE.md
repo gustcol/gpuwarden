@@ -719,7 +719,7 @@ This has only run on synthetic recordings.
 
 ```
 gpuwarden correlate --telemetry agent.jsonl --flows flows.jsonl \
-  --sacct sacct-2026-03-02.txt --lists lists.yaml
+  --sacct sacct-2026-03-02.txt --lists lists.yaml --platform-namespaces gpu-operator
 ```
 
 The `sacct` file comes from the export script, see
@@ -922,7 +922,8 @@ else, say where: a `PATH=/opt/slurm/bin:/usr/bin:/bin` line in the crontab, or
 
 ```
 gpuwarden correlate --sacct sacct-2026-03-01.txt --sacct sacct-2026-03-02.txt \
-  --telemetry agent.jsonl --flows flows.jsonl --lists lists.yaml
+  --telemetry agent.jsonl --flows flows.jsonl --lists lists.yaml \
+  --platform-namespaces gpu-operator
 ```
 
 What the script does:

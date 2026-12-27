@@ -81,6 +81,9 @@ type Record struct {
 	GPUUUID        string   `json:"gpuUuid,omitempty"`
 	FBUsedMiB      *float64 `json:"fbUsedMiB,omitempty"`
 	GPUUtilPercent *float64 `json:"gpuUtilPercent,omitempty"`
+	// ZeroUnknown says that the exporter gave 0 for a value it did not
+	// measure for this pod, and that the value is left out: it is unknown.
+	ZeroUnknown bool `json:"zeroUnknown,omitempty"`
 
 	// gpu_xid, with GPU and GPUUUID
 	GPUInstance        string `json:"gpuInstance,omitempty"`        // MIG GPU instance, "" for a whole GPU

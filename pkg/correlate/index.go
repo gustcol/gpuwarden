@@ -29,7 +29,9 @@ type usagePt struct {
 	Util float64
 	FB   float64
 	Has  [2]bool // util, fb present
-	Ref  Ref
+	// Unmeasured: no utilization, because the exporter had not measured the pod.
+	Unmeasured bool
+	Ref        Ref
 }
 
 type procPt struct {
@@ -255,6 +257,7 @@ func newIndex(ds *Dataset, cfg Config, has func(Layer) bool) *index {
 			if r.GPUUtilPercent != nil {
 				p.Util, p.Has[0] = *r.GPUUtilPercent, true
 			}
+			p.Unmeasured = r.ZeroUnknown && !p.Has[0]
 			if r.FBUsedMiB != nil {
 				p.FB, p.Has[1] = *r.FBUsedMiB, true
 			}

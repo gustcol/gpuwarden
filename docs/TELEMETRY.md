@@ -284,6 +284,60 @@ usage and cannot tell why, so watch the agent's log and `/metrics`.
 `gpuwarden anomaly` also counts a missing utilization or memory value as 0 in
 its baselines.
 
+### Zeros that are not a measurement
+
+On a shared GPU the exporter can name pods and give 0 for each, while the load
+stands on a line without a pod. It was measured on one A100 (driver 580.196.07,
+dcgm-exporter 4.9.0, image 4.7.0-4.9.0) with two pods and
+`KUBERNETES_VIRTUAL_GPUS=true`: with time slicing, with and without `hostPID`,
+and with MPS. Both pods were named with utilization 0 and memory 0, the GPU was
+busy, and a third line without a pod carried the values. By default, with time
+slicing, the exporter named one pod only: mostly the idle one while the other
+was busy, and always the same one while both were. Under MPS `nvidia-smi pmon` puts the load on the MPS server
+process, which belongs to no tenant pod, so there neither the exporter nor the
+process view names the tenant.
+
+The agent leaves such a zero out and sets `zeroUnknown` on the record, when the
+line without a pod of that GPU or MIG instance shows load and every pod named on
+it shows 0. Utilization and memory are judged separately. The rules that read
+usage do not judge the pod and say so in a note. When no usage record of a node
+holds a value, a second note says that GPU use on that node was not checked at
+all. The note alone does not change the exit code. In `correlate`, XLR-001,
+XLR-002 and XLR-005 are `degraded` when such a pod talks to a listed pool and
+its utilization was never measured, or not for 30 minutes in total. XLR-003 can
+rate a transfer of such a pod one step lower, as an idle GPU that was not
+measured does not count, and says so on the finding. `anomaly` has no pool
+lists. A recording made by an older agent still holds the zeros as values,
+and nothing in it shows that they are not measured.
+
+#### Values per pod on a shared GPU
+
+On the same A100 with time slicing, each pod got its own values only with all of
+this on the exporter:
+
+- `KUBERNETES_VIRTUAL_GPUS=true`
+- `DCGM_EXPORTER_KUBERNETES_ENABLE_POD_UID=true`
+- `hostPID: true`
+- a service account that may list pods
+
+With one pod busy it read 1 and the idle one 0. With both busy they read 0.47
+and 0.54, and the line without a pod had the whole GPU. With the first two
+settings and no `hostPID`, both pods still read 0. This was not measured with
+MPS. It costs something: `hostPID` lets the exporter see every process on the
+node, and it can list the pods of the cluster. The GPU Operator's own exporter
+pod has no service account token, so setting the two variables there is not
+enough. A changed operator setup was not tried.
+
+`DCGM_FI_PROF_GR_ENGINE_UTIL_RATIO` showed the whole GPU's value for both pods
+in every setting. The agent does not read it, and it must not be read as a
+pod's own use.
+
+A load can also stand under the wrong pod. Where process records show other pods
+with a GPU request on the same GPU, a `correlate` finding from GPU usage names
+them and says that the value alone does not show which pod computed. Being
+named there is no sign against a pod. In `anomaly` only ANM-001 does this. Without the `hostPID` agent they are not known and
+nothing is said.
+
 ## What it cannot see
 
 - DCGM attributes GPUs to pods through the kubelet pod-resources API, so it
@@ -523,6 +577,8 @@ Xid event
 - The exporter labels a shared GPU with one pod, unless it runs with
   `KUBERNETES_VIRTUAL_GPUS=true`, where it writes one row per pod
   ([kubernetes.go at 4.8.4](https://github.com/NVIDIA/dcgm-exporter/blob/4.8.4/internal/pkg/transformation/kubernetes.go)).
+  The usage values of those rows can be 0
+  ([zeros that are not a measurement](#zeros-that-are-not-a-measurement)).
 
 DCGM has no value for a GPU until its first fault, and the exporter then serves
 nothing for it. This was seen in one run on one A100 (GPU Operator v26.7.3,

@@ -479,7 +479,11 @@ func writeJSON(w io.Writer, v any) error {
 // printCorrelate writes the text report. Every string that comes from input
 // passes through safeText.
 func printCorrelate(w io.Writer, rep correlate.Report) {
-	fmt.Fprintf(w, "gpuwarden %s  correlate  skew=%gs\n\nLayers:\n", version, rep.SkewSeconds)
+	fmt.Fprintf(w, "gpuwarden %s  correlate  skew=%gs\n\n", version, rep.SkewSeconds)
+	for _, h := range rep.Hints {
+		fmt.Fprintf(w, "hint: %s\n\n", safeText(h))
+	}
+	fmt.Fprintln(w, "Layers:")
 	for _, l := range rep.Layers {
 		line := fmt.Sprintf("  %-10s %-10s %d records", l.Layer, l.Status, l.Records)
 		if l.Reason != "" {
