@@ -269,6 +269,9 @@ and `LustreNodemap` with the name of the nodemap when they are on. `namespace`
 is empty. The `lustre` value of `platform` and of a rule's `platforms` was added
 without changing `schemaVersion`.
 
+A file system of Amazon FSx for Lustre has `resource.kind`
+`FSxLustreFileSystem` and its file system ID as the name.
+
 ## NVLink scans
 
 `gpuwarden scan --nvlink-dir` uses the same layout with `platform: "nvlink"` and

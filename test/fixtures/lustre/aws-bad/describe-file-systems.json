@@ -1,0 +1,50 @@
+{
+    "FileSystems": [
+        {
+            "OwnerId": "123456789012",
+            "FileSystemId": "fs-0123456789abcdef1",
+            "FileSystemType": "LUSTRE",
+            "Lifecycle": "AVAILABLE",
+            "VpcId": "vpc-0123456789abcdef0",
+            "LustreConfiguration": {
+                "DeploymentType": "PERSISTENT_2"
+            }
+        },
+        {
+            "OwnerId": "123456789012",
+            "FileSystemId": "fs-0123456789abcdef2",
+            "FileSystemType": "LUSTRE",
+            "Lifecycle": "AVAILABLE",
+            "VpcId": "vpc-0123456789abcdef0",
+            "LustreConfiguration": {
+                "DeploymentType": "PERSISTENT_2",
+                "RootSquashConfiguration": {
+                    "RootSquash": "0:0"
+                }
+            }
+        },
+        {
+            "OwnerId": "123456789012",
+            "FileSystemId": "fs-0123456789abcdef3",
+            "FileSystemType": "LUSTRE",
+            "Lifecycle": "AVAILABLE",
+            "VpcId": "vpc-0123456789abcdef0",
+            "LustreConfiguration": {
+                "DeploymentType": "PERSISTENT_2",
+                "RootSquashConfiguration": {
+                    "RootSquash": "365534:65534",
+                    "NoSquashNids": [
+                        "192.0.2.[1-9]@tcp"
+                    ]
+                }
+            }
+        },
+        {
+            "OwnerId": "123456789012",
+            "FileSystemId": "fs-0123456789abcdef4",
+            "FileSystemType": "WINDOWS",
+            "Lifecycle": "AVAILABLE",
+            "VpcId": "vpc-0123456789abcdef0"
+        }
+    ]
+}
