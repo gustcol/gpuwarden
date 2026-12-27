@@ -1269,18 +1269,21 @@ claims are recognized:
   there, also in a dump saved from a cluster. The finding says so.
 - The class is `gpu.nvidia.com`, `mig.nvidia.com` or `vfio.gpu.nvidia.com`, or
   another collected DeviceClass that selects the `gpu.nvidia.com` driver. A
-  collected class wins over its name. It counts when every selector has
+  collected class wins over its name. It counts when one of its selectors has
   `device.driver == 'gpu.nvidia.com'` as the whole expression or as one term of
-  an `&&` chain, as NVIDIA's own classes do. An `||` or `?:` outside brackets,
-  a comment or a backslash makes the expression not count, as does any other
-  way of writing the comparison.
+  an `&&` chain, as NVIDIA's own classes do. A device has to match every
+  selector, so the others only narrow the match. An `||` or `?:` outside
+  brackets, a comment or a backslash makes an expression not count, as does any
+  other way of writing the comparison.
 - Claims, templates and classes are `resource.k8s.io` objects.
 
 Drivers you add with `gpuDrivers` do not count here, since
 `NVIDIA_VISIBLE_DEVICES` and the NVIDIA runtime hand out NVIDIA GPUs. A claim
 or template that is not in the input does not count, and the finding stays. Of
 two objects or two pod entries with one name, all have to count. In a live scan
-the claim that was made for a running pod is read, not its template.
+the claim that was made for a running pod is read, not its template. A
+template has no status, so a Deployment whose template asks for `All` stays
+reported even when its pods hold GPUs.
 NVIDIA's driver sets `NVIDIA_VISIBLE_DEVICES=void` for the devices it hands
 out ([vfio](https://github.com/kubernetes-sigs/dra-driver-nvidia-gpu/blob/main/cmd/gpu-kubelet-plugin/vfio-cdi.go),
 [CDI library](https://github.com/NVIDIA/nvidia-container-toolkit/blob/main/pkg/nvcdi/lib_test.go)).
@@ -2502,7 +2505,7 @@ section of `scontrol show config` stands in for `cgroup.conf`.
 | `scontrol-show-partition.txt` | `scontrol show partition -a -o` |
 | `scontrol-show-node.txt` | `scontrol show node -a -o` |
 | `cgroup.conf` | the file (optional if the config shows the cgroup section) |
-| `gres.conf` | the file (optional, an extra hint about which nodes have GPUs) |
+| `gres.conf` | the file (optional: an extra hint about which nodes have GPUs, and GPW-123 reads `DmemRegion` in it) |
 | `namespace.yaml` | the file (needed when `NamespaceType` is `namespace/linux`) |
 | `pam.d/`, `sshd_config`, `sshd_config.d/`, `access.conf`, `access.d/` | optional, from a compute node (see [SSH logins on compute nodes](#ssh-logins-on-compute-nodes)) |
 | `apptainer.conf`, `singularity.conf`, `enroot.conf`, `enroot.conf.d/`, `plugstack.conf`, `plugstack.conf.d/` | optional, from the nodes (see [Container tools on the nodes](#container-tools-on-the-nodes)) |
@@ -2597,7 +2600,12 @@ happens when:
 - the meaning of a line left out when unset depends on the release, and the
   release is unreadable, newer than 26.11 or, for `Epilog`, older than 24.05;
 - a setting left out of `cgroup.conf` is on a release newer than 26.11. On an
-  unreadable release the default, `no` on every checked release, still applies.
+  unreadable release the default, `no` on every checked release, still applies;
+- `cgroup.conf` has an `Include` line that can change a setting. The included
+  files are not read. A setting written after the last `Include` line is judged,
+  since the last value wins, and so is one that the cgroup section of
+  `scontrol show config` prints. To judge a saved folder, save that section, or
+  put the included lines into the copy of `cgroup.conf`.
 
 These cases are printed
 under "Settings not judged" and appear in `notes` with reason
@@ -2654,9 +2662,16 @@ and driver are not seen. It does not cover `mps`, and it gives no fault
 isolation, so GPW-110 stays.
 
 With `CgroupPlugin=autodetect`, which is the default, the files don't show
-whether a node runs cgroup/v2. An `Include` line in `cgroup.conf` is not
-followed. In both cases the scan lists the rule as not covered, so it does not
-read as passed. Set `CgroupPlugin=cgroup/v2` to say what the nodes run.
+whether a node runs cgroup/v2. Without `gres.conf`, or with an `Include` line in
+it, `DmemRegion=off` could be where the scan does not look. In these cases the
+scan lists the rule as not covered, so it does not read as passed. Set
+`CgroupPlugin=cgroup/v2` to say what the nodes run. A setting that an `Include`
+line of `cgroup.conf` can change is not judged, as for GPW-100.
+
+`DmemRegion=off` on any GPU of a node with shards is reported, also on a GPU
+that carries no shards. GPW-110 reports shards with the words "no memory or
+fault isolation" whatever the settings are. From 26.11 the memory limit above
+can apply, and faults are still not isolated.
 
 Slurm lists limits of its own. Unified memory, such as from
 `cudaMallocManaged()`, is not counted against the limit, so a job can get
@@ -3185,7 +3200,9 @@ does, with the labels the operators set. The ports are 6817, 6819 and 6820, or
 for Soperator those of `spec.slurmNodes.*.port`. A port that cannot be read is
 listed as not judged.
 A policy that names the namespaces it admits, such as that of the operator, is
-not reported. A note names the tenant namespaces among them. Cilium and admin
+not reported. A note names the tenant namespaces among them. In files and with
+`--namespace`, the other Namespace objects may be missing, so a note also says
+when a policy selects namespaces by label. Cilium and admin
 policies are not evaluated, and the finding or the note says so.
 
 What these rules do not cover, so a quiet result does not rule it out:
@@ -4487,7 +4504,11 @@ and `--timeout` (default 2s).
   without SEV-SNP or TDX in use. They have not run on a host with SEV-SNP or TDX,
   in a confidential guest or with a GPU in CC mode.
 - `gpu-fencing` reads the configuration. It does not prove the kernel filter is
-  attached, and it does not read included files or `gres.conf`.
+  attached, and it does not read `gres.conf`. It follows `Include` lines where
+  it can read the file, and neither the file nor a folder on the way to it is
+  writable by everybody. It reads up to 8 deep, 1024 files and 8 MiB in all.
+  A file it cannot follow gives UNKNOWN only when it comes after the setting.
+  `Include` patterns with `*` are not followed, as Slurm does not either.
 - Finding jobs needs `slurmstepd` in the job cgroups: cgroup v2 with
   `proctrack/cgroup` or `task/cgroup`, or cgroup v1 with `proctrack/cgroup`.
   Otherwise leftovers are reported as UNKNOWN. A `slurmd` set to run job steps

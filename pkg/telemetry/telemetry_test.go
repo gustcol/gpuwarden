@@ -178,11 +178,11 @@ func TestScanProc(t *testing.T) {
 
 func podListJSON() string {
 	return `{"items":[
- {"metadata":{"uid":"u1","name":"train-0","namespace":"team-a"},"spec":{"nodeName":"n1","containers":[{"resources":{"limits":{"nvidia.com/gpu":"2"}}}]},"status":{"phase":"Running"}},
- {"metadata":{"uid":"u2","name":"web-0","namespace":"team-a"},"spec":{"nodeName":"n1","containers":[{"resources":{}}]},"status":{"phase":"Running"}},
- {"metadata":{"uid":"u3","name":"mig-0","namespace":"team-b"},"spec":{"nodeName":"n1","containers":[{"resources":{"requests":{"nvidia.com/mig-1g.5gb":"1"}}}]},"status":{"phase":"Running"}},
+ {"metadata":{"uid":"u1","name":"train-0","namespace":"team-a"},"spec":{"nodeName":"n1","containers":[{"resources":{"limits":{"nvidia.com/gpu":"2"}}}]},"status":{"phase":"Running","containerStatuses":[{"state":{"running":{}}}]}},
+ {"metadata":{"uid":"u2","name":"web-0","namespace":"team-a"},"spec":{"nodeName":"n1","containers":[{"resources":{}}]},"status":{"phase":"Running","containerStatuses":[{"state":{"running":{}}}]}},
+ {"metadata":{"uid":"u3","name":"mig-0","namespace":"team-b"},"spec":{"nodeName":"n1","containers":[{"resources":{"requests":{"nvidia.com/mig-1g.5gb":"1"}}}]},"status":{"phase":"Running","containerStatuses":[{"state":{"running":{}}}]}},
  {"metadata":{"uid":"u4","name":"done","namespace":"team-b"},"spec":{"nodeName":"n1","containers":[]},"status":{"phase":"Succeeded"}},
- {"metadata":{"uid":"u5","name":"other","namespace":"team-b"},"spec":{"nodeName":"n2","containers":[]},"status":{"phase":"Running"}}
+ {"metadata":{"uid":"u5","name":"other","namespace":"team-b"},"spec":{"nodeName":"n2","containers":[]},"status":{"phase":"Running","containerStatuses":[{"state":{"running":{}}}]}}
 ]}`
 }
 
@@ -313,7 +313,7 @@ func TestSchemaMatchesRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	full := Record{SchemaVersion: "1", Type: "x", Source: "x", Node: "n", GPURequest: ip(1), FBUsedMiB: fp(1), GPUUtilPercent: fp(1),
-		PID: ip(1), Devices: []string{"d"}, Namespace: "n", Pod: "p", PodUID: "u", Container: "c", GPU: "0", GPUUUID: "g", ContainerID: "c", OwnerKind: "DaemonSet", UnresolvedClaims: 1, Match: "device", Cgroup: "host", Comm: "c", Exe: "/x", SlurmJob: "1", GPUMinors: []int{0}, CapMinors: []int{12}, State: StateError, UnreadableProcesses: 1, GPUInstance: "1", GPUComputeInstance: "0", Xid: ip(0), Heartbeat: &events.Heartbeat{}}
+		PID: ip(1), Devices: []string{"d"}, Namespace: "n", Pod: "p", PodUID: "u", Container: "c", GPU: "0", GPUUUID: "g", ContainerID: "c", OwnerKind: "DaemonSet", UnresolvedClaims: 1, LostClaims: 1, Match: "device", Cgroup: "host", Comm: "c", Exe: "/x", SlurmJob: "1", GPUMinors: []int{0}, CapMinors: []int{12}, State: StateError, UnreadableProcesses: 1, GPUInstance: "1", GPUComputeInstance: "0", Xid: ip(0), Heartbeat: &events.Heartbeat{}}
 	raw, _ := json.Marshal(full)
 	var fields map[string]any
 	_ = json.Unmarshal(raw, &fields)
@@ -343,8 +343,8 @@ func TestSyntheticIsDeterministic(t *testing.T) {
 }
 
 const claimPodList = `{"items":[
- {"metadata":{"uid":"c1","name":"gpu-claim","namespace":"t"},"spec":{"nodeName":"n1","containers":[{}],"resourceClaims":[{"name":"g","resourceClaimName":"my-gpu"}]},"status":{"phase":"Running"}},
- {"metadata":{"uid":"c2","name":"nic-claim","namespace":"t"},"spec":{"nodeName":"n1","containers":[{}],"resourceClaims":[{"name":"n","resourceClaimName":"my-nic"}]},"status":{"phase":"Running"}}
+ {"metadata":{"uid":"c1","name":"gpu-claim","namespace":"t"},"spec":{"nodeName":"n1","containers":[{"resources":{"claims":[{"name":"g"}]}}],"resourceClaims":[{"name":"g","resourceClaimName":"my-gpu"}]},"status":{"startTime":"2026-01-01T00:00:01Z","phase":"Running","containerStatuses":[{"state":{"running":{}}}]}},
+ {"metadata":{"uid":"c2","name":"nic-claim","namespace":"t"},"spec":{"nodeName":"n1","containers":[{"resources":{"claims":[{"name":"n"}]}}],"resourceClaims":[{"name":"n","resourceClaimName":"my-nic"}]},"status":{"startTime":"2026-01-01T00:00:01Z","phase":"Running","containerStatuses":[{"state":{"running":{}}}]}}
 ]}`
 
 // Without a claim index no claim counts as a GPU: a pod with a harmless claim
@@ -364,7 +364,7 @@ func TestParsePodListDoesNotCreditUnresolvedClaims(t *testing.T) {
 // The agent builds the claim index from resource.k8s.io when a pod has claims.
 func TestKubePodsResolvesClaimsThroughDRAAPI(t *testing.T) {
 	const claims = `{"items":[
- {"metadata":{"name":"my-gpu","namespace":"t"},"spec":{"devices":{"requests":[{"name":"g","exactly":{"deviceClassName":"gpu.nvidia.com"}}]}}},
+ {"metadata":{"name":"my-gpu","namespace":"t","creationTimestamp":"2026-01-01T00:00:00Z"},"spec":{"devices":{"requests":[{"name":"g","exactly":{"deviceClassName":"gpu.nvidia.com"}}]}},"status":{"allocation":{"nodeSelector":{"nodeSelectorTerms":[{"matchFields":[{"key":"metadata.name","operator":"In","values":["n1"]}]}]},"devices":{"results":[{"request":"g","driver":"gpu.nvidia.com","pool":"p","device":"d0"}]}}}},
  {"metadata":{"name":"my-nic","namespace":"t"},"spec":{"devices":{"requests":[{"name":"n","exactly":{"deviceClassName":"nic.example.com"}}]}}}]}`
 	for name, serveDRA := range map[string]bool{"api present": true, "api missing": false} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

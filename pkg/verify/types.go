@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/gustcol/gpuwarden/internal/unseen"
 )
 
 // SchemaVersion is the version of the JSON output, see docs/verify-schema.md.
@@ -202,7 +204,7 @@ func Marshal(r Report) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(data, '\n'), nil
+	return append(unseen.JSON(data), '\n'), nil
 }
 
 // WriteText prints a human readable summary.

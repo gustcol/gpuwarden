@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gustcol/gpuwarden/internal/unseen"
 	"github.com/gustcol/gpuwarden/pkg/anomaly"
 	"github.com/gustcol/gpuwarden/pkg/baseline"
 	"github.com/gustcol/gpuwarden/pkg/correlate"
@@ -462,9 +463,17 @@ type correlateJSON struct {
 }
 
 func writeCorrelateJSON(w io.Writer, out correlateJSON) error {
-	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
-	return enc.Encode(out)
+	return writeJSON(w, out)
+}
+
+// writeJSON writes v as indented JSON that is safe to read in a terminal.
+func writeJSON(w io.Writer, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(append(unseen.JSON(data), '\n'))
+	return err
 }
 
 // printCorrelate writes the text report. Every string that comes from input
