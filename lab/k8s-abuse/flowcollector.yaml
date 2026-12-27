@@ -1,0 +1,21 @@
+# Every packet counted, one record per flow, exported to Kafka. No Loki and no
+# console.
+apiVersion: flows.netobserv.io/v1beta2
+kind: FlowCollector
+metadata: {name: cluster}
+spec:
+  namespace: netobserv
+  agent:
+    ebpf:
+      sampling: 1
+  processor:
+    logTypes: Flows
+  loki:
+    enable: false
+  consolePlugin:
+    enable: false
+  exporters:
+    - type: Kafka
+      kafka:
+        address: kafka.netobserv.svc:9092
+        topic: flows
