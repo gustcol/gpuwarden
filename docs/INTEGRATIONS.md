@@ -139,7 +139,12 @@ scan whatever happens to the delivery.
   same way. Over the 256 MiB, the namespace that holds the most loses first,
   its least severe events before the others. Each namespace keeps one event as
   long as they all fit, and after that the least severe goes.
-- Findings of one severity go out with the namespaces taking turns, and a
+- A finding without a namespace, such as one about a Slurm job, counts for the
+  tenant it names in the same way: the `sacct` account, or the user when there
+  is no account. So users of one account share its place, and someone who can
+  submit under several accounts gets a place for each. Findings that name
+  neither share one.
+- Findings of one severity go out with these groups taking turns, and a
   fingerprint goes out once, also from two files joined into one.
 - A request is tried up to four times when the server cannot be reached or
   answers 408, 429, 502, 503 or 504, with a growing pause or the pause that
@@ -172,6 +177,12 @@ run wrote:
 | `scan` | An input or setting could not be read, a file was left out, or there was nothing to scan. Findings at or above `--fail-on` and `--allow-skipped` don't change this |
 | `anomaly` | No records to judge. A run where some rules were not evaluated exits 0 and counts as complete here |
 | `correlate` | An input was not read in full, or a rule was not evaluated or ran degraded |
+
+On a cluster that runs both pods and Slurm, `correlate` is incomplete on every
+run until you name the Slurm nodes with `--slurm-nodes`, also when nothing is
+wrong, so the incomplete alert comes every time. `--allow-skipped` changes the
+exit code, not this. See
+[how to declare them](CORRELATE.md#not-applicable-is-not-the-same-as-missing).
 
 A report is also incomplete when the file has no verdict (one from an older
 release), does not end with exactly one run record, has lines that cannot be
