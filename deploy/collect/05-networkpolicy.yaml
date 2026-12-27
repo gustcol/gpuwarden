@@ -1,0 +1,13 @@
+# Nothing connects to the collect pod. Its egress stays open because the
+# address of the API server differs from cluster to cluster.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: gpuwarden-collect
+  namespace: gpuwarden-system
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: gpuwarden-collect
+  policyTypes: ["Ingress"]
+  ingress: []

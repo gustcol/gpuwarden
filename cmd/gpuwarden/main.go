@@ -112,6 +112,8 @@ func run(args []string) int {
 		return runSend(args[1:])
 	case "events":
 		return runEvents(args[1:])
+	case "collect":
+		return runCollect(args[1:])
 	case "aicr":
 		return aicrSupervise(args[1:], os.Stdout)
 	case aicrScanCommand:
@@ -168,6 +170,9 @@ Usage:
   gpuwarden events --from <source> --in <file> --out <jsonl>
                                            turn saved scheduler and host records, or a node's RDMA state, into events
                                            (see gpuwarden events -h)
+  gpuwarden collect --config <yaml> --out <folder>
+                                           run the converters and a read-only read of pods and jobs,
+                                           with a manifest of what is complete (see gpuwarden collect -h)
   gpuwarden aicr [--fail-on <sev>] [--platform-namespaces <list>] [--tenant-namespaces <list>]
                  [--platform <name>] [--profile <name>]
                                            the live scan as an external validator of NVIDIA AI Cluster

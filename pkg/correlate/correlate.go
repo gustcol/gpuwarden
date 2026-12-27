@@ -31,6 +31,7 @@ import (
 
 	"github.com/gustcol/gpuwarden/pkg/anomaly"
 	"github.com/gustcol/gpuwarden/pkg/baseline"
+	"github.com/gustcol/gpuwarden/pkg/events"
 	"github.com/gustcol/gpuwarden/pkg/lists"
 )
 
@@ -523,13 +524,15 @@ func Analyze(ds *Dataset, cfg Config) Report {
 	if cfg.Lists != nil && len(cfg.Lists.Shares()) > 0 {
 		defs = append(slices.Clip(defs), shareRule)
 	}
-	if ds.given["events"] {
+	logins := slices.ContainsFunc(ds.Events, func(r AccountRecord) bool { return r.Kind == events.KindLogin })
+	options := cfg.History != nil || len(cfg.KnownSources) > 0 || len(cfg.LoginDomains) > 0
+	if ds.askAccounts || ds.accountsGap != "" || logins || options || ds.loginSource || ds.collected {
 		defs = append(slices.Clip(defs), accountRule(ds))
 	}
 	if ds.given["rdma"] {
 		defs = append(slices.Clip(defs), rdmaRules...)
 	}
-	if ds.given["events"] {
+	if ds.askCPU || len(ds.Usage) > 0 || ds.collected {
 		defs = append(slices.Clip(defs), cpuRule)
 	}
 	defs = append(slices.Clip(defs), heartbeatRule(ds))
@@ -576,6 +579,22 @@ func Analyze(ds *Dataset, cfg Config) Report {
 			if len(why) > 0 {
 				st.Reason += " (" + strings.Join(why, ", ") + ")"
 			}
+			// A collection that does not collect what a rule reads says so,
+			// and nothing more.
+			switch {
+			case !ds.collected:
+			case d.id == IDNewSource && ds.loginSource:
+				st.optional = false
+			case d.id == IDNewSource && !ds.askAccounts && !logins && !options:
+				st.optional, st.Reason = true, "this collection has no login source"
+			case d.id == IDCPUMiner && !ds.askCPU && len(ds.Usage) == 0 && ds.nodeSource:
+				st.optional, st.Reason = true, "this collection has no CPU records: its node source gave none"
+			case d.id == IDCPUMiner && !ds.askCPU && len(ds.Usage) == 0:
+				st.optional, st.Reason = true, "this collection has no node source"
+			}
+			if d.id == IDNewSource && ds.accountsGap != "" {
+				st.optional, st.Reason = false, st.Reason+"; "+ds.accountsGap
+			}
 			rep.Rules = append(rep.Rules, st)
 			continue
 		}
@@ -596,6 +615,9 @@ func Analyze(ds *Dataset, cfg Config) Report {
 			if s := state[l]; s.Status == LayerDegraded {
 				why = append(why, fmt.Sprintf("the %s layer is degraded (%s)", l, s.Reason))
 			}
+		}
+		if d.id == IDNewSource && ds.accountsGap != "" {
+			why = append(why, ds.accountsGap)
 		}
 		why = append(why, ix.coverage(d.uses)...)
 		why = append(why, out.unjudged...)

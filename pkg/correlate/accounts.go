@@ -120,7 +120,7 @@ func accountRule(ds *Dataset) ruleDef {
 			if ds.badEvents != "" {
 				return StatusNotEvaluated, ds.badEvents
 			}
-			if !slices.ContainsFunc(ds.Events, func(r AccountRecord) bool { return r.Kind == events.KindLogin }) {
+			if !ds.loginsRead && !slices.ContainsFunc(ds.Events, func(r AccountRecord) bool { return r.Kind == events.KindLogin }) {
 				return StatusNotEvaluated, "needs login events (gpuwarden events), and the input holds none"
 			}
 			return StatusEvaluated, ""

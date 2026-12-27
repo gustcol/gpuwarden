@@ -100,6 +100,21 @@ the text of the GitHub release. The version rules are in
   `mlxconfig` and reports BlueField cards that trust their host (GPW-085), are
   in NIC mode (GPW-086) or leave RShim to a restricted host (GPW-087). Not
   tried on a real card. See [BlueField cards](docs/GUIDE.md#bluefield-cards).
+- `gpuwarden collect` runs the `events` and `flows` converters and a read-only
+  read of pods and Jobs from one configuration file, and writes a folder per
+  run with a manifest of what is complete (`docs/COLLECT.md`). Manifests in
+  `deploy/collect/` grant get and list on pods and Jobs only.
+- `gpuwarden events --from node` counts it as not judged, and so exits 3, when
+  no `--cadvisor` series has two samples or `--cgroup-root` holds no cgroup of
+  Kubernetes or Slurm. Before, both gave no record without saying why.
+- `gpuwarden correlate --collection <run folder>` reads such a run, its event
+  files too, and exits 3 when a source failed, is partial or is missing.
+- With a collection, XLR-007 and XLR-030 are always listed. Without a login or
+  node source they read `not evaluated`, which alone does not change the exit
+  code. A source that a collector loses between runs marks the run incomplete.
+- `gpuwarden correlate` reads input files with the same content once, and says
+  which. Before, a file given twice was counted twice.
+- Text of a `kubectl` error in a log is escaped and cut at 300 bytes.
 - `gpuwarden scan --slurm-dir` reads `pam.d`, `sshd_config` and `access.conf`
   saved from a compute node and reports logins without a job (GPW-120), sessions
   that can run outside the job (GPW-121) and a `pam_slurm_adopt` that lets users
@@ -173,6 +188,9 @@ the text of the GitHub release. The version rules are in
   how many there were.
 - Every `correlate --ocsf` run without `--events` has two more events, which
   say that XLR-007 and XLR-030 were not evaluated.
+- `gpuwarden events --from kube` no longer exits 3 for pods and Jobs with DRA
+  claims. Their `gpus` stays -1, which means unknown, and they are counted in a
+  note.
 - `gpuwarden attest verify` has now checked a real NVIDIA token, with claims
   version 4.0, from a rented VM with a confidential GPU. The code did not need a
   change. See [the lab notes](docs/GPU-LAB.md#session-3-confidential-gpu-vm).

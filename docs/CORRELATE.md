@@ -97,6 +97,41 @@ is the last column a `|` in it cannot shift the other fields, because a row
 is split into exactly as many fields as the header has; in any other position
 a row with too many fields is ambiguous and is left out and counted.
 
+### A collection
+
+Input files with the same content are read once, whatever they are called,
+with a note that names both. This holds for every record file, not for
+`--lists`, and not for `--sacct` files with a stated `--sacct-span`.
+
+`--collection <run folder>` reads one run of [`gpuwarden collect`](COLLECT.md):
+its flow, event and RDMA files, checked against the manifest. It may be repeated,
+once for each run. A run given twice counts once; two folders with one run id
+and different content are an error (exit 2). A source that failed or is partial, a file that is missing or
+changed, a file the manifest does not name, a folder without a manifest, and a
+gap between runs that state how often they happen each mark the layers
+concerned, and the run is incomplete (exit 3) even if every rule could run.
+What was read is still used. Each source gets a note with the runs it was read
+in and the time its records cover.
+
+Its event files are read as with `--events`: logins and jobs for XLR-007, and
+node records for XLR-030 and the network layer. With a collection both rules
+are always listed. XLR-007 needs an `sshd` source (read in full with no login
+in it, it counts as evaluated) or logins from somewhere else, such as a
+Kubernetes audit log. XLR-030 needs a `node` source. Without one the rule reads
+`not evaluated: this collection has no login source` (or node source), and that
+alone does not change the exit code. It was not checked.
+
+Runs are compared per collector. A source that a collector had and then does
+not have, also when it comes back later, marks the layers concerned as
+degraded. A source that was added is only a note, `judged from <time> on`. A
+collector that stops altogether shows as a gap, with `every` and only where
+another collector ran later.
+
+They are no scheduler layer, so
+give `sacct` output with `--sacct` too for the rules that need one. When a
+source of logins or jobs is missing, XLR-007 is degraded or not evaluated and
+says why.
+
 ## How the layers are joined
 
 Records are joined on:
