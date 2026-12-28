@@ -114,6 +114,11 @@ rule details and known limits.
   and logins to look for
   [stolen accounts](CORRELATE.md#stolen-accounts-xlr-007). No rule reads the
   process starts yet. It only knows what is in the files you saved.
+  `--from tetragon` reads the JSON export of
+  [Cilium Tetragon](events-schema.md#saved-records).
+- `gpuwarden flows --from hubble` turns a Cilium Hubble export into contacts
+  for `correlate --flows`: who talked to whom, without byte counts. See
+  [Hubble input](flows-schema.md#hubble-input).
 - `gpuwarden send` delivers the `--ocsf` file of `scan`, `anomaly` or
   `correlate` to an OpenTelemetry collector, Alertmanager or a webhook. It
   sends nothing without a target, and its exit code says whether delivery

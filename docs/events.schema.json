@@ -703,6 +703,11 @@
         "cgroup": {
           "type": "string",
           "description": "kubepods, slurm or host"
+        },
+        "end": {
+          "type": "string",
+          "format": "date-time",
+          "description": "When the process exited, when the source says so"
         }
       },
       "additionalProperties": false

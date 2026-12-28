@@ -69,6 +69,12 @@ func normalize(e *Event) {
 		}
 		e.Job = &j
 	}
+	if e.Proc != nil && e.Proc.End != nil {
+		p := *e.Proc
+		u := p.End.UTC()
+		p.End = &u
+		e.Proc = &p
+	}
 	if e.Heartbeat != nil && e.Heartbeat.Sources == nil {
 		h := *e.Heartbeat
 		h.Sources = map[string]string{}

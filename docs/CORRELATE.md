@@ -32,10 +32,13 @@ reads them.
 Every input is optional, but at least one is required. GPUWarden collects no
 flow records itself. For the Network Observability operator,
 `gpuwarden flows --from netobserv` converts an export
-([NetObserv input](flows-schema.md#netobserv-input)). For other sources you
+([NetObserv input](flows-schema.md#netobserv-input)), and
+`gpuwarden flows --from hubble` converts a Cilium Hubble export into contacts,
+which carry no byte counts ([Hubble input](flows-schema.md#hubble-input)). For
+other sources you
 have to write the small JSON lines format of
 [flows-schema.md](flows-schema.md) yourself. The NetObserv path was tried on
-exports of a lab cluster, the other on no real flow data.
+exports of a lab cluster, and so was the Hubble path.
 
 Flow records that are sampled, do not say whether they are, or come from a
 partial conversion make every rule that reads the network layer (XLR-002 to
@@ -188,6 +191,15 @@ against (S1 to S7).
 | XLR-004 | S5 traffic between unrelated tenants | scheduler, network | | a cluster flow whose two ends resolve to jobs or pods of different tenants, with no tenant in common and none of them in `--platform-tenants`. A job without account and user has no tenant and is not judged, and neither is a flow whose ends share a tenant only because several tenants hold one node |
 | XLR-005 | S7 telemetry stopped or contradicting | agent telemetry | scheduler, gpu, network, host | silence: a node with a pod inventory reports nothing for more than 3 minutes and more than 4 collection intervals, while flow records that lie inside the silence show traffic to or from it (network) and its pods (same UID) or Slurm jobs are there before and after (scheduler). The recording ends with the last telemetry round or flow, whichever is later. Contradiction: for 5 rounds or more, utilization of 10% or more is attributed to a pod while the agent lists GPU processes on the node but none in that pod, or the other way round: a process of a pod that requests a GPU holds a GPU device while usage is written for other pods but not for it. A [shared GPU](#shared-gpus-and-xlr-005) is left out of this |
 | XLR-030 | S2 CPU-only mining. Only with `--events` | CPU use records, scheduler, network | `--lists` | a pod or Slurm job used 90% of its CPU limit or more for 2 hours inside 6 hours (pauses do not reset this), held no GPU (no request or allocation, and no GPU process), and in that time either contacted a pool on your list (medium), or kept a connection to one outside address for an hour or longer that moved no more than 20 MiB an hour both ways (low). Without a known limit, a core or more for that long counts the same, only with one of those two connections, and pinned time too short by itself counts toward it. Busy CPUs alone are never reported |
+
+XLR-030 judges a quiet connection on the records that have both byte counts. A
+record with neither, such as a Hubble contact beside socket or NetObserv
+records, takes nothing from a finding. The finding says how many records it did
+not count, and the rule is degraded. A record with one count adds its bytes, as
+it may show a transfer. It can also count the same bytes a second time and push
+the connection over the limit: then there is no finding and the rule is
+degraded. If the counted records alone do not last long enough, the connection
+is not judged.
 
 **GPU load on a Slurm node.** With `gpuwarden agent --slurm-node` the usage
 records name no pod (`noPod`). XLR-002 judges a flat load in them for each GPU

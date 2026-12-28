@@ -34,6 +34,12 @@ the text of the GitHub release. The version rules are in
 
 ### Added
 
+- `gpuwarden flows --from hubble` reads a saved Cilium Hubble flow export and
+  writes contacts for `correlate --flows`. Hubble counts no bytes, so the new
+  record type `contact` has none, and XLR-003 is not evaluated on them.
+- `gpuwarden events --from tetragon` reads saved Tetragon process events.
+  Command lines, working directories and environment variables are not read.
+  A `proc` event has a new field `end`.
 - `gpuwarden agent --slurm-node` records GPU use on nodes without Kubernetes,
   with no pod known. `gpuwarden correlate` judges a flat load in it (XLR-002),
   puts it on a Slurm job only when the job cgroup of every process on the GPU
@@ -87,6 +93,12 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- XLR-030 dropped a finding about a quiet connection when one record of it had
+  no byte counts, as of a second source that counts none. The records with both
+  counts are now judged by themselves, the finding says how many records it did
+  not count, and the rule is degraded. A record with one count still adds its
+  bytes. When only that puts a connection over the limit, there is no finding,
+  and the rule is now degraded and says why.
 - `gpuwarden correlate` could give different output for the same input: a
   finding listed other example records from one run to the next, and a note that
   names only some programs could name others. Findings, severities and

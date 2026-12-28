@@ -127,6 +127,8 @@ type Proc struct {
 	Binary       string `json:"binary,omitempty"`
 	ParentBinary string `json:"parentBinary,omitempty"`
 	Cgroup       string `json:"cgroup,omitempty"` // kubepods, slurm, host
+	// End is when the process exited, when the source says so.
+	End *time.Time `json:"end,omitempty"`
 }
 
 // RDMACounter is one port counter of an RDMA device.
@@ -185,6 +187,9 @@ func (e Event) Validate() error {
 	times := []*time.Time{&e.Time}
 	if e.Job != nil {
 		times = append(times, e.Job.Submit, e.Job.Start, e.Job.End)
+	}
+	if e.Proc != nil {
+		times = append(times, e.Proc.End)
 	}
 	for _, t := range times {
 		// encoding/json cannot write a year outside this range.

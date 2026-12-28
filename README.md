@@ -96,6 +96,8 @@ each one can't see. In short:
 | Prometheus | `scan --metrics` and a small exporter, with example alerts and a [Grafana dashboard](docs/INTEGRATIONS.md#grafana-dashboard) |
 | NVIDIA AI Cluster Runtime | GPUWarden as a validator, run in AICR v1.5.0 on kind without GPUs |
 | NetObserv | `gpuwarden flows` converts its Kafka or Loki export for `correlate`. Tried on a lab cluster |
+| Cilium Hubble | `gpuwarden flows` reads its flow export for `correlate`: tenant contact, no byte counts. Tried on kind |
+| Cilium Tetragon | `gpuwarden events` reads its saved process events, without command lines. Tried on kind |
 | NVIDIA AI Cloud Validation Suite | GPUWarden as a step in the suite |
 | Kubernetes admission, Kyverno, Compliance Operator | [Five single-object checks](docs/GUIDE.md#admission-and-compliance-policies) as policies. The first two tried on kind, the third on a single-node OKD 4.20 cluster |
 | Meta GCM | `node-check` as a [GCM health check](docs/INTEGRATIONS.md#inside-meta-gcm), tried in a container with made-up node data |

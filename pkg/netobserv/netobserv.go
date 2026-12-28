@@ -204,13 +204,12 @@ func New(o Options) *Converter {
 		names: map[string]string{}, ends: map[end]*end{}, backends: map[tuple]backend{}, talks: map[connection]talk{}}
 }
 
-// Read reads one input of JSON lines. An error means the input cannot be
-// used at all and the conversion has to stop.
-func (c *Converter) Read(r io.Reader) error {
+// ReadLines calls f for every line that is not blank, without the space around
+// it. long says that the line is over 1 MiB and was not kept.
+func ReadLines(r io.Reader, f func(n int, line []byte, long bool) error) error {
 	lr := &io.LimitedReader{R: r, N: MaxInputBytes + 1}
 	br := bufio.NewReaderSize(lr, 64<<10)
 	var buf []byte
-	before := c.stats.Read
 	for n := 1; ; n++ {
 		buf = buf[:0]
 		long := false
@@ -234,17 +233,30 @@ func (c *Converter) Read(r io.Reader) error {
 			return fmt.Errorf("input is larger than %d MiB; split it", MaxInputBytes>>20)
 		}
 		if line := bytes.TrimSpace(buf); long || len(line) > 0 {
-			if aerr := c.add(line, long); aerr != nil {
-				return fmt.Errorf("line %d: %w", n, aerr)
+			if ferr := f(n, line, long); ferr != nil {
+				return ferr
 			}
 		}
 		if err == io.EOF {
-			if c.stats.Read-before == logcliLimit {
-				c.stats.AtLogcliLimit++
-			}
 			return nil
 		}
 	}
+}
+
+// Read reads one input of JSON lines. An error means the input cannot be
+// used at all and the conversion has to stop.
+func (c *Converter) Read(r io.Reader) error {
+	before := c.stats.Read
+	err := ReadLines(r, func(n int, line []byte, long bool) error {
+		if aerr := c.add(line, long); aerr != nil {
+			return fmt.Errorf("line %d: %w", n, aerr)
+		}
+		return nil
+	})
+	if err == nil && c.stats.Read-before == logcliLimit {
+		c.stats.AtLogcliLimit++
+	}
+	return err
 }
 
 func (c *Converter) add(line []byte, long bool) error {

@@ -45,7 +45,7 @@ func samples() []Event {
 		DstClass: "public", DstName: "host.test", OpenSeconds: 10, PeerNamespace: "tenant-b", PeerPod: "p", PeerTenant: "tenant-b",
 		Verdict: "forwarded", Bytes: ptr(uint64(0)), BytesReceived: ptr(uint64(0)), Packets: ptr(uint64(3)), Connections: 1, WindowSeconds: 60}
 	proc := base(KindProc, "tetragon")
-	proc.Proc = &Proc{PID: 10, PPID: 1, UID: ptr(0), Binary: "/usr/bin/python", ParentBinary: "/bin/sh", Cgroup: "kubepods"}
+	proc.Proc = &Proc{PID: 10, PPID: 1, UID: ptr(0), Binary: "/usr/bin/python", ParentBinary: "/bin/sh", Cgroup: "kubepods", End: &proc.Time}
 	ctr := base(KindRDMACounter, "rdma_sysfs")
 	ctr.RDMACounter = &RDMACounter{Device: "mlx5_0", Port: 1, Group: "counters", Name: "port_rcv_data", Value: math.MaxUint64}
 	res := base(KindRDMAResource, "rdma_tool")

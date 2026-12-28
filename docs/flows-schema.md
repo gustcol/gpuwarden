@@ -7,10 +7,11 @@ JSON object per line, UTF-8. The machine-readable schema is
 GPUWarden has no collector that writes this format. It is a small format of
 our own, defined so that the cross-layer rules have a network layer to read.
 `gpuwarden flows` converts exports of the Network Observability operator into
-it, see [NetObserv input](#netobserv-input). For any other source (conntrack
+it, see [NetObserv input](#netobserv-input), and Hubble exports into contacts,
+see [Hubble input](#hubble-input). For any other source (conntrack
 accounting, switch flow export) you have to convert it yourself. The NetObserv
 conversion has run on exports of a lab cluster
-([what ran](#what-has-run)). No other source was tried.
+([what ran](#what-has-run)).
 
 A record says that a source exchanged bytes with a peer during an interval.
 The source is a pod (`node`, `namespace`, `pod`) or, without a pod, the node
@@ -21,7 +22,7 @@ of a conversation may be written, the rules merge them.
 | Field | Type | Notes |
 |---|---|---|
 | `schemaVersion` | string | `"1"`, required |
-| `type` | string | `"flow"`, required |
+| `type` | string | `"flow"` or `"contact"`, required. A contact is from a source that counts no bytes. It has no `bytesOut` and `bytesIn`, which is not the same as 0 |
 | `time` | string | start of the interval, RFC 3339, required |
 | `durationSeconds` | number | length of the interval, 0 to 86400. Left out means 0: the record is an instant at `time`. Which job or tenant had the node is then judged at that instant only, so a writer that sums an interval must give its length, or traffic that ran into the next job can be put on the one before. XLR-003 spreads a record longer than an hour evenly over its duration, adds it to every window it overlaps, and counts it as not judged when it holds more than the limit in total. XLR-005 only counts a record that lies inside a silence as proof that the node was up |
 | `node` | string | node of the source, required. Spell it as the agent and `sacct` do |
@@ -33,7 +34,7 @@ of a conversation may be written, the rules merge them.
 | `peerNode` | string | for a cluster peer, its node |
 | `peerNamespace`, `peerPod` | string | for a cluster peer that is a pod. Both or neither |
 | `protocol` | string | for example `tcp` |
-| `bytesOut` | integer | bytes from the source to the peer, 0 to 2^50. Leave it out when the source does not count bytes: it then means unknown, not 0 |
+| `bytesOut` | integer | bytes from the source to the peer, 0 to 2^50. Leave it out when the source does not count bytes: it then means unknown, not 0. A `contact` must leave it out |
 | `bytesIn` | integer | bytes from the peer to the source, the same |
 | `sampling` | integer | optional. `1`: every packet was counted. Above 1: one packet or record in that many, so the counters are lower bounds and whole flows may be missing. `0`: the writer does not know. Left out: nothing is stated, and the record is taken as it is. Up to 2^30 |
 | `partial` | boolean | optional. A converter sets it when it could not use some of its input |
@@ -47,6 +48,13 @@ What the rules use:
 - XLR-004 resolves both ends of a cluster flow to jobs or pods. A cluster
   flow whose peer carries neither `peerNode` nor `peerPod` cannot be resolved
   and is counted as not judged.
+- Contacts give XLR-004 and XLR-005 what they need. XLR-004 is degraded when
+  it finds contacts between tenants, because a small one cannot be told from a
+  large one. XLR-003 is not evaluated
+  when every record is a contact, and degraded when some to outside peers are.
+  XLR-002 does not
+  check a contact for small regular flows and is reported as degraded. A
+  gpuwarden build from before `contact` refuses the file.
 - XLR-005 takes a flow whose `node` or `peerNode` is a silent node, and whose
   interval lies inside the silence, as a sign that the node was up. Hourly
   totals cannot show that for a silence of 45 minutes.
@@ -381,6 +389,99 @@ Other reasons listed in the summary, such as multicast peers, still give exit 3.
   million records need about 2 GiB of memory (1.7 GiB measured on synthetic
   records).
 - One cluster per run.
+
+## Hubble input
+
+```
+gpuwarden flows --from hubble --in node-a.log --in node-b.log --out contacts.jsonl
+gpuwarden correlate --telemetry agent.jsonl --flows contacts.jsonl --platform-tenants kube-system
+```
+
+Hubble says who talked to whom. It counts no bytes, so this finds contact
+between tenants (XLR-004) and not data theft (XLR-003 is not evaluated). The
+command is offline and read only.
+
+### Getting an export
+
+Either of these gives JSON lines the converter reads:
+
+- the [Hubble exporter](https://docs.cilium.io/en/stable/observability/hubble/configuration/export/)
+  of Cilium (Helm `hubble.export.static.enabled=true`). Take the file, and its
+  rotated copies, from the `cilium-agent` container of every node;
+- `hubble observe -o jsonpb` against Hubble Relay. It returns only what the
+  nodes still hold in their ring buffers, which is often a few minutes.
+
+An export of one node only is enough for traffic of its own pods. A peer pod on
+another node then has no node and is counted as not judged. Export filters and
+field masks of the exporter are not visible in the file: what they leave out is
+missing without a word.
+
+### How a flow is converted
+
+| Topic | Rule |
+|---|---|
+| Source | The pod end. Between two pods, the one that opened the connection (`is_reply`, else the higher port). Without a pod, the node |
+| Node | Learned from the flows seen on a pod's own node. A node peer's address is known from the flows that node saw. Not known: not judged |
+| Records | One per source, peer, pair of ports, protocol and minute, from the first to the last packet seen |
+| `peerScope` | `cluster` for a pod, node or ingress, `external` for Cilium's `world`. `--external-cidr` makes other peers that are not pods or nodes external. A peer in `--cluster-cidr` that Cilium names no pod or node for is not judged |
+| Verdicts | `DROPPED` and `ERROR` flows delivered nothing and are ignored. They do not remove the contact another node recorded. An attempt that a policy blocked therefore gives no finding, also one to a listed pool. The summary of the conversion counts the flows left out |
+| Node to node | One record when both nodes saw it |
+| Left out | Cilium health checks, multicast, socket events, agent and debug events |
+| Not read | The layer 7 part: paths, headers and DNS names. Labels only for Cilium's own `reserved:` and `cidr:` ones |
+| Host network pods | Cilium sees them as the node, so their traffic is node traffic |
+| `--node-traffic` | `include` (default), `ignore` or `report`, for traffic without a pod at either end |
+
+**A contact may be an attempt.** The node that sends records `FORWARDED`
+before the other end decides. Traffic that an ingress policy on another node
+then drops is still a contact, and XLR-004 can report it. Nothing got through,
+but something tried. For the same reason XLR-005 may take a node for reachable
+when others only tried to reach it.
+
+**Direction without `is_reply`.** The higher port counts as the one that
+opened. A pod that opens from a low port is then written as the peer. XLR-004
+joins both directions, so nothing is hidden.
+
+**After source NAT.** With kube-proxy replacement and iptables masquerading
+Cilium reports a packet a second time, with the pod's identity and labels, the
+node's address and no pod name. It is left out, and counted in the summary,
+when a named pod of the same identity, which the export must hold, on that node
+has a contact from the same source port to the same peer, port and protocol within a minute. Otherwise it
+is counted as a pod without a name and the run exits 3. In the lab every copy
+kept the source port. With BPF masquerading there is no copy.
+
+**Services.** Cilium reports the backend a service connection goes to. The line
+that still has the service address is a socket event and is ignored. A service
+address that shows up in another line, inside `--cluster-cidr`, has no pod or
+node and is not judged.
+
+**Egress gateway is not supported.** A second node then reports the pod's
+outgoing traffic, the pod's node can't be told, and the run exits 3.
+
+**Exit code of `correlate`.** On contacts alone XLR-003 is not evaluated, and
+XLR-002 and XLR-004 are degraded when there are outside peers or contacts
+between tenants, so the run exits 3.
+`--allow-skipped` accepts that. To have XLR-003 evaluated, give `correlate`
+records with byte counts too, for example from NetObserv.
+
+Exit 3 means something is missing: Hubble reported lost events or a node it
+could not read, a line was cut or is not a Hubble event, a pod or node could
+not be placed, or nothing was written. The output is then marked `partial`.
+`--allow-skipped` accepts it.
+
+### What has run
+
+A kind cluster with a control plane and one worker, Cilium 1.20.6, the static
+exporter and `hubble observe` against the relay, curl and nginx pods in two
+namespaces. The exports converted with exit 0. The same cluster was also run
+with kube-proxy replacement, once with iptables and once with BPF
+masquerading. Lost events and unreachable
+nodes did not happen there and are tested on made-up lines only. Not tried:
+ClusterMesh, IPv6 traffic between pods, L7 policy,
+encryption, and a cluster of real size.
+
+Formats:
+[observer.proto](https://github.com/cilium/cilium/blob/v1.20.6/api/v1/observer/observer.proto),
+[flow.proto](https://github.com/cilium/cilium/blob/v1.20.6/api/v1/flow/flow.proto).
 
 ## Changes
 

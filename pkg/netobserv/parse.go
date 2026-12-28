@@ -143,9 +143,9 @@ func (f fields) text(key string) (string, bool) {
 	return s, err == nil
 }
 
-// kubeName accepts what Kubernetes accepts as an object name, so that nothing
+// KubeName accepts what Kubernetes accepts as an object name, so that nothing
 // taken from input can carry a control character or an escape sequence.
-func kubeName(s string) bool {
+func KubeName(s string) bool {
 	if len(s) > maxName {
 		return false
 	}
@@ -167,7 +167,7 @@ func (f fields) end(side string) (end, string) {
 	e.ns, ok[1] = f.text(side + "K8S_Namespace")
 	e.name, ok[2] = f.text(side + "K8S_Name")
 	e.node, ok[3] = f.text(side + "K8S_HostName")
-	if ok != [4]bool{true, true, true, true} || !kubeName(e.ns) || !kubeName(e.name) || !kubeName(e.node) {
+	if ok != [4]bool{true, true, true, true} || !KubeName(e.ns) || !KubeName(e.name) || !KubeName(e.node) {
 		return end{}, reasonName
 	}
 	if e.kind == "" && (e.name != "" || e.ns != "") {

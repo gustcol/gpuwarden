@@ -104,6 +104,27 @@ type Flow struct {
 	Ref Ref `json:"-"`
 }
 
+// Flow record types.
+const (
+	TypeFlow    = "flow"
+	TypeContact = "contact"
+)
+
+// MarshalJSON leaves the byte counts out of a contact, a record of a source
+// that counts no bytes. A build from before the type refuses the file, so that
+// none reads it as a transfer of 0 bytes.
+func (f Flow) MarshalJSON() ([]byte, error) {
+	type plain Flow
+	if f.Type != TypeContact {
+		return json.Marshal(plain(f))
+	}
+	return json.Marshal(struct {
+		plain
+		BytesOut *int64 `json:"bytesOut,omitempty"`
+		BytesIn  *int64 `json:"bytesIn,omitempty"`
+	}{plain: plain(f)})
+}
+
 // Peer scopes.
 const (
 	ScopeCluster  = "cluster"
@@ -905,6 +926,9 @@ func ReadFlows(r io.Reader, src int) ([]Flow, error) {
 		if !f.NoIn {
 			f.BytesIn = *rec.BytesIn
 		}
+		if f.Type == TypeContact && (rec.BytesOut != nil || rec.BytesIn != nil) {
+			return nil, fmt.Errorf("line %d: a contact record has no byte counts", n)
+		}
 		if err := checkFlow(f); err != nil {
 			return nil, fmt.Errorf("line %d: %w", n, err)
 		}
@@ -925,8 +949,8 @@ func checkFlow(f Flow) error {
 	switch {
 	case f.SchemaVersion != FlowSchemaVersion:
 		return fmt.Errorf("schemaVersion is not supported (want %q)", FlowSchemaVersion)
-	case f.Type != "flow":
-		return errors.New(`type must be "flow"`)
+	case f.Type != TypeFlow && f.Type != TypeContact:
+		return errors.New(`type must be "flow" or "contact"`)
 	case f.Time.IsZero() || f.Node == "":
 		return errors.New("record has no time or no node")
 	case f.PeerScope != ScopeCluster && f.PeerScope != ScopeExternal:
