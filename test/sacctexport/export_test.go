@@ -463,24 +463,24 @@ func TestOldWorkFoldersAreRemoved(t *testing.T) {
 	dir := outDir(t)
 	elsewhere := outDir(t)
 	old := time.Now().Add(-72 * time.Hour)
-	for _, n := range []string{".export.killed", ".export.newone"} {
+	for _, n := range []string{".gpuwarden-export.killed", ".gpuwarden-export.newone", ".export.theirs"} {
 		mkdir(t, filepath.Join(dir, n), 0o700)
 		if err := os.WriteFile(filepath.Join(dir, n, "table"), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, p := range []string{filepath.Join(dir, ".export.killed"), elsewhere} {
+	for _, p := range []string{filepath.Join(dir, ".gpuwarden-export.killed"), filepath.Join(dir, ".export.theirs"), elsewhere} {
 		if err := os.Chtimes(p, old, old); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := os.Symlink(elsewhere, filepath.Join(dir, ".export.linked")); err != nil {
+	if err := os.Symlink(elsewhere, filepath.Join(dir, ".gpuwarden-export.linked")); err != nil {
 		t.Fatal(err)
 	}
 	if r := export(t, dir, noon, ""); r.code != 0 {
 		t.Fatalf("exit %d %s", r.code, r.msg)
 	}
-	want := []string{".export.linked", ".export.newone", "sacct-2026-03-01.txt", "sacct-2026-03-02.txt"}
+	want := []string{".export.theirs", ".gpuwarden-export.linked", ".gpuwarden-export.newone", "sacct-2026-03-01.txt", "sacct-2026-03-02.txt"}
 	if !slices.Equal(files(t, dir), want) {
 		t.Errorf("%v", files(t, dir))
 	}

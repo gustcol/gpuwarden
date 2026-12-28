@@ -14,18 +14,26 @@
 set -euo pipefail
 PREFIX=gw-slurmlab
 NODES="ctl login gpu1 gpu2"
+LABEL=gpw-lab=slurm-rehearsal
 
 down() {
-  local n
-  for n in $NODES admin; do docker rm -f "$PREFIX-$n" >/dev/null 2>&1 || true; done
-  docker network rm "$PREFIX-net" >/dev/null 2>&1 || true
-  docker image rm "$PREFIX-img" >/dev/null 2>&1 || true
+  # Only what carries the label of this script.
+  local ids
+  ids="$(docker ps -aq --filter "label=$LABEL")" || { echo "could not list the containers, nothing was deleted" >&2; return 1; }
+  # shellcheck disable=SC2086 # a list of ids
+  [ -z "$ids" ] || docker rm -f $ids >/dev/null
+  ids="$(docker network ls -q --filter "label=$LABEL")" || return 1
+  # shellcheck disable=SC2086 # a list of ids
+  [ -z "$ids" ] || docker network rm $ids >/dev/null
+  ids="$(docker image ls -q --filter "label=$LABEL")" || return 1
+  # shellcheck disable=SC2086 # a list of ids
+  [ -z "$ids" ] || docker image rm $ids >/dev/null
 }
 
 up() {
   local bin="${1:-}" node_bin="${2:-}" n mem cpus ip root hosts=""
   root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
-  docker build -q -t "$PREFIX-img" - <<'DOCKERFILE'
+  docker build -q --label "$LABEL" -t "$PREFIX-img" - <<'DOCKERFILE'
 FROM ubuntu:24.04
 ENV container=docker
 RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
@@ -34,13 +42,13 @@ RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
 DOCKERFILE
-  docker network create "$PREFIX-net" >/dev/null
-  docker run -d --name "$PREFIX-admin" --network "$PREFIX-net" --memory 1g --cpus 2 --tmpfs /run --tmpfs /run/lock \
+  docker network create --label "$LABEL" "$PREFIX-net" >/dev/null
+  docker run -d --label "$LABEL" --name "$PREFIX-admin" --network "$PREFIX-net" --memory 1g --cpus 2 --tmpfs /run --tmpfs /run/lock \
     --cap-add SYS_ADMIN --security-opt writable-cgroups=true --security-opt seccomp=unconfined --security-opt apparmor=unconfined "$PREFIX-img" >/dev/null
   docker exec "$PREFIX-admin" sh -c 'mkdir -p -m 700 /root/.ssh /work/kit && ssh-keygen -q -t ed25519 -N "" -C gpw-rehearsal -f /root/.ssh/id_ed25519'
   for n in $NODES; do
     case "$n" in ctl) mem=8g cpus=6 ;; *) mem=3g cpus=2 ;; esac
-    docker run -d --name "$PREFIX-$n" --hostname "rented-$n" --network "$PREFIX-net" --memory "$mem" --cpus "$cpus" \
+    docker run -d --label "$LABEL" --name "$PREFIX-$n" --hostname "rented-$n" --network "$PREFIX-net" --memory "$mem" --cpus "$cpus" \
       --cgroupns=private --security-opt writable-cgroups=true --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
       --security-opt systempaths=unconfined --cap-add SYS_ADMIN --cap-add NET_ADMIN --cap-add BPF --cap-add PERFMON --cap-add SYS_RESOURCE --cap-add SYS_NICE --cap-add SYS_PTRACE \
       --tmpfs /run --tmpfs /run/lock --device-cgroup-rule "c 1:7 rwm" "$PREFIX-img" >/dev/null

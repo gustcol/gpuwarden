@@ -234,7 +234,7 @@ step_slurm_build() {
   local src="$LAB_HOME/slurm-src"
   if [ ! -x "$SLURM_PREFIX/sbin/slurmd" ] || ! "$SLURM_PREFIX/sbin/slurmd" -V | grep "$SLURM_VERSION" >/dev/null || [ ! -f "$LAB_HOME/slurm-dist.tgz" ]; then
     fetch "$SLURM_URL" "$SLURM_SHA" "$DL/slurm-$SLURM_VERSION.tar.bz2" || fail "no Slurm source"
-    rm -rf "$src"; mkdir -p "$src"
+    set_aside "$src"; mkdir -p "$src"
     run tar -C "$src" --strip-components=1 -xjf "$DL/slurm-$SLURM_VERSION.tar.bz2"
     (
       cd "$src"
@@ -294,9 +294,9 @@ CREATE USER IF NOT EXISTS 'slurm'@'localhost' IDENTIFIED BY '$pw';
 GRANT ALL ON slurm_acct_db.* TO 'slurm'@'localhost';
 SQL
   mkdir -p /etc/slurm /var/log/slurm
-  rm -f /etc/slurm/slurmdbd.conf
   # A new file: writing into an old one keeps its mode, and slurmdbd insists on 600.
-  rm -f /etc/slurm/slurmdbd.conf
+  # The old one is moved, not deleted: it may not be this kit's.
+  set_aside /etc/slurm/slurmdbd.conf
   (umask 077 && cat >/etc/slurm/slurmdbd.conf <<CONF
 AuthType=auth/munge
 DbdHost=gpw-ctl

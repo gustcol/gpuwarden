@@ -67,7 +67,8 @@ pf_sev_guest() {
 install_go() {
   [ -x "$LAB_HOME/go/bin/go" ] && "$LAB_HOME/go/bin/go" version | grep "go$GO_VERSION " >/dev/null && return 0
   fetch "$GO_URL" "$GO_SHA" "$DL/go$GO_VERSION.tar.gz"
-  rm -rf "$LAB_HOME/go"
+  # Moved, not deleted: LAB_HOME is the operator's choice.
+  set_aside "$LAB_HOME/go"
   tar -C "$LAB_HOME" -xzf "$DL/go$GO_VERSION.tar.gz"
 }
 

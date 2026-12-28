@@ -35,12 +35,18 @@ if [ -z "$NODE" ]; then
 fi
 GPUS="$(kc get node "$NODE" -o 'jsonpath={.status.allocatable.nvidia\.com/gpu}')"
 [ "$GPUS" = 1 ] || { echo "node $NODE offers '${GPUS}' nvidia.com/gpu, this needs exactly 1" >&2; exit 2; }
+# A lookup that fails (forbidden, refused, timed out) is not "not there": the
+# cleanup below deletes these.
 for have in "crd/$CRD" "namespace/$NS" "namespace/$TENANT"; do
-  if kc get "$have" >/dev/null 2>&1; then echo "$have is there already, not touching this cluster" >&2; exit 2; fi
+  found="$(kc get "$have" --ignore-not-found -o name)" || { echo "cannot tell whether $have exists, not touching this cluster" >&2; exit 2; }
+  if [ -n "$found" ]; then
+    echo "$have is there already, not touching this cluster. Look: kubectl get $have -o yaml. Delete it, if it is yours: kubectl delete $have" >&2
+    exit 2
+  fi
 done
 # Cleanup removes both taints, so one that is there already is someone else's.
 taints() { kc get node "$NODE" -o 'jsonpath={range .spec.taints[*]}{.key}{"\n"}{end}'; }
-HAVE="$(taints)"
+HAVE="$(taints)" || { echo "cannot read the taints of node $NODE, not touching this cluster" >&2; exit 2; }
 for t in "$TAINT" "$BRIDGE"; do
   if grep -qxF "$t" <<<"$HAVE"; then echo "node $NODE has the taint $t already, not touching this cluster" >&2; exit 2; fi
 done
@@ -48,11 +54,25 @@ done
 RUNTIME=""
 if [ "${GPW081_FAKE:-0}" != 1 ] && kc get runtimeclass nvidia >/dev/null 2>&1; then RUNTIME="runtimeClassName: nvidia"; fi
 
+# Only what this run created is deleted. Each flag is set after its create.
+MADE_NS=()
+MADE_CRD=0
 cleanup() {
-  local rc=$? left t
+  local rc=$? left t ns
   set +e
-  kc delete namespace "$NS" "$TENANT" --ignore-not-found --wait=true
-  kc delete crd "$CRD" --ignore-not-found
+  for ns in ${MADE_NS[@]+"${MADE_NS[@]}"}; do
+    kc delete namespace "$ns" --ignore-not-found --wait=true ||
+      { echo "WARNING: delete namespace $ns by hand: kubectl delete namespace $ns" >&2; rc=1; }
+  done
+  if [ "$MADE_CRD" = 1 ]; then
+    # Deleting the definition deletes every NodeSet, also one of somebody else.
+    if left="$(kc get nodesets.slinky.slurm.net -A -o name)" && [ -z "$left" ]; then
+      kc delete crd "$CRD" --ignore-not-found || rc=1
+    else
+      echo "WARNING: $CRD is left: a NodeSet is left, or they could not be listed. Look: kubectl get nodesets.slinky.slurm.net -A. Delete it, if none is left: kubectl delete crd $CRD" >&2
+      rc=1
+    fi
+  fi
   # One at a time: kubectl removes none when one of them is not there.
   for t in "$TAINT" "$BRIDGE"; do kc taint node "$NODE" "$t-" >/dev/null 2>&1; done
   if ! left="$(taints)"; then left="$TAINT"$'\n'"$BRIDGE"; fi
@@ -68,7 +88,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-kc apply -f - <<YAML
+# create, not apply: it fails when the object is there, so nothing is adopted.
+# A create that fails without saying whether it worked is left for a person.
+failed() { echo "could not create $1. If it is there now, look before you delete it: kubectl get $1 -o yaml" >&2; exit 1; }
+kc create -f - <<YAML || failed "crd/$CRD"
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata: {name: $CRD}
@@ -82,15 +105,12 @@ spec:
       storage: true
       schema:
         openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}
----
-apiVersion: v1
-kind: Namespace
-metadata: {name: $NS}
----
-apiVersion: v1
-kind: Namespace
-metadata: {name: $TENANT}
 YAML
+MADE_CRD=1
+for ns in "$NS" "$TENANT"; do
+  kc create namespace "$ns" >/dev/null || failed "namespace/$ns"
+  MADE_NS+=("$ns")
+done
 kc wait --for=condition=Established "crd/$CRD" --timeout=60s
 kc apply -f - <<YAML
 apiVersion: slinky.slurm.net/v1beta1

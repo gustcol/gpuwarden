@@ -38,7 +38,9 @@ done
 [ -f lab/e2-tenants.yaml ] && [ -f lab/e4-broken.yaml ] || { echo "error: run this from the repository root" >&2; exit 2; }
 
 # Refuse to touch a cluster that already has this name.
-existing=$(kind get clusters 2>/dev/null || true)
+# A list that cannot be read is not an empty one: the cleanup below would delete
+# a cluster of this name.
+existing=$(kind get clusters) || { echo "error: could not list the kind clusters" >&2; exit 1; }
 if grep -qx "$CLUSTER" <<<"$existing"; then
   echo "error: a kind cluster named $CLUSTER already exists; set CLUSTER to another name" >&2
   exit 2
@@ -48,13 +50,21 @@ workdir="$(mktemp -d)"
 export KUBECONFIG="$workdir/kubeconfig"
 
 cleanup() {
+  local rc=$?
   if [ "${KEEP:-0}" = "1" ]; then
     echo "KEEP=1: cluster $CLUSTER left running. Use KUBECONFIG=$KUBECONFIG"
     echo "Delete it with: kind delete cluster --name $CLUSTER --kubeconfig $KUBECONFIG"
     return
   fi
-  kind delete cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG" >/dev/null 2>&1 || true
+  if ! kind delete cluster --name "$CLUSTER" --kubeconfig "$KUBECONFIG" >/dev/null 2>&1; then
+    echo "the kind cluster $CLUSTER is still there. Look with: docker ps -a --filter name=$CLUSTER-" >&2
+    echo "Delete it with: kind delete cluster --name $CLUSTER" >&2
+    echo 'Docker may say "could not kill container: tried to kill container, but did not receive an exit' >&2
+    echo 'event". Try the delete again later: that has worked.' >&2
+    [ "$rc" != 0 ] || rc=1
+  fi
   rm -rf "$workdir"
+  exit "$rc"
 }
 trap cleanup EXIT
 

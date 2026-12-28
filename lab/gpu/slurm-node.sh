@@ -125,8 +125,8 @@ node_dcgm() {
   have docker || apt_install docker.io
   run nvidia-ctk runtime configure --runtime=docker
   run systemctl restart docker
-  docker rm -f gpw-dcgm >/dev/null 2>&1 || true
-  run docker run -d --name gpw-dcgm --restart unless-stopped --gpus all --cap-add SYS_ADMIN \
+  dcgm_rm
+  run docker run -d --name gpw-dcgm --label gpw-lab=slurm --restart unless-stopped --gpus all --cap-add SYS_ADMIN \
     -p 127.0.0.1:9400:9400 "$IMAGE_DCGM_EXPORTER" -c 5000
   until_ok 120 dcgm_answers || {
     echo "dcgm-exporter does not answer: one restart"

@@ -34,7 +34,79 @@ mkpod() {
 quota() { # NS KEY VALUE
   printf -- '---\napiVersion: v1\nkind: ResourceQuota\nmetadata: {name: q, namespace: %s}\nspec: {hard: {"%s": "%s"}}\n' "$1" "$2" "$3"
 }
+# absent KIND NAME [NAMESPACE]: stop unless a lookup that works shows that it is
+# not there. What a step installs it also removes, so it may not be there before.
+absent() {
+  local found
+  found="$(kc ${3:+-n "$3"} get "$1" "$2" --ignore-not-found -o name)" ||
+    cant "cannot tell whether $1 $2 exists, so nothing was changed"
+  [ -z "$found" ] ||
+    fail "$1 $2 exists already, so this step changed nothing. Look: kubectl ${3:+-n $3 }get $1 $2 -o yaml. ${ROOM_FIRST:-}Delete it, if it is left over from this lab: kubectl ${3:+-n $3 }delete $1 $2"
+}
+# no_crds GROUP: the same for every definition of an API group.
+no_crds() {
+  local found
+  found="$(kc get crd -o name)" || cant "cannot list the custom resource definitions, so nothing was changed"
+  found="$(grep -E "[./]${1//./\\.}\$" <<<"$found" || true)"
+  [ -z "$found" ] ||
+    fail "definitions of $1 exist already, so this step changed nothing: $(tr '\n' ' ' <<<"$found"). ${ROOM_FIRST:-}Delete them, if they are left over from this lab: kubectl delete $(tr '\n' ' ' <<<"$found")"
+}
+# label_state NODE KEY: "-" when the node does not have the label, "=VALUE" when
+# it does. Fails when the node cannot be read.
+label_state() {
+  kc get node "$1" -o json | python3 -I -c 'import json,sys
+labels = json.load(sys.stdin)["metadata"].get("labels") or {}
+print("=" + labels[sys.argv[1]] if sys.argv[1] in labels else "-")' "$2"
+}
+# The labels a step will change, as "node|key|state before|values the step sets".
+SAVED_LABELS=()
+# label_room NODE KEY ALLOWED [SETS...]: before the trap of a step. Stops when
+# the node cannot be read, or has the label with a value other than ALLOWED:
+# what is there then is somebody's. Keeps what is there for labels_back.
+label_room() {
+  local node="$1" key="$2" allowed="$3" state back="$2-"
+  shift 3
+  # Removing this label does not turn MIG off; the value all-disabled does.
+  [ "$key" != nvidia.com/mig.config ] || back="$key=all-disabled --overwrite"
+  state="$(label_state "$node" "$key")" || cant "cannot read node $node, so nothing was changed"
+  [ "$state" = - ] || [ "$state" = = ] || [ "$state" = "=$allowed" ] ||
+    fail "node $node has the label $key=${state#=} already, which this step would change: nothing was changed. If a killed run of this lab left it: kubectl label node $node $back"
+  SAVED_LABELS+=("$node|$key|$state|$*")
+}
+# Writes back what label_room saw. A value the step did not set was written by
+# somebody else during the run, and stays.
+labels_back() {
+  local entry node key before sets now
+  for entry in ${SAVED_LABELS[@]+"${SAVED_LABELS[@]}"}; do
+    IFS='|' read -r node key before sets <<<"$entry"
+    if ! now="$(label_state "$node" "$key")"; then
+      note "cannot read node $node, so its label $key is left (before the run: $before)"
+      continue
+    fi
+    [ "$now" != "$before" ] || continue
+    if [[ $now != =* ]] || [[ " $sets " != *" ${now#=} "* ]]; then
+      note "the label $key of node $node was changed during the run and is left ($now now, $before before)"
+    elif [ "$before" = - ]; then
+      kc label node "$node" "$key-" || note "could not remove the label: kubectl label node $node $key-"
+    else
+      kc label node "$node" "$key=${before#=}" --overwrite ||
+        note "could not put the label back: kubectl label node $node $key=${before#=} --overwrite"
+    fi
+  done
+}
+# A namespace of the lab that exists without the lab's label is somebody's: an
+# apply would label it, and clean_rules would then delete it.
+rules_room() { # FILE
+  local ns found
+  for ns in $(sed -n '/^kind: Namespace$/{n;s/^metadata: {name: \([^,}]*\).*/\1/p;}' "$1" | sort -u); do
+    found="$(kc get namespace "$ns" --ignore-not-found -o 'jsonpath={.metadata.name}:{.metadata.labels.gpw-lab}')" ||
+      cant "cannot tell whether namespace $ns exists, so nothing was applied"
+    [ -z "$found" ] || [ "$found" = "$ns:rules" ] ||
+      fail "namespace $ns exists already and is not the lab's, so nothing was applied. Delete it, if it is yours: kubectl delete namespace $ns"
+  done
+}
 apply_yaml() { # FILE: a failed object is noted, the rest goes on
+  rules_room "$1"
   kc apply -f "$1" >>"$STEP_DIR/apply.log" 2>&1 || note "not every object of $(basename "$1") was accepted: $(grep -i 'error\|forbidden\|invalid' "$STEP_DIR/apply.log" | tail -n 2 | tr '\n' ' ')"
 }
 ready() { # NS POD...
@@ -193,6 +265,7 @@ YAML
 step_metrics() {
   local bad
   clean_rules
+  absent networkpolicy gpw-lab-exporter "$GPU_NS"
   trap 'kc -n "$GPU_NS" delete networkpolicy gpw-lab-exporter --ignore-not-found || true; clean_rules' EXIT
   kc -n "$GPU_NS" get svc nvidia-dcgm-exporter >/dev/null || cant "there is no nvidia-dcgm-exporter service"
   { ns_new gpw-a; G=1 mkpod gpw-a p; } >"$STEP_DIR/tenant.yaml"
@@ -229,7 +302,7 @@ node_offers() { [ "$(gpus_on "$1" "$2")" = "$3" ] && { [ "$2" != nvidia.com/gpu 
 wait_node() { until_ok 400 node_offers "$@" && sleep 20 && node_offers "$@"; }
 sharing_off() {
   clean_rules
-  kc label node "$N1" "$N2" nvidia.com/device-plugin.config- || true
+  labels_back
   kc patch clusterpolicies.nvidia.com/cluster-policy --type merge -p '{"spec":{"devicePlugin":{"config":null}}}' || true
   { wait_node "$N1" nvidia.com/gpu 1 && wait_node "$N2" nvidia.com/gpu 1; } || note "a node still advertises replicas"
   kc -n "$GPU_NS" delete configmap gpw-sharing --ignore-not-found || true
@@ -247,6 +320,13 @@ sharing_pods() { # RESOURCE TENANT...
 step_sharing() {
   local c="obj:ClusterPolicy/cluster-policy" b35 b36 b37 b48a b48b g35 g36 g48
   clean_rules
+  absent configmap gpw-sharing "$GPU_NS"
+  label_room "$N1" nvidia.com/device-plugin.config "" ts mps ts-renamed
+  label_room "$N2" nvidia.com/device-plugin.config "" ts mps ts-renamed
+  local had
+  had="$(kc get clusterpolicies.nvidia.com/cluster-policy -o 'jsonpath={.spec.devicePlugin.config.name}')" ||
+    cant "cannot read the ClusterPolicy, so nothing was changed"
+  [ -z "$had" ] || fail "the device plugin already has the config '$had', which this step would remove: nothing was changed"
   trap sharing_off EXIT
   sharing_apply || cant "could not set the sharing config"
   plugin_key "$N1" ts
@@ -292,16 +372,44 @@ mig_layout() {
   sleep 20
   until_ok 400 mig_state_is "$1" "$3"
 }
-mig_restore() {
-  clean_rules
-  mig_layout "$N2" all-disabled success || note "MIG state on $N2 is $(label_of "$N2" nvidia.com/mig.config.state): check nvidia-smi -mig there"
+# Before a MIG step changes anything. MIG is off then, so what the node offers
+# now is what it has to offer again afterwards.
+mig_before() {
+  MIG_GPUS="$(gpus_on "$N2")" || cant "cannot read node $N2, so nothing was changed"
+  [[ "$(label_of "$N2" nvidia.com/gpu.product)" != *-MIG-* ]] ||
+    fail "node $N2 offers MIG slices already: nothing was changed. If a killed run of this lab left them: kubectl label node $N2 nvidia.com/mig.config=all-disabled --overwrite"
 }
+mig_is_off() {
+  [ "$(gpus_on "$N2")" = "$MIG_GPUS" ] && [[ "$(label_of "$N2" nvidia.com/gpu.product)" != *-MIG-* ]]
+}
+# Turns MIG off and writes the label back. MIG_SET is the layout the step asked
+# for, worked out before the change: the node's labels differ while MIG is on.
+# Not zero when MIG is not confirmed off.
+mig_restore() {
+  local now off=0
+  clean_rules
+  now="$(label_state "$N2" nvidia.com/mig.config)" || now=unread
+  case "$now" in
+    "=$MIG_SET" | =all-disabled | -)
+      mig_layout "$N2" all-disabled success && until_ok 240 mig_is_off && off=1
+      ;;
+    *) ! mig_is_off || off=1 ;; # somebody else's layout is not touched
+  esac
+  labels_back
+  [ "$off" = 1 ] && return 0
+  note "MIG is not confirmed off on node $N2. Check nvidia-smi -mig there; to turn it off: kubectl label node $N2 nvidia.com/mig.config=all-disabled --overwrite"
+  return 1
+}
+mig_exit() { mig_restore || exit 1; }
 gpu_back() { [ "$(gpus_on "$N2")" = "${1:-1}" ]; }
 
 step_mig_state() {
   local bad
   clean_rules
-  trap mig_restore EXIT
+  MIG_SET=gpw-no-such-layout
+  label_room "$N2" nvidia.com/mig.config all-disabled all-disabled "$MIG_SET"
+  mig_before
+  trap mig_exit EXIT
   { ns_new gpw-a; NODE="$N2" G=1 mkpod gpw-a p; } >"$STEP_DIR/tenant.yaml"
   apply_yaml "$STEP_DIR/tenant.yaml"
   ready gpw-a p || cant "the tenant pod did not start"
@@ -312,14 +420,19 @@ step_mig_state() {
   until_ok 240 gpu_back || note "$N2 offers no GPU after the change"
   scan_to good
   result 049 "$bad" "$(judge good 049 "obj:Node/$N2")" "the failed state comes from a layout name that does not exist"
+  trap - EXIT
+  mig_restore || fail "GPW-049 ran, but MIG is not confirmed off on node $N2"
   rules_end
 }
 
 mig_profile() { if [ "${MIG_PROFILE:-}" ]; then echo "$MIG_PROFILE"; elif [ "$(label_of "$N2" nvidia.com/gpu.memory)" -ge 60000 ]; then echo all-1g.10gb; else echo all-1g.5gb; fi; }
 step_mig() {
   clean_rules
-  trap mig_restore EXIT
-  mig_layout "$N2" "$(mig_profile)" success || cant "the MIG layout was not applied (state $(label_of "$N2" nvidia.com/mig.config.state)). The kit does not reboot"
+  MIG_SET="$(mig_profile)"
+  label_room "$N2" nvidia.com/mig.config all-disabled all-disabled "$MIG_SET"
+  mig_before
+  trap mig_exit EXIT
+  mig_layout "$N2" "$MIG_SET" success || cant "the MIG layout was not applied (state $(label_of "$N2" nvidia.com/mig.config.state)). The kit does not reboot"
   until_ok 240 gpu_back 7 || cant "$N2 does not offer seven slices"
   {
     ns_new gpw-r057-bad; ns_new gpw-r057-good
@@ -330,6 +443,8 @@ step_mig() {
   { ready gpw-r057-bad p && ready gpw-r057-good p; } || cant "the pods did not get a slice"
   scan_to scan
   result 057 "$(judge scan 057 ns:gpw-r057-bad)" "$(judge scan 057 ns:gpw-r057-good)" "MIG slices on $N2"
+  trap - EXIT
+  mig_restore || fail "GPW-057 ran, but MIG is not confirmed off on node $N2"
   rules_end
 }
 
@@ -351,20 +466,63 @@ kueue_install() {
   kc apply --server-side -f "$DL/kueue.yaml" >"$STEP_DIR/kueue-install.log" 2>&1
   kc -n kueue-system rollout status deploy/kueue-controller-manager --timeout=300s
 }
-kueue_remove() { kc delete --ignore-not-found --wait=false -f "$DL/kueue.yaml" >/dev/null 2>&1 || true; }
+kueue_remove() {
+  kc delete --ignore-not-found --wait=true --timeout=150s -f "$DL/kueue.yaml" >/dev/null 2>&1 ||
+    note "could not remove all of Kueue: kubectl delete -f $DL/kueue.yaml"
+}
 kueue_queues() {
-  printf -- '---\napiVersion: kueue.x-k8s.io/v1beta2\nkind: ResourceFlavor\nmetadata: {name: gpw-flavor}\n'
-  printf -- '---\napiVersion: kueue.x-k8s.io/v1beta2\nkind: ClusterQueue\nmetadata: {name: gpw-cq}\nspec: {namespaceSelector: {matchLabels: {gpw-team: good}}, resourceGroups: [{coveredResources: [nvidia.com/gpu], flavors: [{name: gpw-flavor, resources: [{name: nvidia.com/gpu, nominalQuota: 1}]}]}]}\n'
-  printf -- '---\napiVersion: kueue.x-k8s.io/v1beta2\nkind: LocalQueue\nmetadata: {name: gpw-lq, namespace: gpw-r052-good}\nspec: {clusterQueue: gpw-cq}\n'
+  printf -- '---\napiVersion: kueue.x-k8s.io/v1beta2\nkind: ResourceFlavor\nmetadata: {name: gpw-flavor, annotations: {gpuwarden-lab/created-by: two-node}}\n'
+  printf -- '---\napiVersion: kueue.x-k8s.io/v1beta2\nkind: ClusterQueue\nmetadata: {name: gpw-cq, annotations: {gpuwarden-lab/created-by: two-node}}\nspec: {namespaceSelector: {matchLabels: {gpw-team: good}}, resourceGroups: [{coveredResources: [nvidia.com/gpu], flavors: [{name: gpw-flavor, resources: [{name: nvidia.com/gpu, nominalQuota: 1}]}]}]}\n'
+  printf -- '---\napiVersion: kueue.x-k8s.io/v1beta2\nkind: LocalQueue\nmetadata: {name: gpw-lq, namespace: gpw-r052-good, annotations: {gpuwarden-lab/created-by: two-node}}\nspec: {clusterQueue: gpw-cq}\n'
+}
+# Removing Kueue removes its definitions and with them every object of every
+# kind. Fails when an object is there that does not carry the kit's mark, or
+# when that cannot be told.
+kueue_only_ours() {
+  local defs def objects line
+  defs="$(kc get crd -o name)" || return 1
+  for def in $(grep -E '[./]kueue\.x-k8s\.io$' <<<"$defs" | sed 's|.*/||'); do
+    objects="$(kc get "$def" -A -o "jsonpath={range .items[*]}{.metadata.name}:{.metadata.annotations.$NS_MARK}{\"\\n\"}{end}")" || return 1
+    while read -r line; do
+      case "$line" in "" | gpw-cq:two-node | gpw-flavor:two-node | gpw-lq:two-node) ;; *) return 1 ;; esac
+    done <<<"$objects"
+  done
 }
 kueue_off() {
-  # The queues first: Kueue's finalizers need the controller.
+  # The queues first: their finalizers need the controller.
   clean_rules
-  kc delete clusterqueues.kueue.x-k8s.io/gpw-cq resourceflavors.kueue.x-k8s.io/gpw-flavor --ignore-not-found --timeout=60s || true
-  kueue_remove
+  local q mark
+  for q in clusterqueues.kueue.x-k8s.io/gpw-cq resourceflavors.kueue.x-k8s.io/gpw-flavor; do
+    mark="$(kc get "$q" --ignore-not-found -o "jsonpath={.metadata.annotations.$NS_MARK}" 2>/dev/null)" || continue
+    [ "$mark" != two-node ] || kc delete "$q" --ignore-not-found --timeout=60s ||
+      note "could not delete $q: kubectl delete $q"
+  done
+  if kueue_only_ours; then
+    kueue_remove
+  else
+    note "Kueue is left: it has objects this step did not make, or they cannot be listed. Look: kubectl get clusterqueues,resourceflavors,localqueues,workloads -A"
+  fi
+}
+# What a killed run of the step left is removed before anything else. Its
+# namespace carries the mark, which only the create of this step sets.
+kueue_leftovers() {
+  local mark
+  mark="$(ns_mark kueue-system)" || cant "cannot tell who made namespace kueue-system, so nothing was changed"
+  [ "$mark" = kueue ] || return 0
+  note "removing what a killed run of this step left"
+  fetch "$KUEUE_URL" "$KUEUE_SHA" "$DL/kueue.yaml" || cant "could not get the Kueue manifests"
+  kueue_off
 }
 step_kueue() {
+  # A queue and a flavor hold a finalizer of the Kueue controller. Without it
+  # the definitions never finish deleting, so they go first.
+  local ROOM_FIRST="If a killed run of this lab left it: first, while the Kueue controller still runs, kubectl delete clusterqueues.kueue.x-k8s.io/gpw-cq resourceflavors.kueue.x-k8s.io/gpw-flavor . Then the rest. "
   clean_rules
+  kueue_leftovers
+  absent namespace kueue-system
+  no_crds kueue.x-k8s.io
+  fetch "$KUEUE_URL" "$KUEUE_SHA" "$DL/kueue.yaml" || cant "could not get the Kueue manifests"
+  ns_create kueue-system kueue || fail "could not create namespace kueue-system"
   trap kueue_off EXIT
   kueue_install || cant "Kueue $KUEUE_VERSION did not start: see kueue-install.log"
   {
@@ -374,6 +532,7 @@ step_kueue() {
     G=1 mkpod gpw-r052-good p | sed 's/namespace: gpw-r052-good}/namespace: gpw-r052-good, labels: {kueue.x-k8s.io\/queue-name: gpw-lq}}/'
   } >"$STEP_DIR/kueue.yaml"
   # The webhook of a controller that just started can refuse the first calls.
+  rules_room "$STEP_DIR/kueue.yaml"
   until_ok 90 kc apply -f "$STEP_DIR/kueue.yaml" || note "not every Kueue object was accepted"
   sleep "${SETTLE_S:-20}"
   scan_to scan
@@ -383,11 +542,15 @@ step_kueue() {
 
 step_volcano() {
   clean_rules
+  absent namespace volcano-system
+  absent namespace volcano-monitoring
+  no_crds volcano.sh
   trap 'clean_rules; kc delete --ignore-not-found --wait=false -f "$DL/volcano.yaml" >/dev/null 2>&1 || true' EXIT
   fetch "$VOLCANO_URL" "$VOLCANO_SHA" "$DL/volcano.yaml" || cant "could not get the Volcano manifests"
   kc apply --server-side -f "$DL/volcano.yaml" >"$STEP_DIR/volcano-install.log" 2>&1 || cant "Volcano $VOLCANO_VERSION did not install"
   kc -n volcano-system rollout status deploy/volcano-scheduler --timeout=300s || cant "the Volcano scheduler did not start"
   { ns_new gpw-r052-bad; ns_new gpw-r052-good; G=1 mkpod gpw-r052-bad p; SPEC='schedulerName: volcano' G=1 mkpod gpw-r052-good p; } >"$STEP_DIR/volcano.yaml"
+  rules_room "$STEP_DIR/volcano.yaml"
   until_ok 90 kc apply -f "$STEP_DIR/volcano.yaml" || note "not every object was accepted"
   sleep "${SETTLE_S:-20}"
   scan_to scan
@@ -408,7 +571,7 @@ dra_install() {
 }
 dra_remove() {
   helm_lab uninstall dra-driver -n dra-driver --wait || true
-  kc label node "$N2" gpuwarden-lab/dra- nvidia.com/gpu.deploy.device-plugin- || true
+  labels_back
   until_ok 240 gpu_back || note "$N2 offers no nvidia.com/gpu again yet"
 }
 dra_class() {
@@ -426,17 +589,41 @@ dra_off() {
   clean_rules
   kc delete deviceclass -l gpw-lab=rules --ignore-not-found || true
   [ ! -f "$STEP_DIR/driver" ] || dra_remove
+  # helm leaves these behind. The step proved that they were not there.
+  kc delete namespace dra-driver --ignore-not-found --wait=true --timeout=150s ||
+    note "could not delete namespace dra-driver: kubectl delete namespace dra-driver"
+  dra_definitions_off
+}
+# The step proved that there was no definition of the group, so these came from
+# its install. One that holds an object is left.
+dra_definitions_off() {
+  local defs def left
+  defs="$(kc get crd -o name)" || { note "cannot list the definitions, so those of the DRA driver are left: kubectl get crd | grep resource.nvidia.com"; return 0; }
+  for def in computedomains.resource.nvidia.com computedomaincliques.resource.nvidia.com; do
+    grep -q "/$def\$" <<<"$defs" || continue
+    if left="$(kc get "$def" -A -o name)" && [ -z "$left" ]; then
+      kc delete crd "$def" --ignore-not-found --timeout=60s || note "could not delete definition $def: kubectl delete crd $def"
+    else
+      note "definition $def is left: it holds objects, or they cannot be listed. Look: kubectl get $def -A"
+    fi
+  done
 }
 step_dra() {
   local how="DRA driver $DRA_DRIVER_VERSION" n
   clean_rules
+  absent namespace dra-driver
+  no_crds resource.nvidia.com
+  absent deviceclass gpu.nvidia.com
+  label_room "$N2" nvidia.com/gpu.deploy.device-plugin true false
+  label_room "$N2" gpuwarden-lab/dra "" true
   trap dra_off EXIT
   : >"$STEP_DIR/driver"
   if ! dra_install >"$STEP_DIR/dra-install.log" 2>&1; then
     cat "$STEP_DIR/dra-install.log"
     how="a DeviceClass written by hand: the DRA driver did not start, see dra-install.log"
     note "$how"
-    kc get deviceclass gpu.nvidia.com >/dev/null 2>&1 || dra_class | kc apply -f -
+    # A class that is there now came from this step's own install.
+    dra_class | kc apply -f -
   fi
   {
     for n in r050-bad r050-good r051-good; do ns_new "gpw-$n"; done
@@ -462,10 +649,29 @@ step_dra() {
 toolkit_policy() { kc patch clusterpolicies.nvidia.com/cluster-policy --type merge -p "$1"; }
 toolkit_off() {
   toolkit_policy '{"spec":{"toolkit":{"enabled":false,"env":null}}}' || true
-  kc label node "$N1" "$N2" nvidia.com/gpu.deploy.container-toolkit- || true
+  labels_back
+}
+# toolkit_off turns the toolkit off, empties its env and removes the node label,
+# so all three have to be as this kit leaves them.
+toolkit_room() {
+  local had env n
+  had="$(kc get clusterpolicies.nvidia.com/cluster-policy -o 'jsonpath={.spec.toolkit.enabled}:{.spec.toolkit.env}')" ||
+    cant "cannot read the ClusterPolicy, so nothing was changed"
+  env="${had#*:}"
+  local back=""
+  # enabled=true with no env, or only the variable of this step, can be what a
+  # killed run left. Anything else is somebody's, and no command is offered.
+  if [ -z "$env" ] || [ "$env" = "[]" ] || [[ $env =~ ^\[\{[^{}]*ACCEPT_NVIDIA_VISIBLE_DEVICES_ENVVAR_WHEN_UNPRIVILEGED[^{}]*\}\]$ ]]; then
+    back=". If a killed run of this step left it: kubectl patch clusterpolicies.nvidia.com/cluster-policy --type merge -p '{\"spec\":{\"toolkit\":{\"enabled\":false,\"env\":null}}}'; kubectl label node $N1 $N2 nvidia.com/gpu.deploy.container-toolkit-"
+  fi
+  [ "${had%%:*}" = false ] && { [ -z "$env" ] || [ "$env" = "[]" ]; } ||
+    fail "the ClusterPolicy has toolkit.enabled '${had%%:*}' and toolkit.env '$env', which this step would replace: nothing was changed$back"
+  # The GPU Operator sets "true" on every GPU node and puts it back.
+  for n in "$N1" "$N2"; do label_room "$n" nvidia.com/gpu.deploy.container-toolkit true false; done
 }
 step_toolkit_envvar() {
   local c="obj:ClusterPolicy/cluster-policy" bad
+  toolkit_room
   trap toolkit_off EXIT
   kc label node "$N1" "$N2" nvidia.com/gpu.deploy.container-toolkit=false --overwrite
   toolkit_policy '{"spec":{"toolkit":{"enabled":true,"env":null}}}' || cant "could not patch the ClusterPolicy"
@@ -491,12 +697,20 @@ hami_offers() { [ "$(gpus_on "$N1")" -gt 1 ]; }
 hami_off() {
   clean_rules
   helm_lab uninstall hami -n hami-system --wait || true
-  kc label node "$N1" "$N2" gpu- nvidia.com/gpu.deploy.device-plugin- || true
+  kc delete namespace hami-system --ignore-not-found --wait=true --timeout=150s ||
+    note "could not delete namespace hami-system: kubectl delete namespace hami-system"
+  labels_back
 }
 step_hami() {
   local bad65 bad62 good62
   vm_only
   clean_rules
+  absent namespace hami-system
+  local n
+  for n in "$N1" "$N2"; do
+    label_room "$n" nvidia.com/gpu.deploy.device-plugin true false
+    label_room "$n" gpu "" on
+  done
   trap hami_off EXIT
   hami_install >"$STEP_DIR/hami-install.log" 2>&1 || { tail -n 20 "$STEP_DIR/hami-install.log"; cant "HAMi $HAMI_VERSION did not come up: see hami-install.log"; }
   # HAMi preloads a glibc library, which busybox (musl) cannot start with.

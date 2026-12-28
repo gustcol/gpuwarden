@@ -8,8 +8,10 @@
 # Run as root on the first VM, which must reach the second one over SSH:
 #   sudo env LAB_PEER=root@SECOND_VM lab/gpu/two-node.sh --deadline 4h
 #
-# LAB_CLUSTER_KUBECONFIG=FILE skips the VM steps and uses that cluster (a trial
-# on kind); LAB_FAKE=FILE is then sourced to stand in for what needs a GPU.
+# LAB_CLUSTER_KUBECONFIG=FILE skips the VM steps and uses that cluster, for a
+# trial. It must be a kind cluster: the steps install and delete, so any other
+# cluster is refused. LAB_FAKE=FILE is then sourced to stand in for what needs a
+# GPU.
 set -euo pipefail
 SESSION=two-node
 SESSION_TITLE="Two GPU nodes: GPU rules and the agent"
@@ -287,6 +289,25 @@ step hami           1200 cluster,build          -      "extra: GPW-062 065 with 
 step tally            60 -                      always "one line for every GPU rule"
 step versions         60 -                      always "versions"
 step sanitize        120 -                      always "copy without host names, addresses and ids"
+
+# A trial installs and deletes in the cluster it is given, so only a throwaway
+# one is taken. The nodes say what they are; a context name does not. A lookup
+# that fails is a no.
+kind_only() {
+  local nodes name id n=0
+  nodes="$(kc get nodes -o 'jsonpath={range .items[*]}{.metadata.name} {.spec.providerID}{"\n"}{end}')" ||
+    die "cannot list the nodes of the LAB_CLUSTER_KUBECONFIG cluster, so nothing was changed"
+  while read -r name id; do
+    [ -n "$name" ] || continue
+    n=$((n + 1))
+    [[ $id == kind://* ]] ||
+      die "node $name is not a kind node, and LAB_CLUSTER_KUBECONFIG only takes a kind cluster. Nothing was changed"
+  done <<<"$nodes"
+  [ "$n" -gt 0 ] || die "the LAB_CLUSTER_KUBECONFIG cluster shows no node, so nothing was changed"
+}
+# Every step runs as --run-step, so this is checked before each one, whatever
+# else is on the line. Listing the steps needs no cluster.
+[ "${1:-}" != --run-step ] || [ -z "$EXTERNAL" ] || kind_only
 
 # For the hooks of a trial without a GPU, after everything above is defined.
 if [ -n "${LAB_FAKE:-}" ]; then

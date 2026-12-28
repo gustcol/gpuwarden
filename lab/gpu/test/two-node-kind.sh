@@ -5,6 +5,7 @@
 #
 #   GPUWARDEN_BIN=/path/gpuwarden lab/gpu/test/two-node-kind.sh NAME WORKDIR [STEPS]
 #
+# A cluster of that name that exists already is used and left in place.
 # KIND names the kind binary. STEPS is a --only list for two-node.sh.
 set -euo pipefail
 
@@ -20,19 +21,34 @@ KIND="${KIND:-kind}"
 KUBE="$WORK/kubeconfig"
 FEEDER=""
 
-# shellcheck disable=SC2329  # called by the trap
+MADE=0
+# shellcheck disable=SC2317,SC2329  # called by the trap
 cleanup() {
+  local rc=$?
   [ -z "$FEEDER" ] || kill "$FEEDER" 2>/dev/null || true
-  [ "${KEEP:-0}" = 1 ] || "$KIND" delete cluster --name "$NAME" --kubeconfig "$KUBE" || true
+  [ "$MADE" = 1 ] && [ "${KEEP:-0}" != 1 ] || return 0
+  "$KIND" delete cluster --name "$NAME" --kubeconfig "$KUBE" || {
+    {
+      echo "the kind cluster $NAME is still there. Look at it with:"
+      printf '  docker ps -a --filter name=%q\n' "$NAME-"
+      echo "and delete it with:"
+      printf '  %q delete cluster --name %q --kubeconfig %q\n' "$KIND" "$NAME" "$KUBE"
+      echo 'Docker may say "could not kill container: tried to kill container, but did not receive an exit'
+      echo 'event". Try the delete again later: that has worked.'
+    } >&2
+    [ "$rc" != 0 ] || exit 1
+  }
 }
 trap cleanup EXIT
-
-if ! "$KIND" get clusters | grep -x "$NAME" >/dev/null; then
+# A list that cannot be read is not an empty one.
+clusters="$("$KIND" get clusters)" || { echo "could not list the kind clusters" >&2; exit 1; }
+if ! grep -x "$NAME" <<<"$clusters" >/dev/null; then
   cat >"$WORK/kind.yaml" <<'YAML'
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes: [{role: control-plane}, {role: worker}]
 YAML
+  MADE=1 # before, so that a create that fails halfway is cleaned up
   "$KIND" create cluster --name "$NAME" --config "$WORK/kind.yaml" --kubeconfig "$KUBE" --wait 180s
 fi
 [ -s "$KUBE" ] || { echo "the kubeconfig is empty" >&2; exit 1; }
