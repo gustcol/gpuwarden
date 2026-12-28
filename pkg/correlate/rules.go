@@ -2494,14 +2494,14 @@ func ruleCrossTenant(ix *index) ruleOut {
 	noSize := 0
 	type pair struct{ a, b string }
 	type acc struct {
-		src, dst               wkey
-		srcJobs, dstJobs       []*Job
-		flows                  int
-		bytes                  int64
-		refs                   []Ref
-		first, last, detect    time.Time
-		ambiguous, established bool
-		past                   map[string]string // ends whose job cannot be named, and why
+		src, dst                 wkey
+		srcJobs, dstJobs         []*Job
+		flows, unsized, contacts int
+		bytes                    int64
+		refs                     []Ref
+		first, last, detect      time.Time
+		ambiguous, established   bool
+		past                     map[string]string // ends whose job cannot be named, and why
 	}
 	owner := ix.attribution(ix.sacctSeen())
 	accs := map[pair]*acc{}
@@ -2581,6 +2581,12 @@ func ruleCrossTenant(ix *index) ruleOut {
 		if f.NoOut || f.NoIn {
 			noSize++
 		}
+		if f.Type == TypeContact {
+			a.contacts++
+		}
+		if f.NoOut && f.NoIn {
+			a.unsized++
+		}
 		a.bytes = addBytes(a.bytes, addBytes(f.BytesOut, f.BytesIn))
 		a.refs = append(a.refs, f.Ref)
 		a.last = f.Time
@@ -2645,7 +2651,7 @@ func ruleCrossTenant(ix *index) ruleOut {
 		}
 		f.Evidence = []Evidence{
 			ix.evidence(Scheduler, who, jrefs),
-			ix.evidence(Network, fmt.Sprintf("%d flows, %d bytes in total, between %s and %s", a.flows, a.bytes, a.src, a.dst), a.refs),
+			ix.evidence(Network, fmt.Sprintf("%d flows, %s, between %s and %s%s", a.flows, byteTotal(a.bytes, a.flows, a.unsized), a.src, a.dst, attempts(a.flows, a.contacts)), a.refs),
 		}
 		if a.ambiguous {
 			f.Notes = append(f.Notes, "more than one tenant held an end of the flow at that time, so the join is not unique")
@@ -2667,6 +2673,25 @@ func ruleCrossTenant(ix *index) ruleOut {
 		out.unjudged = append(out.unjudged, fmt.Sprintf("%d cluster flows had an end whose job has no tenant (no account and no user in the sacct output) and were not judged", noTenant))
 	}
 	return out
+}
+
+// attempts says what contacts alone do not show.
+func attempts(flows, contacts int) string {
+	if contacts < flows {
+		return ""
+	}
+	return " (contacts may be attempts that got nowhere)"
+}
+
+// byteTotal words the bytes of some flow records, of which unsized carry none.
+func byteTotal(bytes int64, flows, unsized int) string {
+	switch unsized {
+	case 0:
+		return fmt.Sprintf("%d bytes in total", bytes)
+	case flows:
+		return "no byte counts"
+	}
+	return fmt.Sprintf("%d bytes counted in %d of them", bytes, flows-unsized)
 }
 
 // ---- XLR-005: telemetry stopped or contradicts another layer (S7) ----
@@ -2722,6 +2747,7 @@ func ruleTelemetry(ix *index) ruleOut {
 				lo := sort.Search(len(ix.flows), func(i int) bool { return ix.flows[i].Time.After(from.Add(-maxFlowSecond * time.Second)) })
 				var refs []Ref
 				var bytes int64
+				unsized := 0
 				for _, fl := range ix.flows[lo:] {
 					if !fl.Time.Before(to) {
 						break
@@ -2733,6 +2759,9 @@ func ruleTelemetry(ix *index) ruleOut {
 					case fl.Time.After(from) && end.Before(to):
 						refs = append(refs, fl.Ref)
 						bytes = addBytes(bytes, addBytes(fl.BytesOut, fl.BytesIn))
+						if fl.NoOut && fl.NoIn {
+							unsized++
+						}
 					case end.After(from):
 						coarse++
 					}
@@ -2740,7 +2769,7 @@ func ruleTelemetry(ix *index) ruleOut {
 				switch {
 				case len(refs) > 0:
 					f.Evidence = append(f.Evidence, ix.evidence(Network,
-						fmt.Sprintf("%d flows (%d bytes) to or from %s during the silence, so the node was up", len(refs), bytes, name), refs))
+						fmt.Sprintf("%d flows (%s) to or from %s during the silence, so the node was up", len(refs), byteTotal(bytes, len(refs), unsized), name), refs))
 				case coarse == 0:
 					explained++ // no traffic either: the node was down or idle
 					return

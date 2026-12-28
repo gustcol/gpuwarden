@@ -30,8 +30,8 @@ const eventsUsage = `usage: gpuwarden events --from <source> --in <file>... --ou
 
 Turns saved scheduler and host output into event records (docs/events-schema.md,
 "Saved records"). It reads the files it is given and contacts nothing. No
-command line, environment variable or annotation is kept. None of these readers
-has run on the output of a real cluster.
+command line, environment variable or annotation is kept. Only tetragon has run
+on the output of a real cluster (a small lab).
 
   --from  sacct          sacct output, as for correlate --sacct
           kube           kubectl get pods,jobs -A -o json. --audit adds who created them
@@ -39,6 +39,7 @@ has run on the output of a real cluster.
           sshd-log       /var/log/secure or auth.log: accepted logins, marked unverified
           ps             output of: ` + records.PSCommand + `
           auditd         audit.log with a rule for execve: process starts
+          tetragon       the JSON export of Cilium Tetragon: process starts and exits
           rdma           the RDMA port counters of this node and, from saved
                          iproute2 output, the owner of each queue pair and
                          connection ID
@@ -251,8 +252,10 @@ func eventsRun(args []string, msg io.Writer, objects []io.Reader, incomplete *bo
 		if evs, st, what, err = src.records(*node); err != nil {
 			return fail(what, err)
 		}
+	case "tetragon":
+		evs, st, err = records.Tetragon(inputs)
 	default:
-		return usageError("--from must be sacct, kube, sshd-journal, sshd-log, ps, auditd, rdma or node")
+		return usageError("--from must be sacct, kube, sshd-journal, sshd-log, ps, auditd, rdma, node or tetragon")
 	}
 	if err != nil {
 		return fail(*from, err)

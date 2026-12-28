@@ -43,7 +43,7 @@ Each event has exactly one payload object, the one that matches `kind`.
 | `job` | `job` | a job or pod as the scheduler records it |
 | `login` | `login` | an authenticated session |
 | `flow` | `flow` | traffic summed over a window |
-| `proc` | `proc` | a process start |
+| `proc` | `proc` | a process, at its start. `end` is when it exited, if the source says so |
 | `rdma_counter` | `rdmaCounter` | one cumulative RDMA counter |
 | `rdma_resource` | `rdmaResource` | one RDMA resource and its owner |
 | `heartbeat` | `heartbeat` | one per agent collection round |
@@ -80,6 +80,7 @@ TZ=UTC0 LC_ALL=C ps -e -ww -o pid=,ppid=,uid=,lstart=,cgroup= > ps.txt
 scontrol listpids > listpids.txt
 gpuwarden events --from ps --node gpu01 --in ps.txt --listpids listpids.txt --out procs.jsonl
 gpuwarden events --from auditd --node gpu01 --in audit.log --out procs.jsonl
+gpuwarden events --from tetragon --in tetragon.log --out procs.jsonl
 ```
 
 The exit code is 3 when something could not be read, is cut, or contradicts
@@ -170,9 +171,30 @@ which hold command lines, are not read. A record that names another node than
 `--node` is not read. One object file holds at most 1,000,000 objects of at
 most 8 MiB each.
 
+**Processes from Tetragon.** Take the JSON export of every node: the file
+`/var/log/tetragon/tetragon.log` and its rotated copies, or
+`kubectl logs -n kube-system <tetragon pod> -c export-stdout`
+([Tetragon events](https://tetragon.io/docs/concepts/events/)). Each
+`process_exec` and `process_exit` becomes one `proc` event for the process,
+with its start time, and `end` when the exit is in the input. An exit whose
+start is not there is written from what the exit says. Two events that give one
+`exec_id` another program, user, start time or pod, two different exits, and an
+exit before the start give exit 3. Where two events disagree, neither wins and
+the process is left out. An exact repeat, as from overlapping rotated files, is
+read once. The arguments, working
+directory, environment variables and pod labels are not read. No job is named.
+
+By default Tetragon does not export the processes of the host or of
+`kube-system`, and it keeps 5 rotated files of 10 MB. Nothing in the file says
+what was filtered or rotated away. Events Tetragon reports as dropped or
+throttled, cut lines, lines from another tool, a container whose pod Tetragon
+did not name and a program path it did not get all give exit 3. Other Tetragon
+events, such as kprobes, are not read and only noted.
+
 What has run: the journal reader and the `ps` reader on one Linux host without
-Slurm (procps-ng 4.0.4). The other readers have only run on made-up files. None
-of them has run on a Slurm node, a Kubernetes audit log or an auditd log.
+Slurm (procps-ng 4.0.4), and the Tetragon reader on the export of a kind
+cluster with Tetragon 1.8.0. The other readers have only run on made-up files.
+None of them has run on a Slurm node, a Kubernetes audit log or an auditd log.
 
 ## What a reader checks
 

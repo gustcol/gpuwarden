@@ -68,7 +68,8 @@ func TestFlowsUsageErrors(t *testing.T) {
 	ok := []string{"--from", "netobserv", "--in", in, "--out", out}
 	for _, args := range [][]string{
 		{},
-		{"--from", "hubble", "--in", in, "--out", out},
+		{"--from", "tcpdump", "--in", in, "--out", out},
+		{"--from", "hubble", "--in", in, "--out", out, "--sampling", "1"},
 		{"--from", "netobserv", "--out", out},
 		{"--from", "netobserv", "--in", in},
 		{"--from", "netobserv", "--in", in, "--out", in},
@@ -121,5 +122,55 @@ func TestFlowsOutputKinds(t *testing.T) {
 	flowsCode(t, "--from", "netobserv", "--in", netobservFixture, "--out", target)
 	if st, err := os.Stat(target); err != nil || st.Mode().Perm() != 0o600 {
 		t.Fatalf("%v %v", st.Mode(), err)
+	}
+}
+
+// gpuwarden collect reads the messages and whether the source was incomplete.
+func TestFlowsHubbleTellsItsCaller(t *testing.T) {
+	dir := t.TempDir()
+	lost := filepath.Join(dir, "lost.jsonl")
+	if err := os.WriteFile(lost, []byte(`{"lost_events":{"num_events_lost":"1"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		in   []string
+		want bool
+	}{
+		{[]string{lost}, true},
+		{[]string{"../../test/fixtures/hubble/hubble-0.jsonl", "../../test/fixtures/hubble/hubble-1.jsonl"}, false},
+	} {
+		args := []string{"--from", "hubble", "--out", filepath.Join(dir, "out.jsonl"), "--allow-skipped"}
+		for _, in := range c.in {
+			args = append(args, "--in", in)
+		}
+		var msg strings.Builder
+		incomplete := false
+		flowsRun(args, &msg, &incomplete)
+		if incomplete != c.want || !strings.Contains(msg.String(), "Hubble counts no bytes") {
+			t.Errorf("%v: incomplete=%v, %s", c.in, incomplete, msg.String())
+		}
+	}
+}
+
+func TestFlowsHubble(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "out.jsonl")
+	in := []string{"--from", "hubble", "--in", "../../test/fixtures/hubble/hubble-0.jsonl", "--in", "../../test/fixtures/hubble/hubble-1.jsonl", "--out", out}
+	code, _, stderr := flowsCode(t, in...)
+	if code != 0 || !strings.Contains(stderr, "Hubble counts no bytes") {
+		t.Fatalf("code %d: %s", code, stderr)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil || !strings.Contains(string(b), `"type":"contact"`) || strings.Contains(string(b), "bytesOut") {
+		t.Fatalf("%v: %s", err, b)
+	}
+	lost := filepath.Join(t.TempDir(), "lost.jsonl")
+	if err := os.WriteFile(lost, []byte(`{"lost_events":{"num_events_lost":"1"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, stderr := flowsCode(t, append(in, "--in", lost)...); code != 3 {
+		t.Errorf("lost events: code %d: %s", code, stderr)
+	}
+	if code, _, stderr := flowsCode(t, append(in, "--in", lost, "--allow-skipped")...); code != 0 {
+		t.Errorf("allow-skipped: code %d: %s", code, stderr)
 	}
 }

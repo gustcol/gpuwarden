@@ -1101,8 +1101,8 @@
         {
           "id": "int-hubble",
           "title": "Contacts from Cilium Hubble",
-          "summary": "Read the Hubble flow export to see which pods talk to each other. It has no byte counts, so it helps with tenant contact and not with data theft.",
-          "status": "active",
+          "summary": "gpuwarden flows reads the Hubble flow export to see which pods talk to each other. It has no byte counts, so it helps with tenant contact and not with data theft. Tried on a kind cluster.",
+          "status": "done",
           "scenarios": [
             "S5"
           ],
@@ -1112,8 +1112,8 @@
         {
           "id": "int-tetragon",
           "title": "Process events from Tetragon",
-          "summary": "Read process starts and exits from Tetragon where it is already installed, so the agent needs fewer rights on the node.",
-          "status": "active",
+          "summary": "gpuwarden events reads saved process starts and exits of Tetragon where it is already installed, without command lines. No rule reads them yet. Tried on a kind cluster.",
+          "status": "done",
           "scenarios": [
             "S2",
             "S3"

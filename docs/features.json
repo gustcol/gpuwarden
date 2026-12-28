@@ -311,11 +311,19 @@
         },
         {
           "title": "Records you already keep",
-          "text": "`events` reads Slurm accounting, Kubernetes audit logs, SSH logins, process starts and RDMA records. `flows` reads network flows from NetObserv.",
+          "text": "`events` reads Slurm accounting, Kubernetes audit logs, SSH logins, process starts and RDMA records. `flows` reads network flows from NetObserv and Cilium Hubble.",
           "limit": "No rule uses the process starts yet.",
           "doc": "events-schema.md#saved-records",
           "command": "gpuwarden events --from sacct --in sacct.txt --out jobs.jsonl",
           "since": "0.5.0"
+        },
+        {
+          "title": "Cilium Hubble and Tetragon",
+          "text": "Reads a saved Hubble flow export, to see which pods of different tenants talk to each other, and saved Tetragon process events, without their command lines.",
+          "limit": "Hubble counts no bytes, so it does not show data theft. No rule uses the Tetragon records yet. Tried on small kind clusters only.",
+          "doc": "flows-schema.md#hubble-input",
+          "command": "gpuwarden flows --from hubble --in hubble.jsonl --out contacts.jsonl",
+          "since": "0.6.0"
         },
         {
           "title": "Collect on a schedule",

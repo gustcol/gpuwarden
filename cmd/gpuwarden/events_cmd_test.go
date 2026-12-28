@@ -4,6 +4,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -40,5 +41,21 @@ func TestEventsCommand(t *testing.T) {
 	}
 	if st, err := os.Stat(out); err != nil || st.Mode().Perm() != 0o600 {
 		t.Error("output file", st, err)
+	}
+}
+
+func TestEventsTetragon(t *testing.T) {
+	out := filepath.Join(t.TempDir(), "events.jsonl")
+	args := []string{"events", "--from", "tetragon", "--in", "../../test/fixtures/tetragon/tetragon.log", "--out", out}
+	if got := run(args); got != 0 {
+		t.Fatalf("exit %d", got)
+	}
+	b, err := os.ReadFile(out)
+	if err != nil || !bytes.Contains(b, []byte(`"source":"tetragon"`)) || bytes.Contains(b, []byte("SECRET")) {
+		t.Fatalf("%v: %s", err, b)
+	}
+	args = append(args, "--in", "../../test/fixtures/tetragon/ratelimit.log")
+	if got := run(args); got != 3 {
+		t.Errorf("dropped events: exit %d", got)
 	}
 }

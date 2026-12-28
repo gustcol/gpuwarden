@@ -208,7 +208,7 @@ func ruleCPUMiner(ix *index) ruleOut {
 	}
 	out.unjudged = addCount(out.unjudged, unknownGPU, "busy workload(s) could not be checked for a GPU (no pod record, or no usable sacct row)")
 	out.unjudged = addCount(out.unjudged, noFlows, "pinned workload(s) without a GPU have no connection record that names them")
-	out.unjudged = addCount(out.unjudged, noSize, "connection(s) of busy workloads have no byte counts, so whether they were quiet cannot be told")
+	out.unjudged = addCount(out.unjudged, noSize, "connection(s) of busy workloads have records with no byte counts, so whether they were quiet cannot be told in full")
 	out.notes = addCount(out.notes, alone, "workload(s) used a core or more for a long time without a CPU limit, with no connection to a listed pool and no long quiet one")
 	out.notes = addCount(out.notes, unseen, "workload(s) used a core or more for a long time without a CPU limit and have no connection record that names them")
 	if ix.cfg.Lists == nil {
@@ -405,7 +405,11 @@ func (ix *index) poolFlows(idx []int) netSignal {
 }
 
 // quietFlows returns the first outside connection that lasted quietFor or
-// longer and moved little, and how many long ones had no byte counts.
+// longer and moved little, and how many long ones could not be judged in full
+// because records lack a byte count. The records with both counts are judged by
+// themselves, so one with neither, such as a contact of a second source, takes
+// nothing from what they show. One with a single count adds its bytes. When only
+// those push a quiet connection over the limit, it is not judged in full.
 func (ix *index) quietFlows(idx []int) (netSignal, int) {
 	type key struct {
 		peer string
@@ -429,30 +433,71 @@ func (ix *index) quietFlows(idx []int) (netSignal, int) {
 	for _, k := range order {
 		ids := by[k]
 		for from := 0; from < len(ids); {
-			start, end := ix.flows[ids[from]].Time, flowEnd(ix.flows[ids[from]])
-			var bytes int64
-			sized, to := true, from
-			for ; to < len(ids) && !ix.flows[ids[to]].Time.After(end.Add(quietGap)); to++ {
-				f := ix.flows[ids[to]]
-				end = maxTime(end, flowEnd(f))
-				bytes = addBytes(bytes, addBytes(f.BytesOut, f.BytesIn))
-				sized = sized && !f.NoOut && !f.NoIn
+			to, start, end, _ := ix.connection(ids, from)
+			var counted []int
+			for _, i := range ids[from:to] {
+				if f := ix.flows[i]; !f.NoOut && !f.NoIn {
+					counted = append(counted, i)
+				}
 			}
-			length := end.Sub(start)
-			little := float64(bytes) <= quietBytesPerHour*length.Hours()
-			switch {
-			case length < quietFor || !little:
-			case !sized:
-				unsized++
-			case len(best.recs) == 0:
-				peer := peerText(ix.flows[ids[from]])
-				best = netSignal{recs: slices.Clone(ids[from:to]), peer: peer, detect: start.Add(quietFor),
-					reason: fmt.Sprintf("a connection to %s outside the cluster for %s that moved %d bytes", peer, dur(length), bytes)}
+			missing := to - from - len(counted)
+			found, spoiled := false, false
+			for a := 0; a < len(counted); {
+				b, first, last, bytes := ix.connection(counted, a)
+				alone := bytes
+				// A record with one count still says what it moved.
+				for _, i := range ids[from:to] {
+					if f := ix.flows[i]; (f.NoOut || f.NoIn) && !f.Time.Before(first) && !f.Time.After(last) {
+						bytes = addBytes(bytes, addBytes(f.BytesOut, f.BytesIn))
+					}
+				}
+				if quiet(first, last, bytes) {
+					found = true
+					if len(best.recs) == 0 {
+						peer := peerText(ix.flows[counted[a]])
+						best = netSignal{recs: slices.Clone(counted[a:b]), peer: peer, detect: first.Add(quietFor),
+							reason: fmt.Sprintf("a connection to %s outside the cluster for %s that moved %d bytes", peer, dur(last.Sub(first)), bytes)}
+						if missing > 0 {
+							best.reason += fmt.Sprintf(", not counting %d record(s) of it without byte counts", missing)
+						}
+					}
+				} else if quiet(first, last, alone) {
+					// Only the records with one count push it over, and they
+					// may count the same bytes a second time.
+					spoiled = true
+				}
+				a = b
+			}
+			if missing > 0 {
+				var bytes int64
+				for _, i := range ids[from:to] {
+					bytes = addBytes(bytes, addBytes(ix.flows[i].BytesOut, ix.flows[i].BytesIn))
+				}
+				if found || spoiled || quiet(start, end, bytes) {
+					unsized++
+				}
 			}
 			from = to
 		}
 	}
 	return best, unsized
+}
+
+// connection takes the records of one peer from ids[from] on that follow each
+// other within quietGap, and returns where they end, when, and their bytes.
+func (ix *index) connection(ids []int, from int) (to int, start, end time.Time, bytes int64) {
+	start, end = ix.flows[ids[from]].Time, flowEnd(ix.flows[ids[from]])
+	for to = from; to < len(ids) && !ix.flows[ids[to]].Time.After(end.Add(quietGap)); to++ {
+		f := ix.flows[ids[to]]
+		end = maxTime(end, flowEnd(f))
+		bytes = addBytes(bytes, addBytes(f.BytesOut, f.BytesIn))
+	}
+	return to, start, end, bytes
+}
+
+func quiet(start, end time.Time, bytes int64) bool {
+	length := end.Sub(start)
+	return length >= quietFor && float64(bytes) <= quietBytesPerHour*length.Hours()
 }
 
 func peerText(f Flow) string {

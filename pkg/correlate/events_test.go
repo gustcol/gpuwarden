@@ -70,7 +70,7 @@ func TestCPUMiner(t *testing.T) {
 		{name: "pool", cores: 7.8, limit: 8, minutes: 200, ip: "203.0.113.9", bytes: n(100), severity: anomaly.Medium},
 		{name: "quiet", cores: 7.8, limit: 8, minutes: 200, ip: "203.0.113.200", bytes: n(100), severity: anomaly.Low},
 		{name: "busy connection", cores: 7.8, limit: 8, minutes: 200, ip: "203.0.113.200", bytes: n(5 << 20)},
-		{name: "no byte counts", cores: 7.8, limit: 8, minutes: 200, ip: "203.0.113.200", unjudged: "have no byte counts"},
+		{name: "no byte counts", cores: 7.8, limit: 8, minutes: 200, ip: "203.0.113.200", unjudged: "no byte counts"},
 		{name: "below the limit", cores: 6, limit: 8, minutes: 200, ip: "203.0.113.9", bytes: n(100)},
 		{name: "too short", cores: 8, limit: 8, minutes: 110, ip: "203.0.113.9", bytes: n(100)},
 		{name: "holds a GPU", gpus: 1, cores: 8, limit: 8, minutes: 200, ip: "203.0.113.9", bytes: n(100)},
@@ -92,6 +92,55 @@ func TestCPUMiner(t *testing.T) {
 		st := status(rep, IDCPUMiner)
 		if c.unjudged != "" && (st.Status != StatusDegraded || !strings.Contains(st.Reason, c.unjudged)) {
 			t.Errorf("%s: %+v", c.name, st)
+		}
+	}
+}
+
+// A record without byte counts, as of a second source that counts none, takes
+// nothing from the counted records of the same connection.
+func TestCPUMinerContactInQuietConnection(t *testing.T) {
+	contact := func(i int) Flow {
+		return Flow{SchemaVersion: FlowSchemaVersion, Type: TypeContact, NoOut: true, NoIn: true, Time: at(i), Node: "n1",
+			Namespace: "a", Pod: "p", Peer: "203.0.113.200", PeerPort: 443, PeerScope: ScopeExternal}
+	}
+	// A flow of a source that has no counts, as NetObserv can write one.
+	uncounted := contact(100)
+	uncounted.Type = TypeFlow
+	var only []Flow
+	for i := range 200 {
+		only = append(only, contact(i))
+	}
+	large := contact(100)
+	large.Type, large.NoOut, large.BytesOut = TypeFlow, false, 1<<30
+	for name, c := range map[string]struct {
+		counted [][2]int // minutes with counted records
+		extra   []Flow
+		found   bool
+	}{
+		"contact inside":          {[][2]int{{0, 200}}, []Flow{contact(100)}, true},
+		"uncounted flow":          {[][2]int{{0, 200}}, []Flow{uncounted}, true},
+		"only uncounted":          {nil, only, false},
+		"only contacts bridge":    {[][2]int{{0, 50}, {80, 130}}, []Flow{contact(53), contact(58), contact(63), contact(68), contact(73), contact(77)}, false},
+		"one count, and it large": {[][2]int{{0, 200}}, []Flow{large}, false},
+	} {
+		d := cpuWorld(t, 0)
+		cpuUse(t, d, 0, 200, "a", "p", "", 7.8, 8)
+		for _, m := range c.counted {
+			talk(t, d, m[0], m[1], "a", "p", "203.0.113.200", "", n(100), n(100))
+		}
+		d.AddFlows("contacts", c.extra)
+		rep := withLists(t, d, miningLists)
+		fs := findings(rep, IDCPUMiner)
+		if (len(fs) == 1) != c.found {
+			t.Errorf("%s: %+v", name, fs)
+		}
+		// The finding says how many records it did not count.
+		if c.found && len(fs) == 1 && !strings.Contains(fmt.Sprint(fs[0].Evidence), "not counting 1 record(s)") {
+			t.Errorf("%s: %+v", name, fs[0].Evidence)
+		}
+		st := status(rep, IDCPUMiner)
+		if st.Status != StatusDegraded || !strings.Contains(st.Reason, "no byte counts") {
+			t.Errorf("%s: %+v", name, st)
 		}
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -16,17 +17,26 @@ import (
 	"time"
 
 	"github.com/gustcol/gpuwarden/pkg/correlate"
+	"github.com/gustcol/gpuwarden/pkg/hubble"
 	"github.com/gustcol/gpuwarden/pkg/netobserv"
 )
 
-const flowsUsage = `usage: gpuwarden flows --from netobserv --in <export.jsonl>... --out <flows.jsonl>
+const flowsUsage = `usage: gpuwarden flows --from netobserv|hubble --in <export.jsonl>... --out <flows.jsonl>
                        [--cluster-cidr list]... [--external-cidr list]... [--sampling n]
                        [--node-traffic report|ignore|include] [--skew 30s] [--service-limit-gib 1]
                        [--known-backend cidr,cidr] [--max-records n] [--allow-skipped]
 
-Converts flow logs of the Network Observability operator (NetObserv) into the
-flow records gpuwarden correlate reads (docs/flows-schema.md). It reads the
-files it is given and contacts nothing. It has run on a small lab cluster only.
+Converts flow logs of the Network Observability operator (NetObserv), or a flow
+export of Cilium Hubble, into the flow records gpuwarden correlate reads
+(docs/flows-schema.md). It reads the files it is given and contacts nothing.
+Both have run on a small lab cluster only.
+
+With --from hubble the input is the file of the Hubble exporter, or the output
+of hubble observe -o jsonpb, of every node. Hubble counts no bytes: the output
+holds contacts, and correlate does not evaluate what needs byte counts. Only
+--cluster-cidr, --external-cidr, --node-traffic (default include), --max-records
+and --allow-skipped apply. A peer in --cluster-cidr that Cilium names no pod or
+node for is not judged.
 
   --in            JSON lines: messages of the Kafka exporter, or the output of
                   logcli query --output=jsonl --include-common-labels. May be repeated.
@@ -96,7 +106,7 @@ func flowsRun(args []string, msg io.Writer, incomplete *bool) int {
 	var known prefixFlag
 	fs.Var(&known, "known-backend", "")
 	sampling := fs.Int64("sampling", 0, "")
-	nodeTraffic := fs.String("node-traffic", netobserv.NodeReport, "")
+	nodeTraffic := fs.String("node-traffic", "", "")
 	skew := fs.Duration("skew", 30*time.Second, "")
 	maxRecords := fs.Int("max-records", netobserv.DefaultMaxRecords, "")
 	serviceGiB := fs.Float64("service-limit-gib", float64(netobserv.DefaultServiceLimit)/(1<<30), "")
@@ -111,7 +121,25 @@ func flowsRun(args []string, msg io.Writer, incomplete *bool) int {
 		return 2
 	}
 	node := *nodeTraffic
-	if fs.NArg() > 0 || *from != "netobserv" || len(in) == 0 || *out == "" ||
+	if node == "" {
+		node = netobserv.NodeReport
+		if *from == "hubble" {
+			node = netobserv.NodeInclude
+		}
+	}
+	if *from == "hubble" {
+		other := ""
+		fs.Visit(func(f *flag.Flag) {
+			if f.Name == "sampling" || f.Name == "skew" || f.Name == "service-limit-gib" || f.Name == "known-backend" {
+				other = f.Name
+			}
+		})
+		if other != "" {
+			fmt.Fprintf(msg, "error: --%s does not go with --from hubble\n", other)
+			return 2
+		}
+	}
+	if fs.NArg() > 0 || (*from != "netobserv" && *from != "hubble") || len(in) == 0 || *out == "" ||
 		(node != netobserv.NodeReport && node != netobserv.NodeIgnore && node != netobserv.NodeInclude) ||
 		*sampling < 0 || *sampling > 1<<30 || *skew < 0 || *skew > time.Hour ||
 		!(*serviceGiB >= 0 && *serviceGiB <= 1<<20) ||
@@ -132,6 +160,9 @@ func flowsRun(args []string, msg io.Writer, incomplete *bool) int {
 	}
 	if err := checkOutput(*out); err != nil {
 		return fail(*out, err)
+	}
+	if *from == "hubble" {
+		return runHubble(hubble.Options{ClusterCIDRs: cluster, ExternalCIDRs: external, NodeTraffic: node, MaxRecords: *maxRecords}, in, *out, *allowSkipped, msg, incomplete)
 	}
 	for _, p := range in {
 		if sameFile(p, *out) {
@@ -154,6 +185,56 @@ func flowsRun(args []string, msg io.Writer, incomplete *bool) int {
 		return 3
 	case st.Incomplete() && !*allowSkipped:
 		fmt.Fprintln(msg, "error: the output is not the whole traffic, so a clean correlate result proves nothing for the rest; exit 3 (use --allow-skipped to accept that)")
+		return 3
+	}
+	return 0
+}
+
+func runHubble(o hubble.Options, in []string, out string, allowSkipped bool, msg io.Writer, incomplete *bool) int {
+	fail := func(path string, err error) int {
+		fmt.Fprintf(msg, "error: %s: %s\n", safeText(path), safeText(err.Error()))
+		return 2
+	}
+	c := hubble.New(o)
+	for _, p := range in {
+		if sameFile(p, out) {
+			return fail(p, errors.New("--out must not be an input"))
+		}
+		f, err := os.Open(p)
+		if err != nil {
+			return fail(p, err)
+		}
+		err = c.Read(f)
+		f.Close()
+		if err != nil {
+			return fail(p, err)
+		}
+	}
+	flows, st := c.Finish()
+	*incomplete = len(st.NotJudged) > 0
+	if err := writeFlows(out, flows); err != nil {
+		return fail(out, err)
+	}
+	fmt.Fprintf(msg, "gpuwarden flows: read %d lines with %d flows, written %d contacts\n", st.Lines, st.Flows, st.Written)
+	for _, g := range []struct {
+		title string
+		m     map[string]int
+	}{{"not judged:", st.NotJudged}, {"skipped, ignored:", st.Ignored}} {
+		if len(g.m) == 0 {
+			continue
+		}
+		fmt.Fprintln(msg, g.title)
+		for _, r := range slices.Sorted(maps.Keys(g.m)) {
+			fmt.Fprintf(msg, "  %8d  %s\n", g.m[r], r)
+		}
+	}
+	fmt.Fprintln(msg, "note: Hubble counts no bytes, so correlate does not evaluate what needs byte counts")
+	switch {
+	case st.Written == 0:
+		fmt.Fprintln(msg, "error: no contact was written, so there is no network layer; exit 3 (incomplete)")
+		return 3
+	case st.Incomplete() && !allowSkipped:
+		fmt.Fprintln(msg, "error: the output is not every contact in the input; exit 3 (use --allow-skipped to accept that)")
 		return 3
 	}
 	return 0

@@ -6,7 +6,7 @@
   "required": ["schemaVersion", "type", "time", "node", "peerScope"],
   "properties": {
     "schemaVersion": { "const": "1" },
-    "type": { "const": "flow" },
+    "type": { "enum": ["flow", "contact"], "description": "contact: a record of a source that counts no bytes. It has no bytesOut and bytesIn, and a build from before the type refuses it." },
     "time": { "type": "string", "format": "date-time", "description": "Start of the interval the record covers." },
     "durationSeconds": { "type": "number", "minimum": 0, "maximum": 86400, "description": "Length of the interval the record covers. Records longer than an hour are spread over their duration." },
     "node": { "type": "string", "description": "Node of the source, named as in the telemetry and in sacct NodeList." },
@@ -25,5 +25,7 @@
     "sampling": { "type": "integer", "minimum": 0, "maximum": 1073741824, "description": "1: every packet was counted. N above 1: one packet or record in N, so the counters are lower bounds. 0: the writer does not know. Left out: nothing is stated." },
     "partial": { "type": "boolean", "description": "Set by a converter that could not use some of its input records." }
   },
+  "if": { "properties": { "type": { "const": "contact" } } },
+  "then": { "not": { "anyOf": [{ "required": ["bytesOut"] }, { "required": ["bytesIn"] }] } },
   "additionalProperties": false
 }
