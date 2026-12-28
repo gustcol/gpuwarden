@@ -112,11 +112,36 @@ func TestParseFeaturesRejects(t *testing.T) {
 		"no intro":           strings.Replace(ok, `"intro":"I",`, "", 1),
 		"no detections":      strings.Replace(ok, `{"id":"ANM-001","looksFor":"x"}`, "", 1),
 		"trailing data":      ok + "{}",
+		"question alone":     strings.Replace(ok, `"detections":[`, `"coming":[{"item":"a","question":"Q"}],"detections":[`, 1),
 		"repeated detection": strings.Replace(ok, `"detections":[`, `"detections":[{"id":"ANM-001","looksFor":"x"},`, 1),
 	} {
 		if _, err := parseFeatures([]byte(in)); err == nil {
 			t.Errorf("%s: no error", name)
 		}
+	}
+}
+
+func TestComingNext(t *testing.T) {
+	plan := roadmap{Phases: []phase{{Items: []item{
+		{ID: "a", Status: "active"}, {ID: "n", Status: "next"}, {ID: "d", Status: "done"},
+		{ID: "l", Status: "later"}, {ID: "b", Status: "blocked"},
+	}}}}
+	got, err := comingNext([]coming{{Item: "n"}, {Item: "d"}, {Item: "a"}}, plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []coming{{Item: "n", Status: "Up next"}, {Item: "a", Status: "Being built"}}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	for _, id := range []string{"l", "b", "missing"} {
+		if _, err := comingNext([]coming{{Item: id}}, plan); err == nil {
+			t.Errorf("%s: no error", id)
+		}
+	}
+	// With nothing left there is no empty section.
+	page, err := replaceBlock([]byte("<!--coming-->old<!--end coming-->"), "coming", []coming(nil))
+	if err != nil || strings.Contains(string(page), "section") || strings.Contains(string(page), "old") {
+		t.Errorf("got %q, %v", page, err)
 	}
 }
 

@@ -222,7 +222,7 @@ func run(root string, check bool) error {
 			return ruleCount(page, len(rows))
 		}},
 		{"roadmap.html", func(page []byte) ([]byte, error) { return inject(page, "roadmap", plan) }},
-		{"features.html", func(page []byte) ([]byte, error) { return featuresPage(page, list, groups, len(rows)) }},
+		{"features.html", func(page []byte) ([]byte, error) { return featuresPage(page, list, plan, groups, len(rows)) }},
 	} {
 		path := filepath.Join(root, "site", p.file)
 		old, err := os.ReadFile(path)
