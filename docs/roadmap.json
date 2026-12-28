@@ -1454,7 +1454,7 @@
         {
           "id": "streaming",
           "title": "Follow records as they arrive",
-          "summary": "gpuwarden correlate keeps reading while records come in, so a finding does not wait for a saved file. Being built, planned for 0.6.0.",
+          "summary": "gpuwarden correlate keeps reading while records come in, so a finding does not wait for a saved file. Being built and tested, planned for 0.7.0.",
           "status": "active",
           "scenarios": [
             "S1",
