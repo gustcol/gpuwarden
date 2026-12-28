@@ -11,7 +11,9 @@ set -euo pipefail
 for tool in kind kubectl helm docker; do
   command -v "$tool" >/dev/null || die "$tool is not installed"
 done
-if kind get clusters 2>/dev/null | grep -qx "$CLUSTER"; then die "cluster $CLUSTER exists, run down.sh first"; fi
+# A list that cannot be read is not an empty one.
+clusters="$(kind get clusters)" || die "could not list the kind clusters"
+if grep -qx "$CLUSTER" <<<"$clusters"; then die "cluster $CLUSTER exists, run down.sh first"; fi
 docker image inspect "$AGENT_IMAGE" >/dev/null 2>&1 || die "build $AGENT_IMAGE first"
 free=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
 [ "$free" -ge 60 ] || die "less than 60 GB free"
@@ -40,22 +42,36 @@ nodes:
   - role: worker
     labels: {lab: b, nvidia.com/gpu.present: "true"}
 YAML
-kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" --image "$NODE_IMAGE" --kubeconfig "$KUBECONFIG_FILE" --wait 3m
+# down.sh deletes the cluster only with this mark. Written before the create, so
+# that one which was cut off can be removed. A create that fails takes it away
+# again when the list shows no cluster of that name.
+: >"$WORK/made-cluster"
+kind create cluster --name "$CLUSTER" --config "$WORK/kind.yaml" --image "$NODE_IMAGE" --kubeconfig "$KUBECONFIG_FILE" --wait 3m ||
+  {
+    if ! after="$(kind get clusters)"; then
+      echo "cannot list the kind clusters, so the mark in $WORK stays" >&2
+    elif grep -qx "$CLUSTER" <<<"$after"; then
+      echo "a cluster $CLUSTER is there after the failed create, so the mark in $WORK stays: look at it before you run down.sh" >&2
+    else
+      rm -f "$WORK/made-cluster"
+    fi
+    die "kind could not create cluster $CLUSTER"
+  }
 nodes=$(kind get nodes --name "$CLUSTER")
 for node in $nodes; do docker update --cpus 8 --memory 8g --memory-swap 8g "$node" >/dev/null; done
 
 # The outside, and two places a user can work from.
-docker network create --internal --subnet "$OUTSIDE_NET" gw-lab-outside >/dev/null
-docker network create --internal --subnet "$HOME_NET" gw-lab-home >/dev/null
-docker network create --internal --subnet "$AWAY_NET" gw-lab-away >/dev/null
+docker network create --label gpw-lab=abuse --internal --subnet "$OUTSIDE_NET" gw-lab-outside >/dev/null
+docker network create --label gpw-lab=abuse --internal --subnet "$HOME_NET" gw-lab-home >/dev/null
+docker network create --label gpw-lab=abuse --internal --subnet "$AWAY_NET" gw-lab-away >/dev/null
 i=11
 for node in $nodes; do docker network connect --ip "198.51.100.$i" gw-lab-outside "$node"; i=$((i+1)); done
 docker network connect gw-lab-home "$CLUSTER-control-plane"
 docker network connect gw-lab-away "$CLUSTER-control-plane"
-docker run -d --name gw-lab-sink --network gw-lab-outside --ip "$SINK_IP" --cpus 4 --memory 512m \
+docker run -d --label gpw-lab=abuse --name gw-lab-sink --network gw-lab-outside --ip "$SINK_IP" --cpus 4 --memory 512m \
   "$TOOL_IMAGE" -u TCP-LISTEN:8080,fork,reuseaddr /dev/null >/dev/null
-docker run -d --name gw-lab-laptop --network gw-lab-home --cpus 1 --memory 512m --entrypoint sleep "$NODE_IMAGE" infinity >/dev/null
-docker run -d --name gw-lab-elsewhere --network gw-lab-away --cpus 1 --memory 512m --entrypoint sleep "$NODE_IMAGE" infinity >/dev/null
+docker run -d --label gpw-lab=abuse --name gw-lab-laptop --network gw-lab-home --cpus 1 --memory 512m --entrypoint sleep "$NODE_IMAGE" infinity >/dev/null
+docker run -d --label gpw-lab=abuse --name gw-lab-elsewhere --network gw-lab-away --cpus 1 --memory 512m --entrypoint sleep "$NODE_IMAGE" infinity >/dev/null
 
 docker pull -q "$TOOL_IMAGE" >/dev/null
 docker pull -q "$KAFKA_IMAGE" >/dev/null

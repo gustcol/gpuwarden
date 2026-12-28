@@ -105,6 +105,22 @@ note() { printf '%s\n' "$*" >>"$STEP_NOTE"; }
 sen() { "$SEN" "$@"; }
 kcl() { kc --request-timeout=60s "$@"; }
 
+# T7 deletes only what carries the mark of this script. The steps run one by
+# one, also days apart, so the proof is kept in the cluster.
+NS_MARK=gpuwarden-lab/created-by
+AGENT_MARK=gpuwarden-lab/agent
+# mark_of NS KEY: the value of that annotation. Fails when the lookup fails.
+mark_of() { kcl get namespace "$1" --ignore-not-found -o "jsonpath={.metadata.annotations.$2}"; }
+# own_ns NS: create it with our mark unless it is there. One that is there is
+# used and left as it is. The mark is part of the create, so a cut off run has it.
+own_ns() {
+  local found
+  found="$(kcl get namespace "$1" --ignore-not-found -o name)" || return 1
+  [ -z "$found" ] || return 0
+  printf '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"%s","annotations":{"%s":"run-tests"}}}\n' "$1" "$NS_MARK" |
+    kcl create -f - >/dev/null
+}
+
 # --- summary ---
 write_summary() {
   local f="$RES/summary.md" id title rc secs verdict nt
@@ -254,6 +270,7 @@ t_T2() {
 # --- T3 ---
 t_T3() {
   local json="$RES/T3-scan-e4.json" rc=0 running=0 t0=$SECONDS platform rule missing="" expected="" i
+  own_ns gpuwarden-e4 || { note "cannot tell whether namespace gpuwarden-e4 exists, so nothing was applied"; return "$V_INCONC"; }
   kcl apply -f "$REPO_ROOT/lab/e4-broken.yaml" || {
     note "apply failed. If e4-broken.yaml changed since the namespace was created: kubectl delete namespace gpuwarden-e4, then run T3 again"
     return "$V_FAIL"
@@ -300,6 +317,7 @@ run_verify() {
 t_T4() {
   local json="$RES/T4-verify.json" id
   ensure_tenants || { note "could not apply lab/e2-tenants.yaml"; return "$V_FAIL"; }
+  own_ns gpuwarden-e4 || { note "cannot tell whether namespace gpuwarden-e4 exists"; return "$V_INCONC"; }
   run_verify "$json" b2 b3 b4
   if json_ok "$json"; then
     for id in B2 B3 B4; do note "$(probe_line "$json" "$id")"; done
@@ -334,6 +352,7 @@ t_T5() {
     return "$V_INCONC"
   fi
   ensure_tenants || { note "could not apply lab/e2-tenants.yaml"; return "$V_FAIL"; }
+  own_ns gpuwarden-e4 || { note "cannot tell whether namespace gpuwarden-e4 exists"; return "$V_INCONC"; }
   t_T5_b1 || b1=$?
   t_T5_b5 || b5=$?
   return "$(worst_verdict "$b1" "$b5")"
@@ -378,6 +397,15 @@ t_T5_b5() {
 
 # --- T6 ---
 LOAD_POD=gpw-gpu-load
+# The load pod is deleted by name, so it has to carry the lab's label.
+load_pod_ours() {
+  local found
+  if ! found="$(kcl -n tenant-a get pod "$LOAD_POD" --ignore-not-found -o 'jsonpath={.metadata.name}:{.metadata.labels.app\.kubernetes\.io/managed-by}')"; then
+    note "cannot tell whether pod tenant-a/$LOAD_POD exists, so it is left"; return 1
+  fi
+  [ -z "$found" ] || [ "$found" = "$LOAD_POD:gpuwarden-lab" ] ||
+    { note "pod tenant-a/$LOAD_POD is not this lab's and is left. Delete it, if it is yours: kubectl -n tenant-a delete pod $LOAD_POD"; return 1; }
+}
 t_T6() {
   local mdir="$RES/T6-agent-manifests" f phase t0 tele="$RES/T6-telemetry.jsonl" arc=0 podrecs usagerecs nfind gpus
   if [ -z "$AGENT_IMAGE" ]; then
@@ -390,10 +418,34 @@ t_T6() {
   ensure_tenants || { note "could not apply lab/e2-tenants.yaml"; return "$V_FAIL"; }
 
   mkdir -p "$mdir"
-  # If gpuwarden-system already exists (for example the scanner ServiceAccount of deploy/scanner-rbac.yaml
-  # lives there), it is not ours: do not apply 00-namespace.yaml over it and never delete it in T7.
+  # An agent that somebody else installed is not changed: T7 would delete it.
+  # A namespace gpuwarden-system that is there without an agent (the scanner
+  # ServiceAccount of deploy/scanner-rbac.yaml lives there) is used and left.
+  local mark found part
   made_ns=0
-  if ! kcl get namespace gpuwarden-system -o name >/dev/null 2>&1; then made_ns=1; fi
+  if ! mark="$(mark_of gpuwarden-system "$AGENT_MARK")"; then
+    note "cannot tell whether namespace gpuwarden-system exists, so nothing was applied"; return "$V_INCONC"
+  fi
+  if [ "$mark" != run-tests ]; then
+    found=""
+    if ! part="$(kcl get clusterrole,clusterrolebinding gpuwarden-agent --ignore-not-found -o name)"; then
+      note "cannot tell whether an agent is installed, so nothing was applied"; return "$V_INCONC"
+    fi
+    found="$part"
+    if ! part="$(kcl -n gpuwarden-system get daemonset,serviceaccount gpuwarden-agent --ignore-not-found -o name)"; then
+      note "cannot tell whether an agent is installed, so nothing was applied"; return "$V_INCONC"
+    fi
+    found="$found$part"
+    if [ -n "$found" ]; then
+      note "an agent is installed already and this script did not install it, so nothing was applied. Look: kubectl -n gpuwarden-system get daemonset,serviceaccount; kubectl get clusterrole,clusterrolebinding gpuwarden-agent"
+      return "$V_INCONC"
+    fi
+  fi
+  own_ns gpuwarden-system || { note "could not create namespace gpuwarden-system"; return "$V_INCONC"; }
+  mark="$(mark_of gpuwarden-system "$NS_MARK")" || { note "cannot tell who made gpuwarden-system"; return "$V_INCONC"; }
+  [ "$mark" != run-tests ] || made_ns=1
+  kcl annotate namespace gpuwarden-system "$AGENT_MARK=run-tests" --overwrite ||
+    { note "could not mark gpuwarden-system, so the agent was not applied"; return "$V_INCONC"; }
   for f in "$REPO_ROOT"/deploy/agent/0*.yaml; do
     if [ "$made_ns" = 0 ] && [ "$(basename "$f")" = 00-namespace.yaml ]; then
       note "namespace gpuwarden-system already existed: left as it is, and T7 will not delete it"
@@ -406,9 +458,6 @@ t_T6() {
   done
   grep -q "image: $AGENT_IMAGE" "$mdir/03-daemonset.yaml" || { note "could not set the agent image in the manifest (placeholder changed?)"; return "$V_FAIL"; }
   kcl apply -f "$mdir" || { note "applying the agent manifests failed"; return "$V_FAIL"; }
-  if [ "$made_ns" = 1 ]; then
-    kcl annotate namespace gpuwarden-system gpuwarden-lab/created-by=run-tests --overwrite || note "could not mark gpuwarden-system as created by this kit: T7 will leave it"
-  fi
   if ! kcl -n gpuwarden-system rollout status ds/gpuwarden-agent --timeout=300s; then
     kcl -n gpuwarden-system describe pods >"$RES/T6-agent-describe.txt" 2>&1 || true
     note "agent DaemonSet did not become ready (T6-agent-describe.txt). Image pull?"
@@ -482,6 +531,7 @@ spec:
       emptyDir: {}
 YAML
   sed -i.bak "s|__IMAGE__|$IMAGE_CUDA|; s|__SECS__|$LOAD_SECONDS|" "$RES/T6-load-pod.yaml" && rm -f "$RES/T6-load-pod.yaml.bak"
+  load_pod_ours || return "$V_INCONC"
   kcl -n tenant-a delete pod "$LOAD_POD" --ignore-not-found --wait=true --timeout=120s || true
   kcl apply -f "$RES/T6-load-pod.yaml" || { note "could not create the GPU workload"; return "$V_FAIL"; }
   note "GPU workload $LOAD_POD in tenant-a for about ${LOAD_SECONDS}s (plus image pull and compile)"
@@ -520,26 +570,56 @@ YAML
 
 # --- T7 ---
 t_T7() {
-  local bad=0 out created_ns=0
-  kcl delete namespace gpuwarden-e4 --ignore-not-found --wait=true --timeout=300s || bad=1
-  kcl -n tenant-a delete pod "$LOAD_POD" --ignore-not-found --wait=true --timeout=120s || bad=1
-  # Only what T6 created, by the exact names in deploy/agent/: the DaemonSet, its ServiceAccount and the
+  local bad=0 out created_ns=0 agent_ours=0 made_e4=0 mark
+  if ! mark="$(mark_of gpuwarden-e4 "$NS_MARK")"; then
+    note "cannot tell who made namespace gpuwarden-e4: left in place"; bad=1
+  elif [ "$mark" = run-tests ]; then
+    made_e4=1
+    kcl delete namespace gpuwarden-e4 --ignore-not-found --wait=true --timeout=300s || bad=1
+  elif out="$(kcl get namespace gpuwarden-e4 --ignore-not-found -o name)" && [ -n "$out" ]; then
+    note "namespace gpuwarden-e4 was not made by this script and is left. Delete it, if it is yours: kubectl delete namespace gpuwarden-e4"
+  fi
+  if load_pod_ours; then
+    kcl -n tenant-a delete pod "$LOAD_POD" --ignore-not-found --wait=true --timeout=120s || bad=1
+  else
+    bad=1
+  fi
+  # Only what T6 installed, by the exact names in deploy/agent/: the DaemonSet, its ServiceAccount and the
   # gpuwarden-agent ClusterRole and binding. Not the whole directory (its namespace file would take
   # gpuwarden-system, and with it a scanner ServiceAccount from deploy/scanner-rbac.yaml, if one is there).
-  kcl delete -f "$REPO_ROOT/deploy/agent/01-serviceaccount.yaml" -f "$REPO_ROOT/deploy/agent/02-rbac.yaml" \
-    -f "$REPO_ROOT/deploy/agent/03-daemonset.yaml" --ignore-not-found --wait=true --timeout=180s || bad=1
-  # The namespace goes only if T6 created it (the annotation) and no scanner ServiceAccount is in it.
-  created_ns=0
-  if [ "$(kcl get namespace gpuwarden-system -o jsonpath='{.metadata.annotations.gpuwarden-lab/created-by}' 2>/dev/null || true)" = run-tests ]; then created_ns=1; fi
+  if ! mark="$(mark_of gpuwarden-system "$AGENT_MARK")"; then
+    note "cannot tell who installed the agent: left in place"; bad=1
+  elif [ "$mark" = run-tests ]; then
+    agent_ours=1
+  else
+    note "this script installed no agent, so none is deleted. If one of yours is left over: kubectl delete -f deploy/agent/01-serviceaccount.yaml -f deploy/agent/02-rbac.yaml -f deploy/agent/03-daemonset.yaml"
+  fi
+  if [ "$agent_ours" = 1 ]; then
+    if kcl delete -f "$REPO_ROOT/deploy/agent/01-serviceaccount.yaml" -f "$REPO_ROOT/deploy/agent/02-rbac.yaml" \
+      -f "$REPO_ROOT/deploy/agent/03-daemonset.yaml" --ignore-not-found --wait=true --timeout=180s; then
+      # A later install is somebody else's.
+      kcl annotate namespace gpuwarden-system "$AGENT_MARK-" || bad=1
+    else
+      bad=1
+    fi
+  fi
+  # The namespace goes only if this script made it and no scanner ServiceAccount is in it.
+  if ! mark="$(mark_of gpuwarden-system "$NS_MARK")"; then
+    note "cannot tell who made namespace gpuwarden-system: left in place"; bad=1
+  elif [ "$mark" = run-tests ]; then
+    created_ns=1
+  fi
   if [ "$created_ns" = 1 ]; then
-    if kcl -n gpuwarden-system get serviceaccount gpuwarden-scanner -o name >/dev/null 2>&1; then
+    if ! out="$(kcl -n gpuwarden-system get serviceaccount gpuwarden-scanner --ignore-not-found -o name)"; then
+      note "cannot tell whether gpuwarden-system holds the gpuwarden-scanner ServiceAccount: left in place"
+      created_ns=0; bad=1
+    elif [ -n "$out" ]; then
       note "gpuwarden-system holds the gpuwarden-scanner ServiceAccount: left in place"
       created_ns=0
     else
       kcl delete namespace gpuwarden-system --ignore-not-found --wait=true --timeout=180s || bad=1
     fi
   fi
-
   # verify: a failed lookup counts as "not verified", which is a failure here
   if out="$(kcl get pods -A -l app.kubernetes.io/managed-by=gpuwarden-verify -o name 2>&1)"; then
     if [ -n "$out" ]; then note "verify pods still exist: $(printf '%s' "$out" | tr '\n' ' ')"; bad=1; else note "no gpuwarden-verify pods left"; fi
@@ -547,13 +627,13 @@ t_T7() {
     note "NOT VERIFIED: could not list pods ($out)"; bad=1
   fi
   if out="$(kcl get ns -o name 2>&1)"; then
-    if printf '%s\n' "$out" | grep -E -x 'namespace/gpuwarden-e4' >/dev/null; then note "namespace gpuwarden-e4 still exists"; bad=1; fi
+    if [ "$made_e4" = 1 ] && printf '%s\n' "$out" | grep -E -x 'namespace/gpuwarden-e4' >/dev/null; then note "namespace gpuwarden-e4 still exists"; bad=1; fi
     if [ "$created_ns" = 1 ] && printf '%s\n' "$out" | grep -E -x 'namespace/gpuwarden-system' >/dev/null; then note "namespace gpuwarden-system (created by T6) still exists"; bad=1; fi
   else
     note "NOT VERIFIED: could not list namespaces"; bad=1
   fi
   if out="$(kcl get clusterrole,clusterrolebinding -o name 2>&1)"; then
-    if printf '%s\n' "$out" | grep -E -x '.*/gpuwarden-agent' >/dev/null; then note "agent ClusterRole or binding still exists"; bad=1; fi
+    if [ "$agent_ours" = 1 ] && printf '%s\n' "$out" | grep -E -x '.*/gpuwarden-agent' >/dev/null; then note "agent ClusterRole or binding still exists"; bad=1; fi
   else
     note "NOT VERIFIED: could not list cluster roles"; bad=1
   fi

@@ -60,7 +60,9 @@ for p in json.load(sys.stdin)["items"]:
     if any(k.startswith("nvidia.com/") for c in cs for k in c.get("resources", {}).get("limits", {})):
         print(p["metadata"]["namespace"] + "/" + p["metadata"]["name"])')"
 [ -z "$holders" ] || refuse "pods hold a GPU: $holders"
-[ -z "$(kc get namespace "$NS" --ignore-not-found -o name)" ] || refuse "namespace $NS exists already"
+# A failed lookup is not an absent namespace: the cleanup below deletes it.
+found="$(kc get namespace "$NS" --ignore-not-found -o name)" || refuse "cannot tell whether namespace $NS exists"
+[ -z "$found" ] || refuse "namespace $NS exists already"
 
 ip="$(kc -n "$GPU_NS" get service nvidia-dcgm-exporter -o 'jsonpath={.spec.clusterIP}')" || refuse "no nvidia-dcgm-exporter service in $GPU_NS"
 URL="http://$ip:9400/metrics"
@@ -76,6 +78,7 @@ REC="$OUT/telemetry.jsonl"
 [ ! -e "$REC" ] || refuse "$REC exists already"
 
 recorder=""
+made=0
 stop_recording() {
   [ -n "$recorder" ] || return 0
   touch "$OUT/stop"
@@ -84,13 +87,16 @@ stop_recording() {
 }
 cleanup() {
   stop_recording
-  kc delete namespace "$NS" --ignore-not-found --wait=true --timeout=120s >/dev/null \
-    || echo "WARNING: delete namespace $NS by hand" >&2
+  if [ "$made" = 1 ]; then
+    kc delete namespace "$NS" --ignore-not-found --wait=true --timeout=120s >/dev/null \
+      || echo "WARNING: delete namespace $NS by hand" >&2
+  fi
   say "records and logs are in $OUT"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
-kc create namespace "$NS" >/dev/null
+kc create namespace "$NS" >/dev/null || refuse "could not create namespace $NS. If it is there now, look before you delete it: kubectl get all -n $NS"
+made=1
 
 # One agent round every 15s. It reads the pod list from a file, so no image of
 # the agent is needed. A round without a fresh pod list is left out.

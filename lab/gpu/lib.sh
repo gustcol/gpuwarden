@@ -271,6 +271,16 @@ preflight_ok() {
   [ "$(step_verdict preflight)" = PASS ] && [ "$(cat "$RESULTS/preflight-boot" 2>/dev/null)" = "$(boot_id)" ]
 }
 
+# The DCGM exporter container, only when it carries the label of this kit.
+dcgm_rm() {
+  local label
+  label="$(docker inspect -f '{{index .Config.Labels "gpw-lab"}}' gpw-dcgm 2>/dev/null)" || return 0
+  if [ "$label" != slurm ]; then
+    echo "container gpw-dcgm has no label of this kit and is left. Remove it, if it is yours: docker rm -f gpw-dcgm" >&2
+    return 0
+  fi
+  docker rm -f gpw-dcgm >/dev/null 2>&1 || true
+}
 # H: the folder gets owner and mode changes, so it must be the kit's own.
 MARKER=.gpuwarden-lab-results
 claim_folder() { # DIR

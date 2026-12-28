@@ -33,9 +33,10 @@ done
 mkdir -p "$LAB_HOME"
 : >"$MARK"
 
+MADE_USERS=()
 cleanup() {
   local u
-  for u in "$A" "$B"; do userdel -r "$u" >/dev/null 2>&1 || true; done
+  for u in ${MADE_USERS[@]+"${MADE_USERS[@]}"}; do userdel -r "$u" >/dev/null 2>&1 || echo "delete user $u by hand: userdel -r $u" >&2; done
   rm -rf "$WORK"
   for f in /etc/enroot/enroot.conf /etc/apptainer/apptainer.conf; do
     if [ -f "$f.gpuwarden" ]; then mv -f "$f.gpuwarden" "$f"; fi
@@ -55,7 +56,9 @@ cp /etc/enroot/enroot.conf /etc/enroot/enroot.conf.gpuwarden
 cp /etc/apptainer/apptainer.conf /etc/apptainer/apptainer.conf.gpuwarden
 
 useradd -m "$A"
+MADE_USERS+=("$A")
 useradd -m "$B"
+MADE_USERS+=("$B")
 mkdir -p "$WORK"
 chmod 755 "$WORK"
 

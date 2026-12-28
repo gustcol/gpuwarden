@@ -61,19 +61,51 @@ run_phase() {
   job_record "$JOB_NS_B" "$k2-$ph-n2" "$N2" "$k2" >>"$STEP_DIR/jobs.jsonl" || return 1
   echo "$(date -u +%FT%TZ) $ph ended" | tee -a "$STEP_DIR/timeline.txt"
 }
+# Only what carries the mark of this kit: the cluster may be someone's.
 agent_off() {
-  kc delete namespace "$JOB_NS_A" "$JOB_NS_B" gpuwarden-system --ignore-not-found --wait=true --timeout=150s >/dev/null || true
-  kc delete clusterrole,clusterrolebinding gpuwarden-agent --ignore-not-found >/dev/null || true
+  local ns mark
+  for ns in gpuwarden-system "$JOB_NS_A" "$JOB_NS_B"; do
+    if ! mark="$(ns_mark "$ns")"; then
+      note "cannot tell who made namespace $ns, so it is left. Look: kubectl get namespace $ns -o yaml. Delete it, if it is yours: kubectl delete namespace $ns"
+      continue
+    fi
+    [ "$mark" = two-node ] || continue
+    # The cluster role goes first: the marked namespace is the proof for it.
+    [ "$ns" != gpuwarden-system ] || kc delete clusterrole,clusterrolebinding gpuwarden-agent --ignore-not-found >/dev/null || continue
+    kc delete namespace "$ns" --ignore-not-found --wait=true --timeout=150s >/dev/null ||
+      note "could not delete namespace $ns: kubectl delete namespace $ns"
+  done
+}
+# Stops before anything is made when something is there that this kit did not
+# make. What an earlier run of this step left is removed first.
+agent_room() {
+  local ns mark left
+  for ns in gpuwarden-system "$JOB_NS_A" "$JOB_NS_B"; do
+    mark="$(ns_mark "$ns")" || cant "cannot tell whether namespace $ns exists, so nothing was changed"
+    [ -z "$mark" ] || [ "$mark" = two-node ] ||
+      fail "namespace $ns exists already and this step did not make it, so nothing was changed. Look: kubectl get all -n $ns. Delete it, if it is yours: kubectl delete namespace $ns"
+  done
+  agent_off
+  for ns in gpuwarden-system "$JOB_NS_A" "$JOB_NS_B"; do
+    mark="$(ns_mark "$ns")" || cant "cannot tell whether namespace $ns exists"
+    [ -z "$mark" ] || fail "namespace $ns of an earlier run is still there: kubectl delete namespace $ns"
+  done
+  left="$(kc get clusterrole,clusterrolebinding gpuwarden-agent --ignore-not-found -o name)" ||
+    cant "cannot tell whether an agent is installed, so nothing was changed"
+  [ -z "$left" ] ||
+    fail "an agent is installed already ($(printf '%s' "$left" | tr '\n' ' ')), so nothing was changed. Delete it, if it is yours: kubectl delete clusterrole,clusterrolebinding gpuwarden-agent"
 }
 step_agent() {
   local ns pod n=0
   clean_rules
+  agent_room
   trap agent_off EXIT
+  ns_create gpuwarden-system two-node || fail "could not create namespace gpuwarden-system"
   rm -f "$STEP_DIR/jobs.jsonl" "$RESULTS/agent-jobs.json" "$RESULTS/agent-telemetry.jsonl"
   agent_install >"$STEP_DIR/agent-install.log" 2>&1 || { tail -n 20 "$STEP_DIR/agent-install.log"; fail "the agent DaemonSet did not become ready"; }
   [ "$(agent_ready_nodes)" = 2 ] || fail "the agent runs on $(agent_ready_nodes) node(s), not on both GPU nodes"
   for ns in "$JOB_NS_A" "$JOB_NS_B"; do
-    kc create namespace "$ns" >/dev/null || fail "namespace $ns exists already"
+    ns_create "$ns" two-node || fail "could not create namespace $ns"
     kc -n "$ns" create configmap spin --from-file="$KIT_DIR/spin.cu" >/dev/null
   done
   # Each node runs both kinds, and each namespace runs on both nodes.

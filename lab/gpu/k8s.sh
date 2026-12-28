@@ -13,6 +13,26 @@ kc() {
   [ -f "$KUBE" ] || cant "no kubeconfig at $KUBE: run the k3s step first"
   kubectl --kubeconfig "$KUBE" --request-timeout=60s "$@"
 }
+# --- namespaces a script made itself ---
+# A script deletes only the namespaces that carry its own mark. The mark is set
+# by the create itself, so a run that was cut off can still clean up later.
+NS_MARK=gpuwarden-lab/created-by
+# ns_mark NS: nothing when there is no such namespace, "-" when it has no mark,
+# else who made it. Fails when the lookup fails: that is not an absent one.
+ns_mark() {
+  local out
+  out="$(kc get namespace "$1" --ignore-not-found -o "jsonpath={.metadata.name}:{.metadata.annotations.$NS_MARK}")" || return 1
+  case "$out" in
+    "") ;;
+    *:) echo - ;;
+    *) echo "${out#*:}" ;;
+  esac
+}
+ns_create() { # NS OWNER
+  printf '{"apiVersion":"v1","kind":"Namespace","metadata":{"name":"%s","annotations":{"%s":"%s"}}}\n' "$1" "$NS_MARK" "$2" |
+    kc create -f - >/dev/null
+}
+
 gpu_allocatable() {
   kc get nodes -o json | python3 -I -c 'import json,sys
 print(sum(int(n["status"].get("allocatable", {}).get("nvidia.com/gpu", "0")) for n in json.load(sys.stdin)["items"]))'

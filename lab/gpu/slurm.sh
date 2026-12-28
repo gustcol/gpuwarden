@@ -35,7 +35,7 @@ step_slurm_install() {
   [ -e "$dev" ] || cant "no $dev: the driver step must work first"
   apt_install build-essential pkg-config bzip2 munge libmunge-dev libdbus-1-dev libhwloc-dev libbpf-dev libjson-c-dev
   if [ ! -x "$SLURM_PREFIX/sbin/slurmd" ] || ! "$SLURM_PREFIX/sbin/slurmd" -V | grep "$SLURM_VERSION" >/dev/null; then
-    rm -rf "$LAB_HOME/slurm-src"; mkdir -p "$LAB_HOME/slurm-src"
+    set_aside "$LAB_HOME/slurm-src"; mkdir -p "$LAB_HOME/slurm-src"
     run tar -C "$LAB_HOME/slurm-src" --strip-components=1 -xjf "$DL/slurm-$SLURM_VERSION.tar.bz2"
     (
       cd "$LAB_HOME/slurm-src"

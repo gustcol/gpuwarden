@@ -81,11 +81,14 @@ check_directories
 export LC_ALL=C TZ=UTC
 unset SLURM_TIME_FORMAT SACCT_FORMAT SACCT_FEDERATION SACCT_LOCAL SLURM_CLUSTERS
 
-# What a killed run left behind. A day old, so that no run is using it.
-find "$outdir" -maxdepth 1 -type d -name '.export.??????' -user "$EUID" -mtime +0 -exec rm -rf -- {} + ||
+# What a killed run left behind. A day old, so that no run is using it. Only the
+# name this script gives its own work directories is removed. Versions up to
+# 0.5.0 used .export.XXXXXX, which others may use too: those are only named.
+find "$outdir" -maxdepth 1 -type d -name '.gpuwarden-export.??????' -user "$EUID" -mtime +0 -exec rm -rf -- {} + ||
 	fail 4 "cannot remove old work directories in $outdir"
-
-work=$(mktemp -d "$outdir/.export.XXXXXX") || fail 4 "cannot write to $outdir"
+find "$outdir" -maxdepth 1 -type d -name '.export.??????' -user "$EUID" -mtime +0 \
+	-exec printf 'gpuwarden-sacct-export: left %s. If an older run of this script made it: rm -rf it\n' {} \; >&2 || true
+work=$(mktemp -d "$outdir/.gpuwarden-export.XXXXXX") || fail 4 "cannot write to $outdir"
 trap 'rm -rf "$work"' EXIT
 
 # With PrivateData=jobs in slurmdbd.conf, sacct -a silently lists only the

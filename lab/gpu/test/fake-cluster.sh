@@ -39,7 +39,17 @@ mig_layout() {
   local state=success
   case "$2" in *no-such*) state=failed ;; esac
   kc label node "$1" "nvidia.com/mig.config=$2" "nvidia.com/mig.config.state=$state" --overwrite
-  case "$2" in all-disabled) fake_offer "$1" nvidia.com/gpu 1 ;; all-*) fake_offer "$1" nvidia.com/gpu 7 ;; esac
+  # GPU feature discovery then gives the memory of one slice.
+  case "$2" in
+    all-disabled)
+      kc label node "$1" nvidia.com/gpu.memory=81920 nvidia.com/gpu.product=Fake --overwrite
+      fake_offer "$1" nvidia.com/gpu 1
+      ;;
+    all-*)
+      kc label node "$1" nvidia.com/gpu.memory=9728 nvidia.com/gpu.product=Fake-MIG-1g --overwrite
+      fake_offer "$1" nvidia.com/gpu 7
+      ;;
+  esac
   [ "$state" = "$3" ]
 }
 dra_install() { echo "no DRA driver on a cluster without a GPU"; return 1; }

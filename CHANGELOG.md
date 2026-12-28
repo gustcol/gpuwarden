@@ -99,6 +99,26 @@ the text of the GitHub release. The version rules are in
   not count, and the rule is degraded. A record with one count still adds its
   bytes. When only that puts a connection over the limit, there is no finding,
   and the rule is now degraded and says why.
+- Some lab scripts could delete things that they had not created, after a lookup
+  that failed or was refused, or when the name was taken. This is about the
+  scripts under `lab/`, not the `gpuwarden` program. Among them:
+  `lab/gpu/two-schedulers.sh` could delete the Slinky `nodesets` definition and
+  with it every NodeSet, and `lab/gpu/two-node.sh` with a cluster of your own
+  could delete `gpuwarden-system` or a Kueue, Volcano or DRA install. That
+  script now takes only a kind cluster in `LAB_CLUSTER_KUBECONFIG`, and its
+  steps no longer replace a toolkit setting, a MIG layout or a node label that
+  was there, and write each node label back as it was. `slurm-mig.sh` now stops
+  when MIG is on already. After its MIG steps `two-node.sh` waits until the
+  node offers its whole GPUs again, and fails with the node's name when it
+  cannot confirm that. Also changed: `kind-demo.sh`, `idle-xid.sh`, `b2-shm-probe.sh`,
+  `hpc-containers.sh`, `nebius/run-tests.sh`, `k8s-abuse/down.sh` and two test
+  scripts. A script now deletes only what it made or what carries its mark.
+  What was there before is left, also what an older copy of a script made
+  without a mark, and the command to delete it is printed.
+- `deploy/slurm/gpuwarden-sacct-export.sh` removed any old directory of the
+  caller named `.export.??????` in the output directory. Its work directories
+  are now named `.gpuwarden-export.??????`, and only those are removed. A
+  leftover under the old name is named in a message and left.
 - `gpuwarden correlate` could give different output for the same input: a
   finding listed other example records from one run to the next, and a note that
   names only some programs could name others. Findings, severities and

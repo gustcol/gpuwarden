@@ -133,6 +133,16 @@ cleanup() {
     "$CLI" delete pod b2-clean -n "$NS_W" --ignore-not-found --wait=false >/dev/null 2>&1 || true
   fi
 }
+# The pods are deleted by name, so one of that name without the script's label
+# stops the run before anything is created or deleted.
+for ns in $(printf '%s\n' "$NS_W" "$NS_R" | sort -u); do
+  for name in $PROBE_PODS; do
+    found="$("$CLI" get pod "$name" -n "$ns" --ignore-not-found -o 'jsonpath={.metadata.name}:{.metadata.labels.app\.kubernetes\.io/part-of}')" ||
+      { echo "cannot tell whether pod $ns/$name exists, nothing was changed" >&2; exit 2; }
+    [ -z "$found" ] || [ "$found" = "$name:gpuwarden-b2" ] ||
+      { echo "pod $ns/$name exists and is not this script's, nothing was changed. Delete it, if it is yours: $CLI delete pod $name -n $ns" >&2; exit 2; }
+  done
+done
 trap cleanup EXIT
 
 # Wait for a pod to finish. On failure show why, which is almost always
