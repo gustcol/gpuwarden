@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-27",
+  "updated": "2026-12-28",
   "phases": [
     {
       "id": "config",
@@ -344,6 +344,35 @@
           "scenarios": [],
           "needs": [],
           "done_when": "Each rule has a failing and a passing example, and has been tried on a Slurm lab with both tools."
+        },
+        {
+          "id": "rule-kvm-hosts",
+          "title": "Virtual machines on KVM hosts",
+          "summary": "Read saved libvirt and Proxmox settings and report what weakens the wall between tenants: GPUs of two tenants in one IOMMU group, QEMU without confinement, an open QEMU monitor, 3D graphics for tenants. Planned for 0.7.0.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Each rule reports a bad example and is quiet on a good one, for libvirt and Proxmox, and has run on files saved from a real host of each."
+        },
+        {
+          "id": "rule-vgpu-manager",
+          "title": "Versions of the NVIDIA vGPU Manager",
+          "summary": "Judge the vGPU Manager on hosts that split a GPU between virtual machines. Its fixed versions differ from those of the ordinary driver. Planned for 0.7.0.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "A vulnerable vGPU Manager is reported, a fixed one is not, and a host that can't be told apart is listed as not judged."
+        },
+        {
+          "id": "rule-nvswitch-vms",
+          "title": "NVLink between virtual machines on one server",
+          "summary": "Compare the NVSwitch routes of a server with the list of tenants. It needs output from a server with NVSwitch, which the lab does not have.",
+          "status": "blocked",
+          "scenarios": [],
+          "needs": [
+            "NVSwitch server"
+          ],
+          "done_when": "A route between GPUs of two tenants is reported from real nvswitch-audit output."
         }
       ]
     },
@@ -409,6 +438,15 @@
           "scenarios": [],
           "needs": [],
           "done_when": "The probe passes on such a cluster when a policy protects the exporter, and still never passes on a closed port alone."
+        },
+        {
+          "id": "probe-metadata",
+          "title": "Cloud metadata reachable from a tenant pod",
+          "summary": "A tenant pod tries to read the metadata service of the machine below it, which can hold passwords and keys. The probe says that it answered and never shows what. Planned for 0.7.0.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The probe finds a fake metadata service in the lab and finds nothing when a network policy blocks it."
         }
       ]
     },
@@ -529,6 +567,15 @@
           "scenarios": [],
           "needs": [],
           "done_when": "Each state is reported from saved nvidia-smi output, and a value that is missing is never reported as healthy."
+        },
+        {
+          "id": "node-kvm",
+          "title": "Node check for KVM hosts",
+          "summary": "Check a host that gives GPUs to virtual machines: shared IOMMU groups, PCIe access control, merged memory pages and who can open the libvirt and VFIO devices. The first check is being written. Planned for 0.7.0.",
+          "status": "active",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Each check ran in a lab VM with an emulated IOMMU, in a good and a bad state, and read only on a real KVM host."
         }
       ]
     },
