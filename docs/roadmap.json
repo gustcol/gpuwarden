@@ -348,7 +348,7 @@
         {
           "id": "rule-kvm-hosts",
           "title": "Virtual machines on KVM hosts",
-          "summary": "Read saved libvirt and Proxmox settings and report what weakens the wall between tenants: GPUs of two tenants in one IOMMU group, QEMU without confinement, an open QEMU monitor, 3D graphics for tenants. Planned for 0.7.0.",
+          "summary": "Read saved libvirt and Proxmox settings and report what weakens the wall between tenants: GPUs of two tenants in one IOMMU group, QEMU without confinement, an open QEMU monitor, 3D graphics for tenants. The tenant of a machine can come from OpenStack Nova or Proxmox when you have no list of your own. Planned for 0.7.0.",
           "status": "next",
           "scenarios": [],
           "needs": [],
@@ -357,7 +357,7 @@
         {
           "id": "rule-vgpu-manager",
           "title": "Versions of the NVIDIA vGPU Manager",
-          "summary": "Judge the vGPU Manager on hosts that split a GPU between virtual machines. Its fixed versions differ from those of the ordinary driver. Planned for 0.7.0.",
+          "summary": "Judge the vGPU Manager on hosts that split a GPU between virtual machines. Its fixed versions differ from those of the ordinary driver. In a Kubernetes cluster inside such machines, a node label can show the host's version. Planned for 0.7.0.",
           "status": "next",
           "scenarios": [],
           "needs": [],
@@ -391,6 +391,42 @@
           "scenarios": [],
           "needs": [],
           "done_when": "A GPU without the setting is reported and one with it is not, from saved Nova settings."
+        },
+        {
+          "id": "rule-gke-sharing",
+          "title": "Shared GPUs on Google Kubernetes Engine",
+          "summary": "Google marks nodes that share GPUs with labels of its own, which the sharing rules do not read yet. Google says to share a GPU only inside one trust boundary.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The sharing rules report two tenants on such a node and are quiet on one tenant."
+        },
+        {
+          "id": "rule-disk-cleaning",
+          "title": "Disk cleaning between tenants on bare metal",
+          "summary": "Metal3 removes only the partition tables by default when a server changes hands, or nothing. Report which setting applies, for Metal3 and OpenStack Ironic. It does not look at the disks.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Cleaning that is off is reported, partition-only cleaning is noted, and full erasure in Ironic is quiet."
+        },
+        {
+          "id": "rule-agent-sandbox",
+          "title": "AI agent sandboxes on GPU clusters",
+          "summary": "Reads the objects of Kubernetes agent-sandbox and NVIDIA OpenShell. Reports sandboxes of several tenants in one namespace, GPU sandboxes that share the node's kernel, and templates without a network policy.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Each rule reports a bad example and is quiet on a good one, on a test cluster with agent-sandbox installed."
+        },
+        {
+          "id": "rule-lepton-workspaces",
+          "title": "NVIDIA DGX Cloud Lepton workspaces as tenants",
+          "summary": "On a cluster that a customer connects to Lepton, NVIDIA's docs say that Lepton applies no network policies. Treat each workspace namespace as a tenant, so the existing rules judge it.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Two workspaces without a network policy are reported as two tenants, and the docs say no real Lepton cluster was tested."
         }
       ]
     },
@@ -465,6 +501,15 @@
           "scenarios": [],
           "needs": [],
           "done_when": "The probe finds a fake metadata service in the lab and finds nothing when a network policy blocks it."
+        },
+        {
+          "id": "probe-agent-sandbox",
+          "title": "Probe from inside an agent sandbox",
+          "summary": "Starts in a sandbox and tries to reach another sandbox, the cloud metadata address and the Kubernetes API. OpenShell says its network rules depend on the cluster enforcing them, so this tests it.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The probe is refused on a cluster that enforces network policies and gets through on one that does not."
         }
       ]
     },
@@ -605,6 +650,15 @@
             "Bare metal GPU server"
           ],
           "done_when": "On a real KVM host the agent names the right machine for each GPU, for libvirt and Proxmox."
+        },
+        {
+          "id": "node-container-toolkit",
+          "title": "NVIDIA Container Toolkit settings on the node",
+          "summary": "The node check reads the toolkit's own settings and reports those that let a container name GPUs or shared memory channels by itself, past the scheduler. A rule reports pods that ask for such a channel.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "An open and a closed setting are told apart, a missing file is not called good, and the effect was seen on one real GPU."
         }
       ]
     },
@@ -1252,6 +1306,15 @@
           "scenarios": [],
           "needs": [],
           "done_when": "In a lab a machine is refused on a host with a bad setting and starts on a good one, with libvirt and with Proxmox."
+        },
+        {
+          "id": "int-openshell-prover",
+          "title": "Boundary file for the OpenShell policy prover",
+          "summary": "A ready boundary policy for shared GPU clusters. OpenShell's own prover can then show when an agent's policy allows more than that, such as the metadata address or the cluster API.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "The prover rejects a policy that is too open and accepts a tight one."
         }
       ]
     },
@@ -1406,6 +1469,15 @@
           "scenarios": [],
           "needs": [],
           "done_when": "A tagged release with signed checksums is available to download."
+        },
+        {
+          "id": "guest-check",
+          "title": "Check a rented GPU machine from the inside",
+          "summary": "One command for people who rent a GPU machine. It reads versions, devices, open services and login settings of that machine only, and lists what can't be seen from inside.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "It gives a sensible report on a real rented GPU machine and on a confidential one, and names every check it could not make."
         }
       ]
     }
