@@ -2404,8 +2404,9 @@ func (ix *index) outflowFinding(k wkey, idx []int, from, to, detect time.Time, f
 		var urefs []Ref
 		var usum float64
 		unknown := false
-		for _, pts := range ix.usage[k] {
-			for _, p := range pts {
+		// In GPU order: it decides which records are the examples.
+		for _, gpu := range slices.Sorted(maps.Keys(ix.usage[k])) {
+			for _, p := range ix.usage[k][gpu] {
 				unknown = unknown || p.Unmeasured && !p.T.Before(start) && !p.T.After(end)
 				if p.Has[0] && !p.T.Before(start) && !p.T.After(end) {
 					usum += p.Util

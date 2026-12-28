@@ -72,6 +72,13 @@ the text of the GitHub release. The version rules are in
   while the agent reads it no longer has `comm` or `exe`, so `--host-allow`
   can't match it in that round.
 
+### Fixed
+
+- `gpuwarden correlate` could give different output for the same input: a
+  finding listed other example records from one run to the next, and a note that
+  names only some programs could name others. Findings, severities and
+  fingerprints were not affected.
+
 ## 0.5.0 - 2026-12-27
 
 ### Before you upgrade
