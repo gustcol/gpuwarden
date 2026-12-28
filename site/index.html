@@ -53,6 +53,7 @@ header.band{padding-top:0}
 #verdict{padding:18px 16px;display:grid;grid-template-columns:174px minmax(0,1fr);gap:4px 16px;min-height:104px;align-items:start}
 #verdict b{font:700 22px/1.2 "IBM Plex Sans Condensed","Arial Narrow",sans-serif}#verdict.alert{background:var(--fill);color:#fff}
 .note{font-size:14px;color:var(--soft)}
+picture img{display:block;width:100%;height:auto}
 .cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(22px,3.4vw,52px)}.cols>div{display:grid;gap:12px;align-content:start}
 .cols p+p,.cols div>p:last-child{color:var(--soft)}
 table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:14px 18px 14px 0;border-bottom:1px solid var(--line);vertical-align:top}th{font-weight:600}thead th{color:var(--soft);font-size:15px}
@@ -84,6 +85,10 @@ footer .in{grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);align-items:end}
 <p class="note">Illustration of one hour on one node, not recorded data. Switch a layer off to see what is lost without it.</p>
 </div></header>
 <main>
+<section class="band" id="finding"><div class="in"><h2>A real finding from the lab</h2>
+<p>We took the GPUWarden agent off one node for six minutes, as an intruder who wants to stay unseen might do. Missing reports alone could also mean that the node is down. The network records showed that it was still running, so <code>gpuwarden correlate</code> rated the silence high.</p>
+<picture><source media="(max-width:900px)" srcset="lab-finding-phone.png" width="1170" height="1668"><img src="lab-finding.png" width="2480" height="1194" alt="Two timelines of one lab node. The reports of the GPUWarden agent stop for 6 minutes and 17 seconds, while the network flows of the same node go on. Below them is the output of gpuwarden correlate: a high finding, XLR-005, telemetry stopped or contradicts another layer."></picture>
+<p class="note">Drawn from recorded data, with the output shortened. This was a small kind cluster without GPUs. <a href="https://github.com/gustcol/gpuwarden/blob/main/lab/k8s-abuse/README.md">The recordings and the commands</a> are in the repository, so you can run it yourself.</p></div></section>
 <section class="band up" id="checks"><div class="in"><h2>Three ways to test the boundary between tenants</h2>
 <div class="cols">
 <div><h3>Read the configuration</h3><p><code>gpuwarden scan</code> checks Kubernetes, OpenShift and Slurm for privileged pods, open network policies, weak admission webhooks and GPUs shared between tenants. It also reads saved InfiniBand, NVLink partition, NFS export, Lustre and BlueField settings.</p><p>It is read only. Results come as text, versioned JSON or one offline HTML page.</p></div>
