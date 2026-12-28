@@ -373,6 +373,24 @@
             "NVSwitch server"
           ],
           "done_when": "A route between GPUs of two tenants is reported from real nvswitch-audit output."
+        },
+        {
+          "id": "rule-vm-cloud-init",
+          "title": "Passwords in the start-up data of virtual machines",
+          "summary": "Report KubeVirt machines that carry a password or private key in their cloud-init text, where everyone who may read the machine can read it. The finding names the setting and never the value.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "A password in the text is reported, one taken from a Secret is not, and no output holds the value."
+        },
+        {
+          "id": "rule-gpu-reuse",
+          "title": "GPUs passed on without a cleaning step",
+          "summary": "OpenStack Nova can hold a GPU back after a virtual machine is gone until it has been cleaned. Report GPUs for which that is not set. It does not prove that memory was cleared.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "A GPU without the setting is reported and one with it is not, from saved Nova settings."
         }
       ]
     },
@@ -571,11 +589,22 @@
         {
           "id": "node-kvm",
           "title": "Node check for KVM hosts",
-          "summary": "Check a host that gives GPUs to virtual machines: shared IOMMU groups, PCIe access control, merged memory pages and who can open the libvirt and VFIO devices. The first check is being written. Planned for 0.7.0.",
+          "summary": "Check a host that gives GPUs to virtual machines: shared IOMMU groups, PCIe access control, merged memory pages, CPU flaws left open to guests, unsafe VFIO settings, GPUs that can't be reset, and who can open the libvirt and VFIO devices. The first check is being written. Planned for 0.7.0.",
           "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "Each check ran in a lab VM with an emulated IOMMU, in a good and a bad state, and read only on a real KVM host."
+        },
+        {
+          "id": "agent-kvm",
+          "title": "Which virtual machine holds a GPU",
+          "summary": "The agent records which virtual machine a GPU is given to on a KVM host, so a GPU that changes tenant or is used outside any machine can be seen. It can't see the load inside the machine.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [
+            "Bare metal GPU server"
+          ],
+          "done_when": "On a real KVM host the agent names the right machine for each GPU, for libvirt and Proxmox."
         }
       ]
     },
@@ -1214,6 +1243,15 @@
           "scenarios": [],
           "needs": [],
           "done_when": "The suite runs GPUWarden against saved data and shows pass, fail and skipped the way GPUWarden meant them."
+        },
+        {
+          "id": "int-vm-hooks",
+          "title": "Check a host before a virtual machine starts",
+          "summary": "Hook scripts for libvirt and Proxmox run the node check before a machine with a GPU starts. They warn by default and can refuse the start.",
+          "status": "next",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "In a lab a machine is refused on a host with a bad setting and starts on a good one, with libvirt and with Proxmox."
         }
       ]
     },
