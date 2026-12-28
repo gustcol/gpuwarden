@@ -902,7 +902,7 @@ period therefore gets no job name, and the same goes for the first 31 seconds.
 
 What this means in practice:
 
-- Where a peer was reached only within 30 seconds of the start or end of a job,
+- Where a peer was reached only within 31 seconds of the start or end of a job,
   and no other job fits, the job is named and a note says that a clock
   difference could put the contact outside any job. The same note goes with a
   tenant named from several of its jobs.

@@ -244,6 +244,40 @@ func TestListedContactsPastTheEndOfThePeriodAreSaid(t *testing.T) {
 	}
 }
 
+// A record between two jobs of one tenant, far from the ends of the stated
+// period, is not said to be of a job beyond it.
+func TestListedContactsBetweenTwoJobsInsideThePeriod(t *testing.T) {
+	jobs := []namedJob{{"12", "b", 100, 1000, 1}, {"13", "b", 1005, 2000, 1}}
+	ds := namingDataset(t, jobs, flowsAt(namePool, 0, 500, 1002, 1500), Window{secs(0), secs(3000)})
+	got := findings(withLists(t, ds, namingLists), IDHiddenMiner)
+	if len(got) != 1 || got[0].Entities.Job != "" || got[0].Entities.Tenant != "b" ||
+		strings.Contains(strings.Join(got[0].Notes, "\n"), "does not list") {
+		t.Errorf("%+v", got)
+	}
+}
+
+// The note on a contact close to an edge states the distance that was asked
+// for, so that it is also true of a contact exactly that far in.
+func TestListedContactEdgeNoteStatesTheMargin(t *testing.T) {
+	for _, jobs := range [][]namedJob{
+		{{"13", "b", 8, 108, 1}},
+		{{"12", "b", -600, 0, 1}, {"13", "b", 8, 108, 1}},
+	} {
+		flows := flowsAt(namePool, 0, 39)
+		if len(jobs) > 1 {
+			flows = flowsAt(namePool, 0, -31, 39)
+		}
+		got := findings(namingReport(t, jobs, flows), IDHiddenMiner)
+		var notes []string
+		for _, f := range got {
+			notes = append(notes, f.Notes...)
+		}
+		if !strings.Contains(strings.Join(notes, "\n"), "only within 31s of the start or end") {
+			t.Errorf("%d job(s): %+v", len(jobs), got)
+		}
+	}
+}
+
 // A job that sacct shows as ended a moment before a contact may still have made
 // it, since sacct cuts its times to whole seconds: it counts for one tenant and
 // for jobs side by side.

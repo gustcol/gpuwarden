@@ -256,11 +256,11 @@ func (a *attribution) listedOwner(f *Finding, node string, prove bool) (owners [
 	if why == "" {
 		// No other job fits a record, so none can have made it. What is left is
 		// that no job did.
-		switch skew := a.ix.cfg.Skew; {
+		switch {
 		case !prove || a.proves(f, a.margin(), j):
 			return []*Job{j}, "", ""
 		case a.proves(f, 0, j):
-			return []*Job{j}, fmt.Sprintf("a peer was contacted only within %s of the start or end of job %s; a clock difference could put that outside any job", skew, j.ID), ""
+			return []*Job{j}, fmt.Sprintf("a peer was contacted only within %s of the start or end of job %s; a clock difference could put that outside any job", a.margin(), j.ID), ""
 		}
 		why = fmt.Sprintf("the matching records may be of the time before or after job %s: not every peer has one that begins inside it", j.ID)
 	}
@@ -272,13 +272,13 @@ func (a *attribution) listedOwner(f *Finding, node string, prove bool) (owners [
 		js = nil
 	}
 	if js != nil {
-		switch skew := a.ix.cfg.Skew; {
+		switch {
 		case !prove:
 			return js, "", ""
 		case a.proves(f, a.margin(), js...):
-			return js, a.beyond(f, js), ""
+			return js, a.beyond(f), ""
 		case !open && a.proves(f, 0, js...):
-			return js, fmt.Sprintf("a peer was contacted only within %s of the start or end of a job (%s); a clock difference could put that outside any job", skew, jobList(js)), ""
+			return js, fmt.Sprintf("a peer was contacted only within %s of the start or end of a job (%s); a clock difference could put that outside any job", a.margin(), jobList(js)), ""
 		}
 	}
 	return nil, "", why
@@ -424,11 +424,11 @@ func (a *attribution) oneTenant(node string, f *Finding, from, to time.Time) []*
 // beyond says how many records of a finding named after a tenant may be of a
 // job that the sacct output does not list, past an end of a stated period, or
 // returns "".
-func (a *attribution) beyond(f *Finding, jobs []*Job) string {
+func (a *attribution) beyond(f *Finding) string {
 	near := 0
 	for _, i := range f.recs {
 		r := a.ix.flows[i]
-		if a.seen.depth(r.Time) <= a.margin() && !slices.ContainsFunc(jobs, func(j *Job) bool { return a.within(r, a.margin(), j) }) {
+		if a.seen.depth(r.Time) <= a.margin() {
 			near++
 		}
 	}
