@@ -84,6 +84,7 @@ type Evidence struct {
 	Records   int      `json:"records"` // how many source records support the reason
 	Refs      []string `json:"refs"`    // a few of them, as "file:line"
 	uncounted bool     // does not count toward the severity
+	beside    bool     // shown, but no sign of its own, so not counted
 }
 
 // Entities names what a finding is about. Empty fields are left out.
@@ -686,7 +687,9 @@ func rate(f *Finding) {
 			uncounted = true
 			continue
 		}
-		seen[e.Layer] = true
+		if !e.beside {
+			seen[e.Layer] = true
+		}
 	}
 	if uncounted {
 		f.Notes = append(f.Notes, "the listed name is an interpreter, which ordinary training also runs, so it does not count toward the severity")

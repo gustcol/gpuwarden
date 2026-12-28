@@ -399,7 +399,7 @@ func (ix *index) unexplainedLoad() ([]string, map[string]map[int]time.Duration) 
 			r.GPUUtilPercent == nil || *r.GPUUtilPercent < max(unnamedMinUtil, ix.cfg.MinUtil) {
 			continue
 		}
-		if !slices.ContainsFunc(ix.slurmAt(r.Node, r.Time, r.Time), func(j *Job) bool { return j.GPUs != 0 }) {
+		if !slices.ContainsFunc(ix.slurmAt(r.Node, r.Time, r.Time), ix.mayHoldGPU) {
 			continue
 		}
 		// What is left of a job stays for a while, and so does a process

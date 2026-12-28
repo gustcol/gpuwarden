@@ -4,7 +4,9 @@
 package correlate
 
 import (
+	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -217,5 +219,158 @@ func TestSlurmUnconfirmedDaemonWithLoadIsMedium(t *testing.T) {
 				t.Errorf("%s: %+v", c.name, fs)
 			}
 		}
+	}
+}
+
+// An unconfirmed daemon that was there from the start and load of its GPU are
+// one finding, with the evidence of both, rated as the load is alone.
+func TestSlurmDaemonAndItsLoadAreOneFinding(t *testing.T) {
+	const pd = "/usr/bin/nvidia-persistenced"
+	step := 30 * time.Second
+	always := func(int) bool { return true }
+	for _, c := range []struct {
+		name     string
+		gpu      int  // the GPU the daemon holds; the load is on GPU 2
+		both     bool // GPU 3 has the same load
+		allow    []string
+		unstated bool           // no --sacct-span
+		from     int            // the first round the stated period covers
+		cpuJob   bool           // a job without a GPU on the node during the load
+		to       int            // the last round of the load, from round 100
+		seen     func(int) bool // the rounds the daemon was recorded in
+		mon      int            // the first of twenty rounds in which /opt/mon holds GPU 2, or 0
+		want     int
+	}{
+		{name: "the daemon held the GPU", gpu: 2, want: 1},
+		{name: "without --sacct-span", gpu: 2, unstated: true, want: 1},
+		{name: "the period begins after the load", gpu: 2, from: 200, want: 1},
+		{name: "a job without a GPU during the load", gpu: 2, unstated: true, cpuJob: true, want: 1},
+		{name: "two rounds missing", gpu: 2, seen: func(i int) bool { return i != 107 && i != 108 }, want: 1},
+		{name: "it held one of two loaded GPUs", gpu: 2, both: true, want: 2},
+		{name: "it held another GPU", gpu: 3, want: 2},
+		{name: "another program beside it", gpu: 2, mon: 400, want: 2},
+		{name: "an allowed program held the loaded GPU", gpu: 2, mon: 98, allow: []string{"/opt/mon"}, want: 2},
+		{name: "three rounds missing", gpu: 2, seen: func(i int) bool { return i < 107 || i > 109 }, want: 2},
+		{name: "gone after the load began", gpu: 2, to: 580, seen: func(i int) bool { return i <= 101 }, want: 2},
+		{name: "there before and after the load", gpu: 2, to: 340, seen: func(i int) bool { return i < 10 || i >= 710 }, want: 2},
+		{name: "there from the start to the middle of the load", gpu: 2, to: 720, seen: func(i int) bool { return i < 110 }, want: 2},
+	} {
+		last := cmp.Or(c.to, 116)
+		rounds := slurmRounds{n: 720, step: step, util: func(i int) float64 {
+			if i >= 100 && i < last {
+				return 95
+			}
+			return 0
+		}}
+		jobs := pastJob
+		if c.cpuJob {
+			jobs = append(slices.Clone(pastJob), "9 c n1 0 2026-03-01T11:00:00 2026-03-01T10:45:00")
+		}
+		ds := rounds.dataset(t, jobs)
+		if c.unstated {
+			ds.spans = nil
+		}
+		if c.from > 0 {
+			ds.spans[0].Start = useStart.Add(time.Duration(c.from) * step)
+		}
+		sameNumbers(ds)
+		heartbeats(ds, 360)
+		var recs []telemetry.Record
+		add := func(i, pid, gpu int, exe string) {
+			recs = append(recs, telemetry.Record{SchemaVersion: "1", Type: telemetry.TypeGPUProcess, Source: telemetry.SourceProc,
+				Time: useStart.Add(time.Duration(i) * step), Node: "n1", Exe: exe, Cgroup: "host", PID: &pid, GPUMinors: []int{gpu}})
+		}
+		for i := range 720 {
+			if c.seen == nil {
+				c.seen = always
+			}
+			if c.seen(i) {
+				add(i, 2, c.gpu, pd)
+			}
+			if c.mon > 0 && i >= c.mon && i < c.mon+20 {
+				add(i, 4, 2, "/opt/mon")
+			}
+		}
+		for i := 100; c.both && i < last; i++ {
+			util := 95.0
+			r := usageOf(0, 3, &util)
+			r.Time = useStart.Add(time.Duration(i) * step)
+			recs = append(recs, r)
+		}
+		ds.AddTelemetry("pd.jsonl", recs)
+		cfg := DefaultConfig()
+		cfg.HostAllow = c.allow
+		fs := findings(Analyze(ds, cfg), IDOutsideJob)
+		if len(fs) != c.want {
+			t.Errorf("%s: %d findings %+v", c.name, len(fs), fs)
+			continue
+		}
+		severity := "medium"
+		if c.unstated {
+			severity = "low"
+		}
+		if c.want != 1 {
+			continue
+		}
+		f := fs[0]
+		var layers []Layer
+		for _, e := range f.Evidence {
+			layers = append(layers, e.Layer)
+		}
+		want := []Layer{Scheduler, GPU, Host}
+		if c.unstated {
+			want = []Layer{GPU, Host}
+		}
+		notes := strings.Join(f.Notes, "\n")
+		// What the finding about the daemon said stays with it.
+		if c.cpuJob && !strings.Contains(notes, "no Slurm job in the sacct file holds n1 at that time") {
+			t.Errorf("%s: %v", c.name, f.Notes)
+		}
+		if string(f.Severity) != severity || f.Entities.Process != "" || f.Entities.GPU != "2" || !slices.Equal(layers, want) ||
+			!strings.Contains(notes, "not named as the cause") ||
+			!f.Window.Start.Equal(useStart) {
+			t.Errorf("%s: %+v", c.name, f)
+		}
+	}
+}
+
+// Where the accounting records no GPUs, a job of 0 GPUs may have had one.
+func TestSlurmSacctWithoutGPUs(t *testing.T) {
+	const flatNote = "no process was recorded on the node, so it cannot be told which job it was"
+	// A flat load without process records.
+	ds := slurmRounds{n: 60, step: time.Minute}.dataset(t, []string{"7 a n1 0"})
+	rep := Analyze(ds, DefaultConfig())
+	if notes := strings.Join(status(rep, IDHiddenMiner).Notes, "\n"); len(findings(rep, IDHiddenMiner)) != 0 || !strings.Contains(notes, flatNote) {
+		t.Errorf("flat: %s\n%+v", notes, findings(rep, IDHiddenMiner))
+	}
+	// Load that no process explains while the job holds the node.
+	ds = slurmRounds{n: 60, step: time.Minute, procs: func(int) []string { return []string{"7"} }, util: func(int) float64 { return 0 }}.dataset(t, []string{"7 a n1 0"})
+	var recs []telemetry.Record
+	for i := range 60 {
+		util := 80.0
+		recs = append(recs, usageOf(i, 3, &util))
+	}
+	ds.AddTelemetry("free.jsonl", recs)
+	if notes := strings.Join(status(Analyze(ds, DefaultConfig()), IDOutsideJob).Notes, "\n"); !strings.Contains(notes, "GPU 3 of n1 for 1h0m0s in all") {
+		t.Errorf("unexplained: %s", notes)
+	}
+	// Load of the job is not load of a node without a job.
+	ds = slurmRounds{n: 120, step: time.Minute, util: func(i int) float64 {
+		if i < 60 {
+			return 99
+		}
+		return 0
+	}}.dataset(t, []string{"7 a n1 0 2026-03-01T11:00:00"})
+	sameNumbers(ds)
+	heartbeats(ds, 120)
+	var daemon []telemetry.Record
+	for i := range 120 {
+		pid := 2
+		daemon = append(daemon, telemetry.Record{SchemaVersion: "1", Type: telemetry.TypeGPUProcess, Source: telemetry.SourceProc,
+			Time: useStart.Add(time.Duration(i) * time.Minute), Node: "n1", Exe: "/usr/bin/nvidia-persistenced", Cgroup: "host", PID: &pid, GPUMinors: []int{2}})
+	}
+	ds.AddTelemetry("pd.jsonl", daemon)
+	if fs := findings(Analyze(ds, DefaultConfig()), IDOutsideJob); len(fs) != 0 {
+		t.Errorf("a daemon, after the load of a job: %+v", fs)
 	}
 }

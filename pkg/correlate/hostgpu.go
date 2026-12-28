@@ -574,7 +574,7 @@ func (h *hostGPU) piecesAddUp(r *TRec) bool {
 			}
 			// Neither a job's own load nor what is left of it counts.
 			if slices.ContainsFunc(ix.slurmAt(u.Node, u.Time.Add(-near), u.Time), func(j *Job) bool {
-				return j.GPUs != 0 && !jobEnd(j).Before(u.Time.Add(-near))
+				return ix.mayHoldGPU(j) && !jobEnd(j).Before(u.Time.Add(-near))
 			}) {
 				continue
 			}

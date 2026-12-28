@@ -145,7 +145,9 @@ func (a *attribution) owner(f *Finding, node string) (owners []*Job, unattribute
 		}
 		return nil, "", "no record says which job this is"
 	}
-	listed, why := a.listedOwner(f, node)
+	// Flows that carry the name on their own have to prove it. Next to
+	// processes they only have to agree with them.
+	listed, edge, why := a.listedOwner(f, node, jobs == nil)
 	switch {
 	case why != "" && jobs == nil:
 		return nil, "", why
@@ -157,6 +159,9 @@ func (a *attribution) owner(f *Finding, node string) (owners []*Job, unattribute
 		}
 		return jobs, why, ""
 	case jobs == nil:
+		if edge != "" {
+			f.Notes = append(f.Notes, edge)
+		}
 		return listed, "", ""
 	}
 	// Both carry a name, so they have to agree on it.
@@ -170,6 +175,9 @@ func (a *attribution) owner(f *Finding, node string) (owners []*Job, unattribute
 	}
 	if !common || len(all) > 1 && (len(tenantsOf(all)) != 1 || all[0].Tenant == "") {
 		return nil, "", fmt.Sprintf("the matching process records are in %s and the listed records in %s", jobList(jobs), jobList(listed))
+	}
+	if edge != "" {
+		f.Notes = append(f.Notes, edge)
 	}
 	return all, "", ""
 }
@@ -219,8 +227,13 @@ func (a *attribution) regularOnly(f *Finding, node string) string {
 
 // listedOwner is the job that holds every listed flow record of a finding to
 // its end, or the jobs of one tenant that followed one another and hold them,
-// or why neither can be told.
-func (a *attribution) listedOwner(f *Finding, node string) ([]*Job, string) {
+// or why neither can be told. With prove, the records also have to show that a
+// job made them: every peer needs a record that begins inside it. Where another
+// job could have made one of them, that record has to begin more than the
+// margin inside (besideOthers). Such a job is one of the file that the record
+// fits, or one the file does not list, beyond an end of a stated period. edge
+// says what a named finding cannot rule out.
+func (a *attribution) listedOwner(f *Finding, node string, prove bool) (owners []*Job, edge, why string) {
 	var from, to time.Time
 	for n, i := range f.recs {
 		r := a.ix.flows[i]
@@ -230,13 +243,154 @@ func (a *attribution) listedOwner(f *Finding, node string) ([]*Job, string) {
 		to = maxTime(to, flowEnd(r))
 	}
 	j, why := a.flowJob(node, from, to, "matching records")
+	// What can't be seen: a job beyond an end of a stated period, or one that
+	// only the fraction of a second sacct cuts off keeps from fitting.
+	open := prove && slices.ContainsFunc(f.recs, func(i int) bool { return a.seen.depth(a.ix.flows[i].Time) <= a.margin() })
+	cut := prove && len(a.ix.slurmAt(node, from.Add(-time.Second), to.Add(time.Second))) > 1
+	if why == "" && (open || cut) {
+		if owner, edge := a.besideOthers(node, f, from, to); owner != nil {
+			return []*Job{owner}, edge, ""
+		}
+		return nil, "", fmt.Sprintf("another job may have made some of the matching records, and not every peer has one that begins more than %s inside job %s and the stated period", a.margin(), j.ID)
+	}
 	if why == "" {
-		return []*Job{j}, ""
+		// No other job fits a record, so none can have made it. What is left is
+		// that no job did.
+		switch skew := a.ix.cfg.Skew; {
+		case !prove || a.proves(f, a.margin(), j):
+			return []*Job{j}, "", ""
+		case a.proves(f, 0, j):
+			return []*Job{j}, fmt.Sprintf("a peer was contacted only within %s of the start or end of job %s; a clock difference could put that outside any job", skew, j.ID), ""
+		}
+		why = fmt.Sprintf("the matching records may be of the time before or after job %s: not every peer has one that begins inside it", j.ID)
 	}
-	if js := a.oneTenant(node, f, from, to); js != nil {
-		return js, ""
+	if j, edge := a.besideOthers(node, f, from, to); j != nil {
+		return []*Job{j}, edge, ""
 	}
-	return nil, why
+	js := a.oneTenant(node, f, from, to)
+	if js != nil && prove && len(tenantsOf(a.ix.slurmAt(node, from.Add(-time.Second), to.Add(time.Second)))) > 1 {
+		js = nil
+	}
+	if js != nil {
+		switch skew := a.ix.cfg.Skew; {
+		case !prove:
+			return js, "", ""
+		case a.proves(f, a.margin(), js...):
+			return js, a.beyond(f, js), ""
+		case !open && a.proves(f, 0, js...):
+			return js, fmt.Sprintf("a peer was contacted only within %s of the start or end of a job (%s); a clock difference could put that outside any job", skew, jobList(js)), ""
+		}
+	}
+	return nil, "", why
+}
+
+// margin is how far inside a job and a stated period a record has to begin so
+// that no clock error within the skew gives it to another: the skew, and the
+// second that sacct cuts off its times.
+func (a *attribution) margin() time.Duration { return a.ix.cfg.Skew + time.Second }
+
+// depth is how far t lies inside the stated period that holds it. It is
+// negative outside every period.
+func (s sacctSeen) depth(t time.Time) time.Duration {
+	for _, w := range s.stated {
+		if !t.Before(w.Start) && !t.After(w.End) {
+			return min(t.Sub(w.Start), w.End.Sub(t))
+		}
+	}
+	return -1
+}
+
+// proves reports whether every peer of the listed flow records of a finding has
+// a record that begins inside one of jobs, more than margin from its start and
+// end and, with a margin, from the ends of the stated period.
+func (a *attribution) proves(f *Finding, margin time.Duration, jobs ...*Job) bool {
+	type peer struct {
+		name string
+		port int
+	}
+	proven := map[peer]bool{}
+	for _, i := range f.recs {
+		r := a.ix.flows[i]
+		p := peer{r.Peer, r.PeerPort}
+		proven[p] = proven[p] || slices.ContainsFunc(jobs, func(j *Job) bool { return a.within(r, margin, j) })
+	}
+	for _, ok := range proven {
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// within reports whether r begins inside j, more than margin from its ends.
+func (a *attribution) within(r Flow, margin time.Duration, j *Job) bool {
+	depth := min(r.Time.Sub(j.Start), a.seen.until(j).Sub(r.Time))
+	if margin == 0 {
+		return depth >= 0
+	}
+	return min(depth, a.seen.depth(r.Time)) > margin
+}
+
+// fits reports whether r lies inside j, allowing for the clock skew.
+func (a *attribution) fits(r Flow, j *Job) bool {
+	return !r.Time.Before(j.Start.Add(-a.ix.cfg.Skew)) && !flowEnd(r).After(a.seen.until(j).Add(a.ix.cfg.Skew))
+}
+
+// besideOthers returns the job of the listed flow records of a finding when
+// another job may have made some of them: the other jobs of that time ended
+// before it started or started after it ended, every record fits the job, and
+// every peer needs one that begins more than the margin inside it.
+func (a *attribution) besideOthers(node string, f *Finding, from, to time.Time) (*Job, string) {
+	ix := a.ix
+	if a.sacctAlone(node, from, to, "records") != "" {
+		return nil, ""
+	}
+	// The same second as below: a job that only it brings in can have run
+	// beside the others.
+	js := ix.slurmAt(node, from.Add(-time.Second), to.Add(time.Second))
+	for _, owner := range js {
+		if owner.Conflict || !a.proves(f, a.margin(), owner) ||
+			slices.ContainsFunc(f.recs, func(i int) bool { return !a.fits(ix.flows[i], owner) }) ||
+			slices.ContainsFunc(js, func(j *Job) bool {
+				return j != owner && (j.Conflict || j.Start.Before(a.seen.until(owner)) && a.seen.until(j).After(owner.Start))
+			}) {
+			continue
+		}
+		// The records that prove the name are not among the doubtful ones.
+		near, ends, others := 0, false, []string(nil)
+		for _, i := range f.recs {
+			r := ix.flows[i]
+			if a.within(r, a.margin(), owner) {
+				continue
+			}
+			doubt := a.seen.depth(r.Time) <= a.margin()
+			ends = ends || doubt
+			for _, j := range ix.slurmAt(node, r.Time.Add(-time.Second), flowEnd(r).Add(time.Second)) {
+				if j == owner {
+					continue
+				}
+				doubt = true
+				name := "job " + j.ID
+				if j.ID == owner.ID {
+					name = "another run of " + name
+				}
+				if !slices.Contains(others, name) {
+					others = append(others, name)
+				}
+			}
+			if doubt {
+				near++
+			}
+		}
+		if near == 0 {
+			return owner, ""
+		}
+		if ends {
+			others = append(others, "a job the sacct output does not list, beyond the stated period")
+		}
+		return owner, fmt.Sprintf("%d of the %d matching records may be of %s; the name rests on the others", near, len(f.recs), strings.Join(others, " or "))
+	}
+	return nil, ""
 }
 
 // oneTenant returns the jobs of a finding whose listed flow records lie in jobs
@@ -260,13 +414,28 @@ func (a *attribution) oneTenant(node string, f *Finding, from, to time.Time) []*
 	}
 	for _, i := range f.recs {
 		r := ix.flows[i]
-		if !slices.ContainsFunc(js, func(j *Job) bool {
-			return !r.Time.Before(j.Start.Add(-ix.cfg.Skew)) && !flowEnd(r).After(a.seen.until(j).Add(ix.cfg.Skew))
-		}) {
+		if !slices.ContainsFunc(js, func(j *Job) bool { return a.fits(r, j) }) {
 			return nil
 		}
 	}
 	return js
+}
+
+// beyond says how many records of a finding named after a tenant may be of a
+// job that the sacct output does not list, past an end of a stated period, or
+// returns "".
+func (a *attribution) beyond(f *Finding, jobs []*Job) string {
+	near := 0
+	for _, i := range f.recs {
+		r := a.ix.flows[i]
+		if a.seen.depth(r.Time) <= a.margin() && !slices.ContainsFunc(jobs, func(j *Job) bool { return a.within(r, a.margin(), j) }) {
+			near++
+		}
+	}
+	if near == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d of the %d matching records may be of a job the sacct output does not list, beyond the stated period; the name rests on the others", near, len(f.recs))
 }
 
 // noSacct says why the sacct output as a whole cannot name the job of a node.

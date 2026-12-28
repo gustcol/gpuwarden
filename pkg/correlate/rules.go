@@ -611,6 +611,7 @@ func ruleOutsideJob(ix *index) ruleOut {
 		}
 		var passing map[*TRec]bool
 		var noted []string
+		before, procs := len(out.findings), a.procs
 		if apart {
 			emit(s, a, nil, time.Time{}, nil, nil)
 			passing = map[*TRec]bool{}
@@ -624,6 +625,16 @@ func ruleOutsideJob(ix *index) ruleOut {
 			a, s.Host = other, true
 		}
 		emit(s, a, all, lasted, passing, noted)
+		// A daemon that was there from the start is not in own, so its
+		// processes and the load of a GPU it held come out apart. They are one
+		// story. Findings rated low for allowed processes stay as they are.
+		if apart && len(own) == 0 && len(out.findings) == before+2 && ix.heldThroughout(procs, all) {
+			daemons, load := out.findings[before], out.findings[before+1]
+			// Only the load can be thin: the daemons have host records.
+			if !load.thin {
+				out.findings = append(out.findings[:before], withProcesses(load, daemons))
+			}
+		}
 	}
 	if slurm != nil {
 		out.findings = append(out.findings, slurm.findings()...)
@@ -2948,4 +2959,77 @@ func (o *ruleOut) withheld() {
 	if n > 0 {
 		o.unjudged = append(o.unjudged, fmt.Sprintf("in %d finding(s) a missing Slurm job was not counted as evidence, because the sacct output is not known to list every job of that time; give the values of sacct -S and -E as --sacct-span, and export with -D", n))
 	}
+}
+
+// heldThroughout reports whether procs held every GPU of the usage records in
+// use from the first of those records to the last, with at most two rounds
+// missing in a row. A daemon that was only there before and after the load says
+// nothing about it.
+func (ix *index) heldThroughout(procs, use []*TRec) bool {
+	held := map[int][]time.Time{}
+	for _, p := range procs {
+		minors, _ := deviceGPUs(p)
+		for _, g := range minors {
+			held[g] = append(held[g], p.Time)
+		}
+	}
+	from, to := map[int]time.Time{}, map[int]time.Time{}
+	for _, r := range use {
+		g, ok := gpuNumber(r)
+		if !ok {
+			return false
+		}
+		if t, seen := from[g]; !seen || r.Time.Before(t) {
+			from[g] = r.Time
+		}
+		to[g] = maxTime(to[g], r.Time)
+	}
+	n := ix.nodes[use[0].Node]
+	if n == nil || n.Interval <= 0 {
+		return false
+	}
+	// Two missing rounds, and half a round of jitter.
+	within := n.Interval * 7 / 2
+	for g, first := range from {
+		ts := held[g]
+		slices.SortFunc(ts, time.Time.Compare)
+		last, found := first, false
+		for _, t := range ts {
+			if t.Before(first.Add(-within)) {
+				continue
+			}
+			if t.Sub(last) > within {
+				return false
+			}
+			last, found = maxTime(last, t), true
+			if !t.Before(to[g]) {
+				break
+			}
+		}
+		if !found || to[g].Sub(last) > within {
+			return false
+		}
+	}
+	return true
+}
+
+// withProcesses adds to a finding about load what the finding about the daemons
+// that held its GPUs says. The daemons are not named as the cause, so their
+// processes are shown and are no second sign: the severity is the higher of the
+// two alone, since a scheduler the daemons have and the load lacks still counts.
+func withProcesses(load, daemons Finding) Finding {
+	for _, e := range daemons.Evidence {
+		if !slices.ContainsFunc(load.Evidence, func(l Evidence) bool { return l.Layer == e.Layer }) {
+			e.beside = e.Layer == Host
+			load.Evidence = append(load.Evidence, e)
+		}
+	}
+	for _, n := range daemons.Notes {
+		if !slices.Contains(load.Notes, n) {
+			load.Notes = append(load.Notes, n)
+		}
+	}
+	load.Window = Window{minTime(load.Window.Start, daemons.Window.Start), maxTime(load.Window.End, daemons.Window.End)}
+	load.DetectableAt = minTime(load.DetectableAt, daemons.DetectableAt)
+	return load
 }

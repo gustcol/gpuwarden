@@ -26,6 +26,11 @@ the text of the GitHub release. The version rules are in
   `--host-allow`. Recordings made by an older agent confirm nothing, so they can
   show such a finding too.
   ([Which setups](docs/CORRELATE.md#a-slurm-node-without-scontrol)).
+- XLR-002 can name no job where it named one before, for a contact close to the
+  start or end of a job. The flat load of that job is then not joined with it,
+  so a medium finding can become a low one, and a run with `--fail-on medium`
+  may no longer fail for it.
+  ([The terms](docs/GUIDE.md#what-a-match-gives)).
 
 ### Added
 
@@ -41,8 +46,10 @@ the text of the GitHub release. The version rules are in
   at 10% or more for 5 minutes within any 10. Shorter pieces of load add up when
   they make 5 minutes within an hour. Such a load is a finding of its own, and
   NVIDIA's daemons that held the GPU are named in it as present, not as the
-  cause. While no load is unexplained they are only named in a note, also after
-  a restart. See [Slurm nodes](docs/TELEMETRY.md#slurm-nodes).
+  cause. A daemon that is a finding itself and held every GPU of such a load
+  from its start to its end is one finding with it, rated as the higher of the
+  two would be alone. While no load is unexplained they are only named in a
+  note, also after a restart. See [Slurm nodes](docs/TELEMETRY.md#slurm-nodes).
 - With `--slurm-node` the agent also looks at the other threads and the mapped
   devices of the processes of Slurm jobs, counts unread processes for each job,
   and records the job step and the process start time. It gives the device
@@ -71,6 +78,12 @@ the text of the GitHub release. The version rules are in
 - A `gpu_process` record of a process that ends, or whose PID is taken again,
   while the agent reads it no longer has `comm` or `exe`, so `--host-allow`
   can't match it in that round.
+- XLR-002 names a job from listed flows by new rules. A job that starts or ends
+  within 30 seconds of another one is now named when each listed peer was
+  reached well inside it. A contact only just before a job starts or after it
+  ends no longer names that job or its tenant. Short jobs right beside other
+  jobs stay without a name.
+  [The terms](docs/GUIDE.md#what-a-match-gives).
 
 ### Fixed
 

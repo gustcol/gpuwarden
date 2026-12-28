@@ -264,27 +264,34 @@ func (ix *index) addSlurmLoad(out *ruleOut) {
 	say(unrecorded, "while a GPU job held the node, and no process was recorded on the node, so it cannot be told which job it was or whether it was one (an agent run with --host-pid would show it); it is not a finding")
 }
 
+// mayHoldGPU reports whether j may have been given a GPU. Where no job of the
+// sacct file shows one, the accounting does not record GPUs, and a count of 0
+// says nothing.
+func (ix *index) mayHoldGPU(j *Job) bool { return j.GPUs != 0 || !ix.sacctHasGPU }
+
 // gpuJobsAllAlong reports whether a job with a GPU held node at the time of
 // every round.
 func (ix *index) gpuJobsAllAlong(node string, rounds []loadRound) bool {
 	return !slices.ContainsFunc(rounds, func(r loadRound) bool {
-		return !slices.ContainsFunc(ix.slurmAt(node, r.t, r.t), func(j *Job) bool { return j.GPUs != 0 })
+		return !slices.ContainsFunc(ix.slurmAt(node, r.t, r.t), ix.mayHoldGPU)
 	})
 }
 
 // signOfNode reports whether n, a finding from the network, is about node in w.
-// Its own flow records say when, where it has them.
+// Listed flows say when by their records. Regular flows to a peer on no list
+// have only the window of their finding. The operator's process list needs
+// process records, which such a node has none of.
 func (ix *index) signOfNode(n Finding, node string, w Window) bool {
 	if n.Entities.Node != node || n.Entities.Pod != "" || n.Entities.Namespace != "" {
 		return false
 	}
 	from, to := w.Start.Add(-ix.cfg.Skew), w.End.Add(ix.cfg.Skew)
-	if n.flows {
-		return slices.ContainsFunc(n.recs, func(i int) bool {
-			return !ix.flows[i].Time.After(to) && !from.After(flowEnd(ix.flows[i]))
-		})
+	if n.regular && !n.Window.Start.After(to) && !from.After(n.Window.End) {
+		return true
 	}
-	return n.listed && !n.Window.Start.After(to) && !from.After(n.Window.End)
+	return n.flows && slices.ContainsFunc(n.recs, func(i int) bool {
+		return !ix.flows[i].Time.After(to) && !from.After(flowEnd(ix.flows[i]))
+	})
 }
 
 // noValue says which load of GPUs with no pod could not be judged, by the rule
