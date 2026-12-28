@@ -143,6 +143,7 @@ func (ix *index) busySignals(sigs map[wkey][]signal, found []Finding) (map[wkey]
 	withGPU := map[wkey]bool{}
 	type owner struct{ node, namespace, kind string }
 	short := map[owner][]wkey{}
+	var owners []owner // in the order their first pod was seen
 	for _, k := range slices.SortedFunc(maps.Keys(sigs), func(a, b wkey) int { return strings.Compare(a.String(), b.String()) }) {
 		if k.Pod == "" || !slices.ContainsFunc(sigs[k], func(s signal) bool { return s.flows }) {
 			continue
@@ -170,9 +171,14 @@ func (ix *index) busySignals(sigs map[wkey][]signal, found []Finding) (map[wkey]
 		if js := ix.pods[k]; len(js) > 0 {
 			o.kind = js[0].OwnerKind
 		}
+		if short[o] == nil {
+			owners = append(owners, o)
+		}
 		short[o] = append(short[o], k)
 	}
-	for o, pods := range short {
+	// Two owners can add to the signals of one node and namespace.
+	for _, o := range owners {
+		pods := short[o]
 		var flows []signal
 		var names []string
 		for _, k := range pods {

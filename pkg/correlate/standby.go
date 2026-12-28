@@ -425,8 +425,9 @@ func (ix *index) unexplainedLoad() ([]string, map[string]map[int]time.Duration) 
 		series := ix.series(k)
 		worth := series.worth(series.sampleIndex(r.Time))
 		if ok {
-			for name, at := range allowed[r.Node][g] {
-				if within(at, r.Time, near) {
+			// Only some names are listed, so their order must not change.
+			for _, name := range slices.Sorted(maps.Keys(allowed[r.Node][g])) {
+				if within(allowed[r.Node][g][name], r.Time, near) {
 					named.add(SafeText(name))
 				}
 			}
