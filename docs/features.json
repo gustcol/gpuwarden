@@ -219,6 +219,13 @@
           "command": "gpuwarden anomaly --in telemetry.jsonl"
         },
         {
+          "title": "GPU use on Slurm nodes",
+          "text": "The agent records the load of each GPU on nodes without Kubernetes. `correlate` puts it on a job when the processes on the GPU say so, and reports load outside every job.",
+          "limit": "A flat load alone can be training or mining, so it is only a note. Tried on recordings from two A100 nodes.",
+          "doc": "TELEMETRY.md#slurm-nodes",
+          "since": "0.6.0"
+        },
+        {
           "title": "Unusual load",
           "text": "Reports sudden spikes and slow climbs in a pod's GPU load, compared with its own recent past.",
           "limit": "Never rated high alone, since honest work changes too.",

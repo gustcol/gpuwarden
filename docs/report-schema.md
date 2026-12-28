@@ -193,7 +193,7 @@ terminal keeps its own order and is not covered by this schema.
 
 ## Tool version
 
-`tool.version` is what `gpuwarden version` prints: `0.6.0-dev+<short commit>`
+`tool.version` is what `gpuwarden version` prints: `0.7.0-dev+<short commit>`
 for a `make build` from a checkout (`.dirty` is added when the tree has
 changes), and the tag itself (for example `v0.1.0`) for a release build.
 
