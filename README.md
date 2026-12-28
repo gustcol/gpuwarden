@@ -58,7 +58,7 @@ With Docker or Podman you don't need Go. Run this in a folder of manifests:
 
 ```bash
 podman run --rm --network none --read-only --cap-drop all \
-  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.5.0 scan --dir /w
+  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.6.0 scan --dir /w
 ```
 
 [What works in the image and what doesn't](docs/GUIDE.md#run-the-container-image).
@@ -126,21 +126,17 @@ GPUWarden.
 Run `bin/gpuwarden rules` for the full list, or
 [search the rules on the website](https://www.gpuwarden.com/#catalogue).
 
-## New in 0.5.0
+## New in 0.6.0
 
-The [changelog](CHANGELOG.md) has the rest.
+The [changelog](CHANGELOG.md) has the rest. If you run the agent with
+`--slurm-node`, update the `gpuwarden` that reads its records first.
 
 | What | What it does | What it can't see |
 |---|---|---|
-| [GPU miners](docs/CORRELATE.md#gpu-miners) | A busy GPU that keeps talking to a pool on your list is medium, also with a load that dips. Short pods are counted together. A load that can't be judged makes the run exit 3 | A miner on an unlisted pool that varies its load or runs as short pods. A steady job that pushes to your own tracker looks like a miner until you name it with `--known-peers` |
-| [XLR-001 on Slurm without `scontrol`](docs/CORRELATE.md#a-slurm-node-without-scontrol) | Reports a process outside every job that holds a GPU on a node that a job holds | Whose GPU it was, or a job's process that uses another job's GPU |
-| [Slurm `Include` lines](docs/GUIDE.md#slurm) | A setting that an included file can change is left unjudged, not guessed | What the included files of a saved folder say |
-| [BlueField cards](docs/GUIDE.md#bluefield-cards) | Reports cards that trust their host, run in NIC mode or leave RShim to a restricted host | What the card enforces, its BMC or the switches. Never run on a real card |
-| [NVLink partitions](docs/GUIDE.md#nvlink-partitions) and [Lustre servers](docs/GUIDE.md#lustre-servers) | Tenants that share a partition, and Lustre settings that trust the client | Anything outside the saved output |
-| [Slurm GPU shards](docs/GUIDE.md#slurm-isolation-settings) | Shards without a device memory limit on 26.11 | Whether the limit holds, and faults are still shared |
-| [`events`](docs/events-schema.md#saved-records) | Turns accounting, audit logs, logins and process starts you already keep into records for `correlate` | What you did not save. No rule reads process starts yet |
-| [`collect`](docs/COLLECT.md) | Runs the sources you configure, on a schedule if you like, and says for each whether it is complete, so a missing one is not taken for a clean result | What is in no source you configured, and what happened and went away between two runs. Not tried on OpenShift or a production cluster |
-| [`send`](docs/INTEGRATIONS.md#sending-findings) | Delivers findings to an OpenTelemetry collector, Alertmanager or a webhook | Whether anybody is told: no mail or chat was behind them in the tests |
+| [GPU use on Slurm nodes](docs/TELEMETRY.md#slurm-nodes) | The agent records the load of each GPU on nodes without Kubernetes. `correlate` puts it on a job when the processes on the GPU say so, and reports load outside every job | Whether a flat load alone is mining or training: that is only a note |
+| [NVIDIA's daemons on Slurm nodes](docs/CORRELATE.md#a-slurm-node-without-scontrol) | Leaves them out only when the agent confirmed the program, its user and its service | Daemons in a container or in a service with another name, until you name them with `--host-allow` |
+| [Cilium Hubble](docs/flows-schema.md#hubble-input) | Shows which pods of different tenants talk to each other | How much data moved, since Hubble counts no bytes |
+| [Tetragon](docs/events-schema.md) | Reads saved process starts and exits, without command lines | No rule reads them yet |
 
 ## A test that can fail
 
@@ -151,7 +147,7 @@ and the exit code says the scan is incomplete.
 
 ## What has been tested so far
 
-This is early software. The latest release is version 0.5.0.
+This is early software. The latest release is version 0.6.0.
 The [changelog](CHANGELOG.md) says what changed in each version.
 
 | Part | Tested on | Still open |

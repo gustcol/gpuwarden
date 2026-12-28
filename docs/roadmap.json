@@ -550,7 +550,7 @@
         {
           "id": "agent-slurm-gpu",
           "title": "GPU use of Slurm jobs",
-          "summary": "The agent records GPU load and memory on Slurm nodes, and correlate judges the load. On a lab recording with a listed pool, the miner stand-in was reported with its job and normal training was not. A flat load without such a contact is only a note. Planned for 0.6.0.",
+          "summary": "The agent records GPU load and memory on Slurm nodes, and correlate judges the load. On a lab recording with a listed pool, the miner stand-in was reported with its job and normal training was not. A flat load without such a contact is only a note. In 0.6.0.",
           "status": "done",
           "scenarios": [
             "S2",
@@ -562,13 +562,13 @@
         {
           "id": "agent-process-owner",
           "title": "Who runs a GPU process",
-          "summary": "The agent records the user ID and the system service of each process that holds a GPU. XLR-001 uses both to confirm NVIDIA's daemons on Slurm nodes. Written and reviewed, planned for 0.6.0.",
-          "status": "active",
+          "summary": "The agent records the user ID and the system service of each process that holds a GPU. XLR-001 uses both to confirm NVIDIA's daemons on Slurm nodes. In 0.6.0.",
+          "status": "done",
           "scenarios": [
             "S3"
           ],
           "needs": [],
-          "done_when": "The fields are in a release and a rule uses them to tell a system daemon from a user program."
+          "done_when": "The fields are in a release and a rule uses them to tell a system daemon from a user program. This is met."
         },
         {
           "id": "agent-mig-load",
