@@ -427,6 +427,15 @@
           "scenarios": [],
           "needs": [],
           "done_when": "Two workspaces without a network policy are reported as two tenants, and the docs say no real Lepton cluster was tested."
+        },
+        {
+          "id": "rule-nvsentinel",
+          "title": "Settings of NVSentinel",
+          "summary": "NVSentinel can take nodes out of service. Report settings that NVIDIA's own docs warn about: node binding turned off, and its cluster-wide parts when they run next to tenants.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "Open settings from a rendered chart are reported and the chart's defaults are not."
         }
       ]
     },
@@ -1315,6 +1324,15 @@
           "scenarios": [],
           "needs": [],
           "done_when": "The prover rejects a policy that is too open and accepts a tight one."
+        },
+        {
+          "id": "int-nvsentinel",
+          "title": "NVIDIA NVSentinel",
+          "summary": "Hand the results of the node check to NVSentinel, first through the node condition that already exists, then as a check before a GPU pod starts. GPUWarden never asks it to take a node out of service.",
+          "status": "later",
+          "scenarios": [],
+          "needs": [],
+          "done_when": "A bad node shows up in NVSentinel on a test cluster and no node is cordoned."
         }
       ]
     },
