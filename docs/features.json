@@ -476,6 +476,38 @@
       ]
     }
   ],
+  "coming": [
+    {
+      "item": "guest-check",
+      "question": "You rented a GPU machine. What did you really get?",
+      "text": "One command, run from the inside: which versions, which devices, which open doors. It also lists what nobody can see from in there."
+    },
+    {
+      "item": "rule-agent-sandbox",
+      "question": "Your AI agents run in sandboxes. Do the walls hold?",
+      "text": "Finds sandboxes of several tenants in one namespace, sandboxes with a GPU that share the node's kernel, and those without a network policy. A probe from inside a sandbox is planned too."
+    },
+    {
+      "item": "streaming",
+      "question": "Why wait for the report?",
+      "text": "Today you save the records first and read the findings later. `correlate` will keep reading while they come in."
+    },
+    {
+      "item": "node-kvm",
+      "question": "Two virtual machines, two GPUs. Is there really a wall between them?",
+      "text": "Checks a host that gives GPUs to virtual machines, down to the groups the hardware can keep apart and the CPU flaws a guest could use."
+    },
+    {
+      "item": "int-vm-hooks",
+      "question": "What if an unsafe host could say no?",
+      "text": "A hook for libvirt and Proxmox checks the host before a machine with a GPU starts. It warns by default, and it can refuse the start."
+    },
+    {
+      "item": "probe-metadata",
+      "question": "What does your cloud tell any pod that asks?",
+      "text": "The machine under a pod often has a metadata service, and it can hold passwords and keys. The probe tries to read it as a tenant. It says that it answered, never what it said."
+    }
+  ],
   "detections": [
     {
       "id": "ANM-001",

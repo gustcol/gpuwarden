@@ -20,7 +20,16 @@ import (
 // features is docs/features.json: what GPUWarden does, in plain words.
 type features struct {
 	Groups     []featureGroup `json:"groups"`
+	Coming     []coming       `json:"coming"`
 	Detections []detection    `json:"detections"`
+}
+
+// coming is a question that an open item of docs/roadmap.json will answer.
+type coming struct {
+	Item     string `json:"item"` // id in docs/roadmap.json
+	Question string `json:"question"`
+	Text     string `json:"text"`
+	Status   string `json:"-"` // from the roadmap
 }
 
 type featureGroup struct {
@@ -73,6 +82,11 @@ func parseFeatures(data []byte) (features, error) {
 			}
 		}
 	}
+	for _, c := range f.Coming {
+		if c.Item == "" || c.Question == "" || c.Text == "" {
+			return f, fmt.Errorf("coming item %q needs an item, a question and a text", c.Item)
+		}
+	}
 	for _, d := range f.Detections {
 		if d.ID == "" || d.LooksFor == "" {
 			return f, fmt.Errorf("detection %q needs an id and looksFor", d.ID)
@@ -83,6 +97,35 @@ func parseFeatures(data []byte) (features, error) {
 		seen[d.ID] = true
 	}
 	return f, nil
+}
+
+// comingNext gives each question the status its item has on the roadmap. An item
+// that is done drops out. One that is not being built or next is an error, so
+// that the page promises nothing the roadmap has put off.
+func comingNext(list []coming, plan roadmap) ([]coming, error) {
+	status := map[string]string{}
+	for _, p := range plan.Phases {
+		for _, it := range p.Items {
+			status[it.ID] = it.Status
+		}
+	}
+	var out []coming
+	for _, c := range list {
+		switch status[c.Item] {
+		case "done":
+			continue
+		case "active":
+			c.Status = "Being built"
+		case "next":
+			c.Status = "Up next"
+		case "":
+			return nil, fmt.Errorf("coming item %q is not on the roadmap", c.Item)
+		default:
+			return nil, fmt.Errorf("coming item %q is %q on the roadmap", c.Item, status[c.Item])
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 // ruleTopics are the headings of the rule list, with the topics of the
@@ -167,7 +210,13 @@ var featureTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 		return ""
 	},
 }).Parse(`
-{{- define "features"}}{{range .Groups}}
+{{- define "coming"}}{{if .}}
+<section class="band paper" id="coming"><div class="in"><div class="lead"><h2>Coming next</h2><p>Questions we want to answer. None of this is in a release yet. Open one to see where it stands.</p></div>
+<div class="soon">{{range .}}
+<div><h3><a href="roadmap.html?item={{.Item}}">{{.Question}}</a></h3><p>{{rich .Text}}</p><p class="state">{{.Status}}</p></div>{{end}}
+</div><p><a href="roadmap.html">See the whole roadmap</a></p></div></section>{{end}}
+{{end -}}
+{{define "features"}}{{range .Groups}}
 <section class="band group" id="{{.ID}}"><div class="in"><div class="lead"><h2>{{.Title}}</h2><p>{{rich .Intro}}</p></div>
 <div class="list">{{range .Features}}
 <article><h3>{{.Title}}{{if .Since}} <span class="new">New in {{.Since}}</span>{{end}}</h3><div><p>{{rich .Text}}</p>{{if .Limit}}<p class="limit"><b>Good to know:</b> {{rich .Limit}}</p>{{end}}{{if .Command}}<pre tabindex="0">{{.Command}}</pre>{{end}}<p><a href="https://github.com/gustcol/gpuwarden/blob/main/docs/{{.Doc}}" aria-label="How it works: {{.Title}}">How it works</a></p></div></article>{{end}}
@@ -201,12 +250,15 @@ func replaceBlock(page []byte, name string, data any) ([]byte, error) {
 }
 
 // featuresPage fills site/features.html.
-func featuresPage(page []byte, f features, groups []ruleGroup, count int) ([]byte, error) {
-	var err error
+func featuresPage(page []byte, f features, plan roadmap, groups []ruleGroup, count int) ([]byte, error) {
+	soon, err := comingNext(f.Coming, plan)
+	if err != nil {
+		return nil, err
+	}
 	for _, b := range []struct {
 		name string
 		data any
-	}{{"features", f}, {"detections", f}, {"rules", groups}} {
+	}{{"coming", soon}, {"features", f}, {"detections", f}, {"rules", groups}} {
 		if page, err = replaceBlock(page, b.name, b.data); err != nil {
 			return nil, err
 		}

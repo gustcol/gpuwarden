@@ -87,7 +87,8 @@ $('bar').innerHTML=ST.map(([k])=>{const n=all.filter(i=>i.status===k).length;ret
 $('sum').innerHTML=ST.map(([k,n])=>`<span><i class="k ${k}"></i><b>${all.filter(i=>i.status===k).length}</b>${n}</span>`).join('');
 $('upd').textContent='Last updated '+R.updated;
 $('scen').innerHTML=[['','All work'],...Object.entries(SC).filter(([k])=>all.some(i=>(i.scenarios||[]).includes(k)))].map(([k,n])=>`<button id="sc-${k||'all'}" data-s="${k}">${n}</button>`).join('');
-const card=(i,col)=>`<details><summary><i class="k ${i.status}"></i>${esc(i.title)}${col?'':`<small>${NAME[i.status]}</small>`}</summary><div class="more"><p>${esc(i.summary)}</p><dl><div><dt>Done when</dt><dd>${esc(i.done_when)}</dd></div>${(i.needs||[]).length?`<div><dt>Needs</dt><dd><ul>${i.needs.map(n=>`<li>${esc(n)}</li>`).join('')}</ul></dd></div>`:''}${(i.scenarios||[]).length?`<div><dt>Attack scenarios</dt><dd>${i.scenarios.map(s=>esc(SC[s]||s)).join(', ')}</dd></div>`:''}</dl></div></details>`;
+const want=new URLSearchParams(location.search).get('item');
+const card=(i,col)=>`<details id="item-${esc(i.id)}"><summary><i class="k ${i.status}"></i>${esc(i.title)}${col?'':`<small>${NAME[i.status]}</small>`}</summary><div class="more"><p>${esc(i.summary)}</p><dl><div><dt>Done when</dt><dd>${esc(i.done_when)}</dd></div>${(i.needs||[]).length?`<div><dt>Needs</dt><dd><ul>${i.needs.map(n=>`<li>${esc(n)}</li>`).join('')}</ul></dd></div>`:''}${(i.scenarios||[]).length?`<div><dt>Attack scenarios</dt><dd>${i.scenarios.map(s=>esc(SC[s]||s)).join(', ')}</dd></div>`:''}</dl></div></details>`;
 const draw=()=>{const ok=i=>!sc||(i.scenarios||[]).includes(sc),n=all.filter(ok).length;
 document.querySelectorAll('#views button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===view));
 document.querySelectorAll('#scen button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===sc));
@@ -95,6 +96,7 @@ $('count').textContent=`${n} of ${all.length} items. Open one to see what it nee
 $('out').innerHTML=view==='phase'?R.phases.map(p=>[p,p.items.filter(ok)]).filter(x=>x[1].length).map(([p,a])=>`<div class="phase"><div><h2>${esc(p.title)}</h2><p>${esc(p.goal)}</p></div><div>${a.map(i=>card(i)).join('')}</div></div>`).join(''):`<div id="board" tabindex="0" aria-label="Status board, scrolls sideways">${ST.map(([k,t])=>[k,t,all.filter(i=>i.status===k&&ok(i))]).filter(x=>x[2].length).map(([k,t,a])=>`<div class="col"><h2><i class="k ${k}"></i>${t} ${a.length}</h2>${a.map(i=>card(i,1)).join('')}</div>`).join('')}</div>`};
 $('views').onclick=e=>{const b=e.target.closest('button');if(b){view=b.dataset.v;draw()}};
 $('scen').onclick=e=>{const b=e.target.closest('button');if(b){sc=b.dataset.s;draw()}};draw();
+{const d=want&&$('item-'+want);if(d){d.open=true;d.scrollIntoView({block:'center',behavior:'instant'});d.querySelector('summary').focus({preventScroll:true})}}
 const N={};all.filter(i=>i.status!=='done').forEach(i=>(i.needs||[]).forEach(n=>(N[n]=N[n]||[]).push(i.title)));
 $('need').innerHTML=Object.entries(N).sort((a,b)=>b[1].length-a[1].length).map(([n,a])=>`<tr><th scope="row">${esc(n)}</th><td>${a.map(esc).join(', ')}</td></tr>`).join('');
 }
