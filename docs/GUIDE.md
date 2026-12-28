@@ -883,12 +883,47 @@ output leaves room for another owner. Two kinds of record carry a name:
 - a listed flow. It has only a node and a time, so it names a job only on a node
   without pods (a pod on the host network looks the same), when the period of
   the `sacct` output covers it, and when every listed flow record of the finding
-  lies inside one job that held the node alone, to the end of its duration. A
-  job shown as running counts up to the stated end.
+  fits one job, to the end of its duration, give or take the allowed clock skew
+  of 30 seconds. A job shown as running counts up to the stated end. Each
+  listed peer also needs a record that begins inside that job by the times in
+  `sacct`.
+
+When another job fits one of the records within the skew too, the name needs
+more. No other of those jobs may have run beside the named one, and each listed
+peer needs a record that begins more than 31 seconds inside it, away from both
+its start and its end: the skew, and the fraction of a second that `sacct` cuts
+off. A note says how many records may be another job's.
+
+A job beyond an end of the stated `sacct` period is not in the file. So a record
+within 31 seconds of such an end counts like one another job fits, and the
+record that carries the name has to be more than 31 seconds inside both the job
+and the period. A miner whose only contacts lie in the last 31 seconds of the
+period therefore gets no job name, and the same goes for the first 31 seconds.
+
+What this means in practice:
+
+- Where a peer was reached only within 30 seconds of the start or end of a job,
+  and no other job fits, the job is named and a note says that a clock
+  difference could put the contact outside any job. The same note goes with a
+  tenant named from several of its jobs.
+- A job shorter than about a minute can't be named from listed flows while
+  another job ran within 30 seconds of it. The finding stays.
+- The same goes for one long connection that begins in a job's first 30
+  seconds, right after another job.
+- A contact that is only in the 30 seconds before a job starts or after it ends
+  names no job and no tenant.
+- A finding that names no job is not joined with the flat load of that job. The
+  load is then only a note, and what would be a medium finding is a low one, so
+  a run with `--fail-on medium` may no longer fail for it.
 
 One limit: a listed flow does not say which process sent it. A process that
 outlives its job and reaches a listed pool during the next job puts the next
 job's name on the finding, when no record of the process itself is there.
+
+A second limit: the names need clocks that agree within 30 seconds and a `sacct`
+output that lists every job of that time. If a clock is further off, or a job is
+missing, a contact can be put on the job before or after, and not always with a
+note.
 
 When a finding has both kinds and the listed flows can be placed, they have to
 agree. A process of one job and listed flows of another name nobody. When the
@@ -922,8 +957,8 @@ one of the listed flows the name rests on.
 
 Processes seen in several jobs of one tenant on a node name the tenant and no
 job. So do listed flows that lie in jobs of one tenant that followed one
-another, when each record is inside one of them and no other tenant held the
-node in between.
+another, when each record fits one of them, no other tenant held the node in
+between, and each listed peer has a record that begins inside one of them.
 
 Otherwise job and tenant are left empty and the finding says why.
 

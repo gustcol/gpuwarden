@@ -255,10 +255,17 @@ When a process on an unknown GPU was seen with it in `--min-rounds` rounds or
 more, the finding does not say that only allowed processes held the GPU, and is
 not held at low for that. [NVIDIA's own
 daemons](#a-slurm-node-without-scontrol) hold every GPU. One that is still a
-finding stays a finding of its own: it is not joined to the load, lets none of
-it past the 5 minute limit, and does not stop it from being low where only
-allowed processes were seen. It does not keep a flat load from being put on its
-job either. On a Slurm node whose usage is recorded, a daemon that held a GPU
+finding is judged apart from the load: it lets none of it past the 5 minute
+limit, and does not stop it from being low where only allowed processes were
+seen. It does not keep a flat load from being put on its job either. When such
+daemons are the only processes of the finding, they held every GPU of the load
+and both cover the same time, the report has one finding with the evidence of
+both. Both cover the same time when, for every loaded GPU, the daemons have
+records from the start of the load to its end, with no more than two rounds
+missing in a row, or three at the very start or end of the load. The daemons
+are shown and are no second sign, so the finding is rated as the higher of the
+two would be alone: medium at most. Where no `--sacct-span` covers either of
+them it is low. On a Slurm node whose usage is recorded, a daemon that held a GPU
 of a load is named in a note of the load's finding, as present and not as the
 cause. The 10% and the 5 minutes are assumptions that no cluster has confirmed
 yet: an idle GPU can read a few percent, and a health check such as a short
@@ -347,6 +354,9 @@ use of a GPU without a pod there yet; name the daemon with `--host-allow`.
 A Slurm job covers GPU use on its node only if `AllocTRES` gives it a GPU. If
 no job in the whole file names a GPU, the cluster probably does not record
 GPUs in TRES; the counts are then unknown and the records are not judged.
+An export that holds only CPU jobs counts the same way, also at a site that
+does record GPUs. Load during such a job then does not count as idle load, so a
+finding can be missing. Export all jobs, not a selection.
 
 A job with shards or MPS holds part of a GPU, and `AllocTRES` shows that only
 when `AccountingStorageTRES` lists `gres/shard` and `gres/mps`. A row with
@@ -753,16 +763,19 @@ names a Slurm job and tenant for a node only when every flow record behind the
 finding lies inside that one job from start to end. XLR-002 never names a job
 for small flows at regular intervals to an unlisted peer alone, since a daemon
 of the node makes the same pattern. A listed flow or a process in a job cgroup
-carries the name, and is judged without them
-([the terms](GUIDE.md#what-a-match-gives)). XLR-004 does the same for
-an end of a flow that is a node. In each of these rules a name from flow records
-also needs a node that runs no pods, since a pod on the host network looks the
-same, and a `--sacct-span` that covers those records, since a job may otherwise
-be missing from the file
-([why](GUIDE.md#the-sacct-file)). Otherwise, and when rows of
-the `sacct` output could not be read, the finding stays, leaves the job and
-tenant out, and says why. A job that was still running counts up to the stated
-end of its `sacct` file, or without one up to the last time in that file.
+carries the name, and is judged without them ([the
+terms](GUIDE.md#what-a-match-gives)). A listed flow may fit two jobs when they
+follow each other within the clock skew, and then the name needs a record that
+begins more than 31 seconds inside its job. These terms for listed flows are
+XLR-002's. XLR-004 also names a job for an end of a flow that is a node, when
+the flow lies inside that one job, give or take the clock skew. In each of
+these rules a name from flow records also needs a node that runs no pods, since
+a pod on the host network looks the same, and a `--sacct-span` that covers
+those records, since a job may otherwise be missing from the file
+([why](GUIDE.md#the-sacct-file)). Otherwise, and when rows of the `sacct`
+output could not be read, the finding stays, leaves the job and tenant out, and
+says why. A job that was still running counts up to the stated end of its
+`sacct` file, or without one up to the last time in that file.
 
 ### Rules that could not run, or not fully
 
@@ -2080,11 +2093,15 @@ What the table shows, including what went wrong:
 | without scheduler | 14/60 | 25/60 | 0.7 | 16.5 | 20 |
 | without gpu | 34/60 | 45/60 | 0.2 | 11.6 | 0 |
 | without network | 20/60 | 30/60 | 0.0 | 6.3 | 20 |
-| without host | 25/60 | 39/60 | 0.9 | 15.8 | 0 |
+| without host | 25/60 | 39/60 | 0.9 | 16.2 | 0 |
 | scheduler only | 0/60 | 5/60 | 0.0 | 0.4 | 45 |
 | gpu only | 0/60 | 10/60 | 0.0 | 5.9 | 30 |
 | network only | 0/60 | 19/60 | 0.0 | 10.9 | 35 |
 | host only | 0/60 | 10/60 | 0.0 | 0.4 | 30 |
+
+The off-target figure without the host layer was 15.8 until a flat load with
+regular flows to a peer on no list in the same time stayed a finding on a node
+with no process records. No other figure in the table changed.
 
 The best single layer is the network, with findings in 19 of 60 attack runs,
 none of them an alarm, against 50 of 60 (39 alarms) for all four layers.

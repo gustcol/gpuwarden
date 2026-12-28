@@ -249,6 +249,7 @@ func TestSlurmEndedJobAndUnknownGPU(t *testing.T) {
 		{"a GPU known by its name only", func(r *telemetry.Record) {
 			r.Devices, r.GPUMinors, r.Match = []string{"/dev/nvidia1"}, []int{1}, telemetry.MatchPath
 		}, false},
+		{"a usage record without a GPU number", func(r *telemetry.Record) { r.Devices = []string{"/dev/nvidiactl"} }, false},
 		{"a MIG device only", func(r *telemetry.Record) {
 			r.Devices, r.CapMinors = []string{"/dev/nvidia-caps/nvidia-cap12"}, []int{12}
 		}, true},
@@ -261,7 +262,11 @@ func TestSlurmEndedJobAndUnknownGPU(t *testing.T) {
 			if i == 30 {
 				util = 80
 			}
-			recs = append(recs, usageOf(i, 3, &util))
+			if c.name == "a usage record without a GPU number" {
+				recs = append(recs, usageOf(i, -1, &util))
+			} else {
+				recs = append(recs, usageOf(i, 3, &util))
+			}
 		}
 		pid := 6
 		r := telemetry.Record{SchemaVersion: "1", Type: telemetry.TypeGPUProcess, Source: telemetry.SourceProc,
@@ -269,7 +274,7 @@ func TestSlurmEndedJobAndUnknownGPU(t *testing.T) {
 		c.change(&r)
 		ds.AddTelemetry("free.jsonl", append(recs, r))
 		notes := strings.Join(status(Analyze(ds, DefaultConfig()), IDOutsideJob).Notes, "\n")
-		if strings.Contains(notes, "GPU 3 of n1") != c.noted {
+		if strings.Contains(notes, "of n1 for") != c.noted {
 			t.Errorf("%s: %s", c.name, notes)
 		}
 	}
@@ -380,11 +385,20 @@ func TestSlurmFlatLoadWithoutProcessRecords(t *testing.T) {
 		{"flows to a peer on no list, once", []string{"7 a n1 1"}, "203.0.113.200", false},
 		{"no job", pastJob, "", true},
 		{"a job for a part of the time", []string{"7 a n1 1 2026-03-01T10:20:00"}, "", true},
-		{"a job with no GPU", []string{"7 a n1 0"}, "", true},
+		{"a job with no GPU", []string{"7 a n1 0", "9 b n2 1"}, "", true},
+		{"a pool contact of another node", []string{"7 a n1 1"}, "203.0.113.9 n2", false},
+		{"regular flows to a peer on no list", []string{"7 a n1 1"}, "203.0.113.77 regular", true},
+		{"regular flows after the load", []string{"7 a n1 1"}, "203.0.113.77 regular later", false},
 		{"contact with a listed pool", []string{"7 a n1 1"}, "203.0.113.9", true},
 		{"contact with a listed pool after the load", []string{"7 a n1 1"}, "203.0.113.9 later", false},
 	} {
 		peer, later := strings.CutSuffix(c.peer, " later")
+		peer, away := strings.CutSuffix(peer, " n2")
+		peer = strings.TrimSuffix(peer, " regular")
+		node := "n1"
+		if away {
+			node = "n2"
+		}
 		ds := slurmRounds{n: 120, step: time.Minute, util: func(i int) float64 {
 			if i < 60 {
 				return 99
@@ -401,7 +415,7 @@ func TestSlurmFlatLoadWithoutProcessRecords(t *testing.T) {
 					continue
 				}
 				flows = append(flows, Flow{SchemaVersion: "1", Type: "flow", Time: useStart.Add(time.Duration(i) * time.Minute), DurationSeconds: 60,
-					Node: "n1", Peer: peer, PeerPort: 443, PeerScope: "external", BytesOut: 1, BytesIn: 1})
+					Node: node, Peer: peer, PeerPort: 443, PeerScope: "external", BytesOut: 1, BytesIn: 1})
 			}
 			ds.AddFlows("f.jsonl", flows)
 		}

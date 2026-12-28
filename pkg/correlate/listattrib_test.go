@@ -597,7 +597,7 @@ func TestConsecutiveJobsStopAtTheHorizonOfARunningJob(t *testing.T) {
 func TestNoNameWhileAnotherOwnerWasPossible(t *testing.T) {
 	const rounds, horizon = 4000, 400
 	skew := DefaultConfig().Skew
-	var named, jobNamed, byProcess, beside, onRunning, processWins, peers, contradicted, unnamed, wrong int
+	var named, jobNamed, byProcess, beside, onRunning, processWins, peers, contradicted, unnamed, wrong, nearOthers, nearEdge int
 	for seed := range rounds {
 		r := rand.New(rand.NewSource(int64(seed)))
 		w := &world{}
@@ -691,6 +691,9 @@ func TestNoNameWhileAnotherOwnerWasPossible(t *testing.T) {
 			listed := strings.Contains(reasons(f), "pool list")
 			process := slices.ContainsFunc(f.Evidence, func(e Evidence) bool { return e.Layer == Host })
 			carried, bad := false, false
+			// within: a listed record begins inside a named job. deep: more
+			// than the skew inside. touched: a record may be another tenant's.
+			within, deep, touched := false, false, false
 			// A process won over listed flows that could not be attributed.
 			if strings.Contains(strings.Join(f.Notes, "; "), notListed) {
 				processWins++
@@ -723,13 +726,36 @@ func TestNoNameWhileAnotherOwnerWasPossible(t *testing.T) {
 					holds := !fl.Time.Before(from) && !flowEnd(fl).After(to)
 					// A running job is on its node from its start on.
 					touches := (j.to < 0 || !fl.Time.After(to)) && !flowEnd(fl).Before(from)
-					bad = bad || j.account != f.Entities.Tenant && touches
+					if j.account != f.Entities.Tenant && touches {
+						touched = true
+						// Never a job that ran beside the named one.
+						bad = bad || slices.ContainsFunc(jobs, func(o job) bool {
+							return ours(o) && at(j.from).Before(end(o)) && end(j).After(at(o.from))
+						})
+					}
+					if ours(j) {
+						within = within || !fl.Time.Before(at(j.from)) && !fl.Time.After(end(j))
+						deep = deep || fl.Time.After(at(j.from).Add(skew)) && fl.Time.Before(end(j).Add(-skew))
+					}
 					inside = inside || holds && ours(j)
 					if holds && ours(j) && j.to < 0 {
 						onRunning++
 					}
 				}
 				bad = bad || !inside
+			}
+			// A record that another tenant's job fits as well is allowed only
+			// beside one that no clock error can give to it, and is said.
+			if listed && carried {
+				noted := strings.Contains(strings.Join(f.Notes, "; "), "the name rests on the others")
+				bad = bad || !within || touched && (!deep || !noted || f.Entities.Job == "")
+				if touched {
+					nearOthers++
+				}
+				if strings.Contains(strings.Join(f.Notes, "; "), "outside any job") {
+					nearEdge++
+					bad = bad || touched
+				}
 			}
 			// The window can also hold processes of another finding, so the
 			// finding's own are judged.
@@ -755,7 +781,7 @@ func TestNoNameWhileAnotherOwnerWasPossible(t *testing.T) {
 	}
 	t.Logf("%d timelines: %d findings named (%d with a job, %d with a process, %d beside regular flows, %d listed records in running jobs, %d by a process over unattributed flows, %d showing a peer), %d contradicted, %d unnamed, %d named while another owner was possible",
 		rounds, named, jobNamed, byProcess, beside, onRunning, processWins, peers, contradicted, unnamed, wrong)
-	if wrong != 0 || named < 100 || named == jobNamed || byProcess < 50 || beside < 50 || onRunning == 0 || processWins == 0 || peers == 0 || contradicted == 0 {
-		t.Errorf("%d wrong, %d named, %d with a job, %d with a process, %d beside regular flows, %d on running jobs, %d process wins, %d peers", wrong, named, jobNamed, byProcess, beside, onRunning, processWins, peers)
+	if wrong != 0 || nearOthers == 0 || nearEdge == 0 || named < 100 || named == jobNamed || byProcess < 50 || beside < 50 || onRunning == 0 || processWins == 0 || peers == 0 || contradicted == 0 {
+		t.Errorf("%d near another job, %d near an edge, %d wrong, %d named, %d with a job, %d with a process, %d beside regular flows, %d on running jobs, %d process wins, %d peers", nearOthers, nearEdge, wrong, named, jobNamed, byProcess, beside, onRunning, processWins, peers)
 	}
 }
