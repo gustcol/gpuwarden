@@ -48,3 +48,28 @@ spec:
             allowPrivilegeEscalation: false
             capabilities:
               drop: [ALL]
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: nvidia-vgpu-manager-daemonset
+  namespace: gpu-operator
+  labels: {app.kubernetes.io/part-of: gpu-operator}
+spec:
+  selector:
+    matchLabels: {app: nvidia-vgpu-manager-daemonset}
+  template:
+    metadata:
+      labels: {app: nvidia-vgpu-manager-daemonset}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: nvidia-vgpu-manager-ctr
+          image: registry.example.com/nvidia/vgpu-manager:580.178.05-ubuntu22.04
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]

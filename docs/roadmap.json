@@ -357,11 +357,13 @@
         {
           "id": "rule-vgpu-manager",
           "title": "Versions of the NVIDIA vGPU Manager",
-          "summary": "Judge the vGPU Manager on hosts that split a GPU between virtual machines. Its fixed versions differ from those of the ordinary driver. In a Kubernetes cluster inside such machines, a node label can show the host's version. Planned for 0.7.0.",
-          "status": "next",
+          "summary": "The scan and node-check judge the vGPU Manager on hosts that split a GPU between virtual machines, whose fixed versions differ from those of the ordinary driver. In a Kubernetes cluster inside such machines, a node label shows the host's version. Tried only on made-up data. Still to do: run it on a real vGPU host. Planned for 0.7.0.",
+          "status": "active",
           "scenarios": [],
-          "needs": [],
-          "done_when": "A vulnerable vGPU Manager is reported, a fixed one is not, and a host that can't be told apart is listed as not judged."
+          "needs": [
+            "A real vGPU host"
+          ],
+          "done_when": "A vulnerable vGPU Manager is reported, a fixed one is not, a host that can't be told apart is listed as not judged, and this has run on a real vGPU host."
         },
         {
           "id": "rule-nvswitch-vms",

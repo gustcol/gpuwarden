@@ -15,9 +15,24 @@ the text of the GitHub release. The version rules are in
   has a GPU or not. With the file, two passthrough GPUs in one group are a
   WARNING too, where they were a note on an OK result. If both go to the same
   virtual machine this is fine: skip the check with `--skip gpu-iommu`.
+- On a KVM host with an old NVIDIA vGPU Manager, `node-check` now reports
+  WARNING. A scan can show a new GPW-056 finding for such a manager too.
 
 ### Added
 
+- The NVIDIA vGPU Manager is compared with NVIDIA's own rows for it, which have
+  other numbers than the ordinary driver. `node-check` has a new check,
+  `vgpu-manager`, that knows such a host from `/sys`. GPW-056 reads the version
+  from the GPU Operator's manager pods, DaemonSet or ClusterPolicy, and, in a
+  cluster inside vGPU machines, the version of the host below from a node
+  label. A version that can't be read is listed as not judged, and so is a node
+  labeled for vGPU with no manager in sight. A scan can't see a manager
+  installed by hand on a node without such a label; run `node-check` there. A
+  node that runs a manager pod in a proven platform namespace is no longer
+  compared with the ordinary driver list, and a note names it. A driver finding
+  about a node labeled for vGPU says so and stays. None of this has been tried
+  on a real vGPU host.
+  ([What is judged](docs/GUIDE.md#vgpu-manager)).
 - `gpuwarden scan --libvirt-dir` and `scan --proxmox-dir` check the saved
   settings of the virtual machines of one KVM host: IOMMU groups and writable
   disks shared by two tenants, confinement and user of QEMU, an open QEMU

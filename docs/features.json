@@ -125,7 +125,7 @@
         },
         {
           "title": "Versions with known flaws",
-          "text": "Compares the versions of the GPU stack, container runtimes, schedulers, inference servers and Slurm with published advisories, and names the advisory.",
+          "text": "Compares the versions of the GPU stack, the vGPU Manager, container runtimes, schedulers, inference servers and Slurm with published advisories, and names the advisory.",
           "limit": "It knows the advisories that shipped with your version of GPUWarden.",
           "doc": "GUIDE.md#known-vulnerable-versions"
         },
@@ -356,7 +356,7 @@
       "features": [
         {
           "title": "Node check",
-          "text": "Looks at one GPU node: device files that every user can open, processes, shared memory and GPU use left over from ended jobs, open monitoring ports and driver settings. It plugs into Slurm, Node Health Check and Node Problem Detector.",
+          "text": "Looks at one GPU node: device files that every user can open, processes, shared memory and GPU use left over from ended jobs, open monitoring ports, driver settings and the version of a vGPU Manager. It plugs into Slurm, Node Health Check and Node Problem Detector.",
           "limit": "A value it can't read is unknown, never healthy.",
           "doc": "GUIDE.md#node-check",
           "command": "gpuwarden node-check"

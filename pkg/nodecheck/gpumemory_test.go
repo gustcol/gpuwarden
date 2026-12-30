@@ -225,7 +225,7 @@ func TestGPUIOMMU(t *testing.T) {
 
 func TestGPUMemoryChecksComeLast(t *testing.T) {
 	ids := IDs()
-	if got := ids[len(ids)-2:]; !slices.Equal(got, []string{"gpu-memory", "gpu-iommu"}) {
+	if got := ids[len(ids)-3:]; !slices.Equal(got, []string{"gpu-memory", "gpu-iommu", "vgpu-manager"}) {
 		t.Errorf("last IDs %v: earlier places must not move", got)
 	}
 }

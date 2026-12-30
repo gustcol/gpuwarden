@@ -53,6 +53,9 @@ var notPodAnnotations = []string{
 	"nvidia.com/cuda.driver-version.full", "nvidia.com/cuda.driver-version.major", "nvidia.com/cuda.driver-version.minor",
 	"nvidia.com/cuda.driver-version.revision", "nvidia.com/device-plugin.config", "nvidia.com/gpu.",
 	"nvidia.com/gpu.count", "nvidia.com/gpu.present", "nvidia.com/gpu.product", "nvidia.com/gpu.replicas",
+	// Labels about the vGPU Manager (GPW-056).
+	"nvidia.com/gpu.deploy.vgpu-manager", "nvidia.com/gpu.workload.config",
+	"nvidia.com/vgpu.host-driver-version", "nvidia.com/vgpu.present",
 	"nvidia.com/gpu.sharing-strategy", "nvidia.com/mig.config", "nvidia.com/mig.config.state", "nvidia.com/mig.strategy",
 	"pod-security.kubernetes.io/enforce", "ray.io/cluster", capsuleLabel, capsuleAPIGroup,
 	// Keys of volume attributes and node selectors, a CSIDriver label and an

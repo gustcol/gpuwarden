@@ -1595,7 +1595,7 @@ GPW-056 checks the versions of the GPU stack (see
 
 | Rule | Severity | What it reports |
 | --- | --- | --- |
-| GPW-056 | high, critical when a matched flaw is rated critical | Container Toolkit, GPU Operator, GPU driver, KAI Scheduler, containerd, CRI-O, DCGM, DCGM Exporter, Ray, Kubeflow Pipelines, Kubeflow Model Registry, KubeVirt, NVSentinel, YuniKorn, Volcano, Argo Workflows, vLLM, SGLang, Triton or Dynamo at a version with a published isolation flaw. One finding per component and version; inference servers (Ray included), and schedulers and platform services outside system and `--platform-namespaces` namespaces, get one per namespace and never more than high in a tenant namespace |
+| GPW-056 | high, critical when a matched flaw is rated critical | Container Toolkit, GPU Operator, GPU driver, vGPU Manager, KAI Scheduler, containerd, CRI-O, DCGM, DCGM Exporter, Ray, Kubeflow Pipelines, Kubeflow Model Registry, KubeVirt, NVSentinel, YuniKorn, Volcano, Argo Workflows, vLLM, SGLang, Triton or Dynamo at a version with a published isolation flaw. One finding per component and version; inference servers (Ray included), and schedulers and platform services outside system and `--platform-namespaces` namespaces, get one per namespace and never more than high in a tenant namespace |
 
 Rules GPW-062 to GPW-066 and GPW-092 cover GPU sharing layers, network volumes and inference
 servers. They judge tenant namespaces only, not platform ones:
@@ -4320,7 +4320,7 @@ the count with your inventory.
 GPW-056 and GPW-113 compare versions with a list built into the binary,
 `pkg/advisory/advisories.yaml`. The scan makes no network call for it.
 
-The list is a snapshot, checked from 2026-12-22 to 2026-12-24. It does not follow new
+The list is a snapshot, checked from 2026-12-22 to 2026-12-30. It does not follow new
 bulletins, it does not cover every product or every old flaw, and an empty
 result does not mean a version is safe.
 
@@ -4382,12 +4382,67 @@ reported although they are patched.
 Some limits worth knowing. For other components, a version number cannot show a
 fix that was backported. Some flaws only apply in one configuration (CDI mode,
 say), and the finding says so instead of checking it. Driver entries follow the
-Linux Tesla rows of NVIDIA's bulletins; vGPU Manager hosts are not checked.
+Linux Tesla rows of NVIDIA's bulletins, and the vGPU Manager entries the Linux
+KVM rows (see [vGPU Manager](#vgpu-manager)).
 The vLLM and Argo Workflows entries are a selection: both projects have
 published more advisories than are listed, and serious ones may be missing.
 containerd, CRI-O, Ray, Kubeflow and KubeVirt are selections too. runc, crun,
 CRIU, MUNGE, Apptainer and jupyter-server are not in the list, because the scan
 does not see their version. Ollama is not in the list.
+
+### vGPU Manager
+
+A host with the NVIDIA vGPU Manager is compared with NVIDIA's vGPU Manager rows,
+which have other numbers than the ordinary driver. The scan knows such a host by
+the GPU Operator's manager pods, and the host below a vGPU machine by a node
+label. A manager installed by hand is listed as not judged only when its node is
+labeled for vGPU. Without such a label the scan can't see it and says nothing
+about it. Run `node-check` on the node in both cases. XenServer, VMware and
+Windows hosts are not recognized by `node-check`.
+
+In a scan the version comes from:
+
+- the image tag of the GPU Operator's manager pods and DaemonSet in platform
+  namespaces. A DaemonSet that is scheduled nowhere is left out. Without any of
+  them in a proven platform namespace (see below), also `spec.vgpuManager` of
+  the ClusterPolicy, when it and `spec.sandboxWorkloads` are both enabled. A
+  digest, a tag that is not a driver version, and the tag 580.178.04, which is a
+  guest driver's number, are not judged.
+- the node label `nvidia.com/vgpu.host-driver-version`, which GPU Feature
+  Discovery writes inside a vGPU machine. It is the manager of the host below,
+  so whoever runs that host has to upgrade it. A Windows number such as 582.51
+  is not judged.
+
+A node that runs a manager pod is not compared with the ordinary driver list,
+and a note names it. That needs proof that the pod's namespace is the
+platform's: it is named with `--platform-namespaces`, it is one by its name
+alone (`kube-*`, and `openshift-*` on OpenShift), or a ClusterPolicy read from
+the cluster names it in its status. A scan of files does not take a
+ClusterPolicy's word for it. Without proof the driver finding stays and says
+that the node has such a pod.
+The labels `nvidia.com/gpu.workload.config=vm-vgpu` and
+`nvidia.com/gpu.deploy.vgpu-manager=true` only say what a node is meant for.
+They add a note or a sentence and never remove a finding. A node with such a
+label gets the note unless a manager pod in a proven namespace is on it, so a
+scan without pods notes every labeled node.
+
+Whoever is root on a node can change its labels, so where tenants are root they
+can hide or change what a label says about their own node.
+
+A scan of files takes a manager pod's phase, and a DaemonSet's count of
+scheduled pods, as the file gives them. A pod marked `Succeeded` or `Failed`, or
+a count of 0, leaves that object out.
+
+In `node-check` the check `vgpu-manager` takes the host to run the manager when
+the module `nvidia_vgpu_vfio` is loaded, or when the `nvidia` driver holds an
+SR-IOV virtual function of an NVIDIA device. The version is the one of the loaded
+module, `/sys/module/nvidia/version`. It is `not_applicable`, never OK, for a
+release branch that the newest bulletins do not mention.
+
+Releases without a manager row in the newest bulletins are not judged: 535, 550
+and 570 at their last fix, and every 590 release, for which bulletin 5747 has
+only a Cloud Gaming manager row. This check has not been tried on a real vGPU
+host.
 
 To update the list:
 
@@ -4441,6 +4496,7 @@ root, because another user's open files can't be read otherwise.
 | `leftover-shm` | POSIX or System V shared memory of users with no job | WARNING | Data a later process may read |
 | `gpu-memory` | From `--gpu-memory-file`: ECC off or about to change, row remapping failed or waiting, page retirement waiting, new uncorrectable errors | WARNING | See [GPU memory](#gpu-memory) |
 | `gpu-iommu` | An NVIDIA GPU bound to VFIO with no IOMMU group, or two of them in one group. With `--gpu-memory-file`, also the other GPUs: no group, or IOMMU pass-through | WARNING | The IOMMU does not limit what the GPU can reach, or does not keep the two GPUs apart |
+| `vgpu-manager` | A host that runs an NVIDIA vGPU Manager with a published flaw, see [vGPU Manager](#vgpu-manager). Not tried on a real vGPU host | WARNING | A guest of one tenant may reach the host or other guests |
 
 `checkpoint-restore` reads `/etc/containerd/config.toml`, the files under
 `/var/lib/rancher/k3s` and `/var/lib/rancher/rke2` of the same name, and what

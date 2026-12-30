@@ -138,6 +138,24 @@ func TestBoundaries(t *testing.T) {
 		{GPUDriver, "550.90.07", Unknown, ""},
 		{GPUDriver, "580", Unknown, ""},
 
+		{VGPUManager, "580.178.04", Vulnerable, "CVE-2026-47489"},
+		{VGPUManager, "580.178.05", NoKnownFlaw, ""},
+		{VGPUManager, "580.196.09", NoKnownFlaw, ""},
+		{VGPUManager, "595.91.03", Vulnerable, "CVE-2026-47604"},
+		{VGPUManager, "595.91.04", NoKnownFlaw, ""},
+		{VGPUManager, "595.112.08", NoKnownFlaw, ""},
+		{VGPUManager, "580.126.08", Vulnerable, "CVE-2026-24187"},
+		{VGPUManager, "535.309.01", Unknown, ""},
+		{VGPUManager, "550.163.02", Unknown, ""},
+		{VGPUManager, "570.211.01", Unknown, ""},
+		{VGPUManager, "590.44.01", Unknown, ""}, // only a Cloud Gaming row, which is left out
+		{VGPUManager, "590.48.01", Unknown, ""},
+		{VGPUManager, "620.70.04", NoKnownFlaw, ""},
+		{VGPUManager, "582.51", Unknown, ""},
+		{VGPUManager, "596.38", Unknown, ""},
+		{VGPUManager, "2026.01.01", Unknown, ""},
+		{VGPUManager, "580", Unknown, ""},
+
 		{Slurm, "23.11.10", Vulnerable, "CVE-2025-43904"},
 		{Slurm, "23.11.11", Unknown, ""},
 		{Slurm, "23.11.12", Unknown, ""},
@@ -277,20 +295,31 @@ func TestCurrentDriverBranchesAreInNewestBulletin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	newest, covered := "", map[string]bool{}
-	for _, a := range db.Advisories {
-		if a.Component == GPUDriver && a.Source > newest {
-			newest = a.Source
+	for _, component := range []string{GPUDriver, VGPUManager} {
+		newest, covered := "", map[string]bool{}
+		for _, a := range db.Advisories {
+			if a.Component == component && a.Source > newest {
+				newest = a.Source
+			}
+		}
+		for _, a := range db.Advisories {
+			if a.Component == component && a.Source == newest {
+				covered[a.Branch] = true
+			}
+		}
+		for _, b := range db.Branches[component].Current {
+			if !covered[b] {
+				t.Errorf("%s branch %s is current but %s has no entry for it", component, b, newest)
+			}
 		}
 	}
-	for _, a := range db.Advisories {
-		if a.Component == GPUDriver && a.Source == newest {
-			covered[a.Branch] = true
-		}
-	}
-	for _, b := range db.Branches[GPUDriver].Current {
-		if !covered[b] {
-			t.Errorf("driver branch %s is current but %s has no entry for it", b, newest)
-		}
+}
+
+// vGPU 19.4 is 580.126.08, not the 580.129.08 of bulletin 5747, so it has the
+// later flaws and not those of 5747.
+func TestVGPUManagerCorrectedRow(t *testing.T) {
+	cves := strings.Join(db(t).Match(VGPUManager, "580.126.08").CVEs(), " ")
+	if !strings.Contains(cves, "CVE-2026-47489") || strings.Contains(cves, "CVE-2025-33219") {
+		t.Errorf("got %s", cves)
 	}
 }

@@ -406,7 +406,7 @@ rules:
     severity: high
     check: gpu-vulnerable-version
     controls: ["tenant-isolation/patching"]
-    remediation: Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. containerd and CRI-O are read from the node status; a distribution build that may carry its own fixes is listed as not judged. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.
+    remediation: Upgrade the component to the fixed version named in the finding, or a later one. For the driver stay on a branch NVIDIA still fixes. The vGPU Manager has its own fixed versions; where the scan lists it as not judged, run gpuwarden node-check on the host. containerd and CRI-O are read from the node status; a distribution build that may carry its own fixes is listed as not judged. A scheduler or inference server is recognized by its official image repository; a rebuilt image with a backported fix still shows the old tag. The advisory list is a dated snapshot, so no finding does not mean the version is safe.
 
   - id: GPW-057
     title: Tenant pod can reach MIG capabilities
