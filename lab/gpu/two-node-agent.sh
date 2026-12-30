@@ -66,14 +66,15 @@ agent_off() {
   local ns mark
   for ns in gpuwarden-system "$JOB_NS_A" "$JOB_NS_B"; do
     if ! mark="$(ns_mark "$ns")"; then
-      note "cannot tell who made namespace $ns, so it is left. Look: kubectl get namespace $ns -o yaml. Delete it, if it is yours: kubectl delete namespace $ns"
+      unconfirmed "cannot tell who made namespace $ns, so it is left. Look: kubectl get namespace $ns -o yaml. Delete it, if it is yours: kubectl delete namespace $ns"
       continue
     fi
     [ "$mark" = two-node ] || continue
     # The cluster role goes first: the marked namespace is the proof for it.
-    [ "$ns" != gpuwarden-system ] || kc delete clusterrole,clusterrolebinding gpuwarden-agent --ignore-not-found >/dev/null || continue
+    [ "$ns" != gpuwarden-system ] || kc delete clusterrole,clusterrolebinding gpuwarden-agent --ignore-not-found >/dev/null ||
+      { unconfirmed "could not delete the agent's cluster role, so its namespace is left: kubectl delete clusterrole,clusterrolebinding gpuwarden-agent"; continue; }
     kc delete namespace "$ns" --ignore-not-found --wait=true --timeout=150s >/dev/null ||
-      note "could not delete namespace $ns: kubectl delete namespace $ns"
+      unconfirmed "could not delete namespace $ns: kubectl delete namespace $ns"
   done
 }
 # Stops before anything is made when something is there that this kit did not
@@ -99,7 +100,7 @@ step_agent() {
   local ns pod n=0
   clean_rules
   agent_room
-  trap agent_off EXIT
+  trap 'step_cleanup agent_off' EXIT
   ns_create gpuwarden-system two-node || fail "could not create namespace gpuwarden-system"
   rm -f "$STEP_DIR/jobs.jsonl" "$RESULTS/agent-jobs.json" "$RESULTS/agent-telemetry.jsonl"
   agent_install >"$STEP_DIR/agent-install.log" 2>&1 || { tail -n 20 "$STEP_DIR/agent-install.log"; fail "the agent DaemonSet did not become ready"; }

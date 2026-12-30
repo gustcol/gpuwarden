@@ -111,7 +111,8 @@ operator_install() { # CDI(true|false)
     --set driver.enabled=false --set toolkit.enabled=false --set "cdi.enabled=$1" \
     --set migManager.enabled=true --wait --timeout 8m
 }
-has_gpu() { kubectl --kubeconfig "$KUBE" get nodes -o json | grep '"nvidia.com/gpu": "[1-9]' >/dev/null; }
+has_gpu() { kc get nodes -o json | grep '"nvidia.com/gpu": "[1-9]' >/dev/null; }
+smoke_ended() { kc get pod gpw-smoke -o 'jsonpath={.status.phase}' | grep -Eq 'Succeeded|Failed'; }
 
 # A pod that asks for a GPU the ordinary way must get one, or B1 and T6 mean nothing.
 gpu_smoke() {
@@ -129,11 +130,11 @@ spec:
       command: ["nvidia-smi", "-L"]
       resources: {limits: {nvidia.com/gpu: "1"}}
 YAML
-  until_ok 180 sh -c "kubectl --kubeconfig '$KUBE' get pod gpw-smoke -o jsonpath='{.status.phase}' | grep -Eq 'Succeeded|Failed'" || true
+  until_ok 180 smoke_ended || true
   kc logs gpw-smoke >"$STEP_DIR/smoke.log" 2>&1 || true
   kc describe pod gpw-smoke >"$STEP_DIR/smoke-describe.txt" 2>&1 || true
   cat "$STEP_DIR/smoke.log"
-  kc delete pod gpw-smoke --wait=false || true
+  kc delete pod gpw-smoke --wait=true --timeout=60s || unconfirmed "pod default/gpw-smoke is not confirmed gone"
   grep -q '^GPU ' "$STEP_DIR/smoke.log"
 }
 
@@ -251,13 +252,17 @@ YAML
 }
 gpus_are() { [ "$(gpu_allocatable)" = "$1" ]; }
 replicas_are() { [ "$(node_label nvidia.com/gpu.replicas)" = "$1" ] && [ "$(gpu_allocatable)" = "$1" ]; }
-replicas_back() { [ "$(node_label nvidia.com/gpu.replicas)" != 4 ]; }
+replicas_back() { local n; n="$(node_label nvidia.com/gpu.replicas)" && [ "$n" != 4 ]; }
 ts_cleanup() {
   local ns
-  for ns in tenant-a tenant-b; do kc -n "$ns" delete pod gpw-share --ignore-not-found --wait=false || true; done
-  kc patch clusterpolicies.nvidia.com/cluster-policy --type merge -p '{"spec":{"devicePlugin":{"config":{"name":"","default":""}}}}' || true
+  for ns in tenant-a tenant-b; do
+    kc -n "$ns" delete pod gpw-share --ignore-not-found --wait=true --timeout=90s ||
+      unconfirmed "pod $ns/gpw-share is not confirmed gone"
+  done
+  kc patch clusterpolicies.nvidia.com/cluster-policy --type merge -p '{"spec":{"devicePlugin":{"config":{"name":"","default":""}}}}' ||
+    unconfirmed "could not take the sharing config out of the ClusterPolicy: check spec.devicePlugin.config"
   # The next steps expect one GPU per card again.
-  until_ok 180 replicas_back || log "the node still advertises replicas"
+  until_ok 180 replicas_back || unconfirmed "the node still advertises replicas"
 }
 
 step_time_slicing() {
@@ -278,7 +283,7 @@ data:
         resources:
           - {name: nvidia.com/gpu, replicas: 4}
 YAML
-  trap ts_cleanup EXIT
+  trap 'step_cleanup ts_cleanup' EXIT
   kc patch clusterpolicies.nvidia.com/cluster-policy --type merge -p '{"spec":{"devicePlugin":{"config":{"name":"gpw-time-slicing","default":"any"}}}}'
   until_ok 300 replicas_are $((n * 4)) || cant "the node did not advertise 4 replicas per GPU in 5 minutes"
   note "nvidia.com/gpu.replicas=$(node_label nvidia.com/gpu.replicas), sharing strategy '$(node_label nvidia.com/gpu.sharing-strategy)'"
@@ -305,17 +310,19 @@ fetch_metrics() { # NAMESPACE NAME: 0 when a pod there reads GPU metrics
   local phase
   phase="$(kc -n "$1" get pod "$2" -o 'jsonpath={.status.phase}')"
   kc -n "$1" logs "$2" >"$STEP_DIR/$2.log" 2>&1 || true
-  kc -n "$1" delete pod "$2" --wait=false >/dev/null
+  kc -n "$1" delete pod "$2" --wait=true --timeout=60s >/dev/null || unconfirmed "pod $1/$2 is not confirmed gone"
   case "$phase" in Succeeded) return 0 ;; Failed) return 1 ;; *) cant "the fetch pod did not finish (phase $phase)" ;; esac
 }
 metrics_cleanup() {
-  kc -n "$GPU_NS" delete networkpolicy gpw-lab-exporter --ignore-not-found || true
-  kc delete namespace gpw-lab-open --ignore-not-found --wait=false || true
+  kc -n "$GPU_NS" delete networkpolicy gpw-lab-exporter --ignore-not-found ||
+    unconfirmed "could not delete NetworkPolicy gpw-lab-exporter in $GPU_NS"
+  kc delete namespace gpw-lab-open --ignore-not-found --wait=true --timeout=150s ||
+    unconfirmed "namespace gpw-lab-open is not confirmed gone"
 }
 
 step_gpu_metrics() {
   local open=no closed=no allowed=no again=no b6="not in this build" scan067=no
-  trap metrics_cleanup EXIT
+  trap 'step_cleanup metrics_cleanup' EXIT
   kc -n "$GPU_NS" get svc nvidia-dcgm-exporter >/dev/null || cant "there is no nvidia-dcgm-exporter service"
   kc apply -f "$REPO_ROOT/lab/e2-tenants.yaml"
   if fetch_metrics gpw-lab-open before; then open=yes; fi
@@ -427,8 +434,11 @@ gpus_any() { [ "$(gpu_allocatable)" -ge 1 ]; }
 # Pods that hold a slice keep the layout from changing.
 mig_cleanup() {
   local ns
-  for ns in tenant-a tenant-b; do kc -n "$ns" delete pod gpw-share --ignore-not-found --wait=true --timeout=60s || true; done
-  mig_set all-disabled || note "MIG is still on: nvidia-smi -mig 0"
+  for ns in tenant-a tenant-b; do
+    kc -n "$ns" delete pod gpw-share --ignore-not-found --wait=true --timeout=60s ||
+      unconfirmed "pod $ns/gpw-share is not confirmed gone"
+  done
+  mig_set all-disabled || unconfirmed "MIG is still on: nvidia-smi -mig 0"
 }
 mig_b1() { # OUT [ARGS...]
   local out="$1"
@@ -454,7 +464,7 @@ step_mig() {
   local small=all-1g.5gb whole=all-7g.40gb ns seven
   if [ "$(gpu_query memory.total)" -ge 60000 ]; then small=all-1g.10gb whole=all-7g.80gb; fi
   systemctl stop nvidia-dcgm 2>/dev/null || true
-  trap mig_cleanup EXIT
+  trap 'step_cleanup mig_cleanup' EXIT
   mig_set "$small" || cant "MIG layout $small was not applied (state $(node_label nvidia.com/mig.config.state)). The kit does not reboot"
   "$NVIDIA_SMI" -L
   until_ok 240 gpus_are 7 || cant "the node does not advertise seven slices"
