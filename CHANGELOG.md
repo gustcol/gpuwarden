@@ -80,6 +80,10 @@ the text of the GitHub release. The version rules are in
 
 ### Fixed
 
+- `gpuwarden events --from node` with `--interval 1s` could leave out the CPU use
+  records and end incomplete when the wall clock was set back between two reads
+  of the cgroup tree. The time between the reads is now taken from a clock that
+  does not step.
 - XLR-030 added the bytes of one transfer twice when two input files held it,
   and a quiet connection was then not reported, with no note. A connection that
   is quiet when input files (or socket polling) that overlap in time are counted
