@@ -507,11 +507,11 @@
         {
           "id": "probe-metadata",
           "title": "Cloud metadata reachable from a tenant pod",
-          "summary": "A tenant pod tries to read the metadata service of the machine below it, which can hold passwords and keys. The probe says that it answered and never shows what. Planned for 0.7.0.",
-          "status": "next",
+          "summary": "A tenant pod tries to read the metadata service of the machine below it, which can hold passwords and keys. The probe says that it answered and never shows what. It runs only when named and is planned for 0.7.0. It was tried against a fake service on a kind cluster with Calico, not on any cloud.",
+          "status": "done",
           "scenarios": [],
           "needs": [],
-          "done_when": "The probe finds a fake metadata service in the lab and finds nothing when a network policy blocks it."
+          "done_when": "The probe finds a fake metadata service in the lab and finds nothing when a network policy blocks it. This is met."
         },
         {
           "id": "probe-agent-sandbox",

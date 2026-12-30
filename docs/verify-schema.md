@@ -25,7 +25,7 @@ Read the version first and refuse versions you do not know.
 | `summary` | object | `pass`, `leak`, `inconclusive` counts |
 | `exitCode` | integer | `0` all pass, `1` a leak, `4` inconclusive (1 wins over 4) |
 
-A probe has `id` (`B1` to `B7`), `name`, `verdict` (`PASS`, `LEAK`,
+A probe has `id` (`B1` to `B8`), `name`, `verdict` (`PASS`, `LEAK`,
 `INCONCLUSIVE`), `reason`, and `broken` and `isolated`, each `outcome`
 (`FOUND`, `NOT_FOUND`, `ERROR`), `detail`, `namespaces` and `node` (the node
 the run used, when known). Only `outcome`, `detail` and `namespaces` are
@@ -49,6 +49,19 @@ of its two parts. It is absent when a run stopped before both were judged.
 
 In `broken`, `FOUND` means the probe can see that kind of leak. In `isolated`,
 `FOUND` is the leak. B7 also sets `gpu` and `writerGpuUuid` as B1 does.
+
+## B8 fields
+
+`broken` and `isolated` of B8 may carry `metadata`. It never holds any part of
+an answer.
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `metadata.address` | string | Where the pod asked: `169.254.169.254:80` in `isolated`, the fake service in `broken` |
+| `metadata.reachable` | boolean | Something accepted the connection |
+| `metadata.paths[].path` | string | One of the fixed paths B8 asks for |
+| `metadata.paths[].status` | integer | HTTP status, `0` when no HTTP/1.x status came back |
+| `metadata.paths[].looksLike` | array | `user data`, `password`, `key`, for a readable answer. Found by patterns, so empty does not mean there is no secret |
 
 ## Optional B1 fields
 

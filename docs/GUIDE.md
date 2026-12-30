@@ -59,7 +59,9 @@ rule details and known limits.
   MPS shared GPU and runs only when named. It fills GPU memory, so it starts
   nothing on a node where another pod holds a GPU unless you pass
   `--allow-busy-gpu`. In one run on one A100, MPS did not
-  contain a fault. Lab only, see [docs/VERIFY.md](VERIFY.md).
+  contain a fault. `verify b8`, also only when named, asks from a tenant pod
+  whether the metadata service at `169.254.169.254` can be read, and never
+  shows what it returned. Lab only, see [docs/VERIFY.md](VERIFY.md).
 - `gpuwarden agent` is a read-only node agent (DaemonSet manifests in
   `deploy/agent/`) that records GPU use per pod as JSON lines, and
   `gpuwarden anomaly` runs a rule and median/MAD model over a recording. See
@@ -2012,7 +2014,9 @@ see [docs/verify-schema.md](verify-schema.md).
 `gpuwarden verify` exit codes: 0 all probes pass, 1 a leak in isolated mode,
 2 usage or cluster error, 4 inconclusive. On a cluster with no dcgm-exporter
 pod to find, B6 is inconclusive, so a run of all probes ends with 4. Name the
-probes you want to leave it out.
+probes you want to leave it out. B8 is inconclusive, not a leak, when the
+metadata service answers but gives nothing to read, such as `401` from EC2
+IMDSv2.
 
 ### Shared storage (GPW-068 to GPW-072)
 
@@ -5199,7 +5203,8 @@ gpuwarden correlate --collection runs/run-20260302T060700Z-1a2b3c4d --sacct sacc
    tagging, the JSON schema (M1), the HTML report, the Slurm collector and the
    admission webhook, GPU sharing and node rules (GPW-030 to GPW-041) are in.
 2. Verifier: probes for GPU memory, shared memory, scratch, network and GPU
-   access without a request, and the GPU metrics exporter, with a positive control for each (`gpuwarden verify`). B2 to B4 passed on k3s
+   access without a request, the GPU metrics exporter and the cloud metadata
+   service, with a positive control for each (`gpuwarden verify`). B2 to B4 passed on k3s
    and OKD, B1 passed on an RTX A6000 in Docker mode, and B1, B5 and B6 ran
    on a k3s node with an A100, with and without MIG ([GPU-LAB.md](GPU-LAB.md)).
    Still open: more than one GPU or node.

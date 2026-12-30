@@ -36,7 +36,8 @@ CDI on) and passed with the setting turned off, and B6 found the metrics
 readable in one run and was inconclusive in another. With MIG on, B1 passed with
 one slice, and a reader in one slice found nothing of what a writer held in
 another ([GPU-LAB.md](GPU-LAB.md)). B7 ran on one A100, see
-[its section](#b7-shared-gpu). A cluster you have not tried may still show differences,
+[its section](#b7-shared-gpu). B8 ran only on a kind cluster against a fake
+metadata service, see [its section](#b8-cloud-metadata). A cluster you have not tried may still show differences,
 so treat the first run there as a test of the probes.
 
 ## Running it
@@ -51,6 +52,7 @@ bin/gpuwarden verify b5 --context lab               # same, GPU not requested by
 bin/gpuwarden verify b6 --context lab               # GPU metrics exporter, no GPU needed
 bin/gpuwarden verify --context lab                  # B1 to B6
 bin/gpuwarden verify b7 --context lab --allow-fault # shared GPU, only when named
+bin/gpuwarden verify b8 --context lab               # cloud metadata, only when named
 bin/gpuwarden verify b2 b3 --context lab --json verify.json    # JSON, see verify-schema.md
 ```
 
@@ -88,6 +90,9 @@ lab platform.
   runs a privileged `hostPID` pod in `gpuwarden-e4` that lists the GPU's
   processes, holds the other replicas with idle pods there, and uses
   `pods/exec` on its own pods. See [B7](#b7-shared-gpu).
+- B8 sends `GET` requests from a pod in `tenant-b` to `169.254.169.254`, the
+  metadata service of the machine below the cluster. See
+  [B8](#b8-cloud-metadata).
 - B6 also reads outside the three namespaces: it lists pods in all namespaces
   with the labels of dcgm-exporter, to find the exporter. It writes nothing
   there. With `--metrics-target` it lists nothing.
@@ -614,6 +619,89 @@ Other GPUs, drivers and kinds of fault may behave differently.
 The script puts the device plugin config back. It runs both sharing modes on a
 one node k3s with the GPU Operator, and MPS once more with
 `-multiuser-server`: `lab/gpu/shared-gpu.sh KUBECONFIG`.
+
+## B8, cloud metadata
+
+Question: can a tenant pod read the metadata service of the machine it runs
+on? On many clouds and on OpenStack, `http://169.254.169.254` hands the machine
+its start-up data, which can hold passwords and keys. A tenant that reads it
+gets something that belongs to the node, not to the pod.
+
+B8 runs only when you name it, because it sends requests to whatever serves
+that address for your nodes. A plain `gpuwarden verify` skips it.
+
+```
+bin/gpuwarden verify b8 --context lab
+bin/gpuwarden verify b8 --context lab --node <worker>
+```
+
+It asks for these paths, with `GET`, once each:
+
+| Style | Paths |
+| --- | --- |
+| OpenStack | `/openstack/`, `/openstack/latest/meta_data.json`, `/openstack/latest/user_data`, `/openstack/latest/vendor_data.json` |
+| EC2 | `/latest/meta-data/`, `/latest/user-data` |
+| NoCloud | `/meta-data`, `/user-data`, `/vendor-data` |
+
+It follows no redirect, never asks for a session token and never asks for the
+credentials of a role. Each answer is cut at 64 KiB and has 5 seconds. Inside
+the pod it is reduced to a status and up to three words: `user data`,
+`password`, `key`. Nothing else leaves the pod, so no part of an answer is in
+the logs, the output, the JSON or an error message. The words come from
+patterns. A compressed or encoded secret is not recognized, so a readable path
+is a leak whether it has a word or not.
+
+- Broken: a fake metadata service in `gpuwarden-e4` with made-up content, and
+  the same client script pointed at it. It has to read every path and recognize
+  the made-up password and key, or the probe counts as blind. The real address
+  is not asked in this run.
+- Isolated: a pod in `tenant-b` asks `169.254.169.254`.
+
+| What the tenant pod saw | Isolated | Verdict |
+| --- | --- | --- |
+| At least one path was readable (status 2xx), also before a late policy took effect | FOUND | LEAK |
+| Every connection failed: timeout, refused or no route. The pod tries at least three times over at least 10 seconds, also when the failure comes back at once | NOT_FOUND | PASS |
+| Something answered and nothing was readable, such as `401` from EC2 IMDSv2 | ERROR | INCONCLUSIVE, "reachable" |
+| Something took the connection and gave no answer, one that is not HTTP/1.x, or no whole status line within 5 seconds | ERROR | INCONCLUSIVE |
+
+A `401` is not a leak: the service asks for a token, and B8 does not request
+one. It is not a pass either, since the pod reaches the service. The same goes
+for `403` and `404`, which is what a service that wants its own request header
+answers. Block the address for tenant pods and run the probe again.
+
+What a PASS means: a pod in `tenant-b`, under the network policies of
+`tenant-b`, got no connection to the address. It does not show that there is no
+metadata service, and it says nothing about your other namespaces. The
+default-deny policy of `lab/e2-tenants.yaml` closes all egress, so with that
+file alone a PASS says little. Give `tenant-b` the policies your real tenants
+get before the run. A policy that lets a tenant reach the internet but not this
+address looks like this:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: egress-without-metadata, namespace: tenant-b}
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - ipBlock: {cidr: 0.0.0.0/0, except: [169.254.169.254/32]}
+```
+
+Not covered: the IPv6 addresses some clouds also serve, services at another
+address or port, paths that need a request header, pods with `hostNetwork`, and
+nodes other than the one the pod ran on (`--node` picks it).
+
+Status: unit tested, and run on a one node kind cluster where a fake service
+in another container answered at `169.254.169.254`. With Calico 3.30.3, a
+tenant with all egress allowed was a LEAK, a default-deny policy and the policy
+above were each a PASS, a service asking for a password gave INCONCLUSIVE, and a
+control pod cut off by a policy left the control blind. With the default network
+plugin of kind 0.30.0, both policies that should block the address gave a LEAK:
+the new pod read some paths before the policy took effect. B8 has not run
+against the metadata service of any cloud or OpenStack installation, or on
+OpenShift.
 
 ## GPU flags (B1 and B5)
 
