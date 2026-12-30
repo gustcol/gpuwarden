@@ -4286,7 +4286,7 @@ root, because another user's open files can't be read otherwise.
 | `leftover-gpu` | Such a process holds an NVIDIA device | CRITICAL | The next tenant shares the GPU with it |
 | `leftover-shm` | POSIX or System V shared memory of users with no job | WARNING | Data a later process may read |
 | `gpu-memory` | From `--gpu-memory-file`: ECC off or about to change, row remapping failed or waiting, page retirement waiting, new uncorrectable errors | WARNING | See [GPU memory](#gpu-memory) |
-| `gpu-iommu` | With `--gpu-memory-file`: an NVIDIA GPU with no IOMMU group or in pass-through | WARNING | The IOMMU does not limit what the GPU can reach |
+| `gpu-iommu` | An NVIDIA GPU bound to VFIO with no IOMMU group, or two of them in one group. With `--gpu-memory-file`, also the other GPUs: no group, or IOMMU pass-through | WARNING | The IOMMU does not limit what the GPU can reach, or does not keep the two GPUs apart |
 
 `checkpoint-restore` reads `/etc/containerd/config.toml`, the files under
 `/var/lib/rancher/k3s` and `/var/lib/rancher/rke2` of the same name, and what
@@ -4376,8 +4376,8 @@ file. A systemd timer or cron job can do that once a day and after each boot:
 sudo gpuwarden node-check --gpu-memory-file /run/gpuwarden-gpu-memory.csv
 ```
 
-Without `--gpu-memory-file` both checks are `not_applicable` and the node's
-state and exit code stay as they were. The column names are those of
+Without `--gpu-memory-file`, `gpu-memory` is `not_applicable`, and `gpu-iommu`
+judges only the GPUs that are bound to VFIO. The column names are those of
 `nvidia-smi --help-query-gpu`
 ([nvidia-smi documentation](https://docs.nvidia.com/deploy/nvidia-smi/index.html)).
 Keep the header line. More columns are fine. No serial number or UUID is needed.
@@ -4420,17 +4420,45 @@ else may be able to write it or a folder on the way, and it has to be written
 since the node last started and at most 24 hours ago. An older one can still
 raise a WARNING but is never OK. The path is used as given, not below `--root`.
 
-`gpu-iommu` reads the IOMMU group of every NVIDIA GPU under `/sys`. No group, or
-the `vfio-noiommu` group, means the IOMMU is off for that GPU. A group type of
-`identity` is pass-through, as `iommu=pt` on the kernel command line gives it
+`gpu-iommu` reads the IOMMU group and the driver of every NVIDIA GPU under
+`/sys`
+([how the kernel shows groups](https://docs.kernel.org/driver-api/vfio.html)).
+
+A GPU bound to `vfio-pci`, or a variant of it, is passed to a virtual machine.
+`nvidia-smi` on the host can't see it, so these GPUs are judged without any
+file:
+
+- No IOMMU group, or the `vfio-noiommu` group, is a WARNING.
+- Two of them in one group is a WARNING. The IOMMU does not separate devices
+  that share a group. **This is fine when both go to the same virtual
+  machine.** `node-check` can't see virtual machines or tenants, so it can't
+  tell. Use `--skip gpu-iommu` once you have checked it.
+- The audio and USB functions of a GPU and PCI bridges in its group are normal
+  and do not count. Each virtual function counts as a GPU of its own.
+- Only NVIDIA display controllers that are bound to VFIO count as passed on. An
+  NVSwitch or another vendor's device in the same group is not reported.
+
+The other GPUs are judged only with `--gpu-memory-file`. No group, or
+`vfio-noiommu`, means the IOMMU is off for that GPU. A group type of `identity`
+is pass-through, as `iommu=pt` on the kernel command line gives it
 ([kernel documentation](https://github.com/torvalds/linux/blob/v6.12/Documentation/ABI/testing/sysfs-kernel-iommu_groups)).
-Both are a WARNING. A GPU bound to `vfio-pci` in a group is taken as limited,
-whatever the type says. The IOMMU does not separate devices that share a group,
-and the message of an OK says when GPUs do. In an x86 virtual machine the check is
-`not_applicable`: the IOMMU that counts is the host's. Arm virtual machines are
-not told apart, so one without a virtual IOMMU gets the warning. Many GPU hosts
-run with `iommu=pt` for speed, so expect this warning there. Use
-`--skip gpu-iommu` if you have decided to keep it.
+Both are a WARNING. Many GPU hosts run with `iommu=pt` for speed, so expect this
+warning there. Use `--skip gpu-iommu` if you have decided to keep it.
+
+An OK says when a GPU shares its group with another GPU that is not passed on.
+A PCI device that is removed while the check reads it is left out.
+
+vGPU is not judged. A GPU shared through mdev, or through virtual functions that
+stay on the nvidia driver, is not seen as passed on, and without
+`--gpu-memory-file` the check answers that no NVIDIA GPU is bound to VFIO.
+
+A device under `/sys` whose driver, class or group can't be read is UNKNOWN,
+unless something else already is a WARNING. In an x86 virtual machine the check
+is `not_applicable`: the IOMMU that counts is the host's. Arm virtual machines
+are not told apart, so one without a virtual IOMMU gets the warning.
+
+The check of passthrough GPUs was tried on made-up `/sys` trees only, on no host
+that passes a GPU to a virtual machine.
 
 Tested on two real cards. An RTX A6000 (driver 620.70.10) had ECC off and its
 host was in IOMMU pass-through, and both were reported. An A100 SXM4 80 GB in a

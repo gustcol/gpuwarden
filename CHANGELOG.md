@@ -6,6 +6,21 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+### Before you upgrade
+
+- `node-check` now judges NVIDIA GPUs bound to VFIO without
+  `--gpu-memory-file`. A host that passes GPUs to virtual machines can go from
+  exit 0 to WARNING (two such GPUs in one IOMMU group, or one without a group).
+  Any host with a PCI device that can't be read can go to UNKNOWN, whether it
+  has a GPU or not. With the file, two passthrough GPUs in one group are a
+  WARNING too, where they were a note on an OK result. If both go to the same
+  virtual machine this is fine: skip the check with `--skip gpu-iommu`.
+
+### Changed
+
+- `node-check`: `gpu-iommu` judges GPUs bound to VFIO from `/sys` alone, warns
+  when two of them share an IOMMU group, and says why when it looks at nothing.
+
 ## 0.6.0 - 2026-12-28
 
 ### Before you upgrade
