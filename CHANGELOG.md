@@ -21,6 +21,15 @@ the text of the GitHub release. The version rules are in
 - `node-check`: `gpu-iommu` judges GPUs bound to VFIO from `/sys` alone, warns
   when two of them share an IOMMU group, and says why when it looks at nothing.
 
+### Fixed
+
+- XLR-030 added the bytes of one transfer twice when two input files held it,
+  and a quiet connection was then not reported, with no note. A connection that
+  is quiet when input files (or socket polling) that overlap in time are counted
+  once is now a low finding with both numbers, and the rule is degraded. Join
+  the files of one export that overlap in time before you pass them. The note
+  about records without a byte count now says how many lack one.
+
 ## 0.6.0 - 2026-12-28
 
 ### Before you upgrade

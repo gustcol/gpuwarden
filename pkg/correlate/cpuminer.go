@@ -4,7 +4,9 @@
 package correlate
 
 import (
+	"container/heap"
 	"fmt"
+	"math"
 	"slices"
 	"sort"
 	"strings"
@@ -106,7 +108,7 @@ func ruleCPUMiner(ix *index) ruleOut {
 			jobFlows[s] = append(jobFlows[s], i)
 		}
 	}
-	unknownGPU, noFlows, noSize := 0, 0, 0
+	unknownGPU, noFlows, noSize, doubled := 0, 0, 0, 0
 	alone, unseen := 0, 0 // busy without a limit: no suspicious connection, no connection at all
 	for _, s := range keys {
 		first := len(out.findings)
@@ -125,7 +127,7 @@ func ruleCPUMiner(ix *index) ruleOut {
 				}
 			}
 			pool := ix.poolFlows(overlap)
-			quiet, unsized := ix.quietFlows(overlap)
+			quiet, unsized, twice := ix.quietFlows(overlap)
 			suspicious := len(pool.recs) > 0 || len(quiet.recs) > 0
 			if noLimit && !suspicious && unsized == 0 {
 				if len(flows) == 0 {
@@ -147,6 +149,7 @@ func ruleCPUMiner(ix *index) ruleOut {
 				continue
 			}
 			noSize += unsized
+			doubled += twice
 			if !suspicious {
 				continue
 			}
@@ -209,6 +212,7 @@ func ruleCPUMiner(ix *index) ruleOut {
 	out.unjudged = addCount(out.unjudged, unknownGPU, "busy workload(s) could not be checked for a GPU (no pod record, or no usable sacct row)")
 	out.unjudged = addCount(out.unjudged, noFlows, "pinned workload(s) without a GPU have no connection record that names them")
 	out.unjudged = addCount(out.unjudged, noSize, "connection(s) of busy workloads have records with no byte counts, so whether they were quiet cannot be told in full")
+	out.unjudged = addCount(out.unjudged, doubled, "connection(s) of busy workloads are quiet only if input files or sockets that overlap in time saw the same traffic, which cannot be told (join the files of one export into one)")
 	out.notes = addCount(out.notes, alone, "workload(s) used a core or more for a long time without a CPU limit, with no connection to a listed pool and no long quiet one")
 	out.notes = addCount(out.notes, unseen, "workload(s) used a core or more for a long time without a CPU limit and have no connection record that names them")
 	if ix.cfg.Lists == nil {
@@ -408,9 +412,13 @@ func (ix *index) poolFlows(idx []int) netSignal {
 // longer and moved little, and how many long ones could not be judged in full
 // because records lack a byte count. The records with both counts are judged by
 // themselves, so one with neither, such as a contact of a second source, takes
-// nothing from what they show. One with a single count adds its bytes. When only
-// those push a quiet connection over the limit, it is not judged in full.
-func (ix *index) quietFlows(idx []int) (netSignal, int) {
+// nothing from what they show. One with a single count adds its bytes.
+//
+// Records name no connection, so records of two sources that overlap in time may
+// be one transfer seen twice or two transfers. A connection that is over the
+// limit with all of them added and under it with them counted once is returned
+// too, and counted in twice.
+func (ix *index) quietFlows(idx []int) (best netSignal, unsized, twice int) {
 	type key struct {
 		peer string
 		port int
@@ -428,8 +436,7 @@ func (ix *index) quietFlows(idx []int) (netSignal, int) {
 		}
 		by[k] = append(by[k], i)
 	}
-	var best netSignal
-	unsized := 0
+	sureBest := false // best is quiet with every record added
 	for _, k := range order {
 		ids := by[k]
 		for from := 0; from < len(ids); {
@@ -444,43 +451,139 @@ func (ix *index) quietFlows(idx []int) (netSignal, int) {
 			found, spoiled := false, false
 			for a := 0; a < len(counted); {
 				b, first, last, bytes := ix.connection(counted, a)
-				alone := bytes
+				moved := slices.Clone(counted[a:b])
 				// A record with one count still says what it moved.
 				for _, i := range ids[from:to] {
 					if f := ix.flows[i]; (f.NoOut || f.NoIn) && !f.Time.Before(first) && !f.Time.After(last) {
 						bytes = addBytes(bytes, addBytes(f.BytesOut, f.BytesIn))
+						moved = append(moved, i)
 					}
 				}
-				if quiet(first, last, bytes) {
+				sure := quiet(first, last, bytes)
+				once := bytes
+				if !sure {
+					once = ix.countedOnce(moved)
+				}
+				if sure || quiet(first, last, once) {
 					found = true
-					if len(best.recs) == 0 {
+					if !sure {
+						twice++
+					}
+					if len(best.recs) == 0 || sure && !sureBest {
+						sureBest = sure
 						peer := peerText(ix.flows[counted[a]])
 						best = netSignal{recs: slices.Clone(counted[a:b]), peer: peer, detect: first.Add(quietFor),
-							reason: fmt.Sprintf("a connection to %s outside the cluster for %s that moved %d bytes", peer, dur(last.Sub(first)), bytes)}
+							reason: fmt.Sprintf("a connection to %s outside the cluster for %s that moved %d bytes", peer, dur(last.Sub(first)), once)}
+						if !sure {
+							best.reason += fmt.Sprintf(" if input files or sockets that overlap in time saw the same traffic, and %d if they did not", bytes)
+						}
 						if missing > 0 {
-							best.reason += fmt.Sprintf(", not counting %d record(s) of it without byte counts", missing)
+							best.reason += fmt.Sprintf(", with %d record(s) of it lacking a byte count", missing)
 						}
 					}
-				} else if quiet(first, last, alone) {
-					// Only the records with one count push it over, and they
-					// may count the same bytes a second time.
+				} else if quiet(first, last, ix.countedOnce(counted[a:b])) {
+					// Without the records with one count it would be a
+					// finding, and they may count the same bytes a second time.
 					spoiled = true
 				}
 				a = b
 			}
 			if missing > 0 {
-				var bytes int64
-				for _, i := range ids[from:to] {
-					bytes = addBytes(bytes, addBytes(ix.flows[i].BytesOut, ix.flows[i].BytesIn))
-				}
-				if found || spoiled || quiet(start, end, bytes) {
+				// Counted once, as copies of records that lack a count must
+				// not push a connection over the limit without a word.
+				if found || spoiled || quiet(start, end, ix.countedOnce(ids[from:to])) {
 					unsized++
 				}
 			}
 			from = to
 		}
 	}
-	return best, unsized
+	return best, unsized, twice
+}
+
+// countedOnce returns the bytes of the records with copies counted once. Only
+// records of different sources can be copies: at each instant the rates of one
+// source are added, and the highest source counts. A source is an input file,
+// and socket polling is one of its own. A record with no duration is given one
+// second. With a single source the result is the plain sum.
+func (ix *index) countedOnce(ids []int) int64 {
+	type source struct {
+		file   int
+		polled bool
+	}
+	type edge struct {
+		at     time.Time
+		source int
+		rate   float64 // negative where a record ends
+	}
+	number := map[source]int{}
+	edges := make([]edge, 0, 2*len(ids))
+	var total int64
+	for _, i := range ids {
+		f := ix.flows[i]
+		k := source{f.Ref.Src, f.Polled}
+		n, ok := number[k]
+		if !ok {
+			n = len(number)
+			number[k] = n
+		}
+		bytes := addBytes(f.BytesOut, f.BytesIn)
+		total = addBytes(total, bytes)
+		end := maxTime(flowEnd(f), f.Time.Add(time.Second))
+		rate := float64(bytes) / end.Sub(f.Time).Seconds()
+		edges = append(edges, edge{f.Time, n, rate}, edge{end, n, -rate})
+	}
+	if len(number) < 2 {
+		return total
+	}
+	slices.SortFunc(edges, func(a, b edge) int { return a.at.Compare(b.at) })
+	rates := make([]float64, len(number))
+	running := make([]int, len(number))
+	var highest rateHeap // entries that no longer match rates are dropped late
+	var sum float64
+	var t time.Time
+	for next := 0; next < len(edges); {
+		for len(highest) > 0 && highest[0].rate != rates[highest[0].source] {
+			heap.Pop(&highest)
+		}
+		if len(highest) > 0 {
+			sum += highest[0].rate * edges[next].at.Sub(t).Seconds()
+		}
+		for t = edges[next].at; next < len(edges) && edges[next].at.Equal(t); next++ {
+			e := edges[next]
+			if e.rate < 0 {
+				running[e.source]--
+			} else {
+				running[e.source]++
+			}
+			rates[e.source] += e.rate
+			if running[e.source] == 0 {
+				rates[e.source] = 0 // no rounding error is carried on
+			}
+			heap.Push(&highest, sourceRate{e.source, rates[e.source]})
+		}
+	}
+	if sum >= float64(total) {
+		return total
+	}
+	return int64(math.Ceil(sum - 0.01)) // the rates are not exact
+}
+
+type sourceRate struct {
+	source int
+	rate   float64
+}
+
+type rateHeap []sourceRate
+
+func (h rateHeap) Len() int           { return len(h) }
+func (h rateHeap) Less(i, j int) bool { return h[i].rate > h[j].rate }
+func (h rateHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *rateHeap) Push(x any)        { *h = append(*h, x.(sourceRate)) }
+func (h *rateHeap) Pop() any {
+	s := (*h)[len(*h)-1]
+	*h = (*h)[:len(*h)-1]
+	return s
 }
 
 // connection takes the records of one peer from ids[from] on that follow each
