@@ -3,8 +3,8 @@
 
 //go:build unix
 
-// Package sharedgpu tests that lab/gpu/shared-gpu.sh always puts the device
-// plugin config back.
+// Package sharedgpu tests that the lab scripts for a shared GPU,
+// lab/gpu/shared-gpu.sh and shared-usage.sh, put the cluster settings back.
 package sharedgpu
 
 import (

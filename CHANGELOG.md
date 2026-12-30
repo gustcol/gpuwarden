@@ -72,11 +72,28 @@ the text of the GitHub release. The version rules are in
   nothing to read, such as EC2 IMDSv2 without a token, makes the probe
   inconclusive. It has run against a fake service on a `kind` cluster, not on
   any cloud. ([B8](docs/VERIFY.md#b8-cloud-metadata))
+- A lab script for shared GPUs, `lab/gpu/shared-usage.sh`: which pod
+  dcgm-exporter names under time slicing and MPS, and what the agent and
+  `correlate` get from it
+  ([lab notes](docs/GPU-LAB.md#shared-gpu-usage)). Two runs on one A100: with
+  virtual GPUs the exporter read 0 for both pods while the GPU was busy, and a
+  value per pod needed the pod UID option, `hostPID` and the right to list pods.
+  That last setup was measured with an exporter pod written by hand. The
+  script's own step for it has not run on a GPU yet
+  ([results](docs/GPU-LAB.md#shared-gpu-results)).
 
 ### Changed
 
 - `node-check`: `gpu-iommu` judges GPUs bound to VFIO from `/sys` alone, warns
   when two of them share an IOMMU group, and says why when it looks at nothing.
+- In the GPU lab scripts, a Ctrl-C, TERM or hangup no longer cuts a step's
+  clean-up off: the step ends, the steps that always run, as `restore`, still
+  run, and further signals are ignored. A step that cannot confirm that a node
+  label is back, or that something it made is gone, is not a PASS. `restore` of
+  the shared GPU script waits for its namespaces to be gone, and with no saved
+  settings it looks before it says that nothing was changed. A second run of a
+  script refuses while one works, also when both start at once, and after a
+  `kill -9` while the steps of the earlier one still work.
 
 ### Fixed
 

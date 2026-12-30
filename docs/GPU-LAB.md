@@ -534,6 +534,193 @@ On 2026-12-24 all six cases passed on a k3s node with one NVIDIA A100 and GPU
 Operator v26.7.3. Both pods ran on the one GPU, and the script left no taint
 behind. Changes to the rule after that run are covered by unit tests only.
 
+## Shared GPU usage
+
+`lab/gpu/shared-usage.sh` asks one question on a real shared GPU: which pod is
+named for it, and what is written for that pod. There were two runs on one A100,
+the second with stand-ins written by hand for what `set-uid` does now, see
+[results](#shared-gpu-results). It is also tried on a kind cluster with
+stand-ins (see the end of this section).
+
+It needs one A100 that nothing else uses, on Ubuntu 22.04 or 24.04 x86_64 with
+40 GiB free, and a linux/amd64 gpuwarden built from the code to be tried. Run
+it on a fresh VM of its own.
+
+```
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o gpuwarden ./cmd/gpuwarden
+sudo GPUWARDEN_BIN=$PWD/gpuwarden GPUWARDEN_SHA256=$(sha256sum gpuwarden | cut -c1-64) \
+  lab/gpu/shared-usage.sh --deadline 90m
+```
+
+The script stops when the binary does not have the given sum. `--deadline`
+counts from the boot of the machine, not from the start of the script.
+
+**Before you delete the machine, copy the results off.** From your own machine:
+
+```
+scp -r ubuntu@192.0.2.10:gpuwarden/lab/gpu/results/shared-usage-share .
+```
+
+Setup is k3s and the GPU Operator, as in session 2, with time slicing (4
+replicas), two pods in two tenants and the hostPID agent. Then come five
+settings. Each takes a fresh pair of pods: for 150 seconds one pod is busy and
+one holds a context and 256 MiB without computing, then both are busy.
+
+| Step | dcgm-exporter | Sharing |
+| --- | --- | --- |
+| `set-default` | as installed: it names one pod per GPU | time slicing |
+| `set-vgpu` | `KUBERNETES_VIRTUAL_GPUS=true` | time slicing |
+| `set-hostpid` | the same and `hostPID` | time slicing |
+| `set-mps` | the same and `hostPID` | MPS |
+| `set-uid` | our own pod of the same image: virtual GPUs, `hostPID`, `DCGM_EXPORTER_KUBERNETES_ENABLE_POD_UID=true` and the right to list pods | time slicing |
+
+`set-uid` switches the operator's exporter off, since two exporters can't
+profile one GPU at once, and since the operator's exporter pod has no service
+account token. It runs last, and leaves the agent reading our pod. `restore`
+removes the pod and its cluster role and switches the operator's exporter on.
+
+All five run the exporter with a 5 second interval instead of 30. A step checks
+that its setting is in effect: the running exporter pod has the variable and
+`hostPID`, the metrics carry a `vgpu` label only when virtual GPUs were asked
+for, the node advertises the replicas with the right strategy, both loads hold
+the GPU, and an MPS server is there for MPS and not otherwise. When a check
+fails the step says `SETTING NOT IN EFFECT` and is not measured. The other
+settings still run, since each one applies itself in full. Under MPS the check
+asks for the server process: `nvidia-smi` may show the server in place of its
+clients
+([NVIDIA's MPS documentation](https://docs.nvidia.com/deploy/mps/latest/appendix-tools-and-interface-reference.html)).
+The control daemon is asked for its clients, and what it says is kept. Each
+setting also keeps the exporter's pod and log, the device plugin and MPS logs
+and the node's labels, in `cluster/` of its step folder.
+
+In the run, setup took a bit over 3 minutes and each setting 8.4 to 9.2, about
+38 minutes for the first four. With `set-uid` expect about 50. No step starts
+after the deadline, and each has its own time limit.
+
+If a run was cut short, the first command puts the settings back and writes the
+summary. The second runs one setting again. Use the same results folder, before
+the machine reboots.
+
+```sh
+sudo GPUWARDEN_BIN=/path/gpuwarden GPUWARDEN_SHA256=<sum> \
+  lab/gpu/shared-usage.sh --results DIR --only restore,report,sanitize
+sudo GPUWARDEN_BIN=/path/gpuwarden GPUWARDEN_SHA256=<sum> \
+  lab/gpu/shared-usage.sh --results DIR --only usage-setup,set-mps,restore,report,sanitize
+```
+
+`restore` waits until the operator's exporter is Ready with the settings from
+before the lab. It fails if that exporter does not come back, or if something
+of the exporter that `set-uid` starts is left. Where the operator ran no
+exporter before the lab, the step reads `COULD NOT TELL`.
+
+The script deletes only what it made: its namespaces by their annotation, and
+what it creates in other places by the label `gpw-lab=shared-usage`. It stops
+before changing anything when one of its names is taken by something without
+that mark, or when an agent is installed already. `restore` puts the exporter and
+device plugin settings back as they were, a setting that was not there included.
+It writes the saved values over whatever is there, also over a change somebody
+made during the run, so use a machine that only this run uses.
+
+A Ctrl-C, TERM or hangup lets the running step finish, then runs `restore` and
+the other closing steps. Further signals are ignored. After a `kill -9` of the
+script the running step still ends and `restore` follows; a new run refuses
+until then, and `restore` keeps the saved settings until it has read them back.
+
+`restore` waits up to three minutes for its namespaces to be gone and fails,
+naming them, when they are not. With no saved settings it first looks whether
+something of the lab is still there, and says what to check when it cannot tell.
+The saved settings name their cluster, and are not written to another one. One
+run of a lab script works at a time on a machine; a second one refuses. The
+handling of `kill -9` and the reading back of the policy have only run with
+stand-ins, not on a GPU.
+
+The script names the context of its own k3s on every cluster call, and stops if
+its kubeconfig is on another context or points at another machine.
+
+`shared-usage.md` in the results is the summary: for each setting the pods the
+exporter named and how often that changed between two scrapes, its utilization
+per pod next to `nvidia-smi pmon`, the agent's records, and what `correlate`
+found. The raw scrapes, `pmon` samples, agent records and `correlate` reports
+are in `steps/*-set-*/`. The copy in `results/shared-usage-share/` has host
+names, addresses and GPU UUIDs replaced. Read it before you send it.
+
+The recording can be run through a later build of `correlate`, also from the
+clean copy. In a setting's step folder:
+
+```sh
+gpuwarden correlate --telemetry agent.jsonl $(cat correlate-args.txt)
+```
+
+### What hostPID gives away
+
+`set-hostpid`, `set-mps`, `set-uid` and the agent here use the host's PID namespace. **Use
+these settings on a lab machine of your own only.** A pod with `hostPID` sees
+every process on the node, with its command line and cgroup. The exporter of
+the GPU Operator v26.7.3 also runs
+[privileged](https://github.com/NVIDIA/gpu-operator/blob/v26.7.3/assets/state-dcgm-exporter/0800_daemonset.yaml),
+and a privileged process with `hostPID` can enter the namespaces of host
+processes. Whoever takes over that exporter is root on the node. The exporter
+listens on a port that pods in the cluster can reach unless a NetworkPolicy
+stops them (GPW-067). Do not recommend `hostPID` for the exporter from a result
+of this lab without saying this. What the hostPID agent may do is in
+[TELEMETRY.md](TELEMETRY.md). The lab also runs it without AppArmor
+confinement.
+
+### Shared GPU results
+
+2026-12-27, one A100 (80 GB, SXM4), driver 580.196.07, GPU Operator v26.7.3,
+dcgm-exporter 4.9.0 (image 4.7.0-4.9.0), k3s v1.35.12, time slicing with 4
+replicas unless said. One run of each setting on one GPU. Two pods: in the first
+half one computes and the other holds memory, then both compute.
+
+| Setting | What the exporter wrote for the two pods |
+| --- | --- |
+| as installed | one pod only, at 100%. With one pod busy it was the idle one in 13 of 15 scrapes. With both busy, always the same one |
+| virtual GPUs | both at 0% and 0 MiB; the real 100% on a row without a pod |
+| virtual GPUs and `hostPID` | the same |
+| virtual GPUs, `hostPID` and MPS | the same. `nvidia-smi pmon` put the load on the MPS server |
+
+Those zeros are not a measurement: the GPU was busy. `hostPID` alone did not
+change them.
+
+A second run the same day used an exporter pod of our own with the right to list
+pods, with virtual GPUs and time slicing (what `set-uid` does now):
+
+| Options | What the exporter wrote |
+| --- | --- |
+| pod UID, no `hostPID` | 0% and 0 MiB for both pods |
+| pod UID and `hostPID` | a value per pod. One busy: 98% and 0% (`pmon` 99 and 0). Both busy: 54% and 46% (`pmon` 52 and 46). 672 MiB each. The agent recorded them too |
+
+These are means over 15 scrapes. Single samples are off around a change of
+phase: with both busy one pod's samples ran from 40 to 100% and the other's from
+0 to 61%. So judge a setting by means, not by one scrape. MPS with the pod UID
+option was not measured. The price of the working combination is
+`DCGM_EXPORTER_KUBERNETES_ENABLE_POD_UID=true`, the right to list every pod of
+the cluster and `hostPID`, see [what hostPID gives away](#what-hostpid-gives-away).
+
+`correlate` from 0.5.0 on, run on each recording without flow records:
+
+- No finding in the first run. `nvidia-persistenced`, which holds the GPU
+  outside every pod, only gets a note that it was taken for NVIDIA's daemon.
+  The operator's exporter is exempt from XLR-001 by its namespace and name.
+- In the second run one XLR-001 of medium severity for each setting, on our own
+  exporter pod `gpw-uid`, which holds the GPU without requesting one. We
+  started that pod, so it is a false alarm.
+- XLR-002 and XLR-005 were `degraded`. There was no network layer, and some
+  pods could not be judged.
+
+### Without a GPU
+
+`lab/gpu/test/shared-usage-kind.sh` runs the whole script on a one node kind
+cluster with made-up GPU capacity, a made-up `nvidia-smi` and a stand-in
+exporter. It tests the script: the steps, the checks, the agent, `correlate`,
+the summary and the clean copy. It says nothing about a GPU, the GPU Operator,
+the device plugin or dcgm-exporter. In particular the share it writes for each
+pod is made up. `set-uid` as the kit runs it has only run with stand-ins: its
+pod was started on the A100 by hand-written stand-ins with the same settings.
+`FAKE_BROKEN=vgpu` or `mps` leaves that
+setting without effect, and that setting must fail.
+
 ## CDI annotations
 
 `lab/gpu/cdi-annotation.sh KUBECONFIG` is not one of the sessions. It takes a

@@ -34,9 +34,28 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 # --- inside a step ---
 note() { log "note: $*"; printf '%s\n' "$*" >>"$STEP_DIR/notes"; }
-pass() { [ $# -eq 0 ] || note "$*"; : >"$STEP_DIR/passed"; exit 0; }
+pass() {
+  [ $# -eq 0 ] || note "$*"
+  [ -z "${CLEANUP_LEFT:-}" ] || fail "a clean-up is not confirmed, see the notes"
+  : >"$STEP_DIR/passed"; exit 0
+}
 fail() { note "$*"; exit "$E_FAIL"; }
 cant() { note "$*"; exit "$E_CANT"; }
+
+# unconfirmed TEXT: a clean-up cannot tell that something is gone or back. The
+# step is not a PASS then.
+CLEANUP_LEFT=""
+unconfirmed() { CLEANUP_LEFT=1; note "$*"; }
+
+# step_cleanup CMD...: the EXIT clean-up of a step. No signal cuts it, or the
+# commands it runs, off. When it fails or leaves something unconfirmed, the step
+# is not a PASS.
+step_cleanup() {
+  trap '' INT TERM HUP PIPE
+  local rc=0
+  "$@" || rc=$?
+  [ "$rc" = 0 ] && [ -z "${CLEANUP_LEFT:-}" ] || exit "$E_FAIL"
+}
 
 # run CMD...: echo, then run. For the logs. The echo goes to stderr, so the
 # command's own output can be redirected to a file.
@@ -326,14 +345,29 @@ run_one() {
   # After its limit a step still has this long to undo what it changed: turning
   # MIG off again takes minutes, and 20s would leave it on.
   case "$name" in mig | mig-cross | mig-state) grace=720 ;; extra-*) grace=300 ;; time-slicing | sharing | dra | hami) grace=300 ;; *) grace=30 ;; esac
+  # The step is in the process group of `timeout`, so a Ctrl-C or a TERM to the
+  # group of this session does not reach it. tee must not end from one, or from a
+  # reader that went away: the step would die at its next output, in the middle
+  # of its clean-up. The signals are ignored here and the step must have them as
+  # usual, or its time limit cannot start a clean-up. GNU `timeout` sees to that,
+  # the one of the Rust coreutils (Ubuntu 26.04) does not, so `env` does. It runs
+  # after `timeout` has left the process group of the session.
+  local reset=()
+  ! env --default-signal=TERM true 2>/dev/null || reset=(env "--default-signal=INT,TERM,HUP")
   set +e
-  STEP_DIR="$dir" RESULTS="$RESULTS" timeout -k "$grace" "$limit" bash "$SESSION_SCRIPT" --run-step "$name" </dev/null 2>&1 | tee "$dir/output.log"
+  STEP_DIR="$dir" RESULTS="$RESULTS" timeout -k "$grace" "$limit" ${reset[@]+"${reset[@]}"} bash "$SESSION_SCRIPT" --run-step "$name" </dev/null 2>&1 | (trap '' INT TERM HUP QUIT PIPE; exec tee -i "$dir/output.log")
   rc=${PIPESTATUS[0]}
   set -e
   case "$rc" in
     0) if [ -f "$dir/passed" ]; then verdict=PASS; else verdict="COULD NOT TELL"; STEP_DIR="$dir" note "the step ended without a result"; fi ;;
     "$E_CANT") verdict="COULD NOT TELL" ;;
-    124|137) verdict="COULD NOT TELL"; STEP_DIR="$dir" note "stopped at the time limit of ${limit}s" ;;
+    124|137)
+      # Some versions of `timeout` also report 124 for a TERM from outside.
+      if [ $((SECONDS - t0)) -ge "$limit" ]; then
+        verdict="COULD NOT TELL"; STEP_DIR="$dir" note "stopped at the time limit of ${limit}s"
+      else
+        verdict=FAIL; STEP_DIR="$dir" note "ended by a signal before its time limit, exit $rc (see output.log)"
+      fi ;;
     "$E_FAIL") verdict=FAIL ;;
     *) verdict=FAIL; STEP_DIR="$dir" note "a command failed, exit $rc (see output.log)" ;;
   esac
@@ -342,7 +376,89 @@ run_one() {
   log "-- $name: $verdict in $((SECONDS - t0))s"
 }
 
+# The first signal is noted, for the steps to see; later ones change nothing.
+STOPPED=0
+on_signal() {
+  [ "$STOPPED" = 0 ] || return 0
+  STOPPED="$1"
+  : 2>/dev/null >"$RESULTS/stopped" || true
+  printf '\nsignal received: the clean-up is running. The steps that always run still run; more signals are ignored.\n' 2>/dev/null || true
+}
+
+# proc_id PID: "PID boot start" of a live process, else nothing. The start time
+# tells it from a later process that got the same number.
+proc_id() {
+  local start
+  if [ -r "/proc/$1/stat" ]; then
+    start="$(sed 's/^.*) //' "/proc/$1/stat" 2>/dev/null | awk '$1 != "Z" { print $20 }')"
+  else
+    start="$(LC_ALL=C TZ=UTC0 ps -o state=,lstart= -p "$1" 2>/dev/null | awk '$1 !~ /^Z/ { $1 = ""; print }')"
+  fi
+  [ -z "$start" ] || printf '%s %s %s\n' "$1" "$(boot_id)" "$start"
+}
+
+# The steps of a session can outlive it, as after a kill -9. A new run that
+# started then would work against them: it would restore, and they would change
+# the settings again. "running" names the child that runs the steps,
+# "running-step" the step itself.
+#
+# proc_runs "PID boot start": whether that very process still runs.
+proc_runs() {
+  local pid="${1%% *}"
+  [[ $pid =~ ^[0-9]+$ ]] && [ "$(proc_id "$pid")" = "$1" ]
+}
+still_work() {
+  die "the steps of an earlier run still work (process ${1%% *}: ps -p ${1%% *}). Nothing was done. Wait for it to end, then run this again."
+}
+
+lock_top() { # DIR: the highest number in it, or 0
+  local f n top=0
+  for f in "$1"/*; do
+    n="${f##*/}"
+    [[ $n =~ ^[0-9]+$ ]] && [ "$n" -gt "$top" ] && top="$n"
+  done
+  echo "$top"
+}
+# One run at a time, taken in one step. The lock is the file with the highest
+# number in LAB_HOME/lock, and names its session. A new run makes the next
+# number with a hard link, which fails for all but one. Nothing is released and
+# the highest file is never removed, so a lock left by a dead run holds nobody
+# up and needs no clean-up that two runs could both do.
+take_lock() {
+  local dir="$LAB_HOME/lock" mine top was="" n f
+  local other="another run of a lab script started at the same moment, or $dir cannot be written. Nothing was done."
+  mkdir -p "$dir"
+  mine="$dir/.new.$$"
+  proc_id "$$" >"$mine"
+  [ -s "$mine" ] || die "cannot read the start time of this process, so no lock can be taken"
+  top="$(lock_top "$dir")"
+  if [ "$top" != 0 ]; then
+    was="$(cat "$dir/$top" 2>/dev/null)" || { rm -f "$mine"; die "$other"; }
+    ! proc_runs "$was" || { rm -f "$mine"; still_work "$was"; }
+  fi
+  n=$((top + 1))
+  ln "$mine" "$dir/$n" 2>/dev/null || { rm -f "$mine"; die "$other"; }
+  rm -f "$mine"
+  # A run that was slow here can have made a number that was used and removed.
+  [ "$(lock_top "$dir")" = "$n" ] || { rm -f "$dir/$n"; die "$other"; }
+  for f in "$dir"/*; do
+    [[ ${f##*/} =~ ^[0-9]+$ ]] && [ "${f##*/}" -lt "$n" ] && rm -f "$f"
+  done
+  for f in "$LAB_HOME/running" "$LAB_HOME/running-step"; do
+    [ -s "$f" ] || continue
+    was="$(cat "$f")"
+    ! proc_runs "$was" || still_work "$was"
+  done
+}
+
 csv_has() { case ",$1," in *",$2,"*) return 0 ;; esac; return 1; }
+
+# Gives the output back, so that all of it is written before the session ends.
+session_exit() {
+  exec 1>&3 2>&4
+  wait "$out_pid" 2>/dev/null || true
+  exit "$1"
+}
 
 # run_session "$@": parse the options and run the steps.
 run_session() {
@@ -352,8 +468,10 @@ run_session() {
     # breaks apt and daemons. The results folder stays private by itself.
     umask 022
     cd "$REPO_ROOT"
-    # So that the EXIT traps run when the time limit stops the step.
-    trap 'exit 143' TERM
+    proc_id "$$" 2>/dev/null >"$LAB_HOME/running-step" || true
+    # So that the EXIT traps run when the time limit stops the step. timeout
+    # sends TERM twice; the second must not end the clean-up.
+    trap 'trap "" TERM; exit 143' TERM
     # Session 3: keep the GPU open before the step's first nvidia-smi.
     if [ "${LAB_CC:-0}" = 1 ] && declare -F gpu_hold >/dev/null; then gpu_hold; fi
     "step_$(printf '%s' "$2" | tr - _)"
@@ -390,6 +508,8 @@ run_session() {
 
   RESULTS="${RESULTS:-$KIT_DIR/results/$SESSION}"
   umask 077
+  mkdir -p "$LAB_HOME"
+  take_lock
   claim_folder "$RESULTS"
   claim_folder "$RESULTS-share"
   mkdir -p "$RESULTS/steps" "$LAB_HOME"
@@ -406,40 +526,72 @@ run_session() {
   fi
   [ -z "$from" ] || started=0
 
-  for i in "${!STEP_NAMES[@]}"; do
-    name="${STEP_NAMES[$i]}"
-    [ "$name" != "$from" ] || started=1
-    [ "$started" = 1 ] || continue
-    if [ -n "$only" ] && ! csv_has "$only" "$name"; then continue; fi
-    if csv_has "$skip" "$name"; then continue; fi
-    run_one "$i"
-    write_summary
-    v="$(step_verdict "$name")"
-    case "$v" in PASS) ;; FAIL) n_fail=$((n_fail + 1)) ;; *) n_cant=$((n_cant + 1)) ;; esac
-    if [ "${STEP_FLAGS[$i]}" = gate ] && [ "$v" != PASS ]; then
-      log ""
-      if [ -n "${GATE_STOP_MSG:-}" ]; then log "$GATE_STOP_MSG"
-      else
-        log "STOP: this machine is not usable for this session. Fix what the note says and run the"
-        log "script again, or delete the VM now."
+  # Everything from here on goes through a tee that no signal ends, so that
+  # writing still works after a hangup or when the reader of a pipe went away.
+  local out_pid
+  exec 3>&1 4>&2
+  exec > >(trap '' INT TERM HUP QUIT PIPE; exec tee -i /dev/null) 2>&1
+  out_pid=$!
+  # After a Ctrl-C, TERM or hangup the running step goes on to its end, and only
+  # the steps that always run come after it. The steps run in a child that
+  # ignores these signals from its first moment, so that none ends it or the
+  # programs it starts. The session only waits, and notes the first one.
+  local job rc=0 session
+  session="$(proc_id "$$")"
+  rm -f "$RESULTS/stopped"
+  trap '' INT TERM HUP
+  (
+    trap '' PIPE
+    proc_id "$(exec sh -c 'echo "$PPID"')" >"$LAB_HOME/running"
+    for i in "${!STEP_NAMES[@]}"; do
+      name="${STEP_NAMES[$i]}"
+      [ "$name" != "$from" ] || started=1
+      [ "$started" = 1 ] || continue
+      if [ -n "$only" ] && ! csv_has "$only" "$name"; then continue; fi
+      if csv_has "$skip" "$name"; then continue; fi
+      if [ ! -f "$RESULTS/stopped" ] && [ "$(proc_id "$$")" != "$session" ]; then
+        log "the session is gone: only the steps that always run still run"
+        : >"$RESULTS/stopped"
       fi
-      sed 's/^/  /' "$(step_dir "$name")/notes"
-      end_hold
-      give_back
-      delete_reminder
-      exit 3
-    fi
-  done
+      [ ! -f "$RESULTS/stopped" ] || [ "${STEP_FLAGS[$i]}" = always ] || continue
+      run_one "$i"
+      write_summary
+      v="$(step_verdict "$name")"
+      case "$v" in PASS) ;; FAIL) n_fail=$((n_fail + 1)) ;; *) n_cant=$((n_cant + 1)) ;; esac
+      if [ "${STEP_FLAGS[$i]}" = gate ] && [ "$v" != PASS ]; then
+        log ""
+        if [ -n "${GATE_STOP_MSG:-}" ]; then log "$GATE_STOP_MSG"
+        else
+          log "STOP: this machine is not usable for this session. Fix what the note says and run the"
+          log "script again, or delete the VM now."
+        fi
+        sed 's/^/  /' "$(step_dir "$name")/notes"
+        end_hold
+        give_back
+        delete_reminder
+        exit 3
+      fi
+    done
 
-  write_summary
-  log ""
-  cat "$RESULTS/summary.md"
-  time_line
-  log "results: $RESULTS"
-  end_hold
-  give_back
-  delete_reminder
-  [ "$n_fail" -eq 0 ] || exit 1
-  [ "$n_cant" -eq 0 ] || exit 4
-  exit 0
+    write_summary
+    log ""
+    cat "$RESULTS/summary.md"
+    time_line
+    log "results: $RESULTS"
+    end_hold
+    give_back
+    delete_reminder
+    [ "$n_fail" -eq 0 ] || exit 1
+    [ "$n_cant" -eq 0 ] || exit 4
+  ) &
+  job=$!
+  trap 'on_signal 130' INT
+  trap 'on_signal 143' TERM
+  trap 'on_signal 129' HUP
+  # A signal ends a wait, not the child.
+  while kill -0 "$job" 2>/dev/null; do wait "$job" || true; done
+  trap '' INT TERM HUP
+  wait "$job" || rc=$?
+  [ "$STOPPED" = 0 ] || { log "stopped by a signal: not every step ran"; rc="$STOPPED"; }
+  session_exit "$rc"
 }

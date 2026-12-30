@@ -1380,8 +1380,8 @@
         {
           "id": "lab-shared-gpu",
           "title": "Shared GPUs in the correlate lab",
-          "summary": "Two tenants on one shared GPU in a kind cluster, with simulated GPU metrics, to test what the rules say when nobody can tell whose load it is.",
-          "status": "active",
+          "summary": "Which pod is named when two tenants share one GPU, and what the rules make of it. Two runs on one A100: dcgm-exporter as installed named one pod of the two, and a value for each pod needed the pod UID option, hostPID and the right to list pods, measured with an exporter pod written by hand. The results are in the GPU lab notes. Not measured: the script's own step for that setup on a GPU, that setup under MPS, and the rules with network records. The script is also tested in a kind cluster with made-up metrics.",
+          "status": "done",
           "scenarios": [
             "S2"
           ],

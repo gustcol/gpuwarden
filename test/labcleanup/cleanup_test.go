@@ -171,6 +171,8 @@ eval "$(sed -n '/^NS_MARK=/p;/^ns_mark() {/,/^}/p;/^ns_create() {/,/^}/p' lab/gp
 STEP_DIR="$ZZ" RESULTS="$ZZ" DL="$ZZ" KIT_DIR=lab/gpu GPU_NS=gpu-operator N1=n1 N2=n2
 IMAGE_CUDA_PINNED=c IMAGE_BUSYBOX=b AGENT_TAG=a KUEUE_VERSION=1 KUEUE_URL=u KUEUE_SHA=s VOLCANO_VERSION=1 DRA_DRIVER_VERSION=1 VOLCANO_URL=u VOLCANO_SHA=s
 . lab/gpu/two-node-rules.sh
+eval "$(sed -n '/^unconfirmed() /p;/^step_cleanup() {/,/^}/p' lab/gpu/lib.sh)"
+E_FAIL=10
 . lab/gpu/two-node-agent.sh
 note() { echo "note: $*"; }
 fail() { echo "FAIL: $*"; exit 1; }
@@ -938,11 +940,11 @@ func TestMIGIsOffAfterwards(t *testing.T) {
 	}{
 		"absent":                  {nil, nil, "step_mig", 0},
 		"all-disabled":            {disabled, nil, "step_mig", 0},
-		"stuck, absent":           {nil, []string{"STUCK=1"}, "step_mig", 1},
-		"stuck, all-disabled":     {disabled, []string{"STUCK=1"}, "step_mig", 1},
+		"stuck, absent":           {nil, []string{"STUCK=1"}, "step_mig", 10},
+		"stuck, all-disabled":     {disabled, []string{"STUCK=1"}, "step_mig", 10},
 		"fails on the way":        {nil, nil, `ready() { return 1; }; step_mig`, 4},
-		"fails on the way, stuck": {nil, []string{"STUCK=1"}, `ready() { return 1; }; step_mig`, 1},
-		"somebody else's layout":  {nil, nil, `scan_to() { kubectl label node n2 nvidia.com/mig.config=all-3g --overwrite; }; step_mig`, 1},
+		"fails on the way, stuck": {nil, []string{"STUCK=1"}, `ready() { return 1; }; step_mig`, 10},
+		"somebody else's layout":  {nil, nil, `scan_to() { kubectl label node n2 nvidia.com/mig.config=all-3g --overwrite; }; step_mig`, 10},
 		"mig-state":               {nil, nil, "step_mig_state", 0},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -959,7 +961,7 @@ func TestMIGIsOffAfterwards(t *testing.T) {
 			if wantOn := theirs || len(tc.env) > 0; on != wantOn {
 				t.Errorf("MIG on is %v, want %v:\n%s\n%s", on, wantOn, out, calls)
 			}
-			if tc.code == 1 && !strings.Contains(out, "not confirmed off on node n2") {
+			if tc.code == 10 && !strings.Contains(out, "not confirmed off on node n2") {
 				t.Errorf("the node is not named:\n%s", out)
 			}
 			if theirs {
@@ -1000,5 +1002,26 @@ step_toolkit_envvar
 			t.Errorf("%s: exit %d:\n%s", had, code, out)
 		}
 		check(t, calls, out, nil, []string{" label ", " patch "})
+	}
+}
+
+// A node that cannot be read at the clean-up: the label stays, the step says
+// what was there before, and it is not a PASS.
+func TestNodeUnreadableAtCleanUp(t *testing.T) {
+	for _, step := range []string{"step_toolkit_envvar", "step_dra", "step_hami", "step_sharing", "step_mig", "step_mig_state"} {
+		t.Run(step, func(t *testing.T) {
+			t.Parallel()
+			l := labelLab(t, nil)
+			calls, out, code := l.bash(t, nil, "-c", labelSteps+`
+kc() {
+  case "$*" in "get clusterpolicies.nvidia.com/cluster-policy -o jsonpath={.spec.toolkit.enabled}"*) echo false: ;; *) kubectl "$@" ;; esac
+}
+scan_to() { touch "$ZZ/blind"; }
+rules_end() { touch "$ZZ/blind"; }
+`+step+"\n")
+			if code != 10 || !strings.Contains(out, "not confirmed back (before the run: not there)") {
+				t.Errorf("exit %d:\n%s\n%s", code, out, calls)
+			}
+		})
 	}
 }

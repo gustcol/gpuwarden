@@ -210,7 +210,7 @@ YAML
   until_ok 180 pod_done default "gpw-smoke-$1" || true
   kc logs -n default "gpw-smoke-$1" >"$STEP_DIR/smoke-$1.log" 2>&1 || true
   cat "$STEP_DIR/smoke-$1.log"
-  kc delete pod -n default "gpw-smoke-$1" --wait=false || true
+  kc delete pod -n default "gpw-smoke-$1" --wait=true --timeout=60s || unconfirmed "pod default/gpw-smoke-$1 is not confirmed gone"
   grep -q '^GPU ' "$STEP_DIR/smoke-$1.log"
 }
 pod_done() {
