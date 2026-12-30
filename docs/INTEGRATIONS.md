@@ -1007,6 +1007,12 @@ The repository's own tests run `step.sh` on fixtures without the suite.
 run. The examples are in [`deploy/node-check`](../deploy/node-check) and expect
 the binary at `/usr/local/bin/gpuwarden`.
 
+Run the check as root. The `kvm-` checks only judge
+[hosts that run virtual machines](GUIDE.md#kvm-hosts). Without root, an x86 node
+with no GPU bound to VFIO gets the same answer from them as root. With such a
+GPU, `kvm-acs` is UNKNOWN and says "not judged, needs root". Where KVM is built
+into the kernel, a host that runs virtual machines can be UNKNOWN too.
+
 They follow the documented contract of each tool. The scripts and the NHC
 function are tested with stand-in binaries. The Slurm hooks and the NHC check
 have also run in a [Slurm lab](GUIDE.md#what-has-run-on-a-real-slurm). The
@@ -1090,7 +1096,9 @@ The checks that look at other processes need `hostPID` and enough privilege. On
 a node with Slurm and no `privileged` they were UNKNOWN. Without `hostIPC` the
 System V segments it sees are the container's own, so `leftover-shm` is UNKNOWN
 unless it finds something else. On a node without Slurm these checks don't
-apply, and the result can be OK without those settings.
+apply, and the result can be OK without those settings. The `kvm-` checks on an
+x86 node read the reference count of KVM, which needs no privilege. See
+[KVM hosts](GUIDE.md#kvm-hosts) for what else they need.
 
 What was run: NPD v1.37.0 with this config and binary in a privileged DaemonSet
 on kind (Kubernetes v1.37.0), on a node without a GPU. The critical state was a

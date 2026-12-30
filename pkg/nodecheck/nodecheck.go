@@ -99,6 +99,8 @@ var checkIDs = []string{
 	"cc-cpu-host", "cc-cpu-guest", "cc-host-memory", "cc-iommu-mode", "cc-kata-config",
 	"cc-gpu-binding", "cc-gpu-state", "cc-swap", "cc-disk", "gpu-memory", "gpu-iommu",
 	"vgpu-manager",
+	"kvm-acs", "kvm-gpu-reset", "kvm-cpu-mitigations", "kvm-vfio-params", "kvm-ksm",
+	"kvm-libvirt-socket", "kvm-vfio-device",
 }
 
 // IDs lists the checks in the order they are reported.
@@ -133,6 +135,7 @@ func Run(opt Options) Report {
 		"gpu-iommu":            h.gpuIOMMU,
 		"vgpu-manager":         h.vgpuManager,
 	}
+	h.addKVMChecks(fns)
 	checks := make([]check, 0, len(checkIDs))
 	for _, id := range checkIDs {
 		checks = append(checks, check{id, fns[id]})
@@ -167,6 +170,7 @@ func newHost(opt Options) *host {
 	h.node = sync.OnceValues(func() (slurmNode, error) { return h.readNode(h.procs) })
 	h.cc = sync.OnceValue(h.readCC)
 	h.kata = sync.OnceValue(h.readKata)
+	h.kvm = sync.OnceValue(h.readKVM)
 	return h
 }
 

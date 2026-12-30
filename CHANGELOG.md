@@ -33,6 +33,30 @@ the text of the GitHub release. The version rules are in
   about a node labeled for vGPU says so and stays. None of this has been tried
   on a real vGPU host.
   ([What is judged](docs/GUIDE.md#vgpu-manager)).
+- `node-check` has new checks for hosts that run KVM virtual machines or have
+  an NVIDIA GPU bound to VFIO. Such a host can go from exit 0 to:
+  - WARNING: kernel samepage merging on or merged pages left (some
+    distributions turn it on with QEMU), a CPU flaw that a guest can use and
+    that is not mitigated (as with `mitigations=off`), unsafe VFIO module
+    settings, ACS off above a passthrough GPU, a PCIe switch port without ACS
+    above one with a device beside it in another IOMMU group (some switches are
+    like this as delivered), a passthrough GPU that Linux
+    can't reset, or libvirt's TCP port without TLS and without GSSAPI only.
+  - CRITICAL: a VFIO group or device file open to every user, libvirt's socket
+    open to every user with authentication off, or its TCP port without TLS or
+    authentication. The first is reported on any host.
+  - UNKNOWN (exit 3): a CPU flaw whose text `node-check` does not know (a text
+    in which the kernel says "Unknown" is only named in the message); on a
+    host with a GPU bound to VFIO, a run without root, which can't read the
+    PCIe configuration; where KVM is built into the kernel (as on arm64), a
+    run that can't read the files of a hypervisor process. On x86 a run
+    without root judges the other checks as root does.
+
+  Leave a check out with `--skip`, for example `--skip kvm-ksm`.
+- `node-check`: `kvm-acs`, `kvm-gpu-reset`, `kvm-cpu-mitigations`,
+  `kvm-vfio-params`, `kvm-ksm`, `kvm-libvirt-socket` and `kvm-vfio-device`
+  check a KVM host. They are not applicable on nodes without virtual machines,
+  VFIO devices or libvirt.
 - `gpuwarden scan --libvirt-dir` and `scan --proxmox-dir` check the saved
   settings of the virtual machines of one KVM host: IOMMU groups and writable
   disks shared by two tenants, confinement and user of QEMU, an open QEMU

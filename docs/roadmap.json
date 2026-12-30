@@ -645,7 +645,7 @@
         {
           "id": "node-kvm",
           "title": "Node check for KVM hosts",
-          "summary": "Check a host that gives GPUs to virtual machines: shared IOMMU groups, PCIe access control, merged memory pages, CPU flaws left open to guests, unsafe VFIO settings, GPUs that can't be reset, and who can open the libvirt and VFIO devices. The first check, for IOMMU groups of GPUs passed to virtual machines, is on main and not in a release yet. Planned for 0.7.0.",
+          "summary": "Check a host that gives GPUs to virtual machines: shared IOMMU groups, PCIe access control, merged memory pages, CPU flaws left open to guests, unsafe VFIO settings, GPUs that can't be reset, and who can open the libvirt and VFIO devices. The checks are on main and not in a release yet. They were tried in a virtual machine with an emulated IOMMU and read only on a server that runs virtual machines, not on a host that passes a GPU to one. Planned for 0.7.0.",
           "status": "active",
           "scenarios": [],
           "needs": [],

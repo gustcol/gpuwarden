@@ -125,10 +125,9 @@ func TestVGPUManagerSigns(t *testing.T) {
 	}
 }
 
-func TestVGPUManagerComesLast(t *testing.T) {
-	ids := IDs()
-	if ids[len(ids)-1] != vgpuID {
-		t.Errorf("last ID %s: earlier places must not move", ids[len(ids)-1])
+func TestVGPUManagerKeepsItsPlace(t *testing.T) {
+	if got := IDs()[22]; got != vgpuID {
+		t.Errorf("ID %s in the place of %s: earlier places must not move", got, vgpuID)
 	}
 	rep := Run(newNode(t).options())
 	r := result(t, rep, vgpuID)

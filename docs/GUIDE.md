@@ -4501,6 +4501,13 @@ root, because another user's open files can't be read otherwise.
 | `gpu-memory` | From `--gpu-memory-file`: ECC off or about to change, row remapping failed or waiting, page retirement waiting, new uncorrectable errors | WARNING | See [GPU memory](#gpu-memory) |
 | `gpu-iommu` | An NVIDIA GPU bound to VFIO with no IOMMU group, or two of them in one group. With `--gpu-memory-file`, also the other GPUs: no group, or IOMMU pass-through | WARNING | The IOMMU does not limit what the GPU can reach, or does not keep the two GPUs apart |
 | `vgpu-manager` | A host that runs an NVIDIA vGPU Manager with a published flaw, see [vGPU Manager](#vgpu-manager). Not tried on a real vGPU host | WARNING | A guest of one tenant may reach the host or other guests |
+| `kvm-acs` | ACS off on a PCIe port above a GPU bound to VFIO, or a switch port without ACS there and a device beside it in another IOMMU group | WARNING | Devices can reach each other without the IOMMU |
+| `kvm-gpu-reset` | A GPU bound to VFIO that Linux can't reset on its own | WARNING | State may carry over to the next virtual machine |
+| `kvm-cpu-mitigations` | On a VM host, a CPU flaw that a guest can use and that the kernel reports as not mitigated | WARNING | A virtual machine may read or affect the host or another machine |
+| `kvm-vfio-params` | On a VM host, `allow_unsafe_interrupts`, `enable_unsafe_noiommu_mode` or `disable_denylist` is on | WARNING | Each one takes away a protection of VFIO |
+| `kvm-ksm` | On a VM host, kernel samepage merging on, or merged pages left | WARNING | One machine can learn about or change the memory of another |
+| `kvm-libvirt-socket` | libvirt's socket open to every user with authentication off, or its TCP port without TLS with no authentication (CRITICAL), or with SASL that is not limited to GSSAPI (WARNING) | CRITICAL or WARNING | Whoever reaches libvirt has root |
+| `kvm-vfio-device` | A VFIO group or device file open to every user | CRITICAL | Any user can take over the device |
 
 `checkpoint-restore` reads `/etc/containerd/config.toml`, the files under
 `/var/lib/rancher/k3s` and `/var/lib/rancher/rke2` of the same name, and what
@@ -4683,6 +4690,125 @@ Not tested: no card with a row remap waiting or failed has been seen. Output
 with MIG on, from cards without ECC and with errors or repairs has been made up
 after the real format and NVIDIA's documentation, and so have the test files for
 the A100.
+
+### KVM hosts
+
+The `kvm-` checks look at a host that runs virtual machines, or that sets GPUs
+aside for them.
+
+A node counts as such a host when KVM is in use or when an NVIDIA GPU is bound
+to `vfio-pci` or a variant of it. The name of a program alone never counts.
+Elsewhere `kvm-cpu-mitigations`, `kvm-vfio-params` and `kvm-ksm` are
+`not_applicable`, so ordinary GPU, Kubernetes and Slurm nodes don't change.
+
+Whether KVM is in use is read from `/sys/module/kvm_intel/refcnt` or
+`kvm_amd/refcnt`, which every user can read, so a run without root gives the
+same answer. The kernel counts a reference for every open `/dev/kvm`, virtual
+machine and virtual CPU
+([`kvm_init`](https://github.com/torvalds/linux/blob/v6.18/virt/kvm/kvm_main.c)).
+A paused machine counts, and so does a program that only holds `/dev/kvm` open,
+with no machine. A count of 0 means that no virtual machine runs.
+
+KVM that is built into the kernel, as on arm64, has no count. There `node-check`
+looks for a process with an open file that points to `anon_inode:kvm-vm`. It
+needs root for the processes of other users: where the files of a process named
+like a hypervisor (`qemu-system-*`, `qemu-kvm`, `kvm`, `cloud-hypervisor`,
+`firecracker`, `crosvm`) can't be read, or the time runs out before every
+process was looked at, the three checks are UNKNOWN. A host whose machines are
+all stopped and that has no GPU on VFIO is not judged.
+
+`node-check` can't see which tenant owns a virtual machine. Each message says
+what that leaves open.
+
+- **`kvm-acs`** reads the PCIe configuration space of every root port and
+  switch downstream port above a GPU bound to VFIO. Linux asks for source
+  validation, request and completion redirect and upstream forwarding before it
+  gives a device an IOMMU group of its own
+  ([`REQ_ACS_FLAGS`](https://github.com/torvalds/linux/blob/v6.18/drivers/iommu/iommu.c)).
+  It makes the groups when it finds the devices, so ACS turned off later, with
+  `setpci` for example, leaves the groups and `gpu-iommu` as they were. We saw
+  this in a virtual machine with an emulated IOMMU and PCIe switch.
+  [NVIDIA's NCCL guide](https://docs.nvidia.com/deeplearning/nccl/user-guide/docs/troubleshooting/gpu_troubleshooting.html)
+  tells bare metal users to turn ACS off for speed, which does not suit a host
+  that passes GPUs to virtual machines of different tenants. A port whose
+  configuration can't be read is UNKNOWN. A switch downstream port with no ACS
+  at all is a WARNING when a device below another port of the same switch is in
+  another IOMMU group than the GPU: Linux
+  [gives each such port a group of its own](https://github.com/torvalds/linux/blob/v6.18/drivers/iommu/iommu.c),
+  although nothing on the switch keeps their devices apart, so `gpu-iommu` says
+  nothing. Where the devices beside the port share the GPU's group, the message
+  says so and `gpu-iommu` judges the group. If the switch or a group can't be
+  read, the check is UNKNOWN. A root port without ACS is named in the message
+  and not judged. Only the ports above the GPU are looked at. A port beside
+  them, with ACS off or missing, may let its own device reach the GPU, and that
+  is not seen. The full configuration space needs root. Without it,
+  on a node with a GPU bound to VFIO, the check is UNKNOWN and says "not judged,
+  needs root". Without such a GPU it is `not_applicable`.
+- **`kvm-gpu-reset`** reads `reset_method` of each GPU bound to VFIO
+  ([kernel documentation](https://github.com/torvalds/linux/blob/v6.18/Documentation/ABI/testing/sysfs-bus-pci)).
+  An empty file, or none together with no `reset` file, means Linux has no way
+  to reset that function by itself. VFIO may still reset the whole bus, which is
+  not checked. **An OK does not show that GPU memory is cleared** between two
+  machines.
+- **`kvm-cpu-mitigations`** reads
+  `/sys/devices/system/cpu/vulnerabilities/`. It only judges the flaws the
+  kernel marks as
+  [guest-to-host or guest-to-guest](https://docs.kernel.org/admin-guide/hw-vuln/attack_vector_controls.html):
+  `gather_data_sampling`, `indirect_target_selection`, `l1tf`, `mds`,
+  `mmio_stale_data`, `reg_file_data_sampling`, `retbleed`,
+  `spec_rstack_overflow`, `spectre_v2`, `srbds`, `tsa`, `tsx_async_abort` and
+  `vmscape`, and `itlb_multihit`, which lets a guest
+  [stop the machine](https://docs.kernel.org/admin-guide/hw-vuln/multihit.html).
+  `spectre_v1`, `spec_store_bypass` and `meltdown` also can read "Vulnerable"
+  and are not about guests. A flaw is open when any part of its text says
+  "Vulnerable" or leaves guests uncovered, such as `IBPB: disabled`, TSA's
+  `user/kernel boundary` or arm64's `but not BHB`. SRSO with `no microcode`, or
+  with microcode alone, is open too. A text that `node-check` does not know
+  makes the check UNKNOWN unless another flaw is open. A text in which the
+  kernel itself says "Unknown", as in a virtual machine that cannot tell what
+  its own host does, is named in the message as not judged and does not change
+  the result. Vendor kernels may have texts of their own. SMT and STIBP parts
+  are about two threads of one core and are not judged, and neither are firmware
+  and microcode versions. A file the kernel does not have is named and not
+  judged. Many HPC sites boot with `mitigations=off` for speed, which is a fair
+  choice on a host with one tenant: use `--skip kvm-cpu-mitigations` there.
+- **`kvm-vfio-params`** reads the parameters of the loaded VFIO modules under
+  `/sys/module`
+  ([interrupts](https://github.com/torvalds/linux/blob/v6.18/drivers/vfio/vfio_iommu_type1.c),
+  [no IOMMU](https://github.com/torvalds/linux/blob/v6.18/drivers/vfio/vfio_main.c),
+  [denylist](https://github.com/torvalds/linux/blob/v6.18/drivers/vfio/pci/vfio_pci.c)).
+- **`kvm-ksm`** reads `/sys/kernel/mm/ksm/`
+  ([documentation](https://docs.kernel.org/admin-guide/mm/ksm.html)). Shared
+  pages have been used across virtual machines to change the memory of another
+  one ([Flip Feng Shui](https://www.usenix.org/conference/usenixsecurity16/technical-sessions/presentation/razavi)).
+  It can't see which machines allow merging (libvirt's `nosharepages` turns it
+  off) or whether they belong to one tenant. Some distributions turn KSM on when
+  QEMU is installed.
+- **`kvm-libvirt-socket`** looks at `libvirt-sock` and `virtqemud-sock` under
+  `/run/libvirt`, at `/etc/libvirt`, and at TCP port 16509, where only a
+  listener of root counts. Where `virtqemud-sock` is there, `virtproxyd.conf`
+  alone speaks for `libvirt-sock` and the port. A socket that every
+  user can open is how libvirt ships where polkit decides
+  ([libvirt authentication](https://libvirt.org/auth.html)), so it is a finding
+  only when `auth_unix_rw` is `"none"`. On the TCP port, which has no TLS,
+  `auth_tcp = "none"` is CRITICAL. With SASL, which is the default, it is a
+  WARNING unless `/etc/sasl2/libvirt.conf` limits `mech_list` to `gssapi`
+  ([daemons](https://libvirt.org/daemons.html)). Polkit rules, the members of
+  the `libvirt` group, the TLS port and command line options of the daemon are
+  not read.
+- **`kvm-vfio-device`** looks at `/dev/vfio/<group>`, `/dev/vfio/noiommu-<n>`
+  and `/dev/vfio/devices/vfio<n>`
+  ([VFIO](https://docs.kernel.org/driver-api/vfio.html)). `/dev/vfio/vfio` with
+  mode 0666 is normal and not reported. It looks on every node, because these
+  files only exist where a device is bound to VFIO.
+
+`kvm-acs` and `kvm-gpu-reset` are `not_applicable` inside an x86 virtual
+machine, where the PCI bus is what the host shows.
+
+Tried in a virtual machine with an emulated IOMMU and PCIe switch, with good and
+bad states, where two network cards stood in for the GPUs, and read only on
+real Linux servers, one of which runs virtual machines. No host that passes a
+GPU to a virtual machine was tried.
 
 ### Confidential computing checks
 
