@@ -28,6 +28,7 @@ type host struct {
 	node   func() (slurmNode, error)
 	cc     func() ccFacts
 	kata   func() kataScan
+	kvm    func() kvmFacts
 }
 
 var (

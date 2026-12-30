@@ -223,10 +223,10 @@ func TestGPUIOMMU(t *testing.T) {
 	}
 }
 
-func TestGPUMemoryChecksComeLast(t *testing.T) {
-	ids := IDs()
-	if got := ids[len(ids)-3:]; !slices.Equal(got, []string{"gpu-memory", "gpu-iommu", "vgpu-manager"}) {
-		t.Errorf("last IDs %v: earlier places must not move", got)
+// New checks go after these, so that no check moves in the report.
+func TestGPUMemoryChecksKeepTheirPlace(t *testing.T) {
+	if got := IDs()[20:23]; !slices.Equal(got, []string{"gpu-memory", "gpu-iommu", "vgpu-manager"}) {
+		t.Errorf("IDs %v: earlier places must not move", got)
 	}
 }
 

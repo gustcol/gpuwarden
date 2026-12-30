@@ -369,6 +369,13 @@
           "command": "gpuwarden node-check"
         },
         {
+          "title": "KVM hosts",
+          "text": "Checks a host that runs virtual machines: PCIe access control above passthrough GPUs, GPUs that can't be reset, CPU flaws left open to guests, unsafe VFIO settings, merged memory pages, and who can open libvirt and the VFIO devices.",
+          "limit": "It can't tell which tenant owns a machine. No host that passes a GPU to a machine was tried.",
+          "doc": "GUIDE.md#kvm-hosts",
+          "command": "sudo gpuwarden node-check"
+        },
+        {
           "title": "GPU memory protection",
           "text": "Reads saved `nvidia-smi` output for memory error correction that is off, failed repairs and new errors that could not be corrected.",
           "limit": "It reads a file. It does not run `nvidia-smi` itself.",

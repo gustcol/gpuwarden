@@ -174,7 +174,7 @@ The [changelog](CHANGELOG.md) says what changed in each version.
 | BlueField rules | Saved files written by hand from the tool sources and docs | Any real card |
 | KVM host rules (libvirt and Proxmox VE) | Made-up files written from the libvirt, QEMU and Proxmox VE documentation | Files saved from a real libvirt or Proxmox VE host |
 | `collect-ufm` | A local test server with synthetic answers | A real UFM |
-| `node-check` | One GPU host read only, a confidential VM with one GPU, GPU memory health on an A100 and an RTX A6000, Slurm hooks and NHC in the lab, and Node Problem Detector on a kind node | A real cron or systemd setup, Node Problem Detector on a GPU node |
+| `node-check` | One GPU host read only, a confidential VM with one GPU, GPU memory health on an A100 and an RTX A6000, Slurm hooks and NHC in the lab, Node Problem Detector on a kind node, and the KVM checks in a VM with an emulated IOMMU and read only on a server that runs VMs | A real cron or systemd setup, Node Problem Detector on a GPU node, a host that passes a GPU to a VM |
 | vGPU Manager versions, in `scan` and `node-check` | Made-up `/sys` trees and manifests. Never run on a real vGPU host | A real vGPU host |
 | `attest` | AMD SEV-SNP reports from two rented confidential VMs, and a real NVIDIA token from one RTX PRO 6000 in confidential mode | Other GPU models, several GPUs, Intel TDX |
 
