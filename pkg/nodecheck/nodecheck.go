@@ -70,7 +70,8 @@ type Options struct {
 	// path as given, not below Root.
 	ConfComputeFile string
 	// GPUMemoryFile holds saved output of nvidia-smi --query-gpu, and turns
-	// on the gpu-memory and gpu-iommu checks. It is a path as given.
+	// on the gpu-memory check, and gpu-iommu for GPUs that are not bound to
+	// VFIO. It is a path as given.
 	GPUMemoryFile string
 
 	// statFD follows the link of an open file and statEntry does not follow
