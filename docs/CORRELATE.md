@@ -194,12 +194,23 @@ against (S1 to S7).
 
 XLR-030 judges a quiet connection on the records that have both byte counts. A
 record with neither, such as a Hubble contact beside socket or NetObserv
-records, takes nothing from a finding. The finding says how many records it did
-not count, and the rule is degraded. A record with one count adds its bytes, as
+records, takes nothing from a finding. The finding says how many records lack a
+byte count, and the rule is degraded. A record with one count adds its bytes, as
 it may show a transfer. It can also count the same bytes a second time and push
 the connection over the limit: then there is no finding and the rule is
 degraded. If the counted records alone do not last long enough, the connection
 is not judged.
+
+Flow records hold no source port, so records of two sources for one peer and
+port that overlap in time may be one transfer seen twice, or two transfers.
+A source is one input file, and socket polling is a source of its own. Records
+do not name their producer, so join the files of one export that overlap in time
+(split by node, replica or shard) into one before you pass them. XLR-030 adds
+all records. When a connection is quiet only with overlapping sources
+counted once (at each moment the source with the highest byte rate), the finding
+stays, gives both numbers, and the rule is degraded. Records of one source are
+always added. So are copies that were joined into one file, and copies whose
+times do not overlap.
 
 **GPU load on a Slurm node.** With `gpuwarden agent --slurm-node` the usage
 records name no pod (`noPod`). XLR-002 judges a flat load in them for each GPU

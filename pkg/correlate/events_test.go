@@ -6,8 +6,11 @@ package correlate
 import (
 	"encoding/json"
 	"fmt"
+	"math"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +115,8 @@ func TestCPUMinerContactInQuietConnection(t *testing.T) {
 	}
 	large := contact(100)
 	large.Type, large.NoOut, large.BytesOut = TypeFlow, false, 1<<30
+	after := large
+	after.Time = at(195)
 	for name, c := range map[string]struct {
 		counted [][2]int // minutes with counted records
 		extra   []Flow
@@ -122,6 +127,8 @@ func TestCPUMinerContactInQuietConnection(t *testing.T) {
 		"only uncounted":          {nil, only, false},
 		"only contacts bridge":    {[][2]int{{0, 50}, {80, 130}}, []Flow{contact(53), contact(58), contact(63), contact(68), contact(73), contact(77)}, false},
 		"one count, and it large": {[][2]int{{0, 200}}, []Flow{large}, false},
+		// Outside the counted stretch: the finding stays, with a note.
+		"one count, large, after": {[][2]int{{0, 190}}, []Flow{after}, true},
 	} {
 		d := cpuWorld(t, 0)
 		cpuUse(t, d, 0, 200, "a", "p", "", 7.8, 8)
@@ -135,13 +142,278 @@ func TestCPUMinerContactInQuietConnection(t *testing.T) {
 			t.Errorf("%s: %+v", name, fs)
 		}
 		// The finding says how many records it did not count.
-		if c.found && len(fs) == 1 && !strings.Contains(fmt.Sprint(fs[0].Evidence), "not counting 1 record(s)") {
+		if c.found && len(fs) == 1 && !strings.Contains(fmt.Sprint(fs[0].Evidence), "with 1 record(s) of it lacking a byte count") {
 			t.Errorf("%s: %+v", name, fs[0].Evidence)
 		}
 		st := status(rep, IDCPUMiner)
 		if st.Status != StatusDegraded || !strings.Contains(st.Reason, "no byte counts") {
 			t.Errorf("%s: %+v", name, st)
 		}
+	}
+}
+
+// Records that overlap in time may be one transfer seen twice. They never
+// remove the finding without a note.
+func TestCPUMinerOverlappingRecords(t *testing.T) {
+	const mib = 1 << 20
+	// One record per minute that moves rate MiB an hour in each direction.
+	stream := func(from, to, rate, port int) (out []Flow) {
+		for i := from; i < to; i++ {
+			out = append(out, Flow{SchemaVersion: FlowSchemaVersion, Type: TypeFlow, Time: at(i), DurationSeconds: 60,
+				Node: "n1", Namespace: "a", Pod: "p", Peer: "203.0.113.200", PeerPort: port, PeerScope: ScopeExternal,
+				BytesOut: int64(rate) * mib / 60})
+		}
+		return out
+	}
+	polled := func(flows []Flow) []Flow {
+		for i := range flows {
+			flows[i].Polled = true
+		}
+		return flows
+	}
+	// n one-second requests every period seconds, 200 MiB an hour together.
+	requests := func(n, period int) (out []Flow) {
+		one := stream(0, 1, 60, 443)[0]
+		one.DurationSeconds, one.BytesOut = 1, int64(200*mib*period/3600/n)
+		for s := 0; s < 200*60; s += period {
+			one.Time = at(0).Add(time.Duration(s) * time.Second)
+			out = append(out, slices.Repeat([]Flow{one}, n)...)
+		}
+		return out
+	}
+	// One record over the whole time, and records of no length.
+	long := stream(0, 1, 12, 443)
+	long[0].DurationSeconds, long[0].BytesOut = 200*60, 40*mib
+	instant := func(flows []Flow) []Flow {
+		for i := range flows {
+			flows[i].DurationSeconds = 0
+		}
+		return flows
+	}
+	reversed := func(flows []Flow) []Flow {
+		slices.Reverse(flows)
+		return flows
+	}
+	for name, c := range map[string]struct {
+		flows        [][]Flow
+		found, twice bool
+	}{
+		"one source":                 {[][]Flow{stream(0, 200, 12, 443)}, true, false},
+		"two sources":                {[][]Flow{stream(0, 200, 12, 443), stream(0, 200, 12, 443)}, true, true},
+		"one long over many short":   {[][]Flow{long, stream(0, 200, 12, 443)}, true, true},
+		"records of no length":       {[][]Flow{instant(stream(0, 200, 12, 443)), instant(stream(0, 200, 12, 443))}, true, true},
+		"records out of order":       {[][]Flow{reversed(stream(0, 200, 12, 443)), reversed(stream(0, 200, 12, 443))}, true, true},
+		"three copies":               {[][]Flow{stream(0, 200, 12, 443), stream(0, 200, 12, 443), stream(0, 200, 12, 443)}, true, true},
+		"partial overlap":            {[][]Flow{stream(0, 200, 15, 443), stream(100, 200, 15, 443)}, true, true},
+		"two streams, each quiet":    {[][]Flow{stream(0, 200, 15, 443), stream(0, 200, 8, 443)}, true, true},
+		"a transfer beside an idle":  {[][]Flow{stream(0, 200, 100, 443), stream(0, 200, 1, 443)}, false, false},
+		"records without a port":     {[][]Flow{stream(0, 200, 12, 0), stream(0, 200, 12, 0)}, true, true},
+		"one after the other is sum": {[][]Flow{stream(0, 200, 25, 443)}, false, false},
+		// One source writes each transfer once, however many run at a time.
+		// Ordinary programs with many connections to one address.
+		"20 requests a second": {[][]Flow{requests(20, 1)}, false, false},
+		"100 requests per 10s": {[][]Flow{requests(100, 10)}, false, false},
+		"64 workers":           {[][]Flow{slices.Repeat(stream(0, 200, 1, 443), 64)}, false, false},
+		"8 downloads":          {[][]Flow{slices.Repeat(stream(0, 200, 15, 443), 8)}, false, false},
+		// Files of one export that overlap look like two sources, as no record
+		// names its producer. Joined, they add up.
+		"one export in two files":  {[][]Flow{stream(0, 200, 12, 443), stream(0, 200, 13, 443)}, true, true},
+		"the same, joined":         {[][]Flow{slices.Concat(stream(0, 200, 12, 443), stream(0, 200, 13, 443))}, false, false},
+		"one export split in time": {[][]Flow{stream(0, 100, 25, 443), stream(100, 200, 25, 443)}, false, false},
+		"two sources, several streams": {[][]Flow{
+			slices.Concat(stream(0, 200, 4, 443), stream(0, 200, 4, 443), stream(0, 200, 4, 443)),
+			slices.Concat(stream(0, 200, 4, 443), stream(0, 200, 4, 443), stream(0, 200, 4, 443)),
+		}, true, true},
+		"polled and not, one file": {[][]Flow{slices.Concat(stream(0, 200, 12, 443), polled(stream(0, 200, 12, 443)))}, true, true},
+	} {
+		d := cpuWorld(t, 0)
+		cpuUse(t, d, 0, 200, "a", "p", "", 7.8, 8)
+		for i, f := range c.flows {
+			d.AddFlows(fmt.Sprintf("source%d", i), f)
+		}
+		rep := withLists(t, d, miningLists)
+		fs := findings(rep, IDCPUMiner)
+		if (len(fs) == 1) != c.found {
+			t.Errorf("%s: %+v", name, fs)
+			continue
+		}
+		both := c.found && strings.Contains(fmt.Sprint(fs[0].Evidence), "saw the same traffic")
+		st := status(rep, IDCPUMiner)
+		// Without overlapping sources no connection adds a reason to the rule.
+		// It has one anyway here, as the flows end before the telemetry.
+		if both != c.twice || strings.Contains(st.Reason, "saw the same traffic") != c.twice ||
+			strings.Contains(st.Reason, "connection(s)") != c.twice || c.twice && st.Status != StatusDegraded {
+			t.Errorf("%s: %+v, %+v", name, st, fs)
+		}
+	}
+}
+
+// quietRecords are records of one a minute to one peer, rate MiB an hour.
+func quietRecords(peer string, from, to, rate int) (out []Flow) {
+	for i := from; i < to; i++ {
+		out = append(out, Flow{SchemaVersion: FlowSchemaVersion, Type: TypeFlow, Time: at(i), DurationSeconds: 60,
+			Node: "n1", Namespace: "a", Pod: "p", Peer: peer, PeerPort: 443, PeerScope: ScopeExternal,
+			BytesOut: int64(rate) << 20 / 60})
+	}
+	return out
+}
+
+func quietReport(t *testing.T, sources ...[]Flow) Report {
+	t.Helper()
+	d := cpuWorld(t, 0)
+	cpuUse(t, d, 0, 200, "a", "p", "", 7.8, 8)
+	for i, f := range sources {
+		d.AddFlows(fmt.Sprintf("source%d", i), f)
+	}
+	return withLists(t, d, miningLists)
+}
+
+// The finding of two sources gives the bytes with copies counted once, and
+// with every record added.
+func TestCPUMinerOverlappingRecordsBothNumbers(t *testing.T) {
+	const peer = "203.0.113.200"
+	f := minedPeer(t, quietReport(t, quietRecords(peer, 0, 200, 12), quietRecords(peer, 0, 200, 12)))
+	const want = "that moved 41943000 bytes if input files or sockets that overlap in time saw the same traffic, and 83886000 if they did not"
+	if !strings.Contains(reasons(f), want) {
+		t.Errorf("%s", reasons(f))
+	}
+}
+
+// A record with one count that pushes a connection over the limit leaves no
+// finding, and the rule says why, also when the sources overlap.
+func TestCPUMinerOneCountOverOverlappingSources(t *testing.T) {
+	const peer = "203.0.113.200"
+	large := quietRecords(peer, 100, 101, 12)
+	large[0].NoIn, large[0].BytesOut = true, 1<<30
+	for name, sources := range map[string][][]Flow{
+		"one source":          {quietRecords(peer, 0, 200, 12), large},
+		"overlapping sources": {quietRecords(peer, 0, 200, 12), quietRecords(peer, 0, 200, 12), large},
+	} {
+		rep := quietReport(t, sources...)
+		st := status(rep, IDCPUMiner)
+		if fs := findings(rep, IDCPUMiner); len(fs) != 0 || st.Status != StatusDegraded || !strings.Contains(st.Reason, "no byte counts") {
+			t.Errorf("%s: %+v, %+v", name, st, fs)
+		}
+	}
+}
+
+// Copies of records with one count add up to more than the limit. The quiet
+// connection they show is still named as not judged.
+func TestCPUMinerOverlappingOneCountRecords(t *testing.T) {
+	// out and in are records that lack the other count, 15 MiB an hour.
+	out := func() []Flow {
+		flows := quietRecords("203.0.113.200", 0, 200, 15)
+		for i := range flows {
+			flows[i].NoIn = true
+		}
+		return flows
+	}
+	in := func() []Flow {
+		flows := quietRecords("203.0.113.200", 0, 200, 15)
+		for i := range flows {
+			flows[i].NoOut, flows[i].BytesIn, flows[i].BytesOut = true, flows[i].BytesOut, 0
+		}
+		return flows
+	}
+	for name, sources := range map[string][][]Flow{
+		"one file":                 {out()},
+		"no received count, twice": {out(), out()},
+		"no sent count, twice":     {in(), in()},
+		"one side in each file":    {out(), in()},
+		"both sides in both files": {slices.Concat(out()[:100], in()[100:]), slices.Concat(in()[:100], out()[100:])},
+		"three files":              {out(), in(), out()},
+	} {
+		rep := quietReport(t, sources...)
+		st := status(rep, IDCPUMiner)
+		if fs := findings(rep, IDCPUMiner); len(fs) != 0 || st.Status != StatusDegraded || !strings.Contains(st.Reason, "no byte counts") {
+			t.Errorf("%s: %+v, %+v", name, st, fs)
+		}
+	}
+}
+
+// A connection that is quiet with every record added is reported before one
+// that is quiet only with copies counted once, so a second source does not
+// change the peer, which is part of the identity of a finding.
+func TestCPUMinerSureConnectionKeepsItsPeer(t *testing.T) {
+	const doubt, sure = "203.0.113.200", "203.0.113.201"
+	before := minedPeer(t, quietReport(t, quietRecords(sure, 1, 200, 12)))
+	after := minedPeer(t, quietReport(t,
+		slices.Concat(quietRecords(doubt, 0, 200, 12), quietRecords(sure, 1, 200, 12)),
+		quietRecords(doubt, 0, 200, 12)))
+	if before.Entities != after.Entities || after.Severity != before.Severity || strings.Contains(reasons(after), "saw the same traffic") {
+		t.Errorf("%+v\n%+v", before, after)
+	}
+	// Other byte numbers, same identity.
+	other := minedPeer(t, quietReport(t, quietRecords(sure, 1, 200, 7), quietRecords(sure, 1, 200, 12)))
+	if other.Entities != before.Entities || reasons(other) == reasons(before) {
+		t.Errorf("%+v\n%+v", before, other)
+	}
+}
+
+func minedPeer(t *testing.T, rep Report) Finding {
+	t.Helper()
+	fs := findings(rep, IDCPUMiner)
+	if len(fs) != 1 {
+		t.Fatalf("%d findings: %+v", len(fs), fs)
+	}
+	return fs[0]
+}
+
+// countedOnce against a sum second by second, on records in any order, of any
+// length and of several sources.
+func TestCountedOnce(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	for run := range 5000 {
+		sources := 1 + r.IntN(4)
+		var ix index
+		var ids []int
+		rates := map[int][]float64{} // by second, one entry for each source
+		totals := make([]int64, sources)
+		var sum int64
+		for i := range 1 + r.IntN(30) {
+			src, start, length, bytes := r.IntN(sources), r.IntN(120), r.IntN(40), int64(r.IntN(1<<30))
+			ix.flows = append(ix.flows, Flow{Time: t0.Add(time.Duration(start) * time.Second),
+				DurationSeconds: float64(length), BytesOut: bytes, Ref: Ref{Src: src}})
+			ids = append(ids, i)
+			length = max(length, 1) // no length is one second
+			for s := start; s < start+length; s++ {
+				if rates[s] == nil {
+					rates[s] = make([]float64, sources)
+				}
+				rates[s][src] += float64(bytes) / float64(length)
+			}
+			totals[src] += bytes
+			sum += bytes
+		}
+		var want float64
+		for s := range 160 {
+			if rates[s] != nil {
+				want += slices.Max(rates[s])
+			}
+		}
+		got := ix.countedOnce(ids)
+		if math.Abs(float64(got)-want) > 2 || got > sum || got < slices.Max(totals)-2 {
+			t.Fatalf("run %d: %d, want %.0f (sum %d, sources %v)", run, got, want, sum, totals)
+		}
+		if sources == 1 && got != sum {
+			t.Fatalf("run %d: one source gave %d, not %d", run, got, sum)
+		}
+	}
+}
+
+// Many records to one peer take one pass. A comparison of every record with
+// every other would not end in the time a test has.
+func TestCountedOnceManyRecords(t *testing.T) {
+	const n = 500_000
+	var ix index
+	ids := make([]int, 2*n)
+	for i := range ids {
+		ix.flows = append(ix.flows, Flow{Time: t0.Add(time.Duration(i/2) * time.Second), DurationSeconds: 3600,
+			BytesOut: 3600, Ref: Ref{Src: i % 2}})
+		ids[i] = i
+	}
+	if got := ix.countedOnce(ids); got != 3600*n {
+		t.Errorf("%d, want %d", got, 3600*n)
 	}
 }
 
