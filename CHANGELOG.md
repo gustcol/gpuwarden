@@ -40,6 +40,14 @@ the text of the GitHub release. The version rules are in
   (GPW-401 to 409). An optional `vms.txt` names the VMs of the host, so that a
   VM that was not saved is noticed. See [KVM and Proxmox hosts](docs/GUIDE.md#kvm-and-proxmox-hosts).
   They were tried on made-up files only, not on files from a real host.
+- `gpuwarden verify b8` checks whether a pod of a tenant can read the metadata
+  service of the machine below it at `169.254.169.254`, on the OpenStack, EC2
+  and NoCloud style paths. It says which paths answered and whether an answer
+  looks like user data, a password or a key, and never keeps or shows what was
+  in it. It runs only when you name it. A service that answers and gives
+  nothing to read, such as EC2 IMDSv2 without a token, makes the probe
+  inconclusive. It has run against a fake service on a `kind` cluster, not on
+  any cloud. ([B8](docs/VERIFY.md#b8-cloud-metadata))
 
 ### Changed
 

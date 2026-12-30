@@ -74,6 +74,8 @@ type ModeResult struct {
 	ReaderAttempts  int    `json:"readerAttempts,omitempty"`
 	// SharedGPU is B7 only: what each of its two parts saw.
 	SharedGPU *SharedGPU `json:"sharedGpu,omitempty"`
+	// Metadata is B8 only: which paths answered, never what they said.
+	Metadata *Metadata `json:"metadata,omitempty"`
 }
 
 // SharedGPU holds the two parts of B7.

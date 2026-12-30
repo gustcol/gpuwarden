@@ -20,6 +20,7 @@ import (
 const verifyUsage = `Usage:
   gpuwarden verify [b1|b2|b3|b4|b5|b6 ...] [options]   run isolation probes (default: all)
   gpuwarden verify b7 [--allow-fault]            two tenants on one shared GPU, only when named
+  gpuwarden verify b8                            cloud metadata from a tenant pod, only when named
   gpuwarden verify b1 --docker [--cap-mib N]     B1 on this host with docker, no cluster
 
 Each probe runs a positive control (a deliberately broken setup that must leak) and
@@ -36,7 +37,7 @@ Options:
   --timeout <dur>    wait per pod (default 3m; B1 waits five times longer, and
                      B6 longer with many exporter pods, up to 30m)
   --json <file>      also write the report as JSON (schema in docs/verify-schema.md)
-  --image-base, --image-net, --image-cuda <image>   override the pinned images
+  --image-base, --image-net, --image-cuda <image>   override the pinned images (B8 uses --image-net)
   --gpu-resource <r> GPU resource to request and to find GPU nodes (default nvidia.com/gpu; for
                      MIG use nvidia.com/mig-1g.10gb)
   --schedule         place pods with a nodeSelector on kubernetes.io/hostname and tolerations
@@ -101,7 +102,7 @@ func verifyCmd(args []string) int {
 	jsonPath := fs.String("json", "", "write the JSON report to this file")
 	img := verify.DefaultImages()
 	fs.StringVar(&img.Base, "image-base", img.Base, "image for B2 and B3")
-	fs.StringVar(&img.Net, "image-net", img.Net, "image for B4 and B6")
+	fs.StringVar(&img.Net, "image-net", img.Net, "image for B4, B6 and B8")
 	fs.StringVar(&img.CUDA, "image-cuda", img.CUDA, "image for B1")
 	docker := fs.Bool("docker", false, "B1 on this host with docker")
 	unconfined := fs.Bool("apparmor-unconfined", false, "with --docker: run without the AppArmor profile")
@@ -135,7 +136,7 @@ func verifyCmd(args []string) int {
 	for _, n := range names {
 		p, ok := verify.Lookup(n)
 		if !ok {
-			fmt.Fprintf(os.Stderr, "error: unknown probe %q (b1, b2, b3, b4, b5, b6, b7)\n", n)
+			fmt.Fprintf(os.Stderr, "error: unknown probe %q (b1, b2, b3, b4, b5, b6, b7, b8)\n", n)
 			return verify.ExitUsage
 		}
 		probes = append(probes, p)

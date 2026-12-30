@@ -71,7 +71,7 @@ each one can't see. In short:
 | Command | What you get |
 |---|---|
 | `scan` | Checks Kubernetes, OpenShift, Slurm, InfiniBand, NVLink partition, NFS export, Lustre, BlueField and KVM host settings against 142 rules. Read only. Writes text, JSON or a single HTML page. |
-| `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network, a GPU it never asked for or the GPU metrics exporter. `verify b7`, run by name, tries it on a shared GPU. Lab only. |
+| `verify` | Acts as one tenant and tries to reach another through GPU memory, shared memory, scratch files, the network, a GPU it never asked for or the GPU metrics exporter. `verify b7`, run by name, tries it on a shared GPU, and `verify b8` tries to read the metadata service of the machine below a pod. Lab only. |
 | `collect-ufm` | Saves InfiniBand partitions, ports, switches and subnet manager settings from NVIDIA UFM with GET requests, for `scan`. |
 | `agent` | Records which pod uses each GPU on a node. Read only. |
 | `anomaly` | Looks through those records for GPU use that nobody requested, GPUs held and left idle, and GPU driver faults. |
@@ -160,6 +160,7 @@ The [changelog](CHANGELOG.md) says what changed in each version.
 | GPU memory probe | NVIDIA RTX A6000 in Docker, A100 80 GB on a one node k3s with and without MIG | Several GPUs or nodes |
 | Shared GPU probe (B7) | k3s with one A100, time slicing and MPS | Other GPUs, several nodes |
 | Shared memory, scratch and network probes | k3s and OKD 4.20 | Managed GPU clouds |
+| Cloud metadata probe (B8) | A `kind` cluster with Calico where a fake service answered at `169.254.169.254`: readable, refusing without a login, and blocked by a network policy. With the default plugin of `kind` the policy started too late on a new pod | No cloud or OpenStack metadata service, no OpenShift, no IPv6 |
 | Unrequested GPU probe | k3s with one A100: a `nvidia` RuntimeClass pod got the GPU with the default runtime setting, none with it off | Other platforms |
 | `agent` | One GPU host, and as a DaemonSet on two k3s nodes with an A100 each, where its records matched the four jobs that ran | Long runs, real work |
 | Idle GPUs and driver faults in `anomaly` | A pod left idle and a fault caused on purpose, on k3s with one A100 | GPUs split with MIG, long recordings |

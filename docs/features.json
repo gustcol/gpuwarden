@@ -203,6 +203,13 @@
           "limit": "Runs only when you name it. Use a node with one GPU that nobody else needs.",
           "doc": "VERIFY.md#b7-shared-gpu",
           "command": "gpuwarden verify b7 --context lab --allow-fault"
+        },
+        {
+          "title": "B8, cloud metadata",
+          "text": "A tenant pod asks the metadata service of the machine below it for its start-up data, which can hold passwords and keys. The probe says what answered, never what it said.",
+          "limit": "Runs only when you name it. Tried against a fake service, not on any cloud.",
+          "doc": "VERIFY.md#b8-cloud-metadata",
+          "command": "gpuwarden verify b8 --context lab"
         }
       ]
     },

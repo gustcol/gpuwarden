@@ -47,6 +47,7 @@
         "writerGpuUuid": { "type": "string" },
         "writerMigDevice": { "type": "string" },
         "sharedGpu": { "$ref": "#/$defs/sharedGpu" },
+        "metadata": { "$ref": "#/$defs/metadata" },
         "readerAttempts": { "type": "integer", "minimum": 1 }
       }
     },
@@ -73,12 +74,34 @@
         "nonzeroBytes": { "type": "integer", "minimum": 0 }
       }
     },
+    "metadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["address", "reachable", "paths"],
+      "properties": {
+        "address": { "type": "string" },
+        "reachable": { "type": "boolean" },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "status", "looksLike"],
+            "properties": {
+              "path": { "type": "string" },
+              "status": { "type": "integer", "minimum": 0 },
+              "looksLike": { "type": "array", "items": { "enum": ["user data", "password", "key"] } }
+            }
+          }
+        }
+      }
+    },
     "probe": {
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "name", "verdict", "reason"],
       "properties": {
-        "id": { "enum": ["B1", "B2", "B3", "B4", "B5", "B6", "B7"] },
+        "id": { "enum": ["B1", "B2", "B3", "B4", "B5", "B6", "B7", "B8"] },
         "name": { "type": "string" },
         "verdict": { "enum": ["PASS", "LEAK", "INCONCLUSIVE"] },
         "reason": { "type": "string" },
