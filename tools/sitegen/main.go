@@ -106,6 +106,7 @@ func ruleSets() ([]ruleSet, error) {
 		{"nfs", "NFS exports", rules.DefaultNFS},
 		{"lustre", "Lustre", rules.DefaultLustre},
 		{"nvlink", "NVLink partitions", rules.DefaultNVLink},
+		{"kvm", "KVM hosts", rules.DefaultKVM},
 		{"bluefield", "BlueField cards", rules.DefaultBlueField},
 	} {
 		rs, err := s.load()

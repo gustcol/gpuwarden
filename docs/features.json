@@ -68,6 +68,13 @@
           "since": "0.5.0"
         },
         {
+          "title": "KVM and Proxmox hosts",
+          "text": "Reads saved libvirt and Proxmox VE settings and reports what weakens the separation between tenants: shared IOMMU groups and writable disks, unconfined or root QEMU, an open QEMU monitor, 3D graphics and extra QEMU options.",
+          "limit": "Tried on made-up files only, not on files from a real host.",
+          "doc": "GUIDE.md#kvm-and-proxmox-hosts",
+          "command": "gpuwarden scan --libvirt-dir host1"
+        },
+        {
           "title": "BlueField cards",
           "text": "Reports cards that trust the host they sit in, run in NIC mode or leave RShim to a restricted host.",
           "limit": "It does not see what the card enforces. Never run on a real card.",

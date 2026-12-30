@@ -164,6 +164,7 @@ func allSkips(ctx context.Context, rs []Rule, resources []model.Resource, o Opti
 	// order here is the order of the output.
 	parts := []func() []Skip{
 		func() []Skip { return ciliumNotes(ctx, rs, resources, o) },
+		func() []Skip { return KVMNotes(rs, resources) },
 		func() []Skip { return VersionNotes(rs, resources, o) },
 		func() []Skip { return secondaryNetworkNotes(ctx, rs, resources, o) },
 		func() []Skip { return SettingNotes(rs, resources, o) },

@@ -146,6 +146,8 @@ Usage:
   gpuwarden scan --nvlink-dir <saved>       scan saved NVLink partitions of a
                                           rack-scale system, with tenants.yaml
                                           (not tried on a real one)
+  gpuwarden scan --libvirt-dir <saved>      scan saved domain XML of the VMs of a KVM host, with tenants.yaml
+  gpuwarden scan --proxmox-dir <saved>      scan saved VM configurations of a Proxmox VE host, with tenants.yaml
   gpuwarden scan --lustre-dir <saved>       scan saved output of lctl get_param or aws fsx describe-file-systems
   gpuwarden scan --bluefield-dir <saved>    scan saved output of mlxprivhost and mlxconfig about BlueField cards
   gpuwarden report --from <json> [--verify <json>] --html <file>  render a saved JSON report as HTML
@@ -314,6 +316,11 @@ func listRules(args []string) int {
 			nvlink, err = rules.DefaultNVLink()
 			rs = append(rs, nvlink...)
 		}
+		var kvm []rules.Rule
+		if err == nil {
+			kvm, err = rules.DefaultKVM()
+			rs = append(rs, kvm...)
+		}
 		var bluefield []rules.Rule
 		if err == nil {
 			bluefield, err = rules.DefaultBlueField()
@@ -368,7 +375,7 @@ var kubernetesScanFlags = []string{"include-system", "metrics-namespaces", "name
 // left at its default asks for nothing and passes.
 func unusedScanFlag(given map[string]bool) string {
 	saved := ""
-	for _, source := range []string{"slurm", "slurm-dir", "fabric-dir", "ufm-dir", "nfs-dir", "lustre-dir", "nvlink-dir", "bluefield-dir"} {
+	for _, source := range []string{"slurm", "slurm-dir", "fabric-dir", "ufm-dir", "nfs-dir", "lustre-dir", "nvlink-dir", "bluefield-dir", "libvirt-dir", "proxmox-dir"} {
 		if given[source] {
 			saved = source
 		}
@@ -428,6 +435,8 @@ func scan(args []string) (code int) {
 	lustreDir := fs.String("lustre-dir", "", "directory with saved output of lctl get_param from Lustre metadata servers or of aws fsx describe-file-systems and, optionally, "+collect.NFSFileAdminHosts)
 	nvlinkDir := fs.String("nvlink-dir", "", "directory with saved nv show sdn partition output of one NVLink domain, and tenants.yaml")
 	blueFieldDir := fs.String("bluefield-dir", "", "directory with saved output of mlxprivhost and mlxconfig about BlueField cards: "+collect.BlueFieldFilePrivhost+"<card>.txt and "+collect.BlueFieldFileConfig+"<card>.txt")
+	libvirtDir := fs.String("libvirt-dir", "", "directory with saved virsh dumpxml output of the VMs of one host, iommu.txt and tenants.yaml")
+	proxmoxDir := fs.String("proxmox-dir", "", "directory with saved <id>.conf files of the VMs of one Proxmox VE host, iommu.txt and tenants.yaml")
 	kubeletDir := fs.String("kubelet-config", "", "with --dir or --live: directory with saved kubelet configurations, one <node name>.json (configz) or .yaml (config.yaml) for each node, for GPW-091")
 	nfsDir := fs.String("nfs-dir", "", "directory with a saved "+collect.NFSFileExports+" from an NFS server and, optionally, "+collect.NFSFileAdminHosts)
 	kubeconfig := fs.String("kubeconfig", "", "kubeconfig file for --live (passed to the CLI as --kubeconfig)")
@@ -485,7 +494,7 @@ func scan(args []string) (code int) {
 		}
 	}
 	platformSubjects = uniqueSorted(append(platformSubjects, eff.PlatformSubjects...))
-	if (*tenantLabel != "" || *tenantMapFile != "" || subjectFlag) && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nvlinkDir != "" || *nfsDir != "" || *lustreDir != "" || *blueFieldDir != "") {
+	if (*tenantLabel != "" || *tenantMapFile != "" || subjectFlag) && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nvlinkDir != "" || *nfsDir != "" || *lustreDir != "" || *blueFieldDir != "" || *libvirtDir != "" || *proxmoxDir != "") {
 		fmt.Fprintln(os.Stderr, "error: --tenant-label, --tenant-map and --platform-subjects are about Kubernetes and do not apply to this scan: use them with --dir or --live")
 		return 2
 	}
@@ -509,6 +518,10 @@ func scan(args []string) (code int) {
 		return 2
 	}
 
+	if *sarifPath != "" && (*libvirtDir != "" || *proxmoxDir != "") {
+		fmt.Fprintln(os.Stderr, "error: --sarif works with --dir only: a finding from a KVM host has no file and line to point at")
+		return 2
+	}
 	if *sarifPath != "" && *nvlinkDir != "" {
 		fmt.Fprintln(os.Stderr, "error: --sarif works with --dir only: a finding from an NVLink switch has no file and line to point at")
 		return 2
@@ -539,6 +552,8 @@ func scan(args []string) (code int) {
 		}
 		platforms := []string{rules.PlatformKubernetes, rules.PlatformOpenShift}
 		switch {
+		case *libvirtDir != "" || *proxmoxDir != "":
+			platforms = []string{rules.PlatformKVM}
 		case *nvlinkDir != "":
 			platforms = []string{rules.PlatformNVLink}
 		case *blueFieldDir != "":
@@ -567,9 +582,19 @@ func scan(args []string) (code int) {
 		}
 	}
 
-	if *kubeletDir != "" && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "" || *lustreDir != "" || *nvlinkDir != "" || *blueFieldDir != "") {
+	if *kubeletDir != "" && (*slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "" || *lustreDir != "" || *nvlinkDir != "" || *blueFieldDir != "" || *libvirtDir != "" || *proxmoxDir != "") {
 		fmt.Fprintln(os.Stderr, "error: --kubelet-config goes with --dir or --live")
 		return 2
+	}
+	if *libvirtDir != "" || *proxmoxDir != "" {
+		s := savedScan{dir: *libvirtDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "" || *lustreDir != "" || *nvlinkDir != "" || *blueFieldDir != "" || *libvirtDir != "" && *proxmoxDir != "",
+			rulesPath: *rulesPath, jsonPath: *jsonPath, htmlPath: *htmlPath, failOn: *failOn, allowSkipped: *allowSkipped,
+			metrics: metrics, exports: exp}
+		if *proxmoxDir != "" {
+			s.dir = *proxmoxDir
+			return scanProxmox(s)
+		}
+		return scanLibvirt(s)
 	}
 	if *nvlinkDir != "" {
 		return scanNVLink(savedScan{dir: *nvlinkDir, otherSource: *dir != "" || *live || *slurmLive || *slurmDir != "" || *fabricDir != "" || *ufmDir != "" || *nfsDir != "" || *lustreDir != "" || *blueFieldDir != "",

@@ -76,7 +76,7 @@ func (e exports) checkAccept(rulesPath string) error {
 	if e.dojo == "" {
 		return errors.New("--accept-not-judged needs --defectdojo")
 	}
-	catalogues := []func() ([]rules.Rule, error){rules.Default, rules.DefaultSlurm, rules.DefaultFabric, rules.DefaultUFM, rules.DefaultNFS, rules.DefaultLustre, rules.DefaultNVLink, rules.DefaultBlueField, rules.DefaultSlurmKeys}
+	catalogues := []func() ([]rules.Rule, error){rules.Default, rules.DefaultSlurm, rules.DefaultFabric, rules.DefaultUFM, rules.DefaultNFS, rules.DefaultLustre, rules.DefaultNVLink, rules.DefaultKVM, rules.DefaultBlueField, rules.DefaultSlurmKeys}
 	if rulesPath != "" {
 		catalogues = append(catalogues, func() ([]rules.Rule, error) { return loadRules(rulesPath) })
 	}

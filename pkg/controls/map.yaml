@@ -966,6 +966,10 @@ controls:
       - *secondary_network
       - *fabric
       - *nvlink
+      - &kvm_hosts
+        ids: [GPW-401, GPW-402, GPW-403, GPW-404, GPW-405, GPW-406, GPW-407, GPW-408, GPW-409]
+        why: These report settings of KVM hosts that weaken what keeps the virtual machines of tenants apart.
+        not: It reads saved settings of libvirt or Proxmox VE, not the running host, and was not tried on files of a real one.
       - &dpu_cards
         ids: [GPW-085, GPW-086, GPW-087]
         why: A BlueField card that its host controls cannot hold the separation of the network against root on that host.
@@ -1090,6 +1094,7 @@ controls:
       - *secondary_network
       - *fabric
       - *nvlink
+      - *kvm_hosts
       - *dpu_cards
       - *devices
       - *slurm_keys

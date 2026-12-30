@@ -280,6 +280,16 @@ rule ids GPW-088 and GPW-089. `source.type` is `dir`. In a finding,
 `namespace` is empty. The `nvlink` value of `platform` and of a rule's
 `platforms` was added without changing `schemaVersion`.
 
+## KVM host scans
+
+`gpuwarden scan --libvirt-dir` and `--proxmox-dir` use the same layout with
+`platform: "kvm"` and rule ids GPW-401 to GPW-409. `source.type` is `dir`. In a
+finding, `resource.kind` is `KVMGuest`, `KVMIOMMUGroup` or `KVMStorage`.
+`resource.name` is the UUID or ID of the VM, the lowest PCI address of the
+devices in the group, or an identifier made from the disk. `namespace` is
+empty. The `kvm` value of `platform` and of a rule's `platforms` was added
+without changing `schemaVersion`.
+
 ## BlueField scans
 
 `gpuwarden scan --bluefield-dir` uses the same layout with `platform:

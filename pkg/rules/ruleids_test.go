@@ -58,6 +58,10 @@ func TestRuleIDsAreNeverReused(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	kvm, err := rules.DefaultKVM()
+	if err != nil {
+		t.Fatal(err)
+	}
 	bluefield, err := rules.DefaultBlueField()
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +75,7 @@ func TestRuleIDsAreNeverReused(t *testing.T) {
 		t.Fatal(err)
 	}
 	active := map[string]bool{}
-	for _, r := range slices.Concat(rs, slurm, fabric, nfs, lustre, nvlink, bluefield, keys) {
+	for _, r := range slices.Concat(rs, slurm, fabric, nfs, lustre, nvlink, bluefield, keys, kvm) {
 		active[r.ID] = true
 		switch e, ok := known[r.ID]; {
 		case !ok:

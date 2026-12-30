@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-28",
+  "updated": "2026-12-30",
   "phases": [
     {
       "id": "config",
@@ -348,8 +348,8 @@
         {
           "id": "rule-kvm-hosts",
           "title": "Virtual machines on KVM hosts",
-          "summary": "Read saved libvirt and Proxmox settings and report what weakens the wall between tenants: GPUs of two tenants in one IOMMU group, QEMU without confinement, an open QEMU monitor, 3D graphics for tenants. The tenant of a machine can come from OpenStack Nova or Proxmox when you have no list of your own. Planned for 0.7.0.",
-          "status": "next",
+          "summary": "Read saved libvirt and Proxmox settings and report what weakens the wall between tenants: GPUs of two tenants in one IOMMU group, QEMU without confinement, an open QEMU monitor, 3D graphics for tenants. The tenant of a machine can come from OpenStack Nova or Proxmox when you have no list of your own. The scan of saved files with your own tenant list is written and was tried on made-up files only. Planned for 0.7.0.",
+          "status": "active",
           "scenarios": [],
           "needs": [],
           "done_when": "Each rule reports a bad example and is quiet on a good one, for libvirt and Proxmox, and has run on files saved from a real host of each."

@@ -18,7 +18,8 @@ import (
 // savedScan holds what scan() parsed that a scan of saved server settings
 // needs.
 type savedScan struct {
-	dir          string // the folder of --nfs-dir, --lustre-dir, --nvlink-dir or --bluefield-dir
+	dir string // the folder of --nfs-dir, --lustre-dir, --nvlink-dir, --bluefield-dir,
+	// --libvirt-dir or --proxmox-dir
 	otherSource  bool
 	rulesPath    string
 	jsonPath     string

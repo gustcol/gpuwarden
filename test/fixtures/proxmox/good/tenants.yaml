@@ -1,0 +1,7 @@
+tenants:
+  team-a:
+    - id: "101"
+  team-b:
+    - id: "102"
+infrastructure:
+  - id: "100"
