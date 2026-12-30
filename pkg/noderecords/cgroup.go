@@ -43,13 +43,19 @@ type Group struct {
 type Tree struct {
 	Time   time.Time
 	Groups map[string]Group // by path
+	// clock is when the tree was read by the monotonic clock of this process,
+	// or 0. A step of the wall clock does not move it.
+	clock time.Duration
 }
+
+// started is what Tree.clock counts from.
+var started = time.Now()
 
 // ReadTree reads the pod and Slurm job cgroups below a cgroup v2 root. It
 // does not follow links and reads nothing else.
 func ReadTree(dir string, now time.Time, st *Stats) (Tree, error) {
 	root := os.DirFS(dir)
-	t := Tree{Time: now.UTC(), Groups: map[string]Group{}}
+	t := Tree{Time: now.UTC(), Groups: map[string]Group{}, clock: now.Sub(started)}
 	all := 0
 	if s, err := readSmall(dir, cpusetFile); err == nil {
 		all = cpuCount(s)
@@ -214,7 +220,11 @@ func cpuCount(s string) int {
 // TreeEvents returns a usage record for every pod and job that both reads
 // hold. A counter that went back gives none.
 func TreeEvents(node string, prev, cur Tree, st *Stats) []events.Event {
-	secs := cur.Time.Sub(prev.Time).Seconds()
+	gap := cur.Time.Sub(prev.Time)
+	if prev.clock != 0 && cur.clock != 0 {
+		gap = cur.clock - prev.clock
+	}
+	secs := gap.Seconds()
 	if secs < 1 || secs > maxWindow.Seconds() {
 		st.skip("two reads less than a second or more than a day apart")
 		return nil
