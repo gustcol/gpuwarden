@@ -306,7 +306,7 @@ fingerprint:
 | GPW-130 | nothing else |
 | GPW-116 to GPW-119 | the name of the setting, not its value. There is one per config file and setting |
 | GPW-115 | the name of the setting, and whether a `limit container` setting is absent, open to users or of unknown reach |
-| GPW-056, GPW-113 | the component and its version, and the namespace for a finding about one tenant's server or a scheduler outside the platform namespaces |
+| GPW-056, GPW-113 | the component and its version, and the namespace for a finding about one tenant's server or a scheduler outside the platform namespaces. The vGPU Manager of the host below a vGPU machine is a component of its own |
 | GPW-104 | the value of `SelectTypeParameters` |
 | GPW-105 | nothing else |
 | GPW-201 (shared partition) | the partition number and the tenants in it |

@@ -80,7 +80,7 @@ each one can't see. In short:
 | `collect` | Runs the converters of `events` and `flows` and a read of pods and Jobs from one file, and records what is complete, for `correlate --collection`. It writes nothing to the cluster. |
 | `flows` | Turns a saved network flow export into records for `correlate`. |
 | `send` | Delivers findings to an OpenTelemetry collector, Prometheus Alertmanager or a webhook. Nothing is sent until you name a target. |
-| `node-check` | Checks the isolation settings of one GPU node, and its GPU memory protection, for the health check of Slurm, Node Health Check or Node Problem Detector. Read only. |
+| `node-check` | Checks the isolation settings of one GPU node, its GPU memory protection and its vGPU Manager version, for the health check of Slurm, Node Health Check or Node Problem Detector. Read only. |
 | `controls` | Shows which published controls a saved scan or probe result is evidence toward, and what was not judged. |
 | `attest` | Checks an AMD SEV-SNP report and an NVIDIA attestation token offline against your own nonce, and says what they do not show. |
 
@@ -174,6 +174,7 @@ The [changelog](CHANGELOG.md) says what changed in each version.
 | KVM host rules (libvirt and Proxmox VE) | Made-up files written from the libvirt, QEMU and Proxmox VE documentation | Files saved from a real libvirt or Proxmox VE host |
 | `collect-ufm` | A local test server with synthetic answers | A real UFM |
 | `node-check` | One GPU host read only, a confidential VM with one GPU, GPU memory health on an A100 and an RTX A6000, Slurm hooks and NHC in the lab, and Node Problem Detector on a kind node | A real cron or systemd setup, Node Problem Detector on a GPU node |
+| vGPU Manager versions, in `scan` and `node-check` | Made-up `/sys` trees and manifests. Never run on a real vGPU host | A real vGPU host |
 | `attest` | AMD SEV-SNP reports from two rented confidential VMs, and a real NVIDIA token from one RTX PRO 6000 in confidential mode | Other GPU models, several GPUs, Intel TDX |
 
 Nothing has been validated in production yet. InfiniBand settings are read

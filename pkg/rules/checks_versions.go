@@ -40,6 +40,8 @@ var componentNames = map[string]string{
 	advisory.ContainerToolkit: "NVIDIA Container Toolkit",
 	advisory.GPUOperator:      "NVIDIA GPU Operator",
 	advisory.GPUDriver:        "NVIDIA GPU driver",
+	advisory.VGPUManager:      "NVIDIA vGPU Manager",
+	vgpuHostBelow:             "NVIDIA vGPU Manager of the host below",
 	advisory.KAIScheduler:     "KAI Scheduler",
 	advisory.Slurm:            "Slurm",
 	advisory.VLLM:             "vLLM",
@@ -260,6 +262,9 @@ type sighting struct {
 	res       model.Resource
 	// distro marks a version that may hide backported fixes.
 	distro bool
+	// vgpuNode names the node of a driver version that is labeled for vGPU,
+	// claimedNode one with a manager pod that does not prove it.
+	vgpuNode, claimedNode string
 }
 
 func (s sighting) where() string {
@@ -297,9 +302,9 @@ func imageComponent(repo string) string {
 
 // gpuSightings collects what the cluster says about the GPU stack. Images are
 // read from platform namespaces only: a tenant can name an image anything.
-func gpuSightings(all []model.Resource, system func(string) bool, declared map[string]bool) []sighting {
+func gpuSightings(all []model.Resource, system, proven func(string) bool, declared map[string]bool) []sighting {
 	var out []sighting
-	var policies, gpuNodes, runtimeNodes []model.Resource
+	var policies, nodes, gpuNodes, runtimeNodes []model.Resource
 	seen := map[string]bool{}
 	add := func(component, version, why string, res model.Resource) {
 		seen[component] = true
@@ -310,6 +315,7 @@ func gpuSightings(all []model.Resource, system func(string) bool, declared map[s
 		case "ClusterPolicy":
 			policies = append(policies, r)
 		case "Node":
+			nodes = append(nodes, r)
 			if nvidiaNode(r) {
 				gpuNodes = append(gpuNodes, r)
 			}
@@ -349,13 +355,44 @@ func gpuSightings(all []model.Resource, system func(string) bool, declared map[s
 		out = append(out, runtimeSighting(n))
 	}
 
+	managers := managerWorkloads(all, policies, system, proven, declared)
+	out = append(out, managers.sightings...)
+	// A node labeled for vGPU with no manager pod that is proven to be on it.
+	// What other nodes run says nothing about this one.
+	unnamed := func(n model.Resource) bool { return !managers.nodes[n.Name()] && labeledForVGPU(n) }
+	for _, n := range nodes {
+		if s, ok := hostBelow(n); ok {
+			out = append(out, s)
+		}
+		switch {
+		case !unnamed(n):
+		case managers.claimed[n.Name()]:
+			add(advisory.VGPUManager, "", vgpuClaimed, n)
+		default:
+			add(advisory.VGPUManager, "", vgpuNotSeen, n)
+		}
+	}
+
 	driverOnNodes := false
 	var silentNodes []model.Resource
 	for _, n := range gpuNodes {
-		if v := nodeDriverVersion(n); v != "" {
-			driverOnNodes = true
+		v := nodeDriverVersion(n)
+		exempt := managers.nodes[n.Name()]
+		// An exempt node's number is the manager's, so it does not stand in
+		// for the drivers of other nodes either.
+		driverOnNodes = driverOnNodes || v != "" && !exempt
+		switch {
+		case exempt:
+			add(advisory.GPUDriver, "", vgpuExempt, n)
+		case v != "":
 			add(advisory.GPUDriver, v, "", n)
-		} else {
+			switch {
+			case labeledForVGPU(n):
+				out[len(out)-1].vgpuNode = n.Name()
+			case managers.claimed[n.Name()]:
+				out[len(out)-1].claimedNode = n.Name()
+			}
+		case !unnamed(n):
 			silentNodes = append(silentNodes, n)
 		}
 	}
@@ -515,9 +552,9 @@ func flawMessage(component, version, places string, r advisory.Result) versionMe
 	return versionMessage{text: msg, severity: sev, key: key}
 }
 
-func buildVersionReport(all []model.Resource, system func(string) bool, declared map[string]bool) *versionReport {
+func buildVersionReport(all []model.Resource, system, proven func(string) bool, declared map[string]bool) *versionReport {
 	rep := &versionReport{messages: map[uintptr][]versionMessage{}}
-	sightings := gpuSightings(all, system, declared)
+	sightings := gpuSightings(all, system, proven, declared)
 	sort.SliceStable(sightings, func(i, j int) bool {
 		a, b := sightings[i], sightings[j]
 		if ra, rb := anchorRank(a.res), anchorRank(b.res); ra != rb {
@@ -531,6 +568,7 @@ func buildVersionReport(all []model.Resource, system func(string) bool, declared
 		anchor             model.Resource
 		namespace          string
 		places             []string
+		vgpuNodes, claimed []string
 	}
 	var order []string
 	groups := map[string]*group{}
@@ -538,7 +576,11 @@ func buildVersionReport(all []model.Resource, system func(string) bool, declared
 	for _, s := range sightings {
 		why := s.why
 		if s.version != "" {
-			result := advisories.Match(s.component, s.version)
+			component := s.component
+			if component == vgpuHostBelow {
+				component = advisory.VGPUManager
+			}
+			result := advisories.Match(component, s.version)
 			release := advisory.WithoutCommit(s.component, s.version)
 			v, ok := advisory.ParseVersion(release)
 			switch result.Status {
@@ -572,6 +614,12 @@ func buildVersionReport(all []model.Resource, system func(string) bool, declared
 					order = append(order, key)
 				}
 				g.places = append(g.places, s.where())
+				if s.vgpuNode != "" {
+					g.vgpuNodes = append(g.vgpuNodes, s.vgpuNode)
+				}
+				if s.claimedNode != "" {
+					g.claimed = append(g.claimed, s.claimedNode)
+				}
 				continue
 			}
 			if result.Status == advisory.Unknown {
@@ -590,6 +638,10 @@ func buildVersionReport(all []model.Resource, system func(string) bool, declared
 		m := flawMessage(g.component, g.version, " ("+shortList(g.places)+")", g.result)
 		m.server, m.scheduler, m.namespace = inferenceServers[g.component], schedulers[g.component], g.namespace
 		m.service = platformServices[g.component]
+		m.text += vgpuDriverDoubt(g.vgpuNodes, g.claimed)
+		if g.component == vgpuHostBelow {
+			m.text += ". The version comes from a node label and belongs to the machine that runs these nodes as virtual machines. Whoever runs that machine has to upgrade it"
+		}
 		rep.messages[id] = append(rep.messages[id], m)
 	}
 	for key, places := range unread {
@@ -688,7 +740,8 @@ func VersionNotes(rs []Rule, resources []model.Resource, o Options) []Skip {
 			for _, ns := range o.PlatformNamespaces {
 				declared[ns] = true
 			}
-			notes = buildVersionReport(resources, newScope(resources, o).looksPlatform, declared).notes
+			sc := newScope(resources, o)
+			notes = buildVersionReport(resources, sc.looksPlatform, sc.provenPlatform(resources), declared).notes
 		case "dra-write":
 			notes = draStatusNote(resources, o)
 		case "slurm-vulnerable-version":

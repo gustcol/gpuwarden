@@ -28,6 +28,18 @@
 # DCGM Exporter. 4.8.2 is used: its release notes turn the flawed endpoints off.
 # The text of GHSA-mw35-8rx3-xf9r starts the Ray range at 2.49.0, its version
 # field names only 2.54.0. The text is used.
+#
+# The vgpu-manager entries are the Virtual GPU Manager rows for Linux KVM. They
+# have other numbers than the ordinary driver. NVIDIA's tables have mistakes:
+# - 5747 gives 580.129.08 for vGPU 19.4, where 5821 and the release notes say
+#   580.126.08. It also labels some fixed versions "19.4" on other branches.
+# - 5821 has the CVE-2026-24200 rows moved by one branch, so that id is left
+#   out. Its Cloud Gaming row is left out too.
+# - 5703 gives 575.274.02 and 575.274.03 for vGPU 16.12, on branch 535. The row
+#   is left out; 535.288.01 covers those hosts, without the ids of 5703.
+# - 5861 speaks of the vGPU Manager for CVE-2026-47502 but has no row for it.
+# For 590, 5747 has only a Cloud Gaming manager row (590.48.01). It is left
+# out, so no 590 manager is judged.
 
 # Components with release branches. "parts" is how many leading numbers name a
 # branch. "current" lists the branches the newest advisories cover: a version on
@@ -39,6 +51,9 @@ branches:
   gpu-driver:
     parts: 1
     current: ["580", "595", "620"]
+  vgpu-manager:
+    parts: 1
+    current: ["580", "595"]
   slurm:
     parts: 2
     current: ["25.05", "25.11", "26.05"]
@@ -1560,3 +1575,168 @@ advisories:
     severity: medium
     source: https://github.com/NVIDIA/product-security/blob/main/2026/5890/5890.md
     checked: 2026-12-24
+  - component: vgpu-manager
+    branch: "535"
+    cves: [CVE-2024-0131, CVE-2024-0146, CVE-2024-0147, CVE-2024-0149,
+      CVE-2024-0150, CVE-2024-53881]
+    fixed: "535.230.02"
+    affected: "All versions up to and including vGPU 16.8"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5614/5614.md
+    checked: 2026-12-30
+  - component: vgpu-manager
+    branch: "535"
+    cves: [CVE-2025-23245, CVE-2025-23246]
+    fixed: "535.247.02"
+    affected: "All versions prior to and including vGPU 16.9"
+    severity: medium
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5630/5630.md
+    checked: 2026-12-30
+  - component: vgpu-manager
+    branch: "535"
+    cves: [CVE-2025-23277, CVE-2025-23278, CVE-2025-23279, CVE-2025-23283,
+      CVE-2025-23284, CVE-2025-23285, CVE-2025-23286, CVE-2025-23290]
+    fixed: "535.261.04"
+    affected: "All versions prior to and including vGPU 16.10"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5670/5670.md
+    checked: 2026-12-30
+  - component: vgpu-manager
+    branch: "535"
+    cves: [CVE-2025-33219, CVE-2025-33220]
+    fixed: "535.288.01"
+    affected: "All versions prior to and including vGPU software 16.12"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5747/5747.md
+    checked: 2026-12-30
+  - component: vgpu-manager
+    branch: "535"
+    cves: [CVE-2026-24187, CVE-2026-24192, CVE-2026-24199, CVE-2026-24201]
+    fixed: "535.309.01"
+    affected: "All versions prior to and including vGPU 16.13"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5821/5821.md
+    checked: 2026-12-30
+  - component: vgpu-manager
+    branch: "550"
+    cves: [CVE-2024-0131, CVE-2024-0146, CVE-2024-0147, CVE-2024-0149,
+      CVE-2024-0150, CVE-2024-53881]
+    fixed: "550.144.02"
+    affected: "All versions up to and including vGPU 17.4"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5614/5614.md
+    checked: 2026-12-30
+  - component: vgpu-manager
+    branch: "550"
+    cves: [CVE-2025-23245, CVE-2025-23246]
+    fixed: "550.163.02"
+    affected: "All versions prior to and including vGPU 17.5"
+    severity: medium
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5630/5630.md
+    checked: 2026-12-30
+  - component: vgpu-manager
+    branch: "570"
+    cves: [CVE-2025-23245, CVE-2025-23246]
+    fixed: "570.133.10"
+    affected: "All versions prior to and including vGPU 18.0"
+    severity: medium
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5630/5630.md
+    checked: 2026-12-30
+  - component: vgpu-manager
+    branch: "570"
+    cves: [CVE-2025-23277, CVE-2025-23278, CVE-2025-23279, CVE-2025-23283,
+      CVE-2025-23284, CVE-2025-23285, CVE-2025-23286, CVE-2025-23290]
+    fixed: "570.172.07"
+    affected: "All versions prior to and including vGPU 18.3"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5670/5670.md
+    checked: 2026-12-30
+  - component: vgpu-manager
+    branch: "570"
+    cves: [CVE-2025-23282, CVE-2025-23300, CVE-2025-23332, CVE-2025-23352]
+    fixed: "570.195.02"
+    affected: "All versions prior to and including vGPU 18.4"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5703/5703.md
+    checked: 2026-12-30
+  - component: vgpu-manager
+    branch: "570"
+    cves: [CVE-2025-33219, CVE-2025-33220]
+    fixed: "570.211.01"
+    affected: "All versions prior to and including vGPU software 18.5"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5747/5747.md
+    checked: 2026-12-30
+  - component: vgpu-manager
+    branch: "580"
+    cves: [CVE-2025-23282, CVE-2025-23300, CVE-2025-23332, CVE-2025-23352]
+    fixed: "580.95.02"
+    affected: "All versions prior to and including vGPU 19.1"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2025/5703/5703.md
+    checked: 2026-12-30
+  # The table of 5747 gives 580.129.08 for vGPU 19.4. Bulletin 5821 and the
+  # release notes of vGPU 19 say 580.126.08, which is used here.
+  - component: vgpu-manager
+    branch: "580"
+    cves: [CVE-2025-33219, CVE-2025-33220]
+    fixed: "580.126.08"
+    affected: "All versions prior to and including vGPU software 19.3"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5747/5747.md
+    checked: 2026-12-30
+  - component: vgpu-manager
+    branch: "580"
+    cves: [CVE-2026-24187, CVE-2026-24192, CVE-2026-24197, CVE-2026-24199,
+      CVE-2026-24201]
+    fixed: "580.159.01"
+    affected: "All versions prior to and including vGPU 19.4"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5821/5821.md
+    checked: 2026-12-30
+  - component: vgpu-manager
+    branch: "580"
+    cves: [CVE-2026-47489, CVE-2026-47492, CVE-2026-47493, CVE-2026-47495,
+      CVE-2026-47496, CVE-2026-47497, CVE-2026-47498, CVE-2026-47499,
+      CVE-2026-47500, CVE-2026-47501, CVE-2026-47503, CVE-2026-47507,
+      CVE-2026-47508, CVE-2026-47517, CVE-2026-47519, CVE-2026-47520,
+      CVE-2026-47521, CVE-2026-47523, CVE-2026-47528, CVE-2026-47534,
+      CVE-2026-47535, CVE-2026-47536, CVE-2026-47539, CVE-2026-47540,
+      CVE-2026-47541, CVE-2026-47544, CVE-2026-47545, CVE-2026-47548,
+      CVE-2026-47549, CVE-2026-47551, CVE-2026-47552, CVE-2026-47555,
+      CVE-2026-47557, CVE-2026-47561, CVE-2026-47562, CVE-2026-47563,
+      CVE-2026-47566, CVE-2026-47567, CVE-2026-47568, CVE-2026-47569,
+      CVE-2026-47574, CVE-2026-47591, CVE-2026-47592, CVE-2026-47594,
+      CVE-2026-47598, CVE-2026-47602, CVE-2026-47603, CVE-2026-47604]
+    fixed: "580.178.05"
+    affected: "All versions prior to and including vGPU 19.5"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5861/5861.md
+    checked: 2026-12-30
+  - component: vgpu-manager
+    branch: "595"
+    cves: [CVE-2026-24187, CVE-2026-24192, CVE-2026-24197, CVE-2026-24201]
+    fixed: "595.71.03"
+    affected: "All versions prior to and including vGPU 20.0"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5821/5821.md
+    checked: 2026-12-30
+  - component: vgpu-manager
+    branch: "595"
+    cves: [CVE-2026-47489, CVE-2026-47492, CVE-2026-47493, CVE-2026-47495,
+      CVE-2026-47496, CVE-2026-47497, CVE-2026-47498, CVE-2026-47499,
+      CVE-2026-47500, CVE-2026-47501, CVE-2026-47503, CVE-2026-47507,
+      CVE-2026-47508, CVE-2026-47517, CVE-2026-47519, CVE-2026-47520,
+      CVE-2026-47521, CVE-2026-47523, CVE-2026-47528, CVE-2026-47534,
+      CVE-2026-47535, CVE-2026-47536, CVE-2026-47539, CVE-2026-47540,
+      CVE-2026-47541, CVE-2026-47544, CVE-2026-47545, CVE-2026-47548,
+      CVE-2026-47549, CVE-2026-47551, CVE-2026-47552, CVE-2026-47555,
+      CVE-2026-47557, CVE-2026-47561, CVE-2026-47562, CVE-2026-47563,
+      CVE-2026-47566, CVE-2026-47567, CVE-2026-47568, CVE-2026-47569,
+      CVE-2026-47574, CVE-2026-47591, CVE-2026-47592, CVE-2026-47594,
+      CVE-2026-47598, CVE-2026-47602, CVE-2026-47603, CVE-2026-47604]
+    fixed: "595.91.04"
+    affected: "All versions prior to and including vGPU 20.1"
+    severity: high
+    source: https://github.com/NVIDIA/product-security/blob/main/2026/5861/5861.md
+    checked: 2026-12-30

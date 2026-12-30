@@ -33,6 +33,7 @@ const (
 	ContainerToolkit = "container-toolkit"
 	GPUOperator      = "gpu-operator"
 	GPUDriver        = "gpu-driver"
+	VGPUManager      = "vgpu-manager"
 	KAIScheduler     = "kai-scheduler"
 	Slurm            = "slurm"
 	VLLM             = "vllm"
@@ -56,7 +57,8 @@ const (
 
 var components = []string{ContainerToolkit, GPUOperator, GPUDriver, KAIScheduler, Slurm,
 	VLLM, SGLang, Triton, Dynamo, YuniKorn, Volcano, ArgoWorkflows,
-	Containerd, CRIO, DCGM, DCGMExporter, Ray, KubeflowPipelines, ModelRegistry, KubeVirt, NVSentinel}
+	Containerd, CRIO, DCGM, DCGMExporter, Ray, KubeflowPipelines, ModelRegistry, KubeVirt, NVSentinel,
+	VGPUManager}
 
 // Advisory is one fix: the versions older than Fixed (on Branch, when set, or
 // not older than From) have the flaws in CVEs. An id is a CVE id, or the
@@ -326,6 +328,12 @@ func (db *DB) Match(component, raw string) Result {
 	v, ok := ParseVersion(WithoutCommit(component, raw))
 	if !ok {
 		return Result{Reason: "not a readable version"}
+	}
+	// A Linux vGPU Manager has three numbers and a driver branch of three
+	// digits. A Windows host reports two, as in 582.51, and a custom tag such
+	// as 2026.01.01 would otherwise count as newer than every branch.
+	if component == VGPUManager && (len(v.Parts) != 3 || v.Parts[0] < 100 || v.Parts[0] > 999) {
+		return Result{Reason: "not a Linux version"}
 	}
 	b, branched := db.Branches[component]
 	var matches []Advisory

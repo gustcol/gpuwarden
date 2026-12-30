@@ -98,6 +98,7 @@ var checkIDs = []string{
 	"checkpoint-restore", "driver-params", "monitoring-ports", "leftover-processes", "leftover-gpu", "leftover-shm",
 	"cc-cpu-host", "cc-cpu-guest", "cc-host-memory", "cc-iommu-mode", "cc-kata-config",
 	"cc-gpu-binding", "cc-gpu-state", "cc-swap", "cc-disk", "gpu-memory", "gpu-iommu",
+	"vgpu-manager",
 }
 
 // IDs lists the checks in the order they are reported.
@@ -130,6 +131,7 @@ func Run(opt Options) Report {
 		"cc-disk":              h.ccDisk,
 		"gpu-memory":           h.gpuMemory,
 		"gpu-iommu":            h.gpuIOMMU,
+		"vgpu-manager":         h.vgpuManager,
 	}
 	checks := make([]check, 0, len(checkIDs))
 	for _, id := range checkIDs {

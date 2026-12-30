@@ -350,7 +350,7 @@ func evaluate(ctx context.Context, rs []Rule, resources []model.Resource, opts O
 		}
 		if rule.Check == "gpu-vulnerable-version" {
 			// Reads platform namespaces and reports once for the cluster.
-			sc.versions = buildVersionReport(resources, sc.looksPlatform, sc.declared)
+			sc.versions = buildVersionReport(resources, sc.looksPlatform, sc.provenPlatform(resources), sc.declared)
 			ts = sc.versions.anchors
 		}
 		for _, res := range ts {
