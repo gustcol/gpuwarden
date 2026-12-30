@@ -16,6 +16,16 @@ the text of the GitHub release. The version rules are in
   WARNING too, where they were a note on an OK result. If both go to the same
   virtual machine this is fine: skip the check with `--skip gpu-iommu`.
 
+### Added
+
+- `gpuwarden scan --libvirt-dir` and `scan --proxmox-dir` check the saved
+  settings of the virtual machines of one KVM host: IOMMU groups and writable
+  disks shared by two tenants, confinement and user of QEMU, an open QEMU
+  monitor, 3D graphics, machine types, extra QEMU options and open VNC or SPICE
+  (GPW-401 to 409). An optional `vms.txt` names the VMs of the host, so that a
+  VM that was not saved is noticed. See [KVM and Proxmox hosts](docs/GUIDE.md#kvm-and-proxmox-hosts).
+  They were tried on made-up files only, not on files from a real host.
+
 ### Changed
 
 - `node-check`: `gpu-iommu` judges GPUs bound to VFIO from `/sys` alone, warns

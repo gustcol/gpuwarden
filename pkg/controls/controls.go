@@ -273,7 +273,7 @@ func (m Map) notes() []string {
 // builtin is every rule of every catalogue in the binary.
 func builtin() ([]rules.Rule, error) {
 	var all []rules.Rule
-	for _, load := range []func() ([]rules.Rule, error){rules.Default, rules.DefaultSlurm, rules.DefaultFabric, rules.DefaultUFM, rules.DefaultNFS, rules.DefaultLustre, rules.DefaultNVLink, rules.DefaultBlueField, rules.DefaultSlurmKeys} {
+	for _, load := range []func() ([]rules.Rule, error){rules.Default, rules.DefaultSlurm, rules.DefaultFabric, rules.DefaultUFM, rules.DefaultNFS, rules.DefaultLustre, rules.DefaultNVLink, rules.DefaultKVM, rules.DefaultBlueField, rules.DefaultSlurmKeys} {
 		rs, err := load()
 		if err != nil {
 			return nil, err

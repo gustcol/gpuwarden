@@ -31,6 +31,10 @@ rule details and known limits.
   against a real UFM.
 - `gpuwarden scan --nfs-dir` checks the export list saved from a Linux NFS
   server, see [NFS exports](#nfs-exports) below.
+- `gpuwarden scan --libvirt-dir` and `scan --proxmox-dir` check the saved
+  settings of the virtual machines on a KVM host, see
+  [KVM and Proxmox hosts](#kvm-and-proxmox-hosts). They were tried on made-up
+  files only.
 - Three more kinds of saved files. `scan --nvlink-dir` checks the NVLink
   partitions of a rack-scale system ([NVLink partitions](#nvlink-partitions)),
   `scan --lustre-dir` the settings of Lustre servers
@@ -4092,6 +4096,156 @@ The layout is the one of the
 [GB200 NVL partition guide](https://docs.nvidia.com/multi-node-nvlink-systems/partition-guide-v1-2.pdf),
 section 4.2. Other NVOS releases may print more, and what is not understood
 leaves the scan incomplete.
+
+## KVM and Proxmox hosts
+
+`scan --libvirt-dir` and `scan --proxmox-dir` read the saved settings of the
+virtual machines of one host and report what weakens the separation between
+tenants. They never contact the host.
+
+This was built from the documentation of libvirt, QEMU and Proxmox VE and tried
+on made-up files only. It has not run on files saved from a real libvirt or
+Proxmox VE host. Check the first results against the host yourself.
+
+On a libvirt host, save the XML of each running VM and the IOMMU group of each
+device:
+
+```bash
+mkdir host1
+virsh -c qemu:///system list --uuid > host1/vms.txt
+while read -r vm; do
+  [ -n "$vm" ] && virsh -c qemu:///system dumpxml "$vm" > "host1/$vm.xml"
+done < host1/vms.txt
+for d in /sys/kernel/iommu_groups/*/devices/*; do
+  g=${d%/devices/*}
+  echo "${d##*/} ${g##*/}"
+done > host1/iommu.txt
+```
+
+Do not add `--security-info` to `virsh dumpxml`. It writes passwords into the
+file.
+
+On a Proxmox VE host, save the configuration of each VM, without the cloud-init
+password, and `iommu.txt` as above:
+
+```bash
+for f in /etc/pve/qemu-server/*.conf; do
+  grep -v '^cipassword:' "$f" > "host1/${f##*/}"
+done
+qm list | awk 'NR > 1 {print $1}' > host1/vms.txt
+```
+
+`vms.txt` is optional and lists the VMs of the host, one UUID or ID per line.
+A VM listed there with no file in the folder leaves every rule not judged, and
+so does a list that is empty or lacks a VM that has a file. If you save stopped
+libvirt VMs too, make the list with `virsh list --all --uuid`.
+Without it, a VM whose file was not saved goes unnoticed: the scan only notes
+entries of `tenants.yaml` that match no VM.
+
+QEMU options in `args` or `qemu:commandline` can hold secrets too, so keep the
+folder private. A finding names an option and never its value.
+
+Add a `tenants.yaml` that says whose each VM is. A libvirt VM is named by its
+UUID and a Proxmox VM by its ID. Names are not accepted, because a tenant can
+often choose the name of a VM.
+
+```yaml
+tenants:
+  team-a:
+    - uuid: "00000000-0000-4000-8000-000000000001"   # libvirt
+  team-b:
+    - uuid: "00000000-0000-4000-8000-000000000002"
+infrastructure:                                      # VMs that are no tenant's
+  - uuid: "00000000-0000-4000-8000-000000000003"
+```
+
+For Proxmox the entries are `- id: "101"`. Then scan each folder:
+
+```bash
+gpuwarden scan --libvirt-dir ./host1
+gpuwarden scan --proxmox-dir ./host2
+```
+
+| Rule | Severity | What it reports |
+|---|---|---|
+| GPW-401 | high | Devices of one IOMMU group set up for VMs of two tenants |
+| GPW-402 | high | A tenant VM without SELinux or AppArmor confinement (libvirt only) |
+| GPW-403 | high | QEMU runs as root (libvirt only) |
+| GPW-404 | critical, high on loopback | A QEMU monitor on TCP or UDP without both TLS and client authorization. A monitor on TCP on a loopback address is rated high, since only the host itself reaches it |
+| GPW-405 | high | A tenant VM with a virtio GPU with 3D acceleration |
+| GPW-406 | medium | A tenant VM without KVM, or with a machine type that QEMU's security policy does not cover |
+| GPW-407 | low to high | QEMU options given past libvirt or Proxmox (`qemu:commandline`, `args`). Medium when they give the VM disks, folders, network or host devices, high when they open the GDB stub over the network |
+| GPW-408 | medium | VNC or SPICE on all addresses without a password or TLS |
+| GPW-409 | high | A writable disk or shared folder used by VMs of two tenants |
+
+The rules for tenant VMs (GPW-402, 405 and 406) leave out VMs listed under
+`infrastructure`. A VM that is in no list is judged like a tenant's, and the
+scan is incomplete because nothing says whose disks and devices it shares.
+
+Proxmox VE starts QEMU as root on every VM. The scan says so once for the host
+and reports no GPW-403 per VM.
+
+What the scan does not understand is reported as not judged, for the rules it
+could matter to, and never as clean. The scan is then incomplete (exit 3
+without findings at or above `--fail-on`). Among other things, that happens
+when:
+
+- no VM was read, a VM in `vms.txt` has no file, or a file is not a saved VM,
+  is too large or is not well formed (XML with a document type declaration is
+  refused)
+- `tenants.yaml` is missing or not understood, a tenant has no entry, or a VM
+  is in no list
+- a VM has a PCI device and `iommu.txt` is missing, cut off or does not list it,
+  or Proxmox names the device by a resource mapping
+- a libvirt VM was not running, so it has no label yet, or its SELinux or
+  AppArmor label is missing or is not one sVirt gives (`svirt_...` types,
+  `libvirt-` profiles) or a plainly unconfined one
+- VNC or SPICE of a libvirt VM listens on all addresses and the XML does not
+  show a password, or the XML does not say which address it listens on.
+  `virsh dumpxml` leaves passwords out, and TLS for VNC is set in `qemu.conf`,
+  so the scan can't tell
+- a Proxmox VM sets another `arch` than x86_64 and no `kvm`, since the default
+  for `kvm` depends on the host
+- `qemu:commandline` or `args` holds an option or value the scan does not know,
+  `-readconfig`, `-set`, a disk or device written as JSON, or storage named
+  without a path, such as an `rbd:` name or `-blockdev` on a network
+- a VM gets a SCSI device of the host, or a disk, folder or host device of a
+  kind that is not listed above
+- one `rbd` image is named with different server lists
+- the `-blockdev` nodes of a VM can't be put together: a node names one that is
+  not there, two have one name, or they form a loop
+
+Not covered:
+
+- Whether the saved files are current. Without `vms.txt`, also whether every VM
+  of the host was saved.
+- VMs that are not running on a libvirt host. A disk or device they are set up
+  to use is not compared unless their XML is saved.
+- Proxmox templates, which can't be started, and snapshots and pending changes.
+- SELinux or AppArmor confinement on Proxmox VE, and whether SELinux is
+  enforcing on a libvirt host.
+- Mediated devices such as vGPU (`mdev`), USB passthrough, and network
+  interfaces that libvirt takes from a pool of virtual functions.
+- Shared memory between VMs, and a disk that infrastructure VMs and tenant VMs
+  share. Both are noted.
+- Paths are compared as written. Two paths to one disk, a Proxmox volume and
+  its device node, or the host path behind a `virtiofs` mapping are not matched
+  with each other. Disks of VMs on different hosts are not compared.
+- A `-blockdev` node that no other node uses counts as writable without
+  `read-only=on`. A node used only through `backing=` or by read-only nodes does
+  not, so a base image that VMs share is not reported. Writes that a later
+  command to QEMU allows, such as a block commit, are not seen.
+- ACS on PCI bridges, KSM, the permissions of the libvirt socket and of
+  `/dev/vfio`, and the metadata service below the VM.
+- What `qm showcmd` prints, and QEMU processes themselves.
+
+The sources are QEMU's
+[security chapter](https://www.qemu.org/docs/master/system/security.html),
+the libvirt [domain XML format](https://libvirt.org/formatdomain.html) and
+[QEMU driver](https://libvirt.org/drvqemu.html), the
+[GDB stub](https://www.qemu.org/docs/master/system/gdb.html) page,
+[VFIO](https://docs.kernel.org/driver-api/vfio.html) on IOMMU groups and the
+Proxmox VE [qm.conf manual](https://pve.proxmox.com/pve-docs/qm.conf.5.html).
 
 ## BlueField cards
 

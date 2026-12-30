@@ -174,6 +174,8 @@ func TestEveryScanFlagIsReadOrRefused(t *testing.T) {
 		"nfs-dir":       saved("nfs-dir", fixtures+"/nfs/bad"),
 		"lustre-dir":    saved("lustre-dir", fixtures+"/lustre/bad"),
 		"nvlink-dir":    saved("nvlink-dir", nvlink),
+		"libvirt-dir":   saved("libvirt-dir", fixtures+"/libvirt/bad"),
+		"proxmox-dir":   saved("proxmox-dir", fixtures+"/proxmox/bad"),
 		"bluefield-dir": saved("bluefield-dir", fixtures+"/bluefield/bad"),
 	}
 	every := []string{}
@@ -208,6 +210,8 @@ func TestEveryScanFlagIsReadOrRefused(t *testing.T) {
 		"nfs-dir":       v([]string{"nfs-dir"}, "--nfs-dir", fixtures+"/nfs/good"),
 		"lustre-dir":    v([]string{"lustre-dir"}, "--lustre-dir", fixtures+"/lustre/good"),
 		"nvlink-dir":    v([]string{"nvlink-dir"}, "--nvlink-dir", missing),
+		"libvirt-dir":   v([]string{"libvirt-dir"}, "--libvirt-dir", fixtures+"/libvirt/good"),
+		"proxmox-dir":   v([]string{"proxmox-dir"}, "--proxmox-dir", fixtures+"/proxmox/good"),
 		"bluefield-dir": v([]string{"bluefield-dir"}, "--bluefield-dir", fixtures+"/bluefield/good"),
 
 		// Read by every scan.

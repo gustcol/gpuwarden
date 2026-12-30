@@ -1,0 +1,75 @@
+# GPUWarden rule catalogue for KVM hosts (gpuwarden scan --libvirt-dir and
+# --proxmox-dir). Same format as catalogue.yaml; every rule here is for
+# platform kvm.
+rules:
+  - id: GPW-401
+    title: VMs of two tenants hold devices of one IOMMU group
+    severity: high
+    check: kvm-iommu-group
+    platforms: [kvm]
+    controls: ["tenant-isolation/gpu"]
+    remediation: Give all devices of one IOMMU group to one tenant only. If they have to be split, move the cards to slots or a board where the IOMMU separates them (PCIe Access Control Services on the bridges above), check the groups again under /sys/kernel/iommu_groups, and reset each device before it changes tenant.
+
+  - id: GPW-402
+    title: Tenant VM runs without SELinux or AppArmor confinement
+    severity: high
+    check: kvm-unconfined
+    platforms: [kvm]
+    controls: ["tenant-isolation/process"]
+    remediation: Turn on the SELinux or AppArmor driver of libvirt (security_driver in /etc/libvirt/qemu.conf), remove seclabel type none from the domain, and start the VM again.
+
+  - id: GPW-403
+    title: QEMU runs as root
+    severity: high
+    check: kvm-qemu-root
+    platforms: [kvm]
+    controls: ["tenant-isolation/privilege"]
+    remediation: Run QEMU as an unprivileged user (user and group in /etc/libvirt/qemu.conf, and no DAC seclabel that names root), and start the VM again.
+
+  - id: GPW-404
+    title: QEMU monitor is reachable over the network
+    severity: critical
+    check: kvm-monitor-tcp
+    platforms: [kvm]
+    controls: ["tenant-isolation/access"]
+    remediation: Remove the option that opens the monitor. If a monitor is needed, use a UNIX socket on the host. QEMU says TCP is only fit with both TLS encryption and authorization of the client.
+
+  - id: GPW-405
+    title: Tenant VM has a virtio GPU with 3D acceleration
+    severity: high
+    check: kvm-gpu-3d
+    platforms: [kvm]
+    controls: ["tenant-isolation/gpu"]
+    remediation: Turn 3D acceleration off for tenant VMs (accel3d in libvirt, vga virtio-gl in Proxmox), or give the VM a whole GPU or a vGPU instead.
+
+  - id: GPW-406
+    title: Tenant VM uses a machine type or accelerator outside QEMU's security policy
+    severity: medium
+    check: kvm-machine
+    platforms: [kvm]
+    controls: ["tenant-isolation/process"]
+    remediation: Run tenant VMs with KVM and a machine type that QEMU's security policy covers (pc or q35 on x86, virt on aarch64).
+
+  - id: GPW-407
+    title: VM passes its own options to QEMU
+    severity: low
+    check: kvm-qemu-options
+    platforms: [kvm]
+    controls: ["tenant-isolation/process"]
+    remediation: Use the settings of libvirt or Proxmox instead of qemu:commandline or args, so that the manager can check and confine what the VM gets. Review the options that stay.
+
+  - id: GPW-408
+    title: VNC or SPICE is open on all addresses
+    severity: medium
+    check: kvm-remote-display
+    platforms: [kvm]
+    controls: ["tenant-isolation/access"]
+    remediation: Listen on 127.0.0.1 or a UNIX socket, or require a password and TLS.
+
+  - id: GPW-409
+    title: VMs of two tenants share a writable disk or folder
+    severity: high
+    check: kvm-shared-storage
+    platforms: [kvm]
+    controls: ["tenant-isolation/storage"]
+    remediation: Give each tenant its own disks and folders. What has to be shared should be read only for every VM that uses it.

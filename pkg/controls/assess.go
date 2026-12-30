@@ -299,7 +299,7 @@ const noNamespaceNote = "This file does not say whether the scan was limited wit
 
 // hasNamespaces says whether a scan of this kind can be limited by namespace.
 func hasNamespaces(r report.Report) bool {
-	return r.Platform != rules.PlatformSlurm && r.Platform != rules.PlatformFabric && r.Platform != rules.PlatformNFS && r.Platform != rules.PlatformLustre && r.Platform != rules.PlatformNVLink && r.Platform != rules.PlatformBlueField
+	return r.Platform != rules.PlatformSlurm && r.Platform != rules.PlatformFabric && r.Platform != rules.PlatformNFS && r.Platform != rules.PlatformLustre && r.Platform != rules.PlatformNVLink && r.Platform != rules.PlatformBlueField && r.Platform != rules.PlatformKVM
 }
 
 // narrowed says why the scan did not judge all it could have, when the

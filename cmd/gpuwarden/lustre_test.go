@@ -48,7 +48,7 @@ func TestScanLustreDir(t *testing.T) {
 // --kubelet-config is refused with every saved source, not ignored.
 func TestKubeletConfigWithSavedSources(t *testing.T) {
 	dir := t.TempDir()
-	for _, source := range []string{"--slurm-dir", "--fabric-dir", "--ufm-dir", "--nfs-dir", "--lustre-dir", "--nvlink-dir", "--bluefield-dir"} {
+	for _, source := range []string{"--slurm-dir", "--fabric-dir", "--ufm-dir", "--nfs-dir", "--lustre-dir", "--nvlink-dir", "--bluefield-dir", "--libvirt-dir", "--proxmox-dir"} {
 		args := []string{"scan", source, dir, "--kubelet-config", dir}
 		code, _, errOut := capture(t, func() int { return run(args) })
 		if code != 2 || !strings.Contains(errOut, "--kubelet-config goes with --dir or --live") {
@@ -61,7 +61,7 @@ func TestKubeletConfigWithSavedSources(t *testing.T) {
 // So are the tenant flags, which only a Kubernetes scan reads.
 func TestSavedSourcesTogether(t *testing.T) {
 	dir := t.TempDir()
-	sources := []string{"--slurm-dir", "--fabric-dir", "--ufm-dir", "--nfs-dir", "--lustre-dir", "--nvlink-dir", "--bluefield-dir"}
+	sources := []string{"--slurm-dir", "--fabric-dir", "--ufm-dir", "--nfs-dir", "--lustre-dir", "--nvlink-dir", "--bluefield-dir", "--libvirt-dir", "--proxmox-dir"}
 	for i, one := range sources {
 		for _, two := range append(sources[i+1:], "--tenant-label") {
 			args := []string{"scan", one, dir, two, dir}
