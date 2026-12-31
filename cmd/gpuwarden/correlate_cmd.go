@@ -34,10 +34,11 @@ const correlateUsage = `usage: gpuwarden correlate [--telemetry <agent.jsonl>]..
                            [--gpu-constrained-nodes list]
                            [--skew 30s] [--sacct-tz UTC] [--sacct-span S/E] [--slurm-metrics <file>]... [--platform-tenants a,b] [--slurm-nodes list] [--host-allow /path,name]
                            [--platform-namespaces a,b]
-                           [--known-peers addr,addr:port] [--min-rounds 3] [--outflow-gib 5]
+                           [--from T] [--to T] [--known-peers addr,addr:port] [--min-rounds 3] [--outflow-gib 5]
                            [--lists <lists.yaml>]... [--rdma <rdma.jsonl>]...
                            [--format text|json] [--json <file>] [--ocsf <file>] [--fail-on low|medium|high] [--allow-skipped]
                            [--metrics <file> [--metrics-namespaces]]
+       gpuwarden correlate --follow --telemetry <agent.jsonl>... [--state <file>] [--ocsf <file>] (--help for the rest)
 
 Joins saved records from four layers and runs the cross-layer rules XLR-001 to
 XLR-005 (docs/CORRELATE.md), XLR-006 when --lists holds GPU shares, XLR-007 and
@@ -48,6 +49,8 @@ required. Every input flag may be repeated.
 
   --telemetry  agent telemetry (JSON lines of gpuwarden agent): pod inventory (scheduler
                layer), gpu_usage (gpu layer), gpu_process (host layer)
+  --from, --to judge only the telemetry of this stretch (RFC 3339 times), as for a gap that
+               --follow named. Only with --telemetry.
   --sacct      file of deploy/slurm/gpuwarden-sacct-export.sh, which states its own period,
                or saved output of: sacct -a -D -X -P -o ` + correlate.SacctFormat + `,Cluster
   --sacct-span <start>/<end>, the values given to sacct -S and -E, once for each --sacct file
@@ -122,6 +125,9 @@ Exit codes:
      time, or records could not be judged). --allow-skipped accepts that, unless no rule ran at all.`
 
 func runCorrelate(args []string) (code int) {
+	if wantsFollow(args) {
+		return runFollow(args)
+	}
 	fs := flag.NewFlagSet("correlate", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var telem multiFlag
@@ -166,6 +172,7 @@ func runCorrelate(args []string) (code int) {
 	allowSkipped := fs.Bool("allow-skipped", false, "")
 	outflowGiB := fs.Float64("outflow-gib", float64(d.OutflowBytes)/(1<<30), "")
 	minRounds := fs.Int("min-rounds", d.MinRounds, "")
+	stretch := stretchFlags(fs)
 	metrics := metricsFlags(fs, "correlate")
 	defer func() { code = metrics.finish(code) }()
 	if err := fs.Parse(args); err != nil {
@@ -200,6 +207,11 @@ func runCorrelate(args []string) (code int) {
 			fmt.Fprintln(os.Stderr, "error: --fail-on must be low, medium or high (leave it out to never fail on findings)")
 			return 2
 		}
+	}
+	from, to, err := stretch.times(len(sacct) + len(flows) + len(rdmaFiles) + len(eventFiles) + len(collections))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		return 2
 	}
 	loc, err := time.LoadLocation(*tz)
 	if err != nil {
@@ -417,6 +429,7 @@ func runCorrelate(args []string) (code int) {
 		}
 	}
 	collectionIncomplete := runs.load(ds, once, os.Stderr)
+	ds.Between(from, to)
 	rep := correlate.Analyze(ds, cfg)
 	if *historyPath != "" {
 		ds.PruneHistory(cfg.History, time.Duration(*historyDays)*24*time.Hour, time.Now())

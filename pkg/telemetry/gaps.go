@@ -26,28 +26,74 @@ type Gaps struct {
 // ProcGaps reads the /proc states of recs. A state other than "ok" counts,
 // also one this version does not know.
 func ProcGaps(recs []Record) Gaps {
-	type round struct {
-		node string
-		t    int64
+	var v ProcView
+	for i := range recs {
+		v.Add(&recs[i])
 	}
-	rounds := map[round]bool{}
-	nodes, pods := map[string]bool{}, map[string]bool{}
-	var g Gaps
-	for _, r := range recs {
-		if r.Type != TypeSourceState || r.Source != SourceProc || r.State == StateOK {
-			continue
-		}
-		rounds[round{r.Node, r.Time.UnixNano()}] = true
-		nodes[r.Node] = true
-		g.MaxUnreadable = max(g.MaxUnreadable, r.UnreadableProcesses)
-		if r.Pod != "" {
-			pods[r.Namespace+"/"+r.Pod] = true
-		}
+	return v.Gaps()
+}
+
+// ProcView takes records one at a time and says what ProcGaps and NoStateNote
+// say, for a caller that would else have to copy its records.
+type ProcView struct {
+	rounds        map[procRound]bool
+	nodes, pods   map[string]bool
+	procs, stated map[string]bool // nodes with process records, and with a state
+	most          int
+}
+
+type procRound struct {
+	node string
+	t    int64
+}
+
+// Add takes one record of any type.
+func (v *ProcView) Add(r *Record) {
+	if v.rounds == nil {
+		v.rounds, v.nodes, v.pods = map[procRound]bool{}, map[string]bool{}, map[string]bool{}
+		v.procs, v.stated = map[string]bool{}, map[string]bool{}
 	}
-	g.Rounds = len(rounds)
-	g.Nodes, g.Pods = slices.Sorted(maps.Keys(nodes)), slices.Sorted(maps.Keys(pods))
+	switch {
+	case r.Type == TypeGPUProcess:
+		v.procs[r.Node] = true
+		return
+	case r.Type != TypeSourceState || r.Source != SourceProc:
+		return
+	}
+	v.stated[r.Node] = true
+	if r.State == StateOK {
+		return
+	}
+	v.rounds[procRound{r.Node, r.Time.UnixNano()}] = true
+	v.nodes[r.Node] = true
+	v.most = max(v.most, r.UnreadableProcesses)
+	if r.Pod != "" {
+		v.pods[r.Namespace+"/"+r.Pod] = true
+	}
+}
+
+// Gaps is what ProcGaps says of the records added.
+func (v *ProcView) Gaps() Gaps {
+	g := Gaps{Rounds: len(v.rounds), MaxUnreadable: v.most}
+	g.Nodes, g.Pods = slices.Sorted(maps.Keys(v.nodes)), slices.Sorted(maps.Keys(v.pods))
 	slices.SortStableFunc(g.Pods, func(a, b string) int { return platformRank(a) - platformRank(b) })
 	return g
+}
+
+// NoStateNote is what NoStateNote says of the records added.
+func (v *ProcView) NoStateNote() string {
+	return noStateNote(v.withoutState())
+}
+
+func (v *ProcView) withoutState() []string {
+	var out []string
+	for node := range v.procs {
+		if !v.stated[node] {
+			out = append(out, node)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // String is one sentence for a report, empty when there is no gap. The names
@@ -111,23 +157,20 @@ func platformRank(pod string) int {
 // NodesWithoutState are the nodes with process records and no /proc state at
 // all: recordings of an agent before 0.2.0, sorted.
 func NodesWithoutState(recs []Record) []string {
-	procs, stated := map[string]bool{}, map[string]bool{}
-	for _, r := range recs {
-		switch {
-		case r.Type == TypeGPUProcess:
-			procs[r.Node] = true
-		case r.Type == TypeSourceState && r.Source == SourceProc:
-			stated[r.Node] = true
-		}
+	var v ProcView
+	for i := range recs {
+		v.Add(&recs[i])
 	}
-	maps.DeleteFunc(procs, func(node string, _ bool) bool { return stated[node] })
-	return slices.Sorted(maps.Keys(procs))
+	return v.withoutState()
 }
 
 // NoStateNote is one sentence about NodesWithoutState, empty when there is
 // none.
 func NoStateNote(recs []Record) string {
-	nodes := NodesWithoutState(recs)
+	return noStateNote(NodesWithoutState(recs))
+}
+
+func noStateNote(nodes []string) string {
 	if len(nodes) == 0 {
 		return ""
 	}

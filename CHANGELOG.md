@@ -81,6 +81,14 @@ the text of the GitHub release. The version rules are in
   That last setup was measured with an exporter pod written by hand. The
   script's own step for it has not run on a GPU yet
   ([results](docs/GPU-LAB.md#shared-gpu-results)).
+- `gpuwarden correlate --follow` reads agent telemetry as it arrives and raises
+  XLR-001 findings within minutes. Kubernetes only, and only XLR-001. New
+  alerts, `GPUWardenFollowStopped` and `GPUWardenFollowBehind`, fire when the
+  follower stops or falls behind. Size it by the records of the window, see
+  docs/CORRELATE.md; a run that does not fit says what to set. The default
+  limit is 1.5 million records. Not tried on a real cluster.
+- `gpuwarden correlate` takes `--from` and `--to` with `--telemetry`, to judge
+  one stretch of a recording.
 
 ### Changed
 
@@ -94,6 +102,8 @@ the text of the GitHub release. The version rules are in
   settings it looks before it says that nothing was changed. A second run of a
   script refuses while one works, also when both start at once, and after a
   `kill -9` while the steps of the earlier one still work.
+- `gpuwarden correlate` needs less memory on large recordings: it no longer
+  copies the process and state records to say how far the host view covers.
 
 ### Fixed
 

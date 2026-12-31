@@ -474,6 +474,8 @@ because the exit codes are unchanged. A live scan also reports on
 | `GPUWardenRulePartial` | a rule did not judge everything, also when the run counts as complete |
 | `GPUWardenRunStale` | no new result for three hours |
 | `GPUWardenInputStale` | the newest input record is over three hours old |
+| `GPUWardenFollowStopped` | `correlate --follow` wrote no result for five minutes |
+| `GPUWardenFollowBehind` | what `correlate --follow` has judged is over ten minutes old |
 | `GPUWardenMetricsGone` | a result that was there in the last day is gone |
 | `GPUWardenScanMissing` | there are no scan metrics at all |
 

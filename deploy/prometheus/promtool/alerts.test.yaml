@@ -238,6 +238,32 @@ tests:
         exp_samples:
           - labels: '{alertname="GPUWardenRunStale"}'
             value: 1
+  # A follower that stops: its file stays as it was, and only its age tells.
+  - name: a follower that stopped
+    interval: 1m
+    input_series:
+      - series: 'gpuwarden_last_run_timestamp_seconds{command="scan",job="gpuwarden-exporter",instance="gpuwarden-exporter"}'
+        values: '0+60x30'
+      - series: 'gpuwarden_last_run_timestamp_seconds{command="correlate",job="follow",instance="follow"}'
+        values: '0+60x10 600x20'
+      - series: 'gpuwarden_judged_until_timestamp_seconds{command="correlate",job="follow",instance="follow"}'
+        values: '0+60x10 600x20'
+    promql_expr_test:
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 10m
+        exp_samples: []
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 17m
+        exp_samples:
+          - labels: '{alertname="GPUWardenFollowStopped"}'
+            value: 1
+      - expr: count by (alertname) (ALERTS{alertstate="firing"})
+        eval_time: 27m
+        exp_samples:
+          - labels: '{alertname="GPUWardenFollowBehind"}'
+            value: 1
+          - labels: '{alertname="GPUWardenFollowStopped"}'
+            value: 1
   - name: no metrics at all
     interval: 1m
     input_series:
