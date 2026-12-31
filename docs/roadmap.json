@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-30",
+  "updated": "2026-12-31",
   "phases": [
     {
       "id": "config",
@@ -348,7 +348,7 @@
         {
           "id": "rule-kvm-hosts",
           "title": "Virtual machines on KVM hosts",
-          "summary": "Read saved libvirt and Proxmox settings and report what weakens the wall between tenants: GPUs of two tenants in one IOMMU group, QEMU without confinement, an open QEMU monitor, 3D graphics for tenants. The tenant of a machine can come from OpenStack Nova or Proxmox when you have no list of your own. The scan of saved files with your own tenant list is written and was tried on made-up files only. Planned for 0.7.0.",
+          "summary": "Read saved libvirt and Proxmox settings and report what weakens the wall between tenants: GPUs of two tenants in one IOMMU group, QEMU without confinement, an open QEMU monitor, 3D graphics for tenants. The tenant of a machine can come from OpenStack Nova or Proxmox when you have no list of your own. The scan of saved files with your own tenant list is written and was tried on made-up files only. In 0.7.0.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -357,7 +357,7 @@
         {
           "id": "rule-vgpu-manager",
           "title": "Versions of the NVIDIA vGPU Manager",
-          "summary": "The scan and node-check judge the vGPU Manager on hosts that split a GPU between virtual machines, whose fixed versions differ from those of the ordinary driver. In a Kubernetes cluster inside such machines, a node label shows the host's version. Tried only on made-up data. Still to do: run it on a real vGPU host. Planned for 0.7.0.",
+          "summary": "The scan and node-check judge the vGPU Manager on hosts that split a GPU between virtual machines, whose fixed versions differ from those of the ordinary driver. In a Kubernetes cluster inside such machines, a node label shows the host's version. Tried only on made-up data. Still to do: run it on a real vGPU host. In 0.7.0.",
           "status": "active",
           "scenarios": [],
           "needs": [
@@ -507,7 +507,7 @@
         {
           "id": "probe-metadata",
           "title": "Cloud metadata reachable from a tenant pod",
-          "summary": "A tenant pod tries to read the metadata service of the machine below it, which can hold passwords and keys. The probe says that it answered and never shows what. It runs only when named and is planned for 0.7.0. It was tried against a fake service on a kind cluster with Calico, not on any cloud.",
+          "summary": "A tenant pod tries to read the metadata service of the machine below it, which can hold passwords and keys. The probe says that it answered and never shows what. It runs only when named. In 0.7.0. It was tried against a fake service on a kind cluster with Calico, not on any cloud.",
           "status": "done",
           "scenarios": [],
           "needs": [],
@@ -645,7 +645,7 @@
         {
           "id": "node-kvm",
           "title": "Node check for KVM hosts",
-          "summary": "Check a host that gives GPUs to virtual machines: shared IOMMU groups, PCIe access control, merged memory pages, CPU flaws left open to guests, unsafe VFIO settings, GPUs that can't be reset, and who can open the libvirt and VFIO devices. The checks are on main and not in a release yet. They were tried in a virtual machine with an emulated IOMMU and read only on a server that runs virtual machines, not on a host that passes a GPU to one. Planned for 0.7.0.",
+          "summary": "Check a host that gives GPUs to virtual machines: shared IOMMU groups, PCIe access control, merged memory pages, CPU flaws left open to guests, unsafe VFIO settings, GPUs that can't be reset, and who can open the libvirt and VFIO devices. They were tried in a virtual machine with an emulated IOMMU and read only on a server that runs virtual machines, not on a host that passes a GPU to one. In 0.7.0.",
           "status": "active",
           "scenarios": [],
           "needs": [],
@@ -1456,7 +1456,7 @@
         {
           "id": "streaming",
           "title": "Follow records as they arrive",
-          "summary": "gpuwarden correlate --follow reads the agent's records as they are written, so a finding does not wait for a saved file. It runs XLR-001 (GPU use without an allocation) on Kubernetes only. It was not tried on a real cluster or in a lab. The other rules and Slurm are not in it. Planned for 0.7.0.",
+          "summary": "gpuwarden correlate --follow reads the agent's records as they are written, so a finding does not wait for a saved file. It runs XLR-001 (GPU use without an allocation) on Kubernetes only. It was not tried on a real cluster or in a lab. The other rules and Slurm are not in it. In 0.7.0. Still to do: a run on a lab cluster.",
           "status": "active",
           "scenarios": [
             "S1",

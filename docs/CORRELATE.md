@@ -1071,7 +1071,9 @@ The other things that grow have limits of their own: 10,000 open findings,
 20,000 nodes and as many forgotten ones, 100,000 entries each to fold
 processes and pod states, shared names of two windows at most, one unfinished
 line of up to 1 MiB for each file, one open file for each `--telemetry`, and in
-the metrics the 3 namespaces and 3 nodes with the most records.
+the metrics the 3 namespaces and 3 nodes with the most records. One count has no
+limit: how much each namespace sent in each minute of the window. With 10,000
+namespaces it took about 0.15 GiB.
 
 Measured with records made for the test, on Linux, with 15 second rounds and a
 2 hour window. In turn, each kind of record was the large one: pods without a

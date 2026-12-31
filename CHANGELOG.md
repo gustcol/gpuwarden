@@ -6,6 +6,8 @@ the text of the GitHub release. The version rules are in
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-31
+
 ### Before you upgrade
 
 - `node-check` now judges NVIDIA GPUs bound to VFIO without
@@ -17,22 +19,6 @@ the text of the GitHub release. The version rules are in
   virtual machine this is fine: skip the check with `--skip gpu-iommu`.
 - On a KVM host with an old NVIDIA vGPU Manager, `node-check` now reports
   WARNING. A scan can show a new GPW-056 finding for such a manager too.
-
-### Added
-
-- The NVIDIA vGPU Manager is compared with NVIDIA's own rows for it, which have
-  other numbers than the ordinary driver. `node-check` has a new check,
-  `vgpu-manager`, that knows such a host from `/sys`. GPW-056 reads the version
-  from the GPU Operator's manager pods, DaemonSet or ClusterPolicy, and, in a
-  cluster inside vGPU machines, the version of the host below from a node
-  label. A version that can't be read is listed as not judged, and so is a node
-  labeled for vGPU with no manager in sight. A scan can't see a manager
-  installed by hand on a node without such a label; run `node-check` there. A
-  node that runs a manager pod in a proven platform namespace is no longer
-  compared with the ordinary driver list, and a note names it. A driver finding
-  about a node labeled for vGPU says so and stays. None of this has been tried
-  on a real vGPU host.
-  ([What is judged](docs/GUIDE.md#vgpu-manager)).
 - `node-check` has new checks for hosts that run KVM virtual machines or have
   an NVIDIA GPU bound to VFIO. Such a host can go from exit 0 to:
   - WARNING: kernel samepage merging on or merged pages left (some
@@ -53,6 +39,22 @@ the text of the GitHub release. The version rules are in
     without root judges the other checks as root does.
 
   Leave a check out with `--skip`, for example `--skip kvm-ksm`.
+
+### Added
+
+- The NVIDIA vGPU Manager is compared with NVIDIA's own rows for it, which have
+  other numbers than the ordinary driver. `node-check` has a new check,
+  `vgpu-manager`, that knows such a host from `/sys`. GPW-056 reads the version
+  from the GPU Operator's manager pods, DaemonSet or ClusterPolicy, and, in a
+  cluster inside vGPU machines, the version of the host below from a node
+  label. A version that can't be read is listed as not judged, and so is a node
+  labeled for vGPU with no manager in sight. A scan can't see a manager
+  installed by hand on a node without such a label; run `node-check` there. A
+  node that runs a manager pod in a proven platform namespace is no longer
+  compared with the ordinary driver list, and a note names it. A driver finding
+  about a node labeled for vGPU says so and stays. None of this has been tried
+  on a real vGPU host
+  ([what is judged](docs/GUIDE.md#vgpu-manager)).
 - `node-check`: `kvm-acs`, `kvm-gpu-reset`, `kvm-cpu-mitigations`,
   `kvm-vfio-params`, `kvm-ksm`, `kvm-libvirt-socket` and `kvm-vfio-device`
   check a KVM host. They are not applicable on nodes without virtual machines,
