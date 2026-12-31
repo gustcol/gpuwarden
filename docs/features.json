@@ -72,7 +72,8 @@
           "text": "Reads saved libvirt and Proxmox VE settings and reports what weakens the separation between tenants: shared IOMMU groups and writable disks, unconfined or root QEMU, an open QEMU monitor, 3D graphics and extra QEMU options.",
           "limit": "Tried on made-up files only, not on files from a real host.",
           "doc": "GUIDE.md#kvm-and-proxmox-hosts",
-          "command": "gpuwarden scan --libvirt-dir host1"
+          "command": "gpuwarden scan --libvirt-dir host1",
+          "since": "0.7.0"
         },
         {
           "title": "BlueField cards",
@@ -209,7 +210,8 @@
           "text": "A tenant pod asks the metadata service of the machine below it for its start-up data, which can hold passwords and keys. The probe says what answered, never what it said.",
           "limit": "Runs only when you name it. Tried against a fake service, not on any cloud.",
           "doc": "VERIFY.md#b8-cloud-metadata",
-          "command": "gpuwarden verify b8 --context lab"
+          "command": "gpuwarden verify b8 --context lab",
+          "since": "0.7.0"
         }
       ]
     },
@@ -381,7 +383,8 @@
           "text": "Checks a host that runs virtual machines: PCIe access control above passthrough GPUs, GPUs that can't be reset, CPU flaws left open to guests, unsafe VFIO settings, merged memory pages, and who can open libvirt and the VFIO devices.",
           "limit": "It can't tell which tenant owns a machine. No host that passes a GPU to a machine was tried.",
           "doc": "GUIDE.md#kvm-hosts",
-          "command": "sudo gpuwarden node-check"
+          "command": "sudo gpuwarden node-check",
+          "since": "0.7.0"
         },
         {
           "title": "GPU memory protection",
@@ -532,24 +535,24 @@
       "text": "Finds sandboxes of several tenants in one namespace, sandboxes with a GPU that share the node's kernel, and those without a network policy. A probe from inside a sandbox is planned too."
     },
     {
-      "item": "streaming",
-      "question": "Why wait for the report?",
-      "text": "Today you save the records first and read the findings later. `correlate` will keep reading while they come in."
-    },
-    {
-      "item": "node-kvm",
-      "question": "Two virtual machines, two GPUs. Is there really a wall between them?",
-      "text": "Checks a host that gives GPUs to virtual machines, down to the groups the hardware can keep apart and the CPU flaws a guest could use."
-    },
-    {
       "item": "int-vm-hooks",
       "question": "What if an unsafe host could say no?",
       "text": "A hook for libvirt and Proxmox checks the host before a machine with a GPU starts. It warns by default, and it can refuse the start."
     },
     {
-      "item": "probe-metadata",
-      "question": "What does your cloud tell any pod that asks?",
-      "text": "The machine under a pod often has a metadata service, and it can hold passwords and keys. The probe tries to read it as a tenant. It says that it answered, never what it said."
+      "item": "rule-vm-cloud-init",
+      "question": "Who can read the passwords of your virtual machines?",
+      "text": "The start-up data of a KubeVirt machine can hold a password or a private key, and everyone who may read the machine can read it. The scan will name the machine and never show the secret."
+    },
+    {
+      "item": "node-container-toolkit",
+      "question": "Can a container pick its own GPU?",
+      "text": "NVIDIA's container toolkit has settings that let a container name GPUs by itself, past the scheduler. The node check will read them."
+    },
+    {
+      "item": "rule-gke-sharing",
+      "question": "On Google's cloud, who else is on your GPU?",
+      "text": "Google marks nodes that share a GPU with labels of its own. The sharing rules will read them, so that two teams on one GPU are noticed there too."
     }
   ],
   "detections": [

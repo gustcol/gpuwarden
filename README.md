@@ -58,7 +58,7 @@ With Docker or Podman you don't need Go. Run this in a folder of manifests:
 
 ```bash
 podman run --rm --network none --read-only --cap-drop all \
-  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.6.0 scan --dir /w
+  -v "$PWD:/w:ro" ghcr.io/gustcol/gpuwarden:v0.7.0 scan --dir /w
 ```
 
 [What works in the image and what doesn't](docs/GUIDE.md#run-the-container-image).
@@ -128,17 +128,19 @@ GPUWarden.
 Run `bin/gpuwarden rules` for the full list, or
 [search the rules on the website](https://www.gpuwarden.com/#catalogue).
 
-## New in 0.6.0
+## New in 0.7.0
 
-The [changelog](CHANGELOG.md) has the rest. If you run the agent with
-`--slurm-node`, update the `gpuwarden` that reads its records first.
+The [changelog](CHANGELOG.md) has the rest. On a host that runs virtual
+machines, `node-check` looks at more than before and can report new warnings.
+The changelog lists them under "Before you upgrade".
 
 | What | What it does | What it can't see |
 |---|---|---|
-| [GPU use on Slurm nodes](docs/TELEMETRY.md#slurm-nodes) | The agent records the load of each GPU on nodes without Kubernetes. `correlate` puts it on a job when the processes on the GPU say so, and reports load outside every job | Whether a flat load alone is mining or training: that is only a note |
-| [NVIDIA's daemons on Slurm nodes](docs/CORRELATE.md#a-slurm-node-without-scontrol) | Leaves them out only when the agent confirmed the program, its user and its service | Daemons in a container or in a service with another name, until you name them with `--host-allow` |
-| [Cilium Hubble](docs/flows-schema.md#hubble-input) | Shows which pods of different tenants talk to each other | How much data moved, since Hubble counts no bytes |
-| [Tetragon](docs/events-schema.md) | Reads saved process starts and exits, without command lines | No rule reads them yet |
+| [Virtual machine hosts](docs/GUIDE.md#kvm-hosts) | `node-check` looks at the walls between virtual machines: PCIe access control above GPUs, CPU flaws open to guests, merged memory pages, unsafe VFIO settings, who can open libvirt | Which tenant owns a machine. No host that passes a GPU to one was tried |
+| [Saved libvirt and Proxmox settings](docs/GUIDE.md#kvm-and-proxmox-hosts) | `scan` reports two tenants that share an IOMMU group or a writable disk, unconfined QEMU and an open QEMU monitor | Anything the saved files leave out. Tried on made-up files only |
+| [NVIDIA vGPU Manager](docs/GUIDE.md#vgpu-manager) | Compares its version with NVIDIA's own security bulletins | A real vGPU host was not tried |
+| [Cloud metadata probe](docs/VERIFY.md#b8-cloud-metadata) | `verify b8` tries to read the metadata service as a tenant, and never shows what it got | Runs only when you name it. Tried against a fake service, not on any cloud |
+| [Follow records as they arrive](docs/CORRELATE.md) | `correlate --follow` reports GPU use without an allocation within minutes | Kubernetes only, and only that rule. Not tried on a real cluster |
 
 ## A test that can fail
 
@@ -149,7 +151,7 @@ and the exit code says the scan is incomplete.
 
 ## What has been tested so far
 
-This is early software. The latest release is version 0.6.0.
+This is early software. The latest release is version 0.7.0.
 The [changelog](CHANGELOG.md) says what changed in each version.
 
 | Part | Tested on | Still open |
