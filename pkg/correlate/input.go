@@ -52,6 +52,9 @@ type Ref struct {
 type TRec struct {
 	telemetry.Record
 	Ref Ref
+	// Held is set by follow mode: the bytes of names and lists that the record
+	// holds beside itself and shares with no record before it.
+	Held int32
 	// dropped counts the GPU values of a gpu_usage record that were out of
 	// range and left out.
 	dropped int
@@ -359,19 +362,17 @@ func (d *Dataset) addRecord(r TRec) {
 	d.Telemetry = append(d.Telemetry, r)
 }
 
-// hostRecords are the process and state records, which say what the host
-// view covers.
-func (d *Dataset) hostRecords() []telemetry.Record {
-	var recs []telemetry.Record
-	for _, r := range d.States {
-		recs = append(recs, r.Record)
+// hostView reads how far the host view covers from the records in place: a
+// copy of those of a large window is a large part of its memory.
+func (d *Dataset) hostView() *telemetry.ProcView {
+	v := &telemetry.ProcView{}
+	for i := range d.States {
+		v.Add(&d.States[i].Record)
 	}
-	for _, r := range d.Telemetry {
-		if r.Type == telemetry.TypeGPUProcess {
-			recs = append(recs, r.Record)
-		}
+	for i := range d.Telemetry {
+		v.Add(&d.Telemetry[i].Record)
 	}
-	return recs
+	return v
 }
 
 // LoadSacct reads saved sacct output. Times without a zone are read in loc.
@@ -649,12 +650,12 @@ func (d *Dataset) Status(l Layer) LayerStatus {
 	// Unread processes leave a hole in the host layer. With no process record
 	// at all there is no layer to run a rule on.
 	if l == Host && !d.removed[l] {
-		recs := d.hostRecords()
-		gaps := telemetry.ProcGaps(recs)
+		view := d.hostView()
+		gaps := view.Gaps()
 		for _, p := range gaps.Pods {
 			st.UnreadPods = append(st.UnreadPods, SafeText(p))
 		}
-		if note := SafeText(telemetry.NoStateNote(recs)); note != "" {
+		if note := SafeText(view.NoStateNote()); note != "" {
 			st.Notes = append(st.Notes, note)
 		}
 		if gap := SafeText(gaps.String()); gap != "" {

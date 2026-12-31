@@ -311,6 +311,10 @@ type Config struct {
 	GapFactor      float64       // and at least this many collection intervals
 	MismatchRounds int           // rounds two layers must disagree before it is reported
 
+	// Only, when set, names the rules to run. Follow mode judges a few of
+	// them; the others are not listed in the report at all.
+	Only []string
+
 	// Lists are the operator's own lists. Nil means none. Their pool and
 	// process entries only ever add evidence or findings to XLR-002. With GPU
 	// shares in them, XLR-006 runs.
@@ -556,6 +560,9 @@ func Analyze(ds *Dataset, cfg Config) Report {
 	accountsOnly := ds.eventNode == 0 && len(ds.Events) > 0
 	eventsOnly := accountsOnly && !ds.given["telemetry"] && !ds.given["sacct"] && !ds.given["flows"] && !ds.given["rdma"]
 	for _, d := range defs {
+		if cfg.Only != nil && !slices.Contains(cfg.Only, d.id) {
+			continue
+		}
 		st := RuleStatus{ID: d.id, Scenario: d.scenario, Title: d.title}
 		st.Status, st.Reason = d.avail(has)
 		if d.rdma != nil && st.Status != StatusNotEvaluated {

@@ -306,6 +306,14 @@
           "since": "0.5.0"
         },
         {
+          "title": "Findings while it runs",
+          "text": "Reads the agent's records as they are written and reports GPU use without an allocation a few minutes after it starts, with an alert when the follower stops or falls behind.",
+          "limit": "One rule, XLR-001, on Kubernetes only. Tried on made-up recordings, on no cluster.",
+          "doc": "CORRELATE.md#follow-mode",
+          "command": "gpuwarden correlate --follow --telemetry agent.jsonl --state follow.json --metrics follow.prom",
+          "since": "0.7.0"
+        },
+        {
           "title": "Silenced monitoring",
           "text": "Notices when a node's records stop while its network traffic goes on, when GPU load and processes contradict each other, and when an agent goes silent.",
           "limit": "On Slurm nodes the GPU load is recorded only by an agent run with `--slurm-node`. Without it, a cluster with only Slurm nodes always ends as incomplete.",

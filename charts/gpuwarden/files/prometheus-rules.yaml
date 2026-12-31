@@ -68,6 +68,24 @@ groups:
         annotations:
           summary: "GPUWarden {{ $labels.command }}: metrics that were there are gone"
           description: "An exporter, a textfile or a scrape target disappeared. This alert itself ends a day after the last sample."
+      - alert: GPUWardenFollowStopped
+        expr: |
+          time() - gpuwarden_last_run_timestamp_seconds > 300
+          and gpuwarden_judged_until_timestamp_seconds
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "GPUWarden correlate --follow: no tick for five minutes"
+          description: "The follower has stopped or cannot write its result. Nothing new is detected, and no finding does not mean clean."
+      - alert: GPUWardenFollowBehind
+        expr: time() - gpuwarden_judged_until_timestamp_seconds > 600
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "GPUWarden correlate --follow: judged records are over ten minutes old"
+          description: "The agents stopped, their files arrive late, or the follower cannot keep up."
       - alert: GPUWardenScanMissing
         expr: absent(gpuwarden_last_run_timestamp_seconds{command="scan"})
         for: 30m

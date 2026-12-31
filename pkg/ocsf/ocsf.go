@@ -56,6 +56,9 @@ type Run struct {
 	// into the record that says the command ran. Correlate takes it from the
 	// report and ignores this.
 	Incomplete bool
+	// Only, for a correlate run that was asked for some rules, names them. The
+	// records then say nothing about the others or the inputs they need.
+	Only []string
 }
 
 type object = map[string]any
@@ -602,27 +605,33 @@ func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
 			add("not_applicable", r.ID, r.ID+" has a check that does not apply", texts(r.NotApplicable))
 		}
 	}
+	// A run of some rules is silent about the others: listed stands for "in the
+	// report, or not asked for".
+	listed := func(id string) bool {
+		return run.Only != nil && !slices.Contains(run.Only, id) ||
+			slices.ContainsFunc(rep.Rules, func(r correlate.RuleStatus) bool { return r.ID == id })
+	}
 	// The share rule is left out of a report altogether without --lists.
-	if !slices.ContainsFunc(rep.Rules, func(r correlate.RuleStatus) bool { return r.ID == correlate.IDOverShare }) {
+	if !listed(correlate.IDOverShare) {
 		notEvaluated = append(notEvaluated, correlate.IDOverShare)
 		add("not_evaluated", correlate.IDOverShare, correlate.IDOverShare+" was not evaluated",
 			[]string{"it needs agreed GPU shares, given with --lists"})
 	}
 	// So is the account rule without --events.
-	if !slices.ContainsFunc(rep.Rules, func(r correlate.RuleStatus) bool { return r.ID == correlate.IDNewSource }) {
+	if !listed(correlate.IDNewSource) {
 		notEvaluated = append(notEvaluated, correlate.IDNewSource)
 		add("not_evaluated", correlate.IDNewSource, correlate.IDNewSource+" was not evaluated",
 			[]string{"it needs login and job events, given with --events"})
 	}
 	// So are the RDMA rules without --rdma.
 	for _, id := range []string{correlate.IDRDMAOrphan, correlate.IDRDMAErrors, correlate.IDRDMALink} {
-		if !slices.ContainsFunc(rep.Rules, func(r correlate.RuleStatus) bool { return r.ID == id }) {
+		if !listed(id) {
 			notEvaluated = append(notEvaluated, id)
 			add("not_evaluated", id, id+" was not evaluated", []string{"it needs RDMA records, given with --rdma"})
 		}
 	}
 	// So is the CPU rule without --events.
-	if !slices.ContainsFunc(rep.Rules, func(r correlate.RuleStatus) bool { return r.ID == correlate.IDCPUMiner }) {
+	if !listed(correlate.IDCPUMiner) {
 		notEvaluated = append(notEvaluated, correlate.IDCPUMiner)
 		add("not_evaluated", correlate.IDCPUMiner, correlate.IDCPUMiner+" was not evaluated",
 			[]string{"it needs CPU use records, given with --events"})
@@ -631,6 +640,7 @@ func Correlate(rep correlate.Report, run Run, declared ...Gap) ([]byte, error) {
 		said := texts(append([]string{l.Reason}, l.Notes...))
 		about, name := "layer-"+string(l.Layer), "the "+string(l.Layer)+" layer"
 		switch {
+		case run.Only != nil && l.Status == correlate.LayerAbsent:
 		case l.Status != correlate.LayerPresent:
 			if len(said) == 0 {
 				said = []string{name + " is " + l.Status}

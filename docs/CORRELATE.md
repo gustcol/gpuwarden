@@ -891,6 +891,237 @@ and XLR-001, 002, 003 and 005 run degraded. Read the reasons in the report.
 to known peers, flows not reported because two tenants share a node, silences
 taken as an outage, rounds dated far from the rest.
 
+## Follow mode
+
+`gpuwarden correlate --follow` reads the telemetry files of the agent while
+they grow and runs XLR-001 (GPU use without a matching allocation) every
+minute. It is for Kubernetes only, and only for XLR-001. Every other rule,
+Slurm, and every other input need a run without `--follow`. It refuses the
+flags for those inputs.
+
+```
+gpuwarden correlate --follow --telemetry node-a.jsonl --telemetry node-b.jsonl \
+  --state follow-state.json --ocsf follow-open.ocsf.jsonl --metrics follow.prom
+```
+
+It runs until it gets SIGINT or SIGTERM. It collects nothing itself: the agent
+writes the files, and something has to bring them to one place.
+
+**Slurm.** The records of an agent run with `--slurm-node` are read and not
+judged: XLR-001 needs the jobs of `sacct` there. Follow mode names such nodes
+and the run is not complete until the nodes are forgotten (`--forget-after`).
+Findings of the Kubernetes nodes still end.
+
+**Idle nodes.** An idle GPU that no pod holds has no usage record. The
+heartbeat of the agent says that the exporter and the processes were read, so
+such a node is judged and its findings end. A node without heartbeats (an agent
+before 0.5.0), or whose exporter or processes could not be read, is not judged
+while it has no records of use and processes, and the run says so.
+
+**Many processes.** Of the processes of a round that nothing tells apart but
+their process ID, such as the workers of a data loader on one GPU, follow mode
+keeps two. The findings are those of a batch run; the record counts in the
+evidence are smaller. In the same way, that the processes of a pod could not
+be read is kept once every 5 minutes, as long as the record that says so for
+the whole node is there in every round. A pod that stops being unreadable can
+so leave the list of unread pods up to 5 minutes early.
+
+**One pod cannot hide the others.** While the window fits in `--max-records`,
+nothing is left out. When it does not, a pod may hold a twentieth of the limit
+(at least 50,000) as process records, and a node a tenth (at least 100,000).
+The oldest records over that are left out first. On a node over its part the
+largest pods give up records until all fit, and those that hold little, such as
+NVIDIA's persistence daemon, keep all of theirs. The run names the pod or the
+node, with the times, and is not complete; its findings stay open, and the rest
+is judged and ends as usual. If that is not enough, the oldest records of all
+are dropped, and the run names the namespaces and nodes with the most. A path,
+command name or cgroup over 512 bytes is cut and ends in `...(cut)`, except a
+path named in `--host-allow`.
+
+**A silent node.** When a node that was silent sends again and does not bring
+what it missed, the run names the stretch and is not complete while it lies in
+the window.
+
+**Files.** Keep all records of a node in one file at a time, as the agent
+writes them. One file a day is fine, with every file given: a file whose
+records of a node begin after those of the older file ended takes over from
+it. Files that were written side by side do not: a heartbeat does not speak for
+use or process records that came in the other one, as that one may have
+stalled. So a node whose records are split up by kind is not judged while
+nothing on it uses a GPU. The same holds if a new file begins in the middle of
+a round. A new file takes over only from one that held heartbeats of the node too,
+so a new file of heartbeats does not speak for a separate file of use records
+that stopped arriving.
+
+**What it judges.** It keeps the last `--window` (2 hours) of each node and
+runs the same rule code a batch run uses. A record is judged once the node has
+sent records `--lateness` (2 minutes) newer than it, so that a round that is
+still being written is not read as a pod that is missing from the inventory.
+XLR-001 needs `--min-rounds` rounds of GPU use inside the window. With the
+defaults a finding is raised about 4 minutes after the use starts, when the
+files are up to date.
+
+**Findings.** A finding is printed when it is raised and when its severity goes
+up. It keeps its highest severity while it is open. It ends when the last GPU
+use is 15 minutes old, the input is complete, and its node shows that its GPU
+use and its processes were read all through those 15 minutes, with no use by
+that pod: `gpu_usage` records and, from the agent, `source_state` records of
+the proc source, with no hole and no source that reports trouble. A record that
+is missing is not proof that use stopped. So use that pauses for more than 15
+minutes at a time is raised and ended once for each burst.
+While the input is not complete, an open finding stays open and says that it is
+not checked. It is never taken as fixed.
+
+When no process anywhere holds a GPU there is no host record, and a batch run
+would call XLR-001 degraded. Follow mode takes the rule as evaluated, so the
+finding can end, when every node that sends had heartbeats all through the last
+15 minutes, each with the dcgm and proc sources read in full, and no GPU was in
+use. Without heartbeats the finding stays open.
+
+**What makes the input incomplete**, each named on standard error and in the
+OCSF file:
+
+- a node that sent nothing for 5 minutes. After `--forget-after` (24 hours) it
+  is forgotten, since a removed node looks the same as a stopped agent. From
+  then on its silence does not count: it is named once on standard error,
+  listed in the OCSF file and counted in `gpuwarden_forgotten_nodes`;
+- a file that cannot be read, was cut, or was written over before it was read.
+  A file that is renamed and replaced is read to its end first. A longer copy
+  that takes its place, as rsync leaves one, is read on from where the reading
+  was, when it has the same bytes at the start and before that point;
+- a stretch without records, of more than four rounds and a minute, where a
+  file was replaced or the follower restarted. It is named with its times;
+- records that had left the window before they could be judged, for one after
+  the follower was down longer than the window. Named with their times. It
+  does not go back to judge them: run `correlate` over the files for that;
+- lines that cannot be read, records dated after now, and records that arrive
+  after their time has left the window;
+- records dropped to stay within `--max-records` (1.5 million). The oldest time
+  goes first, for all nodes and files at once, so a use is never judged without
+  the inventory of its time. A tenant that starts very many processes can so
+  shorten the window for everyone, which the run then says. The line names the
+  namespaces and nodes with the most records, and so do the metrics
+  `gpuwarden_follow_window_namespace_records` and
+  `gpuwarden_follow_window_node_records` while records are dropped. A finding
+  does not end because the limit cut off its records;
+- a node that sends records, and no GPU use or process records for more than 5
+  minutes. The judged time stands still for it;
+- a jump of the machine's clock between two ticks. On that tick nothing is
+  dropped or forgotten;
+- a start without a state file, until the files or the time cover the window.
+
+A gap that has times also gives the command that judges that stretch from the
+files, `gpuwarden correlate --telemetry ... --from T1 --to T2`, for as long as
+the files hold it.
+
+A loss counts for as long as the window.
+
+**Outputs.** `--ocsf` holds the open findings and what was not judged, for
+`gpuwarden send`. It is replaced at once when a finding, its severity or what
+is missing changes, and else at most every `--resend-after` (1 hour). A target
+that does not deduplicate (OTLP, a webhook) gets every open finding again with
+each of these writes that it is sent.
+
+A finding of a node or pod that was removed for good, and that was open while
+the input was not complete, can stay open. To clear it, stop the follower and
+remove the `--state` file. `--metrics` is rewritten on every tick. Give it its own file and
+exporter: its series have the same names as those of a batch `correlate` run.
+`--state` keeps the open findings over a restart, so they are not raised again.
+It names pods and nodes and is readable by its owner only. Whoever can change it
+can hide a finding, so keep its folder private too. A state file that another
+user owns, that others can write to, or that holds times that have not come yet
+is refused.
+
+**Watching the follower.** Silence is not a clean result. The metrics file has
+`gpuwarden_last_run_timestamp_seconds`, the time of the last tick, and
+`gpuwarden_judged_until_timestamp_seconds`, the record time up to which every
+node that still sends has been judged. The alerts `GPUWardenFollowStopped` and
+`GPUWardenFollowBehind` use them. A follower that stops also stops refreshing
+its alerts in Alertmanager, which then resolves them, so act on
+`GPUWardenFollowStopped`.
+
+**Size it by records.** The window holds what the agents wrote in 2 hours. In
+every 15 second round a node writes one record for each pod, one for each GPU in
+use, one for each GPU process (two of a kind, see above), and three more: two
+`source_state` records and a heartbeat. A node with 8 GPUs, a pod on each and
+nothing else writes 27 a round, and 100 such nodes write 1.3 million in 2 hours.
+Each pod without a GPU adds one a round. A pod whose processes cannot be read
+adds a little on top of that. The default limit is 1.5 million.
+
+| Nodes, 8 GPUs each | Other pods a node | Records in 2 hours | `--max-records` | Memory limit | Peak memory |
+|---|---|---|---|---|---|
+| 60 (480 GPUs) | 12 | 1.12 million | default | 3 GiB | 2.1 GiB |
+| 100 (800 GPUs) | 0 | 1.30 million | default | 3 GiB | 1.9 GiB |
+| 100 (800 GPUs) | 12 | 1.87 million | 2,000,000 | 4 GiB | 2.9 GiB |
+| 200 (1600 GPUs) | 0 | 2.59 million | 3,000,000 | 6 GiB | 3.7 GiB |
+| 1000, no GPU in use | 0 | 1.44 million | 1,600,000 | 4 GiB | 1.9 GiB |
+
+When the window does not fit, the run says so. It names the namespace that sent
+the most, since one tenant can fill a window and more memory is then not the
+answer, and the `--max-records` and the memory to set, from what has arrived so
+far. It counts about 2000 bytes
+of memory a record and 150 MiB on top.
+
+The limit is one budget for the records of every type: a record counts as one,
+and the names and lists that it does not share with an earlier record count too,
+at 704 bytes a record. So a tenant who starts processes with a new name in every
+round fills the budget sooner, and does not make the follower take more.
+
+The other things that grow have limits of their own: 10,000 open findings,
+20,000 nodes and as many forgotten ones, 100,000 entries each to fold
+processes and pod states, shared names of two windows at most, one unfinished
+line of up to 1 MiB for each file, one open file for each `--telemetry`, and in
+the metrics the 3 namespaces and 3 nodes with the most records.
+
+Measured with records made for the test, on Linux, with 15 second rounds and a
+2 hour window. In turn, each kind of record was the large one: pods without a
+GPU, usage lines, processes, long names and names new in every round, pods that
+could not be read, and 1000 nodes that only send heartbeats and states. There
+were also 1600 GPUs, restarts over the same files and a window that filled
+slowly. These are measurements of those loads, not a guarantee for yours.
+
+In a container with less room the follower lowers the record limit to what
+fits and says so (with `--max-records` given, it only warns). It then keeps
+less than the whole window: it drops the oldest records, and every run says how
+many, names what held the most and is not complete.
+
+| Memory limit | Records held | Peak memory on these loads |
+|---|---|---|
+| 3 GiB | 1.5 million | 1.7 to 2.5 GiB |
+| 2 GiB | 995,000 | 1.2 to 1.7 GiB |
+| 1500 MiB | 708,000 | 0.9 to 1.2 GiB |
+| 1 GiB | 458,000 | 0.6 to 0.8 GiB |
+| 512 MiB | 190,000 | 0.2 to 0.4 GiB |
+
+Under about 256 MiB it stops at the start with exit code 2. It reads the limit
+with cgroup v2 and v1. In a container where it can read neither, it says so at
+the start.
+
+**A slow start.** The first tick reads the whole files, and nothing is raised
+or written before it is done. With 2 hours of files of 800 GPUs it took 16 to
+18 seconds here, also at 512 MiB, where most of what it reads is dropped again
+and the run says so. Longer files and a slower machine take longer. A line is
+dated against the time it is read, so what the agents write during a long
+first tick is not taken as dated after now.
+
+A tenant who starts pods or processes with new names in every round makes each
+tick slower, most where memory is short, as the garbage collector then runs all
+the time. With 8 new pod names on each of 100 nodes in every round, a tick in
+3 GiB took about 10 seconds on an idle machine and over 30 on a busy one.
+Ticks do not pile up: one that comes due while another runs is run once after
+it, and the others are skipped.
+
+At the default limit, 1600 GPUs keep about half of the window, and the run says
+so.
+
+It sets `GOGC=40` unless `GOGC` is set, and a goal for the garbage collector
+unless `GOMEMLIMIT` is set: 85 percent of the memory limit of the container, or,
+where it sees none, 1750 bytes for each record of `--max-records`. The goal is
+not a hard stop.
+
+**Not tried** on a real cluster. The tests replay made-up and synthetic
+recordings, and check that they give the findings of a run over the whole file.
+
 ## RDMA records
 
 S6, misuse of the RDMA network, has its own input. It is written by
@@ -1361,8 +1592,9 @@ Not checked, confirm on lab cluster:
   the timing of the single connections.
 - The thresholds are fixed starting values. A slow attack that stays under
   them is missed, see below.
-- The command reads everything into memory and works on a finished
-  recording. It is not a streaming detector.
+- The command reads everything into memory. Without `--follow` it works on a
+  finished recording. [Follow mode](#follow-mode) covers XLR-001 on
+  Kubernetes only.
 
 ## GPU miners
 

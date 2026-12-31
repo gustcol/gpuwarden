@@ -1456,7 +1456,7 @@
         {
           "id": "streaming",
           "title": "Follow records as they arrive",
-          "summary": "gpuwarden correlate keeps reading while records come in, so a finding does not wait for a saved file. Being built and tested, planned for 0.7.0.",
+          "summary": "gpuwarden correlate --follow reads the agent's records as they are written, so a finding does not wait for a saved file. It runs XLR-001 (GPU use without an allocation) on Kubernetes only. It was not tried on a real cluster or in a lab. The other rules and Slurm are not in it. Planned for 0.7.0.",
           "status": "active",
           "scenarios": [
             "S1",

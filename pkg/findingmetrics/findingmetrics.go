@@ -43,6 +43,13 @@ type Input struct {
 	Newest time.Time // time of the newest record; zero when there was none
 }
 
+// Top is a namespace, or a node, with its records.
+type Top struct {
+	Name    string
+	Node    bool
+	Records int
+}
+
 // Run is the outcome of one run.
 type Run struct {
 	Command string // scan, anomaly or correlate
@@ -62,13 +69,21 @@ type Run struct {
 	// Inputs is set by the commands that read recordings. A fresh run over an
 	// old recording is only visible through it.
 	Inputs []Input
+	// JudgedUntil is set by follow mode: the record time up to which the rules
+	// have judged.
+	JudgedUntil time.Time
+	// Forgotten, set by follow mode, counts the nodes it no longer waits for.
+	Forgotten *int
+	// Heavy, set by follow mode while its limit of records drops some, names
+	// what holds the most.
+	Heavy []Top
 	// Namespaces adds gpuwarden_namespace_findings.
 	Namespaces bool
 }
 
 type series struct {
-	rule, severity, namespace, layer string
-	n                                int
+	rule, severity, namespace, layer, node string
+	n                                      int
 }
 
 var severityRank = map[string]int{"critical": 4, "high": 3, "medium": 2, "low": 1}
@@ -117,6 +132,9 @@ func sorted(m map[series]int) []series {
 	return out
 }
 
+// objectName is a node name, which is a DNS subdomain, or a namespace.
+var objectName = regexp.MustCompile(`^[a-z0-9]([-.a-z0-9]{0,251}[a-z0-9])?$`)
+
 var namespaceName = regexp.MustCompile(`^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$`)
 
 var escaper = strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`)
@@ -154,6 +172,9 @@ func family(b *bytes.Buffer, name, help, command string, ss []series) {
 		}
 		if s.layer != "" {
 			l += `,layer="` + escape(s.layer) + `"`
+		}
+		if s.node != "" {
+			l += `,node="` + escape(s.node) + `"`
 		}
 		lines = append(lines, fmt.Sprintf("%s} %d\n", l, s.n))
 	}
@@ -232,6 +253,28 @@ func Render(r Run) []byte {
 		r.Command, []series{{n: complete}})
 	family(&b, "gpuwarden_last_run_timestamp_seconds", "Unix time the last run wrote this file, whether or not it succeeded.",
 		r.Command, []series{{n: int(r.Time.Unix())}})
+	if !r.JudgedUntil.IsZero() {
+		family(&b, "gpuwarden_judged_until_timestamp_seconds", "Record time up to which follow mode has judged.",
+			r.Command, []series{{n: int(r.JudgedUntil.Unix())}})
+	}
+	if r.Forgotten != nil {
+		family(&b, "gpuwarden_forgotten_nodes", "Nodes that sent nothing for so long that follow mode no longer waits for them.",
+			r.Command, []series{{n: *r.Forgotten}})
+	}
+	var spaces, nodes []series
+	for _, h := range r.Heavy {
+		name := h.Name
+		if !objectName.MatchString(name) {
+			name = "_invalid"
+		}
+		if h.Node {
+			nodes = append(nodes, series{node: name, n: h.Records})
+		} else {
+			spaces = append(spaces, series{namespace: name, n: h.Records})
+		}
+	}
+	family(&b, "gpuwarden_follow_window_namespace_records", "Records of the namespaces that hold the most, while records are dropped for the limit.", r.Command, spaces)
+	family(&b, "gpuwarden_follow_window_node_records", "Records of the nodes that hold the most, while records are dropped for the limit.", r.Command, nodes)
 	return b.Bytes()
 }
 
